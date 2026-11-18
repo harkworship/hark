@@ -71,8 +71,6 @@ interface BroadcastState {
   preBlackProgram: VerseRenderData | null
   preBlackMedia: MediaItem | null
   preBlackSlide: Slide | null
-  /** Live playback position of the program video, reported by the engine. */
-  mediaProgress: { currentTime: number; duration: number }
   /** Content kind staged / live / blacked, so the output picks the right per-type theme. */
   previewKind: ThemeKind | null
   programKind: ThemeKind | null
@@ -125,7 +123,6 @@ interface BroadcastState {
   /** Patch the staged media layer's settings (no effect on the live output). */
   setPreviewMedia: (patch: Partial<MediaItem>) => void
   /** Report the live program video's playback position (from the monitor). */
-  setMediaProgress: (p: { currentTime: number; duration: number }) => void
   clearProgram: () => void
   /** Black the live screen; press again to restore the previous program. */
   toggleBlack: () => void
@@ -294,7 +291,6 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   preBlackProgram: null,
   preBlackMedia: null,
   preBlackSlide: null,
-  mediaProgress: { currentTime: 0, duration: 0 },
   previewKind: null,
   programKind: null,
   preBlackKind: null,
@@ -386,7 +382,6 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programKind: s.previewKind,
       programCountdown: null,
       programBuildStep: 0,
-      mediaProgress: { currentTime: 0, duration: 0 },
     }))
     get().syncProgramToOutput()
   },
@@ -398,7 +393,6 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programKind: kind,
       programCountdown: null,
       programBuildStep: 0,
-      mediaProgress: { currentTime: 0, duration: 0 },
     })
     get().syncProgramToOutput()
   },
@@ -413,7 +407,6 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
     if (!current) return
     set({ previewMedia: { ...current, ...patch } })
   },
-  setMediaProgress: (mediaProgress) => set({ mediaProgress }),
   clearProgram: () => {
     set({
       program: null,
@@ -427,7 +420,6 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       preBlackSlide: null,
       preBlackKind: null,
       preBlackBuildStep: 0,
-      mediaProgress: { currentTime: 0, duration: 0 },
     })
     get().syncProgramToOutput()
   },
@@ -439,7 +431,6 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programKind: null,
       programCountdown: countdown,
       programBuildStep: 0,
-      mediaProgress: { currentTime: 0, duration: 0 },
     })
     get().syncProgramToOutput()
   },

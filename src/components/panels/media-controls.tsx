@@ -11,7 +11,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { useMediaStore } from "@/stores/media-store"
-import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useProgramProgress } from "@/engine/program-progress"
 import type { MediaItem } from "@/types"
 
 const FITS: { value: MediaItem["fit"]; label: string; hint: string }[] = [
@@ -52,7 +52,7 @@ interface MediaControlsProps {
  * loop, mute, volume and end behavior are saved back to the library item.
  */
 export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
-  const progress = useBroadcastStore((s) => s.mediaProgress)
+  const progress = useProgramProgress()
 
   const apply = (patch: Partial<MediaItem>) => {
     onPatch(patch)

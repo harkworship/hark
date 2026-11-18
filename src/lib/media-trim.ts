@@ -29,6 +29,17 @@ export function seekToStart(v: HTMLVideoElement, media: MediaItem): void {
   }
 }
 
+/**
+ * Handle `ended` for a looping clip that native `loop` does not cover (an
+ * in-point with no out-point). Returns true when it wrapped the clip.
+ */
+export function loopFromStart(v: HTMLVideoElement, media: MediaItem): boolean {
+  if (!media.loop) return false
+  v.currentTime = trimStart(media)
+  void v.play().catch(() => {})
+  return true
+}
+
 /** True once playback has reached the out-point. */
 export function reachedOut(v: HTMLVideoElement, media: MediaItem): boolean {
   return media.outPoint != null && v.currentTime >= media.outPoint

@@ -10,6 +10,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import { mountProgramVideo, startProgramVideo } from "./program-video"
+import { getProgress } from "./program-progress"
 import type { MediaItem } from "@/types"
 
 const clip = (patch: Partial<MediaItem> = {}): MediaItem => ({
@@ -45,10 +46,7 @@ describe("program video", () => {
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue()
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
     vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {})
-    useBroadcastStore.setState({
-      programMedia: null,
-      mediaProgress: { currentTime: 0, duration: 0 },
-    })
+    useBroadcastStore.setState({ programMedia: null })
     stop = startProgramVideo()
   })
 
@@ -61,7 +59,19 @@ describe("program video", () => {
     useBroadcastStore.setState({ programMedia: clip() })
     expect(el().getAttribute("src")).toBe("asset://clip.mp4")
     playTo(3)
-    expect(useBroadcastStore.getState().mediaProgress).toEqual({ currentTime: 3, duration: 10 })
+    expect(getProgress()).toEqual({ currentTime: 3, duration: 10 })
+    useBroadcastStore.setState({ programMedia: null })
+    expect(getProgress()).toEqual({ currentTime: 0, duration: 0 })
+  })
+
+  it("wraps a looping clip trimmed only at the start instead of ending it", () => {
+    useBroadcastStore.setState({ programMedia: clip({ loop: true, inPoint: 2, onEnd: "black" }) })
+    expect(el().loop).toBe(false)
+    playTo(9.9)
+    el().dispatchEvent(new Event("ended"))
+    expect(el().currentTime).toBe(2)
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalled()
+    expect(useBroadcastStore.getState().programMedia).not.toBeNull()
   })
 
   it("blacks the screen at the end when asked, with no monitor mounted", () => {

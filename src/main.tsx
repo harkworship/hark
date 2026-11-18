@@ -18,6 +18,7 @@ import { hydrateOutput } from "@/stores/output-store"
 import { hydrateSongPrefs } from "@/stores/song-store"
 import { initStageSync } from "@/lib/stage-sync"
 import { startEngine } from "@/engine"
+import { notify } from "@/engine/notify"
 
 // Dev builds expose key stores on window for automated drives over CDP. The
 // stores are module-scoped, so headless tests can't reach them through the DOM.
@@ -63,7 +64,6 @@ invoke("stop_transcription")
   .then(() => initBiblePersistence())
   .then(() => initStageSync())
   .finally(() => {
-    startEngine()
     root.render(
       <StrictMode>
         <ErrorBoundary>
@@ -75,4 +75,12 @@ invoke("stop_transcription")
         </ErrorBoundary>
       </StrictMode>,
     )
+    // After render, so a failing engine part reports itself instead of
+    // leaving the window blank.
+    try {
+      startEngine()
+    } catch (e) {
+      console.error("[engine] start failed", e)
+      notify.error("Part of Hark did not start", { detail: String(e) })
+    }
   })

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { useBroadcastStore } from "@/stores"
 import { useOutputStore } from "@/stores/output-store"
 import { commands, HIDDEN, type Screen } from "@/lib/screens"
+import { notify } from "./notify"
 import { on } from "./tauri"
 
 function setOpen(screen: Screen, open: boolean) {
@@ -42,7 +43,16 @@ export const outputs = {
   show,
   hide,
   refresh,
-  toggle: (screen: Screen) => (isOpen(screen) ? hide(screen) : show(screen)).catch(() => {}),
+  toggle: (screen: Screen) =>
+    (isOpen(screen) ? hide(screen) : show(screen)).catch((e: unknown) => {
+      notify.error(
+        screen === "live" ? "Could not change the output" : "Could not change the stage display",
+        {
+          detail: String(e),
+        },
+      )
+      refresh()
+    }),
 }
 
 export function startOutputEvents(): () => void {

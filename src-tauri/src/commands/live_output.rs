@@ -155,6 +155,27 @@ pub fn hide_live_output(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Event the main window listens to so its open state follows a screen
+/// window that was hidden from outside the main window.
+const HIDDEN_EVENT: &str = "screen-hidden";
+
+/// Keep the screen windows alive when the OS asks to close them (Alt+F4, the
+/// window menu). A destroyed window cannot be shown again, so hide it instead
+/// and tell the main window. Other windows close as usual.
+pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    let tauri::WindowEvent::CloseRequested { api, .. } = event else {
+        return;
+    };
+    let screen = match window.label() {
+        LIVE_LABEL => "live",
+        STAGE_LABEL => "stage",
+        _ => return,
+    };
+    api.prevent_close();
+    let _ = window.hide();
+    let _ = window.app_handle().emit(HIDDEN_EVENT, screen);
+}
+
 /// Whether the live output window exists and is visible.
 #[tauri::command]
 pub fn live_output_is_open(app: AppHandle) -> bool {

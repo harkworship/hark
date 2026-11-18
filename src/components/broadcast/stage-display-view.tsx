@@ -6,7 +6,7 @@ import type { BroadcastTheme, CountdownState, VerseRenderData } from "@/types/br
 import type { MediaItem, Slide, TextElement } from "@/types"
 import { wrapText } from "@/lib/verse-renderer"
 import { NdiCanvasCapturer } from "@/lib/ndi-capture"
-import { getNdiStatus, NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "@/lib/ndi-lifecycle"
+import { getNdiStatus, NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "@/lib/ndi-status"
 import type { StageData } from "@/lib/stage-sync"
 
 interface LivePayload {

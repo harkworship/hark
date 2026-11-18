@@ -280,6 +280,7 @@ pub fn run() {
 
             Ok(())
         })
+        .on_window_event(commands::live_output::on_window_event)
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

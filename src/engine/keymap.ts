@@ -26,6 +26,8 @@ const PRESSABLE =
   'button,a[href],summary,[role="button"],[role="link"],[role="checkbox"],[role="switch"],[role="menuitem"],[role="option"],[role="tab"]'
 
 function onKeyDown(e: KeyboardEvent): void {
+  // A focused widget (a menu trigger, say) already acted on this key.
+  if (e.defaultPrevented) return
   const el = e.target instanceof Element ? e.target : null
   const tag = el?.tagName
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return

@@ -9,7 +9,7 @@ import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
 import { buildStartDelaySeconds } from "@/lib/transition"
 import { objectFitOf } from "@/types/media"
-import { nativeLoop, reachedOut, seekToStart, trimStart } from "@/lib/media-trim"
+import { loopFromStart, nativeLoop, reachedOut, seekToStart, trimStart } from "@/lib/media-trim"
 import { useVideoSync } from "@/hooks/use-video-sync"
 import { hideSelf } from "@/lib/screens"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
@@ -20,7 +20,7 @@ import {
   BackgroundMotionLayer,
 } from "@/components/broadcast/transition-compositor"
 import { NdiCanvasCapturer } from "@/lib/ndi-capture"
-import { getNdiStatus, NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "@/lib/ndi-lifecycle"
+import { getNdiStatus, NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "@/lib/ndi-status"
 
 interface LivePayload {
   theme: BroadcastTheme
@@ -282,6 +282,7 @@ function OutputMedia({ media }: { media: MediaItem }) {
       playsInline
       onLoadedMetadata={(e) => seekToStart(e.currentTarget, media)}
       onTimeUpdate={onTimeUpdate}
+      onEnded={(e) => loopFromStart(e.currentTarget, media)}
       style={style}
     />
   )

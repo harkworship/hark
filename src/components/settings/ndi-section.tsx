@@ -9,7 +9,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useNdiStore, type NdiOutputId } from "@/stores/ndi-store"
-import { applyNdiOutput, getNdiStatus, NDI_OUTPUT_IDS, type NdiStatus } from "@/lib/ndi-lifecycle"
+import { applyNdiOutput } from "@/lib/ndi-lifecycle"
+import { getNdiStatus, NDI_OUTPUT_IDS, type NdiStatus } from "@/lib/ndi-status"
 import type { NdiAlphaMode, NdiFrameRate, NdiResolution } from "@/types/ndi"
 
 const RES_OPTS: { value: NdiResolution; label: string }[] = [

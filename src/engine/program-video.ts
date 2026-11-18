@@ -1,6 +1,14 @@
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions } from "@/stores/schedule-store"
-import { nativeLoop, reachedOut, seekToStart, syncVideo, trimStart } from "@/lib/media-trim"
+import {
+  loopFromStart,
+  nativeLoop,
+  reachedOut,
+  seekToStart,
+  syncVideo,
+  trimStart,
+} from "@/lib/media-trim"
+import { setProgress } from "./program-progress"
 import { objectFitOf } from "@/types/media"
 import type { MediaItem } from "@/types"
 
@@ -49,11 +57,16 @@ function onTimeUpdate() {
     }
   }
   if (!media) return
-  const duration = Number.isFinite(v.duration) ? v.duration : 0
-  const { mediaProgress } = useBroadcastStore.getState()
-  if (mediaProgress.currentTime !== v.currentTime || mediaProgress.duration !== duration) {
-    useBroadcastStore.getState().setMediaProgress({ currentTime: v.currentTime, duration })
-  }
+  setProgress({
+    currentTime: v.currentTime,
+    duration: Number.isFinite(v.duration) ? v.duration : 0,
+  })
+}
+
+/** A clip trimmed only at the start plays to its real end, then wraps. */
+function onEnded() {
+  if (video && media && loopFromStart(video, media)) return
+  runOnEnd()
 }
 
 function onLoadedMetadata() {
@@ -77,12 +90,14 @@ function apply(next: MediaItem | null) {
     media = null
     applied = null
     finished = false
+    setProgress({ currentTime: 0, duration: 0 })
     return
   }
   if (!media || media.id !== next.id || media.src !== next.src) {
     v.src = next.src
     applied = null
     finished = false
+    setProgress({ currentTime: 0, duration: 0 })
   }
   media = next
   v.loop = nativeLoop(next)
@@ -105,7 +120,7 @@ export function startProgramVideo(): () => void {
   video.addEventListener("timeupdate", onTimeUpdate)
   video.addEventListener("loadedmetadata", onLoadedMetadata)
   video.addEventListener("seeking", onSeeking)
-  video.addEventListener("ended", runOnEnd)
+  video.addEventListener("ended", onEnded)
   holder.appendChild(video)
 
   apply(useBroadcastStore.getState().programMedia)

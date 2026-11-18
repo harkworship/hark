@@ -61,6 +61,14 @@ describe("operator keys", () => {
     expect(next).toHaveBeenCalledTimes(1)
   })
 
+  it("skips a key a focused widget already handled", () => {
+    const trigger = document.createElement("button")
+    trigger.addEventListener("keydown", (e) => e.preventDefault())
+    document.body.appendChild(trigger)
+    press(trigger, { key: "ArrowDown", code: "ArrowDown" })
+    expect(next).not.toHaveBeenCalled()
+  })
+
   it("does not repeat Take or Black while a key is held", () => {
     press(document.body, { code: "Space", key: " ", repeat: true })
     press(document.body, { code: "KeyB", key: "b", repeat: true })
