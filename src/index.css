@@ -216,8 +216,13 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* Every card is black in both modes, so native scrollbars, spinners and
+     select popups draw dark too. */
   html {
     @apply font-sans;
+    color-scheme: dark;
+    scrollbar-width: thin;
+    scrollbar-color: #ffffff29 transparent;
   }
   body {
     @apply bg-background text-text antialiased;
@@ -312,11 +317,6 @@
 
 @utility tabular {
   font-variant-numeric: tabular-nums;
-}
-
-@utility scrollbar-quiet {
-  scrollbar-width: thin;
-  scrollbar-color: #ffffff29 transparent;
 }
 
 @keyframes hark-countdown {

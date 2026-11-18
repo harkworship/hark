@@ -149,6 +149,22 @@ describe("Mono focus", () => {
   })
 })
 
+describe("Mono native chrome", () => {
+  it("draws scrollbars, spinners and select popups dark", () => {
+    expect(css).toMatch(/html \{[^}]*color-scheme: dark;/)
+  })
+
+  it("never edges a control with the --input fill, which is under 3:1 on a card", () => {
+    expect(contrast("input", "mono-surface-card", "booth")).toBeLessThan(3)
+    const dir = join(here, "../components")
+    for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+      if (!file.endsWith(".tsx")) continue
+      const src = readFileSync(join(dir, file), "utf8")
+      expect(src, file).not.toMatch(/\bborder-input\b/)
+    }
+  })
+})
+
 describe("Mono motion", () => {
   it("has the Figma durations and easings", () => {
     expect(token("duration-fast", "light")).toBe("140ms")

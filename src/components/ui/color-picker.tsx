@@ -32,7 +32,7 @@ export function ColorPickerWithOpacity({
           type="color"
           value={hex}
           onChange={(e) => onChange(buildColorWithOpacity(e.target.value, opacity))}
-          className="h-7 w-8 cursor-pointer rounded border border-input bg-transparent p-0.5"
+          className="h-7 w-8 cursor-pointer rounded border border-control-line bg-transparent p-0.5 hover:border-field-edge"
         />
         <Input
           value={hex}
