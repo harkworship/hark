@@ -52,7 +52,7 @@ import { NumberField, SliderRow, Stepper, SwitchRow, Tile } from "../fields"
 import { ColourPicker, Swatch } from "../colour-picker"
 import { documentColours } from "../colour"
 import { normalizeDeg } from "../geometry"
-import { act, liveText, patchSelected } from "./actions"
+import { act, liveText, patchSelected, refocusIfLost } from "./actions"
 import { TRANSITION_PRESETS, alignItems } from "./menus"
 import { useActiveSlide, useCurrentElements, useSelected } from "./hooks"
 import { studioUi, useStudioUi, type SidePanel } from "./studio-ui"
@@ -76,7 +76,10 @@ export function StudioSidePanel() {
   const panel = useStudioUi((s) => s.panel)
   const sel = useSelected()
   if (!panel) return null
-  const close = () => studioUi.openPanel(null)
+  const close = () => {
+    studioUi.openPanel(null)
+    refocusIfLost()
+  }
   const first = sel[0]
 
   let body: React.ReactNode = null
@@ -380,32 +383,26 @@ function PositionPanel({ sel }: { sel: SlideElement[] }) {
     <>
       <Section title="Arrange">
         <div className="grid grid-cols-2 gap-2">
-          <Button variant="secondary" size="sm" onClick={() => act.stack("forward")}>
-            <BringToFrontIcon /> Forward
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => act.stack("backward")}>
-            <SendToBackIcon /> Backward
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => act.stack("front")}>
-            <ArrowUpToLineIcon /> To front
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => act.stack("back")}>
-            <ArrowDownToLineIcon /> To back
-          </Button>
+          <PanelPill icon={BringToFrontIcon} onClick={() => act.stack("forward")}>
+            Bring forward
+          </PanelPill>
+          <PanelPill icon={SendToBackIcon} onClick={() => act.stack("backward")}>
+            Send backward
+          </PanelPill>
+          <PanelPill icon={ArrowUpToLineIcon} onClick={() => act.stack("front")}>
+            To front
+          </PanelPill>
+          <PanelPill icon={ArrowDownToLineIcon} onClick={() => act.stack("back")}>
+            To back
+          </PanelPill>
         </div>
       </Section>
       <Section title="Align to slide">
         <div className="grid grid-cols-3 gap-2">
           {alignItems(true).map((a) => (
-            <Button
-              key={a.label}
-              variant="secondary"
-              size="sm"
-              disabled={locked}
-              onClick={a.onSelect}
-            >
+            <PanelPill key={a.label} icon={a.icon} disabled={locked} onClick={a.onSelect}>
               {a.label}
-            </Button>
+            </PanelPill>
           ))}
         </div>
       </Section>
@@ -456,6 +453,24 @@ function PositionPanel({ sel }: { sel: SlideElement[] }) {
         helper="Locked items can't be moved or resized by accident."
       />
     </>
+  )
+}
+
+/** The outlined pill the Position panel uses for its one-click actions. */
+function PanelPill({
+  icon: Icon,
+  children,
+  ...props
+}: { icon?: LucideIcon; children: React.ReactNode } & React.ComponentProps<"button">) {
+  return (
+    <Button
+      variant="outline"
+      className="h-9 w-full justify-start gap-2 px-3 text-[13px] has-[>svg:first-child]:pl-3"
+      {...props}
+    >
+      {Icon && <Icon className="size-5" aria-hidden />}
+      {children}
+    </Button>
   )
 }
 

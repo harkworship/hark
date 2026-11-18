@@ -1,6 +1,11 @@
 /** Menu contents for the canvas and the toolbar "More" buttons. */
 import {
   AlignCenterHorizontalIcon,
+  AlignCenterVerticalIcon,
+  AlignEndHorizontalIcon,
+  AlignEndVerticalIcon,
+  AlignStartHorizontalIcon,
+  AlignStartVerticalIcon,
   ArrowDownToLineIcon,
   ArrowUpToLineIcon,
   BringToFrontIcon,
@@ -21,6 +26,7 @@ import {
   SquareDashedMousePointerIcon,
   Trash2Icon,
   UngroupIcon,
+  type LucideIcon,
 } from "lucide-react"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { MenuEntry, MenuSpec } from "../shell"
@@ -31,17 +37,21 @@ import { studioUi } from "./studio-ui"
 import { slideTitle } from "./ops"
 import { DEFAULT_TRANSITION, type TransitionType } from "@/types/transition"
 
-const ALIGN: { mode: AlignMode; label: string }[] = [
-  { mode: "left", label: "Left" },
-  { mode: "center", label: "Centre" },
-  { mode: "right", label: "Right" },
-  { mode: "top", label: "Top" },
-  { mode: "middle", label: "Middle" },
-  { mode: "bottom", label: "Bottom" },
+const ALIGN: { mode: AlignMode; label: string; icon: LucideIcon }[] = [
+  { mode: "left", label: "Left", icon: AlignStartVerticalIcon },
+  { mode: "center", label: "Centre", icon: AlignCenterVerticalIcon },
+  { mode: "right", label: "Right", icon: AlignEndVerticalIcon },
+  { mode: "top", label: "Top", icon: AlignStartHorizontalIcon },
+  { mode: "middle", label: "Middle", icon: AlignCenterHorizontalIcon },
+  { mode: "bottom", label: "Bottom", icon: AlignEndHorizontalIcon },
 ]
 
 export function alignItems(toSlide: boolean): MenuEntry[] {
-  return ALIGN.map((a) => ({ label: a.label, onSelect: () => act.align(a.mode, toSlide) }))
+  return ALIGN.map((a) => ({
+    label: a.label,
+    icon: a.icon,
+    onSelect: () => act.align(a.mode, toSlide),
+  }))
 }
 
 /** The menu for the current selection. */

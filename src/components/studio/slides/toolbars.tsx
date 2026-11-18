@@ -12,6 +12,7 @@ import {
   BaselineIcon,
   BlendIcon,
   BoldIcon,
+  CheckIcon,
   ChevronDownIcon,
   CropIcon,
   EllipsisIcon,
@@ -20,13 +21,12 @@ import {
   FrameIcon,
   GroupIcon,
   ItalicIcon,
-  ListIcon,
-  ListOrderedIcon,
   LockIcon,
   LockOpenIcon,
   MoveIcon,
   PaintBucketIcon,
   RepeatIcon,
+  RotateCcwIcon,
   SearchIcon,
   SlidersHorizontalIcon,
   SparklesIcon,
@@ -35,6 +35,7 @@ import {
   Volume2Icon,
   VolumeXIcon,
   WandSparklesIcon,
+  XIcon,
   type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -50,14 +51,15 @@ import type {
 import { cn } from "@/lib/utils"
 import {
   BarDivider,
+  Chip,
   FloatingBar,
   StudioMenu,
   StudioPopover,
   ToolButton,
   type MenuSpec,
 } from "../shell"
-import { SliderRow, Stepper } from "../fields"
-import { CROP_RATIOS, fitRatio } from "../crop"
+import { NumberField, SliderRow, Stepper } from "../fields"
+import { CROP_RATIOS, clampRect, fitRatio } from "../crop"
 import { act, liveText, patchSelected } from "./actions"
 import { alignItems, elementMenu } from "./menus"
 import { useSelected } from "./hooks"
@@ -164,7 +166,7 @@ function ColourButton({
       <Icon className="size-[16px]" aria-hidden />
       <span
         aria-hidden
-        className="h-[4px] w-5 rounded-full border border-hairline"
+        className="h-[4px] w-5 rounded-full border border-control-line"
         style={{ background: colour }}
       />
     </ToolButton>
@@ -176,22 +178,18 @@ const sliderStart = () => ps().snapshot()
 
 // Text
 
-const ALIGN_CYCLE: { id: TextElement["align"]; icon: LucideIcon; label: string }[] = [
+const ALIGN: { id: TextElement["align"]; icon: LucideIcon; label: string }[] = [
   { id: "left", icon: AlignLeftIcon, label: "Align left" },
   { id: "center", icon: AlignCenterIcon, label: "Align centre" },
   { id: "right", icon: AlignRightIcon, label: "Align right" },
   { id: "justify", icon: AlignJustifyIcon, label: "Justify" },
 ]
 
-const LIST_CYCLE: { id: NonNullable<TextElement["list"]>; label: string }[] = [
+const LISTS: { id: NonNullable<TextElement["list"]>; label: string }[] = [
   { id: "none", label: "No list" },
   { id: "bullet", label: "Bullets" },
   { id: "number", label: "Numbers" },
 ]
-
-function nextOf<T, I extends { id: T }>(list: I[], cur: T): I {
-  return list[(list.findIndex((x) => x.id === cur) + 1) % list.length]
-}
 
 const textOnly =
   (fn: (e: TextElement) => Partial<TextElement>) =>
@@ -216,9 +214,6 @@ function TextBar({ el, editing }: { el: TextElement; editing: boolean }) {
     editing && inline
       ? inline
       : { bold: el.fontWeight >= 600, italic: el.italic, underline: el.underline }
-  const align = ALIGN_CYCLE.find((a) => a.id === el.align) ?? ALIGN_CYCLE[0]
-  const list = el.list ?? "none"
-  const nextList = nextOf(LIST_CYCLE, list)
 
   const setFont = (fontFamily: string) => {
     if (liveText.current?.style("fontFamily", fontFamily)) return
@@ -241,12 +236,14 @@ function TextBar({ el, editing }: { el: TextElement; editing: boolean }) {
         onChange={setSize}
       />
       <BarDivider />
-      <ColourButton
-        label="Text colour"
-        icon={BaselineIcon}
-        colour={el.color}
-        onClick={() => studioUi.openColour("text")}
-      />
+      <ToolButton label="Text colour" onClick={() => studioUi.openColour("text")}>
+        <span
+          aria-hidden
+          className="size-4 rounded-full border border-control-line"
+          style={{ background: el.color }}
+        />
+        Colour
+      </ToolButton>
       <ToolButton
         label="Bold"
         tip="Bold  Ctrl B"
@@ -268,20 +265,7 @@ function TextBar({ el, editing }: { el: TextElement; editing: boolean }) {
         pressed={on.underline}
         onClick={() => toggleInline("underline", el)}
       />
-      <ToolButton
-        label={`${align.label}. Click for ${nextOf(ALIGN_CYCLE, el.align).label.toLowerCase()}.`}
-        tip={align.label}
-        icon={align.icon}
-        onClick={() => patchSelected(textOnly(() => ({ align: nextOf(ALIGN_CYCLE, el.align).id })))}
-      />
-      <ToolButton
-        label={`List: ${LIST_CYCLE.find((l) => l.id === list)!.label}. Click for ${nextList.label.toLowerCase()}.`}
-        tip={nextList.id === "none" ? "No list" : nextList.label}
-        icon={list === "number" ? ListOrderedIcon : ListIcon}
-        pressed={list !== "none"}
-        onClick={() => patchSelected(textOnly(() => ({ list: nextList.id })))}
-      />
-      <SpacingPopover el={el} />
+      <ParagraphPopover el={el} />
       <BarDivider />
       <PanelButton panel="effects" label="Effects" icon={SparklesIcon}>
         Effects
@@ -291,13 +275,38 @@ function TextBar({ el, editing }: { el: TextElement; editing: boolean }) {
   )
 }
 
-function SpacingPopover({ el }: { el: TextElement }) {
+/** Alignment, lists and spacing: the paragraph settings, folded into one popover. */
+function ParagraphPopover({ el }: { el: TextElement }) {
+  const align = ALIGN.find((a) => a.id === el.align) ?? ALIGN[0]
+  const list = el.list ?? "none"
   return (
     <StudioPopover
-      label="Spacing"
+      label="Paragraph"
       onOpenChange={(menuOpen) => studioUi.set({ menuOpen })}
-      trigger={<ToolButton label="Spacing" icon={SlidersHorizontalIcon} />}
+      trigger={<ToolButton label="Paragraph" tip="Align, lists and spacing" icon={align.icon} />}
     >
+      <div className="flex items-center justify-between gap-2" role="group" aria-label="Align">
+        {ALIGN.map((a) => (
+          <ToolButton
+            key={a.id}
+            label={a.label}
+            icon={a.icon}
+            pressed={el.align === a.id}
+            onClick={() => patchSelected(textOnly(() => ({ align: a.id })))}
+          />
+        ))}
+      </div>
+      <div className="mt-3 flex gap-1.5" role="group" aria-label="List">
+        {LISTS.map((l) => (
+          <Chip
+            key={l.id}
+            on={list === l.id}
+            onClick={() => patchSelected(textOnly(() => ({ list: l.id })))}
+          >
+            {l.label}
+          </Chip>
+        ))}
+      </div>
       <SliderRow
         label="Letter spacing"
         value={Math.round(el.letterSpacing)}
@@ -453,6 +462,17 @@ function CropBar() {
       crop: { ...crop, ratio: id, rect: value ? fitRatio(crop.rect, value, crop.full) : crop.rect },
     })
   }
+  // Typed sizes keep the picked shape and stay inside the photo.
+  const setSize = (key: "w" | "h", v: number) => {
+    const ratio = CROP_RATIOS.find((r) => r.id === crop.ratio)?.value ?? null
+    let { w, h } = crop.rect
+    if (key === "w") w = v
+    else h = v
+    if (ratio && key === "w") h = w / ratio
+    else if (ratio) w = h * ratio
+    const rect = clampRect({ ...crop.rect, w, h }, crop.full)
+    studioUi.set({ crop: { ...crop, rect: ratio ? fitRatio(rect, ratio, crop.full) : rect } })
+  }
   return (
     <FloatingBar label="Crop tools">
       <span className="px-3 text-[14px] font-medium text-text-2">Crop</span>
@@ -468,24 +488,50 @@ function CropBar() {
         </ToolButton>
       ))}
       <BarDivider />
-      <ToolButton
-        label="Reset crop"
-        tip="Show the whole photo"
+      <CropSize label="W" value={crop.rect.w} onCommit={(v) => setSize("w", v)} />
+      <span aria-hidden className="px-0.5 text-[13px] text-text-3">
+        ×
+      </span>
+      <CropSize label="H" value={crop.rect.h} onCommit={(v) => setSize("h", v)} />
+      <BarDivider />
+      <Button
+        variant="outline"
+        size="sm"
         onClick={() => studioUi.set({ crop: { ...crop, rect: { ...crop.full, x: 0, y: 0 } } })}
       >
+        <RotateCcwIcon />
         Reset
-      </ToolButton>
-      <ToolButton label="Cancel crop" tip="Cancel  Esc" onClick={act.cancelCrop}>
+      </Button>
+      <Button variant="outline" size="sm" className="ml-1" onClick={act.cancelCrop}>
+        <XIcon />
         Cancel
-      </ToolButton>
-      <Button
-        size="sm"
-        className="ml-1 rounded-full focus-visible:shadow-focus"
-        onClick={act.applyCrop}
-      >
+      </Button>
+      <Button size="sm" className="ml-1" onClick={act.applyCrop}>
+        <CheckIcon />
         Apply crop
       </Button>
     </FloatingBar>
+  )
+}
+
+/** A small number box for the crop size, in slide pixels. */
+function CropSize({
+  label,
+  value,
+  onCommit,
+}: {
+  label: string
+  value: number
+  onCommit: (v: number) => void
+}) {
+  return (
+    <NumberField
+      label={label}
+      value={value}
+      min={16}
+      onCommit={onCommit}
+      className="h-9 w-[92px] bg-control-hover px-2.5"
+    />
   )
 }
 
@@ -613,8 +659,8 @@ function MultiBar({ sel }: { sel: SlideElement[] }) {
         title={sel.length < 3 ? "Pick three or more items" : undefined}
         onOpenChange={menu}
         trigger={
-          <ToolButton label="Space evenly">
-            Spacing <ChevronDownIcon className="size-4 text-text-3" aria-hidden />
+          <ToolButton label="Distribute">
+            Distribute <ChevronDownIcon className="size-4 text-text-3" aria-hidden />
           </ToolButton>
         }
       />
@@ -634,10 +680,12 @@ function MultiBar({ sel }: { sel: SlideElement[] }) {
       )}
       <ToolButton
         label={allLocked ? "Unlock" : "Lock"}
+        tip={allLocked ? "Unlock  Ctrl Shift L" : "Lock  Ctrl Shift L"}
         icon={allLocked ? LockOpenIcon : LockIcon}
-        pressed={allLocked}
         onClick={act.lock}
-      />
+      >
+        {allLocked ? "Unlock" : "Lock"}
+      </ToolButton>
       <PanelButton panel="animate" label="Animate" icon={WandSparklesIcon} />
       <MoreButton />
     </FloatingBar>
@@ -673,7 +721,7 @@ function SlideBar() {
         Background
       </ToolButton>
       <ToolButton
-        label="Backgrounds"
+        label="More backgrounds"
         tip="Colours, gradients, photos and video loops"
         onClick={() => studioUi.openTab("background")}
       >

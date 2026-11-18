@@ -148,7 +148,7 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
     whiteSpace: "pre-wrap",
     wordBreak: "break-word",
     caretColor: "var(--color-action)",
-    outline: `${2 / k}px solid var(--color-action)`,
+    outline: `${2 / k}px solid var(--color-chalk)`,
     ...textEffectStyle(el.effect, el.color, el.fontSize),
   }
 
