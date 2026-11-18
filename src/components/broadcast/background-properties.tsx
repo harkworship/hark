@@ -261,7 +261,7 @@ function ImageSection() {
                 update("background.image.tint", null)
               }
             }}
-            className="h-4 w-4 rounded border-input accent-primary"
+           
           />
         </div>
 
@@ -361,7 +361,7 @@ function VideoSection() {
           type="checkbox"
           checked={video.loop}
           onChange={(e) => update("background.video.loop", e.target.checked)}
-          className="h-4 w-4 rounded border-input accent-primary"
+         
         />
       </div>
 
@@ -371,7 +371,7 @@ function VideoSection() {
           type="checkbox"
           checked={video.mute}
           onChange={(e) => update("background.video.mute", e.target.checked)}
-          className="h-4 w-4 rounded border-input accent-primary"
+         
         />
       </div>
     </div>
@@ -410,7 +410,7 @@ function TextBoxSection() {
               update("textBox.opacity", 0.5)
             }
           }}
-          className="h-4 w-4 rounded border-input accent-primary"
+         
         />
       </div>
 

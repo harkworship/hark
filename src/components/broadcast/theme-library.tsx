@@ -252,7 +252,7 @@ export function ThemeLibrary() {
         onValueChange={(value) => setFilter(value as FilterTab)}
         className="shrink-0 px-3 pb-4"
       >
-        <TabsList className="h-7 w-full">
+        <TabsList className="w-full">
           <TabsTrigger value="all" className="capitalize">
             all
           </TabsTrigger>
