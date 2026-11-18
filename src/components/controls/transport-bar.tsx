@@ -41,7 +41,7 @@ export function TransportBar() {
           variant="ghost"
           size="icon-sm"
           title={programCountdown ? "Stop the countdown" : "Start a pre-service countdown"}
-          className={programCountdown ? "text-amber-500" : undefined}
+          className={programCountdown ? "text-warning" : undefined}
           onClick={() =>
             programCountdown ? useBroadcastStore.getState().stopCountdown() : setCountdownOpen(true)
           }

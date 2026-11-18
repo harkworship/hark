@@ -331,7 +331,7 @@ function MediaThumb({
   if (missing) {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-muted/40 text-center">
-        <AlertTriangleIcon className="size-4 text-amber-500" />
+        <AlertTriangleIcon className="size-4 text-warning" />
         <span className="px-1 text-[0.5625rem] text-muted-foreground">File missing</span>
       </div>
     )

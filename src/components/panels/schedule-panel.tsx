@@ -72,7 +72,7 @@ function ScheduleRow({
       className={cn(
         "group flex h-10 cursor-pointer items-center gap-2 rounded-md px-2 transition-colors",
         isHighlighted
-          ? "animate-pulse border border-amber-500/40 bg-amber-500/15"
+          ? "animate-pulse border border-warning/40 bg-warning/15"
           : isLive
             ? "border border-glacier-500/50 bg-glacier-500/10"
             : isActive
