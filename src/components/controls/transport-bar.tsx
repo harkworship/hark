@@ -52,6 +52,7 @@ export function TransportBar() {
           variant="ghost"
           size="icon-sm"
           title={mode === "booth" ? "Switch to Light" : "Switch to Booth"}
+          aria-label={mode === "booth" ? "Switch to Light" : "Switch to Booth"}
           onClick={toggleMode}
         >
           {mode === "booth" ? <SunIcon className="size-3.5" /> : <MoonIcon className="size-3.5" />}

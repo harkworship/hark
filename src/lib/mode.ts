@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react"
  * Light (grey canvas) or Booth (dark canvas for dim rooms). Cards stay black
  * in both, so the `dark` class on <html> never changes. The mode is a
  * `data-mode` attribute that index.css keys the canvas tokens on.
+ * public/mode-boot.js sets it before first paint; this module keeps it.
  */
 export type Mode = "light" | "booth"
 
@@ -21,12 +22,10 @@ function read(): Mode {
 let mode: Mode = read()
 
 function paint() {
-  const root = document.documentElement
-  if (mode === "booth") root.dataset.mode = "booth"
-  else delete root.dataset.mode
+  document.documentElement.dataset.mode = mode
 }
 
-/** Call once before the first render so the canvas never flashes. */
+/** Call once at startup, in case the boot script could not run. */
 export function applyMode() {
   paint()
 }

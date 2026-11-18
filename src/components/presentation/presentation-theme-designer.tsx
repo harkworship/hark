@@ -279,7 +279,7 @@ function ThemeRow({
               e.stopPropagation()
               store.deleteTheme(theme.id)
             }}
-            className="shrink-0 text-muted-foreground hover:text-red-400"
+            className="shrink-0 text-muted-foreground hover:text-warning"
           >
             <Trash2Icon className="size-3" />
           </button>

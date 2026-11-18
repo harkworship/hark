@@ -11,7 +11,7 @@ function Switch({ className, ...props }: React.ComponentProps<typeof SwitchPrimi
       className={cn(
         "peer inline-flex h-8 w-[52px] shrink-0 cursor-pointer items-center rounded-full p-1 transition-colors outline-none focus-visible:shadow-focus disabled:cursor-not-allowed disabled:opacity-40",
         "data-[state=checked]:bg-action data-[state=checked]:hover:bg-action-hover",
-        "data-[state=unchecked]:bg-control data-[state=unchecked]:shadow-[inset_0_0_0_1px_var(--color-hairline)] data-[state=unchecked]:hover:bg-control-hover data-[state=unchecked]:focus-visible:shadow-focus",
+        "data-[state=unchecked]:bg-control data-[state=unchecked]:shadow-[inset_0_0_0_1px_var(--color-control-line)] data-[state=unchecked]:hover:bg-control-hover data-[state=unchecked]:focus-visible:shadow-focus",
         className,
       )}
       {...props}
