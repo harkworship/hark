@@ -189,12 +189,14 @@ export function SearchPanel() {
     setChapter(navChapter)
   }, [])
 
+  // Each navigation, and each passage cued from the quick box, gets an id. Only
+  // the latest may cue when its chapter arrives, so a late reply never replaces
+  // something the operator submitted after it.
+  const cueRequestRef = useRef(0)
+
   // Navigate when a detection or a Present click sets pendingNavigation.
   useEffect(() => {
     let lastHandledKey: string | null = null
-    // Each navigation gets an id. Only the latest one may select a verse or
-    // clear pendingNavigation when its chapter arrives.
-    let latest = 0
 
     const unsubscribe = useBibleStore.subscribe((state) => {
       const pendingNavigation = state.pendingNavigation
@@ -203,7 +205,13 @@ export function SearchPanel() {
         return
       }
 
-      const { bookNumber, chapter: navChapter, verse: navVerse, cue = true } = pendingNavigation
+      const {
+        bookNumber,
+        chapter: navChapter,
+        verse: navVerse,
+        cue = true,
+        focus = false,
+      } = pendingNavigation
       const pendingKey = `${bookNumber}:${navChapter}:${navVerse}`
       if (pendingKey === lastHandledKey) return
 
@@ -211,7 +219,9 @@ export function SearchPanel() {
       if (!book) return
 
       lastHandledKey = pendingKey
-      const id = ++latest
+      const id = ++cueRequestRef.current
+      const isLatest = () => id === cueRequestRef.current
+      const focusedAtRequest = document.activeElement
       applyNavigationSelection(book, navChapter)
 
       // Load the chapter, then select and scroll to the verse.
@@ -219,7 +229,7 @@ export function SearchPanel() {
         .loadChapter(bookNumber, navChapter)
         .then((verses) => {
           // A newer navigation, or a chapter picked by hand, owns the panel now.
-          if (id !== latest || useBibleStore.getState().currentChapter !== verses) return
+          if (!isLatest() || useBibleStore.getState().currentChapter !== verses) return
           const target = verses.find((v) => v.verse === navVerse)
           if (target) {
             setSelectedVerseId(target.id)
@@ -229,15 +239,20 @@ export function SearchPanel() {
               .getElementById(`verse-${target.id}`)
               ?.scrollIntoView({ behavior: "smooth", block: "center" })
           }
-          // Only the operator's own navigation takes focus, and never out of a
-          // field being typed in. The quick box navigates while the operator is
-          // still typing, and a slow chapter load would otherwise move focus
-          // mid-word so the next Enter takes the half-typed verse.
-          if (cue && !isTextField(document.activeElement)) panelRef.current?.focus()
+          // Only an explicit navigation takes focus, and only if the operator
+          // has not moved focus while the chapter loaded. Otherwise a late
+          // reply could pull focus off a button, so the next Space would take
+          // the verse instead of pressing it. The element that had focus may
+          // have closed, like a picked suggestion, which leaves focus on body.
+          const active = document.activeElement
+          const unmoved =
+            active === focusedAtRequest ||
+            (active === document.body && !focusedAtRequest?.isConnected)
+          if (focus && unmoved && !isTextField(active)) panelRef.current?.focus()
         })
         .catch(console.error)
         .finally(() => {
-          if (id === latest) useBibleStore.getState().setPendingNavigation(null)
+          if (isLatest()) useBibleStore.getState().setPendingNavigation(null)
         })
     })
 
@@ -459,7 +474,9 @@ export function SearchPanel() {
       }
 
       // Enter on a range like "John 3:16-21" presents the whole passage. The
-      // navigation effect has already staged a single verse.
+      // navigation effect has already staged a single verse, or is still
+      // loading it. The passage takes the next request id, so that late
+      // single verse cannot replace it.
       if (e.key === "Enter") {
         e.preventDefault()
         const parsed = parseReference(quickInput, books)
@@ -468,7 +485,10 @@ export function SearchPanel() {
           parsed.endVerse != null &&
           parsed.endVerse > parsed.startVerse
         ) {
+          const id = ++cueRequestRef.current
+          useBibleStore.getState().setPendingNavigation(null)
           const present = (chapterVerses: Verse[]) => {
+            if (id !== cueRequestRef.current) return
             const verses = chapterVerses.filter(
               (v) => v.verse >= parsed.startVerse! && v.verse <= parsed.endVerse!,
             )
@@ -508,6 +528,7 @@ export function SearchPanel() {
       bookNumber: verse.book_number,
       chapter: verse.chapter,
       verse: verse.verse,
+      focus: true,
     })
     setQuickInput("")
     setShowQuickVerses(false)

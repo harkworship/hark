@@ -14,6 +14,12 @@ interface PendingNavigation {
    * something newer.
    */
   cue?: boolean
+  /**
+   * True for the operator's own navigation, like a Present click. The panel
+   * takes focus when the chapter lands, but only if focus has not moved since
+   * the request. Typing in the quick box never sets it.
+   */
+  focus?: boolean
 }
 
 interface BibleState {

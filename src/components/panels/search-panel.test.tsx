@@ -26,10 +26,23 @@ function chapter(n: number): Verse[] {
   }))
 }
 
+// With holdNextChapter set, the next get_chapter reply waits for release().
+// The Bible panel asks first when a reference is typed, before the quick box
+// list, so this holds the panel's lookup and lets the list's go through.
+let holdNextChapter = false
+let release: () => void = () => {}
+
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: { chapter: number }) => {
     if (cmd === "list_books") return Promise.resolve([john])
-    if (cmd === "get_chapter") return Promise.resolve(chapter(args!.chapter))
+    if (cmd === "get_chapter") {
+      const verses = chapter(args!.chapter)
+      if (!holdNextChapter) return Promise.resolve(verses)
+      holdNextChapter = false
+      return new Promise<Verse[]>((resolve) => {
+        release = () => resolve(verses)
+      })
+    }
     if (cmd === "list_translations") return Promise.resolve([])
     return Promise.resolve(null)
   },
@@ -41,9 +54,36 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { useBibleStore } from "@/stores/bible-store"
+import { useScheduleStore } from "@/stores/schedule-store"
 import { SearchPanel } from "./search-panel"
 
 const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
+
+function quickBox(): HTMLInputElement {
+  return document.querySelector<HTMLInputElement>('input[placeholder^="Type"]')!
+}
+
+/** Type into the quick box the way React sees a keystroke. */
+function type(value: string) {
+  const input = quickBox()
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+  act(() => {
+    setValue.call(input, value)
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+}
+
+function press(key: string) {
+  act(() => {
+    quickBox().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }))
+  })
+}
+
+function bookSearchButton(): HTMLButtonElement {
+  return [...document.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("Book search"),
+  )!
+}
 
 describe("Bible panel navigation", () => {
   let root: Root
@@ -52,7 +92,9 @@ describe("Bible panel navigation", () => {
   beforeEach(async () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     Element.prototype.scrollIntoView = () => {}
+    holdNextChapter = false
     useBibleStore.setState({ selectedVerse: null, currentChapter: [], pendingNavigation: null })
+    useScheduleStore.setState({ cuedItem: null })
     document.body.innerHTML = ""
     field = document.body.appendChild(document.createElement("input"))
     root = createRoot(document.body.appendChild(document.createElement("div")))
@@ -88,10 +130,80 @@ describe("Bible panel navigation", () => {
   it("takes focus when the operator navigates from outside a field", async () => {
     field.blur()
     act(() =>
-      useBibleStore.getState().setPendingNavigation({ bookNumber: 43, chapter: 3, verse: 16 }),
+      useBibleStore
+        .getState()
+        .setPendingNavigation({ bookNumber: 43, chapter: 3, verse: 16, focus: true }),
     )
     await settle()
 
     expect(document.activeElement?.getAttribute("data-slot")).toBe("search-panel")
+  })
+
+  it("leaves focus on the button the operator tabbed to while a typed reference loads", async () => {
+    quickBox().focus()
+    holdNextChapter = true
+    type("John 3:16")
+    await settle()
+
+    const button = bookSearchButton()
+    button.focus()
+    release()
+    await settle()
+
+    expect(useBibleStore.getState().selectedVerse?.verse).toBe(16)
+    expect(document.activeElement).toBe(button)
+  })
+
+  it("does not take focus when the operator moved it during an explicit navigation", async () => {
+    field.blur()
+    holdNextChapter = true
+    act(() =>
+      useBibleStore
+        .getState()
+        .setPendingNavigation({ bookNumber: 43, chapter: 3, verse: 16, focus: true }),
+    )
+    const button = bookSearchButton()
+    button.focus()
+    release()
+    await settle()
+
+    expect(useBibleStore.getState().selectedVerse?.verse).toBe(16)
+    expect(document.activeElement).toBe(button)
+  })
+
+  it("takes focus after a picked suggestion closes the list", async () => {
+    quickBox().focus()
+    type("John 3")
+    await settle()
+    const pick = [...document.querySelectorAll("button")].find((b) =>
+      b.textContent?.startsWith("16"),
+    )!
+    holdNextChapter = true
+    pick.focus()
+    act(() => pick.click())
+    await settle()
+    expect(pick.isConnected).toBe(false)
+    release()
+    await settle()
+
+    expect(useBibleStore.getState().selectedVerse?.verse).toBe(16)
+    expect(document.activeElement?.getAttribute("data-slot")).toBe("search-panel")
+  })
+
+  it("keeps a submitted passage in Preview when the typed verse's chapter lands late", async () => {
+    quickBox().focus()
+    holdNextChapter = true
+    type("John 3:16")
+    await settle()
+    type("John 3:16-19")
+    await settle()
+    press("Enter")
+    await settle()
+    expect(useScheduleStore.getState().cuedItem).toMatchObject({ reference: "John 3:16–19" })
+
+    release()
+    await settle()
+
+    expect(useScheduleStore.getState().cuedItem).toMatchObject({ reference: "John 3:16–19" })
   })
 })

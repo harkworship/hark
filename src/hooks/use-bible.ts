@@ -118,7 +118,7 @@ export const bibleActions = {
   semanticSearch,
   loadCrossReferences,
   navigateToVerse: (bookNumber: number, chapter: number, verse: number) =>
-    useBibleStore.getState().setPendingNavigation({ bookNumber, chapter, verse }),
+    useBibleStore.getState().setPendingNavigation({ bookNumber, chapter, verse, focus: true }),
   selectVerse: (verse: Verse | null) => {
     useBibleStore.getState().selectVerse(verse)
     // Selecting a verse by click, arrow keys, detection or queue cues it into
