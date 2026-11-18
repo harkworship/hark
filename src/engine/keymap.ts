@@ -42,6 +42,8 @@ function onFocusIn(e: FocusEvent): void {
 
 function onPointerDown(): void {
   tabPending = false
+  // A click on the control Tab already reached moves no focus, so no focusin clears it.
+  tabbedTo = null
 }
 
 function onKeyUp(e: KeyboardEvent): void {

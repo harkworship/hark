@@ -82,6 +82,16 @@ describe("operator keys", () => {
     expect(take).toHaveBeenCalledTimes(1)
   })
 
+  it("takes on Space after a click on the button Tab had already reached", () => {
+    const b = button()
+    tabTo(b)
+    // Clicking the focused button fires no focusin.
+    b.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    press(b, { code: "Space", key: " " })
+    press(b, { code: "Enter", key: "Enter" })
+    expect(take).toHaveBeenCalledTimes(2)
+  })
+
   it("takes on Space when a closing dialog puts focus back on the button that opened it", () => {
     const trigger = button()
     trigger.dispatchEvent(new Event("pointerdown", { bubbles: true }))
