@@ -187,7 +187,7 @@ export function DetectionsPanel() {
   return (
     <div
       data-slot="detections-panel"
-      className="flex h-full flex-col overflow-hidden rounded-lg border border-border bg-card"
+      className="flex h-full flex-col overflow-hidden rounded-lg border border-card-edge bg-card"
     >
       <PanelHeader title="AI detections">
         <button

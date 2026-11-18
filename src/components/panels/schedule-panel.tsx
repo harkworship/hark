@@ -13,7 +13,7 @@ import {
   XIcon,
   GripVerticalIcon,
 } from "lucide-react"
-import { useScheduleStore, scheduleActions } from "@/stores"
+import { useScheduleStore, scheduleActions, useLiveOnAir } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { ScheduleItem, Song } from "@/types"
 
@@ -74,7 +74,7 @@ function ScheduleRow({
         isHighlighted
           ? "animate-pulse border border-hear/50 bg-hear/15"
           : isLive
-            ? "border border-live/60 bg-live/10"
+            ? "border border-live bg-live/10"
             : isActive
               ? "border border-sel-edge/50 bg-sel/10"
               : "border border-transparent hover:bg-muted/50",
@@ -116,6 +116,7 @@ export function SchedulePanel() {
   const items = useScheduleStore((s) => s.items)
   const activeItemId = useScheduleStore((s) => s.activeItemId)
   const liveItemId = useScheduleStore((s) => s.liveItem?.id ?? null)
+  const onAir = useLiveOnAir()
   const highlightedId = useScheduleStore((s) => s.highlightedId)
   const [dragIndex, setDragIndex] = useState<number | null>(null)
 
@@ -181,7 +182,7 @@ export function SchedulePanel() {
   return (
     <div
       data-slot="schedule-panel"
-      className="flex flex-col overflow-hidden rounded-lg border border-border bg-card"
+      className="flex flex-col overflow-hidden rounded-lg border border-card-edge bg-card"
     >
       <PanelHeader title="Schedule">
         <div className="flex items-center gap-2">
@@ -212,7 +213,7 @@ export function SchedulePanel() {
               item={item}
               index={idx}
               isActive={item.id === activeItemId}
-              isLive={item.id === liveItemId}
+              isLive={onAir && item.id === liveItemId}
               isHighlighted={item.id === highlightedId}
               onDragStart={setDragIndex}
               onDragOver={(e) => e.preventDefault()}

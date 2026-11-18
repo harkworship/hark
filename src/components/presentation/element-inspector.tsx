@@ -19,7 +19,7 @@ import {
 } from "lucide-react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { Input, fieldClass } from "@/components/ui/input"
 import { Slider } from "@/components/ui/slider"
 import {
   Select,
@@ -565,7 +565,7 @@ function TextProps({ el }: { el: TextElement }) {
           value={el.text}
           onChange={(e) => set({ text: e.target.value })}
           rows={3}
-          className="w-full rounded-md border border-input bg-background p-2 text-xs"
+          className={cn(fieldClass, "p-2 text-xs")}
         />
       )}
       <Field label="Font">

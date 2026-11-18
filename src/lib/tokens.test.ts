@@ -1,9 +1,14 @@
+// @vitest-environment jsdom
 /// <reference types="node" />
 // Read from disk: Vitest replaces imported CSS, even ?raw, with an empty string.
-import { readFileSync } from "node:fs"
+import { readFileSync, readdirSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
-const css = readFileSync(new URL("../index.css", import.meta.url), "utf8")
+// Vite rewrites new URL(..., import.meta.url) under jsdom, so build the path by hand.
+const here = dirname(fileURLToPath(import.meta.url))
+const css = readFileSync(join(here, "../index.css"), "utf8")
 
 /** The body of the first block that opens with `head {`. */
 function block(head: string): string {
@@ -34,28 +39,36 @@ function token(name: string, mode: Mode): string {
   throw new Error(`--${name} is not set`)
 }
 
+type RGB = [number, number, number]
+
 function rgb(hex: string): [number, number, number, number] {
   const n = (i: number) => parseInt(hex.slice(i, i + 2), 16) / 255
   return [n(1), n(3), n(5), hex.length === 9 ? n(7) : 1]
 }
 
+/** A token's colour. A Tailwind-style "/50" suffix scales its opacity. */
+function paint(spec: string, mode: Mode): [number, number, number, number] {
+  const [name, pct] = spec.split("/")
+  const [r, g, b, a] = rgb(token(name!, mode))
+  return [r, g, b, pct ? (a * Number(pct)) / 100 : a]
+}
+
 /** Lay a colour that may have alpha over a solid one. */
-function over(top: string, under: string): [number, number, number] {
-  const [r, g, b, a] = rgb(top)
-  const [R, G, B] = rgb(under)
+function over([r, g, b, a]: [number, number, number, number], [R, G, B]: RGB): RGB {
   return [r * a + R * (1 - a), g * a + G * (1 - a), b * a + B * (1 - a)]
 }
 
-function luminance([r, g, b]: [number, number, number]): number {
+function luminance([r, g, b]: RGB): number {
   const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
 }
 
-/** Contrast of a token on another, in one mode. The back must be solid. */
+/** Contrast of a token on another, in one mode. A see-through back sits on the card. */
 function contrast(front: string, back: string, mode: Mode): number {
-  const bg = token(back, mode)
-  const a = luminance(over(token(front, mode), bg))
-  const b = luminance(over(bg, bg))
+  const card = over(paint("mono-surface-card", mode), [0, 0, 0])
+  const bg = over(paint(back, mode), card)
+  const a = luminance(over(paint(front, mode), bg))
+  const b = luminance(bg)
   const [hi, lo] = a > b ? [a, b] : [b, a]
   return (hi + 0.05) / (lo + 0.05)
 }
@@ -85,6 +98,11 @@ const TEXT: [string, string][] = [
   ["color-hear", "mono-surface-card"],
   ["color-warning", "mono-surface-card"],
   ["color-warning", "popover"],
+  // Labels on a live or cued row, whose wash sits on the card.
+  ["color-live", "color-live/10"],
+  ["color-text", "color-live/10"],
+  ["color-text-2", "color-sel/10"],
+  ["color-sel-muted", "color-sel"],
 ]
 
 /** Control edges that must reach 3:1, as [edge, background]. */
@@ -95,6 +113,9 @@ const EDGES: [string, string][] = [
   ["color-field-edge", "mono-control-dark"],
   ["color-action", "mono-surface-card"],
   ["mono-selection-fill", "mono-surface-card"],
+  // On-air rows and tiles, and the cued row beside them.
+  ["color-live", "mono-surface-card"],
+  ["color-sel-edge/50", "mono-surface-card"],
 ]
 
 describe.each(["light", "booth"] as const)("Mono tokens in %s", (mode) => {
@@ -135,8 +156,28 @@ describe("Mono motion", () => {
     expect(token("ease-standard", "light")).toBe("cubic-bezier(0.2, 0, 0, 1)")
   })
 
-  it("stops pulses and entrances under reduced motion", () => {
-    const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"))
-    expect(reduced).toMatch(/\.animate-pulse,[\s\S]*?animation: none !important/)
+  it("stops pulses and entrances under reduced motion, variant classes too", () => {
+    const rule = css.match(
+      /@media \(prefers-reduced-motion: reduce\) \{([^{]+)\{\s*animation: none !important;/,
+    )
+    expect(rule).not.toBeNull()
+    const selector = rule![1]!.trim()
+
+    // Every animation class the controls use, such as data-open:animate-in.
+    const dir = join(here, "../components")
+    const used = new Set<string>()
+    for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+      if (!file.endsWith(".tsx")) continue
+      const src = readFileSync(join(dir, file), "utf8")
+      for (const m of src.matchAll(/[\w:[\]=-]*animate-(?:in|out|pulse|ping|spin)\b/g)) {
+        used.add(m[0])
+      }
+    }
+    expect(used).toContain("data-open:animate-in")
+    for (const cls of used) {
+      const el = document.createElement("div")
+      el.className = cls
+      expect(el.matches(selector), cls).toBe(true)
+    }
   })
 })

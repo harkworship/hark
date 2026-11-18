@@ -70,6 +70,17 @@ describe("Button", () => {
     )
     expect(leadingIcon(el)).not.toBeNull()
   })
+
+  it("gives outline circles the 3:1 control edge", () => {
+    const el = render(
+      <Button variant="outline" size="icon">
+        <svg />
+      </Button>,
+    )
+    const cls = el.querySelector("button")!.className
+    expect(cls).toContain("border-control-line")
+    expect(cls).not.toContain("border-ghost")
+  })
 })
 
 describe("Switch", () => {
@@ -136,6 +147,10 @@ describe("Tabs", () => {
     )
     expect(media.className).toContain("data-active:bg-sel")
     expect(media.className).toContain("data-active:text-sel-text")
+    // Tab from the list lands on the panel, so it needs the focus ring.
+    const panel = el.querySelector('[role="tabpanel"][data-state="active"]')!
+    expect(panel.getAttribute("tabindex")).toBe("0")
+    expect(panel.className).toContain("focus-visible:shadow-focus")
   })
 })
 

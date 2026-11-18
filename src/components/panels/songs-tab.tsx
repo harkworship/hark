@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils"
 import { visibleHymnals } from "@/lib/hymnal-visibility"
 import { useSongs } from "@/hooks/use-songs"
 import { useSongStore } from "@/stores/song-store"
-import { useScheduleStore, scheduleActions } from "@/stores"
+import { useScheduleStore, scheduleActions, useLiveOnAir } from "@/stores"
 import { ManageHymnalsDialog } from "@/components/panels/manage-hymnals-dialog"
 import { pairSections } from "@/lib/hymn-pairing"
 
@@ -37,6 +37,19 @@ export function SongsTab() {
   const [query, setQuery] = useState("")
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [manageOpen, setManageOpen] = useState(false)
+  // Clicking a stanza only cues it. It turns red once Program shows it and
+  // stops being red when the screen is blacked or cleared.
+  const liveItem = useScheduleStore((s) => s.liveItem)
+  const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
+  const onAir = useLiveOnAir()
+  const liveSectionIndex =
+    onAir &&
+    liveItem?.kind === "song" &&
+    selectedSong &&
+    liveItem.songId === selectedSong.id &&
+    (liveItem.hymnalSlug ?? "sda") === selectedSong.hymnalSlug
+      ? liveSlideIndex
+      : -1
 
   // Which sibling stanza goes with each primary stanza. It calls the same
   // function with the same inputs as the projection, so the two always agree.
@@ -231,19 +244,27 @@ export function SongsTab() {
                 }}
                 className={cn(
                   "flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors",
-                  idx === activeSectionIndex
-                    ? "border-sel-edge/50 bg-sel/10"
-                    : "border-border hover:bg-muted/50",
+                  idx === liveSectionIndex
+                    ? "border-live bg-live/10"
+                    : idx === activeSectionIndex
+                      ? "border-sel-edge/50 bg-sel/10"
+                      : "border-border hover:bg-muted/50",
                 )}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-[0.625rem] font-medium tracking-wider text-muted-foreground uppercase">
                     {section.label}
                   </span>
-                  {idx === activeSectionIndex && (
-                    <span className="text-[0.625rem] font-semibold tracking-wider text-text-2 uppercase">
-                      In preview
+                  {idx === liveSectionIndex ? (
+                    <span className="text-[0.625rem] font-semibold tracking-wider text-live uppercase">
+                      Live
                     </span>
+                  ) : (
+                    idx === activeSectionIndex && (
+                      <span className="text-[0.625rem] font-semibold tracking-wider text-text-2 uppercase">
+                        In preview
+                      </span>
+                    )
                   )}
                 </div>
                 {(() => {

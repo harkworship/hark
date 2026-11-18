@@ -245,13 +245,14 @@
     box-shadow: 0 0 0 2px var(--color-ink);
   }
   /* Pulses and entrances stop for people who ask for less motion. The
+     attribute selectors catch variant classes like data-open:animate-in. The
      countdown bar keeps running, because it carries information. */
   @media (prefers-reduced-motion: reduce) {
     .animate-pulse,
     .animate-ping,
     .animate-spin,
-    .animate-in,
-    .animate-out {
+    [class*="animate-in"],
+    [class*="animate-out"] {
       animation: none !important;
     }
     *,

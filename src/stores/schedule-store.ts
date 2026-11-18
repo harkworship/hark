@@ -406,6 +406,28 @@ function liveGoto(item: ScheduleItem, index: number): void {
     .setProgram(slide.render, slide.media ?? null, slide.slide ?? null, themeKindOf(item))
 }
 
+type ProgramState = ReturnType<typeof useBroadcastStore.getState>
+
+/**
+ * Whether Program is showing `item` right now. Black, Clear and a countdown
+ * keep the live item as the strip's cursor but take it off air, so the red
+ * on-air markers follow this and not `liveItem` alone.
+ */
+export function programShows(s: ProgramState, item: ScheduleItem | null): boolean {
+  if (!item || s.programCountdown) return false
+  if (item.kind === "media") return s.programMedia?.id === item.media.id
+  if (item.kind === "presentation") {
+    return !!s.programSlide && item.slides.some((slide) => slide.id === s.programSlide?.id)
+  }
+  return !!s.program && !s.programSlide && !s.programMedia && s.programKind === themeKindOf(item)
+}
+
+/** True while the live item is on the output. */
+export function useLiveOnAir(): boolean {
+  const liveItem = useScheduleStore((s) => s.liveItem)
+  return useBroadcastStore((s) => programShows(s, liveItem))
+}
+
 export const scheduleActions = {
   /** Cue a Bible verse into Preview. */
   cueVerse: (verse: Verse, reference: string) => cueItem(verseItem(verse, reference), 0),

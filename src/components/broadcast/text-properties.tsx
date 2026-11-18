@@ -275,7 +275,7 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
             onChange={(e) =>
               update(`${prefix}.color`, buildColorWithOpacity(e.target.value, colorOpacity))
             }
-            className="h-7 w-8 cursor-pointer rounded border border-input bg-transparent p-0.5"
+            className="h-7 w-8 cursor-pointer rounded border border-control-line bg-transparent p-0.5"
           />
           <Input
             value={colorHex}
@@ -433,7 +433,7 @@ function VerseProperties() {
                       buildColorWithOpacity(e.target.value, shadowColor.opacity),
                     )
                   }
-                  className="h-7 w-8 cursor-pointer rounded border border-input bg-transparent p-0.5"
+                  className="h-7 w-8 cursor-pointer rounded border border-control-line bg-transparent p-0.5"
                 />
                 <Input
                   value={shadowColor.hex}
@@ -510,7 +510,7 @@ function VerseProperties() {
                   type="color"
                   value={outlineColor.hex}
                   onChange={(e) => update("verseText.outline.color", e.target.value)}
-                  className="h-7 w-8 cursor-pointer rounded border border-input bg-transparent p-0.5"
+                  className="h-7 w-8 cursor-pointer rounded border border-control-line bg-transparent p-0.5"
                 />
                 <Input
                   value={outlineColor.hex}

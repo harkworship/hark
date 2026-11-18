@@ -244,7 +244,7 @@ function ThemeRow({
       onClick={() => store.openThemeDesigner(theme.id)}
       className={cn(
         "group cursor-pointer overflow-hidden rounded-md border transition-colors",
-        active ? "border-primary" : "border-border hover:border-primary/50",
+        active ? "border-sel-edge" : "border-border hover:border-primary/50",
       )}
     >
       <div className="relative aspect-video bg-black">

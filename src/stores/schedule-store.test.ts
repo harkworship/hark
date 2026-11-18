@@ -15,7 +15,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn().mockResolvedValue({ get: vi.fn(), set: vi.fn(), save: vi.fn() }),
 }))
 
-import { useScheduleStore, scheduleActions } from "./schedule-store"
+import { useScheduleStore, scheduleActions, programShows } from "./schedule-store"
 import { useBroadcastStore } from "./broadcast-store"
 
 const SONG: Song = {
@@ -146,6 +146,48 @@ describe("schedule live flow", () => {
     scheduleActions.liveAdvance(1) // past end → next schedule item (the verse)
     expect(useScheduleStore.getState().liveItem?.kind).toBe("scripture")
     expect(useBroadcastStore.getState().program?.reference).toContain("John 3:16")
+  })
+})
+
+describe("on air", () => {
+  const liveOnAir = () =>
+    programShows(useBroadcastStore.getState(), useScheduleStore.getState().liveItem)
+
+  beforeEach(() => {
+    useBroadcastStore.getState().clearProgram()
+    scheduleActions.cueSong(SONG, 1)
+    scheduleActions.commitLive()
+  })
+
+  it("is on air once the song is taken", () => {
+    expect(liveOnAir()).toBe(true)
+  })
+
+  it("goes off air on Black but keeps the cursor, and comes back on restore", () => {
+    useBroadcastStore.getState().toggleBlack()
+    expect(liveOnAir()).toBe(false)
+    expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
+    useBroadcastStore.getState().toggleBlack()
+    expect(liveOnAir()).toBe(true)
+  })
+
+  it("goes off air on Clear and while a countdown runs", () => {
+    useBroadcastStore.getState().clearProgram()
+    expect(liveOnAir()).toBe(false)
+    expect(useScheduleStore.getState().liveItem?.kind).toBe("song")
+
+    scheduleActions.commitLive()
+    useBroadcastStore
+      .getState()
+      .startCountdown({ endsAtEpochMs: Date.now() + 60_000, message: "", onZero: "black" })
+    expect(liveOnAir()).toBe(false)
+  })
+
+  it("is not on air when only cued", () => {
+    useBroadcastStore.getState().clearProgram()
+    useScheduleStore.getState().setLive(null, 0)
+    scheduleActions.cueSong(SONG, 0)
+    expect(liveOnAir()).toBe(false)
   })
 })
 
