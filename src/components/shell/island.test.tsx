@@ -198,6 +198,15 @@ describe("Island", () => {
     expect(host.querySelector('[role="alert"]')).not.toBeNull()
   })
 
+  it("leaves a repeated report of the same loss alone, hidden or not", () => {
+    act(() => island.setScreenLost({ screen: "live", name: "Epson Projector", lastSent: null }))
+    act(() => button("Hide details")!.click())
+    const before = island.get().screenLost
+    act(() => island.setScreenLost({ screen: "live", name: "Epson Projector", lastSent: null }))
+    expect(island.get().screenLost).toBe(before)
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+  })
+
   it("goes back to the on air pill once the screen is back", () => {
     act(() => island.setScreenLost({ screen: "live", name: "Epson Projector", lastSent: null }))
     act(() => island.setScreenLost(null))

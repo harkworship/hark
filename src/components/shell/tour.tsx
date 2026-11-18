@@ -129,7 +129,9 @@ function TourStepView({ step, at, count }: { step: TourStep; at: number; count: 
         style={place ? { left: place.left, top: place.top } : undefined}
         className={cn(
           "absolute flex w-[min(370px,calc(100vw-32px))] flex-col gap-3 rounded-[20px] border border-card-edge bg-ink p-6 text-text shadow-[0_12px_32px_#00000066]",
-          !place && "invisible",
+          // Hidden until measured, but still focusable: a webview won't
+          // focus Next under visibility: hidden.
+          !place && "opacity-0",
         )}
       >
         {place?.side && <Arrow side={place.side} at={place.arrow} />}

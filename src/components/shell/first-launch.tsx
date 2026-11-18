@@ -194,7 +194,11 @@ function SpeechStep() {
     <Step
       n={2}
       title="Connect speech recognition"
-      detail="Hark needs a Deepgram key to hear the sermon. Paste it once and it stays on this computer."
+      detail={
+        offline
+          ? "Hark turns what it hears into text, so it can find the verses."
+          : "Hark needs a Deepgram key to hear the sermon. Paste it once and it stays on this computer."
+      }
       done={ready}
     >
       {offline ? (
