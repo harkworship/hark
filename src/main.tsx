@@ -19,10 +19,10 @@ import { hydrateSongPrefs } from "@/stores/song-store"
 import { initStageSync } from "@/lib/stage-sync"
 import { startEngine } from "@/engine"
 
-// Dev-only: expose key stores for automated verification drives (CDP). The
-// stores are module-scoped, so headless tests can't reach them through the DOM;
-// this hook lets a driver seed state (e.g. fake transcript segments). Stripped
-// from production builds by the DEV guard.
+// Dev builds expose key stores on window for automated drives over CDP. The
+// stores are module-scoped, so headless tests can't reach them through the DOM.
+// This lets a driver seed state such as fake transcript segments. The DEV guard
+// strips it from production builds.
 if (import.meta.env.DEV) {
   void Promise.all([
     import("@/stores/transcript-store"),
@@ -41,7 +41,7 @@ if (import.meta.env.DEV) {
 
 const root = createRoot(document.getElementById("root")!)
 
-// Webview reloads do NOT restart the Rust backend, so any STT pipeline left
+// A webview reload doesn't restart the Rust backend, so an STT pipeline left
 // running from the previous webview session still has `stt_active = true`.
 // Reset the backend to a clean state on boot, then hydrate persisted state.
 invoke("stop_transcription")

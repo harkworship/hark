@@ -20,7 +20,6 @@ import { BUILTIN_PRESENTATION_THEMES } from "@/lib/builtin-presentation-themes"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
 
-// ── Factories ──────────────────────────────────────────────────────────────
 
 function uid(): string {
   return crypto.randomUUID()
@@ -177,7 +176,6 @@ function makeVideo(elements: SlideElement[], src: string, path?: string): VideoE
   }
 }
 
-// ── Store ────────────────────────────────────────────────────────────────
 
 const HISTORY_LIMIT = 50
 
@@ -203,7 +201,7 @@ interface PresentationState {
   defaultPresentationThemeId: string | null
   setDefaultPresentationTheme: (id: string) => void
 
-  // ── Theme designer (master-based; reuses the editor draft + master mode) ──
+  // Theme designer. Reuses the editor draft and master mode.
   themeEditingId: string | null
   themeDraftName: string
   openThemeDesigner: (themeId?: string) => void
@@ -211,7 +209,7 @@ interface PresentationState {
   saveThemeDesigner: () => void
   setThemeDraftName: (name: string) => void
 
-  // ── Editor ──
+  // Editor
   isEditorOpen: boolean
   editingId: string | null
   draft: Presentation | null
@@ -262,7 +260,7 @@ interface PresentationState {
   redo: () => void
 }
 
-/** The elements currently being edited — the master's, or the active slide's. */
+/** The elements being edited, either the master's or the active slide's. */
 function editableElements(s: PresentationState): SlideElement[] {
   if (!s.draft) return []
   if (s.masterMode) return s.draft.master.elements
@@ -286,11 +284,11 @@ function withEditableElements(
 }
 
 /**
- * Merge a patch into an element, keeping a text element's flat `text` and rich
- * `paragraphs` in sync: setting `paragraphs` refreshes `text` from the runs; a
- * plain `text` edit (with no `paragraphs` in the patch) supersedes and drops any
- * rich content (the simple editor flattens styling — Stage 3's rich editor edits
- * `paragraphs` directly to preserve it).
+ * Merge a patch into an element and keep a text element's flat `text` and rich
+ * `paragraphs` in sync. Setting `paragraphs` refreshes `text` from the runs. A
+ * plain `text` edit with no `paragraphs` in the patch drops any rich content,
+ * because the simple editor flattens styling. The rich editor edits
+ * `paragraphs` directly so styling survives.
  */
 function applyElementPatch(el: SlideElement, patch: Partial<SlideElement>): SlideElement {
   const next = { ...el, ...patch } as SlideElement
@@ -363,7 +361,7 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     }))
   },
 
-  // ── Theme library ──
+  // Theme library
   themes: [...BUILTIN_PRESENTATION_THEMES],
   activeThemeId: null,
   applyTheme: (id) => {
@@ -409,12 +407,12 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
         t.id === id && !t.builtin ? { ...t, name, updatedAt: Date.now() } : t,
       ),
     })),
-  // Blank (Black) is the default theme — new decks and the theme designer open
-  // to it rather than a styled preset.
+  // Blank (Black) is the default theme. New decks and the theme designer open
+  // to it instead of a styled preset.
   defaultPresentationThemeId: "builtin-pres-black",
   setDefaultPresentationTheme: (id) => set({ defaultPresentationThemeId: id }),
 
-  // ── Theme designer (master-based; reuses the editor draft + master mode) ──
+  // Theme designer. Reuses the editor draft and master mode.
   themeEditingId: null,
   themeDraftName: "",
   openThemeDesigner: (themeId) => {
@@ -423,9 +421,10 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     const sample = blankSlide(master)
     const now = Date.now()
     set({
-      // Reuse the editor's draft + master mode: EditorCanvas/ElementInspector
-      // then edit `draft.master` directly. We don't set isEditorOpen, so the deck
-      // editor modal stays closed — this renders inside the Theme Designer instead.
+      // Reuse the editor's draft and master mode, so EditorCanvas and
+      // ElementInspector edit `draft.master` directly. isEditorOpen stays false,
+      // so the deck editor modal stays closed and this renders inside the Theme
+      // Designer.
       draft: {
         id: uid(),
         title: "Theme",
@@ -461,7 +460,7 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     const master = structuredClone(draft.master)
     const existing = themes.find((t) => t.id === themeEditingId)
     if (!existing || existing.builtin) {
-      // New theme, or editing a built-in → save as a new custom theme.
+      // A new theme or an edited built-in saves as a new custom theme.
       const theme: PresentationTheme = {
         id: uid(),
         name: themeDraftName.trim() || "Untitled theme",
@@ -484,7 +483,7 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
   },
   setThemeDraftName: (themeDraftName) => set({ themeDraftName }),
 
-  // ── Editor ──
+  // Editor
   isEditorOpen: false,
   editingId: null,
   draft: null,
@@ -848,7 +847,7 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
   },
 }))
 
-// ── Persistence: library (presentations-library.json) ────────────────────────
+// The deck library persists to presentations-library.json.
 
 interface ItemsTrigger {
   items: Presentation[]

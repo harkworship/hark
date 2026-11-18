@@ -23,11 +23,11 @@ interface RenderedDeck {
   slideCount: number
 }
 
-const RENDER_NOTE = "Rendered with PowerPoint — exactly as authored. Use Edit in PowerPoint to change it."
-const PARSER_NOTE = "PowerPoint not found — imported as an editable approximation."
+const RENDER_NOTE = "Rendered with PowerPoint, exactly as authored. Use Edit in PowerPoint to change it."
+const PARSER_NOTE = "PowerPoint not found. Imported as an editable approximation."
 const HARKPRES_NOTE = "Loaded from a shared .harkpres file."
 
-/** Strip the directory and extension from a path/file name → a deck title. */
+/** Strip the directory and extension from a path or file name to get a deck title. */
 function fileStem(name: string): string {
   return name.replace(/.*[\\/]/, "").replace(/\.[^.]+$/, "") || "Presentation"
 }
@@ -48,10 +48,10 @@ async function fileToBase64(file: File): Promise<string> {
 }
 
 /**
- * Slides for a rendered deck: each is a full-bleed image of the real slide.
+ * Slides for a rendered deck. Each is a full-bleed image of the real slide.
  * Re-rendering overwrites the same PNG paths, so we tag the URL with the render
- * version (`?v=`) to bust the webview's image cache — otherwise a refreshed deck
- * would keep showing the stale cached frame.
+ * version (`?v=`) to bust the webview's image cache. Without it a refreshed
+ * deck keeps showing the old cached frame.
  */
 export function renderedSlides(paths: string[], deckId: string, version: number): Slide[] {
   return paths.map((p, i) => ({
@@ -97,9 +97,9 @@ function announce(decks: Presentation[], note: string) {
 }
 
 /**
- * Re-render a rendered-PowerPoint deck from its (just-saved) source and swap in
- * the fresh slides. Shared by the manual refresh and the automatic file-watch
- * trigger; quiet on failure (a transient save lock resolves on the next change).
+ * Re-render a PowerPoint deck from its just-saved source and swap in the new
+ * slides. Both the manual refresh and the file watcher call this. It fails
+ * quietly because a save lock clears by the next change.
  */
 export async function refreshRenderedDeck(id: string): Promise<void> {
   const deck = usePresentationStore.getState().items.find((p) => p.id === id)
@@ -115,9 +115,9 @@ export async function refreshRenderedDeck(id: string): Promise<void> {
     }
     usePresentationStore.getState().upsert(updated)
 
-    // If a slide from this deck is staged or live, re-push the fresh frame so the
-    // Preview/Program monitors and the projector update too (not just the library).
-    // Slide ids are stable across re-renders, so we match by id.
+    // If a slide from this deck is staged or live, re-push the new frame so the
+    // Preview and Program monitors and the projector update along with the
+    // library. Slide ids survive re-renders, so we match by id.
     const bs = useBroadcastStore.getState()
     const live = bs.programSlide && updated.slides.find((s) => s.id === bs.programSlide!.id)
     if (live) bs.setProgram(bs.program, bs.programMedia, live)
@@ -237,7 +237,7 @@ export function usePresentations() {
       .catch((err) => notify.error("Couldn't export presentation", { detail: String(err) }))
   }, [])
 
-  /** Import `.pptx`/`.harkpres` files dropped from the OS (no path → read bytes). */
+  /** Import `.pptx` and `.harkpres` files dropped from the OS. They have no path, so read the bytes. */
   const importDroppedPptx = useCallback(async (files: File[]) => {
     const harkpres = files.filter((f) => f.name.toLowerCase().endsWith(".harkpres"))
     if (harkpres.length) {

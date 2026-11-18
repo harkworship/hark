@@ -8,7 +8,7 @@ use std::sync::Mutex;
 #[expect(clippy::too_many_lines, reason = "app setup is inherently complex")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Load .env file — try src-tauri/.env first, then project root ../.env
+    // Load src-tauri/.env first, then ../.env from the project root.
     dotenvy::dotenv().ok();
     dotenvy::from_filename("../.env").ok();
     tauri::Builder::default()
@@ -107,7 +107,7 @@ pub fn run() {
 
             memstats::spawn();
 
-            // Try resource dir first (production), then dev fallback
+            // Use the resource dir in production and fall back to the dev path.
             let db_path = app
                 .path()
                 .resource_dir()
@@ -120,10 +120,10 @@ pub fn run() {
                 });
 
             if db_path.exists() {
-                // Resolve the writable user-hymnal DB path.  Fall back to
-                // plain open() (in-memory user corpus) if the local-data dir
-                // cannot be obtained or the parent directory cannot be created
-                // so the app always boots even in restricted environments.
+                // Resolve the writable user hymnal DB path. If the local data
+                // dir is unavailable or its parent can't be created, fall back
+                // to plain open() with an in-memory user corpus so the app
+                // still boots in restricted environments.
                 let user_db_path = app
                     .path()
                     .app_local_data_dir()
@@ -133,8 +133,8 @@ pub fn run() {
                         if let Some(parent) = p.parent() {
                             if let Err(e) = std::fs::create_dir_all(parent) {
                                 log::warn!(
-                                    "Could not create user-hymnal directory {}: {e} — \
-                                     hymn imports will not persist this session",
+                                    "Could not create user-hymnal directory {}: {e}. \
+                                     Hymn imports will not persist this session",
                                     parent.display()
                                 );
                                 return None;
@@ -155,8 +155,8 @@ pub fn run() {
                         }
                         Err(e) => {
                             log::warn!(
-                                "Failed to open user-hymnal DB {}: {e} — \
-                                 falling back to in-memory user corpus",
+                                "Failed to open user-hymnal DB {}: {e}. \
+                                 Falling back to an in-memory user corpus",
                                 user_path.display()
                             );
                             hark_bible::BibleDb::open(&db_path)
@@ -177,13 +177,13 @@ pub fn run() {
                 log::warn!("Bible database not found at {}", db_path.display());
             }
 
-            // AI-acceleration preference. The frontend hydrates settings
-            // AFTER setup runs, so read the persisted store directly here.
-            // Drop the store Arc immediately after this read — do NOT retain
-            // it. Dropping removes the registry entry, letting the frontend's
-            // later load("settings.json", { autoSave: false }) create its own
-            // fresh handle; a retained backend handle (autoSave 100ms) would
-            // shadow the frontend's settings and diverge.
+            // AI acceleration preference. The frontend hydrates settings after
+            // setup runs, so read the persisted store here. Drop the store Arc
+            // right after this read. Dropping it removes the registry entry,
+            // so the frontend's later load("settings.json", { autoSave: false })
+            // creates its own handle. If the backend kept its handle, which
+            // autosaves every 100ms, it would shadow the frontend's settings
+            // and drift from them.
             let accel_pref = app
                 .store("settings.json")
                 .ok()
@@ -196,9 +196,9 @@ pub fn run() {
                 hark_detection::Acceleration::Auto
             };
 
-            // Store the preference in AppState immediately (embedder_device
-            // will be updated on success below; this ensures the field is
-            // correct even when the ONNX model is absent).
+            // Store the preference in AppState now so the field is right even
+            // when the ONNX model is missing. embedder_device is set below once
+            // the model loads.
             {
                 let managed_state = app.state::<Mutex<state::AppState>>();
                 let mut st = state::lock_or_recover(&managed_state);
@@ -206,12 +206,11 @@ pub fn run() {
             }
             log::info!("[AI] acceleration preference at boot: {accel_pref}");
 
-            // Try to load ONNX embedding model and pre-computed verse index.
-            // Each artifact resolves dev-first (repo-relative — only meaningful
-            // on the build machine), then falls back to the bundled resource
-            // dir — the same strategy as the DB above and the Whisper model.
-            // Without the fallback, packaged builds silently lose semantic
-            // search because CARGO_MANIFEST_DIR is baked in at compile time.
+            // Load the ONNX embedding model and the precomputed verse index.
+            // Each file resolves from the repo first, which only works on the
+            // build machine, then from the bundled resource dir. Without that
+            // fallback, packaged builds lose semantic search with no error
+            // because CARGO_MANIFEST_DIR is fixed at compile time.
             let resource_dir = app.path().resource_dir().ok();
             let resolve_resource = |rel: &str| -> Option<std::path::PathBuf> {
                 let dev = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))

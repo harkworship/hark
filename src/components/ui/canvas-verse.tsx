@@ -13,7 +13,7 @@ interface CanvasVerseProps {
   className?: string
   /** Split rendering so the background can transition ahead of the text. */
   layer?: "all" | "background" | "foreground"
-  /** Seconds before a text reveal starts (after the frame transition). */
+  /** Seconds after the frame transition before the text reveal starts. */
   revealDelaySeconds?: number
 }
 
@@ -29,7 +29,7 @@ export const CanvasVerse = memo(function CanvasVerse({
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map())
   const [containerWidth, setContainerWidth] = useState(0)
   const reduceMotion = useReducedMotion()
-  // Line-by-line text reveal (foreground layer only — the Program monitor mirror).
+  // Only the foreground layer reveals text line by line. The Program monitor uses it.
   const revealActive =
     layer === "foreground" &&
     !reduceMotion &&
@@ -37,7 +37,6 @@ export const CanvasVerse = memo(function CanvasVerse({
     (theme.textReveal?.unit ?? "none") !== "none"
   const progressRef = useRef(1)
 
-  // Measure container width with ResizeObserver
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
@@ -76,13 +75,13 @@ export const CanvasVerse = memo(function CanvasVerse({
     })
   }, [theme, verse, containerWidth, layer, revealActive])
 
-  // Preload background + overlay images so the renderer can find them in the cache.
+  // Preload background and overlay images so the renderer finds them in the cache.
   useEffect(() => {
     ensureThemeImages(theme, imageCacheRef.current, draw)
   }, [theme, draw])
 
-  // Redraw whenever theme, verse, or container size changes; with an active
-  // text reveal, drive progress with a motion tween instead of a single paint.
+  // Redraw when the theme, verse or container size changes. During a text
+  // reveal, a motion tween drives the progress instead of a single paint.
   useEffect(() => {
     if (!revealActive) {
       progressRef.current = 1
@@ -105,8 +104,8 @@ export const CanvasVerse = memo(function CanvasVerse({
 
   return (
     <div ref={containerRef} className={cn("relative w-full overflow-hidden rounded-md", className)}>
-      {/* Only play the motion background when there's text on screen (so a cleared
-          stage stays black, not a lone looping video). */}
+      {/* Play the video background only while text is on screen, so a cleared
+          stage goes black instead of showing a looping video. */}
       {verse && layer !== "foreground" && (
         <ThemeVideoBackground theme={theme} className="absolute inset-0" />
       )}

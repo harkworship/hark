@@ -1,13 +1,11 @@
-//! Pure combination logic for the live hybrid semantic path (spec §2.2).
+//! Combines FTS5 results and vector detections for the live semantic path.
+//! The caller resolves verse refs first, so this module never touches the
+//! database. Confidence is set like this:
 //!
-//! Takes tier-tagged FTS5 results and raw vector detections (verse refs
-//! already resolved by the caller — this module is DB-free) and produces
-//! honest-confidence detections:
-//!
-//! - phrase tier → quote confidence (0.82 long / 0.72 short)
-//! - AND tier → BM25 min-max normalized into 0.50–0.70
-//! - vector → raw cosine similarity, unchanged
-//! - verse found by both FTS5 and vector → max(both) + 0.08, cap 0.95
+//! - Phrase tier gets 0.82 for a long quote and 0.72 for a short one.
+//! - AND tier maps BM25 rank onto 0.50 to 0.70 with min-max scaling.
+//! - Vector hits keep their cosine similarity.
+//! - A verse found by both takes the higher score plus 0.08, capped at 0.95.
 
 use std::cmp::Ordering;
 
@@ -15,12 +13,12 @@ use hark_bible::{significant_word_count, FtsTier, TieredBm25Result};
 
 use crate::types::{Detection, DetectionSource, VerseRef};
 
-/// Confidence for a phrase-tier hit with ≥ [`QUOTE_LONG_MIN_WORDS`]
-/// significant words — reciting 6+ significant words of a verse is as strong
-/// a signal as a spoken reference, so this may auto-queue (≥0.80).
+/// Confidence for a phrase-tier hit with at least [`QUOTE_LONG_MIN_WORDS`]
+/// significant words. Reciting that much of a verse is as strong as saying
+/// the reference, so this clears the 0.80 auto-queue line.
 pub const QUOTE_LONG_CONFIDENCE: f64 = 0.82;
 
-/// Confidence for a shorter phrase-tier hit (suggestion only).
+/// Confidence for a shorter phrase-tier hit. It only shows as a suggestion.
 pub const QUOTE_SHORT_CONFIDENCE: f64 = 0.72;
 
 /// Significant-word threshold separating long from short quotes.
@@ -30,17 +28,16 @@ pub const QUOTE_LONG_MIN_WORDS: usize = 6;
 pub const AND_MIN_CONFIDENCE: f64 = 0.50;
 pub const AND_MAX_CONFIDENCE: f64 = 0.70;
 
-/// A single AND-tier result has no distribution to normalize — middle band.
+/// A lone AND-tier result has nothing to scale against, so it gets the
+/// middle of the band.
 pub const AND_SINGLE_CONFIDENCE: f64 = 0.60;
 
-/// Practical epsilon for the AND-tier spread guard.
+/// Smallest AND-tier rank spread worth scaling over.
 ///
-/// `f64::EPSILON` (~2.2e-16) is too tight: BM25 ranks for near-identical
-/// verses can differ by floating-point dust (~1e-10) and still slip past the
-/// guard into a near-zero division that amplifies noise into meaningless
-/// confidence spread. 1e-9 is wide enough to absorb real floating-point
-/// rounding while remaining far below any difference that reflects genuine
-/// relevance ordering.
+/// `f64::EPSILON` is too small. BM25 ranks for near-identical verses can
+/// differ by about 1e-10 of rounding error, and dividing by that turns noise
+/// into a wide confidence spread. 1e-9 absorbs the rounding and is still far
+/// below any real difference in relevance.
 const AND_SPREAD_EPSILON: f64 = 1e-9;
 
 /// Boost applied when FTS5 and vector agree on the same verse.
@@ -49,32 +46,31 @@ pub const AGREEMENT_BOOST: f64 = 0.08;
 /// Confidence ceiling after the agreement boost.
 pub const BOOST_CAP: f64 = 0.95;
 
-/// Compare two verse references for point-identity (chapter + `verse_start`).
+/// Compares book, chapter and `verse_start`, ignoring `verse_end`.
 ///
-/// Both inputs on this path always carry `verse_end: None`: FTS entries are
-/// built from point triples (book, chapter, verse) and `SemanticDetector`
-/// emits point refs. The comparison therefore deliberately ignores `verse_end`.
-/// If range-bearing refs ever flow in here the comparison must be revisited.
+/// Every ref on this path is a single verse with `verse_end: None`, because
+/// FTS rows are single verses and `SemanticDetector` emits single verses.
+/// If ranges ever reach this function, it needs to compare them too.
 fn same_verse(a: &VerseRef, b: &VerseRef) -> bool {
     a.book_number == b.book_number
         && a.chapter == b.chapter
         && a.verse_start == b.verse_start
 }
 
-/// Combine FTS5 live-tier results with raw vector detections.
+/// Combines FTS5 results with vector detections.
 ///
-/// `vector` detections must have `verse_ref` resolved by the caller
-/// (unresolved entries — `book_number == 0` — are skipped: they cannot be
-/// deduplicated or displayed). Output is sorted by confidence descending;
-/// the caller routes it through the shared managed `DetectionMerger`.
+/// The caller must resolve `verse_ref` on each vector detection. Entries with
+/// `book_number == 0` are skipped because they can't be deduplicated or shown.
+/// Output is sorted by confidence, highest first. The caller then passes it
+/// to the app's shared `DetectionMerger`.
 pub fn combine_semantic(
     query: &str,
     fts: &[TieredBm25Result],
     vector: Vec<Detection>,
     now_ms: u64,
 ) -> Vec<Detection> {
-    // AND-tier normalization base: BM25 ranks are negative, more negative =
-    // more relevant. Min-max over THIS query's AND results only.
+    // BM25 ranks are negative, and more negative means more relevant. Scale
+    // over this query's AND results only.
     let and_ranks: Vec<f64> = fts
         .iter()
         .filter(|r| r.tier == FtsTier::And)
@@ -121,10 +117,10 @@ pub fn combine_semantic(
         });
     }
 
-    // Merge vector detections: agreement boost on overlap, append otherwise.
+    // A vector hit on a verse FTS already found boosts it. Others are appended.
     for v in vector {
         if v.verse_ref.book_number == 0 {
-            continue; // caller could not resolve the verse_id — undisplayable
+            continue; // caller couldn't resolve the verse_id, so it can't be shown
         }
         if let Some(existing) = out.iter_mut().find(|d| same_verse(&d.verse_ref, &v.verse_ref)) {
             existing.confidence =
@@ -133,7 +129,7 @@ pub fn combine_semantic(
                 existing.verse_id = v.verse_id;
             }
         } else {
-            out.push(v); // raw cosine similarity, source Semantic — unchanged
+            out.push(v);
         }
     }
 
@@ -205,7 +201,7 @@ mod tests {
 
     #[test]
     fn and_tier_min_max_normalizes_into_band() {
-        // rank -5.0 (best) → 0.70; rank -1.0 (worst) → 0.50
+        // The best rank (-5.0) maps to 0.70 and the worst (-1.0) to 0.50.
         let out = combine_semantic(
             LONG_QUOTE,
             &[
@@ -253,9 +249,8 @@ mod tests {
 
     #[test]
     fn near_equal_and_ranks_collapse_to_060() {
-        // BM25 ranks can differ by floating-point dust for near-identical
-        // verses; a near-zero spread must collapse to the middle band, not
-        // amplify the noise through the min-max division.
+        // Ranks that differ only by rounding error get the middle band
+        // instead of a scaled spread.
         let out = combine_semantic(
             LONG_QUOTE,
             &[
@@ -272,7 +267,7 @@ mod tests {
 
     #[test]
     fn agreement_boosts_and_caps() {
-        // phrase 0.82 + vector 0.75 on the same verse → 0.90, one entry
+        // Phrase 0.82 and vector 0.75 on one verse give a single 0.90 entry.
         let out = combine_semantic(
             LONG_QUOTE,
             &[fts(FtsTier::Phrase, -8.0, 59, 1, 22)],
@@ -287,7 +282,7 @@ mod tests {
         );
         assert!(out[0].verse_id.is_some(), "verse_id carried for resolution");
 
-        // cap: AND 0.60 + vector 0.90 → max 0.90 + 0.08 = 0.98 → capped 0.95
+        // AND 0.60 and vector 0.90 would give 0.98, which caps at 0.95.
         let out = combine_semantic(
             LONG_QUOTE,
             &[fts(FtsTier::And, -3.0, 59, 1, 22)],

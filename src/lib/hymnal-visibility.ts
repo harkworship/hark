@@ -1,12 +1,12 @@
 import type { HymnalInfo } from "@/types"
 
 /**
- * Hymnals that get their own picker entry. Within a family only the FIRST
- * hymnal survives — the list arrives in the backend's canonical order
- * (`builtin DESC, sortOrder, name`, the same ordering `get_family_sibling`
- * uses), so "first in list" IS the family primary. The hidden members
- * (language versions like sda-twi) stay reachable through the TW/EN/Both
- * switcher of the primary's hymns.
+ * Hymnals that get their own picker entry. Within a family only the first
+ * hymnal is kept. The list arrives in the backend's order (`builtin DESC,
+ * sortOrder, name`, the same one `get_family_sibling` uses), so the first in
+ * the list is the family primary. Hidden members, like the sda-twi language
+ * version, stay reachable through the TW/EN/Both switcher on the primary's
+ * hymns.
  */
 export function visibleHymnals(hymnals: HymnalInfo[]): HymnalInfo[] {
   const seenFamilies = new Set<string>()
@@ -19,9 +19,9 @@ export function visibleHymnals(hymnals: HymnalInfo[]): HymnalInfo[] {
 }
 
 /**
- * Resolve a possibly-shadow slug to its family primary. Identity for
- * primaries, family-less hymnals, and slugs not in the list — callers can
- * feed any persisted/stale selection through this safely.
+ * Resolve a slug that may be a hidden family member to its family primary.
+ * Primaries, hymnals without a family and unknown slugs come back unchanged,
+ * so callers can pass any persisted or stale selection through it.
  */
 export function primaryOfFamily(hymnals: HymnalInfo[], slug: string): string {
   const own = hymnals.find((x) => x.slug === slug)

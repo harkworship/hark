@@ -1,7 +1,6 @@
 //! External API integrations for the Hark application.
 //!
-//! Implements: OSC server, HTTP API (Axum).
-//! Planned: `OpenAI` embeddings client.
+//! Runs the OSC server and the HTTP API, which uses Axum.
 
 pub mod coerce;
 pub mod command;

@@ -5,11 +5,11 @@ use crate::error::CommandError;
 
 /// Coerce an OSC argument to a boolean value.
 ///
-/// Handles real-world controller mismatches:
-/// - `Bool(b)` -> direct passthrough
-/// - `Int(0)` -> false, `Int(1)` -> true (other ints rejected)
-/// - `Float(f)` -> true if >= 0.5, false otherwise
-/// - `String(s)` -> "true"/"1"/"on" = true, "false"/"0"/"off" = false
+/// Controllers disagree on types, so this accepts:
+/// - `Bool(b)` as is.
+/// - `Int(0)` as false and `Int(1)` as true. Other ints are rejected.
+/// - `Float(f)` as true when it is at least 0.5.
+/// - `String(s)` as true for "true", "1" or "on" and false for "false", "0" or "off".
 pub fn coerce_bool(arg: &OscType) -> Result<bool, CommandError> {
     match arg {
         OscType::Bool(b) => Ok(*b),
@@ -37,11 +37,11 @@ pub fn coerce_bool(arg: &OscType) -> Result<bool, CommandError> {
 
 /// Coerce an OSC argument to a normalized f32 in [0.0, 1.0].
 ///
-/// Handles real-world controller mismatches:
-/// - `Float(f)` -> clamped to [0.0, 1.0]
-/// - `Double(d)` -> cast to f32, clamped
-/// - `Int(i)` -> if > 1, treated as percentage (i / 100.0); if 0 or 1, literal
-/// - `Long(l)` -> same as Int logic
+/// Controllers disagree on types, so this accepts:
+/// - `Float(f)`, clamped to [0.0, 1.0].
+/// - `Double(d)`, cast to f32 and clamped.
+/// - `Int(i)`. Values above 1 are a percentage, i / 100.0. 0 and 1 are taken as is.
+/// - `Long(l)`, handled like `Int`.
 pub fn coerce_f32_normalized(arg: &OscType) -> Result<f32, CommandError> {
     match arg {
         OscType::Float(f) => Ok(f.clamp(0.0, 1.0)),
@@ -74,7 +74,7 @@ pub fn coerce_f32_normalized(arg: &OscType) -> Result<f32, CommandError> {
 
 /// Coerce an OSC argument to a String.
 ///
-/// Accepts String directly, converts Int and Float to their string representation.
+/// Takes a String as is and formats Int and Float as strings.
 pub fn coerce_string(arg: &OscType) -> Result<String, CommandError> {
     match arg {
         OscType::String(s) => Ok(s.clone()),
@@ -90,10 +90,10 @@ pub fn coerce_string(arg: &OscType) -> Result<String, CommandError> {
 /// Parse an OSC address + arguments into a `RemoteCommand`.
 ///
 /// Handles all 8 Hark OSC addresses:
-/// - `/hark/next`, `/hark/prev`, `/hark/show`, `/hark/hide` (no arguments)
-/// - `/hark/theme` (string argument)
-/// - `/hark/opacity`, `/hark/confidence` (float argument, normalized to [0.0, 1.0])
-/// - `/hark/on_air` (bool argument)
+/// - `/hark/next`, `/hark/prev`, `/hark/show` and `/hark/hide` take no arguments.
+/// - `/hark/theme` takes a string.
+/// - `/hark/opacity` and `/hark/confidence` take a float, normalized to [0.0, 1.0].
+/// - `/hark/on_air` takes a bool.
 pub fn parse_osc(address: &str, args: &[OscType]) -> Result<RemoteCommand, CommandError> {
     match address {
         "/hark/next" => Ok(RemoteCommand::Next),

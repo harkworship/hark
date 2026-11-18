@@ -1,7 +1,7 @@
 /// <reference types="bun-types" />
 /**
- * Pre-computes verse embeddings using the ONNX model.
- * This script exports verses to a JSON file, then a Rust binary does the actual embedding.
+ * Exports KJV verses to JSON for embedding. A Rust binary then computes the
+ * embeddings with the ONNX model.
  *
  * Usage:
  * 1. Run: bun run data/download-model.ts  (download the ONNX model first)
@@ -12,9 +12,6 @@
  *         --verses data/verses-for-embedding.json \
  *         --output-embeddings embeddings/kjv-qwen3-0.6b.bin \
  *         --output-ids embeddings/kjv-qwen3-0.6b-ids.bin
- *
- * For now, this script just exports the verses to JSON.
- * The actual embedding computation will be done via Rust.
  */
 
 import { Database } from "bun:sqlite"

@@ -26,17 +26,17 @@ interface ScheduleState {
   highlightedId: string | null
 
   /**
-   * Cued vs live are tracked as item OBJECTS (not just schedule ids) so that
-   * content opened outside the schedule — e.g. a hymn from the library — can be
-   * cued and taken live and show its slides in the strip. An item may be
-   * ephemeral (not present in `items`).
+   * Cued and live hold item objects, not schedule ids, so content opened
+   * outside the schedule (a hymn from the library, say) can be cued, taken live
+   * and show its slides in the strip. Such an item is ephemeral and is not in
+   * `items`.
    */
   cuedItem: ScheduleItem | null
   cuedIndex: number
   liveItem: ScheduleItem | null
   liveSlideIndex: number
 
-  // ── pure setters ──
+  // Pure setters
   addScripture: (
     verses: Verse[],
     reference: string,
@@ -74,13 +74,12 @@ interface ScheduleState {
 }
 
 /**
- * Bilingual display options the CALLER supplies when adding/cueing a song.
- * Passed in (rather than read from `song-store`) so `schedule-store` never has
- * to import `song-store` — keeping the store dependency graph acyclic. The
- * bilingual-aware call sites (`use-songs.present` → cueSong, songs-tab's Add
- * button → addSong) read `displayMode`/`familySibling` from the song store and
- * forward them here; the schedule-strip drag-drop path leaves them absent
- * (→ "primary").
+ * Bilingual display options the caller passes when adding or cueing a song.
+ * They come in as arguments so `schedule-store` never imports `song-store`,
+ * which keeps the store imports acyclic. `use-songs.present` (cueSong) and the
+ * songs-tab Add button (addSong) read `displayMode` and `familySibling` from
+ * the song store and pass them here. Schedule-strip drag-drop leaves them out,
+ * which means "primary".
  */
 export interface SongDisplayOpts {
   displayMode?: HymnDisplayMode
@@ -282,7 +281,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
   },
 }))
 
-// ── Ephemeral item builders (for content cued from outside the schedule) ──
+// Ephemeral item builders, for content cued from outside the schedule.
 
 function verseItem(verse: Verse, reference: string): ScriptureScheduleItem {
   return {
@@ -310,12 +309,12 @@ function passageItem(verses: Verse[], reference: string): ScriptureScheduleItem 
 }
 
 /**
- * The bilingual fields to spread onto a song schedule item, computed ONCE from
- * the caller-supplied display opts. For "primary" (or no sibling) every field
- * is absent (the spread is empty) so the item shape is identical to the legacy
- * one — no `displayMode`/`pairedSections`/`pairedLabel` keys at all. For
- * "secondary"/"both" we snapshot the ordinal pairing now (deletion-safe: the
- * live output never re-fetches the sibling).
+ * The bilingual fields to spread onto a song schedule item, computed once from
+ * the caller's display opts. For "primary", or when there is no sibling, the
+ * spread is empty and the item has no `displayMode`, `pairedSections` or
+ * `pairedLabel` keys. For "secondary" and "both" we snapshot the ordinal
+ * pairing now. The live output never re-fetches the sibling, so deleting it
+ * later is safe.
  */
 function bilingualSnapshot(
   song: Song,
@@ -375,20 +374,20 @@ function presentationItem(p: Presentation): PresentationScheduleItem {
 const clamp = (n: number, lo: number, hi: number) =>
   Math.max(lo, Math.min(n, hi))
 
-// ── Action helpers (combine schedule + broadcast) ──
+// Action helpers that drive both the schedule and broadcast stores.
 
 /** The per-type theme kind for an item (media/presentation don't use one). */
 function themeKindOf(item: ScheduleItem): "scripture" | "song" | null {
   return item.kind === "scripture" ? "scripture" : item.kind === "song" ? "song" : null
 }
 
-/** The active scripture default theme — drives passage reflow into slides. */
+/** The active scripture default theme. Passage reflow into slides uses it. */
 function scriptureTheme(): BroadcastTheme | undefined {
   const bs = useBroadcastStore.getState()
   return bs.themes.find((t) => t.id === bs.scriptureThemeId)
 }
 
-/** Cue an item's slide into Preview (single-click flow; nothing airs). */
+/** Cue an item's slide into Preview on single click. Nothing airs. */
 function cueItem(item: ScheduleItem, index: number): void {
   const slides = slidesForItem(item, scriptureTheme())
   const slide = slides[index]
@@ -398,7 +397,7 @@ function cueItem(item: ScheduleItem, index: number): void {
     .setPreview(slide?.render ?? null, slide?.media ?? null, slide?.slide ?? null, themeKindOf(item))
 }
 
-/** Move the LIVE program to a slide of the live item (strip + ↑/↓ control live). */
+/** Move the live program to a slide of the live item. The strip and ↑/↓ keys use this. */
 function liveGoto(item: ScheduleItem, index: number): void {
   const slides = slidesForItem(item, scriptureTheme())
   const slide = slides[index]
@@ -417,8 +416,8 @@ export const scheduleActions = {
     cueItem(passageItem(verses, reference), 0),
   /**
    * Cue a song's stanza into Preview. `opts` carries the bilingual display mode
-   * + sibling so the cued snapshot drives both Preview AND (on Take) Program
-   * through `slidesForItem` — no separate Preview override needed.
+   * and sibling, so the cued snapshot drives Preview and, on Take, Program
+   * through `slidesForItem`. Preview needs no separate override.
    */
   cueSong: (song: Song, index: number, opts?: SongDisplayOpts) =>
     cueItem(songItem(song, opts), index),
@@ -428,7 +427,7 @@ export const scheduleActions = {
   cuePresentation: (presentation: Presentation, index: number) =>
     cueItem(presentationItem(presentation), index),
 
-  /** Single-click a schedule item → cue it into Preview. */
+  /** Single-click a schedule item to cue it into Preview. */
   selectItem: (id: string) => {
     const s = useScheduleStore.getState()
     const item = s.items.find((i) => i.id === id)
@@ -436,13 +435,13 @@ export const scheduleActions = {
     s.setActiveItem(id)
     cueItem(item, 0)
   },
-  /** Double-click a schedule item → cue and Take it live. */
+  /** Double-click a schedule item to cue it and take it live. */
   takeItem: (id: string) => {
     scheduleActions.selectItem(id)
     scheduleActions.commitLive()
   },
 
-  /** Click a slide in the strip → move the LIVE program to it. */
+  /** Click a slide in the strip to move the live program to it. */
   selectSlide: (index: number) => {
     const { liveItem } = useScheduleStore.getState()
     if (liveItem) liveGoto(liveItem, index)
@@ -473,27 +472,27 @@ export const scheduleActions = {
     if (prev) scheduleActions.selectItem(prev.id)
   },
 
-  /** Take: send the cued item to the LIVE program. It becomes the live item. */
+  /** Send the cued item to the live program. It becomes the live item. */
   commitLive: () => {
     const s = useScheduleStore.getState()
     if (s.cuedItem) {
       liveGoto(s.cuedItem, s.cuedIndex)
     } else {
-      // Nothing cued via the schedule — publish whatever Preview holds as a
-      // one-off (no live item, so the strip stays empty).
+      // Nothing was cued from the schedule. Publish whatever Preview holds as
+      // a one-off with no live item, so the strip stays empty.
       s.setLive(null, 0)
       useBroadcastStore.getState().take()
     }
   },
 
   /**
-   * Advance the LIVE program (does not touch Preview). Steps within the live
-   * item; stepping past its last/first slide auto-advances to the next/previous
-   * SCHEDULE item (only when the live item is part of the schedule).
+   * Advance the live program without touching Preview. Steps within the live
+   * item. Stepping past its last or first slide moves to the next or previous
+   * schedule item, but only when the live item is in the schedule.
    */
   liveAdvance: (delta: number) => {
-    // Click-to-build: consume the live slide's build steps before moving slides
-    // (works for ephemeral takes too, hence before the liveItem check).
+    // Consume the live slide's click builds before moving slides. This sits
+    // before the liveItem check so it works for ephemeral takes too.
     if (useBroadcastStore.getState().stepProgramBuild(delta > 0 ? 1 : -1)) return
     const s = useScheduleStore.getState()
     if (!s.liveItem) return
@@ -504,7 +503,7 @@ export const scheduleActions = {
       return
     }
     const idx = s.items.findIndex((i) => i.id === s.liveItem?.id)
-    if (idx === -1) return // ephemeral live item — no cross-item advance
+    if (idx === -1) return // ephemeral live item, no cross-item advance
     const neighbor = s.items[idx + (delta > 0 ? 1 : -1)]
     if (!neighbor) return
     const nSlides = slidesForItem(neighbor, scriptureTheme())
@@ -512,9 +511,8 @@ export const scheduleActions = {
   },
 }
 
-// ── Persistence (tauri-plugin-store) — the service plan survives restarts ──
-// Only `items` is persisted; the live/cued cursors start clear on boot so
-// nothing auto-airs when the app opens.
+// The service plan persists through tauri-plugin-store. Only `items` is saved.
+// The live and cued cursors start clear so nothing airs when the app opens.
 
 let tauriStore: Store | null = null
 let hydrationPromise: Promise<void> | null = null
@@ -530,12 +528,11 @@ async function getScheduleStore(): Promise<Store> {
 }
 
 /**
- * Coerce persisted schedule items to the current shape. Scripture items created
- * before the passage model stored a single `verse: Verse`; the app now requires
- * `verses: Verse[]`. Without this, an old persisted item leaves `item.verses`
- * undefined and every `for (const v of item.verses)` / `item.verses[0]` throws
- * on first render (white-screening the app). Migrating on hydrate also re-persists
- * the corrected shape, so the data heals itself.
+ * Coerce persisted schedule items to the current shape. Scripture items saved
+ * before the passage model have a single `verse: Verse`, but the app needs
+ * `verses: Verse[]`. Without this, `item.verses` is undefined, the first render
+ * throws and the app white-screens. Migrating on hydrate also re-persists the
+ * fixed shape, so the data heals itself.
  */
 export function migrateScheduleItems(items: readonly unknown[]): ScheduleItem[] {
   return items.map((raw) => {

@@ -1,6 +1,5 @@
-//! CLI binary to pre-compute verse embeddings using the ONNX model.
+//! Precomputes verse embeddings with the ONNX model.
 //!
-//! Usage:
 //!   cargo run -p hark-detection --features onnx,vector-search --bin precompute -- \
 //!     --model models/qwen3-embedding-0.6b/model.onnx \
 //!     --tokenizer models/qwen3-embedding-0.6b/tokenizer.json \
@@ -11,7 +10,6 @@
 use std::path::PathBuf;
 
 fn main() {
-    // Initialize logging
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     let args: Vec<String> = std::env::args().collect();
@@ -34,12 +32,10 @@ fn main() {
     log::info!("Output embeddings: {}", output_embeddings);
     log::info!("Output IDs: {}", output_ids);
 
-    // Create output directory
     if let Some(parent) = PathBuf::from(&output_embeddings).parent() {
         std::fs::create_dir_all(parent).expect("Failed to create output directory");
     }
 
-    // Load the ONNX model with "passage: " prefix for document embedding
     log::info!("Loading ONNX model...");
     let mut embedder = hark_detection::OnnxEmbedder::load(
         &PathBuf::from(&model_path),
@@ -47,7 +43,7 @@ fn main() {
     )
     .expect("Failed to load ONNX model");
 
-    // Use "passage: " prefix for verse embedding (Qwen3 uses asymmetric prefixes)
+    // Qwen3 uses different prefixes for documents and queries.
     embedder.set_prompt_prefix("passage: ".to_string());
 
     log::info!(
@@ -55,7 +51,6 @@ fn main() {
         hark_detection::semantic::embedder::TextEmbedder::dimension(&embedder)
     );
 
-    // Read verses JSON
     log::info!("Reading verses from {}...", verses_path);
     let verses_json = std::fs::read_to_string(&verses_path).expect("Failed to read verses JSON");
 
@@ -72,10 +67,8 @@ fn main() {
 
     log::info!("Loaded {} verses", entries.len());
 
-    // Convert to (id, text) pairs
     let verses: Vec<(i64, String)> = entries.into_iter().map(|e| (e.id, e.text)).collect();
 
-    // Run pre-computation
     hark_detection::semantic::precompute::precompute_embeddings(
         &embedder,
         &verses,

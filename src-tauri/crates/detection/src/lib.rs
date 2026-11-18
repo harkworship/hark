@@ -1,19 +1,13 @@
 //! Real-time Bible verse detection for the Hark application.
 //!
-//! Combines direct pattern matching and semantic vector search into a
-//! unified pipeline that identifies Bible references in sermon transcripts.
+//! Finds Bible references in sermon transcripts. [`DirectDetector`] matches
+//! spoken references with patterns and Aho-Corasick. [`SemanticDetector`]
+//! embeds the text with ONNX and searches a vector index. [`DetectionPipeline`]
+//! runs both and merges the results into [`Detection`] values that point at a
+//! [`VerseRef`].
 //!
-//! # Key types
-//!
-//! - [`DetectionPipeline`] — orchestrates all detection strategies
-//! - [`DirectDetector`] — regex and Aho-Corasick pattern matching
-//! - [`SemanticDetector`] — ONNX embedding and vector similarity search
-//! - [`Detection`], [`VerseRef`] — detection results
-//!
-//! # Feature flags
-//!
-//! - `onnx` — enables ONNX Runtime for local embedding inference
-//! - `vector-search` — enables HNSW vector index for similarity search
+//! The `onnx` feature turns on local embedding with ONNX Runtime. The
+//! `vector-search` feature turns on the HNSW index.
 
 pub mod types;
 pub mod error;

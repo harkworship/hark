@@ -6,38 +6,33 @@ use super::index::VectorIndex;
 use super::synonyms::SynonymExpander;
 use crate::error::DetectionError;
 
-/// Ensemble search weights.
+/// How much each strategy's similarity counts toward the combined score.
 const ORIGINAL_WEIGHT: f64 = 0.7;
 const SYNONYM_WEIGHT: f64 = 0.2;
 const CONCEPT_WEIGHT: f64 = 0.1;
 
-/// Minimum similarity for a result to be included from each strategy.
+/// A strategy's hit counts only at or above its cutoff.
 const ORIGINAL_CUTOFF: f64 = 0.50;
 const SYNONYM_CUTOFF: f64 = 0.50;
 const CONCEPT_CUTOFF: f64 = 0.45;
 
-/// Minimum combined ensemble score to include in final results.
+/// Minimum combined score for a verse to be returned.
 const ENSEMBLE_THRESHOLD: f64 = 0.50;
 
-/// Result from the ensemble search with combined scoring.
 #[derive(Debug, Clone)]
 pub struct EnsembleResult {
     pub verse_id: i64,
-    /// Weighted combined score across all strategies.
+    /// Weighted sum across strategies.
     pub score: f64,
-    /// Best raw similarity from any single strategy.
+    /// Highest similarity any single strategy found.
     pub best_similarity: f64,
-    /// Which strategies contributed to this result.
+    /// Names of the strategies that found this verse.
     pub sources: Vec<String>,
 }
 
-/// Runs multiple search strategies on the same text and combines
-/// results with weighted scoring for better accuracy.
-///
-/// Strategies:
-/// 1. **Original** (weight 0.7): Direct embedding of the input text.
-/// 2. **Synonym** (weight 0.2): Synonym-expanded variants of the text.
-/// 3. **Concept** (weight 0.1): Key biblical concepts extracted from text.
+/// Searches the same text three ways and adds up weighted scores. The
+/// original text has weight 0.7. Up to two synonym rewrites share 0.2. A
+/// query built from biblical concept words in the text has weight 0.1.
 pub struct EnsembleSearcher {
     synonym_expander: SynonymExpander,
     cache: EmbeddingCache,
@@ -51,7 +46,7 @@ impl EnsembleSearcher {
         }
     }
 
-    /// Run all strategies and return combined, deduplicated results.
+    /// Returns up to `k` verses, one entry each, best score first.
     pub fn search(
         &mut self,
         text: &str,
@@ -61,7 +56,6 @@ impl EnsembleSearcher {
     ) -> Result<Vec<EnsembleResult>, DetectionError> {
         let mut combined: HashMap<i64, EnsembleResult> = HashMap::new();
 
-        // Strategy 1: Original (direct embedding)
         let original_results = self.run_strategy(
             text,
             embedder,
@@ -83,9 +77,8 @@ impl EnsembleSearcher {
             }
         }
 
-        // Strategy 2: Synonym expansion
         let variants = self.synonym_expander.expand(text);
-        // Skip the first variant (it's the original text, already searched)
+        // The first variant is the original text, which was already searched.
         for variant in variants.iter().skip(1).take(2) {
             let synonym_results = self.run_strategy(
                 variant,
@@ -102,7 +95,7 @@ impl EnsembleSearcher {
                         best_similarity: 0.0,
                         sources: Vec::new(),
                     });
-                    // Divide weight among synonym variants to avoid over-counting
+                    // Two variants split the weight so they don't count double.
                     entry.score += similarity * SYNONYM_WEIGHT / 2.0;
                     entry.best_similarity = entry.best_similarity.max(*similarity);
                     if !entry.sources.contains(&"synonym".to_string()) {
@@ -112,7 +105,6 @@ impl EnsembleSearcher {
             }
         }
 
-        // Strategy 3: Concept extraction (key biblical themes)
         let concepts = extract_concepts(text);
         if !concepts.is_empty() {
             let concept_query = concepts.join(" ");
@@ -140,7 +132,6 @@ impl EnsembleSearcher {
             }
         }
 
-        // Filter by ensemble threshold and sort by score
         let mut results: Vec<EnsembleResult> = combined
             .into_values()
             .filter(|r| r.score >= ENSEMBLE_THRESHOLD)
@@ -157,7 +148,7 @@ impl EnsembleSearcher {
         Ok(results)
     }
 
-    /// Run a single strategy: embed text, search index, return results.
+    /// Embeds `text` and searches the index, using the cache when it can.
     fn run_strategy(
         &mut self,
         text: &str,
@@ -166,7 +157,6 @@ impl EnsembleSearcher {
         k: usize,
         _strategy_name: &str,
     ) -> Result<Vec<(i64, f64)>, DetectionError> {
-        // Check cache
         if let Some((_embedding, results)) = self.cache.get(text) {
             return Ok(results.iter().map(|r| (r.verse_id, r.similarity)).collect());
         }
@@ -174,7 +164,6 @@ impl EnsembleSearcher {
         let embedding = embedder.embed(text)?;
         let results = index.search(&embedding, k)?;
 
-        // Cache the results
         self.cache
             .insert(text.to_string(), (embedding, results.clone()));
 
@@ -188,12 +177,10 @@ impl Default for EnsembleSearcher {
     }
 }
 
-/// Extract key biblical concepts/themes from text.
-///
-/// This simplistic approach picks out theologically significant words
-/// that help identify the verse's topic even when the exact wording differs.
+/// Picks out words from a fixed list of biblical themes. These point at a
+/// verse's topic even when the speaker words it differently. It's a crude
+/// keyword match.
 fn extract_concepts(text: &str) -> Vec<String> {
-    // Biblical concept keywords — if any appear in the text, include them
     const CONCEPT_WORDS: &[&str] = &[
         "love", "faith", "grace", "mercy", "sin", "salvation", "forgiveness",
         "righteousness", "holy", "spirit", "prayer", "worship", "heaven",

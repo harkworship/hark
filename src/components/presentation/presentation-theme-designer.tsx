@@ -24,11 +24,11 @@ import { flattenForDisplay } from "@/lib/flatten-slide"
 import type { PresentationTheme } from "@/types"
 
 /**
- * Presentation theme designer — designs a `SlideMaster` (deck-wide background +
- * overlay elements) as a reusable theme. It reuses the deck editor's master-mode
- * machinery: `openThemeDesigner` sets up a scratch draft whose master is the
- * theme, so `EditorCanvas` + `ElementInspector` edit the master directly.
- * Mounted inside the Theme Designer modal's "Presentation" tab.
+ * Presentation theme designer. A theme is a `SlideMaster`, the deck-wide
+ * background and overlay elements. `openThemeDesigner` sets up a scratch draft
+ * whose master is the theme, so the deck editor's `EditorCanvas` and
+ * `ElementInspector` edit it in master mode. Lives in the Theme Designer's
+ * "Presentation" tab.
  */
 export function PresentationThemeDesigner() {
   const themes = usePresentationStore((s) => s.themes)
@@ -40,14 +40,13 @@ export function PresentationThemeDesigner() {
   const imageRef = useRef<HTMLInputElement>(null)
   const store = usePresentationStore.getState()
 
-  // A custom theme is overwritten in place; a built-in (or new) forks to a copy.
+  // Saving overwrites a custom theme. A built-in or new theme saves as a copy.
   const editing = themes.find((t) => t.id === themeEditingId)
   const willOverwrite = !!editing && !editing.builtin
 
-  // Seed a theme draft only when nothing is already being edited, so an in-progress
-  // draft survives switching between the Theme Designer's Scripture/Song/Presentation
-  // tabs (this component unmounts on tab switch). The draft is cleaned up when the
-  // whole Theme Designer modal closes — see `theme-designer.tsx`.
+  // Only seed a draft when nothing is being edited. This component unmounts on
+  // every tab switch in the Theme Designer, and the draft has to survive that.
+  // `theme-designer.tsx` cleans it up when the modal closes.
   useEffect(() => {
     const s = usePresentationStore.getState()
     if (s.themeEditingId == null) {
@@ -55,7 +54,7 @@ export function PresentationThemeDesigner() {
     }
   }, [])
 
-  // Editor-local keys: delete selection, undo/redo (ignored while typing).
+  // Delete, undo and redo for this editor. Ignored while typing.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null
@@ -91,7 +90,6 @@ export function PresentationThemeDesigner() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Toolbar */}
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-card px-3">
         <Input
           value={themeDraftName}
@@ -142,7 +140,7 @@ export function PresentationThemeDesigner() {
         </Button>
       </div>
 
-      {/* 3-panel layout: theme library | master canvas | inspector */}
+      {/* Theme library, master canvas, inspector */}
       <div className="min-h-0 flex-1" style={{ display: "grid", gridTemplateColumns: "200px 1fr 300px" }}>
         <div className="flex min-h-0 flex-col border-r border-border bg-card">
           <div className="flex items-center justify-between px-2 py-2">
@@ -182,7 +180,7 @@ export function PresentationThemeDesigner() {
   )
 }
 
-/** A theme card in the library: preview, name, set-as-default, delete. */
+/** A theme card in the library with a preview, name, default toggle and delete. */
 function ThemeRow({
   theme,
   active,

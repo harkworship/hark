@@ -1,21 +1,13 @@
 use crate::error::DetectionError;
 
-/// Trait for embedding text into dense vectors.
-///
-/// Implementations may use ONNX Runtime, a remote API, or a stub
-/// that returns zero vectors for development/testing.
+/// Turns text into a dense vector.
 pub trait TextEmbedder: Send + Sync {
-    /// Embed the given text into a fixed-dimension vector.
     fn embed(&self, text: &str) -> Result<Vec<f32>, DetectionError>;
 
-    /// Return the dimensionality of the embedding vectors.
     fn dimension(&self) -> usize;
 }
 
-/// Stub embedder that returns zero vectors.
-///
-/// Used when no real model is loaded so the application can still
-/// compile and run without ONNX model files.
+/// Returns zero vectors. The app uses it when no ONNX model is loaded.
 #[derive(Debug)]
 pub struct StubEmbedder {
     dim: usize,

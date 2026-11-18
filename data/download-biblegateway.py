@@ -164,7 +164,7 @@ def download_translation(abbrev):
             cached_count += 1
             continue
 
-        # Download with retries — fresh downloader per book
+        # Download with retries, using a fresh downloader per book
         success = False
         for attempt in range(1, MAX_RETRIES + 1):
             try:

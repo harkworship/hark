@@ -3,12 +3,12 @@
     reason = "Tauri command extractors require pass-by-value"
 )]
 
-//! Media library — import images/videos into a per-app folder so they can be
-//! served to the webview via the asset protocol (`convertFileSrc`).
+//! Media library. Imports images and videos into an app folder so the webview
+//! can load them through the asset protocol with `convertFileSrc`.
 //!
 //! Imported files are copied into `<app_local_data_dir>/media/`. The frontend
-//! keeps the library metadata (in `media-library.json`) and derives display
-//! URLs with `convertFileSrc(path)`; these commands only own the files on disk.
+//! keeps the library metadata in `media-library.json` and builds display URLs
+//! with `convertFileSrc(path)`. These commands only manage the files on disk.
 
 use std::path::{Path, PathBuf};
 
@@ -36,7 +36,7 @@ fn media_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Detect kind/stem/extension from a file name or path.
+/// Get the kind, stem and extension from a file name or path.
 fn classify(name: &str) -> (&'static str, String, String) {
     let p = Path::new(name);
     let ext = p
@@ -66,8 +66,8 @@ fn base_dest(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     }
 }
 
-/// Pick a destination filename inside `dir` that doesn't collide, appending
-/// " (n)" before the extension when needed.
+/// Pick a filename inside `dir` that isn't taken yet. Adds " (n)" before the
+/// extension when needed.
 fn unique_dest(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     let mut dest = base_dest(dir, stem, ext);
     let mut n = 1;
@@ -82,8 +82,8 @@ fn unique_dest(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     dest
 }
 
-/// True if both paths hold byte-identical content. Used so re-importing the
-/// exact same file reuses the existing copy instead of duplicating it.
+/// True if both paths hold the same bytes. Re-importing the same file then
+/// reuses the existing copy instead of making a duplicate.
 fn files_identical(a: &Path, b: &Path) -> std::io::Result<bool> {
     if std::fs::metadata(a)?.len() != std::fs::metadata(b)?.len() {
         return Ok(false);
@@ -91,8 +91,8 @@ fn files_identical(a: &Path, b: &Path) -> std::io::Result<bool> {
     Ok(std::fs::read(a)? == std::fs::read(b)?)
 }
 
-/// True if `path` already holds exactly `bytes` (length-gated to skip the read
-/// when sizes differ).
+/// True if `path` already holds exactly `bytes`. Checks the length first so
+/// it can skip the read when the sizes differ.
 fn bytes_match_file(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
     if std::fs::metadata(path)?.len() != bytes.len() as u64 {
         return Ok(false);
@@ -100,8 +100,8 @@ fn bytes_match_file(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
     Ok(std::fs::read(path)? == bytes)
 }
 
-/// Copy the given files into the app's media folder and return their stored
-/// locations + detected kind.
+/// Copy the given files into the app's media folder and return where each
+/// one was stored and what kind it is.
 #[tauri::command]
 pub fn import_media(
     app: AppHandle,
@@ -112,8 +112,8 @@ pub fn import_media(
 
     for p in paths {
         let (kind, stem, ext) = classify(&p);
-        // Re-importing the same file is a no-op: if the un-suffixed slot already
-        // holds an identical copy, reuse it instead of writing a duplicate.
+        // Re-importing the same file does nothing. If the un-suffixed path
+        // already holds an identical copy, reuse it.
         let base = base_dest(&dir, &stem, &ext);
         let dest = if base.exists() && files_identical(Path::new(&p), &base).unwrap_or(false) {
             base
@@ -133,8 +133,8 @@ pub fn import_media(
     Ok(out)
 }
 
-/// One file uploaded by drag-and-drop from the OS (the webview can't expose the
-/// real path when native drag-drop is disabled, so it sends the bytes instead).
+/// One file dragged in from the OS. With native drag-drop turned off the
+/// webview can't see the real path, so it sends the bytes instead.
 #[derive(Deserialize)]
 pub struct MediaUpload {
     name: String,
@@ -142,7 +142,7 @@ pub struct MediaUpload {
     data: String,
 }
 
-/// Write dropped files (base64 bytes) into the app's media folder.
+/// Write dropped files, sent as base64, into the app's media folder.
 #[tauri::command]
 pub fn import_media_bytes(
     app: AppHandle,
@@ -156,7 +156,7 @@ pub fn import_media_bytes(
             .decode(f.data.as_bytes())
             .map_err(|e| format!("decode {}: {e}", f.name))?;
         let (kind, stem, ext) = classify(&f.name);
-        // Re-dropping the same file is a no-op (see `import_media`).
+        // Dropping the same file again does nothing, as in `import_media`.
         let base = base_dest(&dir, &stem, &ext);
         let dest = if base.exists() && bytes_match_file(&base, &bytes).unwrap_or(false) {
             base
@@ -176,8 +176,8 @@ pub fn import_media_bytes(
     Ok(out)
 }
 
-/// Delete a previously-imported media file. Only removes files inside the app's
-/// media folder; paths elsewhere are ignored.
+/// Delete an imported media file. Only files inside the app's media folder
+/// are removed. Paths anywhere else are ignored.
 #[tauri::command]
 pub fn delete_media(app: AppHandle, path: String) -> Result<(), String> {
     let dir = media_dir(&app)?;

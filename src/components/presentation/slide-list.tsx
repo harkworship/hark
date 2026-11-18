@@ -6,7 +6,7 @@ import { usePresentationStore } from "@/stores/presentation-store"
 import { flattenForDisplay } from "@/lib/flatten-slide"
 import { cn } from "@/lib/utils"
 
-/** Left rail: slide thumbnails with click-to-activate, HTML5 reorder, add/dup/delete. */
+/** Left rail of slide thumbnails. Click to open, drag to reorder, and add, duplicate or delete. */
 export function SlideList() {
   const draft = usePresentationStore((s) => s.draft)
   const activeSlideId = usePresentationStore((s) => s.activeSlideId)
@@ -18,7 +18,6 @@ export function SlideList() {
 
   return (
     <div className="flex h-full min-h-0 flex-col border-r border-border bg-card">
-      {/* Slides | Master switcher */}
       <div className="flex shrink-0 gap-1 border-b border-border p-2">
         <button
           onClick={() => store.setMasterMode(false)}

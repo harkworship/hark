@@ -22,23 +22,21 @@ export const useDetectionStore = create<DetectionState>((set) => ({
 
   addDetection: (detection) =>
     set((state) => {
-      // Recency-first: a re-detected verse always moves to the front at its
-      // current confidence (same policy as addDetections).
+      // A re-detected verse moves to the front at its current confidence, the
+      // same as in addDetections.
       const prior = state.detections.filter((d) => d.verse_ref !== detection.verse_ref)
       return { detections: [detection, ...prior].slice(0, 50) }
     }),
   addDetections: (incoming) =>
     set((state) => {
-      // Sort within the incoming batch by confidence descending (backend already
-      // does this, but be defensive so the highest-confidence hit leads).
+      // Sort the batch by confidence, highest first. The backend already does
+      // this, but the top hit has to lead either way.
       const sorted = [...incoming].sort((a, b) => b.confidence - a.confidence)
 
-      // Collect the verse_refs that are arriving in this batch so we can evict
-      // their stale occurrences from the accumulated list.  Recency always wins
-      // position: what was just spoken is what the operator needs NOW.
-      // Confidence value: we use the incoming confidence as-is — displaying the
-      // freshly-computed score is more useful than preserving a stale high score
-      // from minutes ago.
+      // Collect this batch's verse_refs so older copies can be evicted. The
+      // newest detection always takes the top spot, because what was just
+      // spoken is what the operator needs. We show the fresh confidence rather
+      // than keep an old high score from minutes ago.
       const incomingRefs = new Set(sorted.map((d) => d.verse_ref))
 
       // Strip old occurrences of re-detected verses so they don't pin to top.

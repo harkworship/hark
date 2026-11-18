@@ -106,7 +106,7 @@ function main() {
 
   const db = new Database(DB_PATH, { create: true })
 
-  // Create schema — execute each statement individually for FTS5 compatibility
+  // Create the schema one statement at a time, which FTS5 needs
   const schema = readFileSync(SCHEMA_PATH, "utf-8")
   // Skip comment-only fragments: db.exec rejects statements that contain no SQL.
   const statements = schema
@@ -293,7 +293,7 @@ function main() {
   let totalSongs = 0
   let totalSections = 0
 
-  // SDA Hymnal — always present
+  // SDA Hymnal, always present
   try {
     const hymns: Hymn[] = JSON.parse(readFileSync(HYMNAL_PATH, "utf-8"))
     insertHymnal.run(
@@ -317,7 +317,7 @@ function main() {
     )
   }
 
-  // Popular Hymns — only if source file exists (created by a later task)
+  // Popular Hymns, only if download:popular-hymnal has produced its source file
   if (existsSync(POPULAR_HYMNAL_PATH)) {
     try {
       const hymns: Hymn[] = JSON.parse(readFileSync(POPULAR_HYMNAL_PATH, "utf-8"))
@@ -345,8 +345,8 @@ function main() {
     console.log("  ⏭ popular-hymnal.json not found, skipping Popular Hymns (run download:popular-hymnal when ready)")
   }
 
-  // SDA Hymnal (Twi) — same numbered collection as the English SDA (family 'sda'),
-  // so the app can quick-switch a hymn between languages. Only if source exists.
+  // SDA Hymnal (Twi). Same numbering as the English SDA and in the 'sda' family,
+  // so the app can switch a hymn between languages. Only if the source exists.
   if (existsSync(TWI_HYMNAL_PATH)) {
     try {
       const hymns: Hymn[] = JSON.parse(readFileSync(TWI_HYMNAL_PATH, "utf-8"))
@@ -374,8 +374,9 @@ function main() {
     console.log("  ⏭ twi-hymnal.json not found, skipping SDA Hymnal (Twi) (run download:twi-hymnal when ready)")
   }
 
-  // Nkekaho — Twi-only supplement collection (N/NG codes), shipped separately
-  // (no English counterpart, so not part of the 'sda' family). Only if source exists.
+  // Nkekaho, the Twi-only supplement (N/NG codes), shipped as its own hymnal.
+  // It has no English counterpart, so it's not in the 'sda' family. Only if the
+  // source exists.
   if (existsSync(NKEKAHO_HYMNAL_PATH)) {
     try {
       const hymns: Hymn[] = JSON.parse(readFileSync(NKEKAHO_HYMNAL_PATH, "utf-8"))

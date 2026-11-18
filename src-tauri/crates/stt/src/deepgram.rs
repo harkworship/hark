@@ -17,7 +17,7 @@ use crate::types::{SttConfig, TranscriptEvent, Word};
 
 const MAX_RECONNECT_ATTEMPTS: u32 = 5;
 const RECONNECT_DELAY: Duration = Duration::from_secs(1);
-/// Batch up to 250ms of audio before sending (at 16kHz, that is 4000 samples).
+/// Batch up to 250ms of audio before sending. At 16kHz that is 4000 samples.
 const BATCH_SAMPLES: usize = 4000;
 
 pub struct DeepgramClient {
@@ -63,8 +63,8 @@ impl DeepgramClient {
                 q.append_pair("language", lang);
             }
 
-            // Deepgram Nova-3 keyword boosting: uses `keyterm` (not `keywords`).
-            // Each keyterm is a separate query param. Max 100 per request.
+            // Nova-3 boosts words through `keyterm`, not `keywords`. Each
+            // keyterm is its own query param, with at most 100 per request.
             let core_terms = vec![
                 "Jesus".to_string(),
                 "Christ".to_string(),
@@ -74,7 +74,7 @@ impl DeepgramClient {
             ];
             let bible_terms = bible_keyterms();
 
-            // Deduplicate: core terms first, then bible_keyterms(), capped at 100.
+            // Core terms go first, then bible_keyterms(), deduplicated and capped at 100.
             let mut seen = std::collections::HashSet::new();
             let mut all_keyterms: Vec<String> = Vec::new();
             for term in core_terms.into_iter().chain(bible_terms.into_iter()) {
@@ -123,7 +123,6 @@ impl DeepgramClient {
                 .await
             {
                 Ok(()) => {
-                    // Clean shutdown
                     log::info!("DeepgramClient: connection closed normally");
                     break;
                 }
@@ -187,20 +186,20 @@ impl DeepgramClient {
         let send_cancelled = cancelled.clone();
         let recv_cancelled = cancelled.clone();
 
-        // Track unexpected disconnects so try_connect returns Err and triggers reconnection.
+        // Track unexpected disconnects so try_connect returns Err and the caller reconnects.
         let send_error_flag = Arc::new(AtomicBool::new(false));
         let recv_error_flag = Arc::new(AtomicBool::new(false));
         let send_err = send_error_flag.clone();
         let recv_err = recv_error_flag.clone();
 
-        // Split the sender into two parts to avoid blocking the tokio runtime:
-        // 1. A blocking thread reads audio from crossbeam → sends to a tokio channel
-        // 2. An async task reads from the tokio channel → writes to the WebSocket
+        // The sender is split in two so it never blocks the tokio runtime. A
+        // blocking thread reads audio from crossbeam and passes it to a tokio
+        // channel. An async task reads that channel and writes to the WebSocket.
         //
-        // The blocking crossbeam recv_timeout() was starving the receiver/consumer
-        // tasks when run inside tokio::spawn, causing events to stop flowing.
+        // Calling the blocking crossbeam recv_timeout() inside tokio::spawn
+        // starves the receiver tasks and events stop flowing.
 
-        // Bridge channel: blocking audio reader → async WebSocket writer
+        // Carries audio from the blocking reader to the async WebSocket writer.
         #[allow(clippy::items_after_statements)]
         enum WsCommand {
             Audio(Vec<u8>),
@@ -209,7 +208,7 @@ impl DeepgramClient {
         }
         let (ws_tx, mut ws_rx) = tokio::sync::mpsc::channel::<WsCommand>(64);
 
-        // Part 1: Blocking thread reads audio from crossbeam channel
+        // Blocking thread that reads audio from the crossbeam channel.
         let audio_reader = {
             let ws_tx = ws_tx.clone();
             let cancelled = send_cancelled.clone();
@@ -247,7 +246,7 @@ impl DeepgramClient {
                                 }
                                 last_send = std::time::Instant::now();
                             }
-                            // KeepAlive if idle >5s
+                            // Send KeepAlive after 5s idle.
                             if last_send.elapsed() >= keepalive_interval {
                                 if ws_tx.blocking_send(WsCommand::KeepAlive).is_err() {
                                     break;
@@ -269,7 +268,7 @@ impl DeepgramClient {
             })
         };
 
-        // Part 2: Async task writes to WebSocket (non-blocking, doesn't starve tokio)
+        // Async task that writes to the WebSocket.
         let ws_writer = tokio::spawn(async move {
             while let Some(cmd) = ws_rx.recv().await {
                 match cmd {
@@ -298,7 +297,7 @@ impl DeepgramClient {
             }
         });
 
-        // Receiver task: reads text frames and parses Deepgram JSON.
+        // Receiver task. Reads text frames and parses the Deepgram JSON.
         let receiver = tokio::spawn(async move {
             while let Some(msg_result) = read.next().await {
                 if recv_cancelled.load(Ordering::SeqCst) {
@@ -316,7 +315,7 @@ impl DeepgramClient {
                         break;
                     }
                     Ok(_) => {
-                        // Ignore binary/ping/pong frames
+                        // Ignore binary, ping and pong frames.
                     }
                     Err(e) => {
                         log::error!("DeepgramClient receiver: WebSocket error: {e}");
@@ -330,7 +329,6 @@ impl DeepgramClient {
             }
         });
 
-        // Wait for all tasks
         let _ = tokio::join!(audio_reader, ws_writer, receiver);
 
         // If either side had an unexpected error, return Err so the connection loop retries.
@@ -357,7 +355,7 @@ async fn parse_and_send(
     let json: serde_json::Value =
         serde_json::from_str(text).map_err(|e| SttError::ParseError(e.to_string()))?;
 
-    // Deepgram may send different message types; we only handle "Results"
+    // Deepgram sends several message types. Only "Results" matters here.
     let msg_type = json
         .get("type")
         .and_then(|v| v.as_str())
@@ -374,7 +372,7 @@ async fn parse_and_send(
         }
         "Results" => { /* continue parsing below */ }
         _ => {
-            // Metadata, etc. — ignore silently.
+            // Ignore Metadata and the rest.
             return Ok(());
         }
     }
@@ -458,7 +456,7 @@ impl SttProvider for DeepgramClient {
     ) -> Result<(), SttError> {
         let result = self.connect(audio_rx.clone(), event_tx.clone()).await;
 
-        // On max reconnect failure, fall back to REST mode (hybrid).
+        // Once reconnects run out, fall back to REST, which the UI calls Hybrid mode.
         if let Err(ref e) = result {
             log::warn!(
                 "[STT-Deepgram] WebSocket failed after retries: {e}, switching to REST fallback"

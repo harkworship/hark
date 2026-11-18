@@ -3,12 +3,12 @@ import { load, type Store } from "@tauri-apps/plugin-store"
 import { availableMonitors } from "@tauri-apps/api/window"
 
 /**
- * Shared live-output display preferences, so the broadcast-settings Output tab
- * and the Program panel's output control stay in sync — the chosen monitors and
- * the open/closed states are one source of truth, not duplicated local state.
+ * Live-output display preferences shared by the broadcast-settings Output tab
+ * and the Program panel's output control, so both see the same monitors and
+ * open/closed state.
  *
- * Monitor indices are persisted (and the audience output defaults to a secondary
- * screen on first run) so outputs always open on the monitors set in preferences.
+ * Monitor indices persist, and the audience output picks a secondary screen on
+ * first run, so outputs open on the monitors set in preferences.
  */
 interface OutputState {
   /** Index into the monitor list to open the fullscreen audience output on. */
@@ -36,8 +36,8 @@ export const useOutputStore = create<OutputState>((set) => ({
   setStageOpen: (stageOpen) => set({ stageOpen }),
 }))
 
-// ── Persistence (output.json) — the target monitors survive restarts and are the
-// same ones the Program panel / stage controls use.
+// The target monitors persist to output.json. The Program panel and stage
+// controls read the same values.
 
 let outStore: Store | null = null
 let hydrated = false

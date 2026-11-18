@@ -3,8 +3,6 @@ import { BoldIcon, ItalicIcon, UnderlineIcon } from "lucide-react"
 import type { TextElement, TextParagraph, TextRun } from "@/types/presentation"
 import { effectiveParagraphs, mergeRuns } from "@/lib/rich-text"
 
-// ── HTML build (model → editable DOM) ────────────────────────────────────────
-
 function esc(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 }
@@ -39,8 +37,6 @@ function buildHtml(paragraphs: TextParagraph[], el: TextElement): string {
   return blocks.join("") || "<div><br></div>"
 }
 
-// ── Serialize (editable DOM → model), reading computed styles ─────────────────
-
 function rgbToHex(rgb: string): string | null {
   if (rgb.startsWith("#")) return rgb
   const m = rgb.match(/rgba?\(([^)]+)\)/)
@@ -59,7 +55,7 @@ function cleanFamily(f: string): string {
   return (f.split(",")[0] ?? "").replace(/['"]/g, "").trim()
 }
 
-/** Build a run from a text node's computed style, keeping only true overrides. */
+/** Build a run from a text node's computed style. Keeps only values that differ from the element. */
 function runFrom(text: string, cs: CSSStyleDeclaration, el: TextElement): TextRun {
   const run: TextRun = { text }
   const weight = parseInt(cs.fontWeight, 10) || 400
@@ -107,16 +103,13 @@ function serialize(root: HTMLElement, el: TextElement): TextParagraph[] {
   })
 }
 
-// ── Component ────────────────────────────────────────────────────────────────
-
 const TOOLBAR_FONT_SIZES = [16, 24, 32, 40, 48, 60, 72, 96, 120, 160]
 
 /**
- * In-canvas rich-text editor. Renders the element's runs into a `contentEditable`
- * (initialized once so the caret is stable), serializes back to paragraphs on
- * every input — preserving the per-run styling of untouched text — and offers a
- * small toolbar to style the current selection. Used in place of a plain
- * textarea so imported PowerPoint formatting survives editing.
+ * Rich-text editor on the canvas. It renders the element's runs into a
+ * `contentEditable` once, so the caret stays put. Every input serializes back
+ * to paragraphs and keeps the styling of untouched runs. A small toolbar styles
+ * the selection. A plain textarea would lose imported PowerPoint formatting.
  */
 export function RichTextEditor({
   el,
@@ -132,8 +125,8 @@ export function RichTextEditor({
   const ref = useRef<HTMLDivElement>(null)
   const savedRange = useRef<Range | null>(null)
 
-  // Initialize the DOM once; React never manages the inner content (so typing
-  // and re-renders never fight over the caret).
+  // Fill the DOM once. React never manages the inner content, so typing and
+  // re-renders can't fight over the caret.
   useEffect(() => {
     const node = ref.current
     if (!node) return
@@ -167,7 +160,7 @@ export function RichTextEditor({
     }
   }
 
-  /** Wrap the current selection in a styled span (for size/font/color). */
+  /** Wrap the selection in a span with the given size, font or color. */
   const wrapStyle = (prop: "fontSize" | "fontFamily" | "color", value: string) => {
     restoreSelection()
     const sel = window.getSelection()
@@ -226,8 +219,8 @@ export function RichTextEditor({
     overflow: "hidden",
   }
 
-  // Toolbar sits above the box, in design coordinates but un-scaled so the
-  // controls stay a usable size regardless of zoom.
+  // The toolbar sits above the box in design coordinates. It isn't scaled, so
+  // the controls stay usable at any zoom.
   const toolbarStyle: CSSProperties = {
     position: "absolute",
     left: el.x,
@@ -242,7 +235,7 @@ export function RichTextEditor({
   return (
     <>
       <div
-        // Keep clicks in the toolbar from blurring the editable / losing the selection.
+        // Stop toolbar clicks from blurring the editor and losing the selection.
         onMouseDown={(e) => e.preventDefault()}
         style={toolbarStyle}
       >
@@ -300,7 +293,7 @@ export function RichTextEditor({
             e.preventDefault()
             ;(e.target as HTMLDivElement).blur()
           }
-          // Don't let canvas/global shortcuts (Shift snap, delete, etc.) fire.
+          // Keep canvas and global shortcuts, like Shift snap and Delete, from firing.
           e.stopPropagation()
         }}
         style={boxStyle}

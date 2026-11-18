@@ -1,9 +1,9 @@
 //! Hymnal collection metadata.
 //!
-//! A hymnal is a named collection of [`crate::Song`]s (e.g. the SDA Hymnal,
-//! a "Popular Hymns" set, or a user-imported collection). Hymnals live in the
-//! `hymnals` table of both the bundled (read-only) database and the attached
-//! writable user database; this layer presents the two as one corpus.
+//! A hymnal is a named collection of [`crate::Song`]s, such as the SDA Hymnal
+//! or a user-imported set. Hymnals live in the `hymnals` table of both the
+//! read-only bundled database and the attached writable user database. This
+//! layer merges the two.
 
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
@@ -25,7 +25,7 @@ pub struct HymnalInfo {
     pub family: Option<String>,
     /// `true` for bundled collections, `false` for user-imported ones.
     pub builtin: bool,
-    /// Ascending display order (bundled collections sort first).
+    /// Ascending display order. Bundled collections sort first.
     pub sort_order: i64,
     /// Number of songs currently in this hymnal.
     pub song_count: i64,
@@ -33,9 +33,8 @@ pub struct HymnalInfo {
 
 /// New-hymnal metadata for [`BibleDb::create_user_hymnal`].
 ///
-/// Plain input data supplied by the main crate (which also generates the
-/// `slug`); this struct deliberately carries no identity or ordering fields —
-/// the write layer assigns `slug`, `builtin = 0`, and `sort_order`.
+/// It has no identity or ordering fields. The caller passes `slug` separately,
+/// and the write layer sets `builtin = 0` and `sort_order`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewHymnal {
     /// Display name, also stored as each song's `collection`.
@@ -51,7 +50,7 @@ pub struct NewHymnal {
 /// One song to insert via [`BibleDb::create_user_hymnal`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewSong {
-    /// Optional hymn number (sparse / unset is allowed).
+    /// Optional hymn number. Numbers can be sparse or missing.
     pub number: Option<i64>,
     pub title: String,
     /// Ordered sections; their index becomes `song_sections.position`.
@@ -60,9 +59,8 @@ pub struct NewSong {
 
 /// One section of a [`NewSong`].
 ///
-/// `text` is the already-joined lyric block for the section (lines joined by
-/// `\n`), mirroring how `song_sections.text` is stored by the bundled-DB build
-/// pipeline.
+/// `text` holds the section's lyric lines joined by `\n`, the same format the
+/// bundled-DB build pipeline stores in `song_sections.text`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewSongSection {
     /// Display label, e.g. "Verse 1", "Refrain".
@@ -76,14 +74,13 @@ pub struct NewSongSection {
 /// Build the `songs_fts.body` text for a song the same way the bundled-DB
 /// build pipeline (`data/build-bible-db.ts`) does.
 ///
-/// The pipeline computes `hymn.sections.flatMap(s => s.lines).join("\n")` —
-/// i.e. every lyric line across every section, joined by a single newline.
-/// Because each stored section `text` is itself `lines.join("\n")`, joining the
-/// section texts with `\n` is equivalent to flattening the lines and rejoining
-/// for sections with non-empty text. The import paths drop empty sections (an
-/// empty `text` would otherwise inject a stray blank line that the TS pipeline's
-/// `flatMap` over zero lines never produces), so user-hymnal FTS bodies match
-/// the bundled ones for every section we actually store.
+/// The pipeline computes `hymn.sections.flatMap(s => s.lines).join("\n")`,
+/// which is every lyric line of every section joined by one newline. Each
+/// stored section `text` is already `lines.join("\n")`, so joining the section
+/// texts with `\n` gives the same string for non-empty sections. The import
+/// paths drop empty sections, because an empty `text` would add a blank line
+/// the TS pipeline never produces. That keeps user-hymnal FTS bodies identical
+/// to the bundled ones.
 fn fts_body(sections: &[NewSongSection]) -> String {
     sections
         .iter()
@@ -95,21 +92,19 @@ fn fts_body(sections: &[NewSongSection]) -> String {
 impl BibleDb {
     /// List every hymnal from both the bundled and user databases.
     ///
-    /// Each row carries a live song count (correlated subquery against the
-    /// matching database). Ordered builtin-first, then by `sort_order`, then
-    /// name.
+    /// Each row has a live song count from its own database. Builtins come first,
+    /// then rows sort by `sort_order` and name.
     ///
-    /// Hymnal slugs are unique across the bundled and user DBs by construction;
-    /// if violated, rows duplicate here (UNION ALL, no deduplication).
+    /// Slugs are unique across both databases. If that ever breaks, this returns
+    /// duplicate rows because the query uses UNION ALL.
     pub fn list_hymnals(&self) -> Result<Vec<HymnalInfo>, BibleError> {
         let conn = self
             .conn
             .lock()
             .map_err(|e| BibleError::Internal(e.to_string()))?;
 
-        // UNION ALL of main.hymnals + userdb.hymnals, each with a correlated
-        // song count from the *same* database so user songs are counted
-        // against user hymnals only. Ordering is applied to the union.
+        // Count songs from the same database as the hymnal, so user songs only count
+        // toward user hymnals.
         let sql = format!(
             "SELECT slug, name, language, family, builtin, sort_order, song_count FROM ( \
                  SELECT h.slug AS slug, h.name AS name, h.language AS language, \
@@ -140,29 +135,26 @@ impl BibleDb {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// Create a user-imported hymnal (with all of its songs) in the writable
-    /// user database, atomically.
+    /// Create a user-imported hymnal and all its songs in the writable user
+    /// database, in one transaction.
     ///
-    /// `slug` is generated by the caller (the main crate) and must be globally
-    /// unique across `main` + `userdb`; builtins (`sda`, `popular`) live only
-    /// in `main`, user hymnals use `user-<uuid>`. This layer *enforces* the
-    /// uniqueness invariant rather than assuming it: a slug already present in
+    /// The caller generates `slug`. User hymnals use `user-<uuid>` and builtins
+    /// such as `sda` and `popular` live only in `main`. A slug already present in
     /// either database is rejected and nothing is written.
     ///
-    /// Everything is written to `userdb` only:
-    /// - a `hymnals` row with `builtin = 0` and `sort_order` one past the
-    ///   current user-hymnal max (bundled rows are 0/1 in `main`; ordering only
-    ///   matters among user hymnals, so the first user hymnal starts at 2);
-    /// - per song: a `songs` row (`collection` = `meta.name`), its
-    ///   `song_sections` (`position` = index), and a `songs_fts` row whose
-    ///   `rowid` is the new `songs.id` and whose `body` is built by [`fts_body`]
-    ///   to match the bundled build pipeline exactly.
+    /// Everything goes to `userdb`:
+    /// - a `hymnals` row with `builtin = 0` and `sort_order` one past the current
+    ///   user-hymnal max. Bundled rows use 0 and 1 in `main`, so the first user
+    ///   hymnal gets 2.
+    /// - per song, a `songs` row with `collection` set to `meta.name`, its
+    ///   `song_sections` with `position` set to the index, and a `songs_fts` row
+    ///   whose `rowid` is the new `songs.id` and whose `body` comes from
+    ///   [`fts_body`].
     ///
-    /// An empty `songs` slice is allowed (an importable empty hymnal, count 0).
-    /// All inserts run in a single transaction; any failure rolls the whole
-    /// thing back, leaving no partial hymnal.
+    /// An empty `songs` slice is allowed and creates a hymnal with count 0. Any
+    /// failure rolls back the whole transaction, so no partial hymnal is left.
     ///
-    /// Returns the new hymnal exactly as [`Self::list_hymnals`] would report it.
+    /// Returns the new hymnal as [`Self::list_hymnals`] would report it.
     pub fn create_user_hymnal(
         &self,
         slug: &str,
@@ -180,7 +172,7 @@ impl BibleDb {
             .lock()
             .map_err(|e| BibleError::Internal(e.to_string()))?;
 
-        // Enforce the global slug-uniqueness invariant up front.
+        // Reject a slug that exists in either database before writing anything.
         if hymnal_exists(&conn, "main", slug)? || hymnal_exists(&conn, USER_DB_SCHEMA, slug)? {
             return Err(BibleError::InvalidReference(format!(
                 "hymnal slug already exists: {slug}"
@@ -189,8 +181,8 @@ impl BibleDb {
 
         let tx = conn.transaction()?;
 
-        // sort_order: one past the current max among USER hymnals, starting at
-        // 2 (builtins occupy 0/1 in main and never share this counter).
+        // One past the highest user-hymnal sort_order, starting at 2. Builtins use 0
+        // and 1 in main and don't share this counter.
         let sort_order: i64 = tx.query_row(
             &format!(
                 "SELECT COALESCE(MAX(sort_order) + 1, 2) FROM {USER_DB_SCHEMA}.hymnals"
@@ -242,8 +234,7 @@ impl BibleDb {
                 )?;
             }
 
-            // FTS row: rowid == songs.id, body built to match the bundled
-            // pipeline exactly (see `fts_body`).
+            // The FTS rowid must equal songs.id. See `fts_body` for the body format.
             tx.execute(
                 &format!(
                     "INSERT INTO {USER_DB_SCHEMA}.songs_fts (rowid, title, body) \
@@ -267,13 +258,11 @@ impl BibleDb {
         })
     }
 
-    /// Delete a user-imported hymnal and all of its songs, atomically.
+    /// Delete a user-imported hymnal and all its songs in one transaction.
     ///
-    /// Refuses to touch bundled collections: a slug found in `main.hymnals` is
-    /// rejected (builtins cannot be deleted), and a slug absent from
-    /// `userdb.hymnals` is a not-found error. On success the hymnal's
-    /// `songs_fts`, `song_sections`, `songs`, and `hymnals` rows are all
-    /// removed in one transaction.
+    /// A slug found in `main.hymnals` is a builtin and is rejected. A slug missing
+    /// from `userdb.hymnals` returns a not-found error. On success the hymnal's
+    /// `songs_fts`, `song_sections`, `songs` and `hymnals` rows are all removed.
     pub fn delete_user_hymnal(&self, slug: &str) -> Result<(), BibleError> {
         let mut conn = self
             .conn
@@ -284,14 +273,13 @@ impl BibleDb {
 
         let tx = conn.transaction()?;
 
-        // Order matters only loosely (no FKs are enforced cross-table here),
-        // but delete FTS first via the song ids, then children, then parents.
+        // Delete FTS rows first by song id, then children, then parents. No foreign
+        // keys enforce this order.
         //
-        // `songs_fts` is a *standalone* FTS5 table (it owns its own content, as
-        // opposed to an external-`content=`/`content=''` table). For that mode
-        // a plain `DELETE ... WHERE rowid IN (...)` is the correct way to remove
-        // rows — the special `INSERT … VALUES('delete', …)` shadow-row command
-        // is only needed for external/contentless content tables, not here.
+        // `songs_fts` is a standalone FTS5 table that owns its content, so a plain
+        // `DELETE ... WHERE rowid IN (...)` removes its rows. The
+        // `INSERT ... VALUES('delete', ...)` command is only for external-content or
+        // contentless tables.
         tx.execute(
             &format!(
                 "DELETE FROM {USER_DB_SCHEMA}.songs_fts \
@@ -319,18 +307,15 @@ impl BibleDb {
         Ok(())
     }
 
-    /// Rename a user-imported hymnal's display name.
+    /// Rename a user-imported hymnal.
     ///
-    /// Same guards as [`Self::delete_user_hymnal`]: builtins (present in
-    /// `main`) are rejected and an unknown user slug is a not-found error. The
-    /// new `name` must be non-empty.
+    /// Uses the same guards as [`Self::delete_user_hymnal`]. Builtins in `main` are
+    /// rejected and an unknown user slug is a not-found error. The new `name` must
+    /// be non-empty.
     ///
-    /// Only `userdb.hymnals.name` is updated. The read layer resolves a song's
-    /// display `collection` via `LEFT JOIN hymnals COALESCE(h.name, …)`, so the
-    /// per-song `songs.collection` column going stale is cosmetically
-    /// irrelevant — but we update it too, in the same transaction, so the
-    /// stored denormalized value stays consistent with the hymnal name even for
-    /// any code path that reads `songs.collection` directly.
+    /// The read layer takes a song's display `collection` from the joined hymnal
+    /// name, so a stale `songs.collection` would never show. This still updates it
+    /// in the same transaction for any code that reads `songs.collection` directly.
     pub fn rename_user_hymnal(&self, slug: &str, name: &str) -> Result<(), BibleError> {
         if name.is_empty() {
             return Err(BibleError::InvalidReference(
@@ -350,8 +335,8 @@ impl BibleDb {
             &format!("UPDATE {USER_DB_SCHEMA}.hymnals SET name = ?2 WHERE slug = ?1"),
             rusqlite::params![slug, name],
         )?;
-        // Keep the denormalized songs.collection in sync (cosmetic; the read
-        // layer prefers the JOINed hymnal name).
+        // Keep the denormalized songs.collection in sync. The read layer uses the
+        // joined hymnal name, so this is cosmetic.
         tx.execute(
             &format!("UPDATE {USER_DB_SCHEMA}.songs SET collection = ?2 WHERE hymnal_slug = ?1"),
             rusqlite::params![slug, name],
@@ -361,7 +346,7 @@ impl BibleDb {
     }
 }
 
-/// Does a hymnal with `slug` exist in the given schema (`main` / `userdb`)?
+/// Whether a hymnal with `slug` exists in schema `db`, either `main` or `userdb`.
 fn hymnal_exists(
     conn: &rusqlite::Connection,
     db: &str,
@@ -377,8 +362,8 @@ fn hymnal_exists(
     Ok(found.is_some())
 }
 
-/// Shared guard for mutating an existing user hymnal: reject builtins (present
-/// in `main`) and unknown slugs (absent from `userdb`).
+/// Guard for changing an existing user hymnal. Rejects builtins, which live in
+/// `main`, and slugs missing from `userdb`.
 fn guard_user_hymnal(conn: &rusqlite::Connection, slug: &str) -> Result<(), BibleError> {
     if hymnal_exists(conn, "main", slug)? {
         return Err(BibleError::InvalidReference(format!(
@@ -393,9 +378,9 @@ fn guard_user_hymnal(conn: &rusqlite::Connection, slug: &str) -> Result<(), Bibl
 
 #[cfg(test)]
 mod write_tests {
-    //! Integration tests for the user-hymnal write layer over real temp-file
-    //! DBs (a "bundled" fixture + a writable user DB), mirroring the harness in
-    //! `songs.rs`'s `integration` module.
+    //! Integration tests for the user-hymnal write layer. They use a bundled
+    //! fixture DB and a writable user DB in temp files, set up like the
+    //! `integration` module in `songs.rs`.
 
     use super::*;
     use crate::db::hymnal_schema_ddl;
@@ -403,8 +388,8 @@ mod write_tests {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    /// Deletes a temp DB file (and its WAL/SHM sidecars) on drop. The `BibleDb`
-    /// holding the connection must be dropped first.
+    /// Deletes a temp DB file and its WAL and SHM files on drop. Drop the `BibleDb`
+    /// holding the connection first.
     struct TempDb {
         path: PathBuf,
     }
@@ -439,8 +424,9 @@ mod write_tests {
         }
     }
 
-    /// Seed the bundled fixture: the two builtins (`sda` sort 0, `popular`
-    /// sort 1). No songs needed — the write layer never touches `main`.
+    /// Seed the bundled fixture with the two builtins, `sda` at sort 0 and
+    /// `popular` at sort 1. It needs no songs because the write layer never touches
+    /// `main`.
     fn seed_bundled(path: &Path) {
         let conn = Connection::open(path).unwrap();
         conn.execute_batch(&hymnal_schema_ddl()).unwrap();
@@ -453,7 +439,8 @@ mod write_tests {
         .unwrap();
     }
 
-    /// A bundled + (empty) user `BibleDb`, plus the temp guards (drop db first).
+    /// A `BibleDb` over the bundled fixture and an empty user DB, plus the temp
+    /// guards. Drop the db first.
     fn fixture() -> (BibleDb, TempDb, TempDb) {
         let bundled = TempDb::new("bundled");
         let user = TempDb::new("user");
@@ -501,7 +488,7 @@ mod write_tests {
         ]
     }
 
-    /// Total rows in a userdb table (whole-table count, no filter).
+    /// Total rows in a userdb table.
     fn count_all(db: &BibleDb, table: &str) -> i64 {
         let conn = db.conn.lock().unwrap();
         conn.query_row(
@@ -541,9 +528,9 @@ mod write_tests {
 
     #[test]
     fn fts_body_matches_bundled_pipeline() {
-        // Pipeline: sections.flatMap(s => s.lines).join("\n"). Each stored
-        // section text is lines.join("\n"), so joining section texts with "\n"
-        // is identical to flattening lines and rejoining.
+        // The pipeline does sections.flatMap(s => s.lines).join("\n"). Each stored
+        // section text is already lines.join("\n"), so joining the texts with "\n"
+        // gives the same string.
         let sections = vec![
             NewSongSection {
                 label: "V1".into(),
@@ -576,7 +563,7 @@ mod write_tests {
         // First user hymnal gets sort_order 2 (past builtins 0/1).
         assert_eq!(info.sort_order, 2);
 
-        // list_hymnals: appears after the two builtins.
+        // list_hymnals puts it after the two builtins.
         let hymnals = db.list_hymnals().unwrap();
         let slugs: Vec<_> = hymnals.iter().map(|h| h.slug.as_str()).collect();
         assert_eq!(slugs, ["sda", "popular", "user-aaa"]);
@@ -584,7 +571,7 @@ mod write_tests {
         assert_eq!(*listed, info, "list_hymnals row must equal the returned info");
         assert_eq!(listed.song_count, 2);
 
-        // get_song works via the same-DB section path; collection = hymnal name.
+        // get_song reads sections from the same DB, and collection is the hymnal name.
         let summaries = db.list_songs(Some("user-aaa"), 100).unwrap();
         assert_eq!(summaries.len(), 2);
         let first = db.get_song("user-aaa", summaries[0].id).unwrap().unwrap();
@@ -598,8 +585,8 @@ mod write_tests {
             "Glorious sunshine fills the morning\nuniquelyricword shines"
         );
 
-        // search_songs finds it via FTS — including a word that only lives in
-        // the section *body*, proving the body was indexed.
+        // search_songs finds it through FTS, including by a word that only appears in
+        // a section body. That shows the body was indexed.
         let hits = db.search_songs("uniquelyricword", None, 50).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].hymnal_slug, "user-aaa");
@@ -644,7 +631,7 @@ mod write_tests {
     #[test]
     fn create_rejects_collision_with_builtin_slug() {
         let (db, _b, _u) = fixture();
-        // 'sda' is a builtin living in main → must be rejected, nothing written.
+        // 'sda' is a builtin in main, so this must fail without writing anything.
         let err = db
             .create_user_hymnal("sda", sample_meta("Fake SDA"), &sample_songs())
             .unwrap_err();
@@ -674,7 +661,7 @@ mod write_tests {
             .unwrap_err();
         assert!(matches!(err, BibleError::InvalidReference(_)));
 
-        // No second hymnal / no extra songs / no extra FTS rows.
+        // No second hymnal, songs or FTS rows.
         assert_eq!(count_all(&db, "hymnals"), before_hymnals);
         assert_eq!(count_all(&db, "songs"), before_songs);
         assert_eq!(count_fts(&db), before_fts);
@@ -696,13 +683,12 @@ mod write_tests {
     fn create_rolls_back_atomically_on_midwrite_failure() {
         let (db, _b, _u) = fixture();
 
-        // Deterministic mid-write failure: install a temporary trigger on
-        // userdb.songs that ABORTs when a song titled "__BOOM__" is inserted.
-        // The trigger is a schema object (not transaction-scoped), so it fires
-        // inside create_user_hymnal's transaction. Putting the sentinel on the
-        // *second* song means song 1 (+ its sections + its FTS row) and the
-        // hymnal row are already written when the abort hits — so we genuinely
-        // exercise rollback of a partially-built hymnal, not a pre-flight check.
+        // Install a temporary trigger on userdb.songs that aborts when a song titled
+        // "__BOOM__" is inserted. Triggers aren't transaction-scoped, so it fires
+        // inside create_user_hymnal's transaction. The sentinel is on the second song,
+        // so the hymnal row and song 1 with its sections and FTS row are already
+        // written when the abort hits. That tests rollback of a partly built hymnal
+        // instead of a pre-flight check.
         {
             let conn = db.conn.lock().unwrap();
             conn.execute_batch(&format!(
@@ -750,15 +736,14 @@ mod write_tests {
                 .unwrap();
         }
 
-        // Atomic rollback: NO hymnal, NO songs, NO sections, NO FTS rows —
-        // even though song 1 had been inserted before the abort.
+        // Rollback left no hymnal, songs, sections or FTS rows, even though song 1 was
+        // inserted before the abort.
         assert_eq!(count_hymnals(&db, "user-rollback"), 0, "hymnal rolled back");
         assert_eq!(count_all(&db, "songs"), 0, "songs rolled back");
         assert_eq!(count_all(&db, "song_sections"), 0, "sections rolled back");
         assert_eq!(count_fts(&db), 0, "fts rolled back");
 
-        // And the DB is still usable afterwards (transaction cleanly aborted),
-        // with no sort_order gap left behind.
+        // The DB still works afterwards and no sort_order gap is left behind.
         let info = db
             .create_user_hymnal("user-after", sample_meta("After"), &[])
             .unwrap();
@@ -773,7 +758,7 @@ mod write_tests {
         let (db, _b, _u) = fixture();
         db.create_user_hymnal("user-del", sample_meta("To Delete"), &sample_songs())
             .unwrap();
-        // Sanity: it's there and searchable.
+        // It exists and is searchable.
         assert!(!db.search_songs("uniquelyricword", None, 50).unwrap().is_empty());
         assert_eq!(count_songs(&db, "user-del"), 2);
 
@@ -817,7 +802,7 @@ mod write_tests {
             matches!(err, BibleError::InvalidReference(_)),
             "deleting a builtin must be InvalidReference, got {err:?}"
         );
-        // Untouched (builtin lives in main, not affected regardless).
+        // The builtin in main is untouched.
         assert!(db.list_hymnals().unwrap().iter().any(|h| h.slug == "sda"));
         drop(db);
     }
@@ -848,7 +833,7 @@ mod write_tests {
         let h = hymnals.iter().find(|h| h.slug == "user-ren").unwrap();
         assert_eq!(h.name, "Brand New Name");
 
-        // SongSummary.collection (read layer JOIN) reflects the new name.
+        // SongSummary.collection comes from the read layer's join and shows the new name.
         let summaries = db.list_songs(Some("user-ren"), 100).unwrap();
         assert!(summaries.iter().all(|s| s.collection == "Brand New Name"));
         // get_song too.

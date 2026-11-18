@@ -101,7 +101,6 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Font Family */}
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Font Family</label>
         <Select
@@ -121,7 +120,6 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
         </Select>
       </div>
 
-      {/* Font Weight */}
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Font Weight</label>
         <Select
@@ -141,7 +139,6 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
         </Select>
       </div>
 
-      {/* Font Size */}
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between">
           <label className="text-xs font-medium text-muted-foreground">Font Size</label>
@@ -170,7 +167,7 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
         </div>
       </div>
 
-      {/* Line Height — only for verse text, reference type doesn't have lineHeight */}
+      {/* Only verse text has a line height. */}
       {prefix === "verseText" && (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
@@ -187,7 +184,6 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
         </div>
       )}
 
-      {/* Letter Spacing */}
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between">
           <label className="text-xs font-medium text-muted-foreground">Letter Spacing</label>
@@ -202,7 +198,6 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
         />
       </div>
 
-      {/* Horizontal Alignment */}
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Horizontal Alignment</label>
         <Select
@@ -224,7 +219,6 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
         </Select>
       </div>
 
-      {/* Vertical Alignment */}
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Vertical Alignment</label>
         <Select
@@ -244,7 +238,6 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
         </Select>
       </div>
 
-      {/* Text Transform */}
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Text Transform</label>
         <Select
@@ -264,7 +257,6 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
         </Select>
       </div>
 
-      {/* Text Decoration */}
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Text Decoration</label>
         <Select
@@ -284,7 +276,6 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
         </Select>
       </div>
 
-      {/* Text Color */}
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Text Color</label>
         <div className="flex items-center gap-2">
@@ -336,7 +327,6 @@ function ReferenceProperties() {
       <SectionHeader title="Reference Text" description="Customize how reference text appears" />
       <FontControls prefix="reference" />
 
-      {/* Uppercase */}
       <div className="flex items-center justify-between">
         <label className="text-xs font-medium text-muted-foreground">Uppercase</label>
         <input
@@ -347,7 +337,6 @@ function ReferenceProperties() {
         />
       </div>
 
-      {/* Reference Position */}
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Reference Position</label>
         <Select
@@ -385,7 +374,6 @@ function VerseProperties() {
       <SectionHeader title="Verse Text" description="Customize how verse text appears" />
       <FontControls prefix="verseText" />
 
-      {/* Text Shadow */}
       <div className="flex flex-col gap-3 border-t pt-3">
         <div className="flex items-center justify-between">
           <label className="text-xs font-semibold">Text Shadow</label>
@@ -405,7 +393,6 @@ function VerseProperties() {
 
         {shadow && (
           <div className="flex flex-col gap-3">
-            {/* Offset X */}
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-medium text-muted-foreground">Offset X</label>
@@ -420,7 +407,6 @@ function VerseProperties() {
               />
             </div>
 
-            {/* Offset Y */}
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-medium text-muted-foreground">Offset Y</label>
@@ -435,7 +421,6 @@ function VerseProperties() {
               />
             </div>
 
-            {/* Blur */}
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-medium text-muted-foreground">Blur</label>
@@ -450,7 +435,6 @@ function VerseProperties() {
               />
             </div>
 
-            {/* Shadow Color */}
             <div className="flex flex-col gap-1.5">
               <label className="text-xs font-medium text-muted-foreground">Shadow Color</label>
               <div className="flex items-center gap-2">
@@ -500,7 +484,6 @@ function VerseProperties() {
         )}
       </div>
 
-      {/* Text Outline */}
       <div className="flex flex-col gap-3 border-t pt-3">
         <div className="flex items-center justify-between">
           <label className="text-xs font-semibold">Text Outline</label>
@@ -520,7 +503,6 @@ function VerseProperties() {
 
         {outline && (
           <div className="flex flex-col gap-3">
-            {/* Width */}
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-medium text-muted-foreground">Width</label>
@@ -535,7 +517,6 @@ function VerseProperties() {
               />
             </div>
 
-            {/* Outline Color */}
             <div className="flex flex-col gap-1.5">
               <label className="text-xs font-medium text-muted-foreground">Outline Color</label>
               <div className="flex items-center gap-2">

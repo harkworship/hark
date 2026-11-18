@@ -47,9 +47,9 @@ pub const BOOKS: &[BookInfo] = &[
     BookInfo { number: 19, name: "Psalms", abbreviation: "Ps", aliases: &["Psalm", "Psalms", "Ps", "Psa", "Psm", "Pss"] },
     BookInfo { number: 20, name: "Proverbs", abbreviation: "Prov", aliases: &["Prov", "Pro", "Prv", "Pr"] },
     BookInfo { number: 21, name: "Ecclesiastes", abbreviation: "Eccl", aliases: &["Eccl", "Ecc", "Ec", "Qoh"] },
-    // "So" removed: it exact-matches the common English word "so" in spoken transcripts.
+    // No "So" alias. It would match the English word "so" in transcripts.
     BookInfo { number: 22, name: "Song of Solomon", abbreviation: "Song", aliases: &["Song", "Song of Solomon", "Song of Songs", "SOS", "Cant"] },
-    // "Is" removed: it exact-matches the common English word "is" in spoken transcripts.
+    // No "Is" alias. It would match the English word "is" in transcripts.
     BookInfo { number: 23, name: "Isaiah", abbreviation: "Isa", aliases: &["Isa"] },
     BookInfo { number: 24, name: "Jeremiah", abbreviation: "Jer", aliases: &["Jer", "Je", "Jr"] },
     BookInfo { number: 25, name: "Lamentations", abbreviation: "Lam", aliases: &["Lam", "La"] },
@@ -57,12 +57,12 @@ pub const BOOKS: &[BookInfo] = &[
     BookInfo { number: 27, name: "Daniel", abbreviation: "Dan", aliases: &["Dan", "Da", "Dn"] },
     BookInfo { number: 28, name: "Hosea", abbreviation: "Hos", aliases: &["Hos", "Ho"] },
     BookInfo { number: 29, name: "Joel", abbreviation: "Joel", aliases: &["Joel", "Jl"] },
-    // "Am" removed: it exact-matches the common English word "am" in spoken transcripts.
+    // No "Am" alias. It would match the English word "am" in transcripts.
     BookInfo { number: 30, name: "Amos", abbreviation: "Amos", aliases: &["Amos"] },
     BookInfo { number: 31, name: "Obadiah", abbreviation: "Obad", aliases: &["Obad", "Ob"] },
-    // "Jon" is intentionally NOT an alias: it is overwhelmingly the personal
-    // name (Jon), and as an exact alias it would silently turn "Jon 3:16" into
-    // Jonah on the live screen. Jonah stays reachable via "Jonah" and "Jnh".
+    // No "Jon" alias. It is almost always the personal name, and as an exact
+    // alias it would turn "Jon 3:16" into Jonah on the live screen. "Jonah"
+    // and "Jnh" still reach the book.
     BookInfo { number: 32, name: "Jonah", abbreviation: "Jonah", aliases: &["Jonah", "Jnh"] },
     BookInfo { number: 33, name: "Micah", abbreviation: "Mic", aliases: &["Mic", "Mc"] },
     BookInfo { number: 34, name: "Nahum", abbreviation: "Nah", aliases: &["Nah", "Na"] },
@@ -136,12 +136,12 @@ pub const BOOKS: &[BookInfo] = &[
 ];
 
 /// Books whose names are common English words or personal names. A bare
-/// mention of these must NOT prime an incomplete reference — it needs a cue
-/// (intro phrase, chapter/verse keyword, or an adjacent number).
+/// mention of one doesn't prime an incomplete reference. It needs a cue such
+/// as an intro phrase, a chapter or verse keyword, or an adjacent number.
 ///
-/// Multi-word titles (Song of Solomon) and rare standalone names (Titus, Jude)
-/// are deliberately absent — gating them costs recall with near-zero
-/// false-positive benefit.
+/// Multi-word titles like Song of Solomon and rare names like Titus and Jude
+/// are left out. Gating them would cost recall and prevent almost no false
+/// positives.
 pub const AMBIGUOUS_BOOK_NUMBERS: &[i32] = &[
     4,  // Numbers
     8,  // Ruth
@@ -162,10 +162,10 @@ pub fn is_ambiguous_book(book_number: i32) -> bool {
     AMBIGUOUS_BOOK_NUMBERS.contains(&book_number)
 }
 
-/// Bare family names that map to multiple numbered books. The detector never
-/// guesses — it resolves from a pending spoken ordinal or recent context, or
-/// drops the mention. ("john" is intentionally absent: bare "John" is the
-/// gospel; the epistles are reached via ordinal aliases.)
+/// Bare family names that map to several numbered books. The detector never
+/// guesses. It resolves them from a pending spoken ordinal or recent context,
+/// or drops the mention. "john" is missing on purpose. Bare "John" means the
+/// gospel, and the epistles are reached through ordinal aliases.
 pub const FAMILY_NAMES: &[(&str, &[i32])] = &[
     ("samuel", &[9, 10]),
     ("kings", &[11, 12]),

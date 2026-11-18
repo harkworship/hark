@@ -51,10 +51,6 @@ import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import type { DeviceInfo } from "@/types/audio"
 import { NdiSection } from "@/components/settings/ndi-section"
 
-/* -------------------------------------------------------------------------- */
-/*  Nav definition                                                            */
-/* -------------------------------------------------------------------------- */
-
 type NavSection =
   | "audio"
   | "speech"
@@ -108,10 +104,6 @@ const navItems: { name: string; id: NavSection; icon: React.ReactNode }[] = [
   },
 ]
 
-/* -------------------------------------------------------------------------- */
-/*  Section: Audio                                                            */
-/* -------------------------------------------------------------------------- */
-
 function AudioSection() {
   const { audioDeviceId, setAudioDeviceId, gain, setGain } = useSettingsStore(
     useShallow((s) => ({
@@ -131,7 +123,7 @@ function AudioSection() {
       const result = await invoke<DeviceInfo[]>("get_audio_devices")
       setDevices(result)
     } catch {
-      // Tauri command may not be available during dev
+      // The Tauri command can be missing in a browser dev session.
       setDevices([])
     } finally {
       setLoading(false)
@@ -142,12 +134,11 @@ function AudioSection() {
     loadDevices()
   }, [loadDevices])
 
-  // gain is 0.0-2.0 in store, display as 0-100%
+  // The store keeps gain as 0 to 2. Show it as 0 to 100%.
   const gainPercent = Math.round((gain / 2.0) * 100)
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Device selector */}
       <div className="flex flex-col gap-2">
         <label className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
           Input Device
@@ -180,7 +171,6 @@ function AudioSection() {
         </p>
       </div>
 
-      {/* Input gain */}
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
           <label className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
@@ -205,10 +195,6 @@ function AudioSection() {
     </div>
   )
 }
-
-/* -------------------------------------------------------------------------- */
-/*  Section: Speech Recognition                                               */
-/* -------------------------------------------------------------------------- */
 
 function SpeechSection() {
   const {
@@ -244,7 +230,6 @@ function SpeechSection() {
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Provider selector */}
       <div className="flex flex-col gap-3">
         <label className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
           Provider
@@ -255,7 +240,6 @@ function SpeechSection() {
           onValueChange={(v) => setSttProvider(v as "deepgram" | "whisper")}
           className="gap-3"
         >
-          {/* Deepgram (cloud) */}
           <label
             className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-primary/50 has-data-[state=checked]:bg-primary/5 has-data-[state=checked]:ring-1 has-data-[state=checked]:ring-primary/20 ${
               sttProvider !== "deepgram"
@@ -276,7 +260,6 @@ function SpeechSection() {
             </div>
           </label>
 
-          {/* Whisper (local) */}
           <label
             className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-primary/50 has-data-[state=checked]:bg-primary/5 has-data-[state=checked]:ring-1 has-data-[state=checked]:ring-primary/20 ${
               sttProvider !== "whisper"
@@ -298,7 +281,6 @@ function SpeechSection() {
         </RadioGroup>
       </div>
 
-      {/* Deepgram settings — show when deepgram is selected */}
       {sttProvider === "deepgram" && (
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-2">
@@ -337,7 +319,6 @@ function SpeechSection() {
         </div>
       )}
 
-      {/* Transcript capture for detection tuning */}
       <label className="flex cursor-pointer items-start justify-between gap-3 rounded-lg border border-border p-3">
         <div className="flex flex-col gap-1">
           <span className="text-xs font-medium text-foreground">
@@ -355,7 +336,7 @@ function SpeechSection() {
         />
       </label>
 
-      {/* AI acceleration: GPU offload for Whisper + verse matching */}
+      {/* GPU offload for Whisper and verse matching */}
       <div className="flex flex-col gap-3">
         <label className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
           AI acceleration
@@ -412,10 +393,6 @@ function SpeechSection() {
   )
 }
 
-/* -------------------------------------------------------------------------- */
-/*  Section: Display Mode                                                     */
-/* -------------------------------------------------------------------------- */
-
 function DisplayModeSection() {
   const {
     autoMode,
@@ -444,7 +421,6 @@ function DisplayModeSection() {
           AI Detection
         </label>
 
-        {/* Auto-add to schedule */}
         <label className="flex cursor-pointer items-start justify-between gap-3 rounded-lg border border-border p-3">
           <div className="flex flex-col gap-1">
             <span className="text-xs font-medium text-foreground">
@@ -458,16 +434,15 @@ function DisplayModeSection() {
           <Switch checked={autoMode} onCheckedChange={setAutoMode} />
         </label>
 
-        {/* Auto-go-live (hands-off) */}
         <label className="flex cursor-pointer items-start justify-between gap-3 rounded-lg border border-border p-3 has-[button[data-state=checked]]:border-glacier-500/40 has-[button[data-state=checked]]:bg-glacier-500/5">
           <div className="flex flex-col gap-1">
             <span className="text-xs font-medium text-foreground">
               Auto-go-live (hands-off)
             </span>
             <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
-              Publishes high-confidence detections straight to the live screen —
-              no Take needed. A 2.5-second cooldown prevents flicker. Use with
-              care: the AI puts text on screen without confirmation.
+              Sends high-confidence detections straight to the live screen
+              without a Take. A 2.5-second cooldown prevents flicker. Use with
+              care, because the AI puts text on screen without asking.
             </p>
           </div>
           <Switch
@@ -478,7 +453,6 @@ function DisplayModeSection() {
         </label>
       </div>
 
-      {/* Confidence threshold — relevant when either auto behavior is on */}
       {(autoMode || autoTake) && (
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
@@ -505,10 +479,6 @@ function DisplayModeSection() {
     </div>
   )
 }
-
-/* -------------------------------------------------------------------------- */
-/*  Section: API Keys                                                         */
-/* -------------------------------------------------------------------------- */
 
 function ApiKeysSection() {
   const {
@@ -540,7 +510,7 @@ function ApiKeysSection() {
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Deepgram key status (configured in Speech Recognition section) */}
+      {/* Read-only here. The key is set in the Speech Recognition section. */}
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-2">
           <label className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
@@ -567,7 +537,6 @@ function ApiKeysSection() {
         </p>
       </div>
 
-      {/* OpenRouter API key */}
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-2">
           <label className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
@@ -611,7 +580,6 @@ function ApiKeysSection() {
         </p>
       </div>
 
-      {/* Summary model */}
       <div className="flex flex-col gap-2">
         <label className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
           Summary Model
@@ -632,10 +600,6 @@ function ApiKeysSection() {
   )
 }
 
-/* -------------------------------------------------------------------------- */
-/*  Section titles                                                            */
-/* -------------------------------------------------------------------------- */
-
 const sectionTitles: Record<NavSection, string> = {
   audio: "Audio",
   speech: "Speech Recognition",
@@ -646,10 +610,6 @@ const sectionTitles: Record<NavSection, string> = {
   "api-keys": "API Keys",
   help: "Help",
 }
-
-/* -------------------------------------------------------------------------- */
-/*  Section: Bible Translation                                                */
-/* -------------------------------------------------------------------------- */
 
 interface TranslationInfo {
   id: number
@@ -686,7 +646,7 @@ function BibleSection() {
     try {
       await invoke("set_active_translation", { translationId: id })
       setActiveId(id)
-      // Update frontend stores so all panels use the new translation
+      // Update the frontend store so every panel switches translation.
       const { useBibleStore } = await import("@/stores")
       useBibleStore.getState().setActiveTranslation(id)
     } catch (e) {
@@ -721,7 +681,7 @@ function BibleSection() {
                 </div>
                 {englishTranslations.map((t) => (
                   <SelectItem key={t.id} value={String(t.id)}>
-                    {t.abbreviation} — {t.title}
+                    {t.abbreviation} · {t.title}
                   </SelectItem>
                 ))}
               </>
@@ -733,7 +693,7 @@ function BibleSection() {
                 </div>
                 {otherTranslations.map((t) => (
                   <SelectItem key={t.id} value={String(t.id)}>
-                    {t.abbreviation} — {t.title}
+                    {t.abbreviation} · {t.title}
                   </SelectItem>
                 ))}
               </>
@@ -749,10 +709,6 @@ function BibleSection() {
     </div>
   )
 }
-
-/* -------------------------------------------------------------------------- */
-/*  Section: Remote Control                                                   */
-/* -------------------------------------------------------------------------- */
 
 interface RemoteStatus {
   running: boolean
@@ -776,7 +732,6 @@ function RemoteControlSection() {
   const [httpError, setHttpError] = useState<string | null>(null)
   const commandLog = useRemoteStore((s) => s.log)
 
-  // Poll statuses
   useEffect(() => {
     const interval = setInterval(async () => {
       try {
@@ -835,7 +790,6 @@ function RemoteControlSection() {
 
   return (
     <div className="flex flex-col gap-6">
-      {/* OSC */}
       <div className="flex flex-col gap-3">
         <label className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
           OSC (Open Sound Control)
@@ -873,7 +827,6 @@ function RemoteControlSection() {
         </p>
       </div>
 
-      {/* HTTP API */}
       <div className="flex flex-col gap-3">
         <label className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
           HTTP API
@@ -913,7 +866,6 @@ function RemoteControlSection() {
         </p>
       </div>
 
-      {/* Firewall guidance */}
       <div className="rounded-lg border border-border bg-muted/30 p-3">
         <p className="mb-1 text-[0.625rem] font-medium text-muted-foreground">
           Firewall Note
@@ -925,7 +877,6 @@ function RemoteControlSection() {
         </p>
       </div>
 
-      {/* Command Log */}
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
           <label className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
@@ -969,10 +920,6 @@ function RemoteControlSection() {
     </div>
   )
 }
-
-/* -------------------------------------------------------------------------- */
-/*  Section: Help                                                             */
-/* -------------------------------------------------------------------------- */
 
 function HelpSection() {
   const closeSettings = useSettingsDialogStore((s) => s.closeSettings)
@@ -1037,9 +984,6 @@ const sectionComponents: Record<NavSection, React.FC> = {
   "api-keys": ApiKeysSection,
   help: HelpSection,
 }
-
-/*  Main dialog                                                               */
-/* -------------------------------------------------------------------------- */
 
 export function SettingsDialog() {
   const open = useSettingsDialogStore((s) => s.isOpen)

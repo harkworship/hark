@@ -1,96 +1,90 @@
-//! Pure, DB-free spotting of spoken hymn/song references in live STT fragments.
+//! Spots spoken hymn and song references in live STT fragments. No database.
 //!
-//! The [`SongSpotter`] recognizes two shapes of spoken reference, with a
-//! precision-first bias (a false positive eventually reaches a congregation's
-//! screen, so the bar is zero false positives):
+//! [`SongSpotter`] recognizes two kinds of spoken reference. It leans hard
+//! toward precision, because a false positive ends up on the congregation's
+//! screen. The target is zero false positives.
 //!
-//! - **Hymn numbers** — "hymn 250", "hymn number two hundred fifty",
-//!   "our opening hymn is 86". Requires an explicit hymn word and a cleanly
-//!   terminated number; colloquial pairs like "hymn two fifty" are dropped.
-//! - **Cued titles** — a candidate song title spoken right after a singing cue
-//!   ("let's sing How Great Thou Art"). A title candidate exists ONLY inside the
-//!   bounded window after a cue; bare title-like words are never emitted.
+//! - Hymn numbers, as in "hymn 250", "hymn number two hundred fifty", or
+//!   "our opening hymn is 86". These need an explicit hymn word and a number
+//!   that ends cleanly. Colloquial pairs like "hymn two fifty" are dropped.
+//! - Cued titles, as in "let's sing How Great Thou Art". A title candidate
+//!   only exists in a short window after a singing cue. Bare title-like words
+//!   are never emitted.
 //!
-//! ## Cross-fragment hymn-number hold (Fix 1)
+//! ## Holding a hymn word across fragments
 //!
-//! A preacher commonly finishes "open to hymn" and then pauses before saying the
-//! number. The spotter holds a **pending-hymn state** for up to
-//! [`PENDING_HYMN_TTL`] seconds after seeing a hymn word without a number.
-//! If a subsequent fragment is *essentially just a number* (optional
-//! [`NUMBER_FILLER_WORDS`] leading fillers, then a single spoken/digit number
-//! 1..=999, with clean-run and unit-noun guards applied), `HymnNumber` is emitted
-//! and the pending state is disarmed.
+//! Preachers often say "open to hymn", pause, and then say the number. After a
+//! hymn word with no number, the spotter holds a pending state for up to
+//! [`PENDING_HYMN_TTL`]. If the next fragment is basically just a number, it
+//! emits `HymnNumber` and clears the hold. "Just a number" means optional
+//! [`NUMBER_FILLER_WORDS`] followed by one spoken or digit number in 1..=999,
+//! with the clean-run and unit-noun checks applied.
 //!
-//! **Disarm conditions** (state is cleared when any of these occur):
-//! - A number is successfully completed → emit + disarm.
-//! - The pending TTL expires (checked lazily on each `spot` call).
-//! - A new fragment itself contains a hymn word → the normal same-fragment path
-//!   takes priority; if that also found no number, the state is *re-armed* with
-//!   the new timestamp (the preacher is still looking for the number).
-//! - A fragment with substantial non-number content arrives (the number was not a
-//!   clean run) → try as a title candidate (see below), then disarm either way.
+//! The hold clears when any of these happen:
+//! - A number completes it. The spotter emits and clears.
+//! - The TTL runs out. Each `spot` call checks this lazily.
+//! - A new fragment has its own hymn word. The same-fragment path runs first.
+//!   If it also finds no number, the hold re-arms with the new timestamp
+//!   because the preacher is still getting to the number.
+//! - A fragment with real non-number content arrives. The spotter tries it as
+//!   a title candidate and then clears the hold either way.
 //!
-//! ## Pending-hold title completion (Fix 1b)
+//! ## Titles that complete a hold
 //!
-//! When the pending hold is armed and the completing fragment is NOT a clean
-//! number, the fragment is attempted as a **title candidate** before the hold is
-//! disarmed. The armed context acts as the cue license (same resolver bands as
-//! the singing-cue path: exact 0.92, overlap 0.72). Hygiene:
+//! When the hold is armed and the next fragment is not a clean number, the
+//! spotter tries the fragment as a title before clearing the hold. The armed
+//! hold stands in for a singing cue, and the resolver uses the same bands as
+//! the cue path (exact 0.92, overlap 0.72). The rules:
 //!
-//! - Leading context fillers stripped first: `["all", "let", "us", "let's",
-//!   "everyone", "and", "then"]` (corpus evidence: "all sing a new song to the
-//!   Lord"). Stripping is applied before the word-count cap.
-//! - The fragment (after filler strip) must be ≤ 8 raw words — longer fragments
-//!   are conversation, not a title ("and we will continue our study of the budget
-//!   report today" must NOT become a candidate). The cap is 8 (vs. 6 for the
-//!   singing-cue path) because the pending path captures a full independent
-//!   utterance, not a clause after an already-seen cue phrase.
-//! - Existing title hygiene applied: no-digits rule, trailing-stopword strip,
-//!   minimum 4 characters.
-//! - Number completion keeps PRIORITY: if the fragment IS a clean number, number
-//!   wins and the title path is never attempted.
-//! - The hold is disarmed after the attempt either way (one shot).
+//! - Strip leading fillers first: `["all", "let", "us", "let's", "everyone",
+//!   "and", "then"]`. A live transcript had "all sing a new song to the Lord".
+//!   Stripping happens before the word-count cap.
+//! - After stripping, the fragment must have at most 8 words. Anything longer
+//!   is conversation, like "and we will continue our study of the budget
+//!   report today". The singing-cue path caps at 6, but this path captures a
+//!   whole utterance instead of a clause after a cue, so it gets 8.
+//! - The usual title rules apply. No digits, trailing stopwords stripped, at
+//!   least 4 characters.
+//! - A clean number always wins. If the fragment is one, the title path never
+//!   runs.
+//! - The hold clears after one attempt.
 //!
-//! ## Cue-licensed "him"/"hem" (Fix 2)
+//! ## "him" and "hem" after a cue verb
 //!
-//! Deepgram systematically writes "him"/"hem" for "hymn" about half the time even
-//! with keyterm boosting. In worship context "open to him 51" is unambiguous. The
-//! words "him" and "hem" count as hymn words **only** when licensed by a cue verb
-//! within the 3 tokens immediately preceding them.
+//! Deepgram writes "him" or "hem" for "hymn" about half the time, even with
+//! keyterm boosting. In a service, "open to him 51" can only mean one thing.
+//! So "him" and "hem" count as hymn words, but only when a cue verb appears in
+//! the 3 tokens right before them.
 //!
-//! **Cue-verb window:** tokens are the whitespace-split words of the fragment
-//! lowercased. The window looks at up to 3 tokens *before* the "him"/"hem" token.
-//! Cue verbs: `["open", "turn", "sing", "singing"]`. Examples:
-//! - "open to him 51" → "open" is 2 tokens before "him" ✓
-//! - "turn to hem 21" → "turn" is 2 tokens before "hem" ✓
-//! - "let us sing him 40" → "sing" is 1 token before "him" ✓
-//! - "I said to him 50 times" → no cue verb in window → unlicensed ✗
-//! - "she walked up to him" → "walked" is 4+ tokens before "him" → outside window ✗
+//! Tokens are the fragment's whitespace-split words, lowercased. The cue verbs
+//! are `["open", "turn", "sing", "singing"]`. Examples:
+//! - "open to him 51": "open" is 2 tokens before "him", so it counts.
+//! - "turn to hem 21": "turn" is 2 tokens before "hem", so it counts.
+//! - "let us sing him 40": "sing" is 1 token before "him", so it counts.
+//! - "I said to him 50 times": no cue verb in the window, so it doesn't.
+//! - "she walked up to him": no cue verb in the window, so it doesn't.
 //!
-//! ## Cue-licensed "human" (Fix 5)
+//! ## "human" after a cue verb
 //!
-//! Deepgram writes "human" for "hymn" in some acoustic contexts ("open to human
-//! three"). Licensed by the same cue-verb window as "him"/"hem" (NOT the stricter
-//! to-prefix rule used for "pm"): `["open", "turn", "sing", "singing"]` within 3
-//! tokens before "human". The word "humans" (plural) is intentionally excluded —
-//! it does not appear in worship cue patterns and would cause false positives
-//! ("humans are mortal beings").
+//! Deepgram sometimes writes "human" for "hymn", as in "open to human three".
+//! It uses the same cue-verb window as "him" and "hem", not the stricter "to"
+//! rule used for "pm". The plural "humans" is excluded. It never shows up in
+//! worship cues and would match sentences like "humans are mortal beings".
 //!
-//! Resolution against the hymnal database happens in the app layer — this
-//! module is intentionally stateless and database-free.
+//! The app layer resolves results against the hymnal database.
 //!
-//! Multibyte safety: every slice goes through ASCII-anchored offsets returned by
-//! [`find_ascii_ci_word`](crate::direct::detector) or through whitespace splits,
-//! never through byte positions of a `to_lowercase()` copy. See the multibyte
-//! regression test below.
+//! To stay safe on multibyte text, every slice uses ASCII-anchored offsets from
+//! [`find_ascii_ci_word`](crate::direct::detector) or whitespace splits, never
+//! byte positions taken from a `to_lowercase()` copy. A regression test below
+//! covers this.
 
 use std::time::{Duration, Instant};
 
 use crate::direct::detector::find_ascii_ci_word;
 use crate::direct::parser::{consume_number_at, parse_spoken_number, tokenize, Token};
 
-/// A spotted spoken reference to a hymn or song. DB-free — resolution
-/// against the hymnal database happens in the app layer.
+/// A spoken reference to a hymn or song. The app layer resolves it against
+/// the hymnal database.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SongQuery {
     /// "hymn 250", "hymn number two hundred fifty", "our opening hymn is 86"
@@ -101,43 +95,40 @@ pub enum SongQuery {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TitleCandidate {
-    /// Verbatim words (original casing) captured after the cue, ≤6 words.
+    /// Up to 6 words captured after the cue, in their original casing.
     pub text: String,
-    /// Always true in v1 — candidates exist only after a singing cue.
+    /// Always true for now, since candidates only come after a singing cue.
     pub cued: bool,
     pub snippet: String,
 }
 
-/// Words that signal an upcoming hymn NUMBER. The number path requires one of
-/// these — a bare number is never a hymn number ("point number two").
-// TODO(song-detection): "let's sing number N" / "we'll sing number N" is a
-// common phrasing that currently emits nothing — the number path requires a
-// literal hymn/hymnal word. Revisit with transcript-capture corpus evidence.
+/// Words that announce a hymn number. The number path needs one of these,
+/// because a bare number like "point number two" is never a hymn number.
+// TODO: "let's sing number N" and "we'll sing number N" are common, but they
+// emit nothing because the number path needs a literal hymn word. Revisit once
+// there are captured transcripts to test against.
 const HYMN_WORDS: &[&str] = &["hymn", "hymnal"];
 
-/// Cue verbs that license "him"/"hem"/"human" as a hymn-word homophone
-/// (Fix 2 / Fix 5). Must appear within [`HIM_HEM_CUE_WINDOW`] tokens BEFORE
-/// the homophone token. Examples: "open to him 51" (open 2 before), "sing him
-/// 40" (sing 1 before), "open to human three" (open 2 before).
+/// Cue verbs that let "him", "hem", or "human" stand in for "hymn". One must
+/// appear within [`HIM_HEM_CUE_WINDOW`] tokens before the homophone, as in
+/// "open to him 51", "sing him 40", or "open to human three".
 const HIM_HEM_CUE_VERBS: &[&str] = &["open", "turn", "sing", "singing"];
 
-/// How many tokens before "him"/"hem"/"human" we search for a cue verb.
+/// How many tokens before "him", "hem", or "human" to search for a cue verb.
 const HIM_HEM_CUE_WINDOW: usize = 3;
 
-// "pm" is a Deepgram homophone for "hymn" (Fix 3).
-// Stricter than him/hem: the cue-verb rule must pass AND the token immediately
-// before "pm" must be "to" ("open to pm 43" ✓; "doors open at 3 pm" ✗).
-// See `pm_is_licensed` for the implementation.
+// Deepgram also writes "pm" for "hymn". That one gets a stricter rule, see
+// `pm_is_licensed`.
 
-/// Filler words skipped (up to two) between the hymn word and the number, so
-/// "hymn number 250" and "our opening hymn is 86" both reach the number.
+/// Filler words allowed between the hymn word and the number, so "hymn number
+/// 250" and "our opening hymn is 86" both work.
 const NUMBER_FILLER_WORDS: &[&str] = &["number", "no", "is"];
 
-/// How many leading filler words may sit between the hymn word and the number.
+/// Max filler words between the hymn word and the number.
 const NUMBER_FILLER_SKIP_MAX: usize = 2;
 
-/// Phrases that signal an upcoming song title. A title candidate exists
-/// ONLY in the bounded window after one of these.
+/// Phrases that announce a song title. Title candidates only come from the
+/// short window after one of these.
 const SINGING_CUE_PHRASES: &[&str] = &[
     "let's sing",
     "let us sing",
@@ -154,80 +145,73 @@ const SINGING_CUE_PHRASES: &[&str] = &[
     "the closing hymn",
 ];
 
-/// Leading filler stripped from a captured title ("our opening hymn is Amazing
-/// Grace" → "Amazing Grace"). If a NUMBER follows instead, the number path
-/// already claimed it (see suppression in [`SongSpotter::spot`]).
+/// Leading filler stripped from a captured title, so "our opening hymn is
+/// Amazing Grace" gives "Amazing Grace". If a number follows instead, the
+/// number path has already claimed it (see [`SongSpotter::spot`]).
 const TITLE_LEADING_FILLER: &[&str] = &["is", "number"];
 
-/// Trailing stopwords stripped from a captured title ("let's sing Blessed
-/// Assurance together" → "Blessed Assurance").
+/// Trailing stopwords stripped from a captured title, so "let's sing Blessed
+/// Assurance together" gives "Blessed Assurance".
 const TITLE_TRAILING_STOPWORDS: &[&str] = &[
     "together", "now", "today", "again", "please", "with", "me", "us", "everyone",
 ];
 
-/// Word-count cap for a pending-hold title candidate (the whole arriving
-/// fragment, counted AFTER stripping [`PENDING_TITLE_LEADING_FILLERS`]).
-/// Cap is 8 — one slot more than the singing-cue path's 6-word cap — because
-/// the pending path captures a full independent utterance rather than a clause
-/// that starts immediately after an already-seen cue phrase. Beyond 8 words
-/// the fragment is conversation, not a song title.
+/// Word cap for a title that completes a pending hold. It counts the whole
+/// fragment after stripping [`PENDING_TITLE_LEADING_FILLERS`]. The cue path
+/// caps at 6, but here the fragment is a whole utterance rather than a clause
+/// after a cue, so it gets 8. Past 8 words it's conversation.
 ///
-/// Design note: leading fillers are stripped BEFORE applying this cap so that
-/// "all sing a new song to the Lord" (8 raw words) passes as 7 after "all" is
-/// dropped, giving the title a fair chance without a too-generous raw cap.
+/// Fillers come off before the cap, so "all sing a new song to the Lord" (8
+/// words) counts as 7. That lets real titles through without raising the cap.
 const PENDING_TITLE_MAX_WORDS: usize = 8;
 
-/// Leading filler words stripped from a fragment that is being attempted as a
-/// pending-hold title candidate. These are discourse/stance words the
-/// congregation hears before the actual title begins. Corpus evidence:
-/// "all sing a new song to the Lord" (observed live — "all" is a congregational
-/// starter, not part of the title). Stripping applied before the word-count cap.
+/// Leading words stripped before trying a fragment as a pending-hold title.
+/// People say these before the title starts. A live transcript had "all sing
+/// a new song to the Lord", where "all" is not part of the title. Stripping
+/// happens before the word cap.
 const PENDING_TITLE_LEADING_FILLERS: &[&str] =
     &["all", "let", "us", "let's", "everyone", "and", "then"];
 
-/// Nouns that mark a consumed number as a quantity/age/count, not a hymn
-/// number ("this hymn is 200 years old"). Lowercase; the tokenizer
-/// lowercases words.
+/// Nouns that make a number a quantity instead of a hymn number, as in "this
+/// hymn is 200 years old". Lowercase, to match the tokenizer.
 const POST_NUMBER_UNIT_NOUNS: &[&str] = &[
     "year", "years", "percent", "people", "person", "time", "times",
     "day", "days", "week", "weeks", "month", "months", "minute", "minutes",
     "hour", "hours", "dollar", "dollars", "member", "members", "verse", "verses",
 ];
 
-/// Lowest / highest acceptable hymn number. The SDA hymnal tops out near 700;
-/// 999 is a generous ceiling that still rejects years and large counts.
+/// Allowed hymn number range. The SDA hymnal ends near 700. A cap of 999
+/// leaves room and still rejects years and large counts.
 const HYMN_NUMBER_MIN: i32 = 1;
 const HYMN_NUMBER_MAX: i32 = 999;
 
-/// Max words captured for a title candidate.
+/// Max words in a cued title candidate.
 const TITLE_MAX_WORDS: usize = 6;
 
-/// Minimum character length of a final title candidate.
+/// Minimum length of a title candidate, in characters.
 const TITLE_MIN_CHARS: usize = 4;
 
-/// Sentence-ending punctuation that bounds a captured title window.
+/// Punctuation that ends a title window.
 const TITLE_STOP_PUNCT: &[char] = &['.', '!', '?', ';'];
 
-/// Snippet cap (chars), char-boundary-safe — keeps logs/UI bounded.
+/// Max snippet length in characters, to keep logs and UI short.
 const SNIPPET_MAX_CHARS: usize = 80;
 
-/// How long a pending-hymn hold remains valid (user-directed: 20 seconds).
-/// After this TTL, a bare number fragment will NOT complete the reference.
+/// How long a pending hymn hold lasts. After this, a bare number no longer
+/// completes the reference.
 pub const PENDING_HYMN_TTL: Duration = Duration::from_secs(20);
 
-/// State held between fragments when a hymn word was spotted but no number followed.
+/// Kept between fragments when a hymn word had no number after it.
 #[derive(Debug)]
 struct PendingHymn {
-    /// When the pending state was armed.
     armed_at: Instant,
-    /// Snippet of the arming fragment for logging/UI.
+    /// Snippet of the fragment that armed the hold, for logs and UI.
     snippet: String,
 }
 
 pub struct SongSpotter {
-    /// A hymn word was seen in a previous fragment but no number followed.
-    /// Cleared on: completion, TTL expiry, or a subsequent fragment with
-    /// substantial non-number content (see module-level disarm docs).
+    /// Set when an earlier fragment had a hymn word and no number. The module
+    /// docs list what clears it.
     pending: Option<PendingHymn>,
 }
 
@@ -237,35 +221,30 @@ impl SongSpotter {
         SongSpotter { pending: None }
     }
 
-    /// Spot hymn-number and cued-title references in one fragment.
+    /// Spots hymn numbers and cued titles in one fragment.
     ///
-    /// Number references are unambiguous and take priority: if any
-    /// `HymnNumber` is produced, title candidates from the same fragment are
-    /// suppressed (a mixed utterance like "our opening hymn is 86" would
-    /// otherwise yield a junk title "is 86").
+    /// Numbers win. If the fragment yields any `HymnNumber`, its title
+    /// candidates are dropped. Otherwise "our opening hymn is 86" would also
+    /// produce the junk title "is 86".
     pub fn spot(&mut self, text: &str) -> Vec<SongQuery> {
         self.spot_at(text, Instant::now())
     }
 
-    /// Clock-injectable variant used by tests to avoid `thread::sleep`.
-    /// `now` represents the current time at which this fragment arrived.
+    /// Same as [`Self::spot`] with the arrival time passed in, so tests don't
+    /// need `thread::sleep`.
     pub fn spot_at(&mut self, text: &str, now: Instant) -> Vec<SongQuery> {
-        // Expire stale pending state before anything else.
         if let Some(ref p) = self.pending {
             if now.duration_since(p.armed_at) >= PENDING_HYMN_TTL {
                 self.pending = None;
             }
         }
 
-        // Check whether this fragment contains a hymn word (including licensed him/hem).
         let hymn_positions = find_all_hymn_positions(text);
         let has_hymn_word = !hymn_positions.is_empty();
 
         if has_hymn_word {
-            // Normal same-fragment path: look for a number after each hymn word.
             let numbers = spot_hymn_numbers_with_positions(text, &hymn_positions);
             if !numbers.is_empty() {
-                // A number was found → clear any pending state (this fragment resolved itself).
                 self.pending = None;
                 let titles = spot_titles(text);
                 if !titles.is_empty() && numbers.is_empty() {
@@ -273,22 +252,21 @@ impl SongSpotter {
                 }
                 return dedup_preserving_order(numbers);
             }
-            // Hymn word found but no number: arm (or re-arm) pending hold.
+            // Hymn word but no number, so arm or re-arm the hold.
             self.pending = Some(PendingHymn {
                 armed_at: now,
                 snippet: snippet_window(text),
             });
-            // Fall through to try titles (singing cues can appear in the same fragment).
+            // A singing cue can still appear in the same fragment.
             return dedup_preserving_order(spot_titles(text));
         }
 
-        // No hymn word in this fragment. If we have a pending hold, try first
-        // to complete it as a number, then (on failure) as a title candidate.
+        // No hymn word here. If a hold is armed, try to complete it with a
+        // number first and then with a title.
         if let Some(ref pending) = self.pending {
             let pending_snippet = pending.snippet.clone();
 
             if let Some(number) = try_complete_pending_number(text) {
-                // Number wins — emit and disarm (one shot).
                 self.pending = None;
                 return vec![SongQuery::HymnNumber {
                     number,
@@ -296,9 +274,8 @@ impl SongSpotter {
                 }];
             }
 
-            // Not a clean number. Attempt the fragment as a title candidate:
-            // the armed pending hold acts as the cue license (same resolver
-            // bands as the singing-cue path). Disarm either way — one shot.
+            // Not a clean number, so try it as a title. The armed hold counts
+            // as the cue. The hold clears whether or not this works.
             self.pending = None;
             if let Some(title) = try_pending_title(text) {
                 return vec![SongQuery::Title(TitleCandidate {
@@ -309,7 +286,6 @@ impl SongSpotter {
             }
         }
 
-        // Neither hymn word nor pending completion — try titles only.
         dedup_preserving_order(spot_titles(text))
     }
 }
@@ -320,11 +296,10 @@ impl Default for SongSpotter {
     }
 }
 
-/// Drop exact-duplicate queries, keeping first-seen order. Overlapping cue
-/// phrases that are substrings of one another (e.g. "we stand and sing" and
-/// "stand and sing") would otherwise emit the same title twice for one
-/// utterance. Lists are tiny (a handful per fragment), so a linear scan is
-/// cheaper than deriving `Hash`/`Ord` on [`SongQuery`].
+/// Drops exact duplicates and keeps first-seen order. Cue phrases can contain
+/// each other, like "we stand and sing" and "stand and sing", which would emit
+/// the same title twice. The lists hold a few items, so a linear scan beats
+/// deriving `Hash` or `Ord` on [`SongQuery`].
 fn dedup_preserving_order(queries: Vec<SongQuery>) -> Vec<SongQuery> {
     let mut out: Vec<SongQuery> = Vec::with_capacity(queries.len());
     for q in queries {
@@ -335,15 +310,12 @@ fn dedup_preserving_order(queries: Vec<SongQuery>) -> Vec<SongQuery> {
     out
 }
 
-/// All (`byte_offset_after_hymn_word`) positions where a hymn word was found,
-/// including cue-licensed "him"/"hem" occurrences (Fix 2).
-///
-/// Returns a list of `(after_pos, snippet_of_full_text)` so the caller can
-/// iterate and try a number at each position.
+/// Byte offsets just past each hymn word in `text`, sorted and deduplicated.
+/// Includes "him", "hem", "human", and "pm" when a cue licenses them. The
+/// caller tries to read a number at each offset.
 fn find_all_hymn_positions(text: &str) -> Vec<usize> {
     let mut positions: Vec<usize> = Vec::new();
 
-    // Standard hymn words ("hymn", "hymnal").
     for hymn_word in HYMN_WORDS {
         let mut from = 0;
         while let Some(rel) = find_ascii_ci_word(&text[from..], hymn_word) {
@@ -354,8 +326,6 @@ fn find_all_hymn_positions(text: &str) -> Vec<usize> {
         }
     }
 
-    // Cue-licensed "him"/"hem" (Fix 2): only count when a cue verb appears
-    // within HIM_HEM_CUE_WINDOW tokens before the "him"/"hem" token.
     for homophone in ["him", "hem"] {
         let mut from = 0;
         while let Some(rel) = find_ascii_ci_word(&text[from..], homophone) {
@@ -368,17 +338,13 @@ fn find_all_hymn_positions(text: &str) -> Vec<usize> {
         }
     }
 
-    // Cue-licensed "human" (Fix 5): same cue-verb rule as "him"/"hem" — NOT
-    // the stricter to-prefix rule used for "pm". Only the singular "human" is
-    // recognized; "humans" (plural) never appears in worship cue patterns.
+    // "human" uses the same cue rule as "him", not the stricter "pm" rule.
     {
         let mut from = 0;
         while let Some(rel) = find_ascii_ci_word(&text[from..], "human") {
             let pos = from + rel;
             let after = pos + "human".len();
-            // Exclude "humans": the character immediately after "human" must
-            // not be 's' (case-insensitive).  `after` is an ASCII offset so
-            // the byte slice is safe.
+            // Skip "humans". `after` is an ASCII offset, so slicing is safe.
             let next_char = text[after..].chars().next();
             let is_plural = next_char.is_some_and(|c| c == 's' || c == 'S');
             if !is_plural && him_hem_is_licensed(text, pos) {
@@ -388,8 +354,6 @@ fn find_all_hymn_positions(text: &str) -> Vec<usize> {
         }
     }
 
-    // Cue-licensed "pm" (Fix 3): stricter than him/hem — cue-verb rule AND
-    // the token immediately before "pm" must be "to".
     {
         let mut from = 0;
         while let Some(rel) = find_ascii_ci_word(&text[from..], "pm") {
@@ -407,14 +371,10 @@ fn find_all_hymn_positions(text: &str) -> Vec<usize> {
     positions
 }
 
-/// True when "him"/"hem" at byte `pos` in `text` is licensed by a cue verb
-/// within [`HIM_HEM_CUE_WINDOW`] tokens before it.
-///
-/// Algorithm: split the text before `pos` into whitespace tokens (lowercase),
-/// take the last `HIM_HEM_CUE_WINDOW` tokens, check if any is in
-/// [`HIM_HEM_CUE_VERBS`].
+/// True when one of the [`HIM_HEM_CUE_WINDOW`] tokens before byte `pos` is in
+/// [`HIM_HEM_CUE_VERBS`]. Used for "him", "hem", and "human".
 fn him_hem_is_licensed(text: &str, pos: usize) -> bool {
-    // `pos` is an ASCII-anchored byte offset → valid char boundary.
+    // `pos` is an ASCII offset, so it is a valid char boundary.
     let before = &text[..pos];
     let tokens_before: Vec<&str> = before.split_whitespace().collect();
     let window_start = tokens_before.len().saturating_sub(HIM_HEM_CUE_WINDOW);
@@ -426,20 +386,16 @@ fn him_hem_is_licensed(text: &str, pos: usize) -> bool {
         })
 }
 
-/// True when "pm" at byte `pos` in `text` qualifies as a hymn-word homophone
-/// (Fix 3 — stricter than him/hem).
-///
-/// Two conditions must BOTH hold:
-/// 1. A cue verb appears within [`HIM_HEM_CUE_WINDOW`] tokens before "pm"
-///    (same rule as "him"/"hem").
-/// 2. The token immediately before "pm" is "to" — "open to pm 43" passes;
-///    "doors open at 3 pm" fails because "3" precedes "pm", not "to".
+/// True when "pm" at byte `pos` should count as "hymn". This is stricter than
+/// the "him" rule. The token right before "pm" must be "to", and a cue verb
+/// must appear within [`HIM_HEM_CUE_WINDOW`] tokens. "open to pm 43" passes.
+/// "doors open at 3 pm" fails because "3" comes before "pm".
 fn pm_is_licensed(text: &str, pos: usize) -> bool {
-    // `pos` is an ASCII-anchored byte offset → valid char boundary.
+    // `pos` is an ASCII offset, so it is a valid char boundary.
     let before = &text[..pos];
     let tokens_before: Vec<&str> = before.split_whitespace().collect();
 
-    // Condition 2 (cheaper): the token immediately before "pm" must be "to".
+    // Check "to" first because it's cheaper.
     let last_token = tokens_before
         .last()
         .map(|t| t.trim_matches(|c: char| !c.is_ascii_alphanumeric()).to_ascii_lowercase());
@@ -447,7 +403,6 @@ fn pm_is_licensed(text: &str, pos: usize) -> bool {
         return false;
     }
 
-    // Condition 1: a cue verb within the window.
     let window_start = tokens_before.len().saturating_sub(HIM_HEM_CUE_WINDOW);
     tokens_before[window_start..]
         .iter()
@@ -457,12 +412,12 @@ fn pm_is_licensed(text: &str, pos: usize) -> bool {
         })
 }
 
-/// Locate hymn words and, for each, attempt a cleanly-terminated number.
-/// Uses the pre-computed position list to avoid re-scanning.
+/// Tries to read a cleanly ending number after each hymn word offset in
+/// `positions`.
 fn spot_hymn_numbers_with_positions(text: &str, positions: &[usize]) -> Vec<SongQuery> {
     let mut out = Vec::new();
     for &after in positions {
-        // `after` is always a valid char boundary (ASCII-match offset).
+        // `after` is an ASCII offset, so it is a valid char boundary.
         if let Some(number) = hymn_number_after(&text[after..]) {
             out.push(SongQuery::HymnNumber {
                 number,
@@ -473,40 +428,29 @@ fn spot_hymn_numbers_with_positions(text: &str, positions: &[usize]) -> Vec<Song
     out
 }
 
-/// Try to complete a pending hymn hold from a fragment that should be
-/// *essentially just a number*: optional leading fillers, then a single
-/// spoken/digit number in 1..=999, with clean-run and unit-noun guards.
-///
-/// Returns the number when the fragment passes all guards, `None` otherwise.
-/// On `None` the caller **disarms** the pending state (substantial content).
+/// Tries to complete a pending hold from a fragment that should be just a
+/// number. It uses the same rules as [`hymn_number_after`] on the whole
+/// fragment.
 fn try_complete_pending_number(text: &str) -> Option<i32> {
-    // Reuse the same logic as hymn_number_after — just apply it to the whole fragment.
     hymn_number_after(text)
 }
 
-/// Attempt the arriving fragment as a title candidate when a pending-hymn hold
-/// failed number-completion. The hold acts as the cue license.
+/// Tries a fragment as a title after a pending hold failed to get a number.
+/// The hold counts as the cue.
 ///
-/// Hygiene (in order):
-/// 1. Collect words, stopping at sentence punctuation.
-/// 2. Strip leading [`PENDING_TITLE_LEADING_FILLERS`] (discourse starters like
-///    "all", "let", "us", "then").
-/// 3. Cap at [`PENDING_TITLE_MAX_WORDS`] words (8) — longer fragments are
-///    conversation.
-/// 4. No-digits rule: a fragment containing any digit, or consisting entirely
-///    of spoken-number words, is not a title (the number path owns that space).
-/// 5. Minimum [`TITLE_MIN_CHARS`] characters.
+/// The steps, in order:
+/// 1. Collect words up to sentence punctuation.
+/// 2. Strip leading [`PENDING_TITLE_LEADING_FILLERS`].
+/// 3. Reject more than [`PENDING_TITLE_MAX_WORDS`] words as conversation.
+/// 4. Reject any digit, or a fragment made only of spoken numbers. Those
+///    belong to the number path.
+/// 5. Require at least [`TITLE_MIN_CHARS`] characters.
 ///
-/// **Note:** Trailing-stopword stripping is intentionally skipped here. The
-/// singing-cue path needs it because the congregation sometimes appends filler
-/// after the title ("let's sing Amazing Grace together"), but a pending-hold
-/// completion is an independent utterance where trailing words are part of the
-/// title (corpus evidence: SDA #3 "God Himself Is With Us" — "with" and "us"
-/// are real title words, not filler).
-///
-/// Returns the joined title text on success, `None` otherwise.
+/// This skips trailing-stopword stripping on purpose. The cue path needs it
+/// for "let's sing Amazing Grace together". Here the fragment is a whole
+/// utterance, and trailing words are often part of the title. SDA #3 is "God
+/// Himself Is With Us", where "with" and "us" are real title words.
 fn try_pending_title(text: &str) -> Option<String> {
-    // Step 1 — collect original-casing words, stopping at sentence punctuation.
     let mut words: Vec<&str> = Vec::new();
     for raw in text.split_whitespace() {
         if raw.ends_with(TITLE_STOP_PUNCT) {
@@ -519,7 +463,6 @@ fn try_pending_title(text: &str) -> Option<String> {
         words.push(raw);
     }
 
-    // Step 2 — strip leading filler words.
     while let Some(first) = words.first() {
         if PENDING_TITLE_LEADING_FILLERS.contains(&first.to_ascii_lowercase().as_str()) {
             words.remove(0);
@@ -528,7 +471,6 @@ fn try_pending_title(text: &str) -> Option<String> {
         }
     }
 
-    // Step 3 — cap: too many words → conversation, not a title.
     if words.len() > PENDING_TITLE_MAX_WORDS {
         return None;
     }
@@ -537,12 +479,10 @@ fn try_pending_title(text: &str) -> Option<String> {
         return None;
     }
 
-    // Step 4 — no-digits rule.
     if title_is_numeric(&words) {
         return None;
     }
 
-    // Step 5 — minimum length gate.
     let joined = words.join(" ");
     if joined.chars().count() < TITLE_MIN_CHARS {
         return None;
@@ -551,15 +491,13 @@ fn try_pending_title(text: &str) -> Option<String> {
     Some(joined)
 }
 
-/// Given the text AFTER a hymn word (or the entire fragment for pending
-/// completion), skip up to two filler words then consume a number, returning
-/// it ONLY when in range AND the consumption run ends cleanly (no trailing
-/// number / number-word — which would mean a colloquial pair like "hymn two
-/// fifty").
+/// Reads a hymn number from the text after a hymn word, or from a whole
+/// fragment when completing a hold. Skips up to two filler words, then reads a
+/// number. Returns it only if it's in range and nothing number-like follows.
+/// A trailing number means a colloquial pair like "hymn two fifty".
 fn hymn_number_after(after_hymn: &str) -> Option<i32> {
     let tokens = tokenize(after_hymn);
 
-    // Skip up to NUMBER_FILLER_SKIP_MAX leading filler words.
     let mut start = 0;
     while start < tokens.len() && start < NUMBER_FILLER_SKIP_MAX {
         match &tokens[start] {
@@ -572,9 +510,8 @@ fn hymn_number_after(after_hymn: &str) -> Option<i32> {
     if !(HYMN_NUMBER_MIN..=HYMN_NUMBER_MAX).contains(&number) {
         return None;
     }
-    // Clean-termination gate: a digit or recognized number-word at `next_idx`
-    // means the run is colloquial/compound and we did not capture all of it
-    // ("hymn two fifty" → consumed 2, "fifty" remains). Drop entirely.
+    // Another number right after means we only read part of a colloquial
+    // pair. "hymn two fifty" reads 2 and leaves "fifty". Drop it.
     if run_continues(&tokens, next_idx) {
         return None;
     }
@@ -588,8 +525,8 @@ fn hymn_number_after(after_hymn: &str) -> Option<i32> {
     Some(number)
 }
 
-/// True when the token at `idx` would extend a number we just consumed — a
-/// digit token or a word `parse_spoken_number` recognizes.
+/// True when the token at `idx` is a digit or a word `parse_spoken_number`
+/// knows, meaning it would extend the number just read.
 fn run_continues(tokens: &[Token], idx: usize) -> bool {
     match tokens.get(idx) {
         Some(Token::Number(_)) => true,
@@ -598,9 +535,8 @@ fn run_continues(tokens: &[Token], idx: usize) -> bool {
     }
 }
 
-/// For each singing cue found, capture the bounded title window after it and,
-/// after trimming filler/stopwords, emit a candidate when it survives the
-/// precision gates.
+/// Emits a title candidate for each singing cue whose following words pass
+/// [`title_after_cue`].
 fn spot_titles(text: &str) -> Vec<SongQuery> {
     let mut out = Vec::new();
     for cue in SINGING_CUE_PHRASES {
@@ -608,7 +544,7 @@ fn spot_titles(text: &str) -> Vec<SongQuery> {
         while let Some(rel) = find_ascii_ci_word(&text[from..], cue) {
             let pos = from + rel;
             let after = pos + cue.len();
-            // `after` is an ASCII-match offset → valid char boundary.
+            // `after` is an ASCII offset, so it's a valid char boundary.
             if let Some(title) = title_after_cue(&text[after..]) {
                 out.push(SongQuery::Title(TitleCandidate {
                     text: title,
@@ -622,13 +558,13 @@ fn spot_titles(text: &str) -> Vec<SongQuery> {
     out
 }
 
-/// Capture up to [`TITLE_MAX_WORDS`] verbatim (original-casing) words after a
-/// cue, stopping at the first word that ends with sentence punctuation, then
-/// trim leading filler / trailing stopwords. Returns the joined title when it
-/// passes the precision gates, else `None`.
+/// Takes up to [`TITLE_MAX_WORDS`] words after a cue in their original
+/// casing, stopping at the first word that ends a sentence. Trims leading
+/// filler and trailing stopwords, then returns the title if it passes the
+/// checks.
 fn title_after_cue(after_cue: &str) -> Option<String> {
-    // Capture the window: whitespace-split, stop at the first word ENDING with
-    // stop punctuation (include it with the punctuation trimmed), cap at 6.
+    // A word ending in stop punctuation is kept, minus the punctuation, and
+    // ends the window.
     let mut words: Vec<&str> = Vec::new();
     for raw in after_cue.split_whitespace() {
         if raw.ends_with(TITLE_STOP_PUNCT) {
@@ -644,7 +580,6 @@ fn title_after_cue(after_cue: &str) -> Option<String> {
         }
     }
 
-    // Strip leading filler ("...hymn is Amazing Grace" → "Amazing Grace").
     while let Some(first) = words.first() {
         if TITLE_LEADING_FILLER.contains(&first.to_ascii_lowercase().as_str()) {
             words.remove(0);
@@ -652,7 +587,6 @@ fn title_after_cue(after_cue: &str) -> Option<String> {
             break;
         }
     }
-    // Strip trailing stopwords ("Blessed Assurance together" → "Blessed Assurance").
     while let Some(last) = words.last() {
         if TITLE_TRAILING_STOPWORDS.contains(&last.to_ascii_lowercase().as_str()) {
             words.pop();
@@ -664,9 +598,8 @@ fn title_after_cue(after_cue: &str) -> Option<String> {
     if words.is_empty() {
         return None;
     }
-    // Reject candidates that are nothing but numbers — a number after a cue is
-    // the number path's job, and a spoken-number-only title ("let's sing one
-    // two three") is junk. Any digit token, or all-words-are-spoken-numbers.
+    // A number after a cue belongs to the number path, and "let's sing one
+    // two three" is junk.
     if title_is_numeric(&words) {
         return None;
     }
@@ -678,8 +611,8 @@ fn title_after_cue(after_cue: &str) -> Option<String> {
     Some(text)
 }
 
-/// True when a captured title window contains a digit OR consists solely of
-/// spoken-number words — either way it is not a real title.
+/// True when the words contain a digit or are all spoken numbers. Neither is
+/// a real title.
 fn title_is_numeric(words: &[&str]) -> bool {
     let has_digit = words
         .iter()
@@ -692,8 +625,8 @@ fn title_is_numeric(words: &[&str]) -> bool {
         .all(|w| parse_spoken_number(&w.to_ascii_lowercase()).is_some())
 }
 
-/// A short, char-boundary-safe window of the original fragment for logging/UI.
-/// Local helper (the stt.rs `truncate_safe` precedent lives in another crate).
+/// The trimmed fragment cut to [`SNIPPET_MAX_CHARS`] characters, for logs
+/// and UI. Cuts on char boundaries.
 fn snippet_window(text: &str) -> String {
     let trimmed = text.trim();
     if trimmed.chars().count() <= SNIPPET_MAX_CHARS {
@@ -706,7 +639,7 @@ fn snippet_window(text: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Convenience: spot a single fragment with a fresh spotter.
+    /// Spots one fragment with a fresh spotter.
     fn spot(text: &str) -> Vec<SongQuery> {
         SongSpotter::new().spot(text)
     }
@@ -727,8 +660,8 @@ mod tests {
 
     #[test]
     fn suppression_number_wins_over_title() {
-        // "our opening hymn" is a cue AND "hymn ... 86" is a number — emit only
-        // the number, never a junk "is 86" title.
+        // "our opening hymn" is a cue and "hymn ... 86" is a number. Only the
+        // number should come out, not a junk "is 86" title.
         let out = spot("our opening hymn is 86");
         assert_eq!(out.len(), 1);
         let SongQuery::HymnNumber { number, .. } = &out[0] else {
@@ -743,7 +676,7 @@ mod tests {
 
     #[test]
     fn dirty_run_pair_dropped() {
-        // "hymn two fifty" — consume 2, see "fifty" → dirty → emit nothing.
+        // Reads 2, then sees "fifty", so nothing is emitted.
         assert_eq!(spot("hymn two fifty"), Vec::new());
     }
 
@@ -762,8 +695,7 @@ mod tests {
 
     #[test]
     fn six_word_cap_on_title() {
-        // Long clause after a cue captures at most six words (no stop punct, no
-        // trailing stopword in the first six here).
+        // No stop punctuation or trailing stopword in the first six words.
         let out = spot("let's sing the old rugged cross of calvary mountain high");
         let SongQuery::Title(t) = &out[0] else {
             panic!("expected Title, got {:?}", out[0]);
@@ -777,7 +709,7 @@ mod tests {
         // A long multibyte fragment must not panic when the snippet is capped.
         let long = format!("let's sing {}", "é".repeat(200));
         let out = SongSpotter::new().spot(&long);
-        // The title window is all "é…" (one long "word"); not numeric, ≥4 chars.
+        // The title is one long word of "é" characters, which passes.
         assert!(matches!(out.first(), Some(SongQuery::Title(_))));
         if let Some(SongQuery::Title(t)) = out.first() {
             assert!(t.snippet.chars().count() <= SNIPPET_MAX_CHARS);
@@ -800,25 +732,20 @@ mod tests {
 
     #[test]
     fn hymnal_word_also_triggers_number() {
-        // The second hymn word "hymnal" is recognized too. ("to" is not in the
-        // deliberately-minimal filler set, so the number follows directly or
-        // via "number"/"no"/"is" — here, directly.)
         let out = spot("from the hymnal 415");
         assert_eq!(out.len(), 1);
         assert!(matches!(out[0], SongQuery::HymnNumber { number: 415, .. }));
     }
 
-    // ── Fix 1: Cross-fragment hold ────────────────────────────────────────────
+    // Holding a hymn word across fragments.
 
     #[test]
     fn pending_hold_completes_on_next_fragment() {
         let mut s = SongSpotter::new();
         let t0 = Instant::now();
-        // Fragment 0: hymn word, no number → arms pending.
         let f0 = s.spot_at("please open to hymn", t0);
         assert_eq!(f0, vec![], "no number yet");
         assert!(s.pending.is_some(), "pending should be armed");
-        // Fragment 1: bare number → completes.
         let f1 = s.spot_at("43", t0 + Duration::from_secs(2));
         assert_eq!(
             f1,
@@ -850,13 +777,11 @@ mod tests {
     fn pending_hold_ttl_expiry_fires_nothing() {
         let mut s = SongSpotter::new();
         let t0 = Instant::now();
-        // Arm the hold.
         s.spot_at("please open to hymn", t0);
         assert!(s.pending.is_some());
-        // Fragment arrives after the TTL has expired.
         let expired = t0 + PENDING_HYMN_TTL + Duration::from_secs(1);
         let result = s.spot_at("43", expired);
-        assert_eq!(result, vec![], "TTL expired — no hymn number emitted");
+        assert_eq!(result, vec![], "TTL expired, so no hymn number is emitted");
         assert!(s.pending.is_none());
     }
 
@@ -865,7 +790,7 @@ mod tests {
         let mut s = SongSpotter::new();
         let t0 = Instant::now();
         s.spot_at("please open to hymn", t0);
-        // 19 seconds later — still within the 20s TTL.
+        // 19 seconds is inside the 20 second TTL.
         let result = s.spot_at("43", t0 + Duration::from_secs(19));
         assert_eq!(
             result,
@@ -878,7 +803,6 @@ mod tests {
 
     #[test]
     fn pending_hold_disarmed_by_unit_noun() {
-        // "43 people came forward" — pending was armed, but unit noun → disarm, no emit.
         let mut s = SongSpotter::new();
         let t0 = Instant::now();
         s.spot_at("we talked about the hymn", t0);
@@ -890,26 +814,23 @@ mod tests {
 
     #[test]
     fn pending_hold_not_armed_without_hymn_word() {
-        // "open the door" then "43" — no hymn word, no pending, no completion.
         let mut s = SongSpotter::new();
         let t0 = Instant::now();
         s.spot_at("open the door", t0);
-        assert!(s.pending.is_none(), "no hymn word — pending must NOT arm");
+        assert!(s.pending.is_none(), "no hymn word, so pending must not arm");
         let result = s.spot_at("43", t0 + Duration::from_secs(1));
-        assert_eq!(result, vec![], "no pending hold — bare number is ignored");
+        assert_eq!(result, vec![], "no pending hold, so a bare number is ignored");
     }
 
     #[test]
     fn pending_hold_rearmed_on_new_hymn_word() {
-        // Fragment 0: "open to hymn" → arms. Fragment 1: "hymn of praise" (new
-        // hymn word, still no number) → re-arms with new timestamp.
+        // A second hymn word with no number re-arms the hold with a new
+        // timestamp, so the snippet comes from the second fragment.
         let mut s = SongSpotter::new();
         let t0 = Instant::now();
         s.spot_at("open to hymn", t0);
-        // Second hymn word one second later — re-arms.
         s.spot_at("what a beautiful hymn", t0 + Duration::from_secs(1));
         assert!(s.pending.is_some());
-        // Number arrives 2s after the re-arm (still within TTL).
         let result = s.spot_at("86", t0 + Duration::from_secs(2));
         assert_eq!(
             result[0],
@@ -920,7 +841,7 @@ mod tests {
         );
     }
 
-    // ── Fix 2: Cue-licensed him/hem ───────────────────────────────────────────
+    // "him" and "hem" after a cue verb.
 
     #[test]
     fn open_to_him_is_licensed() {
@@ -948,7 +869,6 @@ mod tests {
 
     #[test]
     fn sing_him_is_licensed() {
-        // "let us sing him 40" — "sing" is 1 token before "him" ✓
         let out = spot("let us sing him 40");
         assert_eq!(
             out,
@@ -961,45 +881,37 @@ mod tests {
 
     #[test]
     fn unlicensed_him_with_unit_noun_rejected() {
-        // "I said to him 50 times" — no cue verb AND unit noun "times".
+        // No cue verb, and "times" is a unit noun.
         let out = spot("I said to him 50 times");
         assert_eq!(out, vec![], "unlicensed him + unit noun must produce nothing");
     }
 
     #[test]
     fn unlicensed_him_with_number_rejected() {
-        // "I gave it to him 20 dollars" — no cue verb in window.
         let out = spot("I gave it to him 20 dollars");
         assert_eq!(out, vec![]);
     }
 
     #[test]
     fn him_without_cue_verb_in_window_rejected() {
-        // "she walked up to him" then "40" — "walked" is not a cue verb.
         let mut s = SongSpotter::new();
         let t0 = Instant::now();
-        // Fragment 0: "she walked up to him" — unlicensed "him", no pending armed.
         let f0 = s.spot_at("she walked up to him", t0);
         assert_eq!(f0, vec![]);
         assert!(s.pending.is_none(), "unlicensed him must not arm pending");
-        // Fragment 1: "40" — no pending → nothing.
         let f1 = s.spot_at("40", t0 + Duration::from_secs(1));
         assert_eq!(f1, vec![]);
     }
 
     #[test]
     fn sing_to_him_a_new_song_no_number() {
-        // "sing to him a new song" — "sing" licenses "him" but no number follows.
-        // Arms pending, then there is no number → eventually nothing fires.
+        // "sing" licenses "him", but no number follows.
         let out = spot("sing to him a new song");
-        // No number → nothing emitted on this fragment; pending is armed but
-        // that's state we don't surface in this single-fragment test.
         assert_eq!(out, vec![]);
     }
 
     #[test]
     fn cue_licensed_him_then_pending_number() {
-        // "open to him" (cross-fragment): arms pending. Then "51" completes it.
         let mut s = SongSpotter::new();
         let t0 = Instant::now();
         let f0 = s.spot_at("open to him", t0);

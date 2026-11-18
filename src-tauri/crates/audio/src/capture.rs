@@ -10,7 +10,7 @@ use crate::error::AudioError;
 use crate::types::{AudioConfig, AudioFrame};
 
 /// Holds a live audio capture stream.
-/// Dropping this struct (or calling `stop`) will end the capture.
+/// Dropping it or calling `stop` ends the capture.
 pub struct AudioCapture {
     stream: Stream,
 }
@@ -28,22 +28,20 @@ impl AudioCapture {
     }
 }
 
-/// Start capturing audio from the given device (or default) and send frames
-/// through the provided crossbeam sender.
+/// Start capturing audio from the given device, or the default one, and send
+/// frames through the crossbeam sender.
 ///
-/// Audio is converted to mono 16-bit PCM at 16 kHz, with the specified gain
-/// applied.
+/// Audio is converted to mono 16-bit PCM at 16 kHz with the given gain.
 ///
-/// `device_lost` is an out-parameter the caller passes in: it is set to `true`
-/// when cpal's stream-error callback fires (typically because the OS device
-/// vanished). The caller's watchdog loop polls this to know when to drop the
-/// `AudioCapture` and rebuild it once the device returns.
+/// The caller passes in `device_lost`, and it is set to `true` when cpal's
+/// stream error callback fires. That usually means the OS device went away.
+/// The caller's watchdog loop polls it to know when to drop the
+/// `AudioCapture` and rebuild it once the device comes back.
 ///
-/// When `config.device_id` names a device that isn't currently enumerable,
-/// this returns `AudioError::DeviceNotFound` rather than silently falling back
-/// to the system default — the watchdog should retry instead of switching to
-/// the laptop mic. With `device_id` unset (`None` or empty) the system default
-/// is used as before.
+/// If `config.device_id` names a device that isn't listed right now, this
+/// returns `AudioError::DeviceNotFound` instead of switching to the system
+/// default. The watchdog should retry rather than move to the laptop mic.
+/// When `device_id` is `None` or empty, the system default is used.
 #[expect(clippy::too_many_lines, reason = "audio setup is inherently sequential with many format branches")]
 #[expect(clippy::needless_pass_by_value, reason = "config fields are read and sender is cloned into closures")]
 pub fn start(
@@ -53,7 +51,6 @@ pub fn start(
 ) -> Result<AudioCapture, AudioError> {
     let host = cpal::default_host();
 
-    // Select the device
     log::info!("[AUDIO] Requested device_id: {:?}", &config.device_id);
 
     let device = match &config.device_id {
@@ -76,7 +73,7 @@ pub fn start(
                 log::info!("[AUDIO] Using requested device: '{id}'");
                 d
             } else {
-                log::warn!("[AUDIO] Device '{id}' not currently available — caller should wait or change selection.");
+                log::warn!("[AUDIO] Device '{id}' not currently available. The caller should wait or change selection.");
                 return Err(AudioError::DeviceNotFound(id.clone()));
             }
         }
@@ -102,9 +99,9 @@ pub fn start(
 
     let stream_config: StreamConfig = supported_config.into();
 
-    // Build a fresh err callback per match arm. cpal takes the callback by
-    // value, and our closure captures `Arc<AtomicBool>` so each arm needs
-    // its own clone.
+    // Build a new error callback for each match arm. cpal takes the callback
+    // by value and our closure captures an `Arc<AtomicBool>`, so each arm
+    // needs its own clone.
     let make_err_fn = || {
         let device_lost = device_lost.clone();
         move |err: cpal::StreamError| {
@@ -198,7 +195,7 @@ pub fn start(
     Ok(AudioCapture { stream })
 }
 
-/// Downmix to mono, apply gain, resample to target rate, and send as `AudioFrame`.
+/// Downmix to mono, apply gain, resample to the target rate and send as an `AudioFrame`.
 #[expect(clippy::cast_possible_truncation, reason = "audio sample conversions are intentionally truncating")]
 #[expect(clippy::cast_possible_wrap, reason = "channel count fits in i32")]
 fn process_and_send(
@@ -213,7 +210,7 @@ fn process_and_send(
         return;
     }
 
-    // Step 1: Downmix to mono by averaging channels
+    // Downmix to mono by averaging the channels.
     let mono: Vec<i16> = samples
         .chunks(source_channels)
         .map(|frame| {
@@ -222,7 +219,6 @@ fn process_and_send(
         })
         .collect();
 
-    // Step 2: Apply gain
     let gained: Vec<i16> = mono
         .iter()
         .map(|&s| {
@@ -231,7 +227,7 @@ fn process_and_send(
         })
         .collect();
 
-    // Step 3: Resample to target rate (simple linear interpolation)
+    // Resample to the target rate with linear interpolation.
     let resampled = if source_rate == target_rate {
         gained
     } else {
@@ -248,11 +244,11 @@ fn process_and_send(
         timestamp_ms,
     };
 
-    // Best-effort send; if the receiver is gone, just drop the frame.
+    // If the receiver is gone, drop the frame.
     let _ = sender.try_send(frame);
 }
 
-/// Simple linear-interpolation resampler.
+/// Linear interpolation resampler.
 #[expect(clippy::cast_possible_truncation, reason = "resampling math intentionally truncates to i16/usize")]
 #[expect(clippy::cast_precision_loss, reason = "sample indices and rates fit comfortably in f64")]
 #[expect(clippy::cast_sign_loss, reason = "output_len is always non-negative")]

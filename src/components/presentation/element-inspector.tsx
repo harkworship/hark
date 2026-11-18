@@ -70,7 +70,7 @@ export function ElementInspector() {
   const masterMode = usePresentationStore((s) => s.masterMode)
   const selectedIds = usePresentationStore((s) => s.selectedIds)
   const slide = draft?.slides.find((s) => s.id === activeSlideId) ?? null
-  // In master mode the selection / inspector targets the master's elements.
+  // In master mode the selection and inspector work on the master's elements.
   const elements = masterMode ? (draft?.master.elements ?? []) : (slide?.elements ?? [])
   const selected = elements.filter((e) => selectedIds.includes(e.id))
   const hasBuilds = elements.some((e) => e.animation && e.animation.type !== "none")
@@ -134,8 +134,9 @@ export function ElementInspector() {
 }
 
 /**
- * Slide / master transition. In master mode it edits the deck-wide default; on a
- * slide it sets a per-slide override (falling back to master/global otherwise).
+ * Slide or master transition. In master mode it edits the deck-wide default. On
+ * a slide it sets an override, and slides without one use the master or global
+ * transition.
  */
 function TransitionProps() {
   const draft = usePresentationStore((s) => s.draft)
@@ -178,8 +179,8 @@ const DEFAULT_ELEMENT_ANIMATION: ElementAnimation = {
 }
 
 /**
- * Entrance build for the selected element — plays when its slide comes on air,
- * after the slide transition (lower order first, staggered).
+ * Entrance build for the selected element. It plays after the slide transition
+ * when the slide goes on air. Lower orders go first, staggered.
  */
 function ElementAnimationProps({ el }: { el: SlideElement }) {
   const store = usePresentationStore.getState()
@@ -228,7 +229,7 @@ function ElementAnimationProps({ el }: { el: SlideElement }) {
               </SelectContent>
             </Select>
           </Field>
-          <Field label={`Duration — ${a.durationMs}ms`}>
+          <Field label={`Duration: ${a.durationMs}ms`}>
             <Slider
               min={100}
               max={2000}
@@ -237,7 +238,7 @@ function ElementAnimationProps({ el }: { el: SlideElement }) {
               onValueChange={([v]) => set({ durationMs: v })}
             />
           </Field>
-          <Field label={`Delay — ${a.delayMs}ms`}>
+          <Field label={`Delay: ${a.delayMs}ms`}>
             <Slider
               min={0}
               max={3000}
@@ -295,8 +296,9 @@ function ElementAnimationProps({ el }: { el: SlideElement }) {
 }
 
 /**
- * Master-level default text/shape styles, shown in the theme designer (master
- * mode) when nothing is selected. New text boxes and shapes inherit these.
+ * Default text and shape styles for the master. The theme designer shows them
+ * in master mode when nothing is selected. New text boxes and shapes inherit
+ * them.
  */
 function MasterDefaultsProps() {
   const draft = usePresentationStore((s) => s.draft)
@@ -449,8 +451,8 @@ function TextProps({ el }: { el: TextElement }) {
     <Section title="Text">
       {hasRichText(el) ? (
         <p className="rounded-md border border-border bg-muted/40 p-2 text-[11px] text-muted-foreground">
-          Styled text — double-click on the slide to edit. The controls below
-          restyle the whole box; editing the text inline keeps per-word styling.
+          Styled text. Double-click it on the slide to edit. The controls below
+          restyle the whole box. Editing inline keeps per-word styling.
         </p>
       ) : (
         <textarea
@@ -750,7 +752,7 @@ function BackgroundProps() {
   const setBg = (path: string, value: unknown) => store.updateSlideBackgroundNested(path, value)
 
   const changeType = (v: string) => {
-    // Initialize a complete sub-object so the renderer never sees a partial one.
+    // Create the whole sub-object so the renderer never sees a partial one.
     if (v === "gradient" && !bg.gradient) setBg("gradient", defaultGradient())
     if (v === "video" && !bg.video) setBg("video", { fit: "cover", loop: true, mute: true })
     setBg("type", v)
@@ -868,7 +870,7 @@ function BackgroundProps() {
         </>
       )}
 
-      {/* Continuous background motion (Ken Burns / drift) — live output only. */}
+      {/* Background motion only plays on the live output. */}
       {(bg.type === "image" || bg.type === "gradient" || bg.type === "video") && (
         <>
           <Field label="Motion">
@@ -894,7 +896,7 @@ function BackgroundProps() {
           </Field>
           {bg.motion && bg.motion.type !== "none" && (
             <>
-              <Field label={`Cycle — ${Math.round((bg.motion.durationMs ?? 20000) / 1000)}s`}>
+              <Field label={`Cycle: ${Math.round((bg.motion.durationMs ?? 20000) / 1000)}s`}>
                 <Slider
                   min={5000}
                   max={60000}
@@ -903,7 +905,7 @@ function BackgroundProps() {
                   onValueChange={([v]) => setBg("motion.durationMs", v)}
                 />
               </Field>
-              <Field label={`Strength — ${bg.motion.intensity ?? 6}`}>
+              <Field label={`Strength: ${bg.motion.intensity ?? 6}`}>
                 <Slider
                   min={1}
                   max={15}
@@ -917,7 +919,7 @@ function BackgroundProps() {
         </>
       )}
 
-      {/* A slide carries its own background (an override); let it re-inherit the master. */}
+      {/* Lets a slide with its own background go back to the master's. */}
       {!masterMode && (
         <Button
           variant="outline"

@@ -3,27 +3,25 @@ use crate::types::AudioFrame;
 
 #[derive(Debug, Clone)]
 pub struct VadConfig {
-    /// RMS level below which a frame is considered silence (0.0-1.0).
+    /// RMS level, from 0.0 to 1.0, below which a frame counts as silence.
     pub silence_threshold: f32,
     /// Per-frame voice energy threshold.
     pub frame_threshold: f32,
-    /// Overall voice probability threshold (ratio of voiced frames in window).
+    /// Overall voice threshold, as the share of voiced frames in the window.
     pub overall_threshold: f32,
-    /// How many consecutive silent frames before transitioning to Silence.
+    /// Consecutive silent frames needed to move to Silence.
     pub silence_frame_count: usize,
-    /// Minimum voiced frames before transitioning to Speech.
+    /// Voiced frames needed to move to Speech.
     pub min_voice_frames: usize,
-    /// Maximum utterance length in frames before force-flushing.
+    /// Longest utterance in frames before it is flushed anyway.
     pub max_utterance_frames: usize,
-    /// Number of pre-speech frames to keep (captures speech onset).
+    /// Frames to keep from before speech starts so the first word isn't cut off.
     pub pre_buffer_frames: usize,
 }
 
 impl Default for VadConfig {
     fn default() -> Self {
-        // At 16kHz with ~1024 sample frames: 1 frame ≈ 64ms
-        // Defaults: silence_threshold=0.005, frame_threshold=0.0025,
-        // overall_threshold=0.05
+        // At 16kHz with frames of about 1024 samples, one frame is about 64ms.
         Self {
             silence_threshold: 0.005,
             frame_threshold: 0.0025,
@@ -39,28 +37,28 @@ impl Default for VadConfig {
 /// VAD state machine states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VadState {
-    /// No speech detected. Audio is NOT forwarded.
+    /// No speech. Audio is not forwarded.
     Silence,
-    /// Speech detected. Audio IS forwarded.
+    /// Speech. Audio is forwarded.
     Speech,
-    /// Speech ended but within trailing window. Audio still forwarded.
+    /// Speech ended but the trailing window is still open. Audio is still forwarded.
     Trailing,
 }
 
-/// Voice Activity Detector that gates audio frames.
+/// Voice activity detector that decides which audio frames get through.
 ///
-/// Only frames during Speech/Trailing states are forwarded to the consumer.
-/// Uses energy-based detection via RMS levels from the existing meter module.
+/// Only frames in the Speech or Trailing state reach the consumer. Detection is
+/// energy based, using RMS levels from the meter module.
 pub struct Vad {
     config: VadConfig,
     state: VadState,
-    /// Count of consecutive voiced frames (for Silence→Speech transition).
+    /// Consecutive voiced frames, for moving from Silence to Speech.
     voice_count: usize,
-    /// Count of consecutive silent frames (for Speech→Trailing→Silence).
+    /// Consecutive silent frames, for moving from Speech back to Silence.
     silence_count: usize,
-    /// Total frames in current utterance.
+    /// Total frames in the current utterance.
     utterance_frames: usize,
-    /// Circular pre-buffer of recent frames (kept during Silence).
+    /// Ring buffer of recent frames, filled during Silence.
     pre_buffer: Vec<AudioFrame>,
 }
 
@@ -81,14 +79,15 @@ impl Vad {
         self.state
     }
 
-    /// Process an audio frame and return frames to forward (may be empty).
+    /// Process an audio frame and return the frames to forward, which may be
+    /// none.
     ///
-    /// During Silence: frames are buffered but not forwarded.
-    /// On Speech start: the pre-buffer + current frame are flushed.
-    /// During Speech/Trailing: frames are forwarded immediately.
-    /// On transition to Silence: returns empty (audio gated).
+    /// In Silence, frames go into the pre-buffer and nothing is forwarded.
+    /// When speech starts, the pre-buffer and the current frame are flushed.
+    /// In Speech or Trailing, each frame is forwarded right away. The move
+    /// back to Silence returns no frames.
     ///
-    /// Also returns a state transition event if the state changed.
+    /// The result also carries a transition event if the state changed.
     pub fn process(&mut self, frame: &AudioFrame) -> VadResult {
         let level = meter::compute_level(&frame.samples);
         let is_voiced = level.rms >= self.config.silence_threshold
@@ -99,12 +98,11 @@ impl Vad {
                 if is_voiced {
                     self.voice_count += 1;
                     if self.voice_count >= self.config.min_voice_frames {
-                        // Transition to Speech
                         self.state = VadState::Speech;
                         self.silence_count = 0;
                         self.utterance_frames = 0;
 
-                        // Flush pre-buffer + current frame
+                        // Flush the pre-buffer and the current frame.
                         let mut frames: Vec<AudioFrame> = self.pre_buffer.drain(..).collect();
                         frames.push(frame.clone());
                         self.utterance_frames += frames.len();
@@ -122,7 +120,7 @@ impl Vad {
                     self.voice_count = 0;
                 }
 
-                // Buffer frame for pre-speech capture
+                // Keep the frame in case speech starts next.
                 if self.pre_buffer.len() >= self.config.pre_buffer_frames {
                     self.pre_buffer.remove(0);
                 }
@@ -137,7 +135,7 @@ impl Vad {
             VadState::Speech => {
                 self.utterance_frames += 1;
 
-                // Force-flush on max utterance length
+                // Flush once the utterance hits the length cap.
                 if self.utterance_frames >= self.config.max_utterance_frames {
                     log::debug!(
                         "[VAD] Speech -> Silence FORCED (max_utterance={} frames)",
@@ -163,7 +161,7 @@ impl Vad {
                             self.utterance_frames,
                             self.pre_buffer.len(),
                         );
-                        // Transition to Silence (skip Trailing for simplicity)
+                        // Go straight to Silence. Trailing is skipped.
                         self.state = VadState::Silence;
                         self.voice_count = 0;
                         self.silence_count = 0;
@@ -175,7 +173,6 @@ impl Vad {
                     }
                 }
 
-                // Forward the frame
                 VadResult {
                     frames: vec![frame.clone()],
                     transition: None,
@@ -183,8 +180,8 @@ impl Vad {
             }
 
             VadState::Trailing => {
-                // Simplified: we go directly from Speech to Silence
-                // This state is reserved for future use
+                // Speech goes straight to Silence, so nothing enters this
+                // state yet.
                 self.state = VadState::Silence;
                 VadResult {
                     frames: vec![],
@@ -194,7 +191,7 @@ impl Vad {
         }
     }
 
-    /// Reset the VAD state (e.g., when stopping transcription).
+    /// Reset the VAD state, for example when transcription stops.
     pub fn reset(&mut self) {
         self.state = VadState::Silence;
         self.voice_count = 0;
@@ -206,7 +203,7 @@ impl Vad {
 
 /// Result of processing a single audio frame through the VAD.
 pub struct VadResult {
-    /// Frames to forward to the consumer (empty if gated).
+    /// Frames to forward to the consumer. Empty while audio is held back.
     pub frames: Vec<AudioFrame>,
     /// State transition that occurred, if any.
     pub transition: Option<VadTransition>,
@@ -224,7 +221,7 @@ mod tests {
     use super::*;
 
     fn make_frame(rms_level: f32) -> AudioFrame {
-        // Create a frame with samples that produce roughly the desired RMS level
+        // Constant samples give roughly the requested RMS level.
         let amplitude = (rms_level * i16::MAX as f32) as i16;
         let samples = vec![amplitude; 1024];
         AudioFrame {
@@ -261,12 +258,12 @@ mod tests {
         config.min_voice_frames = 2; // Lower for testing
         let mut vad = Vad::new(config);
 
-        // First voiced frame: not enough yet
+        // One voiced frame isn't enough yet.
         let result = vad.process(&voiced_frame());
         assert!(result.frames.is_empty());
         assert_eq!(vad.state(), VadState::Silence);
 
-        // Second voiced frame: transition to Speech
+        // The second voiced frame starts Speech.
         let result = vad.process(&voiced_frame());
         assert!(!result.frames.is_empty());
         assert_eq!(vad.state(), VadState::Speech);
@@ -282,7 +279,7 @@ mod tests {
         // Trigger speech
         let _ = vad.process(&voiced_frame());
 
-        // Subsequent frames should be forwarded
+        // Later frames are forwarded.
         let result = vad.process(&voiced_frame());
         assert_eq!(result.frames.len(), 1);
     }
@@ -298,11 +295,11 @@ mod tests {
         let _ = vad.process(&voiced_frame());
         assert_eq!(vad.state(), VadState::Speech);
 
-        // First silent frame: still in Speech
+        // After one silent frame it is still in Speech.
         let _ = vad.process(&silent_frame());
         assert_eq!(vad.state(), VadState::Speech);
 
-        // Second silent frame: transition to Silence
+        // The second silent frame moves it to Silence.
         let result = vad.process(&silent_frame());
         assert_eq!(vad.state(), VadState::Silence);
         assert_eq!(result.transition, Some(VadTransition::SpeechEnded));
@@ -315,11 +312,11 @@ mod tests {
         config.pre_buffer_frames = 2;
         let mut vad = Vad::new(config);
 
-        // Feed 2 silent frames (goes into pre-buffer)
+        // Two silent frames go into the pre-buffer.
         vad.process(&silent_frame());
         vad.process(&silent_frame());
 
-        // Trigger speech — should flush pre-buffer + current = 3 frames
+        // Starting speech flushes the 2 buffered frames plus the current one.
         let result = vad.process(&voiced_frame());
         assert_eq!(result.frames.len(), 3);
         assert_eq!(result.transition, Some(VadTransition::SpeechStarted));

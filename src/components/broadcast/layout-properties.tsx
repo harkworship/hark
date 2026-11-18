@@ -31,12 +31,10 @@ export function LayoutProperties() {
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Background Dimensions */}
       <div className="flex flex-col gap-0.5 pb-1">
         <h4 className="text-xs font-semibold">Background Dimensions</h4>
       </div>
 
-      {/* Width */}
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between">
           <label className="text-xs font-medium text-muted-foreground">Width</label>
@@ -53,7 +51,6 @@ export function LayoutProperties() {
         />
       </div>
 
-      {/* Height */}
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between">
           <label className="text-xs font-medium text-muted-foreground">Height</label>
@@ -70,12 +67,10 @@ export function LayoutProperties() {
         />
       </div>
 
-      {/* Text Area Dimensions */}
       <div className="flex flex-col gap-0.5 border-t pt-3 pb-1">
         <h4 className="text-xs font-semibold">Text Area Dimensions</h4>
       </div>
 
-      {/* Text Width */}
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between">
           <label className="text-xs font-medium text-muted-foreground">Text Width</label>
@@ -92,7 +87,6 @@ export function LayoutProperties() {
         />
       </div>
 
-      {/* Text Height */}
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between">
           <label className="text-xs font-medium text-muted-foreground">Text Height</label>
@@ -109,7 +103,6 @@ export function LayoutProperties() {
         />
       </div>
 
-      {/* Padding */}
       <div className="flex flex-col gap-0.5 border-t pt-3 pb-1">
         <h4 className="text-xs font-semibold">Padding</h4>
       </div>
@@ -153,7 +146,6 @@ export function LayoutProperties() {
         </div>
       </div>
 
-      {/* Element Spacing */}
       <div className="flex flex-col gap-0.5 border-t pt-3 pb-1">
         <h4 className="text-xs font-semibold">Element Spacing</h4>
       </div>
@@ -172,12 +164,10 @@ export function LayoutProperties() {
         />
       </div>
 
-      {/* Display Options */}
       <div className="flex flex-col gap-0.5 border-t pt-3 pb-1">
         <h4 className="text-xs font-semibold">Display Options</h4>
       </div>
 
-      {/* Reference Position */}
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Reference Position</label>
         <Select
@@ -195,7 +185,6 @@ export function LayoutProperties() {
         </Select>
       </div>
 
-      {/* Verse Number Superscript */}
       <div className="flex items-center justify-between">
         <label className="text-xs font-medium text-muted-foreground">Verse Number Superscript</label>
         <input
@@ -206,7 +195,6 @@ export function LayoutProperties() {
         />
       </div>
 
-      {/* Superscript Size */}
       {verseNumbers.superscript && (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between">

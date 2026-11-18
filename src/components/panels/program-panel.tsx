@@ -15,8 +15,8 @@ import {
 } from "lucide-react"
 
 /**
- * Program — what is actually on the live output window. Only `take()` /
- * `clearProgram()` change it. "Open output" reveals the fullscreen window;
+ * Program shows what is on the live output window. Only `take()` and
+ * `clearProgram()` change it. "Open output" shows the fullscreen window and
  * "Black" blanks the screen without closing it.
  */
 export function ProgramPanel() {
@@ -37,7 +37,7 @@ export function ProgramPanel() {
   const onAir =
     program !== null || programMedia !== null || programSlide !== null || programCountdown !== null
 
-  // Live cursor — enables ◀ ▶ to step a multi-slide item (e.g. a song) on screen.
+  // Lets ◀ ▶ step through a multi-slide item such as a song.
   const liveItem = useScheduleStore((s) => s.liveItem)
   const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
   const liveSlideCount =
@@ -48,7 +48,7 @@ export function ProgramPanel() {
         : liveItem
           ? 1
           : 0
-  // Click-to-build: ◀ ▶ also step builds, so they stay live on a built slide.
+  // ◀ ▶ also step click builds, so they stay enabled on a slide with builds.
   const totalBuilds = totalClickSteps(programSlide)
   const buildsAhead = programBuildStep < totalBuilds
   const canStep = liveSlideCount > 1 || totalBuilds > 0

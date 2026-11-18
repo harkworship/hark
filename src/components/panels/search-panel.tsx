@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react"
 import { invoke } from "@tauri-apps/api/core"
-// Using native overflow-y-auto instead of Radix ScrollArea for reliable scrolling in flex layouts
+// Lists use native overflow-y-auto. Radix ScrollArea doesn't scroll reliably in flex layouts.
 import { Button } from "@/components/ui/button"
 import { getAutocompleteSuggestion, getTabNavigationResult } from "@/lib/quick-search"
 import {
@@ -49,7 +49,7 @@ function HighlightedText({ text, query }: { text: string; query: string }) {
   )
   if (queryWords.size === 0) return <>{text}</>
 
-  // Split text into words while preserving whitespace/punctuation
+  // Split into words but keep whitespace and punctuation as tokens.
   const parts = text.split(/(\s+)/)
   return (
     <>
@@ -78,7 +78,7 @@ export function SearchPanel() {
   const [selectedVerseId, setSelectedVerseId] = useState<number | null>(null)
   const [contextQuery, setContextQuery] = useState("")
 
-  // EasyWorship-style autocomplete
+  // Quick reference box with EasyWorship-style autocomplete
   const [quickInput, setQuickInput] = useState("")
   const [showQuickVerses, setShowQuickVerses] = useState(false)
   const [quickVersesList, setQuickVersesList] = useState<Verse[]>([])
@@ -108,8 +108,8 @@ export function SearchPanel() {
 
   const selectedBookNumber = selectedBook?.book_number
 
-  // Book-tab multi-verse selection (Shift = range, Ctrl/Cmd = pick), scoped to the
-  // current chapter so it clears automatically on navigation (key mismatch → empty).
+  // Multi-verse selection in the Book tab. It is keyed to the current chapter,
+  // so navigating elsewhere clears it without an effect.
   const chapterKey = `${selectedBookNumber ?? ""}:${chapter}`
   const [selection, setSelection] = useState<{ key: string; verses: Set<number>; anchor: number | null }>({
     key: "",
@@ -137,7 +137,6 @@ export function SearchPanel() {
     }).catch(console.error)
   }, [])
 
-  // Load chapter when book + chapter are set
   useEffect(() => {
     if (selectedBookNumber && chapter >= 1) {
       bibleActions.loadChapter(selectedBookNumber, chapter).catch(console.error)
@@ -151,7 +150,7 @@ export function SearchPanel() {
     return currentChapter.find((v) => v.verse === selectedVerse.verse)?.id ?? null
   }, [currentChapter, selectedVerseId, selectedVerse])
 
-  // After chapter reloads (e.g., translation change), re-select by verse number
+  // When the chapter reloads, for example after a translation change, re-select by verse number.
   useEffect(() => {
     if (!selectedVerseId || !selectedVerse || currentChapter.length === 0) return
     const stillExists = currentChapter.some((v) => v.id === selectedVerseId)
@@ -172,7 +171,7 @@ export function SearchPanel() {
     []
   )
 
-  // Auto-navigate when a detection or "Present" click sets pendingNavigation
+  // Navigate when a detection or a Present click sets pendingNavigation.
   useEffect(() => {
     let lastHandledKey: string | null = null
 
@@ -193,7 +192,7 @@ export function SearchPanel() {
       lastHandledKey = pendingKey
       applyNavigationSelection(book, navChapter)
 
-      // Load chapter explicitly, then select + scroll to the verse.
+      // Load the chapter, then select and scroll to the verse.
       bibleActions.loadChapter(bookNumber, navChapter).then((verses) => {
         const target = verses.find((v) => v.verse === navVerse)
         if (target) {
@@ -217,7 +216,7 @@ export function SearchPanel() {
     bibleActions.selectVerse(verse)
   }, [])
 
-  /** Cue the current selection into Preview — one verse stages it, several stage the passage. */
+  /** Cue the selection into Preview. Several verses cue as one passage. */
   const cueSelection = useCallback(
     (numbers: Set<number>) => {
       const verses = currentChapter.filter((v) => numbers.has(v.verse))
@@ -228,7 +227,7 @@ export function SearchPanel() {
     [currentChapter, handleVerseClick],
   )
 
-  /** Verse-row click with multi-select: Shift = range from anchor, Ctrl/Cmd = toggle. */
+  /** Shift-click selects a range from the anchor. Ctrl or Cmd-click toggles one verse. */
   const handleVerseRowClick = useCallback(
     (e: React.MouseEvent, verse: Verse) => {
       if (e.shiftKey && selectionAnchor != null) {
@@ -265,7 +264,6 @@ export function SearchPanel() {
     setSelectedVerses(new Set(), null)
   }, [currentChapter, selectedVerses, setSelectedVerses])
 
-  // Arrow key navigation
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       if (e.key === "ArrowLeft") {
@@ -313,15 +311,14 @@ export function SearchPanel() {
     [chapter, currentChapter, effectiveSelectedVerseId]
   )
 
-  // Context search — hybrid backend (vector + FTS5 BM25) as primary,
-  // Fuse.js fallback when semantic model is not loaded.
+  // Context search uses the hybrid backend of vectors plus FTS5 BM25. It falls
+  // back to Fuse.js when the semantic model isn't loaded.
   const contextSearchRequestIdRef = useRef(0)
 
   const runContextSearch = useCallback(async (query: string, translationId: number) => {
     const requestId = ++contextSearchRequestIdRef.current
     const isStale = () => requestId !== contextSearchRequestIdRef.current
 
-    // Primary: hybrid search backend (combines vector + FTS5 BM25)
     const hybridResults = await invoke<SemanticSearchResult[]>(
       "semantic_search", { query, limit: 15 }
     ).catch(() => null)
@@ -333,7 +330,6 @@ export function SearchPanel() {
       return
     }
 
-    // Fallback: client-side Fuse.js when semantic model is not loaded
     const fuseResults = await searchContextWithFuse(query, translationId, 15).catch(() => [])
     if (isStale()) return
     useBibleStore.getState().setSemanticResults(fuseResults)
@@ -356,7 +352,7 @@ export function SearchPanel() {
     return () => clearTimeout(timer)
   }, [activeTranslationId, activeTab, contextQuery, runContextSearch])
 
-  // Derive autocomplete suggestion during render (no setState cascading)
+  // Derived during render to avoid a setState cascade.
   const autocompleteResult = useMemo(
     () => getAutocompleteSuggestion(quickInput, books),
     [quickInput, books]
@@ -408,12 +404,12 @@ export function SearchPanel() {
     }
   }, [quickBook, quickChapter, quickStage, activeTranslationId])
 
-  // Derive dropdown visibility: only show when autocomplete stage is chapter/verse
+  // The verse dropdown only shows at the chapter and verse stages.
   const shouldShowVerseDropdown = showQuickVerses
     && (autocompleteResult.stage === "chapter" || autocompleteResult.stage === "verse")
 
   const handleQuickKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
-    // Tab or → accepts suggestion and advances to NEXT STAGE
+    // Tab or the right arrow accepts the suggestion and moves to the next stage.
     if ((e.key === "Tab" || e.key === "ArrowRight") && quickSuggestion && quickSuggestion !== quickInput) {
       e.preventDefault()
       const nextInput = getTabNavigationResult(quickInput, quickSuggestion)
@@ -421,8 +417,8 @@ export function SearchPanel() {
       return
     }
 
-    // Enter: a typed verse range ("John 3:16-21") presents the whole passage;
-    // a single verse is already staged by the navigation effect.
+    // Enter on a range like "John 3:16-21" presents the whole passage. The
+    // navigation effect has already staged a single verse.
     if (e.key === "Enter") {
       e.preventDefault()
       const parsed = parseReference(quickInput, books)
@@ -451,7 +447,6 @@ export function SearchPanel() {
       return
     }
 
-    // Escape clears
     if (e.key === "Escape") {
       e.preventDefault()
       setQuickInput("")
@@ -478,7 +473,6 @@ export function SearchPanel() {
       onKeyDown={activeTab === "book" ? handleKeyDown : undefined}
       tabIndex={-1}
     >
-      {/* STICKY: Tab row + search input */}
       <div className="flex shrink-0 items-center gap-0 border-b border-border min-h-11">
         <div className="flex items-center gap-1 px-3 py-1.5">
           
@@ -549,9 +543,8 @@ export function SearchPanel() {
 
         {activeTab === "book" ? (
           <div className="flex flex-1 items-center gap-2 pr-3">
-            {/* EasyWorship-style autocomplete */}
             <div className="relative flex-1">
-              {/* Suggestion overlay */}
+              {/* Ghost text for the suggestion, drawn over a transparent input */}
               {quickSuggestion && quickSuggestion !== quickInput && (
                 <div className="absolute inset-0 flex items-center px-3 pointer-events-none z-10">
                   <span className="text-xs font-normal">
@@ -561,7 +554,6 @@ export function SearchPanel() {
                 </div>
               )}
 
-              {/* Actual input */}
               <Input
                 ref={quickInputRef}
                 value={quickInput}
@@ -577,7 +569,6 @@ export function SearchPanel() {
                 } : undefined}
               />
 
-              {/* Verse dropdown */}
               {shouldShowVerseDropdown && quickVersesList.length > 0 && (
                 <div className="absolute top-full left-0 right-0 mt-1 z-50 max-h-64 overflow-y-auto rounded-md border border-border bg-popover shadow-lg">
                   <div className="p-1">
@@ -655,13 +646,10 @@ export function SearchPanel() {
         ) : null}
       </div>
 
-      {/* Quick nav tab */}
       
 
-      {/* Book search tab */}
       {activeTab === "book" && (
         <>
-          {/* STICKY: Chapter header */}
 
           <div className="flex shrink-0 items-center justify-between border-b border-border px-3 py-2 min-h-9">
             {selectedBook ?
@@ -708,7 +696,6 @@ export function SearchPanel() {
             </div>
           )}
 
-          {/* SCROLLABLE: Verse list only */}
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div className="flex flex-col gap-0 p-2">
               {currentChapter.map((verse) => (
@@ -803,13 +790,12 @@ export function SearchPanel() {
         </>
       )}
 
-      {/* Context search tab — semantic AI search */}
       {activeTab === "context" && (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="flex flex-col gap-0 p-2">
             {contextQuery.length < 5 && (
               <p className="p-4 text-center text-xs text-muted-foreground">
-                Search by meaning — type a phrase, paraphrase, or topic...
+                Search by meaning. Type a phrase or topic.
               </p>
             )}
             {contextQuery.length >= 5 && semanticResults.length === 0 && (
@@ -942,13 +928,10 @@ export function SearchPanel() {
         </div>
       )}
 
-      {/* Hymns tab — song library */}
       {activeTab === "songs" && <SongsTab />}
 
-      {/* Media tab — image/video library */}
       {activeTab === "media" && <MediaTab />}
 
-      {/* Presentations tab — slide decks */}
       {activeTab === "presentations" && <PresentationsTab />}
     </div>
   )

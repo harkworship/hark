@@ -9,7 +9,8 @@ pub struct BookMatch {
     pub book_name: String,
     pub start: usize,
     pub end: usize,
-    /// Edit distance of the match: 0 = exact (automaton), >0 = fuzzy fallback.
+    /// Edit distance. 0 is an exact automaton match, anything higher came from
+    /// the fuzzy fallback.
     pub distance: usize,
 }
 
@@ -33,21 +34,17 @@ impl BookMatcher {
         let mut pattern_map: Vec<(i32, String)> = Vec::new();
 
         for book in BOOKS {
-            // Add the canonical name
             patterns.push(book.name.to_lowercase());
             pattern_map.push((book.number, book.name.to_string()));
 
-            // Add the abbreviation (if different from name)
             let abbr_lower = book.abbreviation.to_lowercase();
             if abbr_lower != book.name.to_lowercase() {
                 patterns.push(abbr_lower);
                 pattern_map.push((book.number, book.name.to_string()));
             }
 
-            // Add all aliases
             for alias in book.aliases {
                 let alias_lower = alias.to_lowercase();
-                // Avoid duplicates with name and abbreviation
                 if alias_lower != book.name.to_lowercase()
                     && alias_lower != book.abbreviation.to_lowercase()
                 {
@@ -71,19 +68,18 @@ impl BookMatcher {
 
     /// Find all Bible book name matches in the given text.
     ///
-    /// Results are filtered so that only matches occurring at word boundaries
-    /// are returned, and overlapping matches are resolved in favor of the longest.
+    /// Only matches at word boundaries are returned. Overlapping matches
+    /// resolve to the longest one.
     pub fn find_books(&self, text: &str) -> Vec<BookMatch> {
-        // Search the ORIGINAL text — the automaton is ascii_case_insensitive,
-        // so a lowercased copy is unnecessary, and offsets into a lowercased
-        // copy can be invalid for the original (some chars change byte length
-        // when lowercased, e.g. 'ẞ' → 'ß'). Callers slice `text` with these
-        // offsets, so they must refer to it directly.
+        // Search the original text. The automaton is ASCII case-insensitive,
+        // so it needs no lowercased copy. Offsets into such a copy could also
+        // be wrong, because some chars change byte length when lowercased,
+        // like 'ẞ' to 'ß'. Callers slice `text` with these offsets.
         let text_bytes = text.as_bytes();
         let mut raw_matches: Vec<BookMatch> = Vec::new();
 
-        // Use overlapping iterator to get ALL possible matches,
-        // including longer patterns that share a start position with shorter ones.
+        // The overlapping search returns every match, including longer
+        // patterns that start where a shorter one does.
         let mut state = aho_corasick::automaton::OverlappingState::start();
         loop {
             self.automaton
@@ -97,14 +93,12 @@ impl BookMatcher {
             let start = mat.start();
             let end = mat.end();
 
-            // Check word boundary at start
             if start > 0 {
                 let prev = text_bytes[start - 1];
                 if prev.is_ascii_alphanumeric() {
                     continue;
                 }
             }
-            // Check word boundary at end
             if end < text_bytes.len() {
                 let next = text_bytes[end];
                 if next.is_ascii_alphanumeric() {
@@ -121,8 +115,8 @@ impl BookMatcher {
             });
         }
 
-        // Resolve overlapping matches: prefer the longest match.
-        // Sort by start position, then by length descending.
+        // Keep the longest of overlapping matches. Sort by start, then by
+        // length descending.
         raw_matches.sort_by(|a, b| {
             a.start
                 .cmp(&b.start)
@@ -174,8 +168,8 @@ mod tests {
 
     #[test]
     fn test_offsets_valid_for_original_text() {
-        // 'ẞ' shrinks when lowercased; match offsets must refer to the
-        // ORIGINAL text so callers can slice it safely.
+        // 'ẞ' shrinks when lowercased. Offsets must index the original text
+        // so callers can slice it.
         let matcher = BookMatcher::new();
         let text = "ẞẞẞ John 3:16";
         let matches = matcher.find_books(text);

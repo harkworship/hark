@@ -2,13 +2,13 @@ use std::time::Instant;
 
 use crate::types::{Detection, DetectionSource};
 
-/// Default confidence threshold — detections below this are dropped.
+/// Detections below this confidence are dropped.
 const DEFAULT_CONFIDENCE_THRESHOLD: f64 = 0.45;
 
-/// Default auto-queue threshold — detections above this are auto-queued.
+/// Detections at or above this confidence are auto-queued.
 const DEFAULT_AUTO_QUEUE_THRESHOLD: f64 = 0.80;
 
-/// Default cooldown in milliseconds between auto-displayed results.
+/// Minimum gap between auto-queued results, in milliseconds.
 const DEFAULT_COOLDOWN_MS: u64 = 2500;
 
 /// A detection after merging, with an auto-queue flag.
@@ -18,18 +18,14 @@ pub struct MergedDetection {
     pub auto_queued: bool,
 }
 
-/// Merges results from direct reference detection and semantic search
-/// into a single ranked list.
+/// Merges direct and semantic detections into one ranked list.
 ///
-/// # Dedup strategy
-/// When both direct and semantic detectors match the same verse
-/// (same `book_number` + `chapter` + `verse_start`), the direct detection
-/// is kept because it has higher trust (confidence >= 0.90).
+/// When both find the same book, chapter and `verse_start`, the direct
+/// detection wins. Direct hits score at least 0.90 and are more reliable.
 ///
-/// # Auto-queue
-/// High-confidence results are marked `auto_queued = true` so the UI
-/// can display them immediately. A cooldown timer prevents flooding
-/// the user with too many auto-displayed results.
+/// Results above the auto-queue threshold get `auto_queued = true` so the UI
+/// shows them right away. A cooldown stops a burst of them from flooding the
+/// screen.
 pub struct DetectionMerger {
     confidence_threshold: f64,
     auto_queue_threshold: f64,
@@ -47,26 +43,18 @@ impl DetectionMerger {
         }
     }
 
-    /// Merge direct and semantic detections into a ranked list.
-    ///
-    /// 1. Combine all detections.
-    /// 2. Dedup: if direct and semantic found the same verse, keep direct.
-    /// 3. Sort by confidence descending.
-    /// 4. Drop anything below `confidence_threshold`.
-    /// 5. Mark `auto_queued = true` for items above `auto_queue_threshold`.
-    /// 6. Apply cooldown: if last auto-display was < `cooldown_ms` ago,
-    ///    don't auto-queue.
+    /// Drops semantic hits that duplicate a direct hit, sorts by confidence,
+    /// and removes anything below `confidence_threshold`. Items at or above
+    /// `auto_queue_threshold` are auto-queued, unless the last auto-queue was
+    /// less than `cooldown_ms` ago.
     pub fn merge(
         &mut self,
         direct: Vec<Detection>,
         semantic: Vec<Detection>,
     ) -> Vec<MergedDetection> {
-        // 1. Combine
         let mut all: Vec<Detection> = Vec::with_capacity(direct.len() + semantic.len());
         all.extend(direct);
 
-        // 2. Dedup: only add semantic detections whose verse is not already
-        //    present from the direct pass.
         for s in semantic {
             let dominated = all.iter().any(|d| {
                 matches!(d.source, DetectionSource::DirectReference)
@@ -79,17 +67,14 @@ impl DetectionMerger {
             }
         }
 
-        // 3. Sort by confidence descending
         all.sort_by(|a, b| {
             b.confidence
                 .partial_cmp(&a.confidence)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
-        // 4. Drop below threshold
         all.retain(|d| d.confidence >= self.confidence_threshold);
 
-        // 5 & 6. Build merged list with auto-queue decisions
         let now = Instant::now();
         let cooldown_ok = match self.last_auto_display {
             #[expect(clippy::cast_possible_truncation, reason = "cooldown millis won't exceed u64")]
@@ -113,17 +98,14 @@ impl DetectionMerger {
         results
     }
 
-    /// Update the minimum confidence threshold.
     pub fn set_confidence_threshold(&mut self, threshold: f64) {
         self.confidence_threshold = threshold;
     }
 
-    /// Update the auto-queue threshold.
     pub fn set_auto_queue_threshold(&mut self, threshold: f64) {
         self.auto_queue_threshold = threshold;
     }
 
-    /// Update the cooldown between auto-displayed results.
     pub fn set_cooldown_ms(&mut self, ms: u64) {
         self.cooldown_ms = ms;
     }
@@ -218,7 +200,6 @@ mod tests {
 
         let results = merger.merge(direct, semantic);
         assert_eq!(results.len(), 2);
-        // Sorted by confidence descending
         assert_eq!(results[0].detection.verse_ref.book_name, "John");
         assert_eq!(results[1].detection.verse_ref.book_name, "Romans");
     }
@@ -242,7 +223,7 @@ mod tests {
                 "Romans",
                 8,
                 28,
-                0.20, // below 0.35 threshold
+                0.20, // below the 0.45 threshold
                 DetectionSource::Semantic { similarity: 0.20 },
             ),
         ];
@@ -267,7 +248,6 @@ mod tests {
 
         let results = merger.merge(direct, vec![]);
         assert_eq!(results.len(), 1);
-        // 0.96 >= 0.80 auto_queue_threshold and no cooldown yet
         assert!(results[0].auto_queued);
     }
 
@@ -286,7 +266,6 @@ mod tests {
 
         let results = merger.merge(vec![], semantic);
         assert_eq!(results.len(), 1);
-        // 0.50 < 0.80 auto_queue_threshold
         assert!(!results[0].auto_queued);
     }
 
@@ -323,7 +302,6 @@ mod tests {
 
         let results = merger.merge(direct, semantic);
         assert_eq!(results.len(), 3);
-        // Highest confidence first
         assert!((results[0].detection.confidence - 0.95).abs() < f64::EPSILON);
         assert!((results[1].detection.confidence - 0.90).abs() < f64::EPSILON);
         assert!((results[2].detection.confidence - 0.60).abs() < f64::EPSILON);

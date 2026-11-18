@@ -24,13 +24,13 @@ import { useScheduleStore, scheduleActions } from "@/stores"
 import { ManageHymnalsDialog } from "@/components/panels/manage-hymnals-dialog"
 import { pairSections } from "@/lib/hymn-pairing"
 
-/** Sentinel Select value for "All hymnals" (Radix Select forbids empty strings). */
+/** Select value for "All hymnals". Radix Select doesn't allow an empty string. */
 const ALL_HYMNALS = "__all"
 
 /**
  * Hymn library tab. Search by number or title, open a hymn, then click a stanza
- * to send it to the live output. Self-contained (owns its search input + list)
- * so the parent search panel only needs to mount it.
+ * to send it to the live output. It owns its search input and list, so the
+ * search panel only has to mount it.
  */
 export function SongsTab() {
   const {
@@ -50,8 +50,8 @@ export function SongsTab() {
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [manageOpen, setManageOpen] = useState(false)
 
-  // Stanza-panel pairing: which sibling stanza belongs to each primary stanza.
-  // Mirrors the projection's pairing exactly (same function, same inputs).
+  // Which sibling stanza goes with each primary stanza. It calls the same
+  // function with the same inputs as the projection, so the two always agree.
   const paired = useMemo(
     () =>
       selectedSong && familySibling
@@ -60,7 +60,7 @@ export function SongsTab() {
     [selectedSong, familySibling],
   )
 
-  // On first open: load the hymnal list (reconciles the selection), then browse.
+  // On first open, load the hymnal list, which also fixes up the selection, then browse.
   useEffect(() => {
     void (async () => {
       await loadHymnals()
@@ -84,8 +84,8 @@ export function SongsTab() {
     [],
   )
 
-  // Uppercased language code for a hymnal slug (e.g. "TW", "EN"), from the
-  // loaded hymnal list; falls back to a generic label when unknown.
+  // Uppercase language code for a hymnal slug, such as "TW" or "EN". Unknown
+  // slugs get a generic label.
   const langOf = useCallback(
     (slug: string | undefined, fallback: string) => {
       const lang = hymnals.find((h) => h.slug === slug)?.language
@@ -98,7 +98,6 @@ export function SongsTab() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Search input */}
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
         <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
         <Input
@@ -112,9 +111,8 @@ export function SongsTab() {
           onValueChange={(v) => {
             const next = v === ALL_HYMNALS ? null : v
             useSongStore.getState().setSelectedHymnal(next)
-            // Switching scope invalidates any open song; cancel any pending
-            // debounce and immediately re-fetch so a mid-keystroke timer can't
-            // race the picker-change refetch.
+            // A new scope closes any open song. Cancel the pending debounce and
+            // re-fetch now so a timer from a half-typed query can't race this one.
             if (debounceRef.current) clearTimeout(debounceRef.current)
             debounceRef.current = null
             useSongStore.getState().setSelectedSong(null)
@@ -159,7 +157,6 @@ export function SongsTab() {
 
       {selectedSong ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {/* Open-hymn header */}
           <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-border bg-card px-3 py-2">
             <Button
               variant="ghost"
@@ -172,9 +169,9 @@ export function SongsTab() {
               {selectedSong.number != null ? `${selectedSong.number}. ` : ""}
               {selectedSong.title}
             </h3>
-            {/* Bilingual language toggle — only when a family sibling exists.
-                Switching re-presents the active stanza so Preview/live update
-                immediately. */}
+            {/* Language toggle, shown only when the hymn has a sibling in
+                another language. Switching re-presents the active stanza so
+                Preview and live update right away. */}
             {familySibling && (
               <TooltipProvider>
                 <Tooltip>
@@ -232,7 +229,6 @@ export function SongsTab() {
             </Button>
           </div>
 
-          {/* Stanzas — click to present */}
           <div className="flex flex-col gap-2 p-2">
             {selectedSong.sections.map((section, idx) => (
               <button
@@ -261,8 +257,8 @@ export function SongsTab() {
                 </div>
                 {(() => {
                   const sibling = paired?.[idx]?.paired ?? null
-                  // TW mode: sibling words in the panel (operator sees what projects);
-                  // stanzas without a counterpart fall back to the primary text.
+                  // In secondary mode the panel shows the sibling's words, which is
+                  // what projects. Stanzas without a counterpart show the primary text.
                   if (displayMode === "secondary" && sibling) {
                     return (
                       <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/80">
@@ -270,8 +266,8 @@ export function SongsTab() {
                       </p>
                     )
                   }
-                  // Both: the two languages side by side, equal weight — primary left,
-                  // sibling right, mirroring the projection's column layout.
+                  // In both mode the languages sit side by side with the primary on
+                  // the left, like the projection's columns.
                   if (displayMode === "both" && sibling) {
                     return (
                       <div className="grid grid-cols-2 gap-3">
@@ -321,13 +317,13 @@ export function SongsTab() {
                   className="flex items-center gap-3 rounded-lg border border-transparent p-2.5 text-left transition-colors hover:bg-muted/50"
                 >
                   <span className="w-8 shrink-0 text-right text-sm font-semibold tabular-nums text-primary">
-                    {song.number ?? "—"}
+                    {song.number ?? "-"}
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-sm text-foreground/90">
                       {song.title}
                     </span>
-                    {/* All-hymnals mode: show which hymnal each result belongs to. */}
+                    {/* With all hymnals selected, show which hymnal each result is from. */}
                     {selectedHymnal === null && song.collection && (
                       <span className="truncate text-[0.625rem] text-muted-foreground">
                         {song.collection}

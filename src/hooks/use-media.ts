@@ -79,7 +79,7 @@ export function useMedia() {
     await importPaths(paths)
   }, [importPaths])
 
-  /** Import files dropped from the OS (no path available → send bytes). */
+  /** Import files dropped from the OS. They have no path, so send the bytes. */
   const importDroppedFiles = useCallback(async (files: File[]) => {
     const media = files.filter((f) => isMediaPath(f.name))
     if (media.length === 0) return

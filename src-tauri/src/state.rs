@@ -5,11 +5,10 @@ use hark_bible::BibleDb;
 
 /// Lock a mutex, recovering the guard if the mutex was poisoned.
 ///
-/// Detection state lives behind shared mutexes on the live-transcription hot
-/// path. If a worker thread ever panics while holding one of them, the poison
-/// flag must not permanently disable detection for the rest of the session —
-/// the guarded state is still structurally valid, so take the guard and
-/// continue.
+/// Detection state sits behind shared mutexes on the live transcription hot
+/// path. If a worker thread panics while holding one, the poison flag must not
+/// turn detection off for the rest of the session. The guarded state is still
+/// valid, so take the guard and carry on.
 pub fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -17,21 +16,21 @@ pub fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct AppState {
     pub bible_db: Option<BibleDb>,
     pub active_translation_id: i64,
-    /// Hymnal slug that spoken hymn NUMBERS resolve against ("hymn 250").
-    /// Titles search all hymnals; numbers need one deterministic target.
+    /// Hymnal slug that spoken hymn numbers like "hymn 250" resolve against.
+    /// Titles search every hymnal, but a number needs one fixed target.
     pub number_hymnal: String,
     pub audio_active: Arc<AtomicBool>,
     pub stt_active: Arc<AtomicBool>,
     #[expect(dead_code, reason = "reserved for future Deepgram key injection")]
     pub deepgram_api_key: Option<String>,
-    /// AI inference-device preference: "auto" (try GPU, fall back to CPU)
-    /// or "cpu". Mirrors the frontend setting; the embedder also reads the
-    /// persisted store directly at boot (before hydration).
+    /// AI inference device preference. "auto" tries the GPU and falls back to
+    /// the CPU, and "cpu" uses only the CPU. It mirrors the frontend setting.
+    /// The embedder also reads the persisted store at boot, before hydration.
     pub ai_acceleration: String,
-    /// Active embedder device, set once at boot ("CPU" / "GPU (DirectML)").
+    /// Active embedder device, set once at boot. Either "CPU" or "GPU (DirectML)".
     pub embedder_device: String,
-    /// Active Whisper device, set per transcription session
-    /// ("CPU" / "GPU (Vulkan)" / "n/a (cloud)").
+    /// Active Whisper device, set for each transcription session. One of
+    /// "CPU", "GPU (Vulkan)" or "n/a (cloud)".
     pub whisper_device: String,
 }
 

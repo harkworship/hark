@@ -20,7 +20,7 @@ export function currentTranslationAbbrev(): string {
 }
 
 export const broadcastActions = {
-  /** Stage a verse into Preview (does NOT go live until Take). */
+  /** Stage a verse into Preview. It goes live only on Take. */
   stageVerse: (verse: Verse, translation?: string) =>
     useBroadcastStore
       .getState()

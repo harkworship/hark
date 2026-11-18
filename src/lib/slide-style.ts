@@ -23,7 +23,7 @@ export function gradientCss(g: SlideGradient): string {
     const cx = g.cx ?? 50
     const cy = g.cy ?? 50
     const r = g.radius ?? 50
-    // A true circle can't take a % size in CSS — let it auto-size (farthest-corner).
+    // A true circle can't take a % size in CSS, so let it auto-size (farthest-corner).
     return g.shape === "circle"
       ? `radial-gradient(circle at ${cx}% ${cy}%, ${stops})`
       : `radial-gradient(ellipse ${r}% ${r}% at ${cx}% ${cy}%, ${stops})`

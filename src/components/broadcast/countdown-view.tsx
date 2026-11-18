@@ -6,7 +6,7 @@ import type { BroadcastTheme, CountdownState } from "@/types"
 /**
  * A pre-service countdown that runs locally from its end time, so there is no
  * IPC per second. Text sizes use container units, so one component fills both
- * the projector and the small Program monitor. Expiry is handled in the engine.
+ * the projector and the small Program monitor. The engine handles expiry.
  */
 export function CountdownView({
   countdown,

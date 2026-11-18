@@ -35,10 +35,11 @@ function clampDuration(ms: number): number {
 }
 
 /**
- * Coerce a persisted/legacy transition object into a valid {@link TransitionSpec}.
- * Maps the old `"scale"` type → `"zoom"` and the old `duration` (ms) field →
- * `durationMs`, filling any missing/invalid field from {@link DEFAULT_TRANSITION}.
- * Safe on `null`/`undefined`/garbage (returns the default).
+ * Coerce a persisted transition object into a valid {@link TransitionSpec}.
+ * Older saves used a `"scale"` type, now `"zoom"`, and a `duration` (ms) field,
+ * now `durationMs`. Missing or invalid fields come from
+ * {@link DEFAULT_TRANSITION}. Returns the default for `null`, `undefined` or
+ * garbage.
  */
 export function normalizeLegacyTransition(input: unknown): TransitionSpec {
   if (!input || typeof input !== "object") return { ...DEFAULT_TRANSITION }
@@ -51,7 +52,7 @@ export function normalizeLegacyTransition(input: unknown): TransitionSpec {
     type = rawType as TransitionType
   } else type = DEFAULT_TRANSITION.type
 
-  // Prefer the modern `durationMs`, fall back to the legacy `duration`.
+  // Prefer `durationMs`, falling back to the older `duration`.
   const rawDuration = typeof t.durationMs === "number" ? t.durationMs : t.duration
   const durationMs =
     typeof rawDuration === "number" ? clampDuration(rawDuration) : DEFAULT_TRANSITION.durationMs
@@ -70,11 +71,10 @@ export function normalizeLegacyTransition(input: unknown): TransitionSpec {
 }
 
 /**
- * Pick the transition for an incoming frame by precedence:
- * per-slide → presentation master → broadcast theme (verse/song) → global
- * default → {@link DEFAULT_TRANSITION}. Callers pass only the layers that apply
- * to the content kind (verse/song supply `theme`; presentations supply
- * `slide`/`master`).
+ * Pick the transition for an incoming frame. The first one set wins, in this
+ * order: slide, presentation master, broadcast theme, global default, then
+ * {@link DEFAULT_TRANSITION}. Callers pass only the layers that fit the content
+ * kind. Verses and songs pass `theme`, presentations pass `slide` and `master`.
  */
 export function resolveTransition(layers: {
   slide?: TransitionSpec | null
@@ -153,10 +153,11 @@ export function wipeClips(direction: TransitionDirection): { from: string; to: s
  * separately; variant-level `transition`s here override it where a type needs
  * its own timing.
  *
- * Cover-style types (`wipe`/`cover`/`iris`) put the NEW frame on top (`zIndex`)
- * while the OLD one holds unchanged beneath, then pops away once fully covered
- * (a delayed instant exit). `uncover` inverts that: the new frame is placed
- * instantly beneath while the old slides away on top.
+ * Cover-style types (`wipe`, `cover`, `iris`) put the new frame on top
+ * (`zIndex`) while the old one holds still beneath it. Once fully covered the
+ * old frame disappears through a delayed instant exit. `uncover` is the
+ * reverse. The new frame appears instantly beneath and the old one slides away
+ * on top.
  */
 export function buildVariants(spec: TransitionSpec, enterDelaySeconds = 0): Variants {
   const durationSec = transitionDurationSeconds(spec)
@@ -207,7 +208,7 @@ export function buildVariants(spec: TransitionSpec, enterDelaySeconds = 0): Vari
       const off = slideOffset(spec.direction)
       return {
         enter: { x: 0, y: 0, opacity: 1, zIndex: 0 },
-        // The incoming frame is simply revealed in place beneath the outgoing one.
+        // The incoming frame is revealed in place beneath the outgoing one.
         center: { x: 0, y: 0, opacity: 1, zIndex: 0, transition: { duration: 0 } },
         exit: { ...off.exit, opacity: 1, zIndex: 1 },
       }

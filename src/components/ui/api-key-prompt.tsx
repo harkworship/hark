@@ -15,7 +15,7 @@ interface ApiKeyPromptProps {
   onOpenChange: (open: boolean) => void
   service: string
   description?: string
-  /** Which settings section the "Open settings" button navigates to. Defaults to "speech". */
+  /** Settings section the "Open settings" button opens. Defaults to "speech". */
   settingsSection?: SettingsSection
 }
 

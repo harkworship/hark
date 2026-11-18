@@ -19,12 +19,10 @@ export function Dashboard() {
       }}
       className="bg-background"
     >
-      {/* Row 1: Transport Bar */}
       <div className="col-span-4">
         <TransportBar />
       </div>
 
-      {/* Row 2: 4 panels */}
       <div
         className="col-span-4 min-h-0 *:min-h-0"
         style={{
@@ -43,12 +41,11 @@ export function Dashboard() {
         <SchedulePanel />
       </div>
 
-      {/* Row 3: Slide strip — slides of the active schedule item */}
       <div className="col-span-4 min-h-0 overflow-hidden px-3 pb-3">
         <SlideStrip />
       </div>
 
-      {/* Row 4: Search + Detections (own grid, independent of top row columns) */}
+      {/* Search and detections use their own grid, separate from the columns above. */}
       <div className="col-span-4 grid min-h-0 grid-cols-[2fr_1fr] gap-3 px-3 pb-3">
         <SearchPanel />
         <DetectionsPanel />

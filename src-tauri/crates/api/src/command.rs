@@ -1,11 +1,11 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// Unified command type for all remote control protocols (OSC, HTTP).
+/// Command type shared by the remote control protocols, OSC and HTTP.
 ///
-/// Both OSC messages and HTTP JSON requests parse into this enum.
-/// The `CommandDispatcher` then routes each variant to the appropriate
-/// backend action or frontend event.
+/// OSC messages and HTTP JSON requests both parse into this enum.
+/// `CommandDispatcher` routes each variant to a backend action or a
+/// frontend event.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command", content = "value", rename_all = "snake_case")]
 pub enum RemoteCommand {
@@ -175,8 +175,8 @@ mod tests {
 
     #[test]
     fn enum_has_exactly_8_variants() {
-        // This test ensures all 8 variants are covered.
-        // If a new variant is added, this match will fail to compile.
+        // Covers all 8 variants. Adding a variant breaks the build here
+        // until this match handles it.
         let cmds: Vec<RemoteCommand> = vec![
             RemoteCommand::Next,
             RemoteCommand::Prev,

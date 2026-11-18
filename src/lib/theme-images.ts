@@ -1,6 +1,6 @@
 import type { BroadcastTheme } from "@/types/broadcast"
 
-/** Every image URL a theme renders — its background image plus any image overlays. */
+/** Every image URL a theme renders, which is its background image plus any image overlays. */
 export function collectThemeImageUrls(theme: BroadcastTheme): string[] {
   const urls: string[] = []
   if (theme.background.type === "image" && theme.background.image?.url) {

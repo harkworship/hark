@@ -5,14 +5,14 @@ import { useBroadcastStore } from "@/stores/broadcast-store"
 import { slidesForItem } from "@/lib/schedule-slides"
 
 /**
- * Control-window side of the stage display: computes the NEXT slide preview from
- * the schedule's live cursor and carries the operator message, pushing both into
- * the Rust stage store (`set_stage_data`) which broadcasts `stage-data-changed`.
- * The stage window itself never reads the schedule — it just renders this data.
+ * Control-window side of the stage display. Works out the next slide from the
+ * schedule's live cursor and pushes it, with the operator message, into the
+ * Rust stage store (`set_stage_data`), which broadcasts `stage-data-changed`.
+ * The stage window never reads the schedule. It only renders this data.
  */
 
 interface StageState {
-  /** Operator message shown prominently on the stage display ("" = none). */
+  /** Operator message shown large on the stage display ("" = none). */
   message: string
   setMessage: (message: string) => void
 }
@@ -35,8 +35,8 @@ export interface StageData {
 const textOf = (segments: { text: string }[]): string =>
   segments.map((s) => s.text).join(" ")
 
-/** The slide after the live one — within the live item, else the first slide of
- *  the next schedule item. */
+/** The slide after the live one. That is the next slide in the live item, or
+ *  else the first slide of the next schedule item. */
 function computeNext(): StageNext | null {
   const s = useScheduleStore.getState()
   if (!s.liveItem) return null

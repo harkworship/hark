@@ -130,7 +130,7 @@ export function SchedulePanel() {
     setDragIndex(null)
   }
 
-  // Drop a verse dragged in from the library (Book/Context results).
+  // Accept a verse dragged in from the Book or Context results.
   const handleExternalDrop = (e: React.DragEvent) => {
     const raw = e.dataTransfer.getData("application/json")
     if (!raw) return
@@ -149,8 +149,8 @@ export function SchedulePanel() {
       } else if (p.kind === "media" && p.media) {
         useScheduleStore.getState().addMedia(p.media)
       } else if (p.kind === "song" && p.id != null) {
-        // The library list only has a summary; fetch the full song (sections).
-        // get_song now requires a hymnal slug — default older payloads to "sda".
+        // The library list only has a summary, so fetch the full song. get_song
+        // needs a hymnal slug, and payloads without one default to "sda".
         void invoke<Song | null>("get_song", { hymnal: p.hymnal ?? "sda", id: p.id })
           .then((song) => {
             if (song) useScheduleStore.getState().addSong(song)
@@ -167,7 +167,7 @@ export function SchedulePanel() {
     }
   }
 
-  // Keep the live / flashed item scrolled into view.
+  // Keep the live or flashed item scrolled into view.
   const scrollItemIntoView = (id: string | null) => {
     if (!id) return
     const idx = items.findIndex((i) => i.id === id)

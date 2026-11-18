@@ -26,7 +26,7 @@ const ON_END: { value: NonNullable<MediaItem["onEnd"]>; label: string; hint: str
   { value: "black", label: "Black", hint: "Go to black" },
 ]
 
-// Settings that belong on the library item (persist across sessions).
+// These settings are saved on the library item so they persist across sessions.
 const STICKY_KEYS = ["fit", "loop", "mute", "volume", "onEnd", "inPoint", "outPoint"] as const
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n))
@@ -40,17 +40,16 @@ function fmtTime(s: number): string {
 
 interface MediaControlsProps {
   media: MediaItem
-  /** True for the live Program stage — enables transport, scrubbing, volume. */
+  /** True for the Program stage. Enables transport, scrubbing and volume. */
   live: boolean
-  /** Apply a settings patch to the relevant stage (program or preview). */
+  /** Apply a settings patch to this stage. */
   onPatch: (patch: Partial<MediaItem>) => void
 }
 
 /**
- * Per-item media settings for the staged/live image or video: playback transport
- * + scrubber (video, live only), loop/mute/volume, end behavior, and how it fills
- * the screen. Sticky settings (fit/loop/mute/volume/onEnd) are written back to the
- * library so they're remembered.
+ * Settings for the staged or live image or video. Covers transport and
+ * scrubbing for live video, loop, mute, volume, end behavior and fit. Fit,
+ * loop, mute, volume and end behavior are saved back to the library item.
  */
 export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
   const progress = useBroadcastStore((s) => s.mediaProgress)
@@ -66,8 +65,8 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
     }
   }
 
-  // Trim writes (incl. clearing to `undefined`) bypass the sticky-undefined filter
-  // so the library entry is updated directly while the live stage re-pushes.
+  // Trim writes skip the sticky filter, which drops undefined values, so clearing
+  // a trim reaches the library entry. The live stage re-pushes on its own.
   const commitTrim = (patch: Partial<MediaItem>) => {
     onPatch(patch)
     useMediaStore.getState().updateItem(media.id, patch)
@@ -86,7 +85,7 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
 
   return (
     <div className="flex flex-col gap-1.5">
-      {/* Scrubber — live video only */}
+      {/* Scrubber, live video only */}
       {isVideo && live && (
         <div className="flex items-center gap-2">
           <span className="w-9 text-right text-[0.625rem] tabular-nums text-muted-foreground">
@@ -108,7 +107,6 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
         </div>
       )}
 
-      {/* Trim — set in/out points so only a segment of the video plays. */}
       {isVideo && (
         <TrimControls
           media={media}
@@ -188,7 +186,7 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
           </>
         )}
 
-        {/* Fit / properties — applies to images and video alike. */}
+        {/* Fit applies to images and video. */}
         <div className="flex items-center gap-0.5">
           {FITS.map((f) => (
             <button
@@ -207,7 +205,7 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
           ))}
         </div>
 
-        {/* On-end behavior — video, only meaningful when not looping. */}
+        {/* End behavior only matters for video that doesn't loop. */}
         {isVideo && live && !media.loop && (
           <>
             <span className="mx-0.5 h-4 w-px bg-border" />
@@ -237,10 +235,10 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
 }
 
 /**
- * In/out trim editor for a video. A hidden metadata video supplies the duration
- * (works whether or not the clip is live), two draggable handles set the in/out
- * points, and "Set In/Out" capture the live playhead. Cleared trim removes the
- * points entirely (full clip).
+ * Trim editor for a video. A hidden video loads metadata for the duration, so
+ * it works whether or not the clip is live. Two handles set the in and out
+ * points, and "Set In/Out" take them from the live playhead. Clearing the trim
+ * removes both points and plays the full clip.
  */
 function TrimControls({
   media,
@@ -302,7 +300,7 @@ function TrimControls({
   }, [drag, duration, media.inPoint, media.outPoint, onCommit])
 
   if (duration <= 0) {
-    // Still mount the hidden video so metadata (duration) can load.
+    // Mount the hidden video anyway so the duration can load.
     return (
       <video
         src={media.src}
@@ -336,26 +334,22 @@ function TrimControls({
       <div className="flex items-center gap-2">
         <ScissorsIcon className="size-3 shrink-0 text-muted-foreground" />
         <div ref={trackRef} className="relative h-2 flex-1 rounded-full bg-muted">
-          {/* Selected segment */}
           <div
             className="absolute inset-y-0 rounded-full bg-primary/30"
             style={{ left: `${inFrac * 100}%`, right: `${(1 - outFrac) * 100}%` }}
           />
-          {/* Playhead (live) */}
           {playFrac != null && (
             <div
               className="absolute inset-y-[-2px] w-px bg-glacier-400"
               style={{ left: `${playFrac * 100}%` }}
             />
           )}
-          {/* In handle */}
           <div
             onPointerDown={() => setDrag("in")}
             title="Drag to set the start"
             className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize rounded-full border border-background bg-primary"
             style={{ left: `${inFrac * 100}%` }}
           />
-          {/* Out handle */}
           <div
             onPointerDown={() => setDrag("out")}
             title="Drag to set the end"

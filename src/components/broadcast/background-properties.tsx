@@ -74,7 +74,6 @@ function GradientSection() {
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Gradient Type */}
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Gradient Type</label>
         <Select
@@ -91,7 +90,6 @@ function GradientSection() {
         </Select>
       </div>
 
-      {/* Angle (only for linear) */}
       {gradient.type === "linear" && (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
@@ -108,7 +106,6 @@ function GradientSection() {
         </div>
       )}
 
-      {/* Color Stop 1 */}
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Color Stop 1</label>
         <div className="flex items-center gap-2">
@@ -142,7 +139,6 @@ function GradientSection() {
         />
       </div>
 
-      {/* Color Stop 2 */}
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Color Stop 2</label>
         <div className="flex items-center gap-2">
@@ -190,7 +186,6 @@ function ImageSection() {
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Image Source */}
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Background Image</label>
         <Button
@@ -208,7 +203,6 @@ function ImageSection() {
         </Button>
       </div>
 
-      {/* Fit Mode */}
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Fit Mode</label>
         <Select
@@ -226,11 +220,9 @@ function ImageSection() {
         </Select>
       </div>
 
-      {/* Effects */}
       <div className="flex flex-col gap-3 border-t pt-3">
         <h4 className="text-xs font-semibold">Effects</h4>
 
-        {/* Blur */}
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
             <label className="text-xs font-medium text-muted-foreground">Blur</label>
@@ -245,7 +237,6 @@ function ImageSection() {
           />
         </div>
 
-        {/* Brightness */}
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
             <label className="text-xs font-medium text-muted-foreground">Brightness</label>
@@ -261,7 +252,6 @@ function ImageSection() {
         </div>
       </div>
 
-      {/* Color Overlay */}
       <div className="flex flex-col gap-3 border-t pt-3">
         <div className="flex items-center justify-between">
           <h4 className="text-xs font-semibold">Color Overlay</h4>
@@ -348,7 +338,7 @@ function VideoSection() {
           {fileName ? "Change Video" : "Choose Video"}
         </Button>
         <p className="truncate text-[0.625rem] text-muted-foreground">
-          {fileName ?? "No video selected — text shows over a black background until one is set."}
+          {fileName ?? "No video selected. Text shows on black until you choose one."}
         </p>
       </div>
 
@@ -427,7 +417,6 @@ function TextBoxSection() {
 
       {textBox.enabled && (
         <div className="flex flex-col gap-3">
-          {/* Color */}
           <div className="flex flex-col gap-1.5">
             <label className="text-xs font-medium text-muted-foreground">Color</label>
             <div className="flex items-center gap-2">
@@ -450,7 +439,6 @@ function TextBoxSection() {
             </div>
           </div>
 
-          {/* Opacity */}
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-muted-foreground">Opacity</label>
@@ -465,7 +453,6 @@ function TextBoxSection() {
             />
           </div>
 
-          {/* Border Radius */}
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-muted-foreground">Border Radius</label>
@@ -480,7 +467,6 @@ function TextBoxSection() {
             />
           </div>
 
-          {/* Padding */}
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-muted-foreground">Padding</label>
@@ -510,14 +496,13 @@ export function BackgroundProperties() {
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Background Type */}
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Background Type</label>
         <Select
           value={bgType}
           onValueChange={(v) => {
             update("background.type", v)
-            // Initialize gradient/image if switching to those types
+            // Give the new type default settings if the theme has none yet.
             if (v === "gradient" && !draftTheme.background.gradient) {
               update("background.gradient", {
                 type: "linear",
@@ -560,17 +545,15 @@ export function BackgroundProperties() {
         </Select>
       </div>
 
-      {/* Conditional sections */}
       {bgType === "solid" && <SolidSection />}
       {bgType === "gradient" && <GradientSection />}
       {bgType === "image" && <ImageSection />}
       {bgType === "video" && <VideoSection />}
       {bgType === "transparent" && <TransparentSection />}
 
-      {/* Continuous motion — only meaningful when there's something to move */}
+      {/* Motion needs an image, gradient or video to move. */}
       {(bgType === "image" || bgType === "gradient" || bgType === "video") && <MotionSection />}
 
-      {/* Text Box - always visible */}
       <TextBoxSection />
     </div>
   )

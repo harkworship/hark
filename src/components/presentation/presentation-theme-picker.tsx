@@ -7,7 +7,7 @@ import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { flattenForDisplay } from "@/lib/flatten-slide"
 import type { PresentationTheme } from "@/types"
 
-/** A live preview of a theme's master (background + overlay), 16:9. */
+/** A 16:9 live preview of a theme's master background and overlays. */
 function ThemeThumb({ theme }: { theme: PresentationTheme }) {
   const slide = flattenForDisplay(
     { id: `pick-${theme.id}`, background: theme.master.background, elements: [] },
@@ -17,8 +17,8 @@ function ThemeThumb({ theme }: { theme: PresentationTheme }) {
 }
 
 /**
- * Theme selector for the presentation editor — a thumbnail grid (preview images)
- * instead of a plain name dropdown, so themes are picked by how they look.
+ * Theme picker for the presentation editor. It shows a grid of previews rather
+ * than a list of names, so you pick a theme by how it looks.
  */
 export function PresentationThemePicker() {
   const themes = usePresentationStore((s) => s.themes)

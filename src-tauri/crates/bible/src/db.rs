@@ -5,32 +5,30 @@ use rusqlite::Connection;
 
 use crate::error::BibleError;
 
-/// Schema name under which the writable user hymnal database is attached to
-/// the main (bundled) connection. Every song/hymnal query can reference
-/// `userdb.*` unconditionally because [`BibleDb::open`] attaches an in-memory
-/// database under this name when no on-disk user DB is supplied.
+/// Schema name for the writable user hymnal database, attached to the main
+/// bundled connection. Song and hymnal queries can always reference
+/// `userdb.*` because [`BibleDb::open`] attaches an in-memory database under
+/// this name when there is no user DB on disk.
 pub(crate) const USER_DB_SCHEMA: &str = "userdb";
 
-/// Hymnal-side DDL for the writable **user** database.
+/// Hymnal DDL for the writable user database.
 ///
-/// This MUST stay in sync with the hymnal portion of `data/schema.sql`
-/// (tables `hymnals`, `songs`, `song_sections`, their indexes) plus the
-/// `songs_fts` FTS5 virtual table that `data/build-bible-db.ts` creates for
-/// the bundled DB. The bundled DB is built by that script; this constant is
-/// what guarantees an *empty* user DB exposes the identical shape so the read
-/// layer can `UNION ALL` the two corpora.
+/// Keep this in sync with the hymnal part of `data/schema.sql`, which is the
+/// `hymnals`, `songs` and `song_sections` tables and their indexes, and with
+/// the `songs_fts` FTS5 table that `data/build-bible-db.ts` creates for the
+/// bundled DB. That script builds the bundled DB. This constant makes an empty
+/// user DB match it so the read layer can `UNION ALL` the two.
 ///
-/// `{prefix}` is substituted with either an empty string (when run against a
-/// dedicated connection, e.g. a freshly created on-disk user DB) or
-/// `"userdb."` (when run against the attached in-memory database on the main
-/// connection). Schema-qualifying the DDL — including the FTS5 virtual table
-/// (`CREATE VIRTUAL TABLE IF NOT EXISTS userdb.songs_fts …` is accepted) — lets
-/// `open()` build the user schema inside the attached `:memory:` handle without
-/// a second connection.
+/// `{prefix}` becomes an empty string when the DDL runs on its own connection,
+/// such as a new user DB on disk. It becomes `"userdb."` when it runs against
+/// the attached in-memory database on the main connection. `SQLite` accepts a
+/// schema prefix on every statement here, the FTS5 table included, so `open()`
+/// can build the user schema inside the attached `:memory:` handle without a
+/// second connection.
 ///
-/// Note the `CREATE INDEX` lines schema-qualify only the **index name**, not
-/// the table in the `ON` clause: `SQLite` rejects `ON userdb.songs` ("near '.'")
-/// and instead resolves the unqualified table within the index's own schema.
+/// The `CREATE INDEX` lines put the prefix only on the index name, not on the
+/// table in the `ON` clause. `SQLite` rejects `ON userdb.songs` with "near '.'"
+/// and looks up the bare table name in the index's own schema.
 const USER_DB_DDL_TEMPLATE: &str = "\
 CREATE TABLE IF NOT EXISTS {prefix}hymnals (
     slug        TEXT PRIMARY KEY,
@@ -72,15 +70,15 @@ fn user_db_ddl(prefix: &str) -> String {
     USER_DB_DDL_TEMPLATE.replace("{prefix}", prefix)
 }
 
-/// The unprefixed hymnal DDL (tables + indexes + `songs_fts`), exposed so the
-/// crate's tests can seed a "bundled" fixture DB from the exact same source of
-/// truth the user DB is built from (no schema drift between fixtures and prod).
+/// The unprefixed hymnal DDL with tables, indexes and `songs_fts`. Tests use it
+/// to seed a "bundled" fixture DB from the same DDL as the user DB, so fixtures
+/// can't drift from the real schema.
 #[cfg(test)]
 pub(crate) fn hymnal_schema_ddl() -> String {
     user_db_ddl("")
 }
 
-/// Unprefixed hymnal DDL exposed for cross-crate test fixtures (feature `testing`).
+/// Unprefixed hymnal DDL for test fixtures in other crates. Needs the `testing` feature.
 #[cfg(feature = "testing")]
 pub fn hymnal_schema_ddl_pub() -> String {
     user_db_ddl("")
@@ -99,17 +97,16 @@ impl std::fmt::Debug for BibleDb {
 impl BibleDb {
     /// Open the bundled, read-only database.
     ///
-    /// To keep every song/hymnal query uniform (they all reference
-    /// `userdb.*`), an empty in-memory user database is attached under the
-    /// [`USER_DB_SCHEMA`] name and seeded with the hymnal schema. Callers that
-    /// only touch Bible tables (verses, books, …) are unaffected — those
-    /// queries resolve against `main.*` implicitly.
+    /// Song and hymnal queries all reference `userdb.*`, so this attaches an
+    /// empty in-memory user database as [`USER_DB_SCHEMA`] and gives it the
+    /// hymnal schema. Queries on Bible tables such as verses and books still
+    /// resolve against `main.*`.
     pub fn open(path: &Path) -> Result<Self, BibleError> {
         let conn = Connection::open(path)?;
         conn.execute_batch("PRAGMA journal_mode=WAL;")?;
 
-        // Attach an in-memory database and build the hymnal schema inside it,
-        // so an `open()`-ed DB exposes an empty `userdb` corpus.
+        // Attach an in-memory database with the hymnal schema so a DB from
+        // `open()` has an empty `userdb` corpus.
         conn.execute_batch(&format!("ATTACH DATABASE ':memory:' AS {USER_DB_SCHEMA};"))?;
         conn.execute_batch(&user_db_ddl(&format!("{USER_DB_SCHEMA}.")))?;
 
@@ -121,31 +118,30 @@ impl BibleDb {
     /// Open the bundled database with a persistent, writable user database
     /// attached as [`USER_DB_SCHEMA`].
     ///
-    /// The user DB is created (with the hymnal schema and WAL mode) if it does
-    /// not yet exist, via a short-lived dedicated connection; the DDL is
-    /// idempotent (`CREATE … IF NOT EXISTS`) so reopening an existing user DB
-    /// is a no-op. The bundled DB is then opened and the user DB is `ATTACH`ed
-    /// by path.
+    /// If the user DB doesn't exist yet, a short-lived connection creates it
+    /// with the hymnal schema and WAL mode. The DDL uses `IF NOT EXISTS`, so
+    /// reopening an existing user DB changes nothing. Then the bundled DB is
+    /// opened and the user DB is attached by path.
     pub fn open_with_user_db(bundled: &Path, user: &Path) -> Result<Self, BibleError> {
-        // 1. Ensure the user DB file exists with the hymnal schema, on its own
-        //    short-lived connection. WAL is a per-database setting, so applying
-        //    it here (before the file is attached) gives the user DB its own WAL
-        //    journal; the connection is dropped before we ATTACH by path.
+        // Make sure the user DB file exists with the hymnal schema, using its
+        // own short-lived connection. WAL is set per database, so turning it on
+        // here, before the attach, gives the user DB its own WAL journal. The
+        // connection is dropped before the ATTACH.
         {
             let user_conn = Connection::open(user)?;
             user_conn.execute_batch("PRAGMA journal_mode=WAL;")?;
             user_conn.execute_batch(&user_db_ddl(""))?;
         }
 
-        // 2. Open the bundled DB and attach the (now-existing) user DB.
+        // Open the bundled DB and attach the user DB.
         let conn = Connection::open(bundled)?;
         conn.execute_batch("PRAGMA journal_mode=WAL;")?;
 
         let user_path = user.to_str().ok_or_else(|| {
             BibleError::Internal(format!("user db path is not valid UTF-8: {}", user.display()))
         })?;
-        // Bind the path as a parameter so quotes/backslashes in the path are
-        // handled correctly (Windows paths contain backslashes).
+        // Bind the path as a parameter so quotes and backslashes in it, such as
+        // in Windows paths, can't break the SQL.
         conn.execute(
             &format!("ATTACH DATABASE ?1 AS {USER_DB_SCHEMA}"),
             rusqlite::params![user_path],
