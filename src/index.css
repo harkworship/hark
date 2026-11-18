@@ -205,7 +205,9 @@
         letter-spacing: -0.01em;
     }
     body {
-        @apply bg-canvas text-on-canvas antialiased;
+        /* Text sits on black cards in both modes. Words placed straight on
+           the canvas use text-on-canvas. */
+        @apply bg-canvas text-text antialiased;
     }
     :focus-visible {
         outline: 2px solid var(--color-action);
