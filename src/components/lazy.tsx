@@ -25,7 +25,7 @@ function onFirstOpen(useOpen: () => boolean, load: () => Promise<ComponentType>)
 
 export const PresentationEditor = onFirstOpen(
   () => usePresentationStore((s) => s.isEditorOpen),
-  () => import("@/components/presentation/presentation-editor").then((m) => m.PresentationEditor),
+  () => import("@/components/studio/slides/slides-studio").then((m) => m.PresentationEditor),
 )
 
 export const ThemeDesigner = onFirstOpen(

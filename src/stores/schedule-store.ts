@@ -17,6 +17,7 @@ import { slidesForItem } from "@/lib/schedule-slides"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import type { BroadcastTheme } from "@/types/broadcast"
 import { pairSections, type HymnDisplayMode } from "@/lib/hymn-pairing"
+import { visibleSlides } from "@/lib/presentation-migrate"
 
 interface ScheduleState {
   items: ScheduleItem[]
@@ -174,7 +175,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
         id: crypto.randomUUID(),
         presentationId: presentation.id,
         title: presentation.title,
-        slides: presentation.slides,
+        slides: visibleSlides(presentation.slides),
         master: presentation.master,
         source: opts?.source ?? "manual",
         confidence: 1,
@@ -366,7 +367,7 @@ function presentationItem(p: Presentation): PresentationScheduleItem {
     id: `p-${p.id}`,
     presentationId: p.id,
     title: p.title,
-    slides: p.slides,
+    slides: visibleSlides(p.slides),
     master: p.master,
     source: "manual",
     confidence: 1,

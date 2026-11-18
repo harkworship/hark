@@ -1,0 +1,118 @@
+import { create } from "zustand"
+import type { Box } from "../geometry"
+import type { CropRatio } from "../crop"
+import type { CopiedStyle } from "./ops"
+import type { Slide, SlideElement } from "@/types/presentation"
+
+export type LibraryTab = "templates" | "elements" | "text" | "uploads" | "background" | "layers"
+
+export type SidePanel =
+  | "effects"
+  | "filters"
+  | "adjust"
+  | "frame"
+  | "position"
+  | "colour"
+  | "animate"
+  | "transition"
+
+/** What the colour panel is painting. */
+export type ColourTarget = "text" | "fill" | "stroke" | "background"
+
+export interface CropState {
+  id: string
+  /** The whole picture on the page, in design pixels. */
+  full: Box
+  /** The crop rectangle inside `full`. */
+  rect: Box
+  ratio: CropRatio
+}
+
+export interface TemplatePreview {
+  slideId: string
+  name: string
+  /** The slide as it was, put back by Go back. */
+  before: Pick<Slide, "background" | "elements">
+  /** Undo depth when the preview began, so Go back can undo it cleanly. */
+  pastLen: number
+}
+
+interface StudioUi {
+  view: "canvas" | "grid"
+  tab: LibraryTab
+  drawerOpen: boolean
+  panel: SidePanel | null
+  colourTarget: ColourTarget
+  /** Zoom as a factor of the design size. Null fits the slide to the stage. */
+  zoom: number | null
+  /** The scale the stage last fitted to, so the % readout means something. */
+  fitScale: number
+  editingTextId: string | null
+  crop: CropState | null
+  /** True while a menu or popover is open, so the hint row shows only Esc. */
+  menuOpen: boolean
+  templatePreview: TemplatePreview | null
+  saveState: "saved" | "saving"
+  /** Selected slide ids in the grid and strip. */
+  slideSel: string[]
+  clipboard: SlideElement[] | null
+  pasteCount: number
+  copiedStyle: CopiedStyle | null
+  /** Pressed state of B, I and U while typing inside a text box. */
+  inline: { bold: boolean; italic: boolean; underline: boolean } | null
+}
+
+const initial: StudioUi = {
+  view: "canvas",
+  tab: "templates",
+  drawerOpen: true,
+  panel: null,
+  colourTarget: "text",
+  zoom: null,
+  fitScale: 0.5,
+  editingTextId: null,
+  crop: null,
+  menuOpen: false,
+  templatePreview: null,
+  saveState: "saved",
+  slideSel: [],
+  clipboard: null,
+  pasteCount: 0,
+  copiedStyle: null,
+  inline: null,
+}
+
+/** Studio view state. Nothing here is saved with the deck. */
+export const useStudioUi = create<StudioUi>(() => ({ ...initial }))
+
+export const studioUi = {
+  set: (patch: Partial<StudioUi>) => useStudioUi.setState(patch),
+  get: () => useStudioUi.getState(),
+  /** Back to a clean view, keeping the clipboard so copy works across decks. */
+  reset: () => {
+    const { clipboard, copiedStyle } = useStudioUi.getState()
+    useStudioUi.setState({ ...initial, clipboard, copiedStyle })
+  },
+  openTab: (tab: LibraryTab) => {
+    const s = useStudioUi.getState()
+    // Clicking the open tab folds the drawer away.
+    if (s.tab === tab && s.drawerOpen && !s.panel) useStudioUi.setState({ drawerOpen: false })
+    else useStudioUi.setState({ tab, drawerOpen: true, panel: null })
+  },
+  /** Open a side panel. The drawer folds away while it is open. */
+  openPanel: (panel: SidePanel | null) => {
+    const s = useStudioUi.getState()
+    useStudioUi.setState({ panel: s.panel === panel ? null : panel })
+  },
+  openColour: (target: ColourTarget) =>
+    useStudioUi.setState({ panel: "colour", colourTarget: target }),
+}
+
+export const ZOOM_STEPS = [0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2]
+
+/** The next zoom step in or out from the current scale. */
+export function stepZoom(current: number, dir: 1 | -1): number {
+  if (dir > 0)
+    return ZOOM_STEPS.find((z) => z > current + 0.001) ?? ZOOM_STEPS[ZOOM_STEPS.length - 1]
+  return [...ZOOM_STEPS].reverse().find((z) => z < current - 0.001) ?? ZOOM_STEPS[0]
+}

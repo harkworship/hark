@@ -4,6 +4,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core"
 import type {
   Presentation,
   Slide,
+  SlideBackground,
   SlideMaster,
   SlideElement,
   TextElement,
@@ -18,6 +19,7 @@ import { flattenParagraphs, stripRunProp, RUN_STYLE_KEYS, type RunStyleKey } fro
 import { SAMPLE_PRESENTATION } from "@/lib/sample-presentation"
 import { BUILTIN_PRESENTATION_THEMES } from "@/lib/builtin-presentation-themes"
 import { DEFAULT_TRANSITION } from "@/types/transition"
+import { migratePresentation } from "@/lib/presentation-migrate"
 import type { TransitionSpec } from "@/types/transition"
 
 function uid(): string {
@@ -152,6 +154,7 @@ function makeImage(
     zIndex: nextZ(elements),
     src,
     fit: "contain",
+    natural: naturalW > 0 && naturalH > 0 ? { w: naturalW, h: naturalH } : undefined,
   }
 }
 
@@ -256,6 +259,32 @@ interface PresentationState {
   snapshot: () => void
   undo: () => void
   redo: () => void
+
+  // Studio actions. Each takes one undo step.
+  /** Replace the edited element list (master or active slide) through a pure transform. */
+  commitElements: (fn: (els: SlideElement[]) => SlideElement[], history?: boolean) => void
+  /** Patch many elements at once, e.g. after a group drag. */
+  patchElements: (patches: Record<string, Partial<SlideElement>>, history?: boolean) => void
+  /** Add ready-made elements (paste, library) on top and select them. */
+  addElements: (els: SlideElement[]) => void
+  /** Insert a slide after another one, or at the end. */
+  insertSlide: (afterId: string | null, slide?: Slide) => void
+  /** Swap a slide's content for a template, keeping its id and transition. */
+  replaceSlide: (
+    slideId: string,
+    content: Pick<Slide, "background" | "elements">,
+    history?: boolean,
+  ) => void
+  duplicateSlides: (ids: string[]) => void
+  deleteSlides: (ids: string[]) => void
+  /** Move the given slides, in deck order, so the first lands at `to` in the remaining list. */
+  moveSlides: (ids: string[], to: number) => void
+  setSlidesHidden: (ids: string[], hidden: boolean) => void
+  /** Set the transition on some slides, or on every slide when `ids` is null. */
+  setSlidesTransition: (ids: string[] | null, spec: TransitionSpec, history?: boolean) => void
+  setSlideBackground: (bg: SlideBackground, history?: boolean) => void
+  /** Give every slide this background. */
+  setBackgroundOnAll: (bg: SlideBackground) => void
 }
 
 /** The elements being edited, either the master's or the active slide's. */
@@ -524,8 +553,7 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
   openEditor: (id) => {
     const found = get().items.find((i) => i.id === id)
     if (!found) return
-    const draft = structuredClone(found)
-    if (!draft.master) draft.master = defaultMaster()
+    const draft = migratePresentation(structuredClone(found), defaultMaster)
     set({
       isEditorOpen: true,
       editingId: id,
@@ -862,6 +890,180 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
       selectedIds: [],
     })
   },
+
+  commitElements: (fn, history = true) => {
+    const s = get()
+    if (!s.draft) return
+    if (history) s.snapshot()
+    set({ draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, fn) })
+  },
+  patchElements: (patches, history = true) => {
+    get().commitElements(
+      (els) => els.map((e) => (patches[e.id] ? applyElementPatch(e, patches[e.id]) : e)),
+      history,
+    )
+  },
+  addElements: (incoming) => {
+    const s = get()
+    if (!s.draft || incoming.length === 0) return
+    s.snapshot()
+    let z = nextZ(editableElements(s))
+    const els = incoming.map((e) => ({ ...e, zIndex: z++ }))
+    set({
+      draft: withEditableElements(s.draft, s.masterMode, s.activeSlideId, (cur) => [
+        ...cur,
+        ...els,
+      ]),
+      selectedIds: els.map((e) => e.id),
+    })
+  },
+  insertSlide: (afterId, given) => {
+    const { draft } = get()
+    if (!draft) return
+    get().snapshot()
+    const slide = given ?? blankSlide(draft.master)
+    const idx = afterId ? draft.slides.findIndex((x) => x.id === afterId) : -1
+    const slides = [...draft.slides]
+    slides.splice(idx === -1 ? slides.length : idx + 1, 0, slide)
+    set({
+      draft: { ...draft, slides },
+      activeSlideId: slide.id,
+      masterMode: false,
+      selectedIds: [],
+    })
+  },
+  replaceSlide: (slideId, content, history = true) => {
+    const { draft } = get()
+    if (!draft) return
+    if (history) get().snapshot()
+    set({
+      draft: {
+        ...draft,
+        slides: draft.slides.map((x) =>
+          x.id === slideId
+            ? {
+                ...x,
+                background: structuredClone(content.background),
+                elements: content.elements.map((e) => ({ ...structuredClone(e), id: uid() })),
+              }
+            : x,
+        ),
+      },
+      selectedIds: [],
+    })
+  },
+  duplicateSlides: (ids) => {
+    const { draft } = get()
+    if (!draft || ids.length === 0) return
+    get().snapshot()
+    const want = new Set(ids)
+    const slides: Slide[] = []
+    let lastCopy: string | null = null
+    for (const x of draft.slides) {
+      slides.push(x)
+      if (!want.has(x.id)) continue
+      const copy: Slide = {
+        ...structuredClone(x),
+        id: uid(),
+        elements: x.elements.map((e) => ({ ...structuredClone(e), id: uid() })),
+      }
+      slides.push(copy)
+      lastCopy = copy.id
+    }
+    set({
+      draft: { ...draft, slides },
+      activeSlideId: lastCopy,
+      masterMode: false,
+      selectedIds: [],
+    })
+  },
+  deleteSlides: (ids) => {
+    const { draft, activeSlideId } = get()
+    if (!draft) return
+    const gone = new Set(ids)
+    const slides = draft.slides.filter((x) => !gone.has(x.id))
+    // A deck always keeps one slide.
+    if (slides.length === 0 || slides.length === draft.slides.length) return
+    get().snapshot()
+    const firstGone = draft.slides.findIndex((x) => gone.has(x.id))
+    const nextActive =
+      activeSlideId && gone.has(activeSlideId)
+        ? slides[Math.min(firstGone, slides.length - 1)].id
+        : activeSlideId
+    set({ draft: { ...draft, slides }, activeSlideId: nextActive, selectedIds: [] })
+  },
+  moveSlides: (ids, to) => {
+    const { draft } = get()
+    if (!draft || ids.length === 0) return
+    const want = new Set(ids)
+    const moving = draft.slides.filter((x) => want.has(x.id))
+    const rest = draft.slides.filter((x) => !want.has(x.id))
+    const at = Math.max(0, Math.min(to, rest.length))
+    const slides = [...rest.slice(0, at), ...moving, ...rest.slice(at)]
+    if (slides.every((x, i) => x === draft.slides[i])) return
+    get().snapshot()
+    set({ draft: { ...draft, slides } })
+  },
+  setSlidesHidden: (ids, hidden) => {
+    const { draft } = get()
+    if (!draft) return
+    get().snapshot()
+    const want = new Set(ids)
+    set({
+      draft: {
+        ...draft,
+        slides: draft.slides.map((x) => {
+          if (!want.has(x.id)) return x
+          const next = { ...x }
+          if (hidden) next.hidden = true
+          else delete next.hidden
+          return next
+        }),
+      },
+    })
+  },
+  setSlidesTransition: (ids, spec, history = true) => {
+    const { draft } = get()
+    if (!draft) return
+    if (history) get().snapshot()
+    const want = ids ? new Set(ids) : null
+    set({
+      draft: {
+        ...draft,
+        slides: draft.slides.map((x) =>
+          !want || want.has(x.id) ? { ...x, transition: { ...spec } } : x,
+        ),
+      },
+    })
+  },
+  setSlideBackground: (bg, history = true) => {
+    const { draft, activeSlideId, masterMode } = get()
+    if (!draft) return
+    if (history) get().snapshot()
+    if (masterMode) {
+      set({ draft: { ...draft, master: { ...draft.master, background: structuredClone(bg) } } })
+      return
+    }
+    set({
+      draft: {
+        ...draft,
+        slides: draft.slides.map((x) =>
+          x.id === activeSlideId ? { ...x, background: structuredClone(bg) } : x,
+        ),
+      },
+    })
+  },
+  setBackgroundOnAll: (bg) => {
+    const { draft } = get()
+    if (!draft) return
+    get().snapshot()
+    set({
+      draft: {
+        ...draft,
+        slides: draft.slides.map((x) => ({ ...x, background: structuredClone(bg) })),
+      },
+    })
+  },
 }))
 
 // The deck library persists to presentations-library.json.
@@ -906,8 +1108,8 @@ export function hydratePresentations(): Promise<void> {
         const ids = new Set(saved.map((p) => p.id))
         const withSample = ids.has(SAMPLE_PRESENTATION.id) ? saved : [...saved, SAMPLE_PRESENTATION]
         const migrated = withSample
-          // Migrate decks saved before masters existed.
-          .map((p) => (p.master ? p : { ...p, master: defaultMaster() }))
+          // Bring decks from older versions up to date (masters, Studio fields).
+          .map((p) => migratePresentation(p, defaultMaster))
           // Rendered-PowerPoint decks store slide PNG paths; recompute their
           // display URLs from disk (asset URLs aren't persisted, like media).
           .map(rehydratePptxDeck)

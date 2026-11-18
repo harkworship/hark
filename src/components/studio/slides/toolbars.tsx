@@ -1,0 +1,692 @@
+/**
+ * The floating toolbar over the stage. It changes with the selection: text,
+ * photo, shape, video, several items, or the slide itself when nothing is
+ * picked. Deep settings open in the side panel. Quick ones sit right here.
+ */
+import { useState, type ReactNode } from "react"
+import {
+  AlignCenterIcon,
+  AlignJustifyIcon,
+  AlignLeftIcon,
+  AlignRightIcon,
+  BaselineIcon,
+  BlendIcon,
+  BoldIcon,
+  ChevronDownIcon,
+  CropIcon,
+  EllipsisIcon,
+  FlipHorizontal2Icon,
+  FlipVertical2Icon,
+  FrameIcon,
+  GroupIcon,
+  ItalicIcon,
+  ListIcon,
+  ListOrderedIcon,
+  LockIcon,
+  LockOpenIcon,
+  MoveIcon,
+  PaintBucketIcon,
+  RepeatIcon,
+  SearchIcon,
+  SlidersHorizontalIcon,
+  SparklesIcon,
+  UnderlineIcon,
+  UngroupIcon,
+  Volume2Icon,
+  VolumeXIcon,
+  WandSparklesIcon,
+  type LucideIcon,
+} from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { useFonts } from "@/hooks/use-fonts"
+import { usePresentationStore } from "@/stores/presentation-store"
+import type {
+  ImageElement,
+  ShapeElement,
+  SlideElement,
+  TextElement,
+  VideoElement,
+} from "@/types/presentation"
+import { cn } from "@/lib/utils"
+import {
+  BarDivider,
+  FloatingBar,
+  StudioMenu,
+  StudioPopover,
+  ToolButton,
+  type MenuSpec,
+} from "../shell"
+import { SliderRow, Stepper } from "../fields"
+import { CROP_RATIOS, fitRatio } from "../crop"
+import { act, liveText, patchSelected } from "./actions"
+import { alignItems, elementMenu } from "./menus"
+import { useSelected } from "./hooks"
+import { studioUi, useStudioUi, type SidePanel } from "./studio-ui"
+
+const ps = () => usePresentationStore.getState()
+
+export function ContextToolbar() {
+  const sel = useSelected()
+  const crop = useStudioUi((s) => s.crop)
+  const editing = useStudioUi((s) => s.editingTextId)
+
+  let bar: ReactNode
+  if (crop) bar = <CropBar />
+  else if (sel.length === 0) bar = <SlideBar />
+  else if (sel.length > 1) bar = <MultiBar sel={sel} />
+  else if (sel[0].locked) bar = <LockedBar />
+  else if (sel[0].type === "text") bar = <TextBar el={sel[0]} editing={editing === sel[0].id} />
+  else if (sel[0].type === "image") bar = <ImageBar el={sel[0]} />
+  else if (sel[0].type === "shape") bar = <ShapeBar el={sel[0]} />
+  else bar = <VideoBar el={sel[0]} />
+
+  return (
+    <div
+      className="pointer-events-none flex justify-center"
+      // While typing, toolbar clicks must not take the caret out of the text.
+      onMouseDownCapture={(e) => {
+        const t = e.target as HTMLElement
+        if (studioUi.get().editingTextId && t.tagName !== "INPUT") e.preventDefault()
+      }}
+    >
+      {bar}
+    </div>
+  )
+}
+
+// Shared pieces
+
+function PanelButton({
+  panel,
+  label,
+  icon,
+  children,
+}: {
+  panel: SidePanel
+  label: string
+  icon?: LucideIcon
+  children?: ReactNode
+}) {
+  const open = useStudioUi((s) => s.panel === panel)
+  return (
+    <ToolButton
+      label={label}
+      icon={icon}
+      pressed={open}
+      aria-expanded={open}
+      onClick={() => studioUi.openPanel(panel)}
+    >
+      {children}
+    </ToolButton>
+  )
+}
+
+function MoreButton() {
+  return (
+    <StudioMenu
+      align="end"
+      spec={elementMenu}
+      onOpenChange={(menuOpen) => studioUi.set({ menuOpen })}
+      trigger={<ToolButton label="More" icon={EllipsisIcon} />}
+    />
+  )
+}
+
+/** Position and Animate, then More. Every item bar ends with these. */
+function Tail() {
+  return (
+    <>
+      <BarDivider />
+      <PanelButton panel="position" label="Position" icon={MoveIcon}>
+        Position
+      </PanelButton>
+      <PanelButton panel="animate" label="Animate" icon={WandSparklesIcon}>
+        Animate
+      </PanelButton>
+      <MoreButton />
+    </>
+  )
+}
+
+function ColourButton({
+  label,
+  colour,
+  onClick,
+  icon: Icon,
+}: {
+  label: string
+  colour: string
+  onClick: () => void
+  icon: LucideIcon
+}) {
+  return (
+    <ToolButton label={label} onClick={onClick} className="w-10 flex-col gap-0 px-0">
+      <Icon className="size-[16px]" aria-hidden />
+      <span
+        aria-hidden
+        className="h-[4px] w-5 rounded-full border border-hairline"
+        style={{ background: colour }}
+      />
+    </ToolButton>
+  )
+}
+
+/** One undo step when a slider starts, then live changes without history. */
+const sliderStart = () => ps().snapshot()
+
+// Text
+
+const ALIGN_CYCLE: { id: TextElement["align"]; icon: LucideIcon; label: string }[] = [
+  { id: "left", icon: AlignLeftIcon, label: "Align left" },
+  { id: "center", icon: AlignCenterIcon, label: "Align centre" },
+  { id: "right", icon: AlignRightIcon, label: "Align right" },
+  { id: "justify", icon: AlignJustifyIcon, label: "Justify" },
+]
+
+const LIST_CYCLE: { id: NonNullable<TextElement["list"]>; label: string }[] = [
+  { id: "none", label: "No list" },
+  { id: "bullet", label: "Bullets" },
+  { id: "number", label: "Numbers" },
+]
+
+function nextOf<T, I extends { id: T }>(list: I[], cur: T): I {
+  return list[(list.findIndex((x) => x.id === cur) + 1) % list.length]
+}
+
+const textOnly =
+  (fn: (e: TextElement) => Partial<TextElement>) =>
+  (e: SlideElement): Partial<SlideElement> | null =>
+    e.type === "text" ? fn(e) : null
+
+/** Bold, italic or underline. Inside a text box they style the typed selection. */
+function toggleInline(kind: "bold" | "italic" | "underline", el: TextElement) {
+  if (liveText.current) {
+    liveText.current.exec(kind)
+    return
+  }
+  if (kind === "bold")
+    patchSelected(textOnly(() => ({ fontWeight: el.fontWeight >= 600 ? 400 : 700 })))
+  else if (kind === "italic") patchSelected(textOnly(() => ({ italic: !el.italic })))
+  else patchSelected(textOnly(() => ({ underline: !el.underline })))
+}
+
+function TextBar({ el, editing }: { el: TextElement; editing: boolean }) {
+  const inline = useStudioUi((s) => s.inline)
+  const on =
+    editing && inline
+      ? inline
+      : { bold: el.fontWeight >= 600, italic: el.italic, underline: el.underline }
+  const align = ALIGN_CYCLE.find((a) => a.id === el.align) ?? ALIGN_CYCLE[0]
+  const list = el.list ?? "none"
+  const nextList = nextOf(LIST_CYCLE, list)
+
+  const setFont = (fontFamily: string) => {
+    if (liveText.current?.style("fontFamily", fontFamily)) return
+    patchSelected(textOnly(() => ({ fontFamily })))
+  }
+  const setSize = (fontSize: number) => {
+    if (liveText.current?.style("fontSize", `${fontSize}px`)) return
+    patchSelected(textOnly(() => ({ fontSize })))
+  }
+
+  return (
+    <FloatingBar label="Text tools">
+      <FontPicker value={el.fontFamily} onPick={setFont} />
+      <Stepper
+        label="Font size"
+        value={Math.round(el.fontSize)}
+        step={4}
+        min={8}
+        max={400}
+        onChange={setSize}
+      />
+      <BarDivider />
+      <ColourButton
+        label="Text colour"
+        icon={BaselineIcon}
+        colour={el.color}
+        onClick={() => studioUi.openColour("text")}
+      />
+      <ToolButton
+        label="Bold"
+        tip="Bold  Ctrl B"
+        icon={BoldIcon}
+        pressed={on.bold}
+        onClick={() => toggleInline("bold", el)}
+      />
+      <ToolButton
+        label="Italic"
+        tip="Italic  Ctrl I"
+        icon={ItalicIcon}
+        pressed={on.italic}
+        onClick={() => toggleInline("italic", el)}
+      />
+      <ToolButton
+        label="Underline"
+        tip="Underline  Ctrl U"
+        icon={UnderlineIcon}
+        pressed={on.underline}
+        onClick={() => toggleInline("underline", el)}
+      />
+      <ToolButton
+        label={`${align.label}. Click for ${nextOf(ALIGN_CYCLE, el.align).label.toLowerCase()}.`}
+        tip={align.label}
+        icon={align.icon}
+        onClick={() => patchSelected(textOnly(() => ({ align: nextOf(ALIGN_CYCLE, el.align).id })))}
+      />
+      <ToolButton
+        label={`List: ${LIST_CYCLE.find((l) => l.id === list)!.label}. Click for ${nextList.label.toLowerCase()}.`}
+        tip={nextList.id === "none" ? "No list" : nextList.label}
+        icon={list === "number" ? ListOrderedIcon : ListIcon}
+        pressed={list !== "none"}
+        onClick={() => patchSelected(textOnly(() => ({ list: nextList.id })))}
+      />
+      <SpacingPopover el={el} />
+      <BarDivider />
+      <PanelButton panel="effects" label="Effects" icon={SparklesIcon}>
+        Effects
+      </PanelButton>
+      <Tail />
+    </FloatingBar>
+  )
+}
+
+function SpacingPopover({ el }: { el: TextElement }) {
+  return (
+    <StudioPopover
+      label="Spacing"
+      onOpenChange={(menuOpen) => studioUi.set({ menuOpen })}
+      trigger={<ToolButton label="Spacing" icon={SlidersHorizontalIcon} />}
+    >
+      <SliderRow
+        label="Letter spacing"
+        value={Math.round(el.letterSpacing)}
+        min={-20}
+        max={100}
+        onStart={sliderStart}
+        onChange={(letterSpacing) =>
+          patchSelected(
+            textOnly(() => ({ letterSpacing })),
+            false,
+          )
+        }
+      />
+      <SliderRow
+        label="Line spacing"
+        value={el.lineHeight}
+        min={0.8}
+        max={3}
+        step={0.05}
+        onStart={sliderStart}
+        onChange={(lineHeight) =>
+          patchSelected(
+            textOnly(() => ({ lineHeight })),
+            false,
+          )
+        }
+      />
+    </StudioPopover>
+  )
+}
+
+const FONT_LIMIT = 120
+
+/** Fonts listed in their own face, with a search box for long system lists. */
+function FontPicker({ value, onPick }: { value: string; onPick: (f: string) => void }) {
+  const fonts = useFonts()
+  const [query, setQuery] = useState("")
+  const q = query.trim().toLowerCase()
+  const matches = q ? fonts.filter((f) => f.toLowerCase().includes(q)) : fonts
+  const shown = matches.slice(0, FONT_LIMIT)
+  const name = (f: string) => f.split(",")[0].replace(/["']/g, "")
+
+  return (
+    <StudioPopover
+      label="Fonts"
+      align="start"
+      className="w-80 p-2"
+      onOpenChange={(o) => {
+        if (!o) setQuery("")
+        studioUi.set({ menuOpen: o })
+      }}
+      trigger={
+        <ToolButton label={`Font: ${name(value)}`} tip="Font" className="w-40 justify-between px-3">
+          <span className="truncate" style={{ fontFamily: value }}>
+            {name(value)}
+          </span>
+          <ChevronDownIcon className="size-4 shrink-0 text-text-3" aria-hidden />
+        </ToolButton>
+      }
+    >
+      <label className="flex h-10 items-center gap-2 rounded-[12px] bg-inset px-3 focus-within:shadow-focus">
+        <SearchIcon className="size-4 text-text-3" aria-hidden />
+        <input
+          autoFocus
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search fonts"
+          aria-label="Search fonts"
+          className="min-w-0 flex-1 bg-transparent text-[14px] text-text outline-none placeholder:text-text-3"
+        />
+      </label>
+      <div role="listbox" aria-label="Fonts" className="mt-2 max-h-80 overflow-y-auto">
+        {shown.map((f) => (
+          <button
+            key={f}
+            type="button"
+            role="option"
+            aria-selected={f === value}
+            onClick={() => onPick(f)}
+            className={cn(
+              "flex h-10 w-full items-center rounded-[12px] px-3 text-left text-[16px] text-text outline-none hover:bg-control-hover focus-visible:shadow-focus",
+              f === value && "bg-control-hover",
+            )}
+            style={{ fontFamily: f }}
+          >
+            <span className="truncate">{name(f)}</span>
+          </button>
+        ))}
+        {shown.length === 0 && (
+          <p className="px-3 py-4 text-[13px] text-text-3">No font matches “{query}”.</p>
+        )}
+        {matches.length > shown.length && (
+          <p className="px-3 py-2 text-[13px] text-text-3">
+            Type to find the other {matches.length - shown.length} fonts.
+          </p>
+        )}
+      </div>
+    </StudioPopover>
+  )
+}
+
+// Photo
+
+function ImageBar({ el }: { el: ImageElement }) {
+  const flips: MenuSpec = [
+    {
+      label: "Flip horizontal",
+      icon: FlipHorizontal2Icon,
+      checked: !!el.flipX,
+      onSelect: () => ps().updateElement(el.id, { flipX: !el.flipX }),
+    },
+    {
+      label: "Flip vertical",
+      icon: FlipVertical2Icon,
+      checked: !!el.flipY,
+      onSelect: () => ps().updateElement(el.id, { flipY: !el.flipY }),
+    },
+  ]
+  return (
+    <FloatingBar label="Photo tools">
+      <ToolButton label="Crop" tip="Crop  Enter" icon={CropIcon} onClick={() => act.startCrop()}>
+        Crop
+      </ToolButton>
+      <PanelButton panel="filters" label="Filters" icon={BlendIcon}>
+        Filters
+      </PanelButton>
+      <PanelButton panel="adjust" label="Adjust" icon={SlidersHorizontalIcon}>
+        Adjust
+      </PanelButton>
+      <PanelButton panel="frame" label="Frame" icon={FrameIcon}>
+        Frame
+      </PanelButton>
+      <StudioMenu
+        spec={flips}
+        onOpenChange={(menuOpen) => studioUi.set({ menuOpen })}
+        trigger={
+          <ToolButton label="Flip" icon={FlipHorizontal2Icon}>
+            Flip
+          </ToolButton>
+        }
+      />
+      <Tail />
+    </FloatingBar>
+  )
+}
+
+function CropBar() {
+  const crop = useStudioUi((s) => s.crop)
+  if (!crop) return null
+  const setRatio = (id: (typeof CROP_RATIOS)[number]["id"]) => {
+    const value = CROP_RATIOS.find((r) => r.id === id)?.value ?? null
+    studioUi.set({
+      crop: { ...crop, ratio: id, rect: value ? fitRatio(crop.rect, value, crop.full) : crop.rect },
+    })
+  }
+  return (
+    <FloatingBar label="Crop tools">
+      <span className="px-3 text-[14px] font-medium text-text-2">Crop</span>
+      {CROP_RATIOS.map((r) => (
+        <ToolButton
+          key={r.id}
+          label={r.label}
+          tip={`Shape: ${r.label}`}
+          pressed={crop.ratio === r.id}
+          onClick={() => setRatio(r.id)}
+        >
+          {r.label}
+        </ToolButton>
+      ))}
+      <BarDivider />
+      <ToolButton
+        label="Reset crop"
+        tip="Show the whole photo"
+        onClick={() => studioUi.set({ crop: { ...crop, rect: { ...crop.full, x: 0, y: 0 } } })}
+      >
+        Reset
+      </ToolButton>
+      <ToolButton label="Cancel crop" tip="Cancel  Esc" onClick={act.cancelCrop}>
+        Cancel
+      </ToolButton>
+      <Button
+        size="sm"
+        className="ml-1 rounded-full focus-visible:shadow-focus"
+        onClick={act.applyCrop}
+      >
+        Apply crop
+      </Button>
+    </FloatingBar>
+  )
+}
+
+// Shape
+
+function ShapeBar({ el }: { el: ShapeElement }) {
+  const line = el.shape === "line"
+  return (
+    <FloatingBar label="Shape tools">
+      {!line && (
+        <ColourButton
+          label="Fill colour"
+          icon={PaintBucketIcon}
+          colour={el.fill}
+          onClick={() => studioUi.openColour("fill")}
+        />
+      )}
+      <ColourButton
+        label={line ? "Line colour" : "Border colour"}
+        icon={BaselineIcon}
+        colour={el.stroke}
+        onClick={() => studioUi.openColour("stroke")}
+      />
+      <StudioPopover
+        label={line ? "Line" : "Border and corners"}
+        onOpenChange={(menuOpen) => studioUi.set({ menuOpen })}
+        trigger={
+          <ToolButton
+            label={line ? "Line weight" : "Border and corners"}
+            icon={SlidersHorizontalIcon}
+          >
+            {line ? "Weight" : "Border"}
+          </ToolButton>
+        }
+      >
+        <SliderRow
+          label={line ? "Weight" : "Border width"}
+          value={el.strokeWidth}
+          min={0}
+          max={60}
+          unit="px"
+          onStart={sliderStart}
+          onChange={(strokeWidth) =>
+            patchSelected((e) => (e.type === "shape" ? { strokeWidth } : null), false)
+          }
+        />
+        {el.shape === "rect" && (
+          <SliderRow
+            label="Corner rounding"
+            value={el.radius}
+            min={0}
+            max={Math.round(Math.min(el.w, el.h) / 2)}
+            unit="px"
+            onStart={sliderStart}
+            onChange={(radius) =>
+              patchSelected((e) => (e.type === "shape" ? { radius } : null), false)
+            }
+          />
+        )}
+      </StudioPopover>
+      <Tail />
+    </FloatingBar>
+  )
+}
+
+// Video
+
+function VideoBar({ el }: { el: VideoElement }) {
+  return (
+    <FloatingBar label="Video tools">
+      <ToolButton
+        label="Loop"
+        tip={el.loop ? "Plays on repeat" : "Plays once"}
+        icon={RepeatIcon}
+        pressed={el.loop}
+        onClick={() => ps().updateElement(el.id, { loop: !el.loop })}
+      >
+        Loop
+      </ToolButton>
+      <ToolButton
+        label="Sound"
+        tip={el.mute ? "Sound off" : "Sound on"}
+        icon={el.mute ? VolumeXIcon : Volume2Icon}
+        pressed={!el.mute}
+        onClick={() => ps().updateElement(el.id, { mute: !el.mute })}
+      >
+        Sound
+      </ToolButton>
+      <Tail />
+    </FloatingBar>
+  )
+}
+
+// Several items
+
+function MultiBar({ sel }: { sel: SlideElement[] }) {
+  const grouped = sel.some((e) => e.groupId)
+  const allLocked = sel.every((e) => e.locked)
+  const alignSpec: MenuSpec = [
+    ...alignItems(false),
+    "separator",
+    { label: "Align to slide", items: alignItems(true) },
+  ]
+  const distSpec: MenuSpec = [
+    { label: "Space evenly across", onSelect: () => act.distribute("x"), disabled: sel.length < 3 },
+    { label: "Space evenly down", onSelect: () => act.distribute("y"), disabled: sel.length < 3 },
+  ]
+  const menu = (o: boolean) => studioUi.set({ menuOpen: o })
+  return (
+    <FloatingBar label="Selection tools">
+      <span className="px-3 text-[14px] font-medium text-text-2">{sel.length} selected</span>
+      <BarDivider />
+      <StudioMenu
+        spec={alignSpec}
+        title="Line up with each other"
+        onOpenChange={menu}
+        trigger={
+          <ToolButton label="Align">
+            Align <ChevronDownIcon className="size-4 text-text-3" aria-hidden />
+          </ToolButton>
+        }
+      />
+      <StudioMenu
+        spec={distSpec}
+        title={sel.length < 3 ? "Pick three or more items" : undefined}
+        onOpenChange={menu}
+        trigger={
+          <ToolButton label="Space evenly">
+            Spacing <ChevronDownIcon className="size-4 text-text-3" aria-hidden />
+          </ToolButton>
+        }
+      />
+      {grouped ? (
+        <ToolButton
+          label="Ungroup"
+          tip="Ungroup  Ctrl Shift G"
+          icon={UngroupIcon}
+          onClick={act.ungroup}
+        >
+          Ungroup
+        </ToolButton>
+      ) : (
+        <ToolButton label="Group" tip="Group  Ctrl G" icon={GroupIcon} onClick={act.group}>
+          Group
+        </ToolButton>
+      )}
+      <ToolButton
+        label={allLocked ? "Unlock" : "Lock"}
+        icon={allLocked ? LockOpenIcon : LockIcon}
+        pressed={allLocked}
+        onClick={act.lock}
+      />
+      <PanelButton panel="animate" label="Animate" icon={WandSparklesIcon} />
+      <MoreButton />
+    </FloatingBar>
+  )
+}
+
+function LockedBar() {
+  return (
+    <FloatingBar label="Locked item">
+      <span className="flex items-center gap-2 px-3 text-[14px] text-text-2">
+        <LockIcon className="size-4" aria-hidden />
+        Locked
+      </span>
+      <ToolButton label="Unlock" tip="Unlock  Ctrl Shift L" icon={LockOpenIcon} onClick={act.lock}>
+        Unlock
+      </ToolButton>
+      <MoreButton />
+    </FloatingBar>
+  )
+}
+
+// Nothing selected
+
+function SlideBar() {
+  const masterMode = usePresentationStore((s) => s.masterMode)
+  return (
+    <FloatingBar label={masterMode ? "Master tools" : "Slide tools"}>
+      <ToolButton
+        label="Background colour"
+        icon={PaintBucketIcon}
+        onClick={() => studioUi.openColour("background")}
+      >
+        Background
+      </ToolButton>
+      <ToolButton
+        label="Backgrounds"
+        tip="Colours, gradients, photos and video loops"
+        onClick={() => studioUi.openTab("background")}
+      >
+        More backgrounds
+      </ToolButton>
+      {!masterMode && (
+        <>
+          <BarDivider />
+          <PanelButton panel="transition" label="Transition" icon={BlendIcon}>
+            Transition
+          </PanelButton>
+        </>
+      )}
+    </FloatingBar>
+  )
+}

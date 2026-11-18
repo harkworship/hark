@@ -24,6 +24,13 @@ import { hasRichText, runStyle } from "@/lib/rich-text"
 import { easingToCubic, wipeClips } from "@/lib/transition"
 import { clickRevealMap } from "@/lib/element-builds"
 import { slideBackgroundStyle } from "@/lib/slide-style"
+import {
+  frameRadius,
+  imageCropStyle,
+  imageFilter,
+  textEffectStyle,
+  vignetteBackground,
+} from "@/lib/element-look"
 import { cn } from "@/lib/utils"
 
 const NEWLINE = String.fromCharCode(10)
@@ -273,6 +280,8 @@ export const ElementContent = memo(function ElementContent({
             WebkitTextStroke: el.outline ? `${el.outline.width}px ${el.outline.color}` : undefined,
             // Paint the fill over the stroke so the outline sits behind the glyphs.
             paintOrder: el.outline ? "stroke fill" : undefined,
+            // A Studio effect replaces the plain shadow and outline above.
+            ...textEffectStyle(el.effect, el.color, el.fontSize),
           }}
         >
           <TextContent el={el} build={build} />
@@ -282,15 +291,32 @@ export const ElementContent = memo(function ElementContent({
   }
 
   if (el.type === "image") {
+    const radius = frameRadius(el.frame)
+    const vignette = vignetteBackground(el.adjust)
     return (
-      <img
-        src={el.src}
-        alt=""
-        draggable={false}
-        loading="lazy"
-        decoding="async"
-        style={{ width: "100%", height: "100%", objectFit: el.fit === "stretch" ? "fill" : el.fit }}
-      />
+      <div
+        style={{
+          position: "relative",
+          width: "100%",
+          height: "100%",
+          overflow: "hidden",
+          borderRadius: radius,
+        }}
+      >
+        <img
+          src={el.src}
+          alt=""
+          draggable={false}
+          loading="lazy"
+          decoding="async"
+          style={{ ...imageCropStyle(el), filter: imageFilter(el) }}
+        />
+        {vignette && (
+          <div
+            style={{ position: "absolute", inset: 0, background: vignette, pointerEvents: "none" }}
+          />
+        )}
+      </div>
     )
   }
 
@@ -664,7 +690,7 @@ export const SlideView = memo(function SlideView({
 }) {
   const reduceMotion = useReducedMotion()
   const ordered = useMemo(
-    () => [...slide.elements].sort((a, b) => a.zIndex - b.zIndex),
+    () => slide.elements.filter((e) => !e.hidden).sort((a, b) => a.zIndex - b.zIndex),
     [slide.elements],
   )
   // Only auto builds stagger. The operator paces click builds.
