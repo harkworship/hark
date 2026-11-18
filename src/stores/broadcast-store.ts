@@ -71,7 +71,7 @@ interface BroadcastState {
   preBlackProgram: VerseRenderData | null
   preBlackMedia: MediaItem | null
   preBlackSlide: Slide | null
-  /** Live playback position of the program video, reported by the Program monitor. */
+  /** Live playback position of the program video, reported by the engine. */
   mediaProgress: { currentTime: number; duration: number }
   /** Content kind staged / live / blacked, so the output picks the right per-type theme. */
   previewKind: ThemeKind | null

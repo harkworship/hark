@@ -126,7 +126,7 @@ export function ProgramPanel() {
           media={programMedia}
           slide={programSlide}
           countdown={programCountdown}
-          reportProgress
+          program
           transition={programTransition}
           backgroundKey={programBackgroundKey}
           foregroundKey={programForegroundKey}

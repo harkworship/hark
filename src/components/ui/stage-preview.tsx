@@ -12,8 +12,7 @@ import { objectFitOf } from "@/types/media"
 import { nativeLoop, reachedOut, seekToStart, trimStart } from "@/lib/media-trim"
 import { useVideoSync } from "@/hooks/use-video-sync"
 import { buildStartDelaySeconds } from "@/lib/transition"
-import { useBroadcastStore } from "@/stores/broadcast-store"
-import { scheduleActions } from "@/stores/schedule-store"
+import { mountProgramVideo } from "@/engine/program-video"
 import { cn } from "@/lib/utils"
 
 interface StagePreviewProps {
@@ -23,11 +22,11 @@ interface StagePreviewProps {
   slide: Slide | null
   countdown?: CountdownState | null
   /**
-   * Set on the Program monitor. The video reports its playback position to
-   * the store and runs the on-end behavior. The Preview monitor leaves it off
-   * because it is only a silent thumbnail.
+   * Set on the Program monitor. A live video shows the engine's program
+   * video, which drives the progress bar and the end behavior. The Preview
+   * monitor leaves it off and plays its own silent copy.
    */
-  reportProgress?: boolean
+  program?: boolean
   /**
    * The Program monitor passes this so frames animate like the live output,
    * with the background leading the foreground. The Preview monitor omits it
@@ -53,7 +52,7 @@ export function StagePreview({
   media,
   slide,
   countdown,
-  reportProgress,
+  program,
   transition,
   backgroundKey,
   foregroundKey,
@@ -68,7 +67,7 @@ export function StagePreview({
       media,
       slide,
       countdown,
-      reportProgress,
+      program,
       transition,
       buildStep,
     })
@@ -131,8 +130,10 @@ export function StagePreview({
             className="h-full w-full"
             style={{ objectFit: objectFitOf(media.fit) }}
           />
+        ) : program ? (
+          <ProgramVideo />
         ) : (
-          <PreviewVideo media={media} reportProgress={reportProgress} />
+          <PreviewVideo media={media} />
         )}
       </div>
     )
@@ -153,7 +154,7 @@ function stageFrame({
   media,
   slide,
   countdown,
-  reportProgress,
+  program,
   transition,
   buildStep,
 }: {
@@ -162,7 +163,7 @@ function stageFrame({
   media: MediaItem | null
   slide: Slide | null
   countdown?: CountdownState | null
-  reportProgress?: boolean
+  program?: boolean
   transition: TransitionSpec
   buildStep?: number
 }): { background: ReactNode; foreground: ReactNode | null } {
@@ -213,8 +214,10 @@ function stageFrame({
               className="h-full w-full"
               style={{ objectFit: objectFitOf(media.fit) }}
             />
+          ) : program ? (
+            <ProgramVideo />
           ) : (
-            <PreviewVideo media={media} reportProgress={reportProgress} />
+            <PreviewVideo media={media} />
           )}
         </div>
       ),
@@ -243,50 +246,22 @@ function stageFrame({
   }
 }
 
-/** Muted monitor video that follows the live fit, pause, restart and seek settings. */
-function PreviewVideo({
-  media,
-  reportProgress,
-}: {
-  media: MediaItem
-  reportProgress?: boolean
-}) {
+/** The engine's live video, moved into this box while it is mounted. */
+function ProgramVideo() {
+  return <div className="h-full w-full" ref={mountProgramVideo} />
+}
+
+/** Muted monitor video that follows the fit, pause, restart and seek settings and stops at the out-point. */
+function PreviewVideo({ media }: { media: MediaItem }) {
   const videoRef = useRef<HTMLVideoElement>(null)
 
   useVideoSync(videoRef, media, false)
 
-  // Runs on the native `ended` event and at the trimmed out-point. Only the
-  // Program monitor, which sets `reportProgress`, triggers it.
-  const runOnEnd = () => {
-    switch (media.onEnd) {
-      case "next":
-        scheduleActions.liveAdvance(1)
-        break
-      case "black":
-        useBroadcastStore.getState().clearProgram()
-        break
-      default:
-        break // "hold" leaves the last frame on screen
-    }
-  }
-
   const onTimeUpdate = () => {
     const v = videoRef.current
-    if (!v) return
-    if (reachedOut(v, media)) {
-      if (media.loop) v.currentTime = trimStart(media)
-      else if (reportProgress) runOnEnd()
-      else v.pause()
-    }
-    if (!reportProgress) return
-    useBroadcastStore.getState().setMediaProgress({
-      currentTime: v.currentTime,
-      duration: Number.isFinite(v.duration) ? v.duration : 0,
-    })
-  }
-
-  const onEnded = () => {
-    if (reportProgress) runOnEnd()
+    if (!v || !reachedOut(v, media)) return
+    if (media.loop) v.currentTime = trimStart(media)
+    else v.pause()
   }
 
   return (
@@ -301,7 +276,6 @@ function PreviewVideo({
       playsInline
       onLoadedMetadata={(e) => seekToStart(e.currentTarget, media)}
       onTimeUpdate={onTimeUpdate}
-      onEnded={onEnded}
     />
   )
 }

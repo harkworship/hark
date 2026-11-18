@@ -3,6 +3,7 @@ import { startCountdownWatch } from "./countdown"
 import { startDetectionEvents } from "./detection"
 import { startKeymap } from "./keymap"
 import { startOutputEvents } from "./outputs"
+import { startProgramVideo } from "./program-video"
 import { startRemote } from "./remote"
 import { startSermonLoop } from "./sermon"
 import { all, on } from "./tauri"
@@ -17,8 +18,8 @@ let stop: (() => void) | null = null
 
 /**
  * Everything the main window does outside of rendering: backend events,
- * detection policy, the sermon loop, operator keys, remote control and
- * countdown expiry.
+ * detection policy, the sermon loop, operator keys, remote control,
+ * countdown expiry and the live video's end behavior.
  * Called once from main.tsx after the stores hydrate. React components only
  * read stores and call actions.
  */
@@ -32,6 +33,7 @@ export function startEngine(): () => void {
     startRemote(),
     startOutputEvents(),
     startCountdownWatch(),
+    startProgramVideo(),
     // PowerPoint saved an edited deck: re-render it.
     on<string>("pptx-changed", (id) => void refreshRenderedDeck(id)),
   ])
