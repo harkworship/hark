@@ -13,25 +13,39 @@ import { useUiStore } from "@/stores/ui-store"
  *   B              black the output
  *   ?              shortcut sheet
  *
- * Typing in a field, the editor and the theme designer all keep their own keys.
+ * Fields, menus, lists, tabs, sliders, dialogs, the editor and the theme
+ * designer keep their own keys. Space and Enter on a focused button press the
+ * button and never Take, and held keys don't repeat Take or Black.
  */
+/** Widgets that handle their own keys: menus, lists, tabs, sliders and open dialogs. */
+const OWNS_KEYS =
+  '[role="dialog"],[role="alertdialog"],[role="menu"],[role="menubar"],[role="listbox"],[role="tablist"],[role="slider"],[role="radiogroup"],[role="combobox"],[role="grid"],[role="tree"]'
+
+/** Controls that Space and Enter activate. */
+const PRESSABLE =
+  'button,a[href],summary,[role="button"],[role="link"],[role="checkbox"],[role="switch"],[role="menuitem"],[role="option"],[role="tab"]'
+
 function onKeyDown(e: KeyboardEvent): void {
-  const el = e.target as HTMLElement | null
+  const el = e.target instanceof Element ? e.target : null
   const tag = el?.tagName
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el?.isContentEditable) return
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return
+  if (el instanceof HTMLElement && el.isContentEditable) return
+  if (el?.closest(OWNS_KEYS)) return
   if (usePresentationStore.getState().isEditorOpen) return
   if (useBroadcastStore.getState().isDesignerOpen) return
   if (e.metaKey || e.ctrlKey || e.altKey) return
 
   if (e.code === "Space" || e.key === "Enter") {
+    // A focused button gets the key. Take must never fire as a side effect.
+    if (el?.closest(PRESSABLE)) return
     e.preventDefault()
-    scheduleActions.commitLive()
+    if (!e.repeat) scheduleActions.commitLive()
     return
   }
 
   if (e.code === "KeyB") {
     e.preventDefault()
-    useBroadcastStore.getState().toggleBlack()
+    if (!e.repeat) useBroadcastStore.getState().toggleBlack()
     return
   }
 
