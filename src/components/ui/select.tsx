@@ -39,7 +39,9 @@ function SelectTrigger({
       data-size={size}
       className={cn(
         fieldClass,
-        "flex w-fit items-center justify-between gap-1.5 pr-2.5 whitespace-nowrap data-placeholder:text-text-dim data-[size=default]:h-10 data-[size=sm]:h-8 data-[size=sm]:rounded-sm *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "flex w-fit items-center justify-between gap-1.5 pr-2.5 whitespace-nowrap data-placeholder:text-text-dim *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        // Plain classes, not data-size variants, so a call site's height wins.
+        size === "sm" ? "h-8 rounded-sm" : "h-10",
         className,
       )}
       {...props}
