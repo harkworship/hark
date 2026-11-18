@@ -1,7 +1,7 @@
 //! Local Whisper STT provider using whisper.cpp via whisper-rs.
 //!
-//! Processes audio through the app's VAD to detect speech boundaries,
-//! then runs Whisper inference on each speech segment. Emits the same
+//! Runs audio through the app's VAD to find where speech starts and stops,
+//! then runs Whisper on each speech segment. It emits the same
 //! [`TranscriptEvent`] types as the Deepgram provider.
 
 use std::path::PathBuf;
@@ -17,14 +17,14 @@ use crate::error::SttError;
 use crate::provider::SttProvider;
 use crate::types::{TranscriptEvent, Word};
 
-/// Maximum audio buffer before force-flushing to inference (10 seconds at 16 kHz).
+/// Largest buffer before it is flushed to inference anyway. 10 seconds at 16 kHz.
 const MAX_BUFFER_SAMPLES: usize = 16_000 * 10;
 
-/// Minimum audio buffer for inference (1.0 seconds).
-/// Whisper warns "input is too short" below 1s.
+/// Smallest buffer worth sending to inference, 1 second. Whisper warns
+/// "input is too short" below that.
 const MIN_BUFFER_SAMPLES: usize = 16_000;
 
-/// Convert i16 PCM samples to f32 in [-1.0, 1.0] range.
+/// Convert i16 PCM samples to f32 in the range [-1.0, 1.0].
 fn i16_to_f32(samples: &[i16]) -> Vec<f32> {
     samples.iter().map(|&s| f32::from(s) / 32768.0).collect()
 }
@@ -88,12 +88,13 @@ pub struct WhisperProvider {
 impl WhisperProvider {
     /// Create a new Whisper provider.
     ///
-    /// - `model_path`: path to a GGML model file
-    /// - `language`: ISO language code (e.g. "en") or `None` for auto-detect
-    /// - `n_threads`: number of CPU threads for inference
-    /// - `use_gpu`: request GPU decode. Effective only when the crate is
-    ///   built with the `vulkan` feature; whisper.cpp falls back to CPU by
-    ///   itself if GPU init fails at runtime.
+    /// `model_path` points to a GGML model file. `language` is an ISO code
+    /// such as "en", or `None` to auto-detect. `n_threads` is the number of
+    /// CPU threads for inference.
+    ///
+    /// `use_gpu` asks for GPU decoding. It only has an effect when the crate
+    /// is built with the `vulkan` feature, and whisper.cpp falls back to the
+    /// CPU on its own if GPU init fails at runtime.
     pub fn new(model_path: PathBuf, language: Option<String>, n_threads: i32, use_gpu: bool) -> Self {
         Self {
             model_path,
@@ -104,8 +105,7 @@ impl WhisperProvider {
         }
     }
 
-    /// The decode device this provider will request
-    /// ("GPU (Vulkan)" / "CPU").
+    /// The decode device this provider will ask for, "GPU (Vulkan)" or "CPU".
     pub fn device_label(&self) -> &'static str {
         if self.use_gpu { "GPU (Vulkan)" } else { "CPU" }
     }
@@ -147,14 +147,14 @@ impl SttProvider for WhisperProvider {
 
         let (inference_tx, mut inference_rx) = mpsc::channel::<Vec<i16>>(4);
 
-        // ── Task 1: VAD + audio accumulation ─────────────────────────────
+        // ── Task 1: VAD and audio buffering ─────────────────────────────
         let vad_cancelled = cancelled.clone();
         let vad_event_tx = event_tx.clone();
         let vad_handle = tokio::task::spawn_blocking(move || {
             use hark_audio::{AudioFrame, Vad, VadConfig, VadTransition};
 
-            // Higher thresholds than default to avoid sending near-silence
-            // to Whisper (which causes hallucinations).
+            // Thresholds sit above the defaults because Whisper hallucinates
+            // text when it gets near-silence.
             let vad_config = VadConfig {
                 silence_threshold: 0.01,
                 frame_threshold: 0.005,
@@ -215,7 +215,7 @@ impl SttProvider for WhisperProvider {
 
                         if audio_buffer.len() >= MAX_BUFFER_SAMPLES {
                             log::warn!(
-                                "[WHISPER] flush on MAX_BUFFER ({} samples / {:.1}s) — VAD never closed",
+                                "[WHISPER] flush on MAX_BUFFER ({} samples / {:.1}s), VAD never closed",
                                 audio_buffer.len(),
                                 audio_buffer.len() as f64 / 16_000.0,
                             );

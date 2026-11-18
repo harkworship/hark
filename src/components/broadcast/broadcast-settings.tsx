@@ -36,13 +36,8 @@ import { NdiSection } from "@/components/settings/ndi-section"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 /**
- * Broadcast / live-output configuration.
- *
- * Single clean output path: pick a theme + target monitor and open the
- * fullscreen live-output window (the `live-output` config window driven by the
- * Rust source of truth). NDI / alternate outputs were removed here — they were
- * built on the old `broadcast-output.html` window that this flow replaced, and
- * will return wired to the new architecture.
+ * Live output settings. Pick themes and a target monitor, then open the
+ * fullscreen `live-output` window, which the Rust backend drives.
  */
 export function BroadcastSettings({
   open,
@@ -58,7 +53,7 @@ export function BroadcastSettings({
 
   const [monitors, setMonitors] = useState<Monitor[]>([])
   const [refreshing, setRefreshing] = useState(false)
-  // Shared with the Program panel so the chosen monitor + open state stay in sync.
+  // The Program panel shares this, so both agree on the monitor and open state.
   const monitorIndex = useOutputStore((s) => s.monitorIndex)
   const setMonitorIndex = useOutputStore((s) => s.setMonitorIndex)
   const outputOpen = useOutputStore((s) => s.outputOpen)
@@ -114,7 +109,7 @@ export function BroadcastSettings({
           </TabsList>
 
           <TabsContent value="themes" className="mt-4 space-y-4">
-          {/* Default themes per content type (live output picks by what's playing) */}
+          {/* One default theme per content type. The live output picks by what's playing. */}
           <div className="space-y-1.5">
             <label className="text-xs text-muted-foreground">Scripture theme</label>
             <Select
@@ -154,7 +149,6 @@ export function BroadcastSettings({
           </TabsContent>
 
           <TabsContent value="motion" className="mt-4 space-y-4">
-          {/* Default transition for content without its own (media, presentations) */}
           <div className="space-y-1.5">
             <label className="text-xs text-muted-foreground">Default transition</label>
             <TransitionFields
@@ -173,7 +167,6 @@ export function BroadcastSettings({
           </TabsContent>
 
           <TabsContent value="output" className="mt-4 space-y-4">
-          {/* Target monitor */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <label className="text-xs text-muted-foreground">
@@ -239,10 +232,10 @@ export function BroadcastSettings({
 
           <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
             Opens a fullscreen window on the selected screen. On a single screen
-            it covers this one — press <kbd>Esc</kbd> on it to return.
+            it covers this one. Press <kbd>Esc</kbd> on it to return.
           </p>
 
-          {/* Stage display (confidence monitor) */}
+          {/* Stage display, the confidence monitor */}
           <div className="space-y-3 border-t border-border pt-4">
             <p className="text-xs font-medium text-foreground">Stage display</p>
             <div className="space-y-1.5">

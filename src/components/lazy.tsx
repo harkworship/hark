@@ -4,8 +4,9 @@ import { usePresentationStore } from "@/stores/presentation-store"
 
 /**
  * Mount a heavy component the first time `open` turns true, then keep it
- * mounted so closing still animates and reopening is instant. Until then its
- * code (fabric, moveable, selecto) is never downloaded or parsed.
+ * mounted so closing still animates and reopening is instant. Until then the
+ * browser never downloads or parses its code, such as fabric, moveable and
+ * selecto.
  */
 function onFirstOpen(useOpen: () => boolean, load: () => Promise<ComponentType>) {
   const Component = lazy(() => load().then((c) => ({ default: c })))

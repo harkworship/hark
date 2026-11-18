@@ -1,7 +1,7 @@
 /**
- * Hark presentation model: our own portable slide format (`.harkpres`).
- * All coordinates and sizes are in the fixed 1920×1080 design space; the
- * renderer scales the whole slide to fit any monitor (see `slide-view.tsx`).
+ * Hark's portable slide format (`.harkpres`). All coordinates and sizes are in
+ * the fixed 1920×1080 design space. The renderer scales the whole slide to fit
+ * any monitor (see `slide-view.tsx`).
  */
 
 import type { TransitionSpec } from "./transition"
@@ -20,9 +20,10 @@ export interface SlideGradient {
 }
 
 /**
- * Continuous, subtle background motion: a Ken Burns zoom-pan over a still, or a
- * slow drift/sway. Runs only on the live output / Program monitor background
- * layer (one mirrored cycle per `durationMs`; `intensity` ≈ percent zoom/sway).
+ * Slow background motion, either a Ken Burns zoom-pan over a still or a drift
+ * or sway. Runs only on the background layer of the live output and Program
+ * monitor. One mirrored cycle takes `durationMs`. `intensity` is roughly the
+ * percent of zoom or sway.
  */
 export interface BackgroundMotion {
   type: "none" | "kenburns" | "drift"
@@ -37,9 +38,9 @@ export interface SlideBackground {
   /** Image src is an embedded base64 data URL (portable) or an asset URL. */
   image?: { src: string; fit: "cover" | "contain" | "stretch" } | null
   /**
-   * Looping motion background. `path` is the file in the app media folder; `src`
-   * (the playable asset URL) is derived from it at render time. Stored video
-   * files don't travel with a shared/exported deck.
+   * Looping motion background. `path` is the file in the app media folder, and
+   * the playable asset URL in `src` comes from it at render time. Video files
+   * don't travel with a shared or exported deck.
    */
   video?: {
     path?: string
@@ -60,11 +61,11 @@ export interface SlideShadow {
 }
 
 /**
- * PowerPoint-style entrance animation ("build") for a slide element, played
- * when its slide comes on air (after the slide transition). Lower `order`
- * animates first (staggered); `delayMs` adds extra per-element delay;
- * `direction` applies to fly/wipe. Text elements may build `byParagraph` so
- * each line/bullet animates in sequence.
+ * PowerPoint-style entrance animation ("build") for a slide element. It plays
+ * when the slide comes on air, after the slide transition. Lower `order`
+ * animates first, staggered. `delayMs` adds per-element delay. `direction`
+ * applies to fly and wipe. Text elements can build `byParagraph` so each line
+ * or bullet animates in turn.
  */
 export interface ElementAnimation {
   type: "none" | "fade" | "fly" | "zoom" | "wipe" | "pop"
@@ -74,9 +75,9 @@ export interface ElementAnimation {
   order?: number
   byParagraph?: boolean
   /**
-   * When the entrance plays: `"auto"` (default) with the slide, or `"click"` —
-   * each Page Down reveals the next click build (a by-paragraph text element
-   * consumes one click per paragraph) before the slide advances.
+   * When the entrance plays. `"auto"`, the default, plays with the slide. With
+   * `"click"`, each Page Down reveals the next click build before the slide
+   * advances. A by-paragraph text element takes one click per paragraph.
    */
   trigger?: "auto" | "click"
 }
@@ -98,10 +99,10 @@ interface SlideElementBase {
 }
 
 /**
- * A styled span of text inside a paragraph. Each property, when present,
- * overrides the owning `TextElement`'s box-level default; when absent the box
- * default applies. This is how mixed formatting (a bold/colored word inside a
- * line) is preserved — e.g. from a PowerPoint import.
+ * A styled span of text inside a paragraph. Each property that is set
+ * overrides the owning `TextElement`'s box-level default. Unset ones use the
+ * box default. This keeps mixed formatting, like one bold or colored word in a
+ * line from a PowerPoint import.
  */
 export interface TextRun {
   text: string
@@ -126,18 +127,18 @@ export interface TextParagraph {
 export interface TextElement extends SlideElementBase {
   type: "text"
   /**
-   * Flat text content. Always kept in sync with `paragraphs` when rich content
-   * is present (it's the join of every run). Consumers that only need the words
-   * (search, schedule labels) read this; the simple editor edits it directly.
+   * Flat text content. When rich content exists this is the join of every run
+   * and stays in sync with `paragraphs`. Code that only needs the words, like
+   * search and schedule labels, reads this. The simple editor edits it directly.
    */
   text: string
   /**
-   * Rich content. When present and non-empty it is authoritative for rendering;
-   * runs inherit any unset style from the box-level defaults below. Absent for
-   * plain text elements (the common, hand-authored case).
+   * Rich content. When present and non-empty the renderer uses it instead of
+   * `text`. Runs inherit any unset style from the box-level defaults below.
+   * Plain, hand-typed text elements don't have it.
    */
   paragraphs?: TextParagraph[]
-  // Box-level defaults — also the inheritance base for runs/paragraphs above.
+  // Box-level defaults. Runs and paragraphs above inherit from these.
   fontFamily: string
   fontSize: number
   fontWeight: number
@@ -176,7 +177,7 @@ export interface ShapeElement extends SlideElementBase {
   type: "shape"
   shape: "rect" | "ellipse" | "line"
   fill: string
-  /** Fill style — solid color (`fill`) or a gradient (`fillGradient`). */
+  /** Fill style, either a solid color (`fill`) or a gradient (`fillGradient`). */
   fillType?: "solid" | "gradient"
   fillGradient?: SlideGradient | null
   stroke: string
@@ -199,14 +200,14 @@ export interface Slide {
   id: string
   background: SlideBackground
   elements: SlideElement[]
-  /** Per-slide transition override (falls back to master → theme → global). */
+  /** Per-slide transition override. Falls back to the master, then theme, then global. */
   transition?: TransitionSpec
 }
 
 /**
- * Deck-wide "master": a background + overlay elements (logo/banner) + default
- * element styles applied to every slide. Editing the master re-skins the whole
- * deck; a master can be saved as a reusable theme.
+ * Deck-wide "master" with a background, overlay elements like a logo or
+ * banner, and default element styles for every slide. Editing the master
+ * restyles the whole deck. A master can be saved as a reusable theme.
  */
 export interface SlideMaster {
   background: SlideBackground
@@ -218,11 +219,11 @@ export interface SlideMaster {
 }
 
 /**
- * Marks a deck that was imported by rendering a real `.pptx` (via installed
- * PowerPoint) rather than parsed into editable objects. Each slide's background
- * is the rendered PNG; the original file is kept so it can be re-opened in
- * PowerPoint and re-rendered. `slidePaths` are on-disk paths (display URLs are
- * recomputed from them on load, like the media library).
+ * Marks a deck imported by rendering a real `.pptx` in the installed
+ * PowerPoint instead of parsing it into editable objects. Each slide's
+ * background is the rendered PNG. The original file is kept so it can be
+ * reopened in PowerPoint and rendered again. `slidePaths` are on-disk paths,
+ * and display URLs are rebuilt from them on load like the media library.
  */
 export interface PptxSource {
   kind: "pptx"
@@ -245,7 +246,7 @@ export interface Presentation {
   updatedAt: number
 }
 
-/** A reusable presentation theme — essentially a saved master. */
+/** A reusable presentation theme, which is a saved master. */
 export interface PresentationTheme {
   id: string
   name: string

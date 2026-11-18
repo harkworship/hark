@@ -1,10 +1,10 @@
 /**
  * Downloads the Qwen3-Embedding-0.6B ONNX model exported for feature-extraction.
  *
- * IMPORTANT: The onnx-community export has KV cache inputs (text-generation format).
- * We need to export it ourselves using optimum-cli with --task feature-extraction.
+ * The onnx-community export has KV cache inputs (text-generation format), so we
+ * export it ourselves with optimum-cli and --task feature-extraction.
  *
- * This script automatically:
+ * This script:
  *   1. Verifies Python >= 3.9.0 is available
  *   2. Creates a .venv if one doesn't exist
  *   3. Installs optimum-onnx[onnxruntime] into the venv

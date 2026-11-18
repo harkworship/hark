@@ -1,14 +1,13 @@
 //! Bible database access for the Hark application.
 //!
-//! Provides SQLite-backed storage and retrieval for Bible translations,
-//! books, verses, and cross-references. Supports full-text search via
-//! FTS5 with BM25 ranking.
+//! Stores and reads Bible translations, books, verses and cross-references
+//! in `SQLite`. Full-text search uses FTS5 with BM25 ranking.
 //!
 //! # Key types
 //!
-//! - [`BibleDb`] — connection wrapper for the `SQLite` database
-//! - [`Verse`], [`Book`], [`Translation`] — data models
-//! - [`BibleError`] — error type for all database operations
+//! - [`BibleDb`] wraps the `SQLite` connection.
+//! - [`Verse`], [`Book`] and [`Translation`] are the data models.
+//! - [`BibleError`] is the error type for every database operation.
 
 pub mod models;
 pub mod error;
@@ -26,9 +25,9 @@ pub use search::{Bm25Result, FtsTier, TieredBm25Result, significant_word_count};
 pub use songs::{FirstLine, Song, SongSection, SongSummary};
 pub use hymnals::{HymnalInfo, NewHymnal, NewSong, NewSongSection};
 
-/// Test-fixture helpers exposed only when the `testing` feature is enabled.
-/// Use this from integration tests in other crates (e.g. `hark`) that need
-/// a seeded `BibleDb` without duplicating the fixture SQL.
+/// Test fixture helpers, available with the `testing` feature. Integration
+/// tests in other crates, such as `hark`, use them to get a seeded `BibleDb`
+/// without copying the fixture SQL.
 #[cfg(feature = "testing")]
 pub mod testing {
     use crate::db::BibleDb;
@@ -36,7 +35,7 @@ pub mod testing {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    /// Deletes a temp DB file (and its WAL/SHM sidecars) on drop.
+    /// Deletes a temp DB file and its WAL and SHM sidecars on drop.
     pub struct TempDb {
         pub path: PathBuf,
     }
@@ -71,8 +70,8 @@ pub mod testing {
         }
     }
 
-    /// Seed a "bundled" fixture DB: hymnal `sda` with two songs (#1 Amazing
-    /// Grace, #2 Holy Holy Holy) and an FTS5 index.
+    /// Seed a "bundled" fixture DB with hymnal `sda`, two songs and an FTS5
+    /// index. Song 1 is Amazing Grace and song 2 is Holy Holy Holy.
     pub fn seed_bundled(path: &Path) {
         let ddl = crate::db::hymnal_schema_ddl_pub();
         let conn = Connection::open(path).unwrap();
@@ -82,7 +81,7 @@ pub mod testing {
              VALUES ('sda', 'SDA Hymnal', 'en', 'sda', '', 1, 0);",
         )
         .unwrap();
-        // Song 1 — Amazing Grace
+        // Song 1, Amazing Grace.
         conn.execute(
             "INSERT INTO songs (id, hymnal_slug, number, title, collection) \
              VALUES (1, 'sda', 1, 'Amazing Grace', 'SDA Hymnal')",
@@ -101,7 +100,7 @@ pub mod testing {
             [],
         )
         .unwrap();
-        // Song 2 — Holy Holy Holy
+        // Song 2, Holy Holy Holy.
         conn.execute(
             "INSERT INTO songs (id, hymnal_slug, number, title, collection) \
              VALUES (2, 'sda', 2, 'Holy Holy Holy', 'SDA Hymnal')",
@@ -122,8 +121,8 @@ pub mod testing {
         .unwrap();
     }
 
-    /// Build a fully seeded bundled-only `BibleDb` (no user DB) for tests.
-    /// Returns the db plus the temp-file guard (drop the db before the guard).
+    /// Build a seeded `BibleDb` for tests with only the bundled DB attached.
+    /// Returns the db and the temp file guard. Drop the db before the guard.
     pub fn fixture() -> (BibleDb, TempDb, TempDb) {
         let bundled = TempDb::new("bundled");
         let user = TempDb::new("user");
@@ -132,7 +131,7 @@ pub mod testing {
         (db, bundled, user)
     }
 
-    /// Insert one song (+ a single first section + an FTS row) into `conn`.
+    /// Insert one song into `conn` with one section and an FTS row.
     #[expect(
         clippy::too_many_arguments,
         reason = "test-fixture seeder maps 1:1 to the songs/song_sections/songs_fts columns"
@@ -166,11 +165,11 @@ pub mod testing {
         .unwrap();
     }
 
-    /// Build a bundled + user `BibleDb` where song id=1 COLLIDES across two
-    /// hymnals (`sda` in the bundled DB, `userx` in the user DB), each with a
-    /// *different* first lyric line but both FTS-matching the shared phrase
-    /// `"praise the eternal shepherd king"` so a single title search returns
-    /// both. Exercises the (hymnal, id)-keyed first-line scoring path.
+    /// Build a `BibleDb` with bundled and user DBs where song id=1 exists in
+    /// two hymnals, `sda` in the bundled DB and `userx` in the user DB. Their
+    /// first lyric lines differ, but both match the phrase
+    /// `"praise the eternal shepherd king"` in FTS, so one title search returns
+    /// both. This tests first-line scoring keyed on (hymnal, id).
     ///
     /// Bundled `sda` id=1: first line `"praise the eternal shepherd king"`.
     /// User `userx` id=1: first line `"the gentle shepherd leads me on"`.
@@ -198,9 +197,9 @@ pub mod testing {
             );
         }
 
-        // Attach a user DB (creates its schema), then write the colliding id=1
-        // song into hymnal 'userx' with a DIFFERENT first line that also
-        // FTS-matches "shepherd".
+        // Attach a user DB, which creates its schema. Then write the second
+        // id=1 song into hymnal 'userx' with a different first line that also
+        // matches "shepherd" in FTS.
         let db = BibleDb::open_with_user_db(bundled.path(), user.path()).unwrap();
         drop(db); // release the connection so we can write user content
         {
@@ -211,10 +210,10 @@ pub mod testing {
                      VALUES ('userx', 'User Hymns', 'en', NULL, '', 0, 100);",
                 )
                 .unwrap();
-            // FTS body repeats the full query phrase so this song is ALSO
-            // returned by the title search (forcing the id=1 collision into one
-            // hits batch), while its FIRST LINE stays distinct so scoring must
-            // use the correct per-hymnal line.
+            // The FTS body repeats the whole query phrase so the title search
+            // returns this song too, putting both id=1 songs in one batch of
+            // hits. Its first line is different, so scoring has to use the
+            // line from the right hymnal.
             seed_one_song(
                 &uconn,
                 1,

@@ -12,7 +12,7 @@ export function trimStart(media: MediaItem): number {
   return media.inPoint ?? 0
 }
 
-/** Use the native `loop` attribute only when the clip is NOT trimmed. */
+/** Use the native `loop` attribute only when the clip isn't trimmed. */
 export function nativeLoop(media: MediaItem): boolean {
   return media.loop && (media.inPoint ?? 0) === 0 && media.outPoint == null
 }

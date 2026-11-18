@@ -1,8 +1,8 @@
 use crate::types::VerseRef;
 use std::time::Instant;
 
-/// Tracks recent Bible reference context so partial references
-/// (e.g., "verse 17" without a book/chapter) can be resolved.
+/// Remembers the last book and chapter so a partial reference like
+/// "verse 17" can be resolved.
 #[expect(clippy::struct_field_names, reason = "last_ prefix conveys temporal context clearly")]
 pub struct ReferenceContext {
     last_book: Option<i32>,
@@ -11,7 +11,7 @@ pub struct ReferenceContext {
     last_timestamp: Option<Instant>,
 }
 
-/// How long context remains valid (60 seconds).
+/// How long context stays valid, in seconds.
 const CONTEXT_TIMEOUT_SECS: u64 = 60;
 
 impl ReferenceContext {
@@ -24,7 +24,6 @@ impl ReferenceContext {
         }
     }
 
-    /// Check if context is still valid (within timeout).
     fn is_valid(&self) -> bool {
         match self.last_timestamp {
             Some(ts) => ts.elapsed().as_secs() < CONTEXT_TIMEOUT_SECS,
@@ -32,10 +31,9 @@ impl ReferenceContext {
         }
     }
 
-    /// Resolve a partial `VerseRef` by filling in missing book/chapter from context.
-    ///
-    /// If the `verse_ref` has `book_number` == 0, attempt to fill from context.
-    /// If the `verse_ref` has chapter == 0, attempt to fill from context.
+    /// Fill in a missing book or chapter from context. A `book_number` or
+    /// `chapter` of 0 counts as missing. The chapter is only borrowed when the
+    /// book matches the remembered one.
     pub fn resolve(&self, partial: &VerseRef) -> VerseRef {
         let mut resolved = partial.clone();
 
@@ -43,7 +41,6 @@ impl ReferenceContext {
             return resolved;
         }
 
-        // Fill in missing book
         if resolved.book_number == 0 {
             if let Some(book) = self.last_book {
                 resolved.book_number = book;
@@ -55,10 +52,8 @@ impl ReferenceContext {
             }
         }
 
-        // Fill in missing chapter
         if resolved.chapter == 0 && resolved.book_number != 0 {
             if let Some(chapter) = self.last_chapter {
-                // Only fill chapter if same book
                 if self.last_book == Some(resolved.book_number) {
                     resolved.chapter = chapter;
                 }
@@ -104,7 +99,6 @@ mod tests {
     fn test_context_update_and_resolve() {
         let mut ctx = ReferenceContext::new();
 
-        // First detection: full reference
         let full_ref = VerseRef {
             book_number: 43,
             book_name: "John".to_string(),
@@ -114,7 +108,7 @@ mod tests {
         };
         ctx.update(&full_ref);
 
-        // Partial: same book, no chapter
+        // Same book, no chapter.
         let partial = VerseRef {
             book_number: 43,
             book_name: "John".to_string(),

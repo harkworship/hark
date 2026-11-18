@@ -9,8 +9,8 @@ use hark_api::{
 
 /// Tauri-aware implementation of `CommandSink`.
 ///
-/// Routes frontend-bound commands as Tauri events (`app.emit()`)
-/// and backend-bound commands as Tauri command invocations.
+/// Sends frontend-bound commands as Tauri events with `app.emit()`.
+/// Backend-bound commands run as Tauri command invocations.
 struct TauriSink {
     app: AppHandle,
 }

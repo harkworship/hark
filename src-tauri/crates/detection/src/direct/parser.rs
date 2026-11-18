@@ -1,82 +1,77 @@
 use super::automaton::BookMatch;
 use crate::types::VerseRef;
 
-/// Result of attempting to extract a continuation from text for an incomplete reference.
+/// What [`try_extract_continuation`] found for an incomplete reference.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Continuation {
-    /// Found both chapter and verse: "chapter 3 verse 22"
+    /// "chapter 3 verse 22"
     ChapterAndVerse(i32, i32),
-    /// Found chapter only: "chapter 3" (still waiting for verse)
+    /// "chapter 3", still waiting for a verse.
     ChapterOnly(i32),
-    /// Found verse only: "verse 22", bare "22"
+    /// "verse 22" or a bare "22".
     VerseOnly(i32),
 }
 
-/// Parse a Bible reference from text given a book match position.
+/// Parse a reference from the text that follows `book_match`.
 ///
-/// Looks ahead from the end of the book match for chapter:verse patterns.
+/// A result with `verse_start` 0 is chapter-only. The detector holds it and
+/// waits for a verse to arrive.
 pub fn parse_reference(text: &str, book_match: &BookMatch) -> Option<VerseRef> {
     let after = &text[book_match.end..];
     let after_trimmed = after.trim_start();
     let offset = after.len() - after_trimmed.len();
-    let _ = offset; // consumed whitespace
+    let _ = offset; // leading whitespace
 
-    // Tokenize the text after the book name for easier parsing
     let tokens = tokenize(after_trimmed);
 
-    // Pattern: Book name only (no chapter/verse) → chapter-only, held for refinement
-    // e.g., "Genesis" on a partial transcript — wait for chapter:verse to follow
+    // A bare book name, like "Genesis" on a partial transcript. Return it as
+    // chapter-only so the chapter and verse can follow.
     if tokens.is_empty() {
         return Some(VerseRef {
             book_number: book_match.book_number,
             book_name: book_match.book_name.clone(),
             chapter: 1,
-            verse_start: 0, // chapter-only — held for refinement by detector
+            verse_start: 0, // chapter-only
             verse_end: None,
         });
     }
 
-    // Try pattern: chapter:verse or chapter:verse-end
+    // "3:16" or "3:16-18"
     if let Some(result) = try_colon_pattern(&tokens, book_match) {
         return Some(result);
     }
 
-    // Try pattern: corrections like "verse 5 sorry chapter 3" or "chapter 3 verse 5 sorry verse 7"
-    // Handles mid-speech corrections with keywords like "sorry", "rather", "I mean"
+    // Mid-speech corrections like "verse 5 sorry chapter 3".
     if let Some(result) = try_correction_pattern(&tokens, book_match) {
         return Some(result);
     }
 
-    // Try pattern: "chapter N verse M" (spoken form)
+    // "chapter N verse M"
     if let Some(result) = try_chapter_verse_spoken(&tokens, book_match) {
         return Some(result);
     }
 
-    // Try pattern: "verse N" (implies chapter 1)
-    // e.g., "Genesis verse 5" → Genesis 1:5
+    // "Genesis verse 5" means Genesis 1:5.
     if let Some(result) = try_verse_only_pattern(&tokens, book_match) {
         return Some(result);
     }
 
-    // Try pattern: number followed by "verse" keyword then number
-    // e.g. "32 verse 1"
+    // "32 verse 1"
     if let Some(result) = try_number_verse_pattern(&tokens, book_match) {
         return Some(result);
     }
 
-    // Try pattern: spoken numbers like "thirty two verse one"
+    // "thirty two verse one"
     if let Some(result) = try_spoken_numbers(&tokens, book_match) {
         return Some(result);
     }
 
-    // Try pattern: two consecutive numbers "3 16" → chapter 3 verse 16
-    // This handles "John 3 16" where Deepgram transcribes without colon or keywords
+    // "John 3 16". Deepgram often drops the colon.
     if let Some(result) = try_two_numbers(&tokens, book_match) {
         return Some(result);
     }
 
-    // Try pattern: just a number (chapter only)
-    // e.g., "Genesis 3" → Genesis 3:0 (incomplete, waiting for verse)
+    // "Genesis 3" is chapter-only and waits for a verse.
     if let Some(chapter) = token_to_number(&tokens[0]) {
         return Some(VerseRef {
             book_number: book_match.book_number,
@@ -92,8 +87,8 @@ pub fn parse_reference(text: &str, book_match: &BookMatch) -> Option<VerseRef> {
 
 /// A token from the text after the book name.
 ///
-/// `pub(crate)` so the songs module can tokenize the text after a hymn word
-/// and reuse the shared spoken-number machinery. No behavior change.
+/// The songs module also uses this to tokenize the text after a hymn word and
+/// parse spoken numbers.
 #[derive(Debug, Clone)]
 pub(crate) enum Token {
     Word(String),
@@ -104,7 +99,7 @@ pub(crate) enum Token {
 
 /// Tokenize text into words, numbers, colons, and dashes.
 ///
-/// `pub(crate)` — shared with the songs module (see [`Token`]).
+/// Shared with the songs module, see [`Token`].
 pub(crate) fn tokenize(text: &str) -> Vec<Token> {
     let mut tokens = Vec::new();
     let mut chars = text.chars().peekable();
@@ -152,7 +147,6 @@ pub(crate) fn tokenize(text: &str) -> Vec<Token> {
             tokens.push(Token::Word(word.to_lowercase()));
             continue;
         }
-        // Skip other characters
         chars.next();
     }
 
@@ -164,15 +158,14 @@ pub(crate) fn tokenize(text: &str) -> Vec<Token> {
 /// "John was there at 5:30" (offset 3) is conversation.
 const MAX_NUMERIC_PATTERN_OFFSET: usize = 2;
 
-/// Words that introduce a time or quantity rather than a reference —
-/// a number right after one of these is not a chapter ("John at 5:30").
-/// All entries must be lowercase; the tokenizer lowercases all words.
+/// Words that introduce a time or quantity. A number right after one of these
+/// is not a chapter, as in "John at 5:30". Entries must be lowercase because
+/// the tokenizer lowercases words.
 const NON_REFERENCE_PREPOSITIONS: &[&str] =
     &["at", "by", "until", "till", "around", "past", "after", "before", "about"];
 
-/// True when a numeric pattern starting at `number_idx` may be read as a
-/// chapter — close enough to the book name and not preceded by a
-/// time/quantity preposition.
+/// True when a numeric pattern starting at `number_idx` can be a chapter. It
+/// must be close to the book name and not follow a time or quantity word.
 fn numeric_pattern_allowed(tokens: &[Token], number_idx: usize) -> bool {
     if number_idx > MAX_NUMERIC_PATTERN_OFFSET {
         return false;
@@ -189,14 +182,13 @@ fn numeric_pattern_allowed(tokens: &[Token], number_idx: usize) -> bool {
 
 /// Try to parse "N:M" or "N : M" or "N:M-E" patterns.
 fn try_colon_pattern(tokens: &[Token], book_match: &BookMatch) -> Option<VerseRef> {
-    // Look for: Number Colon Number [Dash Number] — but only near the book
-    // name; a colon pattern later in the sentence is a time, not a verse.
-    // (The loop bound already enforces the offset; numeric_pattern_allowed
-    // re-checks it so the function stays a complete gate for any caller.)
+    // Only look near the book name. A colon later in the sentence is a time.
+    // The loop bound already limits the offset. numeric_pattern_allowed checks
+    // it again so it works as a full gate on its own.
     for i in 0..tokens.len().min(MAX_NUMERIC_PATTERN_OFFSET + 1) {
         if let Token::Number(chapter) = &tokens[i] {
             if !numeric_pattern_allowed(tokens, i) {
-                continue; // guard failed (preposition before number) — try next position
+                continue;
             }
             if i + 2 < tokens.len()
                 && matches!(&tokens[i + 1], Token::Colon)
@@ -219,23 +211,21 @@ fn try_colon_pattern(tokens: &[Token], book_match: &BookMatch) -> Option<VerseRe
                     });
                 }
             }
-            // Don't break here; keep looking for a colon pattern
+            // Keep looking for a colon pattern at the next position.
         }
     }
     None
 }
 
-/// Try to parse correction patterns where user corrects themselves mid-speech.
-/// Examples:
+/// Parse a reference where the speaker corrects themselves mid-speech. The
+/// value after the correction word wins. Examples:
 /// - "verse 5 sorry chapter 3" → chapter 3, verse 5
 /// - "verse 5 chapter 3 rather" → chapter 3, verse 5
 /// - "chapter 3 verse 5 sorry verse 7" → chapter 3, verse 7
 /// - "chapter 3 verse 5 I mean chapter 4 verse 7" → chapter 4, verse 7
 fn try_correction_pattern(tokens: &[Token], book_match: &BookMatch) -> Option<VerseRef> {
-    // Correction keywords
     let correction_words = ["sorry", "rather", "meant", "mean"];
 
-    // Find if there's a correction keyword
     let mut correction_idx = None;
     for (i, token) in tokens.iter().enumerate() {
         if let Token::Word(w) = token {
@@ -248,11 +238,9 @@ fn try_correction_pattern(tokens: &[Token], book_match: &BookMatch) -> Option<Ve
 
     let correction_idx = correction_idx?;
 
-    // Parse before correction (initial statement)
     let mut initial_chapter = None;
     let mut initial_verse = None;
 
-    // Look for chapter/verse before correction
     for i in 0..correction_idx {
         if let Token::Word(w) = &tokens[i] {
             if w == "chapter" {
@@ -267,11 +255,9 @@ fn try_correction_pattern(tokens: &[Token], book_match: &BookMatch) -> Option<Ve
         }
     }
 
-    // Parse after correction (corrected statement)
     let mut corrected_chapter = None;
     let mut corrected_verse = None;
 
-    // Look for chapter/verse after correction
     for i in (correction_idx + 1)..tokens.len() {
         if let Token::Word(w) = &tokens[i] {
             if w == "chapter" {
@@ -286,13 +272,9 @@ fn try_correction_pattern(tokens: &[Token], book_match: &BookMatch) -> Option<Ve
         }
     }
 
-    // Apply correction logic:
-    // - If something is corrected, use the corrected value
-    // - Otherwise, keep the initial value
     let final_chapter = corrected_chapter.or(initial_chapter);
     let final_verse = corrected_verse.or(initial_verse);
 
-    // Must have at least a chapter or verse to be valid
     if final_chapter.is_none() && final_verse.is_none() {
         return None;
     }
@@ -306,19 +288,16 @@ fn try_correction_pattern(tokens: &[Token], book_match: &BookMatch) -> Option<Ve
     })
 }
 
-/// Try to parse "chapter N verse M" pattern.
-/// Handles filler words between chapter and verse:
-/// "chapter six we will be reading from verse 10 to verse 16" → 6:10-16
-/// Also handles: "let's go to chapter 3 verse 2 to verse 3" → 3:2-3
+/// Parse "chapter N verse M", allowing filler words in between.
+/// "chapter six we will be reading from verse 10 to verse 16" gives 6:10-16.
+/// "let's go to chapter 3 verse 2 to verse 3" gives 3:2-3.
 fn try_chapter_verse_spoken(tokens: &[Token], book_match: &BookMatch) -> Option<VerseRef> {
     for i in 0..tokens.len() {
         if let Token::Word(w) = &tokens[i] {
             if w == "chapter" {
-                // Next token(s) should be a number (digit or spoken)
                 if let Some((chapter, next_idx)) = consume_number(tokens, i + 1) {
-                    // Scan forward (up to 15 tokens) looking for "verse" keyword.
-                    // Extended from 12 to 15 to handle longer phrases like:
-                    // "let's go to chapter 3 verse 2 to verse 3"
+                    // Look up to 15 tokens ahead for "verse", enough for
+                    // phrases like "let's go to chapter 3 verse 2 to verse 3"
                     let scan_limit = (next_idx + 15).min(tokens.len());
                     for j in next_idx..scan_limit {
                         if let Token::Word(vw) = &tokens[j] {
@@ -338,8 +317,7 @@ fn try_chapter_verse_spoken(tokens: &[Token], book_match: &BookMatch) -> Option<
                             }
                         }
                     }
-                    // No verse keyword found — chapter-only, held for refinement
-                    // e.g., "Genesis chapter 3" → Genesis 3:0 (incomplete)
+                    // No verse keyword, so "Genesis chapter 3" is chapter-only.
                     return Some(VerseRef {
                         book_number: book_match.book_number,
                         book_name: book_match.book_name.clone(),
@@ -348,8 +326,7 @@ fn try_chapter_verse_spoken(tokens: &[Token], book_match: &BookMatch) -> Option<
                         verse_end: None,
                     });
                 } else {
-                    // "chapter" keyword found but no number follows
-                    // e.g., "Genesis chapter" (incomplete) → chapter-only
+                    // "Genesis chapter" with no number yet is chapter-only.
                     return Some(VerseRef {
                         book_number: book_match.book_number,
                         book_name: book_match.book_name.clone(),
@@ -364,24 +341,23 @@ fn try_chapter_verse_spoken(tokens: &[Token], book_match: &BookMatch) -> Option<
     None
 }
 
-/// Scan for a verse range ending after the verse number.
-/// Handles: "to verse 16", "through 18", "- 20", "to 16"
+/// Read the end of a verse range after the verse number, such as
+/// "to verse 16", "through 18", "- 20" or "to 16"
 fn scan_verse_end(tokens: &[Token], start: usize) -> Option<i32> {
     if start >= tokens.len() {
         return None;
     }
-    // Check for dash: "10-16"
+    // "10-16"
     if matches!(&tokens[start], Token::Dash) {
         if let Some((end, _)) = consume_number(tokens, start + 1) {
             return Some(end);
         }
     }
-    // Check for "to" or "through"
     if let Token::Word(tw) = &tokens[start] {
         if tw == "to" || tw == "through" {
             let next = start + 1;
             if next < tokens.len() {
-                // "to verse 16" pattern
+                // "to verse 16"
                 if let Token::Word(vw) = &tokens[next] {
                     if vw == "verse" || vw == "verses" {
                         if let Some((end, _)) = consume_number(tokens, next + 1) {
@@ -389,7 +365,7 @@ fn scan_verse_end(tokens: &[Token], start: usize) -> Option<i32> {
                         }
                     }
                 }
-                // "to 16" pattern (no "verse" keyword)
+                // "to 16"
                 if let Some((end, _)) = consume_number(tokens, next) {
                     return Some(end);
                 }
@@ -399,20 +375,16 @@ fn scan_verse_end(tokens: &[Token], start: usize) -> Option<i32> {
     None
 }
 
-/// Try to parse "verse N" pattern (just verse keyword followed by number, implies chapter 1).
-/// e.g., "Genesis verse 5" → Genesis 1:5
+/// Parse "verse N" with no chapter before it, which means chapter 1.
+/// "Genesis verse 5" gives Genesis 1:5.
 fn try_verse_only_pattern(tokens: &[Token], book_match: &BookMatch) -> Option<VerseRef> {
     for i in 0..tokens.len() {
         if let Token::Word(w) = &tokens[i] {
             if w == "verse" || w == "verses" {
-                // Check if this is NOT preceded by a chapter number or "chapter" keyword
-                // Need to check for:
-                // 1. Direct number before verse: "3 verse 1" or "Romans 8 and verse 28"
-                // 2. Spoken number before verse: "thirty two verse one"
-                // 3. "chapter" keyword anywhere before
+                // Skip this pattern when anything before "verse" could be a
+                // chapter. That covers "3 verse 1", "Romans 8 and verse 28",
+                // "thirty two verse one" and an earlier "chapter" keyword.
                 let has_chapter_before = if i > 0 {
-                    // Check for ANY number token OR spoken number word OR "chapter" keyword
-                    // in the tokens before the "verse" keyword
                     tokens[0..i].iter().any(|t| {
                         match t {
                             Token::Number(_) => true,
@@ -434,8 +406,7 @@ fn try_verse_only_pattern(tokens: &[Token], book_match: &BookMatch) -> Option<Ve
                             verse_end: None,
                         });
                     } else {
-                        // "verse" keyword found but no number follows
-                        // e.g., "Genesis verse" (incomplete) → Genesis 1:1
+                        // "Genesis verse" with no number yet gives Genesis 1:1.
                         return Some(VerseRef {
                             book_number: book_match.book_number,
                             book_name: book_match.book_name.clone(),
@@ -451,15 +422,14 @@ fn try_verse_only_pattern(tokens: &[Token], book_match: &BookMatch) -> Option<Ve
     None
 }
 
-/// Try to parse "N verse M" pattern (number followed by "verse" keyword).
-/// Also scans forward for "verse" with filler words: "6 and we read verse 10"
+/// Parse "N verse M", allowing filler words before "verse" as in
+/// "6 and we read verse 10"
 fn try_number_verse_pattern(tokens: &[Token], book_match: &BookMatch) -> Option<VerseRef> {
     for i in 0..tokens.len().min(MAX_NUMERIC_PATTERN_OFFSET + 1) {
         if !numeric_pattern_allowed(tokens, i) {
-            continue; // guard failed (preposition before number) — try next position
+            continue;
         }
         if let Some((chapter, next_idx)) = consume_number_at(tokens, i) {
-            // Scan forward for "verse" keyword (allow filler)
             let scan_limit = (next_idx + 10).min(tokens.len());
             for j in next_idx..scan_limit {
                 if let Token::Word(w) = &tokens[j] {
@@ -482,9 +452,8 @@ fn try_number_verse_pattern(tokens: &[Token], book_match: &BookMatch) -> Option<
     None
 }
 
-/// Try to parse spoken number sequences like "thirty two verse one".
+/// Parse spoken numbers like "thirty two verse one".
 fn try_spoken_numbers(tokens: &[Token], book_match: &BookMatch) -> Option<VerseRef> {
-    // Try to consume a spoken number at position 0, then look for "verse" keyword
     if let Some((chapter, next_idx)) = consume_number(tokens, 0) {
         if next_idx < tokens.len() {
             if let Token::Word(w) = &tokens[next_idx] {
@@ -520,14 +489,14 @@ fn try_spoken_numbers(tokens: &[Token], book_match: &BookMatch) -> Option<VerseR
     None
 }
 
-/// Try to parse two consecutive numbers "N M" as chapter and verse.
-/// Handles: "3 16", "119 105", and also spoken: "three sixteen"
+/// Parse two numbers in a row as chapter and verse, such as "3 16",
+/// "119 105" or "three sixteen"
 fn try_two_numbers(tokens: &[Token], book_match: &BookMatch) -> Option<VerseRef> {
     if let Some((chapter, next_idx)) = consume_number_at(tokens, 0) {
         if chapter > 0 {
             if let Some((verse, verse_next)) = consume_number_at(tokens, next_idx) {
                 if verse > 0 {
-                    // Check for range: "3 16-18" or "3 16 through 18"
+                    // Ranges like "3 16-18" or "3 16 through 18"
                     let mut verse_end = None;
                     if verse_next < tokens.len() {
                         if matches!(&tokens[verse_next], Token::Dash) {
@@ -557,7 +526,7 @@ fn try_two_numbers(tokens: &[Token], book_match: &BookMatch) -> Option<VerseRef>
     None
 }
 
-/// Try to extract a number from a single token.
+/// A digit token or a single spoken number word.
 fn token_to_number(token: &Token) -> Option<i32> {
     match token {
         Token::Number(n) => Some(*n),
@@ -566,9 +535,7 @@ fn token_to_number(token: &Token) -> Option<i32> {
     }
 }
 
-/// Try to consume a number at the given token position.
-/// Returns (number, `next_token_index`) if successful.
-/// Handles both digit tokens and spoken number words (including compounds like "thirty two").
+/// Bounds-checked [`consume_number_at`].
 fn consume_number(tokens: &[Token], start: usize) -> Option<(i32, usize)> {
     if start >= tokens.len() {
         return None;
@@ -576,42 +543,37 @@ fn consume_number(tokens: &[Token], start: usize) -> Option<(i32, usize)> {
     consume_number_at(tokens, start)
 }
 
-/// Consume a number starting at position `start`.
-/// Handles compound spoken numbers like "thirty two", "one hundred fifty".
+/// Read a number starting at token `start` and return it with the index of
+/// the next token. Handles digits and spoken compounds like "thirty two" and
+/// "one hundred fifty".
 ///
-/// `pub(crate)` — shared with the songs module (see [`Token`]).
+/// Shared with the songs module, see [`Token`].
 pub(crate) fn consume_number_at(tokens: &[Token], start: usize) -> Option<(i32, usize)> {
     if start >= tokens.len() {
         return None;
     }
 
-    // If it's a digit number, return it directly
     if let Token::Number(n) = &tokens[start] {
         return Some((*n, start + 1));
     }
 
-    // Try to parse spoken number words
     if let Token::Word(w) = &tokens[start] {
         if let Some(n) = parse_spoken_number(w) {
-            // Check if this is "hundred" — if so, look for more
+            // A leading "hundred" is taken as 100 on its own.
             if w == "hundred" {
-                // Shouldn't start with "hundred" alone without context
                 return Some((n, start + 1));
             }
 
-            // If n >= 100, it's already compound (e.g., won't happen with single words)
-            // If n is a tens value (20, 30, ..., 90), look for a ones digit next
+            // A tens word like "thirty" can take a ones word after it.
             if n >= 20 && n % 10 == 0 && start + 1 < tokens.len() {
                 if let Token::Word(next_w) = &tokens[start + 1] {
                     if let Some(ones) = parse_spoken_number(next_w) {
                         if (1..=9).contains(&ones) {
                             let combined = n + ones;
-                            // Check for "hundred" after tens+ones
                             if start + 2 < tokens.len() {
                                 if let Token::Word(hw) = &tokens[start + 2] {
                                     if hw == "hundred" {
-                                        // e.g., "one hundred" — but we're at "thirty two hundred"?
-                                        // This is unusual, so skip
+                                        // "thirty two hundred" is rare. Ignore the "hundred".
                                         return Some((combined, start + 2));
                                     }
                                 }
@@ -622,15 +584,13 @@ pub(crate) fn consume_number_at(tokens: &[Token], start: usize) -> Option<(i32, 
                 }
             }
 
-            // Check if next word is "hundred"
+            // "one hundred", "two hundred and five", and so on.
             if (1..=9).contains(&n) && start + 1 < tokens.len() {
                 if let Token::Word(next_w) = &tokens[start + 1] {
                     if next_w == "hundred" {
                         let base = n * 100;
-                        // Look for more after "hundred"
                         if start + 2 < tokens.len() {
                             if let Token::Word(w2) = &tokens[start + 2] {
-                                // Skip optional "and"
                                 let skip = usize::from(w2 == "and");
                                 if let Some((rest, rest_idx)) =
                                     consume_number_at(tokens, start + 2 + skip)
@@ -658,9 +618,8 @@ pub(crate) fn consume_number_at(tokens: &[Token], start: usize) -> Option<(i32, 
     None
 }
 
-/// Convert a spoken number word to an integer.
-/// Supports "one" through "twenty", tens "thirty" through "ninety",
-/// and "hundred". Returns None if the word is not a recognized number.
+/// Convert one spoken number word to an integer. Covers "zero" through
+/// "twenty", the tens up to "ninety", and "hundred".
 pub fn parse_spoken_number(word: &str) -> Option<i32> {
     match word.to_lowercase().as_str() {
         "zero" => Some(0),
@@ -696,14 +655,11 @@ pub fn parse_spoken_number(word: &str) -> Option<i32> {
     }
 }
 
-/// Try to extract a chapter and/or verse continuation from text that follows
-/// an incomplete reference (book-only or book+chapter).
+/// Look for the chapter or verse that completes a reference from an earlier
+/// STT segment. That segment had a book name and maybe a chapter.
 ///
-/// Used when the previous STT segment detected a book name (possibly with
-/// chapter) and the current segment may contain the chapter/verse info.
-///
-/// The `is_book_only` flag indicates the incomplete ref has a defaulted chapter (1).
-/// When true, a bare number at start is interpreted as chapter, not verse.
+/// Set `is_book_only` when the pending reference only has the default
+/// chapter 1. A bare leading number is then read as the chapter, not the verse.
 pub fn try_extract_continuation(text: &str, is_book_only: bool) -> Option<Continuation> {
     let lower = text.to_lowercase();
     let trimmed = lower.trim();
@@ -713,7 +669,7 @@ pub fn try_extract_continuation(text: &str, is_book_only: bool) -> Option<Contin
         return None;
     }
 
-    // Pattern 1: "chapter N [... verse M]"
+    // "chapter N [... verse M]"
     for i in 0..tokens.len() {
         if let Token::Word(w) = &tokens[i] {
             if w == "chapter" {
@@ -721,7 +677,6 @@ pub fn try_extract_continuation(text: &str, is_book_only: bool) -> Option<Contin
                     if chapter <= 0 {
                         continue;
                     }
-                    // Scan forward for "verse" keyword (up to 15 tokens)
                     let scan_limit = (next_idx + 15).min(tokens.len());
                     for j in next_idx..scan_limit {
                         if let Token::Word(vw) = &tokens[j] {
@@ -736,26 +691,21 @@ pub fn try_extract_continuation(text: &str, is_book_only: bool) -> Option<Contin
                             }
                         }
                     }
-                    // No verse found — chapter only
                     return Some(Continuation::ChapterOnly(chapter));
                 }
             }
         }
     }
 
-    // Pattern 2: "verse N" / "verses N" anywhere in text.
-    // If a number token sequence ends immediately before the "verse" keyword
-    // (e.g. "11 verse seven" or "thirty two verse seven"), treat that number
-    // as the chapter and return ChapterAndVerse.  This fixes the cross-fragment
-    // continuation where the book was pending and the fragment is "<ch> verse <v>".
+    // "verse N" anywhere in the text. A number right before "verse", as in
+    // "11 verse seven" or "thirty two verse seven", is the chapter. This covers
+    // a fragment like "<ch> verse <v>" arriving while the book is pending.
     for i in 0..tokens.len() {
         if let Token::Word(w) = &tokens[i] {
             if w == "verse" || w == "verses" {
                 if let Some((verse, _)) = consume_number(&tokens, i + 1) {
                     if verse > 0 && verse <= 176 {
-                        // Scan from the start for a number whose consumed span
-                        // ends exactly at position i (i.e. the number is the
-                        // token(s) immediately preceding "verse").
+                        // Find a number whose tokens end exactly at "verse".
                         let leading_chapter = (0..i).find_map(|start| {
                             consume_number_at(&tokens, start)
                                 .filter(|&(ch, end)| end == i && ch > 0)
@@ -771,14 +721,14 @@ pub fn try_extract_continuation(text: &str, is_book_only: bool) -> Option<Contin
         }
     }
 
-    // Pattern 3: Bare number at start
+    // A bare number at the start.
     if let Some((num, _)) = consume_number_at(&tokens, 0) {
         if num > 0 && num <= 176 {
             if is_book_only {
-                // After book-only (e.g., "Acts"), bare "3" = chapter
+                // After "Acts", a bare "3" is the chapter.
                 return Some(Continuation::ChapterOnly(num));
             }
-            // After book+chapter (e.g., "Acts 3"), bare "22" = verse
+            // After "Acts 3", a bare "22" is the verse.
             return Some(Continuation::VerseOnly(num));
         }
     }
@@ -924,7 +874,6 @@ mod tests {
 
     #[test]
     fn test_lets_go_to_with_range() {
-        // Issue: "let's go to Genesis 3 verse 2 to verse 3"
         let bm = make_book_match("Genesis", 1, 7);
         let text = "Genesis let's go to chapter 3 verse 2 to verse 3";
         let result = parse_reference(text, &bm).unwrap();
@@ -935,7 +884,6 @@ mod tests {
 
     #[test]
     fn test_genesis_without_chapter_keyword() {
-        // Direct pattern: "Genesis 3 verse 2 to verse 3"
         let bm = make_book_match("Genesis", 1, 7);
         let text = "Genesis 3 verse 2 to verse 3";
         let result = parse_reference(text, &bm).unwrap();
@@ -946,7 +894,7 @@ mod tests {
 
     #[test]
     fn test_book_only_is_chapter_only() {
-        // Pattern: Just book name → chapter-only (held for refinement)
+        // A bare book name is chapter-only.
         let bm = make_book_match("Genesis", 1, 7);
         let text = "Genesis";
         let result = parse_reference(text, &bm).unwrap();
@@ -957,7 +905,6 @@ mod tests {
 
     #[test]
     fn test_book_chapter_is_chapter_only() {
-        // Pattern: "Genesis chapter 3" → chapter-only (held for refinement)
         let bm = make_book_match("Genesis", 1, 7);
         let text = "Genesis chapter 3";
         let result = parse_reference(text, &bm).unwrap();
@@ -968,8 +915,7 @@ mod tests {
 
     #[test]
     fn test_book_number_incomplete() {
-        // Pattern: "Genesis 5" → Genesis 5:0 (incomplete, waiting for verse)
-        // This allows continuation like "verse 16" to complete it to Genesis 5:16
+        // Genesis 5:0 stays pending so a later "verse 16" can complete it.
         let bm = make_book_match("Genesis", 1, 7);
         let text = "Genesis 5";
         let result = parse_reference(text, &bm).unwrap();
@@ -980,7 +926,6 @@ mod tests {
 
     #[test]
     fn test_book_verse_defaults_to_chapter_1() {
-        // Pattern: "Genesis verse 10" → Genesis 1:10
         let bm = make_book_match("Genesis", 1, 7);
         let text = "Genesis verse 10";
         let result = parse_reference(text, &bm).unwrap();
@@ -991,7 +936,6 @@ mod tests {
 
     #[test]
     fn test_john_only_is_chapter_only() {
-        // Pattern: "John" → chapter-only (held for refinement)
         let bm = make_book_match("John", 43, 4);
         let text = "John";
         let result = parse_reference(text, &bm).unwrap();
@@ -1002,7 +946,6 @@ mod tests {
 
     #[test]
     fn test_romans_chapter_8_is_chapter_only() {
-        // Pattern: "Romans chapter 8" → chapter-only (held for refinement)
         let bm = make_book_match("Romans", 45, 6);
         let text = "Romans chapter 8";
         let result = parse_reference(text, &bm).unwrap();
@@ -1013,7 +956,6 @@ mod tests {
 
     #[test]
     fn test_psalms_verse_23_defaults_to_chapter_1() {
-        // Pattern: "Psalms verse 23" → Psalms 1:23
         let bm = make_book_match("Psalms", 19, 6);
         let text = "Psalms verse 23";
         let result = parse_reference(text, &bm).unwrap();
@@ -1024,7 +966,6 @@ mod tests {
 
     #[test]
     fn test_correction_verse_then_chapter() {
-        // Pattern: "Genesis verse 5 sorry chapter 3" → Genesis 3:5
         let bm = make_book_match("Genesis", 1, 7);
         let text = "Genesis verse 5 sorry chapter 3";
         let result = parse_reference(text, &bm).unwrap();
@@ -1035,7 +976,6 @@ mod tests {
 
     #[test]
     fn test_correction_verse_then_chapter_rather() {
-        // Pattern: "Genesis verse 5 chapter 3 rather" → Genesis 3:5
         let bm = make_book_match("Genesis", 1, 7);
         let text = "Genesis verse 5 chapter 3 rather";
         let result = parse_reference(text, &bm).unwrap();
@@ -1046,7 +986,6 @@ mod tests {
 
     #[test]
     fn test_correction_full_reference() {
-        // Pattern: "Genesis chapter 3 verse 5 sorry chapter 3 verse 7" → Genesis 3:7
         let bm = make_book_match("Genesis", 1, 7);
         let text = "Genesis chapter 3 verse 5 sorry chapter 3 verse 7";
         let result = parse_reference(text, &bm).unwrap();
@@ -1057,7 +996,6 @@ mod tests {
 
     #[test]
     fn test_correction_chapter_change() {
-        // Pattern: "Genesis chapter 3 verse 5 I mean chapter 4 verse 7" → Genesis 4:7
         let bm = make_book_match("Genesis", 1, 7);
         let text = "Genesis chapter 3 verse 5 I mean chapter 4 verse 7";
         let result = parse_reference(text, &bm).unwrap();
@@ -1068,7 +1006,6 @@ mod tests {
 
     #[test]
     fn test_correction_verse_only() {
-        // Pattern: "John chapter 3 verse 16 sorry verse 17" → John 3:17
         let bm = make_book_match("John", 43, 4);
         let text = "John chapter 3 verse 16 sorry verse 17";
         let result = parse_reference(text, &bm).unwrap();
@@ -1079,7 +1016,6 @@ mod tests {
 
     #[test]
     fn test_correction_chapter_only() {
-        // Pattern: "Romans chapter 8 sorry chapter 12" → Romans 12:1
         let bm = make_book_match("Romans", 45, 6);
         let text = "Romans chapter 8 sorry chapter 12";
         let result = parse_reference(text, &bm).unwrap();
@@ -1090,7 +1026,6 @@ mod tests {
 
     #[test]
     fn test_incomplete_chapter_keyword() {
-        // Pattern: "Genesis chapter" (incomplete, no number) → chapter-only
         let bm = make_book_match("Genesis", 1, 7);
         let text = "Genesis chapter";
         let result = parse_reference(text, &bm).unwrap();
@@ -1101,7 +1036,6 @@ mod tests {
 
     #[test]
     fn test_incomplete_verse_keyword() {
-        // Pattern: "John verse" (incomplete, no number) → John 1:1
         let bm = make_book_match("John", 43, 4);
         let text = "John verse";
         let result = parse_reference(text, &bm).unwrap();
@@ -1110,7 +1044,7 @@ mod tests {
         assert_eq!(result.verse_end, None);
     }
 
-    // ========== Continuation Extraction Tests ==========
+    // try_extract_continuation
 
     #[test]
     fn test_continuation_chapter_and_verse() {
@@ -1150,7 +1084,6 @@ mod tests {
 
     #[test]
     fn test_continuation_bare_number_book_only() {
-        // After book-only detection, bare number = chapter
         assert_eq!(
             try_extract_continuation("3", true),
             Some(Continuation::ChapterOnly(3))
@@ -1163,7 +1096,6 @@ mod tests {
 
     #[test]
     fn test_continuation_bare_number_with_chapter() {
-        // After book+chapter detection, bare number = verse
         assert_eq!(
             try_extract_continuation("22", false),
             Some(Continuation::VerseOnly(22))

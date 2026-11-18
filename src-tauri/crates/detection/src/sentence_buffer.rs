@@ -1,19 +1,14 @@
 use std::time::Instant;
 
-/// Default timeout: flush the buffer if no new text arrives within 3 seconds.
+/// Flush if no new text arrives for this long.
 const DEFAULT_FLUSH_TIMEOUT_MS: u128 = 3000;
 
-/// Accumulates transcript fragments into complete sentences before
-/// passing them to the detection pipeline.
+/// Joins transcript fragments into whole sentences before detection runs.
 ///
-/// Deepgram sends many small `is_final` chunks per utterance. Running
-/// detection on each fragment produces worse results than running on
-/// complete sentences. This buffer:
-///
-/// 1. Accumulates `is_final` text fragments.
-/// 2. Flushes when sentence-ending punctuation (`.!?`) is detected.
-/// 3. Flushes on timeout if no punctuation arrives (fallback).
-/// 4. Flushes on `speech_final` signal (Deepgram utterance boundary).
+/// Deepgram sends many small `is_final` chunks per utterance, and detection
+/// does worse on fragments than on full sentences. The buffer flushes when
+/// the text ends in `.`, `!` or `?`, when Deepgram sends `speech_final`, or
+/// after a timeout if no punctuation ever comes.
 #[derive(Debug)]
 pub struct SentenceBuffer {
     buffer: String,
@@ -30,8 +25,7 @@ impl SentenceBuffer {
         }
     }
 
-    /// Append a transcript fragment. Returns the flushed sentence if a
-    /// sentence boundary was detected, or None if still accumulating.
+    /// Adds a fragment. Returns the sentence if this fragment ended one.
     pub fn append(&mut self, text: &str) -> Option<String> {
         if text.is_empty() {
             return None;
@@ -43,7 +37,6 @@ impl SentenceBuffer {
         self.buffer.push_str(text);
         self.last_append = Some(Instant::now());
 
-        // Check for sentence-ending punctuation
         let trimmed = self.buffer.trim_end();
         if trimmed.ends_with('.') || trimmed.ends_with('!') || trimmed.ends_with('?') {
             return Some(self.flush());
@@ -52,9 +45,8 @@ impl SentenceBuffer {
         None
     }
 
-    /// Check if the buffer should be flushed due to timeout.
-    /// Call this periodically (e.g., on each event loop iteration).
-    /// Returns the buffered text if timeout exceeded, None otherwise.
+    /// Returns the buffered text if the timeout has passed since the last
+    /// append. Call it on every event loop pass.
     pub fn check_timeout(&mut self) -> Option<String> {
         if self.buffer.is_empty() {
             return None;
@@ -67,8 +59,7 @@ impl SentenceBuffer {
         None
     }
 
-    /// Force-flush the buffer (e.g., on `speech_final` signal).
-    /// Returns the buffered text, or None if empty.
+    /// Flushes now, for example on `speech_final`.
     pub fn force_flush(&mut self) -> Option<String> {
         if self.buffer.is_empty() {
             return None;
@@ -76,7 +67,6 @@ impl SentenceBuffer {
         Some(self.flush())
     }
 
-    /// Returns true if the buffer has accumulated text.
     pub fn has_content(&self) -> bool {
         !self.buffer.is_empty()
     }
@@ -149,12 +139,10 @@ mod tests {
     #[test]
     fn test_speech_final_flush_mid_stream() {
         let mut buf = SentenceBuffer::new();
-        // No punctuation → still accumulating…
         assert!(buf.append("for God so loved").is_none());
-        // …but the provider's speech_final (utterance boundary) must flush.
+        // speech_final flushes even without punctuation.
         let flushed = buf.force_flush().expect("speech_final must flush");
         assert_eq!(flushed, "for God so loved");
-        // Buffer restarts clean for the next utterance.
         assert!(!buf.has_content());
         assert!(buf.append("the world.").is_some());
     }

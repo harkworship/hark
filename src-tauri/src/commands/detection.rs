@@ -16,7 +16,7 @@ pub(crate) const FTS5_RANK0_CONFIDENCE: f64 = 0.75;
 /// Confidence decrease per FTS5 rank position.
 pub(crate) const FTS5_CONFIDENCE_DECAY: f64 = 0.04;
 
-/// FTS5 results below this confidence are not included.
+/// Drop FTS5 results below this confidence.
 pub(crate) const FTS5_MIN_CONFIDENCE: f64 = 0.50;
 
 /// Serializable detection result for the frontend
@@ -32,7 +32,8 @@ pub struct DetectionResult {
     pub source: String,
     pub auto_queued: bool,
     pub transcript_snippet: String,
-    /// True when detected from a chapter-only reference (verse defaults to 1, may be refined).
+    /// True when the reference named only a chapter. The verse defaults to 1
+    /// and may be refined later.
     pub is_chapter_only: bool,
 }
 
@@ -47,21 +48,22 @@ fn source_to_string(source: &hark_detection::DetectionSource) -> String {
 /// Resolve a detection to a full verse result using the database.
 ///
 /// Resolution order:
-/// 1. By `verse_id` (semantic detections with DB primary key)
-/// 2. By `book_number/chapter/verse_start` with active translation (direct + FTS5 detections)
-/// 3. Fallback to unresolved VerseRef fields (no DB available)
+/// 1. By `verse_id`, for semantic detections that carry the DB primary key.
+/// 2. By `book_number/chapter/verse_start` in the active translation, for
+///    direct and FTS5 detections.
+/// 3. The unresolved `VerseRef` fields, when no DB is available.
 pub fn to_result(state: &AppState, merged: &MergedDetection) -> DetectionResult {
     let vr = &merged.detection.verse_ref;
     let vid = merged.detection.verse_id;
 
     let resolved = state.bible_db.as_ref().and_then(|db| {
-        // Try verse_id first (vector-based semantic detections)
+        // Vector-based semantic detections carry a verse_id.
         if let Some(id) = vid {
             if let Ok(Some(v)) = db.get_verse_by_id(id) {
                 return Some(v);
             }
         }
-        // Fall back to book/chapter/verse lookup (direct + FTS5 detections)
+        // Direct and FTS5 detections need a book/chapter/verse lookup.
         if vr.book_number > 0 && vr.chapter > 0 && vr.verse_start > 0 {
             if let Ok(Some(v)) = db.get_verse(state.active_translation_id, vr.book_number, vr.chapter, vr.verse_start) {
                 return Some(v);
@@ -134,10 +136,10 @@ pub fn detection_status(
     })
 }
 
-/// Update the AI acceleration preference ("auto" | "cpu"). Mirrors the
-/// frontend setting. Whisper picks this up on the next transcription start;
-/// the embedder reads the persisted store at app boot (changing it for the
-/// embedder needs an app restart — the settings UI says so).
+/// Update the AI acceleration preference, "auto" or "cpu". It mirrors the
+/// frontend setting. Whisper uses the new value the next time transcription
+/// starts. The embedder only reads the persisted store at app boot, so it
+/// needs a restart, and the settings UI tells the user that.
 #[expect(clippy::unnecessary_wraps, reason = "Tauri command IPC contract returns Result")]
 #[tauri::command]
 pub fn set_ai_acceleration(
@@ -154,7 +156,7 @@ pub fn set_ai_acceleration(
     Ok(())
 }
 
-/// Toggle paraphrase detection (synonym expansion) on/off
+/// Turn paraphrase detection, which expands synonyms, on or off.
 #[expect(clippy::unnecessary_wraps, reason = "Tauri command IPC contract returns Result")]
 #[tauri::command]
 pub fn toggle_paraphrase_detection(
@@ -196,16 +198,16 @@ pub fn semantic_search(
 ) -> Result<Vec<SemanticSearchResult>, String> {
     let k = limit.unwrap_or(10);
 
-    // Lock pipeline for vector search (may be slow if ONNX runs)
+    // Lock the pipeline for vector search. This can be slow when ONNX runs.
     let vector_results = {
         let mut pipeline = lock_or_recover(&pipeline_state);
         if !pipeline.has_semantic() {
-            return Err("Semantic search not available — model or embeddings not loaded".into());
+            return Err("Semantic search not available. The model or embeddings not loaded".into());
         }
         pipeline.semantic_search(&query, k)
     }; // Pipeline lock dropped
 
-    // Lock AppState for DB lookups only (fast)
+    // Lock AppState only for the DB lookups, which are fast.
     let app_state = lock_or_recover(&state);
 
     let mut results: Vec<SemanticSearchResult> = vector_results
@@ -228,7 +230,8 @@ pub fn semantic_search(
         })
         .collect();
 
-    // FTS5 BM25 across all English translations — resolve to active translation
+    // FTS5 BM25 searches every English translation. Hits are shown in the
+    // active translation.
     if let Some(ref db) = app_state.bible_db {
         let fts_results = db.search_verses_bm25(&query, k).unwrap_or_default();
         let seen: HashSet<(i32, i32, i32)> = results
@@ -243,7 +246,6 @@ pub fn semantic_search(
                 if similarity < FTS5_MIN_CONFIDENCE {
                     break;
                 }
-                // Resolve to active translation text
                 if let Ok(Some(v)) = db.get_verse(
                     app_state.active_translation_id,
                     fts.book_number,
@@ -264,7 +266,7 @@ pub fn semantic_search(
         }
     }
 
-    // Ensure highest similarity is always first
+    // Highest similarity first.
     results.sort_by(|a, b| b.similarity.partial_cmp(&a.similarity).unwrap_or(std::cmp::Ordering::Equal));
 
     Ok(results)

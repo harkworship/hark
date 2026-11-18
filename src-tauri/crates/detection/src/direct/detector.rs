@@ -7,7 +7,7 @@ use super::fuzzy;
 use super::parser;
 use crate::types::{Detection, DetectionSource, VerseRef};
 
-/// Translation command patterns — maps spoken phrases to translation abbreviations.
+/// Spoken phrases that switch translation, mapped to the translation abbreviation.
 const TRANSLATION_COMMANDS: &[(&str, &str)] = &[
     // NIV
     ("give me niv", "NIV"),
@@ -142,7 +142,7 @@ const TRANSLATION_COMMANDS: &[(&str, &str)] = &[
     ("message version", "MSG"),
     ("message translation", "MSG"),
     ("message bible", "MSG"),
-    // HCSB (Holman Christian Standard Bible) - must come before CSB to avoid substring matches
+    // HCSB (Holman Christian Standard Bible). Must come before CSB, which is a substring.
     ("give me hcsb", "HCSB"),
     ("read in hcsb", "HCSB"),
     ("switch to hcsb", "HCSB"),
@@ -164,7 +164,7 @@ const TRANSLATION_COMMANDS: &[(&str, &str)] = &[
     ("christian standard bible", "CSB"),
     ("christian standard", "CSB"),
     ("in christian standard", "CSB"),
-    // NRSV (New Revised Standard Version) - must come before RSV to avoid substring matches
+    // NRSV (New Revised Standard Version). Must come before RSV, which is a substring.
     ("give me nrsv", "NRSV"),
     ("read in nrsv", "NRSV"),
     ("switch to nrsv", "NRSV"),
@@ -226,8 +226,8 @@ const TRANSLATION_COMMANDS: &[(&str, &str)] = &[
     ("in good news", "GNT"),
 ];
 
-/// Maximum chapter count per book (`book_number` 1-66).
-/// Used to reject impossible references like "Mark 30:1" (Mark has 16 chapters).
+/// Chapter count per book, indexed by `book_number` 1 to 66. Rejects
+/// impossible references like "Mark 30:1", since Mark has 16 chapters.
 const MAX_CHAPTERS: [i32; 67] = [
     0,  // index 0 unused
     50, // 1  Genesis
@@ -298,7 +298,6 @@ const MAX_CHAPTERS: [i32; 67] = [
     22, // 66 Revelation
 ];
 
-/// Check if a book/chapter combination is valid.
 fn is_valid_reference(book_number: i32, chapter: i32) -> bool {
     if !(1..=66).contains(&book_number) {
         return false;
@@ -308,12 +307,12 @@ fn is_valid_reference(book_number: i32, chapter: i32) -> bool {
     chapter >= 1 && chapter <= max_ch
 }
 
-/// Global upper bound on verse numbers — Psalm 119 (176 verses) is the longest chapter.
-/// Applied as a coarse filter; per-chapter verse counts are not validated.
+/// Upper bound on any verse number. Psalm 119 is the longest chapter at 176
+/// verses. This is a coarse filter. Verse counts per chapter aren't checked.
 const MAX_VERSE: i32 = 176;
 
-/// Reject impossible verse numbers and self-inconsistent ranges.
-/// Returns false when the reference should be dropped entirely.
+/// Returns false if the verse number is impossible and the reference should
+/// be dropped. A bad range end is cleared instead.
 fn sanitize_verse_range(verse_ref: &mut VerseRef) -> bool {
     if verse_ref.verse_start > MAX_VERSE {
         return false;
@@ -326,9 +325,9 @@ fn sanitize_verse_range(verse_ref: &mut VerseRef) -> bool {
     true
 }
 
-/// Scripture-intro phrases strong enough to LICENSE an ambiguous book name
-/// that directly follows them ("turn to Acts", "the book of Numbers").
-/// Stripped before parsing AND recorded with the text that follows.
+/// Scripture intro phrases strong enough to license an ambiguous book name
+/// right after them, as in "turn to Acts" or "the book of Numbers". They are
+/// stripped before parsing, and the text after each one is recorded.
 const STRONG_CUE_PHRASES: &[&str] = &[
     "please open your bibles to",
     "let us turn to",
@@ -346,8 +345,8 @@ const STRONG_CUE_PHRASES: &[&str] = &[
     "turn in your bible to",
 ];
 
-/// Filler phrases stripped before parsing but too generic to license an
-/// ambiguous book ("reading from John" may be a person, not the gospel).
+/// Filler phrases stripped before parsing. They are too generic to license an
+/// ambiguous book, since "reading from John" may mean a person.
 const WEAK_FILLER_PHRASES: &[&str] = &[
     "we read in",
     "let's read",
@@ -358,18 +357,16 @@ const WEAK_FILLER_PHRASES: &[&str] = &[
     "let's go to",
 ];
 
-/// Find `needle` (pure ASCII) at a word boundary in `haystack`, ASCII-case-
-/// insensitively. Boundary = start/end of string or a non-alphanumeric byte
-/// on each side. Prevents "turn to" matching inside "return to".
+/// Find the ASCII `needle` in `haystack` at a word boundary, ignoring ASCII
+/// case. A boundary is the start or end of the string or a non-alphanumeric
+/// byte. This keeps "turn to" from matching inside "return to".
 ///
-/// Returns the byte offset of the first match. Because the needle is ASCII,
-/// any returned offset (and offset + `needle.len()`) is a valid UTF-8 char
-/// boundary in `haystack`, so it is safe to slice with — unlike offsets found
-/// in a `to_lowercase()` copy, whose byte positions can differ from the
-/// original (some chars change byte length when lowercased, e.g. 'ẞ' → 'ß').
+/// Returns the byte offset of the first match. The needle is ASCII, so the
+/// offset and offset + `needle.len()` are always char boundaries and safe to
+/// slice with. Offsets from a `to_lowercase()` copy are not, because some
+/// chars change byte length when lowercased, like 'ẞ' to 'ß'.
 ///
-/// `pub(crate)` — shared with the songs module, which needs the same
-/// word-boundary ASCII search to locate hymn words and singing-cue phrases.
+/// The songs module uses this too, to find hymn words and singing cues.
 pub(crate) fn find_ascii_ci_word(haystack: &str, needle: &str) -> Option<usize> {
     let h = haystack.as_bytes();
     let n = needle.as_bytes();
@@ -393,41 +390,36 @@ pub(crate) fn find_ascii_ci_word(haystack: &str, needle: &str) -> Option<usize> 
     None
 }
 
-/// Result of transcript cleaning: the stripped text plus, for each STRONG
-/// cue phrase found, the snippet (up to three words) that directly followed
-/// it — the only place a cue-licensed book name may live.
+/// Output of [`clean_transcript`]. Holds the stripped text and, for each strong
+/// cue phrase, the up to three words that came right after it. A cue only
+/// licenses a book name found there.
 struct CleanedTranscript {
     text: String,
-    /// Lowercase-insensitive comparison happens at the call site; these are
-    /// verbatim snippets of the text that followed each strong cue.
+    /// Verbatim text after each strong cue. The caller compares it
+    /// case-insensitively.
     cue_targets: Vec<String>,
 }
 
-/// Strip sermon intro cue phrases from transcript text so they do not confuse
-/// the Aho-Corasick automaton or the parser, and capture, for each STRONG cue,
-/// the snippet that directly followed it.
+/// Strip sermon intro phrases so they don't confuse the book matcher or the
+/// parser.
 ///
-/// Performs word-boundary-checked, case-insensitive removal of each phrase in
-/// [`STRONG_CUE_PHRASES`] and [`WEAK_FILLER_PHRASES`], plus a special pattern
-/// for "look at" when followed by what looks like a book name (starts with an
-/// uppercase letter). Only strong phrases record a `cue_target` — the up-to-
-/// three-word snippet that follows them — which downstream licenses priming
-/// for book names that are otherwise common English words, but ONLY when the
-/// matched book name is adjacent to (begins) that snippet.
+/// Removes each phrase in [`STRONG_CUE_PHRASES`] and [`WEAK_FILLER_PHRASES`]
+/// at word boundaries, ignoring case. "look at" is also removed when the next
+/// word starts with an uppercase letter. Only strong phrases record a
+/// `cue_target`, the three or so words after the phrase. Later, a book name
+/// that is also a common English word may prime only if it starts one of
+/// these snippets.
 fn clean_transcript(text: &str) -> CleanedTranscript {
     let mut result = text.to_string();
     let mut cue_targets: Vec<String> = Vec::new();
 
-    // Remove STRONG cue phrases (ASCII-case-insensitive, word-boundary-checked,
-    // searched in place so offsets always refer to `result` itself). After each
-    // removal, record the snippet that now begins at `pos` — the only place a
-    // cue-licensed book name may live.
+    // Search `result` in place so offsets always refer to it. After each
+    // removal, record the snippet that now starts at `pos`.
     for phrase in STRONG_CUE_PHRASES {
         while let Some(pos) = find_ascii_ci_word(&result, phrase) {
             result.replace_range(pos..pos + phrase.len(), "");
-            // `pos` is a former ASCII-match position; after replace_range it is
-            // still a valid char boundary because the removed range was ASCII
-            // and what follows is unchanged.
+            // `pos` is still a char boundary because the removed range was
+            // ASCII and the text after it is unchanged.
             let snippet: String = result[pos..]
                 .split_whitespace()
                 .take(3)
@@ -439,34 +431,29 @@ fn clean_transcript(text: &str) -> CleanedTranscript {
         }
     }
 
-    // Remove WEAK filler phrases — stripped so they don't confuse the matcher,
-    // but never license an ambiguous book (no capture).
+    // Weak fillers are removed but never license a book, so nothing is recorded.
     for phrase in WEAK_FILLER_PHRASES {
         while let Some(pos) = find_ascii_ci_word(&result, phrase) {
             result.replace_range(pos..pos + phrase.len(), "");
         }
     }
 
-    // Handle "look at" only when followed by a word starting with an uppercase
-    // letter (heuristic for a book name). This is a WEAK removal: it strips the
-    // filler but does NOT license the following book ("look at John" may be a
-    // person), so it captures no cue_target.
+    // Strip "look at" only when the next word is capitalized and so might be a
+    // book. It's a weak filler, because "look at John" may mean a person.
     let mut search_from = 0;
     while let Some(rel) = find_ascii_ci_word(&result[search_from..], "look at") {
         let pos = search_from + rel;
         let after_pos = pos + "look at".len();
         let trimmed = result[after_pos..].trim_start();
         if trimmed.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
-            // Remove "look at" (keep the rest including the book name)
             result.replace_range(pos..after_pos, "");
             search_from = pos;
         } else {
-            // Not followed by a book-like word — skip past this occurrence
             search_from = after_pos;
         }
     }
 
-    // Collapse multiple spaces and trim (existing logic, unchanged)
+    // Collapse runs of spaces left by the removals.
     let mut prev_space = false;
     let collapsed: String = result
         .chars()
@@ -489,11 +476,11 @@ fn clean_transcript(text: &str) -> CleanedTranscript {
     }
 }
 
-/// How long to wait for an incomplete reference to be completed (15 seconds).
-/// Preachers often pause between book name and chapter/verse.
+/// How long an incomplete reference waits for its verse. Preachers often
+/// pause between the book name and the chapter or verse.
 const INCOMPLETE_REF_TIMEOUT_MS: u128 = 15_000;
 
-/// How long a trailing spoken ordinal stays usable for a family name (10 s).
+/// How long a trailing spoken ordinal stays usable for a family name.
 const PENDING_ORDINAL_TIMEOUT_MS: u128 = 10_000;
 
 /// An incomplete reference waiting for verse completion.
@@ -501,24 +488,14 @@ const PENDING_ORDINAL_TIMEOUT_MS: u128 = 10_000;
 struct IncompleteRef {
     verse_ref: VerseRef,
     timestamp: Instant,
-    /// When true, the chapter field is a default (1), not explicitly spoken.
-    /// Bare numbers should be interpreted as chapter, not verse.
+    /// True when the chapter is the default 1 rather than spoken. A bare
+    /// number is then read as the chapter, not the verse.
     chapter_is_default: bool,
     /// Edit distance of the originating book match (0 = exact).
     fuzzy_distance: usize,
 }
 
-/// Main orchestrator for direct Bible reference detection.
-///
-/// Uses Aho-Corasick automaton for fast book name matching, then parses
-/// chapter:verse patterns (both numeric and spoken forms) and maintains
-/// context for resolving partial references.
-///
-/// Supports incomplete reference handling: when a chapter-only reference
-/// is detected (e.g., "Genesis 3"), it's held for up to 5 seconds waiting
-/// for a verse completion (e.g., "verse 16"). If no completion arrives,
-/// the chapter-only reference is emitted defaulting to verse 1.
-/// Phrases that indicate the user wants to go back to a previous verse.
+/// Phrases asking to go back to the previous verse.
 const PREVIOUS_VERSE_PHRASES: &[&str] = &[
     "previous verse",
     "last verse",
@@ -529,15 +506,23 @@ const PREVIOUS_VERSE_PHRASES: &[&str] = &[
     "repeat that verse",
 ];
 
+/// Finds spoken Bible references like "John 3:16" or "Psalm thirty two verse
+/// one".
+///
+/// Book names come from an Aho-Corasick automaton with a fuzzy fallback. The
+/// parser then reads the chapter and verse, and recent context fills in
+/// partial references. A chapter-only reference such as "Genesis 3" isn't
+/// emitted. It waits up to `INCOMPLETE_REF_TIMEOUT_MS` for a later fragment
+/// like "verse 16" and is dropped if none comes.
 pub struct DirectDetector {
     matcher: BookMatcher,
     context: ReferenceContext,
-    /// Pending incomplete reference waiting for verse completion.
+    /// A chapter-only reference waiting for its verse.
     incomplete: Option<IncompleteRef>,
-    /// Recently detected verses for "previous verse" navigation (most recent first).
+    /// Recent verses for "previous verse" commands, newest first.
     recent_detections: VecDeque<VerseRef>,
-    /// A trailing spoken ordinal ("turn with me to second" | "Corinthians...")
-    /// remembered briefly so a family name in the next fragment can resolve.
+    /// A spoken ordinal that ended the last fragment, as in "turn with me to
+    /// second". A family name like "Corinthians" in the next fragment uses it.
     pending_ordinal: Option<(i32, Instant)>,
 }
 
@@ -552,20 +537,20 @@ impl DirectDetector {
         }
     }
 
-    /// Recent detections for context tracking.
+    /// Recent verses, newest first.
     pub fn recent_detections(&self) -> &VecDeque<VerseRef> {
         &self.recent_detections
     }
 
-    /// Check if the transcript contains a translation switching command.
-    /// Returns the translation abbreviation if found (e.g., "NIV", "ESV").
+    /// Return the translation abbreviation, such as "NIV", if the transcript
+    /// asks to switch translation.
     ///
-    /// Matches both full phrases ("new international version") and bare
-    /// abbreviations ("NIV", "AMP") as standalone words.
+    /// Matches full phrases like "new international version" and bare
+    /// abbreviations like "NIV" as standalone words.
     pub fn detect_translation_command(&self, text: &str) -> Option<String> {
         let lower = text.to_lowercase();
 
-        // First check full phrases (higher confidence)
+        // Full phrases first, since they're more reliable.
         for (pattern, abbrev) in TRANSLATION_COMMANDS {
             if lower.contains(pattern) {
                 log::info!("[DET-DIRECT] Translation command detected: {abbrev}");
@@ -573,8 +558,6 @@ impl DirectDetector {
             }
         }
 
-        // Then check bare abbreviations as standalone words
-        // Split into words and check each against known abbreviations
         let words: Vec<&str> = lower.split_whitespace()
             .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
             .collect();
@@ -610,31 +593,23 @@ impl DirectDetector {
         None
     }
 
-    /// Detect Bible references in the given transcript text.
-    ///
-    /// Returns a list of Detection objects for each reference found.
+    /// Detect Bible references in a transcript fragment.
     pub fn detect(&mut self, text: &str) -> Vec<Detection> {
-        // Step 0: Clean filler phrases from the transcript
         let cleaned = clean_transcript(text);
-        // Disjoint field borrows: `cue_targets` and `text` reference different
-        // fields of `cleaned`, so both immutable borrows coexist fine.
         let cue_targets = &cleaned.cue_targets;
         let text = &cleaned.text;
 
         let mut detections = Vec::new();
 
-        // Step 0b: Check for "previous verse" / "last verse" navigation commands
         if let Some(prev_detection) = self.check_previous_verse_command(text) {
             detections.push(prev_detection);
             return detections;
         }
 
-        // Step 0c: Check if there's a pending incomplete reference.
-        // Try to complete it with chapter/verse continuation, or expire on timeout.
+        // Try to complete a pending incomplete reference, or expire it.
         if let Some(ref incomplete) = self.incomplete.clone() {
             let elapsed = incomplete.timestamp.elapsed().as_millis();
             if elapsed > INCOMPLETE_REF_TIMEOUT_MS {
-                // Timeout: clean up pending state (EDGE-02).
                 self.incomplete = None;
             } else if let Some(cont) =
                 parser::try_extract_continuation(text, incomplete.chapter_is_default)
@@ -658,8 +633,8 @@ impl DirectDetector {
                             self.context.update(&completed);
                         }
                         self.incomplete = None;
-                        // A resolved reference consumes any pending ordinal —
-                        // it referred to this utterance, not a later family name.
+                        // The pending ordinal belonged to this reference, not
+                        // to a later family name.
                         self.pending_ordinal = None;
                         return detections;
                     }
@@ -680,13 +655,13 @@ impl DirectDetector {
                             self.context.update(&completed);
                         }
                         self.incomplete = None;
-                        // A resolved reference consumes any pending ordinal —
-                        // it referred to this utterance, not a later family name.
+                        // The pending ordinal belonged to this reference, not
+                        // to a later family name.
                         self.pending_ordinal = None;
                         return detections;
                     }
                     parser::Continuation::ChapterOnly(ch) => {
-                        // Update chapter, reset timeout, keep waiting for verse.
+                        // Take the chapter, restart the timer, keep waiting.
                         let mut updated = incomplete.verse_ref.clone();
                         updated.chapter = ch;
                         self.incomplete = Some(IncompleteRef {
@@ -696,16 +671,15 @@ impl DirectDetector {
                             fuzzy_distance: incomplete.fuzzy_distance,
                         });
                         self.context.update(&updated);
-                        // Fall through to book matcher (text may also contain a new book)
+                        // Fall through, since the text may also name a new book.
                     }
                 }
             }
         }
 
-        // Step 1: Find all book name matches using Aho-Corasick
         let book_matches = self.matcher.find_books(text);
 
-        // Step 1b: If the automaton found nothing, try fuzzy matching as fallback
+        // Fall back to fuzzy matching when the automaton finds nothing.
         let fuzzy_matches: Vec<BookMatch>;
         let effective_matches: &[BookMatch] = if book_matches.is_empty() {
             fuzzy_matches = fuzzy::fuzzy_find_books(text, self.context.recent_book())
@@ -723,9 +697,9 @@ impl DirectDetector {
             &book_matches
         };
 
-        // Step 1c: bare family name ("Corinthians 5 17"). Resolve via a
-        // pending spoken ordinal or recent context; otherwise drop — never
-        // guess between numbered books.
+        // A bare family name like "Corinthians 5 17" resolves through a
+        // pending ordinal or recent context. Otherwise it's dropped, because
+        // guessing between numbered books is worse than showing nothing.
         let family_match: Vec<BookMatch>;
         let effective_matches: &[BookMatch] = if effective_matches.is_empty() {
             family_match = self.resolve_family_mention(text);
@@ -734,19 +708,15 @@ impl DirectDetector {
             effective_matches
         };
 
-        // Step 2 & 3: Parse references and resolve context
         for book_match in effective_matches {
             if let Some(verse_ref) = parser::parse_reference(text, book_match) {
-                // Resolve any partial references using context
                 let resolved = self.context.resolve(&verse_ref);
 
-                // Skip if we couldn't resolve to a meaningful reference
                 if resolved.book_number == 0 || resolved.chapter == 0 {
                     self.context.update(&verse_ref);
                     continue;
                 }
 
-                // Skip impossible references (e.g., "Mark 30:1" — Mark has 16 chapters)
                 if resolved.chapter > 0 && !is_valid_reference(resolved.book_number, resolved.chapter) {
                     continue;
                 }
@@ -756,23 +726,17 @@ impl DirectDetector {
                     continue;
                 }
 
-                // The text this match actually covered (alias form, e.g. "acts").
-                // A strong cue licenses ONLY the book that directly follows it.
-                // Computed once here because BOTH the chapter-only priming gate
-                // and the full-reference fuzzy-ambiguous gate consult it.
+                // A strong cue licenses only the book right after it. Both
+                // gates below use this.
                 let matched_text = &text[book_match.start..book_match.end];
                 let cue_licensed = cue_targets
                     .iter()
                     .any(|target| find_ascii_ci_word(target, matched_text) == Some(0));
 
-                // Chapter-only: hold for refinement, don't emit yet.
-                // The full reference (with verse) will arrive when the user
-                // finishes speaking and will be emitted then.
+                // Hold a chapter-only reference until the verse arrives.
                 if resolved.verse_start == 0 {
-                    // Detect if chapter was explicitly spoken or defaulted.
                     let after_book = text[book_match.end..].trim();
-                    // First word after the book name, stripped to its
-                    // alphanumeric core and lowercased (so "Six," → "six").
+                    // Lowercased and stripped of punctuation, so "Six," is "six".
                     let first_word_after = after_book
                         .split_whitespace()
                         .next()
@@ -786,14 +750,14 @@ impl DirectDetector {
                             || first_word_after == "chapter"
                             || parser::parse_spoken_number(&first_word_after).is_some();
 
-                    // Cue gate: common-word book names never prime on a bare
-                    // mention ("random acts", "the numbers"). An adjacent strong
-                    // cue or an explicit chapter licenses priming.
+                    // Book names that are common words, as in "random acts" or
+                    // "the numbers", need an adjacent strong cue or a spoken
+                    // chapter before they prime.
                     if !cue_licensed
                         && !has_explicit_chapter
                         && super::books::is_ambiguous_book(resolved.book_number)
                     {
-                        continue; // no incomplete, no context update
+                        continue;
                     }
 
                     self.incomplete = Some(IncompleteRef {
@@ -806,9 +770,9 @@ impl DirectDetector {
                     continue;
                 }
 
-                // A fuzzy-guessed ambiguous book with no cue is conversation,
-                // not scripture — even when numbers follow ("number one, two"
-                // must not become Numbers 1:2).
+                // A fuzzy match to an ambiguous book with no cue is
+                // conversation, even when numbers follow. "number one, two"
+                // must not become Numbers 1:2.
                 if book_match.distance > 0
                     && super::books::is_ambiguous_book(resolved.book_number)
                     && !cue_licensed
@@ -816,7 +780,6 @@ impl DirectDetector {
                     continue;
                 }
 
-                // Full reference — also clear any pending incomplete
                 self.incomplete = None;
 
                 let confidence = compute_confidence(&resolved, book_match.distance);
@@ -838,36 +801,27 @@ impl DirectDetector {
                     is_chapter_only: false,
                 };
 
-                // Track in recent detections for "previous verse" support
                 self.push_recent(&resolved);
 
                 detections.push(detection);
                 self.context.update(&resolved);
-                // A resolved reference consumes any pending ordinal — it
-                // referred to this utterance, not a later family name.
+                // The pending ordinal belonged to this reference.
                 self.pending_ordinal = None;
             }
         }
 
-        // Remember a trailing ordinal ("...turn with me to second") so a
-        // family name arriving in the next fragment resolves to the right
-        // numbered book.
         self.remember_trailing_ordinal(text);
 
         detections
     }
 
-    /// If the (already-cleaned) text ends in an unambiguous spoken ordinal,
-    /// remember it briefly so a bare family name in the next fragment can
-    /// resolve to the right numbered book ("...turn with me to second" |
-    /// "Corinthians 5 17").
+    /// If the cleaned text ends in "first", "second" or "third", remember it
+    /// for a short time. A bare family name in the next fragment then resolves
+    /// to the right book, as in "turn with me to second" then "Corinthians 5 17".
     ///
-    /// Only the spelled-out ordinal words "first"/"second"/"third" arm an
-    /// ordinal. Bare digits and count words ("one"/"two"/"three", "1"/"2"/"3",
-    /// "1st"/"2nd"/"3rd") are deliberately excluded: they arm false ordinals
-    /// from clock times ("the meeting is at 2"), chapter numbers ("Genesis 2"),
-    /// and list counting ("point number two") — none of which name a numbered
-    /// book.
+    /// Digits, "1st", and count words like "two" don't count. They show up in
+    /// clock times ("at 2"), chapters ("Genesis 2") and lists ("point number
+    /// two") far more often than as book ordinals.
     fn remember_trailing_ordinal(&mut self, text: &str) {
         let Some(last_word) = text.split_whitespace().last() else {
             return;
@@ -887,15 +841,14 @@ impl DirectDetector {
         }
     }
 
-    /// Find a bare family name and resolve it to a concrete numbered book
-    /// using a pending ordinal or recent context. Returns at most one match.
+    /// Find a bare family name and resolve it to one numbered book using a
+    /// pending ordinal or recent context. Returns at most one match.
     fn resolve_family_mention(&mut self, text: &str) -> Vec<BookMatch> {
         for (family, members) in super::books::FAMILY_NAMES {
             let Some(pos) = find_ascii_ci_word(text, family) else {
                 continue;
             };
-            // A bare family word ("Peter denied him...") is a person, not a
-            // book. Require same-fragment evidence: a digit, the word
+            // "Peter denied him" is about a person. Require a digit, the word
             // "chapter", or a spoken number right after the family name.
             let after = text[pos + family.len()..].trim_start();
             let first_word_after = after
@@ -910,9 +863,8 @@ impl DirectDetector {
                 || first_word_after == "chapter"
                 || parser::parse_spoken_number(&first_word_after).is_some();
             if !has_evidence {
-                continue; // drop the mention; keep pending_ordinal for a later evidenced fragment
+                continue; // keep pending_ordinal for a later fragment
             }
-            // Pending ordinal from the previous fragment?
             let from_ordinal = self.pending_ordinal.and_then(|(n, at)| {
                 if at.elapsed().as_millis() <= PENDING_ORDINAL_TIMEOUT_MS {
                     usize::try_from(n - 1).ok().and_then(|idx| members.get(idx).copied())
@@ -920,14 +872,14 @@ impl DirectDetector {
                     None
                 }
             });
-            // Otherwise: a recently active book of the same family.
+            // Otherwise use a recent book from the same family.
             let book_number = from_ordinal.or_else(|| {
                 self.context
                     .recent_book()
                     .filter(|recent| members.contains(recent))
             });
             let Some(book_number) = book_number else {
-                continue; // no evidence — drop the mention
+                continue;
             };
             self.pending_ordinal = None;
             let book_name = super::books::BOOKS
@@ -946,7 +898,7 @@ impl DirectDetector {
         Vec::new()
     }
 
-    /// Check if text contains a "previous verse" / "last verse" command.
+    /// Re-emit the latest verse if the text asks for the previous one.
     fn check_previous_verse_command(&self, text: &str) -> Option<Detection> {
         let lower = text.to_lowercase();
         for phrase in PREVIOUS_VERSE_PHRASES {
@@ -972,9 +924,8 @@ impl DirectDetector {
         None
     }
 
-    /// Push a verse ref to the recent detections queue (max 5).
+    /// Keeps the 5 most recent verses.
     fn push_recent(&mut self, verse_ref: &VerseRef) {
-        // Don't push duplicates of the most recent
         if let Some(front) = self.recent_detections.front() {
             if front.book_number == verse_ref.book_number
                 && front.chapter == verse_ref.chapter
@@ -989,7 +940,6 @@ impl DirectDetector {
         }
     }
 
-    /// Build a Detection from a resolved `VerseRef`.
     #[expect(clippy::unused_self, reason = "method kept on self for future extensibility")]
     fn make_direct_detection(
         &self,
@@ -1024,23 +974,21 @@ impl Default for DirectDetector {
 }
 
 
-/// Confidence for a single-edit fuzzy book match ("Revelations" → Revelation).
-/// Above the 0.80 auto-queue threshold — one edit is almost always a spoken
-/// variant, and operators expect it to auto-display.
+/// Confidence for a one-edit fuzzy book match like "Revelations". It is above
+/// the 0.80 auto-queue threshold because one edit is nearly always a spoken
+/// variant, and operators expect it to display on its own.
 const CONFIDENCE_FUZZY_D1: f64 = 0.92;
-/// Confidence for a two-edit fuzzy match — suggests, never auto-queues.
+/// Confidence for a two-edit fuzzy match. It can suggest but never auto-queues.
 const CONFIDENCE_FUZZY_D2: f64 = 0.78;
-/// Confidence for three-or-more-edit fuzzy matches — weak suggestion only.
+/// Confidence for fuzzy matches of three or more edits.
 const CONFIDENCE_FUZZY_D3_PLUS: f64 = 0.70;
 
-/// Compute a confidence score for the detection.
-/// Exact matches keep the 0.90+ scheme; fuzzy matches are discounted by
-/// edit distance so a guessed book can suggest but never auto-queue (>=0.80)
-/// once the distance exceeds one edit.
+/// Exact matches score 0.90 or more. Fuzzy matches score by edit distance, so
+/// past one edit a guessed book can suggest but never auto-queue at 0.80.
 ///
-/// NOTE: d=1 (0.92) ties with the best non-emittable exact case (bare book,
-/// 0.90+0.02): chapter-only exact refs are held as incomplete and never reach
-/// the merger, so no emitted exact match scores below a d=1 fuzzy.
+/// A one-edit match at 0.92 ties a bare exact book name at 0.90 + 0.02. That
+/// case is held as incomplete and never reaches the merger, so no emitted
+/// exact match scores below a one-edit fuzzy match.
 fn compute_confidence(original: &VerseRef, fuzzy_distance: usize) -> f64 {
     match fuzzy_distance {
         0 => {
@@ -1073,15 +1021,13 @@ fn floor_char_boundary(text: &str, mut index: usize) -> usize {
     index
 }
 
-/// Extract a snippet of text around the reference for context.
+/// The text around a reference, widened to whole words.
 fn extract_snippet(text: &str, start: usize, end: usize) -> String {
-    // `start`/`end` are match offsets (always char boundaries), but the
-    // ±30-byte context window is arbitrary — snap it to char boundaries
-    // before slicing so multibyte transcript text can never panic.
+    // `start` and `end` are char boundaries, but 30 bytes either side may not
+    // be. Snap the window so multibyte text can't panic.
     let snippet_start = floor_char_boundary(text, start.saturating_sub(30));
     let snippet_end = floor_char_boundary(text, end.saturating_add(30));
 
-    // Adjust to word boundaries
     let snippet_start = text[snippet_start..start]
         .rfind(' ')
         .map_or(snippet_start, |p| snippet_start + p + 1);
@@ -1089,7 +1035,7 @@ fn extract_snippet(text: &str, start: usize, end: usize) -> String {
     let snippet_end = text[end..snippet_end]
         .find(' ')
         .map_or(snippet_end, |p| {
-            // Find the end of the relevant portion (after a few more words)
+            // Stop one word past the reference.
             let after_space = end + p + 1;
             text[after_space..snippet_end]
                 .find(' ')
@@ -1146,7 +1092,6 @@ mod tests {
 
     #[test]
     fn test_chapter_only_held_as_incomplete() {
-        // Chapter-only references are NOT emitted — just held as incomplete for refinement
         let mut detector = DirectDetector::new();
         let results = detector.detect("Genesis 3 is about the fall of man");
         assert!(results.is_empty()); // No emission
@@ -1158,13 +1103,11 @@ mod tests {
 
     #[test]
     fn test_chapter_only_no_duplicate_on_repeat() {
-        // Same book+chapter in a subsequent call — still held, no emission
         let mut detector = DirectDetector::new();
         let results = detector.detect("Genesis 3");
         assert!(results.is_empty());
         assert!(detector.incomplete.is_some());
 
-        // Same text again — still held
         let results = detector.detect("Genesis 3");
         assert!(results.is_empty());
         assert!(detector.incomplete.is_some());
@@ -1172,14 +1115,11 @@ mod tests {
 
     #[test]
     fn test_incomplete_ref_completed_by_verse() {
-        // Chapter-only held, then refined by verse continuation
         let mut detector = DirectDetector::new();
-        // First: chapter-only — held as incomplete, not emitted
         let results = detector.detect("Genesis 3");
         assert!(results.is_empty());
         assert!(detector.incomplete.is_some());
 
-        // Second: verse continuation — refines the detection
         let results = detector.detect("verse 15");
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].verse_ref.book_name, "Genesis");
@@ -1191,29 +1131,25 @@ mod tests {
 
     #[test]
     fn test_new_book_supersedes_incomplete() {
-        // EDGE-01: a new book/chapter replaces the pending incomplete cleanly
         let mut detector = DirectDetector::new();
         let results = detector.detect("Genesis 3");
         assert!(results.is_empty()); // chapter-only, not emitted
         assert!(detector.incomplete.is_some());
 
-        // Different book — supersedes Genesis 3
         let results = detector.detect("let's look at John 1");
         assert!(results.is_empty()); // also chapter-only, not emitted
-        // Incomplete now tracks John 1, not Genesis 3
         let inc = detector.incomplete.as_ref().unwrap();
         assert_eq!(inc.verse_ref.book_name, "John");
     }
 
     #[test]
     fn test_abandoned_partial_no_stale_state() {
-        // EDGE-02: after timeout, incomplete is cleaned up without re-emission
         let mut detector = DirectDetector::new();
         let results = detector.detect("Genesis 3");
         assert!(results.is_empty()); // chapter-only, not emitted
         assert!(detector.incomplete.is_some());
 
-        // Simulate timeout by replacing with an expired timestamp (exceeds 15s)
+        // Backdate the pending reference past the timeout.
         detector.incomplete = Some(IncompleteRef {
             verse_ref: detector.incomplete.as_ref().unwrap().verse_ref.clone(),
             timestamp: Instant::now().checked_sub(std::time::Duration::from_secs(20)).unwrap(),
@@ -1221,7 +1157,6 @@ mod tests {
             fuzzy_distance: detector.incomplete.as_ref().unwrap().fuzzy_distance,
         });
 
-        // Next detect call should clean up without emitting
         let results = detector.detect("something unrelated");
         assert!(results.is_empty());
         assert!(detector.incomplete.is_none());
@@ -1230,11 +1165,9 @@ mod tests {
     #[test]
     fn test_previous_verse_command() {
         let mut detector = DirectDetector::new();
-        // First detect a verse
         let results = detector.detect("John 3:16");
         assert!(!results.is_empty());
 
-        // Then ask for "previous verse"
         let results = detector.detect("can you show me the last verse");
         assert!(!results.is_empty());
         assert_eq!(results[0].verse_ref.book_name, "John");
@@ -1245,7 +1178,6 @@ mod tests {
     #[test]
     fn test_previous_verse_no_history() {
         let mut detector = DirectDetector::new();
-        // No previous detection — should return empty
         let results = detector.detect("go back to that verse");
         assert!(results.is_empty());
     }
@@ -1344,7 +1276,7 @@ mod tests {
     #[test]
     fn test_fuzzy_match_confidence_is_discounted() {
         let mut detector = DirectDetector::new();
-        // "Filipians" → "Philippians" needs >1 edit; must stay below auto-queue (0.80)
+        // "Filipians" is more than one edit away, so it stays below 0.80.
         let results = detector.detect("Filipians chapter 4 verse 13");
         assert!(!results.is_empty());
         assert!(
@@ -1361,7 +1293,7 @@ mod tests {
         assert!(results[0].confidence >= 0.90);
     }
 
-    // ========== Translation Command Detection Tests ==========
+    // Translation commands
 
     #[test]
     fn test_translation_command_basic_niv() {
@@ -1534,7 +1466,6 @@ mod tests {
     #[test]
     fn test_translation_command_partial_match() {
         let detector = DirectDetector::new();
-        // Should match even with extra words
         assert_eq!(
             detector.detect_translation_command("i would like to read that in amplified version please"),
             Some("AMP".to_string())
@@ -1545,15 +1476,14 @@ mod tests {
         );
     }
 
-    // ========== Cross-Segment Detection Tests ==========
+    // References split across fragments
 
     #[test]
     fn test_cross_segment_acts_3_22() {
-        // The exact bug scenario from logs:
-        // "...Acts" → "chapter three..." → "22..."
+        // Taken from a real transcript.
         let mut detector = DirectDetector::new();
 
-        // Segment 1: Book-only "Acts" (cue phrase licenses the ambiguous book)
+        // "Turn to" licenses the ambiguous "Acts".
         let results = detector.detect("God had put in his mouth. Turn to Acts");
         assert!(results.is_empty());
         assert!(detector.incomplete.is_some());
@@ -1561,15 +1491,13 @@ mod tests {
         assert_eq!(inc.verse_ref.book_name, "Acts");
         assert!(inc.chapter_is_default);
 
-        // Segment 2: Chapter continuation
         let results = detector.detect("chapter three, and I'm reading from verse");
-        assert!(results.is_empty()); // ChapterOnly — still waiting for verse
+        assert!(results.is_empty()); // still waiting for the verse
         assert!(detector.incomplete.is_some());
         let inc = detector.incomplete.as_ref().unwrap();
         assert_eq!(inc.verse_ref.chapter, 3);
         assert!(!inc.chapter_is_default);
 
-        // Segment 3: Verse completion via bare number
         let results = detector.detect("22. Acts three, for Moses truly");
         assert!(!results.is_empty());
         assert_eq!(results[0].verse_ref.book_name, "Acts");
@@ -1579,11 +1507,8 @@ mod tests {
 
     #[test]
     fn test_cross_segment_chapter_and_verse_combined() {
-        // Book-only → "chapter 3 verse 22" in one segment
         let mut detector = DirectDetector::new();
 
-        // "let's read" is a weak filler (does not license ambiguous "Acts");
-        // the licensing policy now requires a strong, adjacent cue.
         let results = detector.detect("turn to Acts");
         assert!(results.is_empty());
 
@@ -1596,20 +1521,17 @@ mod tests {
 
     #[test]
     fn test_bare_number_as_chapter_after_book_only() {
-        // "Acts" → "3" → "22"
         let mut detector = DirectDetector::new();
 
         let results = detector.detect("turn to Acts");
         assert!(results.is_empty());
         assert!(detector.incomplete.as_ref().unwrap().chapter_is_default);
 
-        // Bare "3" = chapter (because book-only)
         let results = detector.detect("3");
         assert!(results.is_empty());
         let inc = detector.incomplete.as_ref().unwrap();
         assert_eq!(inc.verse_ref.chapter, 3);
 
-        // Bare "22" = verse (chapter already set)
         let results = detector.detect("22");
         assert!(!results.is_empty());
         assert_eq!(results[0].verse_ref.chapter, 3);
@@ -1618,7 +1540,6 @@ mod tests {
 
     #[test]
     fn test_verse_keyword_anywhere_in_text() {
-        // "Genesis 3" → "and I'm reading from verse 15"
         let mut detector = DirectDetector::new();
 
         let results = detector.detect("Genesis 3");
@@ -1630,7 +1551,7 @@ mod tests {
         assert_eq!(results[0].verse_ref.verse_start, 15);
     }
 
-    // ========== Cue-Gated Ambiguous Book Tests ==========
+    // Ambiguous book names need a cue
 
     #[test]
     fn test_bare_ambiguous_book_does_not_prime() {
@@ -1643,14 +1564,14 @@ mod tests {
     #[test]
     fn test_word_boundary_cue_matching() {
         let mut detector = DirectDetector::new();
-        // "return to Job" must not be treated as the cue "turn to"
+        // "return to" must not match the cue "turn to".
         detector.detect("we must return to Job");
         assert!(detector.incomplete.is_none());
     }
 
     #[test]
     fn test_weak_phrase_does_not_license_ambiguous_book() {
-        // "look at John, our brother" — John is a person; a later bare
+        // In "look at John, our brother" John is a person. A later bare
         // "verse 5" must not become John 1:5 on the screen.
         let mut detector = DirectDetector::new();
         detector.detect("look at John");
@@ -1678,7 +1599,7 @@ mod tests {
     fn test_spoken_number_counts_as_explicit_chapter() {
         let mut detector = DirectDetector::new();
         let results = detector.detect("Numbers six");
-        assert!(results.is_empty()); // chapter-only: held, not emitted
+        assert!(results.is_empty()); // chapter-only, held
         assert!(detector.incomplete.is_some(), "spoken chapter must license");
         let results = detector.detect("verse 24");
         assert_eq!(results.len(), 1);
@@ -1687,14 +1608,13 @@ mod tests {
         assert_eq!(results[0].verse_ref.verse_start, 24);
     }
 
-    // ========== UTF-8 Safety Tests ==========
-    // Multilingual STT emits multibyte characters. Detection must never
-    // panic slicing them: a panic inside detect() poisons the shared
-    // detector mutex and permanently disables live detection.
+    // UTF-8 safety. Multilingual STT emits multibyte characters. A panic in
+    // detect() poisons the shared detector mutex and stops live detection for
+    // the rest of the session.
 
     #[test]
     fn test_multibyte_before_reference_no_panic() {
-        // 15 two-byte chars put the snippet window start (start − 30) mid-char.
+        // 15 two-byte chars put the snippet start, 30 bytes back, mid-char.
         let mut detector = DirectDetector::new();
         let prefix = "ñ".repeat(15);
         let results = detector.detect(&format!("{prefix} John 3:16"));
@@ -1706,8 +1626,7 @@ mod tests {
 
     #[test]
     fn test_multibyte_after_reference_no_panic() {
-        // Multibyte chars after the reference put the snippet window end
-        // (end + 30) mid-char.
+        // Multibyte chars put the snippet end, 30 bytes on, mid-char.
         let mut detector = DirectDetector::new();
         let suffix = "ñ".repeat(20);
         let results = detector.detect(&format!("John 3:16 x{suffix}"));
@@ -1719,8 +1638,8 @@ mod tests {
 
     #[test]
     fn test_lowercase_shrinking_chars_no_panic() {
-        // 'ẞ' (3 bytes) lowercases to 'ß' (2 bytes), so offsets computed on a
-        // lowercased copy don't line up with the original text.
+        // 'ẞ' is 3 bytes and lowercases to the 2-byte 'ß', so offsets from a
+        // lowercased copy don't line up with the original.
         let mut detector = DirectDetector::new();
         let results = detector.detect("ẞẞẞ John 3:16");
         assert!(!results.is_empty());
@@ -1743,9 +1662,8 @@ mod tests {
 
     #[test]
     fn test_d1_fuzzy_revelations_auto_queues() {
-        // "Revelations" → "Revelation" is exactly 1 edit (extra 's').
-        // d=1 must score exactly CONFIDENCE_FUZZY_D1 (0.92), which is above
-        // the 0.80 auto-queue threshold.
+        // "Revelations" is one edit from "Revelation". It must score exactly
+        // CONFIDENCE_FUZZY_D1, which is above the 0.80 auto-queue threshold.
         let mut detector = DirectDetector::new();
         let results = detector.detect("Revelations 21:1");
         assert!(!results.is_empty(), "expected a detection for Revelations 21:1");
@@ -1759,7 +1677,7 @@ mod tests {
         );
     }
 
-    // ========== Epistle Family / Ordinal Tests ==========
+    // Epistle families and ordinals
 
     #[test]
     fn test_family_resolves_from_context() {
@@ -1816,8 +1734,8 @@ mod tests {
     fn test_continuation_completion_consumes_pending_ordinal() {
         let mut detector = DirectDetector::new();
         detector.detect("turn with me to second"); // arms pending_ordinal = 2
-        detector.detect("turn to John chapter 3"); // primes incomplete (cue licenses ambiguous John)
-        let results = detector.detect("verse 16"); // continuation completes John 3:16
+        detector.detect("turn to John chapter 3"); // primes incomplete
+        let results = detector.detect("verse 16"); // completes John 3:16
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].verse_ref.book_name, "John");
         assert!(

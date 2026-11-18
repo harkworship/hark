@@ -30,7 +30,6 @@ export function PropertiesPanel() {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-card">
-      {/* Header */}
       <div className="flex h-14 flex-col gap-0.5 border-b border-border px-4 py-2">
         <h3 className="truncate text-sm font-semibold">{draftTheme.name}</h3>
         <p className="text-xs text-muted-foreground">{subtitle}</p>
@@ -41,7 +40,6 @@ export function PropertiesPanel() {
           <OverlayProperties />
         </ScrollArea>
       ) : (
-      /* Tabs */
       <Tabs defaultValue="text" className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div className="shrink-0 px-4 pt-3">
           <TabsList variant="default" className="w-full">

@@ -1,16 +1,14 @@
-//! Songs / hymns query layer.
+//! Songs and hymns query layer.
 //!
-//! Songs come from two databases that this layer presents as one corpus: the
-//! bundled, read-only database (`main`) and the attached writable user
-//! database (`userdb`). Each holds tables `hymnals`, `songs`, `song_sections`
-//! and an FTS5 index `songs_fts`. A song belongs to exactly one hymnal
-//! (`hymnal_slug`) and has ordered [`SongSection`]s — each one is a
-//! presentable slide.
+//! Songs come from two databases that this layer merges. `main` is the
+//! read-only bundled database and `userdb` is the attached writable user
+//! database. Each has the tables `hymnals`, `songs` and `song_sections` plus an
+//! FTS5 index `songs_fts`. A song belongs to one hymnal (`hymnal_slug`) and has
+//! ordered [`SongSection`]s, one per slide.
 //!
-//! Because `songs.id` is an autoincrement PK *within each database*, ids
-//! collide across `main` and `userdb`. Every public query is therefore keyed
-//! by hymnal as well as id, and section loads always read from the same
-//! database the song row came from.
+//! `songs.id` is an autoincrement key within each database, so ids collide
+//! across `main` and `userdb`. Every public query takes the hymnal as well as
+//! the id, and sections always load from the database the song row came from.
 
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
@@ -18,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::db::{BibleDb, USER_DB_SCHEMA};
 use crate::error::BibleError;
 
-/// One presentable section of a song (a stanza, refrain, or chorus).
+/// One section of a song, such as a stanza or refrain. Each section is one slide.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SongSection {
     pub position: i32,
@@ -39,19 +37,18 @@ pub struct Song {
     pub hymnal_slug: String,
     pub number: Option<i64>,
     pub title: String,
-    /// Hymnal display name (resolved from `hymnals.name`, falling back to the
-    /// song's stored `collection` column).
+    /// Hymnal display name. Comes from `hymnals.name`, or from the song's stored
+    /// `collection` column if the hymnal row is missing.
     pub collection: String,
     pub sections: Vec<SongSection>,
 }
 
-/// One [`BibleDb::first_lines`] result: a song keyed by its full
-/// (`hymnal_slug`, `song_id`) pair mapped to its first lyric line. The key is
-/// the *pair* — not the bare id — because `songs.id` collides across the
-/// bundled and user databases.
+/// One [`BibleDb::first_lines`] result, mapping a (`hymnal_slug`, `song_id`)
+/// pair to the song's first lyric line. The key is the pair because `songs.id`
+/// collides across the bundled and user databases.
 pub type FirstLine = ((String, i64), String);
 
-/// A lightweight song row for list/search results (no sections).
+/// A song row without sections, for list and search results.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SongSummary {
@@ -60,14 +57,14 @@ pub struct SongSummary {
     pub hymnal_slug: String,
     pub number: Option<i64>,
     pub title: String,
-    /// Hymnal display name (resolved from `hymnals.name`, falling back to the
-    /// song's stored `collection` column).
+    /// Hymnal display name. Comes from `hymnals.name`, or from the song's stored
+    /// `collection` column if the hymnal row is missing.
     pub collection: String,
 }
 
-/// Build an FTS5 prefix query from free text: `"amazing gra"` → `amazing* gra*`.
-/// Strips characters that are special to the FTS5 query grammar so user input
-/// can never produce a malformed match expression.
+/// Build an FTS5 prefix query from free text, so `"amazing gra"` becomes
+/// `amazing* gra*`. Strips FTS5 syntax characters so user input can't produce a
+/// malformed match expression.
 fn build_song_fts_query(input: &str) -> String {
     input
         .split_whitespace()
@@ -82,12 +79,12 @@ fn build_song_fts_query(input: &str) -> String {
         .join(" ")
 }
 
-/// A summary `SELECT` over one database (`main` or `userdb`).
+/// A summary `SELECT` over one database, `main` or `userdb`.
 ///
-/// `collection` is resolved via a same-DB `LEFT JOIN hymnals` so it always
-/// reflects the hymnal's current display name (authoritative even after a
-/// future rename), falling back to the song's stored `collection`. The five
-/// projected columns are: id, `hymnal_slug`, number, title, collection.
+/// `collection` comes from a same-DB `LEFT JOIN hymnals`, so it shows the
+/// hymnal's current name even after a rename. It falls back to the song's
+/// stored `collection`. The five columns are id, `hymnal_slug`, number, title
+/// and collection.
 fn summary_select(db: &str) -> String {
     format!(
         "SELECT s.id, s.hymnal_slug, s.number, s.title, COALESCE(h.name, s.collection) \
@@ -95,14 +92,14 @@ fn summary_select(db: &str) -> String {
     )
 }
 
-/// CTE naming every *shadow* hymnal: a family member that is not its family's
-/// primary. Primary = first by `(builtin DESC, sort_order, name)` — the same
-/// ordering `list_hymnals` and `get_family_sibling` use. Shadows hold language
-/// versions reachable through the bilingual switcher, so they get no standalone
-/// rows in All-mode lists/searches.
+/// CTE listing every shadow hymnal, meaning a family member that isn't its
+/// family's primary. The primary is the first by `(builtin DESC, sort_order,
+/// name)`, the same order `list_hymnals` and `get_family_sibling` use. Shadows
+/// are language versions reached through the bilingual switcher, so All-mode
+/// lists and searches skip them.
 ///
-/// The returned string begins with `WITH` and ends with the `shadows AS (…)`
-/// clause so callers can append additional CTEs with a leading comma.
+/// The string starts with `WITH` and ends with the `shadows AS (...)` clause,
+/// so callers can append more CTEs after a comma.
 fn shadows_cte() -> String {
     format!(
         "WITH fam AS ( \
@@ -137,12 +134,12 @@ fn map_summary(row: &rusqlite::Row) -> rusqlite::Result<SongSummary> {
 impl BibleDb {
     /// List songs across both databases.
     ///
-    /// With `hymnal = Some(slug)` the result is scoped to that hymnal; with
-    /// `hymnal = None` it spans every hymnal, ordered by `hymnal_slug` then
-    /// number. `limit` is applied to the final, merged result.
+    /// `hymnal = Some(slug)` limits the result to that hymnal. `hymnal = None`
+    /// covers every hymnal, ordered by `hymnal_slug` then number. `limit` applies
+    /// to the merged result.
     ///
-    /// Hymnal slugs are unique across the bundled and user DBs by construction;
-    /// if violated, rows duplicate here (UNION ALL, no deduplication).
+    /// Slugs are unique across both databases. If that ever breaks, this returns
+    /// duplicate rows because the query uses UNION ALL.
     pub fn list_songs(
         &self,
         hymnal: Option<&str>,
@@ -168,9 +165,8 @@ impl BibleDb {
             let rows = stmt.query_map(rusqlite::params![slug, limit as i64], map_summary)?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         } else {
-            // All: merge both DBs, excluding shadow hymnals (language versions
-            // within a family — their songs surface through the bilingual
-            // switcher, not as duplicate rows in the full listing).
+            // All hymnals. Skip shadow hymnals, since their songs show up through the
+            // bilingual switcher and would duplicate rows here.
             let cte = shadows_cte();
             let sql = format!(
                 "{cte} \
@@ -185,34 +181,30 @@ impl BibleDb {
         }
     }
 
-    /// Fetch one song (by hymnal + id) with all of its sections in order.
+    /// Fetch one song by hymnal and id, with its sections in order.
     ///
-    /// The song row is looked up in `main` first, then `userdb`. Sections are
-    /// always loaded from the **same** database the row was found in, since
-    /// `songs.id` collides across the two databases.
+    /// Looks in `main` first, then `userdb`. Sections load from the database the
+    /// row was found in, because `songs.id` collides across the two.
     ///
-    /// Hymnal slugs are unique across the bundled and user DBs by construction;
-    /// if violated, main wins here (main is probed first and returned on match).
+    /// If a slug ever exists in both databases, `main` wins.
     pub fn get_song(&self, hymnal: &str, id: i64) -> Result<Option<Song>, BibleError> {
         let conn = self
             .conn
             .lock()
             .map_err(|e| BibleError::Internal(e.to_string()))?;
-        // Match on the song's id within the hymnal (ids collide across DBs, so
-        // hymnal disambiguates). `s.id` is the column; `id` is the bound value.
+        // Ids collide across DBs, so match the id within the hymnal. `s.id` is the
+        // column and `id` is the bound value.
         Self::find_song_in_dbs(&conn, "s.id", hymnal, id)
     }
 
-    /// Probe `main` then `userdb` for the single song row matching
-    /// `s.hymnal_slug = ?1 AND {match_col} = ?2`, and on the first hit load its
-    /// sections **from the same database** (ids collide across DBs, so sections
-    /// must come from wherever the row was found). `main` wins if a row exists
-    /// in both (it is probed first). Returns `Ok(None)` if no DB matches.
+    /// Look in `main`, then `userdb`, for the song row matching
+    /// `s.hymnal_slug = ?1 AND {match_col} = ?2`. On the first hit, load its
+    /// sections from that same database, since ids collide across DBs. `main` wins
+    /// if both have a row. Returns `Ok(None)` if neither matches.
     ///
-    /// Shared by [`Self::get_song`] (matching `s.id`) and
-    /// [`Self::get_family_sibling`] (matching `s.number`); both lookups are the
-    /// same two-parameter shape, so this is the one place the probe + same-DB
-    /// section-load + [`Song`] assembly lives.
+    /// [`Self::get_song`] matches on `s.id` and [`Self::get_family_sibling`]
+    /// matches on `s.number`. Both use this to find the row, load its sections and
+    /// build the [`Song`].
     fn find_song_in_dbs(
         conn: &rusqlite::Connection,
         match_col: &str,
@@ -232,7 +224,7 @@ impl BibleDb {
                 continue;
             };
 
-            // Sections load by the matched row's *id* from the SAME db.
+            // Load sections by the matched row's id, from the same db.
             let sections_sql = format!(
                 "SELECT position, label, kind, text FROM {db}.song_sections \
                  WHERE song_id = ?1 ORDER BY position"
@@ -262,20 +254,17 @@ impl BibleDb {
         Ok(None)
     }
 
-    /// Find the family sibling of (`hymnal`, `number`): the song with the SAME
-    /// hymn number in a DIFFERENT hymnal that shares the same non-null
-    /// `family`. This pairs language versions of one hymnal (e.g. the English
-    /// SDA hymn 1 ↔ the Twi SDA hymn 1, both `family = 'sda'`).
+    /// Find the family sibling of (`hymnal`, `number`). That is the song with the
+    /// same hymn number in another hymnal with the same non-null `family`. This
+    /// pairs language versions of one hymnal, such as English SDA hymn 1 and Twi
+    /// SDA hymn 1, both with `family = 'sda'`.
     ///
-    /// Returns `Ok(None)` when the hymnal has no family (or does not exist), or
-    /// when no sibling hymnal holds that number.
+    /// Returns `Ok(None)` when the hymnal has no family or doesn't exist, or when
+    /// no sibling hymnal has that number.
     ///
-    /// **Multiple siblings (3+ language family):** the sibling hymnal is chosen
-    /// by the same ordering [`Self::list_hymnals`] uses — `builtin DESC, then
-    /// sort_order, then name` — and the FIRST such hymnal that actually contains
-    /// the number wins. Hymnals are ordered globally (across main+userdb)
-    /// first, then probed in that order for the number, so the winner is the
-    /// earliest-ordered sibling hymnal that has the song.
+    /// When a family has three or more languages, the sibling hymnals from both
+    /// databases are sorted the way [`Self::list_hymnals`] sorts them,
+    /// `builtin DESC, sort_order, name`. The first one that has the number wins.
     pub fn get_family_sibling(
         &self,
         hymnal: &str,
@@ -286,16 +275,15 @@ impl BibleDb {
             .lock()
             .map_err(|e| BibleError::Internal(e.to_string()))?;
 
-        // 1. Resolve this hymnal's family (probe main then userdb). No family
-        //    (NULL) or no such hymnal → no sibling.
+        // 1. Look up this hymnal's family in main, then userdb. A NULL family or a
+        //    missing hymnal means no sibling.
         let Some(family) = Self::hymnal_family(&conn, hymnal)? else {
             return Ok(None);
         };
 
-        // 2. Candidate sibling hymnals: same family, different slug, ordered as
-        //    list_hymnals orders (builtin DESC, sort_order, name), merged across
-        //    both DBs. UNION ALL keeps any colliding-slug duplicates, but the
-        //    slug != ?1 filter already excludes the hymnal itself.
+        // 2. Candidates share the family but not the slug, merged across both DBs in
+        //    list_hymnals order (builtin DESC, sort_order, name). UNION ALL keeps
+        //    duplicate slugs, but slug != ?1 already excludes this hymnal.
         let sibling_sql = format!(
             "SELECT slug FROM ( \
                  SELECT slug, builtin, sort_order, name FROM main.hymnals \
@@ -313,8 +301,8 @@ impl BibleDb {
             .collect::<Result<Vec<_>, _>>()?;
         drop(stmt);
 
-        // 3. First sibling hymnal (in that order) that actually has the number
-        //    wins. Reuse the shared probe so sections load from the right DB.
+        // 3. The first candidate that has the number wins. The shared probe loads
+        //    sections from the right DB.
         for slug in sibling_slugs {
             if let Some(song) = Self::find_song_in_dbs(&conn, "s.number", &slug, number)? {
                 return Ok(Some(song));
@@ -324,9 +312,8 @@ impl BibleDb {
         Ok(None)
     }
 
-    /// Resolve a hymnal's `family`, probing `main` then `userdb`. Returns the
-    /// inner `Option<String>` flattened: `Ok(None)` covers both "hymnal absent"
-    /// and "hymnal present but family is NULL" — neither yields a sibling.
+    /// Look up a hymnal's `family` in `main`, then `userdb`. `Ok(None)` means
+    /// either the hymnal is missing or its family is NULL. Neither has a sibling.
     fn hymnal_family(
         conn: &rusqlite::Connection,
         hymnal: &str,
@@ -338,8 +325,8 @@ impl BibleDb {
                     r.get::<_, Option<String>>(0)
                 })
                 .optional()?;
-            // Found the hymnal in this DB: its family (possibly NULL) is
-            // authoritative — don't fall through to the other DB.
+            // Found the hymnal here. Its family is final even when NULL, so don't check
+            // the other DB.
             if let Some(family) = row {
                 return Ok(family);
             }
@@ -347,8 +334,8 @@ impl BibleDb {
         Ok(None)
     }
 
-    /// Search songs by hymn number (when the query is all digits) or by
-    /// title/lyrics via FTS5 prefix matching, optionally scoped to one hymnal.
+    /// Search songs by hymn number when the query is all digits, otherwise by
+    /// title and lyrics with FTS5 prefix matching. Optionally scoped to one hymnal.
     pub fn search_songs(
         &self,
         query: &str,
@@ -375,14 +362,12 @@ impl BibleDb {
         Self::search_songs_fts(&conn, &fts, hymnal, limit)
     }
 
-    /// Numeric branch: match by hymn-number prefix (e.g. "7" → 7, 70-79, 700…),
-    /// merged across both DBs and ordered by number.
+    /// Numeric search. Matches by hymn-number prefix, so "7" finds 7, 70 to 79,
+    /// 700 and so on, merged across both DBs and ordered by number.
     ///
-    /// Unscoped (All mode): shadow hymnals are suppressed via [`shadows_cte`]
-    /// for the same reason as [`Self::list_songs`] — their songs are reachable
-    /// through the bilingual switcher and must not duplicate primary rows.
-    /// Scoped queries are unchanged: the caller already names one hymnal, so
-    /// family membership is not relevant.
+    /// Unscoped (All mode) searches skip shadow hymnals via [`shadows_cte`] for the
+    /// same reason as [`Self::list_songs`]. A scoped search already names one
+    /// hymnal, so family membership doesn't matter.
     fn search_songs_numeric(
         conn: &rusqlite::Connection,
         q: &str,
@@ -428,11 +413,10 @@ impl BibleDb {
 
     /// Exact hymn-number lookup within one hymnal.
     ///
-    /// Unlike the numeric search path in [`BibleDb::search_songs`] (which uses
-    /// `LIKE '<n>%'` for type-ahead prefix matching), this returns only the
-    /// song whose `number` column equals `number` exactly. Probes `main` first,
-    /// then `userdb`; returns on the first match (same main-wins semantic as
-    /// [`BibleDb::get_song`]).
+    /// The numeric path in [`BibleDb::search_songs`] uses `LIKE '<n>%'` for
+    /// type-ahead. This returns only the song whose `number` equals `number`.
+    /// Checks `main` first, then `userdb`, and returns the first match, like
+    /// [`BibleDb::get_song`].
     pub fn get_song_by_number(
         &self,
         hymnal: &str,
@@ -459,28 +443,22 @@ impl BibleDb {
         Ok(None)
     }
 
-    /// First lyric line for each given (`hymnal_slug`, `song_id`) pair.
+    /// First lyric line for each (`hymnal_slug`, `song_id`) pair.
     ///
-    /// "First lyric line" = the `song_sections` row with the lowest `position`
-    /// for that song, with the section `text` truncated at the first `'\n'`.
-    /// Songs that have no sections are omitted from the result (they are not
-    /// errors). Result order is unspecified.
+    /// The first line is the text of the song's lowest-`position` section, cut at
+    /// the first `'\n'`. Songs with no sections are left out, which isn't an
+    /// error. Result order is unspecified.
     ///
-    /// Each result is keyed by the **full** (`hymnal_slug`, `song_id`) pair, not
-    /// by id alone: `songs.id` collides across `main` and `userdb`, so a bare-id
-    /// key would let a caller score one hymnal's song against another's first
-    /// line. Callers must look up using the same pair shape.
+    /// Results are keyed by the full pair. `songs.id` collides across `main` and
+    /// `userdb`, so keying by id alone would let a caller score one hymnal's song
+    /// against another's first line.
     ///
-    /// Because `songs.id` collides across `main` and `userdb`, we probe each
-    /// database separately: we query `main.song_sections` for every (hymnal,
-    /// id) pair where the hymnal belongs to `main`, then repeat the query
-    /// against `userdb.song_sections` for the remainder. Membership is tested
-    /// by attempting to read the summary row — the same two-DB probe used by
-    /// [`BibleDb::get_song`] — so no additional schema-awareness is needed.
+    /// Each pair checks `main` first, then `userdb`, like [`BibleDb::get_song`].
+    /// It reads the song row to find which database owns the song, then reads that
+    /// database's sections.
     ///
-    /// The signature `songs: &[(String, i64)]` (`hymnal_slug`, `song_id`) lets the
-    /// caller supply a heterogeneous batch — the typical case for the resolver,
-    /// which scores ~5 FTS hits that may span hymnals and databases.
+    /// `songs` can mix hymnals and databases. The resolver usually passes about 5
+    /// FTS hits.
     pub fn first_lines(&self, songs: &[(String, i64)]) -> Result<Vec<FirstLine>, BibleError> {
         if songs.is_empty() {
             return Ok(vec![]);
@@ -493,18 +471,13 @@ impl BibleDb {
 
         let mut results: Vec<FirstLine> = Vec::with_capacity(songs.len());
 
-        // For each (hymnal, id) pair probe main first, then userdb (mirroring
-        // get_song). The probe is a single MIN(position) query for one song so
-        // the per-song overhead is two round-trips in the worst case (main miss
-        // + userdb hit), which is fine for the small batch sizes (~5) the
-        // resolver produces.
+        // Check main, then userdb, like get_song. The worst case is a miss in main and
+        // a hit in userdb, which is fine for the resolver's batches of about 5.
         for (hymnal_slug, song_id) in songs {
             let mut found = false;
             for db in ["main", USER_DB_SCHEMA] {
-                // Verify the song row exists in this db first (hymnal-scoped),
-                // then fetch the first section. This reuses the same two-DB
-                // ownership rule as get_song: sections come from the same DB as
-                // the song row.
+                // Check the song row exists in this db for the hymnal, then fetch its first
+                // section. Sections come from the same DB as the song row.
                 let song_sql = format!(
                     "{} WHERE s.hymnal_slug = ?1 AND s.id = ?2",
                     summary_select(db)
@@ -533,8 +506,8 @@ impl BibleDb {
                         .to_owned();
                     results.push(((hymnal_slug.clone(), *song_id), first_line));
                 }
-                // Song found in this db (even if it had no sections) — stop
-                // probing the other db for this song.
+                // Found the song in this db, even with no sections. Don't check the other
+                // db.
                 found = true;
                 break;
             }
@@ -544,12 +517,12 @@ impl BibleDb {
         Ok(results)
     }
 
-    /// Map of shadow slug → its family primary's slug, across both DBs.
+    /// Map of shadow slug to its family primary's slug, across both DBs.
     ///
-    /// A hymnal is a shadow if it is not the first in its family when ordered
-    /// by `(builtin DESC, sort_order, name)` — the canonical ordering shared by
-    /// `list_hymnals` and `get_family_sibling`. The returned map contains only
-    /// shadow entries; hymnals with no family and primary hymnals are absent.
+    /// A hymnal is a shadow if it isn't first in its family by
+    /// `(builtin DESC, sort_order, name)`, the order `list_hymnals` and
+    /// `get_family_sibling` use. The map only holds shadows. Primaries and hymnals
+    /// with no family are absent.
     fn shadow_primary_map(
         conn: &rusqlite::Connection,
     ) -> Result<std::collections::HashMap<String, String>, BibleError> {
@@ -581,8 +554,8 @@ impl BibleDb {
         Ok(map)
     }
 
-    /// Look up the summary of (`hymnal`, `number`), probing `main` then
-    /// `userdb`. Returns the first match or `Ok(None)` if neither DB has it.
+    /// Look up the summary of (`hymnal`, `number`) in `main`, then `userdb`.
+    /// Returns the first match, or `Ok(None)` if neither has it.
     fn find_summary_by_number(
         conn: &rusqlite::Connection,
         hymnal: &str,
@@ -603,42 +576,37 @@ impl BibleDb {
         Ok(None)
     }
 
-    /// FTS branch: per-DB `songs_fts MATCH`, joined to `songs`, with the FTS
-    /// `rank` selected as a column so the merged union can be ordered by it.
+    /// FTS search. Runs `songs_fts MATCH` per database, joins to `songs`, and
+    /// selects the FTS `rank` so the merged union can sort by it.
     ///
-    /// FTS5 MATCH operand syntax (verified empirically across an attached
-    /// schema): the whole-table form must name the FTS table by its **real,
-    /// unqualified name** (`songs_fts MATCH ?`) even when the table is aliased
-    /// in `FROM` and lives in another schema. The bare alias (`f MATCH ?`) is
-    /// parsed as a column reference and fails ("no such column: f"), and a
-    /// schema-qualified operand (`userdb.songs_fts MATCH ?`) also fails — so we
-    /// keep the alias `f` only for `f.rowid` / `f.rank` and match on the table
-    /// name. Each UNION branch is its own SELECT, so the unqualified name
-    /// resolves to that branch's `{db}.songs_fts`.
+    /// FTS5 needs the table's real unqualified name in the MATCH operand
+    /// (`songs_fts MATCH ?`), even when the table is aliased in `FROM` and lives in
+    /// an attached schema. Tested against an attached schema, the alias form
+    /// `f MATCH ?` parses as a column and fails with "no such column: f", and
+    /// `userdb.songs_fts MATCH ?` fails too. So the alias `f` is only used for
+    /// `f.rowid` and `f.rank`. Each UNION branch is its own SELECT, so the bare
+    /// name resolves to that branch's `{db}.songs_fts`.
     ///
-    /// The merged `ORDER BY rank` compares BM25 scores from two independent FTS
-    /// indexes with different corpus statistics; this is an accepted
-    /// approximation for merged search results. The numeric branch is unaffected
-    /// (it orders by hymn number, not rank).
+    /// The merged `ORDER BY rank` compares BM25 scores from two indexes with
+    /// different corpus statistics. We accept that approximation. The numeric
+    /// search orders by hymn number and isn't affected.
     ///
-    /// **Family scope + shadow→primary mapping (scoped path):**
-    /// When a slug is given, the query is expanded to cover the entire family
-    /// (via the `scope` CTE) so that shadow-language lyrics surface when the
-    /// user searches within the primary hymnal. Shadow hits are then folded into
-    /// their primary row (same number, primary slug) by post-processing; hits
-    /// whose number has no primary counterpart are dropped (unmappable).
+    /// With a slug, the `scope` CTE widens the query to the whole family, so lyrics
+    /// in a shadow language show up when the user searches the primary hymnal.
+    /// Post-processing folds shadow hits into the primary row with the same number
+    /// and drops hits with no primary counterpart.
     ///
-    /// **Over-fetch:** `?2` is bound to `limit * 4` before folding, because
-    /// shadow hits collapse into their primary — a factor of 4 covers realistic
-    /// family sizes without fetching an unbounded result set.
+    /// `?2` is bound to `limit * 4` before folding, because shadow hits collapse
+    /// into their primary. A factor of 4 covers realistic family sizes without an
+    /// unbounded fetch.
     fn search_songs_fts(
         conn: &rusqlite::Connection,
         fts: &str,
         hymnal: Option<&str>,
         limit: usize,
     ) -> Result<Vec<SongSummary>, BibleError> {
-        // Per-DB SELECT: same five summary columns plus rank, joined FTS→songs
-        // and LEFT JOIN hymnals for the display name. `?1` is the MATCH query.
+        // Per-DB SELECT with the five summary columns plus rank. Joins FTS to songs
+        // and LEFT JOINs hymnals for the display name. `?1` is the MATCH query.
         let fts_branch = |db: &str, slug_filter: &str| -> String {
             format!(
                 "SELECT s.id, s.hymnal_slug, s.number, s.title, \
@@ -650,18 +618,15 @@ impl BibleDb {
             )
         };
 
-        // Over-fetch multiplier: shadow hits fold into their primary, so we
-        // retrieve more rows than `limit` before collapsing. 4× the requested
-        // limit bounds how many raw hits we fold; a pathological query that
-        // matches many shadow rows could still push true top-`limit` primaries
-        // past the cut — accepted approximation, consistent with the
-        // cross-index rank merge above.
+        // Fetch 4x `limit` because shadow hits fold into their primary. A query that
+        // matches many shadow rows could still push real top-`limit` primaries past
+        // the cut. We accept that, as with the cross-index rank merge above.
         let fetch_limit = (limit * 4) as i64;
 
         let raw_rows: Vec<SongSummary> = if let Some(slug) = hymnal {
-            // Scoped to one hymnal: expand to the full family so shadow-language
-            // lyrics are searched, then fold shadow hits back to the primary.
-            // The `scope` CTE resolves to just {slug} for family-less hymnals.
+            // Scoped to one hymnal. Widen to the full family so shadow-language lyrics are
+            // searched, then fold shadow hits back to the primary. For a hymnal with no
+            // family the `scope` CTE is just {slug}.
             let shadows = shadows_cte();
             let scope_cte = format!(
                 ", hyms AS ( \
@@ -681,16 +646,16 @@ impl BibleDb {
             let user_b = fts_branch(USER_DB_SCHEMA, slug_filter);
             let sql = format!("{shadows}{scope_cte} {main_b} UNION ALL {user_b} ORDER BY r LIMIT ?2");
             let mut stmt = conn.prepare(&sql)?;
-            // Bind to a named variable so the borrow of `stmt` ends before the
-            // block closes (the `?` operator creates a temporary that outlives
-            // the block in a tail-position expression, triggering E0597).
+            // Bind to a named variable so the borrow of `stmt` ends before the block
+            // closes. In tail position the `?` creates a temporary that outlives the block
+            // and triggers E0597.
             let rows = stmt
                 .query_map(rusqlite::params![fts, fetch_limit, slug], map_summary)?
                 .collect::<Result<Vec<_>, _>>()?;
             rows
         } else {
-            // All mode: no per-row slug filter. Shadow→primary folding in the
-            // post-processing step below handles deduplication.
+            // All mode has no slug filter. The folding step below removes shadow
+            // duplicates.
             let main_b = fts_branch("main", "");
             let user_b = fts_branch(USER_DB_SCHEMA, "");
             let sql = format!("{main_b} UNION ALL {user_b} ORDER BY r LIMIT ?2");
@@ -701,14 +666,14 @@ impl BibleDb {
             rows
         };
 
-        // Post-process in rank order: fold shadow hits to their primary song,
-        // drop unmappable shadows (no number, or number absent in primary).
+        // Walk hits in rank order. Fold shadow hits to their primary song, and drop
+        // shadows with no number or with a number the primary doesn't have.
         let map = Self::shadow_primary_map(conn)?;
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
         for row in raw_rows {
             let mapped = if let Some(primary) = map.get(&row.hymnal_slug) {
-                // Shadow hit → fold to the primary song with the same number.
+                // Fold a shadow hit to the primary song with the same number.
                 let Some(number) = row.number else { continue };
                 let Some(primary_row) = Self::find_summary_by_number(conn, primary, number)? else {
                     continue; // no counterpart in the primary → drop
@@ -750,10 +715,10 @@ mod tests {
 
 #[cfg(test)]
 mod integration {
-    //! End-to-end tests over real temp `SQLite` files: a "bundled" DB plus a
-    //! "user" DB whose song ids deliberately collide with bundled ids. These
-    //! exercise the ATTACH plumbing, the uniform-query invariant, hymnal-scoped
-    //! reads, the cross-DB id-collision handling, and the FTS MATCH syntax.
+    //! End-to-end tests over real temp `SQLite` files. They use a bundled DB and a
+    //! user DB whose song ids collide with bundled ids on purpose. They cover
+    //! ATTACH, the uniform-query invariant, hymnal-scoped reads, cross-DB id
+    //! collisions and the FTS MATCH syntax.
 
     use super::*;
     use crate::db::hymnal_schema_ddl;
@@ -762,8 +727,8 @@ mod integration {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    /// Deletes a temp DB file (and its WAL/SHM sidecars) on drop. Best effort:
-    /// the `BibleDb` holding the connection must be dropped first.
+    /// Deletes a temp DB file and its WAL and SHM files on drop, best effort. Drop
+    /// the `BibleDb` holding the connection first.
     struct TempDb {
         path: PathBuf,
     }
@@ -799,9 +764,9 @@ mod integration {
         }
     }
 
-    /// Seed the "bundled" fixture: hymnals `sda` (sort 0) + `popular` (sort 1),
-    /// both builtin, with a few songs/sections/FTS rows each. Song ids are
-    /// fixed (1,2 = sda; 3 = popular) so the user fixture can collide on 1,2.
+    /// Seed the bundled fixture with builtin hymnals `sda` (sort 0) and `popular`
+    /// (sort 1), each with a few songs, sections and FTS rows. Song ids are fixed,
+    /// 1 and 2 for sda and 3 for popular, so the user fixture can collide on 1 and 2.
     fn seed_bundled(path: &Path) {
         let conn = Connection::open(path).unwrap();
         conn.execute_batch(&hymnal_schema_ddl()).unwrap();
@@ -846,8 +811,8 @@ mod integration {
         );
     }
 
-    /// Seed the user fixture into an already-schema'd user DB: hymnal
-    /// `user-test`, songs whose ids COLLIDE with bundled ids (1, 2).
+    /// Seed the user fixture into a user DB that already has its schema. Adds
+    /// hymnal `user-test` with songs whose ids collide with bundled ids 1 and 2.
     fn seed_user(path: &Path) {
         let conn = Connection::open(path).unwrap();
         conn.execute_batch(
@@ -913,8 +878,8 @@ mod integration {
         .unwrap();
     }
 
-    /// Build a fully-seeded bundled+user `BibleDb`. Returns the db plus both
-    /// temp-file guards (drop the db before the guards).
+    /// Build a `BibleDb` with seeded bundled and user DBs. Returns it with both
+    /// temp-file guards. Drop the db before the guards.
     fn fixture() -> (BibleDb, TempDb, TempDb) {
         let bundled = TempDb::new("bundled");
         let user = TempDb::new("user");
@@ -952,8 +917,8 @@ mod integration {
             let db = BibleDb::open_with_user_db(bundled.path(), user.path()).unwrap();
             drop(db);
             seed_user(user.path());
-            // Reopen the existing user DB — DDL is IF NOT EXISTS, must not error
-            // and must not clobber seeded content.
+            // Reopen the existing user DB. The DDL is IF NOT EXISTS, so this must not
+            // error or overwrite seeded content.
             let db = BibleDb::open_with_user_db(bundled.path(), user.path()).unwrap();
             (db, bundled, user)
         };
@@ -965,23 +930,23 @@ mod integration {
 
     #[test]
     fn plain_open_has_empty_user_corpus() {
-        // The uniform-query invariant: open() attaches an in-memory userdb so
-        // every songs/hymnals query works without a real user DB.
+        // open() attaches an in-memory userdb so every songs and hymnals query works
+        // without a real user DB. This is the uniform-query invariant.
         let bundled = TempDb::new("bundled");
         seed_bundled(bundled.path());
         let db = BibleDb::open(bundled.path()).unwrap();
 
-        // Hymnals: only the 2 bundled ones; no user rows.
+        // Only the 2 bundled hymnals, no user rows.
         let hymnals = db.list_hymnals().unwrap();
         assert_eq!(hymnals.len(), 2);
         assert!(hymnals.iter().all(|h| h.builtin));
 
-        // Songs: scoped to a (nonexistent) user hymnal is empty; All is just
-        // the bundled songs.
+        // Songs scoped to a nonexistent user hymnal are empty, and All is only the
+        // bundled songs.
         assert!(db.list_songs(Some("user-test"), 100).unwrap().is_empty());
         assert_eq!(db.list_songs(None, 100).unwrap().len(), 3);
 
-        // FTS over the empty user corpus still resolves (no "no such table").
+        // FTS over the empty user corpus works without a "no such table" error.
         let hits = db.search_songs("amazing", None, 10).unwrap();
         assert_eq!(hits.len(), 1);
         drop(db);
@@ -994,7 +959,7 @@ mod integration {
         let (db, _b, _u) = fixture();
         let hymnals = db.list_hymnals().unwrap();
         let slugs: Vec<_> = hymnals.iter().map(|h| h.slug.as_str()).collect();
-        // Order: builtin DESC then sort_order then name → sda(0), popular(1),
+        // Order is builtin DESC, then sort_order, then name: sda(0), popular(1),
         // user-test(builtin 0).
         assert_eq!(slugs, ["sda", "popular", "user-test"]);
 
@@ -1014,10 +979,9 @@ mod integration {
 
     // ── slug-uniqueness invariant (pinned collision behavior) ────────
 
-    /// Seeds a second DB with the SAME hymnal slug and a song, then attaches
-    /// it as the "user" DB. This violates the slug-uniqueness invariant that
-    /// holds in production, but pinning the behavior here prevents silent
-    /// regressions if the query logic ever changes.
+    /// Seeds a second DB with the same hymnal slug and a song, then attaches it as
+    /// the user DB. Production never breaks slug uniqueness, but pinning the
+    /// behavior here catches changes to the query logic.
     #[test]
     fn colliding_slug_behavior_is_pinned_main_wins_in_get_song() {
         // Build a bundled DB with hymnal 'shared' + song id=1.
@@ -1040,7 +1004,7 @@ mod integration {
         );
         drop(conn);
 
-        // Build a user DB with the SAME slug 'shared' + same song id=1.
+        // Build a user DB with the same slug 'shared' and the same song id=1.
         let user = TempDb::new("user");
         let db = BibleDb::open_with_user_db(bundled.path(), user.path()).unwrap();
         drop(db); // release connection so we can write
@@ -1064,14 +1028,14 @@ mod integration {
 
         let db = BibleDb::open_with_user_db(bundled.path(), user.path()).unwrap();
 
-        // get_song: main wins (probed first); returns the main-DB row.
+        // get_song checks main first, so it returns the main-DB row.
         let song = db.get_song("shared", 1).unwrap().unwrap();
         assert_eq!(
             song.sections[0].text, "Main DB song text",
             "get_song must return the main-DB row when slugs collide"
         );
 
-        // list_hymnals: UNION ALL → 2 rows for 'shared' (one per DB).
+        // list_hymnals uses UNION ALL, so 'shared' appears once per DB.
         let hymnals = db.list_hymnals().unwrap();
         let shared_rows: Vec<_> = hymnals.iter().filter(|h| h.slug == "shared").collect();
         assert_eq!(
@@ -1080,7 +1044,7 @@ mod integration {
             "list_hymnals duplicates colliding slugs (UNION ALL)"
         );
 
-        // list_songs(None): UNION ALL → both songs appear.
+        // list_songs(None) also uses UNION ALL, so both songs appear.
         let all = db.list_songs(None, 100).unwrap();
         let shared_songs: Vec<_> = all.iter().filter(|s| s.hymnal_slug == "shared").collect();
         assert_eq!(
@@ -1157,7 +1121,7 @@ mod integration {
     fn get_song_resolves_colliding_ids_per_hymnal() {
         let (db, _b, _u) = fixture();
 
-        // id 1 exists in BOTH databases; the hymnal disambiguates.
+        // id 1 exists in both databases. The hymnal tells them apart.
         let sda1 = db.get_song("sda", 1).unwrap().unwrap();
         assert_eq!(sda1.hymnal_slug, "sda");
         assert_eq!(sda1.title, "Praise to the Lord");
@@ -1167,11 +1131,11 @@ mod integration {
         let user1 = db.get_song("user-test", 1).unwrap().unwrap();
         assert_eq!(user1.hymnal_slug, "user-test");
         assert_eq!(user1.title, "User Song One distinctiveuserword");
-        // Sections must come from the USER db, not bundled.
+        // Sections must come from the user db, not the bundled one.
         assert_eq!(user1.sections.len(), 1);
         assert_eq!(user1.sections[0].text, "User song one\ndistinctiveuserword");
 
-        // id 2 likewise collides: bundled sda #2 has TWO sections, user #2 one.
+        // id 2 also collides. Bundled sda #2 has two sections and user #2 has one.
         let sda2 = db.get_song("sda", 2).unwrap().unwrap();
         assert_eq!(sda2.sections.len(), 2);
         let user2 = db.get_song("user-test", 2).unwrap().unwrap();
@@ -1190,8 +1154,8 @@ mod integration {
         let bundled = TempDb::new("bundled");
         let user = TempDb::new("user");
         seed_bundled(bundled.path());
-        // Rename the sda hymnal AFTER songs were seeded (their stored
-        // `collection` still says "SDA Hymnal"). The JOIN must win.
+        // Rename the sda hymnal after the songs were seeded, so their stored
+        // `collection` still says "SDA Hymnal". The JOIN must win.
         {
             let conn = Connection::open(bundled.path()).unwrap();
             conn.execute(
@@ -1218,7 +1182,7 @@ mod integration {
     fn search_numeric_scoped_and_all() {
         let (db, _b, _u) = fixture();
 
-        // "1" prefix: matches sda#1, popular#1, user#10. Scoped to sda → only 1.
+        // The "1" prefix matches sda#1, popular#1 and user#10. Scoped to sda, only one.
         let sda = db.search_songs("1", Some("sda"), 50).unwrap();
         assert_eq!(sda.len(), 1);
         assert_eq!(sda[0].hymnal_slug, "sda");
@@ -1244,14 +1208,14 @@ mod integration {
     fn search_fts_scoped_and_all_with_user_db_hit() {
         let (db, _b, _u) = fixture();
 
-        // A word unique to the USER db must be findable via FTS (proves the
-        // userdb.songs_fts MATCH works through the attached schema).
+        // A word only in the user db must be found through FTS. This shows
+        // userdb.songs_fts MATCH works through the attached schema.
         let hit = db.search_songs("distinctiveuserword", None, 50).unwrap();
         assert_eq!(hit.len(), 1);
         assert_eq!(hit[0].hymnal_slug, "user-test");
 
-        // "amazing" appears in bundled popular#1 AND user#2 — All mode merges
-        // both, ranked.
+        // "amazing" appears in bundled popular#1 and user#2. All mode merges and
+        // ranks both.
         let amazing = db.search_songs("amazing", None, 50).unwrap();
         let slugs: Vec<_> = amazing.iter().map(|s| s.hymnal_slug.as_str()).collect();
         assert!(slugs.contains(&"popular"));
@@ -1286,18 +1250,16 @@ mod integration {
 
     // ── get_family_sibling (cross-hymnal, cross-DB pairing) ─────────
 
-    /// Seed a "bundled" fixture for family-sibling tests: two `family = 'sda'`
-    /// hymnals (`sda` English, `sda-twi` Twi) sharing hymn numbers 1 & 2, plus
-    /// `popular` (family NULL). All three live in the one bundled DB, so their
-    /// `songs.id`s must be distinct (id is a PK there) — sda 1,2; sda-twi 3,4;
-    /// popular 5.
+    /// Seed a bundled fixture for family-sibling tests. It has two
+    /// `family = 'sda'` hymnals, `sda` in English and `sda-twi` in Twi, both with
+    /// hymn numbers 1 and 2, plus `popular` with no family. All three are in one
+    /// DB, so their `songs.id`s must differ: sda 1,2, sda-twi 3,4 and popular 5.
     ///
-    /// The id-collision TRAP here is *number vs id*: sda#1 has id 1 while its
-    /// Twi sibling sda-twi#1 has id 3, and sda#2 has id 2. So a naive section
-    /// load keyed by the queried number (1) instead of the matched row's id (3)
-    /// would wrongly return sda#1's sections — which the assertions on the Twi
-    /// text catch. The cross-*database* id collision (two rows sharing id 1 in
-    /// different DBs) is exercised by `sibling_found_across_databases`.
+    /// The trap here is number versus id. sda#1 has id 1 while its Twi sibling
+    /// sda-twi#1 has id 3. A section load keyed by the queried number (1) instead
+    /// of the matched row's id (3) would return sda#1's sections, and the
+    /// assertions on the Twi text catch that. `sibling_found_across_databases`
+    /// covers two rows in different DBs that share id 1.
     fn seed_family_bundled(path: &Path) {
         let conn = Connection::open(path).unwrap();
         conn.execute_batch(&hymnal_schema_ddl()).unwrap();
@@ -1334,9 +1296,9 @@ mod integration {
             ],
         );
 
-        // Twi sda-twi: SAME numbers 1,2 but ids 3,4 — note sda#1.id (1) differs
-        // from sda-twi#1.id (3), and a distinct one-section Twi shape so any
-        // number/id section mix-up is caught.
+        // Twi sda-twi has the same numbers 1,2 but ids 3,4, so sda#1.id (1) differs
+        // from sda-twi#1.id (3). Each Twi song has one section, so a number/id mix-up
+        // in the section load gets caught.
         seed_song(
             &conn,
             3,
@@ -1356,7 +1318,7 @@ mod integration {
             &[(0, "Verse 1", "verse", "Kronkron, Kronkron, Kronkron")],
         );
 
-        // popular: family NULL, also has a hymn #1 (must never be a sibling).
+        // popular has no family but also has a hymn #1. It must never be a sibling.
         seed_song(
             &conn,
             5,
@@ -1368,8 +1330,8 @@ mod integration {
         );
     }
 
-    /// Bundled-only family fixture (no user content): an in-memory userdb is
-    /// attached by `open`, so cross-DB queries still resolve.
+    /// Bundled-only family fixture. `open` attaches an in-memory userdb, so
+    /// cross-DB queries still work.
     fn family_fixture() -> (BibleDb, TempDb) {
         let bundled = TempDb::new("family");
         seed_family_bundled(bundled.path());
@@ -1381,8 +1343,8 @@ mod integration {
     fn sibling_pairs_sda_to_twi_with_its_own_sections() {
         let (db, _b) = family_fixture();
 
-        // sda #1 → the Twi song #1. Critically its sections must be the TWI
-        // ones, NOT sda#1's — both rows share songs.id = 1 (collision trap).
+        // sda #1 maps to Twi song #1. Its sections must be the Twi ones, not sda#1's.
+        // The two songs share number 1 but have different ids.
         let twi = db.get_family_sibling("sda", 1).unwrap().unwrap();
         assert_eq!(twi.hymnal_slug, "sda-twi");
         assert_eq!(twi.number, Some(1));
@@ -1392,7 +1354,7 @@ mod integration {
         assert_eq!(twi.sections.len(), 1, "Twi sections, not sda#1's two");
         assert_eq!(twi.sections[0].text, "Ayeyi nka Nyame Tumfo");
 
-        // sda #2 → Twi #2 (sda#2 has TWO sections; the Twi sibling has ONE).
+        // sda #2 maps to Twi #2. sda#2 has two sections and the Twi sibling has one.
         let twi2 = db.get_family_sibling("sda", 2).unwrap().unwrap();
         assert_eq!(twi2.hymnal_slug, "sda-twi");
         assert_eq!(twi2.sections.len(), 1);
@@ -1404,8 +1366,8 @@ mod integration {
     fn sibling_pairs_twi_to_sda_other_direction() {
         let (db, _b) = family_fixture();
 
-        // sda-twi #1 → the English sda song #1, with sda's own (English)
-        // sections — again guarding the id=1 collision.
+        // sda-twi #1 maps back to English sda #1 with sda's own sections. This guards
+        // the same number/id mix-up.
         let eng = db.get_family_sibling("sda-twi", 1).unwrap().unwrap();
         assert_eq!(eng.hymnal_slug, "sda");
         assert_eq!(eng.number, Some(1));
@@ -1425,8 +1387,8 @@ mod integration {
     #[test]
     fn sibling_none_for_familyless_hymnal() {
         let (db, _b) = family_fixture();
-        // popular has family NULL → never has a sibling, even though sda/sda-twi
-        // also have a #1.
+        // popular has no family, so it never has a sibling, even though sda and
+        // sda-twi also have a #1.
         assert!(db.get_family_sibling("popular", 1).unwrap().is_none());
         drop(db);
     }
@@ -1436,16 +1398,16 @@ mod integration {
         let (db, _b) = family_fixture();
         // sda has a family, but no sibling holds #999.
         assert!(db.get_family_sibling("sda", 999).unwrap().is_none());
-        // And an unknown hymnal slug → None (no family resolved).
+        // An unknown hymnal slug has no family, so None.
         assert!(db.get_family_sibling("does-not-exist", 1).unwrap().is_none());
         drop(db);
     }
 
     #[test]
     fn sibling_found_across_databases() {
-        // A USER-DB hymnal sharing family 'sda' must be discoverable as the
-        // sibling of a BUNDLED hymnal (proves the candidate query spans both
-        // DBs and the section load follows into userdb).
+        // A user-DB hymnal in family 'sda' must be found as the sibling of a bundled
+        // hymnal. This shows the candidate query spans both DBs and the section load
+        // follows into userdb.
         let bundled = TempDb::new("family");
         let user = TempDb::new("family-user");
         seed_family_bundled(bundled.path());
@@ -1459,8 +1421,8 @@ mod integration {
                      VALUES ('sda-fr', 'SDA Hymnal (French)', 'fr', 'sda', '', 0, 100);",
             )
             .unwrap();
-        // User hymn #3 — a number the bundled hymnals do NOT have, so only this
-        // user hymnal can satisfy a sibling lookup for #3.
+        // User hymn #3 is a number the bundled hymnals lack, so only this user hymnal
+        // can match a sibling lookup for #3.
         seed_song(
             &uconn,
             1, // id collides with bundled sda#1 / sda-twi#1 → cross-DB trap
@@ -1485,9 +1447,9 @@ mod integration {
             "sections must load from userdb (id 1 collides with bundled rows)"
         );
 
-        // And the reverse: from the user French hymnal, #1 finds a bundled
-        // sibling — the first in (builtin DESC, sort_order, name) order, i.e.
-        // sda (sort 0) over sda-twi (sort 2).
+        // In reverse, #1 from the user French hymnal finds the first bundled sibling
+        // by (builtin DESC, sort_order, name). That's sda (sort 0) over sda-twi
+        // (sort 2).
         let back = db.get_family_sibling("sda-fr", 1).unwrap().unwrap();
         assert_eq!(back.hymnal_slug, "sda");
         drop(db);
@@ -1497,10 +1459,10 @@ mod integration {
 
     #[test]
     fn sibling_determinism_with_three_language_family() {
-        // Three bundled hymnals in one family share hymn #1; the sibling of the
-        // first must be the EARLIEST of the remaining two by the documented
-        // ordering (builtin DESC, sort_order, name). sort_order picks the winner
-        // here: 'sda'(0) → sibling is 'sda-twi'(2), not 'sda-de'(5).
+        // Three bundled hymnals in one family share hymn #1. The sibling of the first
+        // must be the earlier of the other two by (builtin DESC, sort_order, name).
+        // Here sort_order decides, so the sibling of 'sda'(0) is 'sda-twi'(2), not
+        // 'sda-de'(5).
         let bundled = TempDb::new("family3");
         let conn = Connection::open(bundled.path()).unwrap();
         conn.execute_batch(&hymnal_schema_ddl()).unwrap();
@@ -1534,10 +1496,10 @@ mod integration {
 
     // ── family shadow folding ───────────────────────────────────────
 
-    /// Extend an already-seeded bundled DB with the Twi shadow hymnal:
-    /// `sda-twi` (family 'sda', sort 2) holding the same numbers as `sda`
-    /// plus one number (3) the primary does NOT have, and one number-less
-    /// song. Song ids continue from the bundled fixture (4, 5, 6, 7).
+    /// Add the Twi shadow hymnal `sda-twi` (family 'sda', sort 2) to a seeded
+    /// bundled DB. It has the same numbers as `sda`, plus number 3 that the primary
+    /// lacks and one song with no number. Song ids continue from the bundled
+    /// fixture as 4, 5, 6 and 7.
     fn seed_twi(path: &Path) {
         let conn = Connection::open(path).unwrap();
         conn.execute_batch(
@@ -1563,7 +1525,7 @@ mod integration {
             "Kronkron Kronkron Kronkron",
             &[(0, "Verse 1", "verse", "Kronkron kronkron kronkron")],
         );
-        // Number 3 exists ONLY in the shadow → unmappable, must be dropped.
+        // Number 3 exists only in the shadow, so it has no primary and must be dropped.
         seed_song(
             &conn,
             6,
@@ -1573,7 +1535,7 @@ mod integration {
             "Orphanstanza Twi Only",
             &[(0, "Verse 1", "verse", "Orphanstanza twi only")],
         );
-        // Number-less shadow song → unmappable, must be dropped.
+        // A shadow song with no number can't be mapped and must be dropped.
         conn.execute(
             "INSERT INTO songs (id, hymnal_slug, number, title, collection) \
                  VALUES (7, 'sda-twi', NULL, 'Numberless Twi Chant', 'SDA Hymnal (Twi)')",
@@ -1588,13 +1550,12 @@ mod integration {
         .unwrap();
     }
 
-    /// Bundled + user + Twi shadow.
+    /// Fixture with the bundled and user DBs plus the Twi shadow.
     ///
-    /// Returns a 3-tuple so callers can hold all temp-file guards alive for
-    /// the duration of the test. The existing `family_fixture` (for
-    /// `get_family_sibling` tests) is a distinct fixture that uses
-    /// `seed_family_bundled`; this one is for shadow-folding tests and uses
-    /// the standard `seed_bundled` + `seed_twi` + `seed_user`.
+    /// Returns a 3-tuple so callers keep every temp-file guard alive for the test.
+    /// `family_fixture` is a separate fixture for `get_family_sibling` tests built
+    /// on `seed_family_bundled`. This one is for shadow-folding tests and uses
+    /// `seed_bundled`, `seed_twi` and `seed_user`.
     fn shadow_family_fixture() -> (BibleDb, TempDb, TempDb) {
         let bundled = TempDb::new("bundled-fam");
         let user = TempDb::new("user-fam");
@@ -1615,7 +1576,7 @@ mod integration {
             all.iter().all(|s| s.hymnal_slug != "sda-twi"),
             "shadow songs must not appear in All mode: {all:?}"
         );
-        // sda(2) + popular(1) + user-test(2) — same as without the shadow.
+        // sda(2) + popular(1) + user-test(2), the same as without the shadow.
         assert_eq!(all.len(), 5);
     }
 
@@ -1637,10 +1598,10 @@ mod integration {
     #[test]
     fn scoped_fts_finds_sibling_text_mapped_to_primary() {
         let (db, _b, _u) = shadow_family_fixture();
-        // "Ayeyi" only exists in the Twi shadow; scoped to the PRIMARY it must
-        // surface the primary's entry for the same number.
-        // seed_song derives title from the first 4 words of the body param:
-        // "Praise to the Lord the Almighty" → "Praise to the Lord"
+        // "Ayeyi" only exists in the Twi shadow. Scoped to the primary, it must return
+        // the primary's entry for the same number. seed_song takes the title from the
+        // first 4 words of the body, so "Praise to the Lord the Almighty" becomes
+        // "Praise to the Lord".
         let hits = db.search_songs("ayeyi", Some("sda"), 50).unwrap();
         assert_eq!(hits.len(), 1, "{hits:?}");
         assert_eq!(hits[0].hymnal_slug, "sda");
@@ -1660,8 +1621,8 @@ mod integration {
     #[test]
     fn scoped_fts_within_family_returns_one_row_per_song() {
         let (db, _b, _u) = shadow_family_fixture();
-        // The family scope includes the shadow corpus; a primary-only token must
-        // still return exactly one row (no duplicate / no shadow row).
+        // The family scope includes the shadow corpus. A token only in the primary
+        // must still return exactly one row, with no duplicate or shadow row.
         let hits = db.search_songs("praise", Some("sda"), 50).unwrap();
         assert_eq!(hits.len(), 1, "{hits:?}");
         assert_eq!(hits[0].hymnal_slug, "sda");
@@ -1728,8 +1689,8 @@ mod integration {
 
     #[test]
     fn get_song_by_number_is_exact_not_prefix() {
-        // Seed a fresh fixture with songs #1 and #10 in the same hymnal so we
-        // can confirm that asking for number 1 does NOT return #10.
+        // Seed songs #1 and #10 in the same hymnal to confirm that asking for number 1
+        // doesn't return #10.
         let bundled = TempDb::new("bundled");
         let user = TempDb::new("user");
         {
@@ -1791,7 +1752,7 @@ mod integration {
 
     #[test]
     fn get_song_by_number_probes_user_db() {
-        // user-test hymnal has songs #10 and #20 — both live in the user DB.
+        // user-test has songs #10 and #20, both in the user DB.
         let (db, _b, _u) = fixture();
         let song = db.get_song_by_number("user-test", 10).unwrap().unwrap();
         assert_eq!(song.hymnal_slug, "user-test");
@@ -1803,10 +1764,10 @@ mod integration {
 
     #[test]
     fn first_line_returns_text_up_to_newline() {
-        // sda song id=1 has section text "Praise to the Lord the Almighty" (no
-        // newline) → the whole text is the first line.
-        // user-test song id=1 has section text "User song one\ndistinctiveuserword"
-        // → first line is "User song one".
+        // sda song id=1 has section text "Praise to the Lord the Almighty" with no
+        // newline, so the whole text is the first line. user-test song id=1 has
+        // section text "User song one\ndistinctiveuserword", so its first line is
+        // "User song one".
         let (db, _b, _u) = fixture();
         let pairs = vec![("user-test".to_string(), 1i64)];
         let lines = db.first_lines(&pairs).unwrap();
@@ -1833,8 +1794,8 @@ mod integration {
 
     #[test]
     fn first_line_absent_song_omitted() {
-        // song id=9999 does not exist → it is omitted from results (not an
-        // error, not a None entry).
+        // song id=9999 doesn't exist, so it's left out of the results. It isn't an
+        // error or a None entry.
         let (db, _b, _u) = fixture();
         let pairs = vec![("sda".to_string(), 9999i64)];
         let lines = db.first_lines(&pairs).unwrap();
@@ -1844,10 +1805,9 @@ mod integration {
 
     #[test]
     fn first_lines_batches_across_both_dbs() {
-        // Mix of bundled (sda id=1) and user-db (user-test id=1) songs — both
-        // resolved in a single call. id=1 collides across the two DBs, so the
-        // result MUST key each entry by its full (hymnal_slug, id) pair, not by
-        // id alone, and carry the first line from the correct database.
+        // Mix bundled (sda id=1) and user-db (user-test id=1) songs in one call. id=1
+        // collides across the two DBs, so each entry must be keyed by its full
+        // (hymnal_slug, id) pair and carry the first line from the right database.
         let (db, _b, _u) = fixture();
         let pairs = vec![
             ("sda".to_string(), 1i64),
@@ -1855,8 +1815,8 @@ mod integration {
         ];
         let lines = db.first_lines(&pairs).unwrap();
         assert_eq!(lines.len(), 2);
-        // Both id=1, distinguished only by slug — each keyed distinctly and
-        // resolved against ITS OWN section text.
+        // Both are id=1 and differ only by slug. Each gets its own key and its own
+        // section text.
         let sda = lines
             .iter()
             .find(|(key, _)| key == &("sda".to_string(), 1))

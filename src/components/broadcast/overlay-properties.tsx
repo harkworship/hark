@@ -28,7 +28,7 @@ function num(v: string, fallback: number): number {
   return Number.isFinite(n) ? n : fallback
 }
 
-/** Properties for the selected shape/image overlay. */
+/** Properties for the selected shape or image overlay. */
 export function OverlayProperties() {
   const draftTheme = useBroadcastStore((s) => s.draftTheme)
   const selectedElement = useBroadcastStore((s) => s.selectedElement)

@@ -1,8 +1,7 @@
 //! System font enumeration for the presentation editor's font picker.
 //!
-//! Returns the family names installed on the machine; the webview can render
-//! any of them directly by CSS `font-family`, since the OS exposes installed
-//! fonts to the WebView.
+//! Returns the font family names installed on the machine. The webview can use
+//! any of them in CSS `font-family` because the OS exposes installed fonts to it.
 
 use std::collections::BTreeSet;
 

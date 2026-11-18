@@ -18,24 +18,24 @@ import type { BroadcastTheme, VerseRenderData } from "@/types"
 import type { BackgroundMotion } from "@/types/presentation"
 
 interface TransitionCompositorProps {
-  /** Stable identity of the current content; a change of key drives a transition. */
+  /** Identity of the current content. A new key starts a transition. */
   contentKey: string
   transition: TransitionSpec
-  /** Delay (seconds) before the ENTER animation — used to let the background lead. */
+  /** Seconds to delay the enter animation so the background can lead. */
   enterDelaySeconds?: number
   children: ReactNode
 }
 
 /**
- * Animates between successive content frames in a single layer. Each distinct
- * `contentKey` is a keyed layer inside `AnimatePresence`; when it changes, the
- * outgoing layer animates out — keeping its already-painted pixels, so a canvas
- * frame must draw once and not repaint (see {@link CanvasFrame}) — while the
- * incoming layer animates in, per the {@link TransitionSpec}. Re-pushing the SAME
- * key (a live theme edit, a media-settings patch) updates children without animating.
+ * Animates between content frames in one layer. Each `contentKey` is a keyed
+ * child of `AnimatePresence`. When the key changes, the old layer animates out
+ * while the new one animates in, following the {@link TransitionSpec}. The old
+ * layer keeps the pixels it already painted, so a canvas frame must draw once
+ * and never repaint (see {@link CanvasFrame}). Pushing the same key again, as a
+ * live theme edit does, updates the children without animating.
  *
- * `enterDelaySeconds` delays only the enter (not the exit), so a foreground layer
- * can start after the background.
+ * `enterDelaySeconds` delays only the enter, so a foreground layer can start
+ * after the background.
  */
 export function TransitionCompositor({
   contentKey,
@@ -53,8 +53,8 @@ export function TransitionCompositor({
   const baseCenter = base.center as TargetAndTransition
   const variants: Variants = {
     ...base,
-    // Enter timing (duration/ease + this layer's enter delay); a variant-level
-    // transition (e.g. uncover's instant placement) wins over it.
+    // A transition set on the variant itself, such as uncover's instant
+    // placement, overrides this enter timing.
     center: {
       ...baseCenter,
       transition: { duration, ease, delay, ...baseCenter.transition },
@@ -79,10 +79,10 @@ export function TransitionCompositor({
 }
 
 /**
- * Two stacked transition layers: the background and (optionally) the foreground,
- * with the foreground's ENTER delayed so the background settles first — the
- * EasyWorship foreground/background model. Keying them independently means the
- * background stays put when only the text/content changes (no flash).
+ * Stacks a background layer and an optional foreground layer, following
+ * EasyWorship's model. The foreground enters late so the background settles
+ * first. Each layer has its own key, so the background doesn't flash when only
+ * the text changes.
  */
 export function LayeredTransition({
   transition,
@@ -117,10 +117,10 @@ export function LayeredTransition({
 }
 
 /**
- * Continuous, subtle motion applied to a frame's BACKGROUND layer — a Ken Burns
- * zoom-pan over stills, or a slow drift/sway (oversized so edges never show).
- * Runs as an infinite mirrored tween on the layer wrapper: GPU compositing
- * only, the canvas/DOM beneath never repaints. Off under reduced motion.
+ * Slow motion on a frame's background layer, either a Ken Burns zoom and pan
+ * or a drift. It runs as an endless mirrored tween on the wrapper, so only the
+ * GPU compositor works and the canvas underneath never repaints. Reduced
+ * motion turns it off.
  */
 export function BackgroundMotionLayer({
   motion: spec,
@@ -150,7 +150,7 @@ export function BackgroundMotionLayer({
     )
   }
 
-  // drift — a gentle sway on an oversized layer so edges never show.
+  // Drift. The layer is oversized so its edges never show while it sways.
   const deg = Math.min(4, 1 + intensity / 4)
   return (
     <motion.div
@@ -164,14 +164,15 @@ export function BackgroundMotionLayer({
 }
 
 /**
- * A self-contained, strictly prop-driven verse canvas: it paints once via
- * {@link renderVerse} on mount and only repaints if its own theme/verse/layer
- * props change or a background image finishes loading. Because it never reads
- * live state, an exiting frame keeps its pixels for the crossfade.
+ * A verse canvas driven only by props. It paints once with {@link renderVerse}
+ * on mount and repaints only when its theme, verse or layer props change or a
+ * background image loads. It never reads live state, so an exiting frame keeps
+ * its pixels for the crossfade.
  *
- * `layer` splits the draw so the background can transition ahead of the text:
- * `"background"` (bg + textbox + behind overlays), `"foreground"` (text +
- * reference + front overlays, transparent), or `"all"`.
+ * `layer` splits the draw so the background can transition ahead of the text.
+ * `"background"` draws the background, text box and rear overlays.
+ * `"foreground"` draws the text, reference and front overlays on a transparent
+ * canvas. `"all"` draws everything.
  */
 export function CanvasFrame({
   theme,
@@ -182,13 +183,13 @@ export function CanvasFrame({
   theme: BroadcastTheme
   verse: VerseRenderData | null
   layer?: "all" | "background" | "foreground"
-  /** Seconds before a text reveal starts (after the frame transition). */
+  /** Seconds after the frame transition before the text reveal starts. */
   revealDelaySeconds?: number
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map())
   const reduceMotion = useReducedMotion()
-  // Line-by-line text reveal (foreground layer only).
+  // Only the foreground layer reveals text line by line.
   const revealActive =
     layer === "foreground" &&
     !reduceMotion &&
@@ -219,12 +220,12 @@ export function CanvasFrame({
     if (!revealActive) {
       progressRef.current = 1
       draw()
-      // Preload bg/overlay images into this frame's own cache; the callback
-      // repaints this canvas when they arrive (no-ops after unmount: ref is null).
+      // Load background and overlay images into this frame's cache. The
+      // callback repaints when they arrive and does nothing after unmount.
       if (layer !== "foreground") ensureThemeImages(theme, imageCacheRef.current, draw)
       return
     }
-    // Drive the reveal with a motion tween → progressive canvas redraws.
+    // A motion tween drives the reveal and redraws the canvas each frame.
     progressRef.current = 0
     draw()
     const controls = animate(0, 1, {
@@ -239,7 +240,7 @@ export function CanvasFrame({
     return () => controls.stop()
   }, [draw, theme, layer, revealActive, revealDelaySeconds])
 
-  // The foreground layer is always transparent (it overlays the background layer).
+  // The foreground sits over the background layer, so it is always transparent.
   const transparent =
     layer === "foreground" ||
     theme.background.type === "video" ||

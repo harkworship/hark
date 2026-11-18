@@ -1,7 +1,4 @@
-/**
- * Quick Search Utility Functions
- * Pure functions for Bible reference autocomplete logic
- */
+/** Pure helpers for Bible reference autocomplete. */
 
 export interface Book {
   id: number
@@ -108,7 +105,7 @@ export function getAutocompleteSuggestion(
     return { suggestion: "", stage: "none" }
   }
 
-  // Stage 1: Autocomplete book name + suggest 1:1
+  // "book": complete the book name and suggest 1:1
   if (!chapterNum) {
     return {
       suggestion: matchingBook.name + " 1:1",
@@ -121,7 +118,7 @@ export function getAutocompleteSuggestion(
 
   const chapter = parseInt(chapterNum)
 
-  // Stage 2: Suggest colon after chapter
+  // "chapter": suggest a colon after the chapter
   if (!verseNum && !trimmed.includes(':')) {
     return {
       suggestion: trimmed + ":1",
@@ -132,7 +129,7 @@ export function getAutocompleteSuggestion(
     }
   }
 
-  // Stage 3: Has colon but no verse number yet
+  // "verse": has a colon but no verse number yet
   if (!verseNum && trimmed.includes(':')) {
     return {
       suggestion: "",
@@ -142,7 +139,7 @@ export function getAutocompleteSuggestion(
     }
   }
 
-  // Stage 4: Complete reference
+  // "complete": a full reference
   if (verseNum) {
     const verse = parseInt(verseNum)
     return {
@@ -177,7 +174,7 @@ export function getTabNavigationResult(
   if (bookNameMatch) {
     const fullBookName = bookNameMatch[1]
 
-    // Check if current input matches the COMPLETE book name
+    // Check if current input matches the complete book name
     const currentIsCompleteBookName =
       trimmed === fullBookName + " " || trimmed === fullBookName
 
@@ -186,12 +183,12 @@ export function getTabNavigationResult(
       new RegExp(`^${fullBookName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+\\d+`, 'i').test(trimmed) &&
       !trimmed.includes(':')
 
-    // Stage 1: Still typing book name -> advance to complete book name
+    // Still typing the book name, so complete it
     if (!currentIsCompleteBookName && !hasChapter) {
       return fullBookName + " "
     }
 
-    // Stage 2: Has chapter -> advance to chapter with colon
+    // Has a chapter, so add the colon
     if (hasChapter) {
       const chapterMatch = suggestionTrimmed.match(/^(([IVX]+\s+)?[a-zA-Z\s]+\s+\d+):\d+$/)
       if (chapterMatch) {

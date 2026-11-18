@@ -25,10 +25,10 @@ const TYPE_OPTIONS: { value: TransitionType; label: string }[] = [
 ]
 
 /**
- * Shared transition editor (Type / Duration / Easing / Direction). Presentational
- * and store-agnostic: it reports single-field patches via `onChange`, so each
- * caller wires it to its own store (broadcast theme, presentation master/slide,
- * or the global default). Duration/easing/direction hide for an instant `none`.
+ * Transition editor for type, duration, easing and direction. It has no store
+ * of its own and reports one-field patches through `onChange`, so each caller
+ * connects it to the theme, the presentation master or slide, or the global
+ * default. A `none` transition hides everything but the type.
  */
 export function TransitionFields({
   value,

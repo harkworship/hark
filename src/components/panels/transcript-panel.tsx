@@ -80,7 +80,7 @@ export function TranscriptPanel() {
             className="h-5 gap-1 px-1.5 text-[0.625rem] font-medium"
             onClick={sermon.toggle}
             aria-pressed={sermon.enabled}
-            title="Sermon mode — listen, transcribe and summarize"
+            title="Sermon mode. Listen, transcribe and summarize."
           >
             <SparklesIcon className="size-3" />
             Sermon
@@ -105,7 +105,6 @@ export function TranscriptPanel() {
 
       <div ref={followTranscript} className="relative min-h-0 flex-1 overflow-y-auto">
         <div className="flex flex-col gap-2 p-3">
-          {/* Faded top gradient */}
           <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-linear-to-b from-card to-transparent" />
 
           {segments.length === 0 && !hasPartial && !isTranscribing && (
@@ -114,7 +113,7 @@ export function TranscriptPanel() {
             </p>
           )}
 
-          {/* Final segments — recent ones brighter, older ones fade */}
+          {/* Older segments fade out. */}
           {segments.map((seg, idx) => {
             const distFromEnd = segments.length - 1 - idx
             const opacity =
@@ -158,7 +157,7 @@ export function TranscriptPanel() {
                       : "not listening"}
             </span>
             {sermon.status === "error" && (
-              <span className="text-[0.625rem] text-destructive">failed — will retry</span>
+              <span className="text-[0.625rem] text-destructive">failed, will retry</span>
             )}
           </div>
           {sermon.paragraphs.length > 0 && (
@@ -187,7 +186,6 @@ export function TranscriptPanel() {
         </div>
       )}
 
-      {/* Bottom control */}
       <div className="flex gap-2 border-t border-border px-3 py-2">
         {isTranscribing ? (
           <Button

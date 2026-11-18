@@ -1,6 +1,5 @@
-//! Real ONNX Runtime embedder using `ort` and `HuggingFace` `tokenizers`.
-//!
-//! This module is only compiled when the `onnx` feature is enabled.
+//! Text embedder built on `ort` and `HuggingFace` `tokenizers`. Only built
+//! with the `onnx` feature.
 
 #[cfg(feature = "onnx")]
 use std::path::Path;
@@ -19,26 +18,21 @@ use crate::error::DetectionError;
 #[cfg(feature = "onnx")]
 use super::embedder::TextEmbedder;
 
-/// Inference-device preference for the embedder session.
+/// Which device the embedder should run on.
 #[cfg(feature = "onnx")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Acceleration {
-    /// Try `DirectML` (any DX12-capable GPU); ONNX Runtime falls back to CPU
-    /// per-node automatically.
+    /// Try `DirectML`, which works on any DX12 GPU. ONNX Runtime runs any
+    /// node the GPU can't handle on the CPU.
     Auto,
-    /// CPU only.
     Cpu,
 }
 
-/// ONNX-based text embedder.
+/// Runs an ONNX transformer model with its `HuggingFace` tokenizer and
+/// mean-pools the output into one vector.
 ///
-/// Loads a transformer model exported to ONNX format and a corresponding
-/// `HuggingFace` tokenizer.  Inference produces a fixed-dimension dense
-/// vector via mean pooling over the last hidden state.
-///
-/// The inner `Session` requires `&mut self` for `run`, and `Tokenizer` is
-/// `Send` but not `Sync`, so we wrap both in separate `Mutex`es to satisfy
-/// the `&self` signature of the `TextEmbedder` trait.
+/// `Session::run` needs `&mut self` and `Tokenizer` isn't `Sync`, but
+/// `TextEmbedder` takes `&self`. Each one sits behind its own `Mutex`.
 #[cfg(feature = "onnx")]
 pub struct OnnxEmbedder {
     session: Mutex<Session>,
@@ -49,17 +43,14 @@ pub struct OnnxEmbedder {
     device_label: String,
 }
 
-// Safety: Tokenizer is Send but not Sync by default.  We never share
-// mutable references across threads — both the tokenizer and the session
-// are behind their own Mutex — so the Send + Sync bound required by
-// TextEmbedder is safe.
+// SAFETY: Tokenizer is Send but not Sync. The tokenizer and the session
+// each sit behind a Mutex, so no thread ever sees a shared mutable
+// reference to either.
 #[cfg(feature = "onnx")]
 unsafe impl Sync for OnnxEmbedder {}
 
-/// Build a CPU-only ONNX Runtime session builder with standard thread counts.
-///
-/// Extracted to avoid duplicating the four-call builder chain at the primary
-/// site and the DirectML-registration-failure fallback site.
+/// CPU session builder. Also used to start over when `DirectML`
+/// registration fails.
 #[cfg(feature = "onnx")]
 fn cpu_session_builder(intra_threads: usize) -> Result<ort::session::builder::SessionBuilder, DetectionError> {
     Session::builder()
@@ -74,31 +65,30 @@ fn cpu_session_builder(intra_threads: usize) -> Result<ort::session::builder::Se
 
 #[cfg(feature = "onnx")]
 impl OnnxEmbedder {
-    /// Maximum number of tokens the model will accept.
-    /// Bible verses are short (~20 tokens avg). 128 is plenty and 4x faster
-    /// than 512 because the model doesn't process unnecessary padding tokens.
-    /// MUST match the Python precompute script (data/precompute-embeddings-onnx.py `MAX_LENGTH`).
+    /// Inputs are padded or cut to this many tokens. Verses average about
+    /// 20 tokens, and 128 runs 4x faster than 512 because there's less
+    /// padding. It has to match `MAX_LENGTH` in
+    /// data/precompute-embeddings-onnx.py.
     const MAX_TOKENS: usize = 128;
 
-    /// Load with the default CPU configuration (used by the precompute
-    /// binary; the app calls [`Self::load_with_acceleration`]).
+    /// Loads for CPU only. The precompute binary uses this, and the app
+    /// calls [`Self::load_with_acceleration`].
     pub fn load(model_path: &Path, tokenizer_path: &Path) -> Result<Self, DetectionError> {
         Self::load_with_acceleration(model_path, tokenizer_path, Acceleration::Cpu)
     }
 
-    /// Load the model honoring the AI-acceleration preference.
+    /// Loads the model on the requested device.
     ///
-    /// `Auto` registers the `DirectML` execution provider when the crate is
-    /// built with the `directml` feature AND the provider reports itself
-    /// available; otherwise (and on `Cpu`) the session is CPU-only. Any
-    /// GPU-path failure degrades to CPU with one log line.
+    /// `Auto` registers `DirectML` only if the crate has the `directml`
+    /// feature and the provider says it is available. Otherwise the session
+    /// runs on CPU. If the GPU setup fails, it logs once and uses the CPU.
     #[expect(clippy::too_many_lines, reason = "session setup with conditional EP registration is one linear flow")]
     pub fn load_with_acceleration(
         model_path: &Path,
         tokenizer_path: &Path,
         accel: Acceleration,
     ) -> Result<Self, DetectionError> {
-        // Determine thread counts: use half of available CPUs for intra-op
+        // Half the CPUs for intra-op work.
         let num_cpus = std::thread::available_parallelism()
             .map_or(4, std::num::NonZero::get);
         let intra_threads = (num_cpus / 2).max(1);
@@ -122,19 +112,19 @@ impl OnnxEmbedder {
                         }
                         Err(e) => {
                             log::warn!(
-                                "[ONNX] DirectML registration failed: {e} — falling back to CPU"
+                                "[ONNX] DirectML registration failed: {e}. Falling back to CPU"
                             );
-                            // Rebuild the builder from scratch since with_execution_providers
-                            // consumed it. Any failure here is truly fatal.
+                            // with_execution_providers consumed the builder, so
+                            // start a new one. If that fails too, give up.
                             builder = cpu_session_builder(intra_threads)?;
                         }
                     }
                 }
-                _ => log::info!("[ONNX] DirectML not available on this machine — CPU"),
+                _ => log::info!("[ONNX] DirectML not available on this machine, using CPU"),
             }
         }
         #[cfg(not(feature = "directml"))]
-        let _ = accel; // CPU-only build: preference is moot
+        let _ = accel; // a CPU-only build ignores the preference
 
         log::info!(
             "OnnxEmbedder: device={device_label}, {intra_threads} intra-op threads (of {num_cpus} CPUs), graph optimization ALL",
@@ -143,7 +133,7 @@ impl OnnxEmbedder {
         let mut tokenizer = Tokenizer::from_file(tokenizer_path)
             .map_err(|e| DetectionError::Internal(format!("tokenizer load: {e}")))?;
 
-        // Ensure the tokenizer pads and truncates to our max length.
+        // Pad and truncate every input to MAX_TOKENS.
         let pad_id = tokenizer
             .get_vocab(true)
             .get("[PAD]")
@@ -167,17 +157,15 @@ impl OnnxEmbedder {
             }))
             .map_err(|e| DetectionError::Internal(format!("tokenizer truncation: {e}")))?;
 
-        // The DML EP was registered best-effort above (no `.error_on_failure()`).
-        // If DML initialisation fails at commit time, ONNX Runtime silently
-        // falls back to CPU for any node it cannot run on the registered EP —
-        // this is what guarantees "never error when CPU would work".
+        // DirectML was registered without `.error_on_failure()`. If it fails
+        // to start here, ONNX Runtime quietly runs those nodes on the CPU,
+        // so loading never fails when the CPU alone would work.
         let session = builder
             .commit_from_file(model_path)
             .map_err(|e| DetectionError::Internal(format!("ort load model (device={device_label}): {e}")))?;
 
         let has_position_ids = session.inputs().iter().any(|i| i.name() == "position_ids");
 
-        // Log all model inputs for diagnostics
         for input in session.inputs() {
             log::info!(
                 "ONNX model input: name='{}', type={:?}",
@@ -193,14 +181,13 @@ impl OnnxEmbedder {
             );
         }
 
-        // Determine embedding dimension from the model's output shape.
-        // The output is typically Tensor { shape: [batch, seq_len, dim], .. }.
+        // The embedding size is the last dimension of the first output,
+        // which is usually [batch, seq_len, dim].
         let dim = session
             .outputs()
             .first()
             .and_then(|outlet| {
                 if let ort::value::ValueType::Tensor { ref shape, .. } = *outlet.dtype() {
-                    // Shape derefs to &[i64]; grab the last dimension.
                     shape.last().copied()
                 } else {
                     None
@@ -225,42 +212,29 @@ impl OnnxEmbedder {
             tokenizer: Mutex::new(tokenizer),
             #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "dim validated to be positive and small")]
             dim: dim as usize,
-            // No prefix — matches the Python precompute script which embeds
-            // documents with no prefix. Symmetric mode gives highest similarity.
+            // The Python precompute script embeds verses with no prefix, so
+            // queries use none either. Matching prefixes scored best.
             prompt_prefix: String::new(),
             has_position_ids,
             device_label,
         })
     }
 
-    /// Override the prompt prefix prepended to every input text.
-    ///
-    /// Some models (e.g. E5) expect `"query: "` for queries and
-    /// `"passage: "` for documents.
+    /// Sets the text put in front of every input. Some models, E5 for one,
+    /// want `"query: "` on queries and `"passage: "` on documents.
     pub fn set_prompt_prefix(&mut self, prefix: impl Into<String>) {
         self.prompt_prefix = prefix.into();
     }
 
-    /// The device registered for this embedder session
-    /// (`"CPU"` / `"GPU (DirectML)"`).
-    ///
-    /// Note: when `DirectML` is registered, ONNX Runtime may still execute
-    /// individual ops on CPU (per-node fallback), so this label reflects the
-    /// *registered* execution provider, not a guarantee that every operation
-    /// runs on the GPU.
+    /// `"CPU"` or `"GPU (DirectML)"`. This names the provider that was
+    /// registered. With `DirectML`, ONNX Runtime can still run some ops on
+    /// the CPU.
     pub fn device_label(&self) -> &str {
         &self.device_label
     }
 
-    /// Embed a single text string.
-    ///
-    /// Steps:
-    /// 1. Prepend the prompt prefix.
-    /// 2. Tokenize (pad / truncate to `MAX_TOKENS`).
-    /// 3. Build `input_ids` and `attention_mask` tensors.
-    /// 4. Run ONNX inference.
-    /// 5. Mean-pool the last hidden state over the attention mask.
-    /// 6. L2-normalise the resulting vector.
+    /// Adds the prefix, tokenizes, runs the model, mean-pools over the
+    /// attention mask and L2-normalises the result.
     fn embed_impl(&self, text: &str) -> Result<Vec<f32>, DetectionError> {
         let embed_start = std::time::Instant::now();
         let prefixed = format!("{}{}", self.prompt_prefix, text);
@@ -278,7 +252,6 @@ impl OnnxEmbedder {
         let mask = encoding.get_attention_mask();
         let seq_len = ids.len();
 
-        // Build owned tensors with shape [1, seq_len].
         #[expect(clippy::cast_possible_wrap, reason = "seq_len is at most MAX_TOKENS (128), fits i64")]
         let shape = vec![1i64, seq_len as i64];
 
@@ -290,13 +263,12 @@ impl OnnxEmbedder {
         let attention_mask_tensor = Tensor::from_array((shape.clone(), attention_mask_data))
             .map_err(|e| DetectionError::Internal(format!("attention_mask tensor: {e}")))?;
 
-        // Qwen3 needs position_ids. For models that don't have this input, it's ignored.
         #[expect(clippy::cast_possible_wrap, reason = "seq_len is at most MAX_TOKENS (128), fits i64")]
         let position_ids_data: Vec<i64> = (0..seq_len as i64).collect();
         let position_ids_tensor = Tensor::from_array((shape, position_ids_data))
             .map_err(|e| DetectionError::Internal(format!("position_ids tensor: {e}")))?;
 
-        // Qwen3 needs position_ids; BERT-style models don't
+        // Qwen3 takes position_ids. BERT-style models don't.
         let inputs = if self.has_position_ids {
             ort::inputs![
                 "input_ids" => input_ids_tensor,
@@ -319,8 +291,8 @@ impl OnnxEmbedder {
             .run(inputs)
             .map_err(|e| DetectionError::Internal(format!("ort run: {e}")))?;
 
-        // Prefer `sentence_embedding` (pre-pooled by sentence-transformers, shape [1, dim]).
-        // Fall back to `token_embeddings`/`last_hidden_state` with manual pooling.
+        // `sentence_embedding` comes already pooled by sentence-transformers.
+        // Otherwise pool `last_hidden_state` or the first output here.
         let output_value = if outputs.contains_key("sentence_embedding") {
             &outputs["sentence_embedding"]
         } else if outputs.contains_key("last_hidden_state") {
@@ -337,14 +309,14 @@ impl OnnxEmbedder {
 
         #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "ONNX tensor dimensions are small positive values")]
         let pooled = if out_dims.len() == 2 {
-            // sentence_embedding: shape [1, dim] — already pooled by sentence-transformers
+            // [1, dim], already pooled.
             let dim = out_dims[1] as usize;
             data[..dim].to_vec()
         } else if out_dims.len() == 3 {
-            // token_embeddings: shape [1, seq_len, dim] — mean pooling over attention mask
-            // MUST match the Python precompute script (data/precompute-embeddings-onnx.py)
-            // which uses mean pooling. Using last-token pooling here would put queries
-            // in a different vector space than the pre-computed verse embeddings.
+            // [1, seq_len, dim]. Mean-pool over the attention mask. The Python
+            // precompute script (data/precompute-embeddings-onnx.py) mean-pools
+            // too. Last-token pooling would put queries in a different space
+            // from the stored verse vectors.
             let seq_len = out_dims[1] as usize;
             let dim = out_dims[2] as usize;
             let mut pooled = vec![0.0f32; dim];
@@ -370,7 +342,7 @@ impl OnnxEmbedder {
             )));
         };
 
-        // L2 normalise (safe to re-normalize even if already normalized)
+        // Normalising an already normalised vector is harmless.
         let mut result = pooled;
         let norm: f32 = result.iter().map(|v| v * v).sum::<f32>().sqrt();
         if norm > 0.0 {

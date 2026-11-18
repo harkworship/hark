@@ -3,10 +3,10 @@ import { readFile, writeTextFile } from "@tauri-apps/plugin-fs"
 import type { Presentation } from "@/types"
 
 /**
- * `.harkpres` is a self-contained, portable JSON of one deck: authored images are
- * embedded base64, so the file shares cleanly between machines. PowerPoint-
- * rendered decks (`deck.source`) reference local render PNGs and are NOT
- * portable — callers should refuse to export those.
+ * `.harkpres` is one deck as self-contained JSON. Authored images are embedded
+ * as base64, so the file moves between machines. PowerPoint-rendered decks
+ * (`deck.source`) point at local render PNGs and don't travel, so callers
+ * should refuse to export them.
  */
 
 const HARKPRES_FILTER = { name: "Hark Presentation", extensions: ["harkpres"] }

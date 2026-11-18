@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it } from "vitest"
 import type { DetectionResult } from "@/types"
 import { useDetectionStore } from "./detection-store"
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
 
 const det = (
   ref: string,
@@ -23,15 +22,13 @@ const det = (
   ...over,
 })
 
-// ── Reset store state between every test ─────────────────────────────────────
 
 beforeEach(() => {
   useDetectionStore.setState({ detections: [] })
 })
 
-// ── addDetections ─────────────────────────────────────────────────────────────
 
-describe("useDetectionStore — addDetections", () => {
+describe("useDetectionStore.addDetections", () => {
   it("adds a batch to an empty store", () => {
     useDetectionStore.getState().addDetections([det("Matt 5:14", 0.72)])
     expect(useDetectionStore.getState().detections).toHaveLength(1)
@@ -47,9 +44,9 @@ describe("useDetectionStore — addDetections", () => {
 
   it("new batch appears BEFORE older detections (recency-first)", () => {
     const store = useDetectionStore.getState()
-    // Older batch — high-confidence direct hits
+    // Older batch of high-confidence direct hits
     store.addDetections([det("John 3:16", 1.0), det("Ps 23:1", 0.98)])
-    // Newer batch — a 72% quote
+    // Newer batch with a 72% quote
     store.addDetections([det("Matt 5:14", 0.72)])
     const refs = useDetectionStore.getState().detections.map((d) => d.verse_ref)
     // Matt 5:14 (most recent) must lead, regardless of its lower confidence
@@ -89,7 +86,7 @@ describe("useDetectionStore — addDetections", () => {
     const store = useDetectionStore.getState()
     // Fill with 45 older detections
     store.addDetections(Array.from({ length: 45 }, (_, i) => det(`Verse ${i}`, 0.5)))
-    // Add 10 newer detections — total would be 55, so 5 oldest must be evicted
+    // Add 10 newer detections. That makes 55, so the 5 oldest get evicted
     store.addDetections(Array.from({ length: 10 }, (_, i) => det(`New ${i}`, 0.9)))
     const { detections } = useDetectionStore.getState()
     expect(detections).toHaveLength(50)
@@ -101,9 +98,8 @@ describe("useDetectionStore — addDetections", () => {
   })
 })
 
-// ── addDetection (single) ─────────────────────────────────────────────────────
 
-describe("useDetectionStore — addDetection", () => {
+describe("useDetectionStore.addDetection", () => {
   it("adds a single detection to the front", () => {
     const store = useDetectionStore.getState()
     store.addDetections([det("John 3:16", 1.0)])
@@ -122,9 +118,8 @@ describe("useDetectionStore — addDetection", () => {
   })
 })
 
-// ── Other actions ─────────────────────────────────────────────────────────────
 
-describe("useDetectionStore — other actions", () => {
+describe("useDetectionStore other actions", () => {
   it("removeDetection drops the entry by verse_ref", () => {
     useDetectionStore.getState().addDetections([det("John 3:16", 0.9), det("Ps 23:1", 0.8)])
     useDetectionStore.getState().removeDetection("John 3:16")

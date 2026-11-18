@@ -10,23 +10,25 @@
     reason = "EMU→px math, z-index ordering, and the OOXML walk use lossy casts and are long by nature"
 )]
 
-//! PowerPoint (`.pptx`) import — a pure-Rust converter from OOXML presentations
-//! into Hark's own `Presentation` model, aiming to **preserve the original
-//! formatting** while keeping every element editable in the slide editor.
+//! PowerPoint `.pptx` import. A pure Rust converter from OOXML presentations
+//! into Hark's `Presentation` model. It tries to keep the original formatting
+//! and leaves every element editable in the slide editor.
 //!
-//! A `.pptx` is a ZIP of XML parts. The visual appearance of a slide is spread
-//! across several parts that we resolve here:
-//!   * `ppt/presentation.xml` — slide size + order.
-//!   * `ppt/theme/themeN.xml` — the color scheme (`tx1`, `accent1`, …) and the
-//!     major/minor font scheme that most text/shapes reference indirectly.
-//!   * `ppt/slideMasters` + `ppt/slideLayouts` — placeholders inherit their
-//!     position, size, font, color, and alignment from the layout→master chain.
-//!   * `ppt/slides/slideN.xml` — the slide's own shapes/overrides.
+//! A `.pptx` is a ZIP of XML parts, and the look of a slide comes from several
+//! of them:
+//!   * `ppt/presentation.xml` has the slide size and order.
+//!   * `ppt/theme/themeN.xml` has the color scheme (`tx1`, `accent1` and so
+//!     on) and the major and minor fonts that most text and shapes point to.
+//!   * In `ppt/slideMasters` and `ppt/slideLayouts`, placeholders inherit
+//!     position, size, font, color and alignment from the layout, then the
+//!     master.
+//!   * `ppt/slides/slideN.xml` has the slide's own shapes and overrides.
 //!
-//! We resolve theme scheme colors (with lumMod/lumOff/shade/tint/alpha
-//! modifiers), placeholder inheritance, per-run rich text, gradient fills, and
-//! grouped shapes, emitting concrete values the editor already understands.
-//! Embedded images are inlined as base64 data URLs so the deck is self-contained.
+//! The converter resolves theme scheme colors with their lumMod, lumOff,
+//! shade, tint and alpha modifiers. It also handles placeholder inheritance,
+//! rich text per run, gradient fills and grouped shapes, and writes out
+//! concrete values the editor understands. Embedded images become base64
+//! data URLs so the deck needs no other files.
 
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
@@ -38,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use zip::result::ZipError;
 use zip::ZipArchive;
 
-/// Hark design-space dimensions (must match `src/types/presentation.ts`).
+/// Hark design-space dimensions. Keep them in sync with `src/types/presentation.ts`.
 const SLIDE_W: f64 = 1920.0;
 const SLIDE_H: f64 = 1080.0;
 
@@ -48,7 +50,7 @@ const DEFAULT_CY_EMU: f64 = 6_858_000.0;
 
 type Zip<'a> = ZipArchive<Cursor<&'a [u8]>>;
 
-// ── Output model (serializes to the TS `Presentation` shape) ─────────────────
+// ── Output model, serialized to the TS `Presentation` shape ──────────────────
 
 #[derive(Serialize)]
 struct Size {
@@ -122,9 +124,9 @@ enum Element {
     Shape(ShapeEl),
 }
 
-/// One styled span. Each field overrides the owning `TextEl`'s box default when
-/// present; omitted fields inherit. The first run defines the box defaults, so
-/// it carries no overrides and single-style text stays clean.
+/// One styled span. A field that is set overrides the box default of its
+/// `TextEl`, and a missing field inherits it. The first run sets the box
+/// defaults, so it has no overrides and text with one style stays simple.
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct Run {
@@ -256,11 +258,11 @@ fn default_master() -> Master {
     }
 }
 
-// ── Minimal XML DOM (built over quick-xml) ───────────────────────────────────
+// ── Minimal XML DOM on top of quick-xml ──────────────────────────────────────
 
-/// A parsed XML element. Names keep their namespace prefix verbatim
-/// (e.g. `"p:sp"`, `"a:off"`) — PowerPoint always uses the standard `p:`/`a:`/`r:`
-/// prefixes, so matching on the qualified name is simpler than resolving URIs.
+/// A parsed XML element. Names keep their namespace prefix as written, such as
+/// `"p:sp"` or `"a:off"`. PowerPoint always uses the standard `p:`, `a:` and
+/// `r:` prefixes, so matching the prefixed name is simpler than resolving URIs.
 struct XmlNode {
     name: String,
     attrs: Vec<(String, String)>,
@@ -360,7 +362,7 @@ fn parse_xml(bytes: &[u8]) -> Result<XmlNode, String> {
         .ok_or_else(|| "empty XML document".to_string())
 }
 
-// ── ZIP + relationship helpers ───────────────────────────────────────────────
+// ── ZIP and relationship helpers ─────────────────────────────────────────────
 
 fn read_entry(zip: &mut Zip, name: &str) -> Result<Vec<u8>, String> {
     let mut f = zip.by_name(name).map_err(|e| format!("{name}: {e}"))?;
@@ -381,7 +383,7 @@ fn read_entry_opt(zip: &mut Zip, name: &str) -> Result<Option<Vec<u8>>, String> 
     }
 }
 
-/// Read + parse an XML part, returning `None` if it's absent.
+/// Read and parse an XML part. Returns `None` if it's missing.
 fn read_xml_opt(zip: &mut Zip, name: &str) -> Result<Option<XmlNode>, String> {
     match read_entry_opt(zip, name)? {
         Some(bytes) => Ok(Some(parse_xml(&bytes)?)),
@@ -389,9 +391,9 @@ fn read_xml_opt(zip: &mut Zip, name: &str) -> Result<Option<XmlNode>, String> {
     }
 }
 
-/// Resolve an OOXML relationship `Target` (possibly with `..`) against the
-/// directory of the referencing part. `("ppt/slides", "../media/x.png")` →
-/// `"ppt/media/x.png"`.
+/// Resolve an OOXML relationship `Target`, which may contain `..`, against the
+/// directory of the part that references it. `("ppt/slides", "../media/x.png")`
+/// gives `"ppt/media/x.png"`.
 fn resolve_rel(base_dir: &str, target: &str) -> String {
     let mut parts: Vec<&str> = base_dir.split('/').filter(|s| !s.is_empty()).collect();
     for seg in target.split('/') {
@@ -410,7 +412,7 @@ fn split_path(path: &str) -> (&str, &str) {
     path.rsplit_once('/').unwrap_or(("", path))
 }
 
-/// The `_rels` part path for a part, e.g. `ppt/slides/slide1.xml` →
+/// The `_rels` path for a part. `ppt/slides/slide1.xml` gives
 /// `ppt/slides/_rels/slide1.xml.rels`.
 fn rels_path_for(part: &str) -> String {
     let (dir, file) = split_path(part);
@@ -431,7 +433,7 @@ impl Rels {
     fn target_id(&self, id: &str) -> Option<&str> {
         self.by_id.get(id).map(String::as_str)
     }
-    /// First target whose relationship Type ends with `suffix` (e.g. "slideLayout").
+    /// First target whose relationship Type ends with `suffix`, such as "slideLayout".
     fn target_type(&self, suffix: &str) -> Option<&str> {
         self.by_type
             .iter()
@@ -462,21 +464,21 @@ fn read_rels(zip: &mut Zip, part: &str) -> Result<Rels, String> {
     }
 }
 
-// ── Color resolution (theme scheme + modifiers) ──────────────────────────────
+// ── Color resolution, with theme scheme and modifiers ────────────────────────
 
 fn parse_f(s: &str) -> Option<f64> {
     s.trim().parse().ok()
 }
 
-/// Theme/master-derived context shared while parsing one slide.
+/// Context from the theme and master, shared while parsing one slide.
 struct DeckCtx {
-    /// Scheme slot (`dk1`,`lt1`,`accent1`,…) → resolved `#rrggbb`.
+    /// Maps a scheme slot such as `dk1`, `lt1` or `accent1` to its `#rrggbb`.
     clr_scheme: HashMap<String, String>,
-    /// Color map from the master (`tx1`→`dk1`, `bg1`→`lt1`, …).
+    /// The master's color map, such as `tx1` to `dk1` and `bg1` to `lt1`.
     clr_map: HashMap<String, String>,
     font_major: String,
     font_minor: String,
-    /// EMU→px scale factors.
+    /// Scale factors from EMU to px.
     sx: f64,
     sy: f64,
 }
@@ -498,7 +500,7 @@ fn color_child(parent: &XmlNode) -> Option<&XmlNode> {
     })
 }
 
-/// Resolve a color element to a CSS color (`#rrggbb` or `#rrggbbaa`).
+/// Resolve a color element to a CSS color, `#rrggbb` or `#rrggbbaa`.
 fn resolve_color(node: &XmlNode, ctx: &DeckCtx) -> Option<String> {
     let base = match node.name.as_str() {
         "a:srgbClr" => node.attr("val")?.to_uppercase(),
@@ -541,8 +543,9 @@ fn hex_to_rgb(hex: &str) -> Option<(f64, f64, f64)> {
     Some((r, g, b))
 }
 
-/// Apply OOXML luminance/shade/tint modifiers (lumMod/lumOff in HSL, shade/tint
-/// in RGB). Each `@val` is in thousandths of a percent (60000 = 60%).
+/// Apply the OOXML luminance, shade and tint modifiers. lumMod and lumOff work
+/// in HSL, and shade and tint work in RGB. Each `@val` is in thousandths of a
+/// percent, so 60000 is 60%.
 fn apply_color_mods(node: &XmlNode, r: &mut f64, g: &mut f64, b: &mut f64) {
     let modv = |name: &str| node.child(name).and_then(|n| n.attr("val")).and_then(parse_f);
 
@@ -640,8 +643,9 @@ fn parse_gradient(grad: &XmlNode, ctx: &DeckCtx) -> Option<Gradient> {
         return None;
     }
     if let Some(lin) = grad.descendant("a:lin") {
-        // `ang` is 60000ths of a degree, clockwise from 3 o'clock. Our renderer
-        // rotates the default left→right gradient by (angle − 90), so add 90.
+        // `ang` is in 60000ths of a degree, clockwise from 3 o'clock. Our
+        // renderer rotates the default left-to-right gradient by angle minus
+        // 90, so add 90.
         let ang = lin.attr("ang").and_then(parse_f).unwrap_or(0.0) / 60_000.0;
         Some(Gradient {
             kind: "linear".into(),
@@ -653,7 +657,7 @@ fn parse_gradient(grad: &XmlNode, ctx: &DeckCtx) -> Option<Gradient> {
             shape: None,
         })
     } else {
-        // Radial / path gradient — approximate as a centered radial.
+        // Radial and path gradients become a centered radial.
         Some(Gradient {
             kind: "radial".into(),
             angle: 0.0,
@@ -689,8 +693,8 @@ fn read_xfrm_emu(xfrm: &XmlNode) -> Option<EmuBox> {
     })
 }
 
-/// Maps a child shape's local EMU coordinates into absolute slide EMU. Identity
-/// at the top level; composed when descending into `p:grpSp` groups.
+/// Maps a child shape's local EMU coordinates to absolute slide EMU. It is the
+/// identity at the top level and gets composed for each `p:grpSp` group.
 #[derive(Clone, Copy)]
 struct Xf {
     ax: f64,
@@ -707,8 +711,8 @@ impl Xf {
         sy: 1.0,
     };
 
-    /// Compose with a group's transform (its own box `o`/`e` placed by `self`,
-    /// child space `ch`/`che`).
+    /// Compose with a group's transform. `self` places the group's box `o` and
+    /// `e`, and `ch` and `che` are its child space.
     fn descend(self, grp: &XmlNode) -> Xf {
         let Some(xf) = grp.descendant("a:xfrm") else {
             return self;
@@ -738,7 +742,7 @@ impl Xf {
         }
     }
 
-    /// Convert a local EMU box to design-space px via this transform + the deck scale.
+    /// Convert a local EMU box to design-space px with this transform and the deck scale.
     fn to_px(self, b: EmuBox, ctx: &DeckCtx) -> (f64, f64, f64, f64, f64) {
         let x = (self.ax + b.x * self.sx) * ctx.sx;
         let y = (self.ay + b.y * self.sy) * ctx.sy;
@@ -764,7 +768,7 @@ fn ph_key(sp: &XmlNode) -> Option<(String, String)> {
     Some((ty, idx))
 }
 
-/// Build `(type, idx) → EmuBox` for every placeholder in a layout/master tree.
+/// Map `(type, idx)` to `EmuBox` for every placeholder in a layout or master tree.
 fn placeholder_geometry(root: &XmlNode) -> HashMap<(String, String), EmuBox> {
     let mut map = HashMap::new();
     if let Some(tree) = root.descendant("p:spTree") {
@@ -828,7 +832,7 @@ fn resolve_typeface(tf: &str, ctx: &DeckCtx) -> String {
     }
 }
 
-/// Apply an `a:rPr`/`a:defRPr` element's properties onto a style in place.
+/// Apply the properties of an `a:rPr` or `a:defRPr` element to a style in place.
 fn apply_rpr(style: &mut Style, rpr: &XmlNode, ctx: &DeckCtx) {
     if let Some(sz) = rpr.attr("sz").and_then(parse_f) {
         style.font_size = (sz * 127.0 * ctx.sx).round();
@@ -853,8 +857,9 @@ fn apply_rpr(style: &mut Style, rpr: &XmlNode, ctx: &DeckCtx) {
     }
 }
 
-/// The default style + alignment for a placeholder category, from the master's
-/// `p:txStyles` (level-1 paragraph defaults) plus the font scheme.
+/// The default style and alignment for a placeholder category. They come from
+/// the level-1 paragraph defaults in the master's `p:txStyles` and from the
+/// font scheme.
 fn placeholder_defaults(
     master: Option<&XmlNode>,
     cat: Category,
@@ -933,9 +938,9 @@ struct ParsedText {
     v_align: String,
 }
 
-/// Resolve a text body into rich paragraphs. `base` is the placeholder/category
-/// default; the first run defines the box-level style so single-style text stays
-/// override-free.
+/// Resolve a text body into rich paragraphs. `base` is the default for the
+/// placeholder or category. The first run sets the box style, so text with one
+/// style needs no overrides.
 fn parse_txbody(txbody: &XmlNode, base: &Style, base_align: &str, ctx: &DeckCtx) -> ParsedText {
     let v_align = match txbody.descendant("a:bodyPr").and_then(|b| b.attr("anchor")) {
         Some("ctr") => "middle",
@@ -944,7 +949,8 @@ fn parse_txbody(txbody: &XmlNode, base: &Style, base_align: &str, ctx: &DeckCtx)
     }
     .to_string();
 
-    // Pass 1: resolve every run's text + concrete style and each paragraph's align/list.
+    // First pass. Resolve each run's text and style, and each paragraph's
+    // alignment and list style.
     struct RawPara {
         runs: Vec<(String, Style)>,
         align: String,
@@ -983,7 +989,8 @@ fn parse_txbody(txbody: &XmlNode, base: &Style, base_align: &str, ctx: &DeckCtx)
         raw.push(RawPara { runs, align, list });
     }
 
-    // Box style = first real run's style; box align = first paragraph's align.
+    // The box takes its style from the first real run and its alignment from
+    // the first paragraph.
     let box_style = raw
         .iter()
         .flat_map(|p| p.runs.iter())
@@ -1018,10 +1025,10 @@ fn parse_txbody(txbody: &XmlNode, base: &Style, base_align: &str, ctx: &DeckCtx)
     }
 }
 
-// ── Shape / pic / group parsing ──────────────────────────────────────────────
+// ── Shape, picture and group parsing ─────────────────────────────────────────
 
-/// Effective geometry for a shape: its own `a:xfrm`, else inherited from the
-/// matching layout/master placeholder, else a sensible default box.
+/// Geometry for a shape. Uses its own `a:xfrm`, then the matching layout or
+/// master placeholder, then a default box.
 fn shape_geometry(
     sp: &XmlNode,
     layout_ph: &HashMap<(String, String), EmuBox>,
@@ -1037,7 +1044,7 @@ fn shape_geometry(
             return *b;
         }
     }
-    // EMU for a roomy default box (~160,140,1600×300 px at standard scale).
+    // A large default box in EMU, about 160,140,1600×300 px at standard scale.
     EmuBox {
         x: 1_016_000.0,
         y: 889_000.0,
@@ -1108,7 +1115,7 @@ fn parse_sp(
         }));
     }
 
-    // No text → a basic shape, only if it carries a fill.
+    // Without text this is a basic shape, and only worth keeping if it has a fill.
     let sppr = sp.descendant("p:spPr")?;
     let prst = sp
         .descendant("a:prstGeom")
@@ -1124,7 +1131,7 @@ fn parse_sp(
     let grad = sppr.child("a:gradFill").and_then(|g| parse_gradient(g, ctx));
     let solid = solid_fill_color(sppr, ctx);
     if grad.is_none() && solid.is_none() {
-        return None; // empty placeholder / no-fill — skip
+        return None; // Skip an empty placeholder or a shape with no fill.
     }
     let fill = solid
         .or_else(|| grad.as_ref().and_then(|g| g.stops.first().map(|s| s.color.clone())))
@@ -1222,7 +1229,7 @@ fn parse_cxn(cxn: &XmlNode, xf: Xf, z: usize, ctx: &DeckCtx) -> Option<Element> 
     }))
 }
 
-/// Walk a shape tree (slide `p:spTree` or a `p:grpSp`), flattening groups.
+/// Walk a shape tree, a slide `p:spTree` or a `p:grpSp`, and flatten the groups.
 fn parse_tree(
     tree: &XmlNode,
     xf: Xf,
@@ -1259,8 +1266,8 @@ fn parse_tree(
 
 // ── Background resolution ────────────────────────────────────────────────────
 
-/// Resolve a `p:bg` element (solid/gradient/image) into a Background. Image
-/// fills are read from `media` (built by the caller from the part's rels).
+/// Resolve a solid, gradient or image `p:bg` element into a Background. Image
+/// fills come from `media`, which the caller builds from the part's rels.
 fn resolve_bg(
     bg: &XmlNode,
     ctx: &DeckCtx,
@@ -1297,7 +1304,8 @@ fn resolve_bg(
     None
 }
 
-/// Read a media part referenced by `rId` (via `rels`/`base_dir`) into a data URL.
+/// Read the media part that `rId` points to, through `rels` and `base_dir`,
+/// into a data URL.
 fn media_data_url(zip: &mut Zip, rels: &Rels, base_dir: &str, rid: &str) -> Option<String> {
     let target = rels.target_id(rid)?;
     let path = resolve_rel(base_dir, target);
@@ -1317,8 +1325,8 @@ fn media_data_url(zip: &mut Zip, rels: &Rels, base_dir: &str, rid: &str) -> Opti
     Some(format!("data:{mime};base64,{b64}"))
 }
 
-/// Collect every embedded image referenced anywhere in `root`, resolved to data
-/// URLs keyed by relationship id (so both shapes and backgrounds can look up).
+/// Collect every embedded image referenced in `root` as a data URL, keyed by
+/// relationship id so shapes and backgrounds can both look them up.
 fn collect_media(
     zip: &mut Zip,
     root: &XmlNode,
@@ -1349,7 +1357,7 @@ fn collect_embed_ids(node: &XmlNode, out: &mut Vec<String>) {
     }
 }
 
-// ── Theme / context construction ─────────────────────────────────────────────
+// ── Theme and context construction ───────────────────────────────────────────
 
 fn build_ctx(theme: Option<&XmlNode>, master: Option<&XmlNode>, sx: f64, sy: f64) -> DeckCtx {
     let mut clr_scheme = HashMap::new();
@@ -1359,7 +1367,7 @@ fn build_ctx(theme: Option<&XmlNode>, master: Option<&XmlNode>, sx: f64, sy: f64
     if let Some(theme_el) = theme.and_then(|t| t.descendant("a:themeElements")) {
         if let Some(scheme) = theme_el.descendant("a:clrScheme") {
             for slot in &scheme.children {
-                // slot name like "a:dk1" → "dk1"
+                // Turn a slot name like "a:dk1" into "dk1".
                 let key = slot.name.trim_start_matches("a:").to_string();
                 let base = DeckCtx {
                     clr_scheme: HashMap::new(),
@@ -1450,7 +1458,7 @@ fn parse_pptx(bytes: &[u8]) -> Result<Presentation, String> {
         let slide_dir = split_path(&slide_path).0.to_string();
         let slide_rels = read_rels(&mut zip, &slide_path)?;
 
-        // Follow slide → layout → master → theme.
+        // Follow the slide to its layout, master and theme.
         let layout_path = slide_rels
             .target_type("slideLayout")
             .map(|t| resolve_rel(&slide_dir, t));
@@ -1491,7 +1499,6 @@ fn parse_pptx(bytes: &[u8]) -> Result<Presentation, String> {
         let layout_ph = layout.as_ref().map(placeholder_geometry).unwrap_or_default();
         let master_ph = master.as_ref().map(placeholder_geometry).unwrap_or_default();
 
-        // Elements.
         let mut elements = Vec::new();
         if let Some(tree) = slide.descendant("p:spTree") {
             parse_tree(
@@ -1516,7 +1523,8 @@ fn parse_pptx(bytes: &[u8]) -> Result<Presentation, String> {
         }
         elements.retain(|e| !matches!(e, Element::Image(img) if img.src.is_empty()));
 
-        // Background: slide, else layout, else master (with each part's media).
+        // Background comes from the slide, then the layout, then the master,
+        // each with its own media.
         let background = resolve_background(
             &mut zip,
             &ctx,
@@ -1552,7 +1560,7 @@ fn parse_pptx(bytes: &[u8]) -> Result<Presentation, String> {
 
 type Part<'a> = (&'a XmlNode, &'a Rels, &'a str);
 
-/// Resolve the effective background, walking slide → layout → master.
+/// Resolve the background by checking the slide, then the layout, then the master.
 fn resolve_background(
     zip: &mut Zip,
     ctx: &DeckCtx,
@@ -1563,7 +1571,8 @@ fn resolve_background(
     for part in [Some(slide), layout, master].into_iter().flatten() {
         let (node, rels, dir) = part;
         if let Some(bg) = node.descendant("p:bg") {
-            // Build just this part's media (cheap; backgrounds reference ≤1 image).
+            // Build only this part's media. It's cheap because a background
+            // references at most one image.
             let media = collect_media(zip, bg, rels, dir);
             if let Some(resolved) = resolve_bg(bg, ctx, &media) {
                 return resolved;
@@ -1624,8 +1633,9 @@ mod tests {
         }
     }
 
-    /// Build a realistic `.pptx` with a theme, master, layout, and a slide whose
-    /// title inherits style from the master/theme and whose body has mixed runs.
+    /// Build a `.pptx` with a theme, master, layout and one slide. The slide's
+    /// title inherits its style from the master and theme, and its body has
+    /// runs with different styles.
     fn sample_pptx() -> Vec<u8> {
         let mut buf = Vec::new();
         {
@@ -1650,7 +1660,7 @@ mod tests {
                   Type="http://x/slide" Target="slides/slide1.xml"/></Relationships>"#,
             );
 
-            // Theme: scheme colors (incl. dk1 via sysClr) + font scheme.
+            // Theme with scheme colors, dk1 set through sysClr, and a font scheme.
             add(
                 &mut zip,
                 "ppt/theme/theme1.xml",
@@ -1676,7 +1686,8 @@ mod tests {
                 </a:themeElements></a:theme>"#,
             );
 
-            // Master: clrMap + txStyles (title 40pt tx1; body 18pt) + a placeholder geom.
+            // Master with clrMap, txStyles and one placeholder geometry. Title is
+            // 40pt tx1 and body is 18pt.
             add(
                 &mut zip,
                 "ppt/slideMasters/slideMaster1.xml",
@@ -1704,7 +1715,7 @@ mod tests {
                   Type="http://x/theme" Target="../theme/theme1.xml"/></Relationships>"#,
             );
 
-            // Layout → master.
+            // Layout that points to the master.
             add(
                 &mut zip,
                 "ppt/slideLayouts/slideLayout1.xml",
@@ -1717,8 +1728,9 @@ mod tests {
                   Type="http://x/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>"#,
             );
 
-            // Slide: title placeholder (no geom/size → inherits), body with mixed runs,
-            // an accent1-filled ellipse (scheme color), and a grouped rectangle.
+            // Slide with a title placeholder that has no geometry or size and so
+            // inherits them, a body with mixed runs, an ellipse filled with the
+            // accent1 scheme color and a grouped rectangle.
             add(
                 &mut zip,
                 "ppt/slides/slide1.xml",
@@ -1775,7 +1787,7 @@ mod tests {
         let deck = parse_pptx(&sample_pptx()).unwrap();
         assert_eq!(deck.slides.len(), 1);
         assert_eq!(deck.size.w, 1920.0);
-        // Background uses schemeClr accent1 → resolved theme hex.
+        // The background's schemeClr accent1 resolves to the theme hex.
         assert_eq!(deck.slides[0].background.color, "#4472c4");
     }
 
@@ -1794,14 +1806,15 @@ mod tests {
     fn title_inherits_master_and_theme() {
         let deck = parse_pptx(&sample_pptx()).unwrap();
         let title = texts(&deck).into_iter().find(|t| t.text == "Welcome").unwrap();
-        // Size from master titleStyle (40pt → 80px), font from theme major,
-        // color from tx1→dk1 sysClr lastClr, align + anchor from master/body.
+        // Size comes from the master titleStyle, 40pt as 80px. The font comes
+        // from the theme major font, the color from tx1 mapped to dk1's sysClr
+        // lastClr, and align and anchor from the master body.
         assert_eq!(title.font_size, 80.0);
         assert_eq!(title.font_family, "Georgia");
         assert_eq!(title.color, "#1f1f1f");
         assert_eq!(title.align, "center");
         assert_eq!(title.v_align, "middle");
-        // Geometry inherited from the master placeholder (838200 EMU → 132px).
+        // Geometry comes from the master placeholder. 838200 EMU is 132px.
         assert_eq!(title.x, 132.0);
     }
 
@@ -1815,7 +1828,8 @@ mod tests {
         let paras = body.paragraphs.as_ref().unwrap();
         assert_eq!(paras.len(), 1);
         assert_eq!(paras[0].runs.len(), 2);
-        // First run defines the box style (no overrides); second run overrides.
+        // The first run sets the box style with no overrides. The second run
+        // overrides it.
         assert!(paras[0].runs[0].color.is_none());
         assert_eq!(paras[0].runs[1].text, "the LORD");
         assert_eq!(paras[0].runs[1].color.as_deref(), Some("#d4af37"));
@@ -1834,11 +1848,12 @@ mod tests {
                 _ => None,
             })
             .collect();
-        // Ellipse filled via schemeClr accent1.
+        // Ellipse filled with schemeClr accent1.
         let ellipse = shapes.iter().find(|s| s.shape == "ellipse").unwrap();
         assert_eq!(ellipse.fill, "#4472c4");
-        // Grouped rect: child at local (0,0) maps to the group's absolute offset
-        // (6000000 EMU → ~945px) since chOff/chExt match the group ext.
+        // The grouped rect's child at local (0,0) maps to the group's absolute
+        // offset, 6000000 EMU or about 945px, because chOff and chExt match the
+        // group ext.
         let rect = shapes.iter().find(|s| s.shape == "rect").unwrap();
         assert_eq!(rect.fill, "#00b050");
         assert_eq!(rect.x, 945.0);
@@ -1846,7 +1861,7 @@ mod tests {
 
     #[test]
     fn color_modifiers_lummod_lumoff() {
-        // accent1 #4472C4 with lumMod 50% should darken noticeably.
+        // accent1 #4472C4 with lumMod 50% should come out clearly darker.
         let mut ctx = ctx_for(1920.0 / 12_192_000.0);
         ctx.clr_scheme.insert("accent1".into(), "4472C4".into());
         let node = parse_xml(
@@ -1855,7 +1870,7 @@ mod tests {
         .unwrap();
         let c = resolve_color(&node, &ctx).unwrap();
         assert_ne!(c, "#4472c4");
-        // Darkened: each channel should be <= original.
+        // No channel should be brighter than the original.
         let (r, _, _) = hex_to_rgb(c.trim_start_matches('#')).unwrap();
         assert!(r < 0x44 as f64);
     }

@@ -16,8 +16,8 @@ interface SongState {
   activeSectionIndex: number | null
   /**
    * The same hymn from the other language of `selectedSong`'s family (e.g. the
-   * Twi sibling of an English SDA hymn), or null when there is none / not yet
-   * fetched. Never persisted — re-fetched per song open.
+   * Twi sibling of an English SDA hymn), or null when there is none or it
+   * hasn't loaded yet. Never persisted. Each song open re-fetches it.
    */
   familySibling: Song | null
   /** Which language(s) of a paired hymn to push to the live output. */
@@ -54,9 +54,9 @@ export const useSongStore = create<SongState>((set) => ({
   setDisplayMode: (displayMode) => set({ displayMode }),
 }))
 
-// ── Persistence (songs.json) — ONLY the bilingual display mode survives restarts.
-// The selected song, results, and family sibling are session state and stay clear
-// on boot. Mirrors output-store: lazy hydrate + subscribe-on-change, error-tolerant.
+// Only the bilingual display mode persists to songs.json. The selected song,
+// results and family sibling are session state and start clear on boot. Same
+// pattern as output-store: lazy hydrate, subscribe on change, tolerate errors.
 
 let songStore: Store | null = null
 let hydrated = false

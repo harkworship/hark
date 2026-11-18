@@ -1,13 +1,8 @@
-/// Sliding-window sentence chunker for transcript text.
-///
-/// Splits text on sentence boundaries and produces overlapping windows
-/// of 1 to `max_sentences` consecutive sentences.  Short windows (fewer
-/// than `min_words` words) are discarded so the embedder is not asked to
-/// process fragments that carry no semantic signal.
+/// Splits transcript text into overlapping windows of 1 to `max_sentences`
+/// sentences. Windows under `min_words` words are dropped because they are
+/// too short to embed usefully.
 pub struct Chunker {
-    /// Minimum number of words a window must contain to be emitted.
     min_words: usize,
-    /// Maximum number of consecutive sentences in a single window.
     max_sentences: usize,
 }
 
@@ -21,11 +16,10 @@ impl Chunker {
     pub fn new() -> Self {
         Self {
             min_words: 5,
-            max_sentences: 2, // Reduced from 3 to limit embed() calls per transcript
+            max_sentences: 2, // keeps embed() calls per transcript down
         }
     }
 
-    /// Create a chunker with custom parameters.
     pub fn with_params(min_words: usize, max_sentences: usize) -> Self {
         Self {
             min_words,
@@ -33,16 +27,11 @@ impl Chunker {
         }
     }
 
-    /// Split `text` into overlapping sentence windows for embedding.
+    /// Splits `text` into overlapping sentence windows for embedding.
     ///
-    /// Sentence boundaries are `.`, `!`, `?`, and newlines.
-    /// Windows are produced in overlapping fashion:
-    ///   `[s1]`, `[s1, s2]`, `[s2]`, `[s2, s3]`, `[s3]`, ...
-    ///
-    /// More precisely, for each starting sentence index `i` we emit
-    /// windows of length 1, 2, ... up to `max_sentences` (clamped to
-    /// the number of remaining sentences).  Windows with fewer than
-    /// `min_words` words are dropped.  Duplicates are not emitted.
+    /// Sentences end at `.`, `!`, `?` or a newline. With `max_sentences` of 2
+    /// the windows are `[s1]`, `[s1, s2]`, `[s2]`, `[s2, s3]`, `[s3]` and so
+    /// on. Windows under `min_words` words and repeats are skipped.
     pub fn chunk(&self, text: &str) -> Vec<String> {
         let sentences = self.split_sentences(text);
         if sentences.is_empty() {
@@ -66,11 +55,10 @@ impl Chunker {
         windows
     }
 
-    /// Split text into trimmed, non-empty sentences.
+    /// Returns trimmed, non-empty sentences.
     #[expect(clippy::unused_self, reason = "method kept on self for future extensibility")]
     fn split_sentences(&self, text: &str) -> Vec<String> {
-        // First replace newlines with a sentence-ending marker so they
-        // act as boundaries alongside punctuation.
+        // Treat newlines as sentence ends.
         let normalized = text.replace('\n', ". ");
 
         let mut sentences = Vec::new();
@@ -88,7 +76,6 @@ impl Chunker {
             }
         }
 
-        // Remaining text after the last boundary
         let trimmed = current.trim().to_string();
         if !trimmed.is_empty() {
             sentences.push(trimmed);
@@ -108,13 +95,10 @@ mod tests {
         let text = "God so loved the world. He gave his only son. Whoever believes shall not perish.";
         let chunks = chunker.chunk(text);
 
-        // Should produce single-sentence, two-sentence, and three-sentence windows
         assert!(!chunks.is_empty());
 
-        // The first single sentence should be present
         assert!(chunks.iter().any(|c| c.contains("God so loved the world")));
 
-        // A two-sentence window should be present
         assert!(chunks
             .iter()
             .any(|c| c.contains("God so loved the world") && c.contains("He gave his only son")));
@@ -127,11 +111,9 @@ mod tests {
         let chunks = chunker.chunk(text);
 
         assert!(!chunks.is_empty());
-        // Newlines act as sentence boundaries, so single-sentence windows appear
         assert!(chunks
             .iter()
             .any(|c| c == "The first sentence is right here"));
-        // Two-sentence windows should also appear
         assert!(chunks.iter().any(|c| {
             c.contains("The first sentence is right here")
                 && c.contains("The second sentence is right here")
@@ -144,8 +126,7 @@ mod tests {
         let text = "Hi. Bye.";
         let chunks = chunker.chunk(text);
 
-        // Both individual sentences are fewer than 5 words, but the
-        // combined window "Hi Bye" is still only 2 words => all filtered
+        // Even the combined window "Hi Bye" is under 5 words.
         assert!(chunks.is_empty());
     }
 
@@ -171,12 +152,10 @@ mod tests {
         let text = "One fish. Two fish. Red fish. Blue fish.";
         let chunks = chunker.chunk(text);
 
-        // With max_sentences=2, should never combine more than 2 sentences
-        // No chunk should contain 3 sentence texts
         for chunk in &chunks {
             let parts: Vec<&str> = chunk.split("fish").collect();
-            // Each sentence has "fish" once, so a 3-sentence window would
-            // have 3 occurrences (4 parts when split)
+            // Each sentence has one "fish", so three sentences would split
+            // into four parts.
             assert!(parts.len() <= 3, "Window too large: {}", chunk);
         }
     }

@@ -22,8 +22,6 @@ import { useSongStore } from "@/stores/song-store"
 import { useSongs } from "@/hooks/use-songs"
 import type { HymnalInfo } from "@/types"
 
-// ── Backend types ──────────────────────────────────────────────────────────────
-
 interface ImportResult {
   slug: string
   name: string
@@ -32,9 +30,7 @@ interface ImportResult {
   errors: string[]
 }
 
-// ── Helpers ────────────────────────────────────────────────────────────────────
-
-/** Turn a file-path stem like "open-hymnal-project" → "Open Hymnal Project". */
+/** Turns a file stem like "open-hymnal-project" into "Open Hymnal Project". */
 function stemToTitle(stem: string): string {
   return stem
     .replace(/[-_]+/g, " ")
@@ -42,13 +38,11 @@ function stemToTitle(stem: string): string {
     .trim()
 }
 
-/** Extract the basename stem from an OS path (handles both / and \). */
+/** Returns the file name without extension. Accepts / and \ separators. */
 function pathStem(filePath: string): string {
   const base = filePath.replace(/.*[/\\]/, "")
   return base.replace(/\.[^.]*$/, "")
 }
-
-// ── Inline rename field ────────────────────────────────────────────────────────
 
 function RenameField({
   name,
@@ -120,8 +114,6 @@ function RenameField({
   )
 }
 
-// ── Name-prompt modal ──────────────────────────────────────────────────────────
-
 function NamePrompt({
   label,
   defaultValue,
@@ -169,8 +161,6 @@ function NamePrompt({
   )
 }
 
-// ── Hymnal row ─────────────────────────────────────────────────────────────────
-
 function HymnalRow({
   hymnal,
   busy,
@@ -186,7 +176,7 @@ function HymnalRow({
   const [confirmDelete, setConfirmDelete] = useState(false)
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // Auto-reset the two-step delete confirm after 3 s.
+  // The delete confirmation resets after 3 seconds.
   const startConfirmTimer = useCallback(() => {
     if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current)
     confirmTimerRef.current = setTimeout(() => setConfirmDelete(false), 3000)
@@ -201,7 +191,6 @@ function HymnalRow({
 
   return (
     <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2">
-      {/* Name / rename field */}
       {renaming ? (
         <RenameField
           name={hymnal.name}
@@ -223,7 +212,6 @@ function HymnalRow({
         </div>
       )}
 
-      {/* Builtin badge or actions */}
       {hymnal.builtin ? (
         <Badge variant="outline" className="shrink-0 text-[0.5625rem] text-muted-foreground">
           Built-in
@@ -231,7 +219,6 @@ function HymnalRow({
       ) : (
         !renaming && (
           <div className="flex shrink-0 items-center gap-0.5">
-            {/* Rename */}
             <Button
               variant="ghost"
               size="icon-xs"
@@ -245,7 +232,6 @@ function HymnalRow({
               <PencilIcon className="size-3" />
             </Button>
 
-            {/* Two-step delete */}
             {confirmDelete ? (
               <Button
                 variant="destructive"
@@ -280,8 +266,6 @@ function HymnalRow({
     </div>
   )
 }
-
-// ── Import actions bar ─────────────────────────────────────────────────────────
 
 type PendingImport =
   | { kind: "openlyrics"; path: string; defaultName: string }
@@ -368,7 +352,7 @@ function ImportActionsBar({
         </Button>
       </div>
 
-      {/* Inline name-prompt for formats that need one */}
+      {/* Some formats need a name before they import. */}
       {pending?.kind === "openlyrics" && (
         <NamePrompt
           label="Hymnal name"
@@ -397,8 +381,6 @@ function ImportActionsBar({
   )
 }
 
-// ── Main dialog ────────────────────────────────────────────────────────────────
-
 export function ManageHymnalsDialog({
   open: dialogOpen,
   onOpenChange,
@@ -412,7 +394,6 @@ export function ManageHymnalsDialog({
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<PendingImport>(null)
 
-  // Reload hymnals whenever the dialog opens.
   useEffect(() => {
     if (dialogOpen) {
       void loadHymnals()
@@ -421,21 +402,19 @@ export function ManageHymnalsDialog({
 
   const afterImport = useCallback(
     async (result: ImportResult) => {
-      // Success toast.
-      let msg = `Imported "${result.name}" — ${result.imported} ${result.imported === 1 ? "song" : "songs"}`
+      let msg = `Imported ${result.imported} ${result.imported === 1 ? "song" : "songs"} into "${result.name}"`
       if (result.skipped > 0) msg += `, ${result.skipped} skipped`
       notify.success(msg)
 
-      // Show first error + count as a secondary warning if any.
+      // Warn with the first error and a count of the rest.
       if (result.errors.length > 0) {
         const first = result.errors[0]
         const extra = result.errors.length - 1
         notify.warn(extra > 0 ? `${first} (+${extra} more)` : first)
       }
 
-      // Reload hymnal list and switch selection to the newly imported hymnal.
-      // Run a fresh empty-query browse of the newly-selected hymnal so the
-      // song list reflects the new collection immediately.
+      // Select the new hymnal and browse it with an empty query so the song
+      // list shows it right away.
       await loadHymnals()
       useSongStore.getState().setSelectedHymnal(result.slug)
       await search("")
@@ -520,8 +499,8 @@ export function ManageHymnalsDialog({
           await invoke("delete_hymnal", { slug })
           notify.success(`Deleted "${name}"`)
           await loadHymnals()
-          // If the deleted hymnal was selected, fall back to "sda" and run a
-          // fresh empty-query browse of the newly-selected hymnal.
+          // If the deleted hymnal was selected, fall back to "sda" and browse
+          // that with an empty query.
           if (selectedHymnal === slug) {
             const hymnalsNow = useSongStore.getState().hymnals
             const fallback = hymnalsNow.some((h) => h.slug === "sda")
@@ -551,7 +530,6 @@ export function ManageHymnalsDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {/* Hymnal list */}
         <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
           {hymnals.length === 0 ? (
             <p className="p-4 text-center text-xs text-muted-foreground">
@@ -570,7 +548,7 @@ export function ManageHymnalsDialog({
           )}
         </div>
 
-        {/* Import actions (always visible at bottom) */}
+        {/* Import actions stay pinned to the bottom. */}
         <div className="shrink-0 border-t border-border pt-3">
           <ImportActionsBar
             pending={pending}

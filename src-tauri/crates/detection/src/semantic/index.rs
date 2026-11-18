@@ -3,32 +3,26 @@ use crate::error::DetectionError;
 /// A single search result from the vector index.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchResult {
-    /// The database row-id (or ordinal) that identifies the verse.
+    /// Row id of the verse in the database.
     pub verse_id: i64,
-    /// Cosine similarity (or other metric) between the query and the
-    /// stored verse embedding. Higher is better.
+    /// Similarity between the query and the verse embedding. Higher is
+    /// closer.
     pub similarity: f64,
 }
 
-/// Trait for vector similarity search over pre-computed verse embeddings.
-///
-/// Implementations may use HNSW, brute-force, or a remote service.
+/// Nearest-neighbour search over precomputed verse embeddings.
 pub trait VectorIndex: Send + Sync {
-    /// Return the `k` nearest neighbours for the given query vector.
+    /// Returns the `k` nearest neighbours of `query`.
     fn search(&self, query: &[f32], k: usize) -> Result<Vec<SearchResult>, DetectionError>;
 
-    /// Total number of vectors stored in the index.
     fn len(&self) -> usize;
 
-    /// Whether the index contains no vectors.
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
 }
 
-/// Stub index that always returns empty results.
-///
-/// Used when no pre-computed vector index is available.
+/// Always returns nothing. Used when no precomputed index exists.
 #[derive(Debug)]
 pub struct StubIndex;
 

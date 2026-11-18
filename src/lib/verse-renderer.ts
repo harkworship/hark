@@ -24,15 +24,13 @@ export interface VerseLayoutMetrics {
   verseRect: VerseLayoutRect | null
 }
 
-// ── Bilingual secondary block (side-by-side columns) ──────────────────────────
-// When `VerseRenderData.secondary` is present (e.g. the English stanza beside a
-// Twi one) the two stanzas render as two columns — primary LEFT, secondary
-// RIGHT — at EQUAL font size (equal-language treatment). Each column wraps at
-// its own half-width budget; the secondary keeps a slight mute so the primary
-// stays visually primary. The two columns are top-aligned with each other and
-// the combined block (height = the taller column) centers per the theme alignY,
-// exactly as a single block does. Absent `secondary` ⇒ single-language path,
-// byte-identical to before.
+// When `VerseRenderData.secondary` is set (an English stanza beside a Twi one,
+// say) the two stanzas render as columns, primary on the left and secondary on
+// the right, at the same font size so neither language looks lesser. Each
+// column wraps at its own half width. The secondary is slightly muted so the
+// primary still reads first. The columns are top-aligned, and the combined
+// block, as tall as the taller column, centers by the theme's alignY like a
+// single block. Without `secondary` the single-language path runs.
 /** Horizontal gap between the two columns, as a fraction of the full text width.
  *  Each column then gets (textWidth − gap) / 2. */
 const COLUMN_GAP_RATIO = 0.05
@@ -281,7 +279,7 @@ function roundRect(
   ctx.closePath()
 }
 
-// ── Overlay elements (shapes + images) ───────────────────────────────────────
+// Overlay elements (shapes and images)
 
 /** Build a canvas gradient from a SlideGradient within the box [x,y,w,h]. */
 function overlayGradient(
@@ -568,8 +566,8 @@ function drawBackground(
 
     case "transparent":
     case "video":
-      // Video plays in a DOM <video> sibling behind the canvas; clear so it
-      // shows through. (See ThemeVideoBackground.)
+      // Video plays in a DOM <video> sibling behind the canvas (see
+      // ThemeVideoBackground). Clear so it shows through.
       ctx.clearRect(0, 0, width, height)
       break
   }
@@ -657,15 +655,14 @@ function drawVerseText(
   const actualFontSize = scaledFontSize ?? vt.fontSize
 
   /**
-   * Draw one text block (the primary stanza, or the bilingual secondary one)
-   * within the rect [`blockX`, `blockWidth`] starting at `blockStartY`,
-   * returning the Y just past its last line. Font
-   * family/weight/alignment/shadow/outline are inherited from the theme exactly
-   * the same way for both blocks; only `fontSize` differs. Wrapping, alignment,
-   * justification and decoration are all relative to the block's own rect, so a
-   * column lays out within its half (center alignment centers within the half).
-   * `decorationFontSize` sizes the underline/strike offset (kept = vt.fontSize
-   * for the primary so its single-language output is unchanged). When `reveal`
+   * Draw one text block, the primary stanza or the bilingual secondary one,
+   * within the rect [`blockX`, `blockWidth`] starting at `blockStartY`. Returns
+   * the Y just past its last line. Both blocks take font family, weight,
+   * alignment, shadow and outline from the theme. Only `fontSize` differs.
+   * Wrapping, alignment, justification and decoration are relative to the
+   * block's own rect, so a column lays out within its half and center
+   * alignment centers within the half. `decorationFontSize` sizes the
+   * underline and strike offset. The primary passes vt.fontSize. When `reveal`
    * is undefined the block draws fully.
    */
   const drawBlock = (
@@ -793,10 +790,10 @@ function drawVerseText(
   }
 
   if (verse.secondary) {
-    // Two columns: primary LEFT, secondary RIGHT, EQUAL font size, both starting
-    // at the same Y (top-aligned with each other). The combined block was already
-    // vertically centered by computeVerseLayoutMetrics via the taller column's
-    // height, so we just draw both from `startY`.
+    // Two columns, primary left and secondary right, same font size, both
+    // starting at the same Y. computeVerseLayoutMetrics already centered the
+    // combined block using the taller column's height, so both draw from
+    // `startY`.
     const { columnWidth, primaryX, secondaryX } = columnLayout(
       textRectX,
       textRectWidth
@@ -810,10 +807,10 @@ function drawVerseText(
       primaryX,
       columnWidth
     )
-    // Secondary column — muted so the primary stays visually primary. During a
-    // line-by-line reveal it draws ONLY at the final stage: the reveal sequences
-    // the primary stanza alone for v1 (mixing two languages mid-build reads as
-    // clutter), so the secondary pops in once the primary is fully on.
+    // Secondary column, muted so the primary reads first. During a line-by-line
+    // reveal it draws only at the end. The reveal steps through the primary
+    // stanza alone because mixing two languages mid-build looks cluttered, so
+    // the secondary appears once the primary is fully on.
     let secondaryEndY = startY
     if (reveal === undefined || reveal >= 1) {
       ctx.save()
@@ -831,8 +828,8 @@ function drawVerseText(
     return Math.max(primaryEndY, secondaryEndY) - startY
   }
 
-  // Single-language path — output unchanged from before (decoration uses
-  // vt.fontSize, the block spans the full text rect).
+  // Single-language path. Decoration uses vt.fontSize and the block spans the
+  // full text rect.
   const endY = drawBlock(
     verse.segments,
     actualFontSize,
@@ -903,14 +900,7 @@ function buildScaledTheme(
   }
 }
 
-/**
- * Figure out how much vertical space is left for the verse text after accounting for the reference (and its gap).
- *
- * @param theme
- * @param textRect
- * @param referenceHeight
- * @returns
- */
+/** Vertical space left for the verse text after the reference and its gap. */
 function calculateMaxAvailableVerseHeight(
   theme: BroadcastTheme,
   textRect: VerseLayoutRect,
@@ -933,16 +923,7 @@ function calculateMaxAvailableVerseHeight(
   }
 }
 
-/** 
- * Returns the largest verse font size that fits within the available height without overflowing, using binary search.
- * 
- * @param ctx 
- * @param theme 
- * @param verse 
- * @param textRectWidth 
- * @param maxHeight 
- * @returns 
- */
+/** Binary-search the largest verse font size that fits within `maxHeight`. */
 function calculateScaledFontSize(
   ctx: CanvasRenderingContext2D,
   theme: BroadcastTheme,
@@ -953,7 +934,6 @@ function calculateScaledFontSize(
   const originalFontSize = theme.verseText.fontSize
   const minFontSize = Math.max(8, originalFontSize * 0.3) // Don't go below 30% of original or 8px
 
-  // Binary search for optimal font size
   let low = minFontSize
   let high = originalFontSize
   let bestFit = originalFontSize
@@ -1005,11 +985,11 @@ function composeBlockText(
 }
 
 /**
- * Measure ONE block of segments wrapped at an explicit `fontSize` (the theme's
- * verseText font/weight/spacing/align are honored; only the size is overridden).
- * Returns its rendered height and widest line. Factored out of
- * {@link measureVerseHeight} so the primary and the bilingual secondary block
- * are measured by identical logic at their respective sizes.
+ * Measure one block of segments wrapped at an explicit `fontSize`. The theme's
+ * verseText font, weight, spacing and align still apply. Only the size changes.
+ * Returns its rendered height and widest line. {@link measureVerseHeight} uses
+ * it for both the primary and the bilingual secondary block, so they measure
+ * the same way at their own sizes.
  */
 function measureBlockHeight(
   ctx: CanvasRenderingContext2D,
@@ -1051,14 +1031,13 @@ function measureBlockHeight(
 }
 
 /**
- * Pure (canvas-free) composition of the primary + bilingual secondary blocks
- * laid out as two SIDE-BY-SIDE columns. The columns are top-aligned, so the
- * combined height is the TALLER column (no vertical gap is added — the gap
- * between columns is horizontal). The combined width is the full text width
- * (`fullTextWidth`), since the two columns together span it; that width feeds
- * the verse bounding rect (centering / editor hit-box). With no secondary it
- * returns the primary unchanged (a byte-identical single-language regression
- * guard). Exported for unit tests.
+ * Combine the primary and bilingual secondary blocks laid out as two
+ * side-by-side columns, without a canvas. The columns are top-aligned, so the
+ * combined height is the taller column. The gap between columns is
+ * horizontal, so no vertical gap is added. The combined width is
+ * `fullTextWidth` because the two columns span it, and it feeds the verse
+ * bounding rect used for centering and the editor hit-box. With no secondary
+ * it returns the primary unchanged. Exported for unit tests.
  */
 export function combineColumnHeights(
   primary: { height: number; maxLineWidth: number },
@@ -1073,12 +1052,12 @@ export function combineColumnHeights(
 }
 
 /**
- * Total rendered height (and widest extent) of a verse, INCLUDING the bilingual
- * secondary block when present. In bilingual mode the two stanzas are two
- * EQUAL-font columns each wrapped at its own half-width budget; the rendered
- * height is the taller column and the extent is the full text width. The binary
- * search in {@link calculateScaledFontSize} drives this via a temporary theme
- * whose `fontSize` is the test size, so the taller column shrinks until it fits.
+ * Total rendered height and widest extent of a verse, including the bilingual
+ * secondary block when present. In bilingual mode the two stanzas are columns
+ * with the same font size, each wrapped at its own half width. The height is
+ * the taller column and the extent is the full text width. The binary search
+ * in {@link calculateScaledFontSize} calls this with a temporary theme set to
+ * the test size, so the taller column shrinks until it fits.
  */
 function measureVerseHeight(
   ctx: CanvasRenderingContext2D,
@@ -1088,7 +1067,7 @@ function measureVerseHeight(
 ): { height: number; maxLineWidth: number } {
   const fontSize = theme.verseText.fontSize
   if (!verse.secondary) {
-    // Single-language path — measured at the full text width, unchanged.
+    // Single-language path, measured at the full text width.
     const primary = measureBlockHeight(
       ctx,
       theme,
@@ -1362,8 +1341,8 @@ function renderVerseImpl(
   // Draw background
   if (drawBg) drawBackground(ctx, scaledTheme, options?.imageCache)
 
-  // Draw text box if enabled. The box backdrop belongs with the TEXT (foreground
-  // layer) so it stays glued to the verse during transitions and bg motion.
+  // Draw the text box if enabled. Its backdrop belongs to the foreground layer
+  // with the text, so it stays with the verse during transitions and bg motion.
   if (drawFg && scaledTheme.textBox.enabled) {
     ctx.save()
     ctx.globalAlpha = (options?.opacity ?? 1) * scaledTheme.textBox.opacity

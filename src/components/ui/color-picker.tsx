@@ -13,9 +13,9 @@ interface ColorPickerWithOpacityProps {
 }
 
 /**
- * Native color swatch + hex field (+ optional opacity slider) that reads/writes
- * a single `#RRGGBB(AA)` string. Reused by the theme designer and the
- * presentation element inspector.
+ * Native color swatch, hex field and optional opacity slider for one
+ * `#RRGGBB` or `#RRGGBBAA` string. The theme designer and the presentation
+ * inspector both use it.
  */
 export function ColorPickerWithOpacity({
   value,

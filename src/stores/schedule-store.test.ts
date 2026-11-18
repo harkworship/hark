@@ -31,8 +31,8 @@ const SONG: Song = {
   ],
 }
 
-// Twi sibling of SONG. Deliberately ONE verse short (verse, chorus) so ordinal
-// pairing leaves SONG's second verse with no counterpart → a null tail.
+// Twi sibling of SONG. It is one verse short on purpose (verse, chorus), so
+// ordinal pairing leaves SONG's second verse with no counterpart and a null tail.
 const SIBLING: Song = {
   id: 99,
   number: 7,
@@ -72,7 +72,7 @@ beforeEach(() => {
 })
 
 describe("schedule live flow", () => {
-  it("cueSong stages to Preview only — nothing goes live", () => {
+  it("cueSong stages to Preview only and nothing goes live", () => {
     scheduleActions.cueSong(SONG, 0)
     expect(useScheduleStore.getState().cuedItem?.kind).toBe("song")
     expect(useBroadcastStore.getState().preview).not.toBeNull()
@@ -98,7 +98,7 @@ describe("schedule live flow", () => {
     expect(useBroadcastStore.getState().program?.reference).toContain("Refrain")
     scheduleActions.liveAdvance(1)
     expect(useScheduleStore.getState().liveSlideIndex).toBe(2)
-    // Past the last stanza: ephemeral live item has no schedule neighbour → stays put.
+    // Past the last stanza. An ephemeral live item has no schedule neighbour, so it stays put.
     scheduleActions.liveAdvance(1)
     expect(useScheduleStore.getState().liveSlideIndex).toBe(2)
   })

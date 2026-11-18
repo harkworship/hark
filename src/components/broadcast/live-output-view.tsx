@@ -28,34 +28,34 @@ interface LivePayload {
   media?: MediaItem | null
   slide?: Slide | null
   countdown?: CountdownState | null
-  /** Frame identities (bg + optional fg) that drive the transition + the resolved spec. */
+  /** Keys for the background and optional foreground frames, plus the resolved transition. */
   backgroundKey?: string
   foregroundKey?: string | null
   transition?: TransitionSpec
-  /** Click-to-build cursor for the live slide's click builds. */
+  /** How many of the live slide's click builds are revealed. */
   buildStep?: number
 }
 
-/** True when the verse canvas layer is the live content (the only thing NDI captures). */
+/** True when the verse canvas is live. NDI captures nothing else. */
 function isVerseLive(p: LivePayload | null): boolean {
   return !!p?.theme && !!p.verse && !p.slide && !p.media && !p.countdown
 }
 
 /**
- * Fullscreen projector/live-output view.
+ * Fullscreen projector output.
  *
  * Loads from its own entry, `output.html`. The Rust backend owns the content.
  * The view pulls the current payload with `get_live_output`, then follows
  * `live-output-changed`.
  *
- * Each payload is rendered as ONE keyed frame inside {@link TransitionCompositor};
- * when the content key changes, the old frame animates out (keeping its painted
- * pixels) while the new one animates in, per the payload's resolved transition.
- * A frame is: presentation slide > media > countdown > verse canvas > black.
+ * Each payload renders as one keyed frame inside {@link TransitionCompositor}.
+ * When the content key changes, the old frame animates out with its painted
+ * pixels while the new one animates in, using the payload's transition. A
+ * frame shows the first of slide, media, countdown, verse canvas or black.
  *
- * A separate, hidden canvas mirrors the verse layer purely so the existing NDI
- * capturer (which downscales a `<canvas>`) keeps streaming the verse/lyrics — the
- * visible transition uses GPU compositing, which a 2D capturer can't read.
+ * A hidden canvas mirrors the verse layer for the NDI capturer, which
+ * downscales a `<canvas>`. The visible transition runs on the GPU compositor,
+ * and a 2D capturer can't read that.
  */
 export function LiveOutputView() {
   const [payload, setPayload] = useState<LivePayload | null>(null)
@@ -63,8 +63,8 @@ export function LiveOutputView() {
   const ndiCanvasRef = useRef<HTMLCanvasElement>(null)
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map())
 
-  // Paint the current verse into the hidden NDI canvas (NDI captures the verse
-  // layer only; slides/media are DOM). Cleared to black when no verse is live.
+  // Paint the current verse into the hidden NDI canvas, or black when no verse
+  // is live. Slides and media are DOM, so NDI only gets the verse layer.
   const drawNdi = useCallback((p: LivePayload | null) => {
     const canvas = ndiCanvasRef.current
     if (!canvas) return
@@ -95,12 +95,11 @@ export function LiveOutputView() {
   )
 
   useEffect(() => {
-    // Pull current state immediately so the window never starts blank.
+    // Fetch the current state first so the window never starts blank.
     void invoke<LivePayload | null>("get_live_output")
       .then((p) => apply(p ?? null))
       .catch(() => {})
 
-    // Subscribe to updates.
     const unlisten = listen<LivePayload>("live-output-changed", (e) => {
       apply(e.payload ?? null)
     })
@@ -117,10 +116,10 @@ export function LiveOutputView() {
     }
   }, [apply])
 
-  // Stream the verse/lyrics canvas to the "audience" NDI output while its session
-  // is live. The Rust NdiRuntime is the source of truth: re-check on mount and on
-  // ndi-config-changed. The source getter returns the hidden canvas only while a
-  // verse is live (null otherwise), matching the prior "follows the canvas" behavior.
+  // Stream the verse canvas to the audience NDI output while its session is
+  // live. The Rust NdiRuntime decides that, so check on mount and on every
+  // ndi-config-changed. The source getter returns the hidden canvas only while
+  // a verse is live and null otherwise.
   useEffect(() => {
     const capturer = new NdiCanvasCapturer()
     let cancelled = false
@@ -150,8 +149,8 @@ export function LiveOutputView() {
   const frame = renderFrame(payload)
   return (
     <div style={{ position: "fixed", inset: 0, background: "#000", overflow: "hidden" }}>
-      {/* Hidden verse canvas captured by NDI (drawImage reads the backing store,
-          so opacity:0 is fine). Not part of the visible transition. */}
+      {/* NDI reads this canvas with drawImage, which uses the backing store,
+          so opacity 0 still captures. It takes no part in the transition. */}
       <canvas
         ref={ndiCanvasRef}
         aria-hidden
@@ -177,9 +176,9 @@ export function LiveOutputView() {
 }
 
 /**
- * One live frame split into background + foreground layers (the foreground
- * animates in after the background). Precedence: slide > media > countdown >
- * verse > black. Media / countdown / black have no separate foreground.
+ * Splits one live frame into a background and a foreground that animates in
+ * after it. The frame shows the first of slide, media, countdown, verse or
+ * black. Media, countdown and black have no separate foreground.
  */
 function renderFrame(payload: LivePayload | null): {
   background: ReactNode
@@ -239,16 +238,16 @@ function BlackFrame() {
 }
 
 /**
- * Fullscreen image/video layer. Drives playback imperatively from the media
- * settings: `paused` toggles play/pause and `restartToken` seeks back to 0, so
- * the operator's media controls steer the live video without remounting it.
+ * Fullscreen image or video layer. The media settings drive playback
+ * imperatively. `paused` toggles playback and `restartToken` seeks to 0, so
+ * the operator's controls steer the live video without remounting it.
  */
 function OutputMedia({ media }: { media: MediaItem }) {
   const videoRef = useRef<HTMLVideoElement>(null)
 
   useVideoSync(videoRef, media, true)
 
-  // Keep playback within [inPoint, outPoint]; loop the trimmed segment ourselves.
+  // Keep playback inside [inPoint, outPoint] and loop the trimmed segment by hand.
   const onTimeUpdate = () => {
     const v = videoRef.current
     if (!v || !reachedOut(v, media)) return

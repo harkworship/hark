@@ -23,29 +23,29 @@ interface StagePreviewProps {
   slide: Slide | null
   countdown?: CountdownState | null
   /**
-   * When true (the live Program monitor), this video reports its playback
-   * position to the store and runs the on-end behavior. Off for the Preview
-   * monitor, which is just a silent thumbnail.
+   * Set on the Program monitor. The video reports its playback position to
+   * the store and runs the on-end behavior. The Preview monitor leaves it off
+   * because it is only a silent thumbnail.
    */
   reportProgress?: boolean
   /**
-   * When provided (the Program monitor), frames crossfade/animate to mirror the
-   * live output — the background leads the foreground. Absent for the Preview
-   * monitor, which swaps instantly.
+   * The Program monitor passes this so frames animate like the live output,
+   * with the background leading the foreground. The Preview monitor omits it
+   * and swaps instantly.
    */
   transition?: TransitionSpec
   backgroundKey?: string
   foregroundKey?: string | null
-  /** Click-to-build cursor for the live slide (Program monitor mirror). */
+  /** How many click builds are revealed on the live slide. Program monitor only. */
   buildStep?: number
   className?: string
 }
 
 /**
- * A 16:9 preview of one live stage (Preview or Program). Renders an image/video
- * when a media layer is present, otherwise the themed verse canvas. Mirrors how
- * the fullscreen output picks between the two (see `live-output-view`). The
- * Program monitor additionally animates between frames via {@link LayeredTransition}.
+ * A 16:9 view of the Preview or Program stage. It shows media when there is
+ * a media layer and the themed verse canvas otherwise, the same choice
+ * `live-output-view` makes. The Program monitor also animates between frames
+ * with {@link LayeredTransition}.
  */
 export function StagePreview({
   theme,
@@ -60,7 +60,7 @@ export function StagePreview({
   buildStep,
   className,
 }: StagePreviewProps) {
-  // ── Program monitor: mirror the live output's transitions. ──
+  // The Program monitor mirrors the live output's transitions.
   if (transition && backgroundKey) {
     const frame = stageFrame({
       theme,
@@ -90,7 +90,7 @@ export function StagePreview({
     )
   }
 
-  // ── Preview monitor (and any non-animated use): instant swap, original layout. ──
+  // The Preview monitor and other static uses swap instantly.
   if (countdown) {
     return (
       <div className={cn("aspect-video w-full overflow-hidden rounded-md bg-black", className)}>
@@ -142,9 +142,10 @@ export function StagePreview({
 }
 
 /**
- * The inner content of a stage split into background + foreground layers (each
- * filling an absolute container), for the {@link LayeredTransition}. Mirrors the
- * precedence of the instant path above; media / countdown have no foreground.
+ * Splits a stage into background and foreground layers for
+ * {@link LayeredTransition}. Each fills an absolute container. It picks
+ * content in the same order as the instant path above. Media and countdown
+ * have no foreground.
  */
 function stageFrame({
   theme,
@@ -242,7 +243,7 @@ function stageFrame({
   }
 }
 
-/** Muted monitor video that mirrors the live fit/pause/restart/seek settings. */
+/** Muted monitor video that follows the live fit, pause, restart and seek settings. */
 function PreviewVideo({
   media,
   reportProgress,
@@ -254,8 +255,8 @@ function PreviewVideo({
 
   useVideoSync(videoRef, media, false)
 
-  // The on-end behavior (shared by the native `ended` event and the trimmed
-  // out-point). Only the live Program monitor (`reportProgress`) drives it.
+  // Runs on the native `ended` event and at the trimmed out-point. Only the
+  // Program monitor, which sets `reportProgress`, triggers it.
   const runOnEnd = () => {
     switch (media.onEnd) {
       case "next":
@@ -265,7 +266,7 @@ function PreviewVideo({
         useBroadcastStore.getState().clearProgram()
         break
       default:
-        break // "hold" — leave the last frame on screen
+        break // "hold" leaves the last frame on screen
     }
   }
 

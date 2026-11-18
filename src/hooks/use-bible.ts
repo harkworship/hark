@@ -101,7 +101,7 @@ async function loadCrossReferences(
   return refs
 }
 
-// Exported stable references — these never change between renders
+// Stable references that never change between renders
 export const bibleActions = {
   loadTranslations,
   loadBooks,
@@ -116,9 +116,8 @@ export const bibleActions = {
       .setPendingNavigation({ bookNumber, chapter, verse }),
   selectVerse: (verse: Verse | null) => {
     useBibleStore.getState().selectVerse(verse)
-    // Selecting a verse (click, arrow-nav, detection, queue) cues it into
-    // Preview — the universal "line this up" entry point. It does NOT go live
-    // until the operator hits Take.
+    // Selecting a verse by click, arrow keys, detection or queue cues it into
+    // Preview. It only goes live when the operator hits Take.
     if (verse) {
       scheduleActions.cueVerse(
         verse,
@@ -128,7 +127,7 @@ export const bibleActions = {
   },
 }
 
-// Hook for components that need reactive store data
+// For components that need reactive store data
 export function useBible() {
   const translations = useBibleStore((s) => s.translations)
   const activeTranslationId = useBibleStore((s) => s.activeTranslationId)

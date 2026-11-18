@@ -10,9 +10,9 @@ import {
 } from "@/components/ui/select"
 
 /**
- * Theme Designer "Motion" tab — edits the broadcast theme's `transition` (played
- * when the live output changes to content using this theme) and its progressive
- * text reveal (the verse builds in line-by-line after the transition).
+ * The Theme Designer's Motion tab. Edits the theme's `transition`, which plays
+ * when the live output switches to content using this theme, and its text
+ * reveal, which builds the verse in line by line after the transition.
  */
 export function TransitionProperties() {
   const draftTheme = useBroadcastStore((s) => s.draftTheme)
@@ -33,7 +33,6 @@ export function TransitionProperties() {
         }}
       />
 
-      {/* Text reveal — the verse text builds in after the transition. */}
       <div className="flex flex-col gap-3 border-t border-border pt-3">
         <div className="flex flex-col gap-1.5">
           <label className="text-xs font-medium text-muted-foreground">Text reveal</label>

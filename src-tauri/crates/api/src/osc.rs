@@ -103,7 +103,7 @@ where
                     Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock
                         || e.kind() == std::io::ErrorKind::TimedOut =>
                     {
-                        // Timeout — loop back to check active flag
+                        // Timed out. Loop back and check the active flag.
                         continue;
                     }
                     Err(e) => {
@@ -136,7 +136,7 @@ where
     })
 }
 
-/// Recursively handle an OSC packet (messages and bundles).
+/// Handle an OSC packet. Bundles recurse into their messages.
 fn handle_packet(packet: &OscPacket, sink: &dyn CommandSink) {
     match packet {
         OscPacket::Message(msg) => handle_message(msg, sink),
@@ -240,7 +240,6 @@ mod tests {
 
         assert!(sink.command_count() > 0, "Should have received at least one command");
 
-        // Clean up
         let mut handle = result.handle;
         handle.stop();
     }

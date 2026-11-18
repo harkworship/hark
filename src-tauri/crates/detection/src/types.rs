@@ -14,12 +14,11 @@ pub struct VerseRef {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub enum DetectionSource {
     DirectReference,
-    /// FTS5 lexical match against verse text (phrase or AND tier).
+    /// FTS5 match against verse text, from the phrase or AND tier.
     ///
-    /// `score` is the honest confidence derived from the tier + BM25 rank.
-    /// Invariant: `score` always equals the parent `Detection.confidence` at
-    /// construction — it exists so callers can read the lexical score from the
-    /// source variant without traversing the parent struct.
+    /// `score` comes from the tier and the BM25 rank. It always equals the
+    /// parent `Detection.confidence` when built. It is copied here so callers
+    /// can read the lexical score from the source alone.
     QuoteMatch { score: f64 },
     Semantic { similarity: f64 },
 }
@@ -28,15 +27,15 @@ pub enum DetectionSource {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Detection {
     pub verse_ref: VerseRef,
-    /// Database primary key from semantic search (verses.id).
-    /// Only set for semantic detections; direct detections use `verse_ref` fields instead.
+    /// `verses.id` from semantic search. Direct detections leave it unset and
+    /// use `verse_ref`.
     pub verse_id: Option<i64>,
     pub confidence: f64,
     pub source: DetectionSource,
     pub transcript_snippet: String,
     pub detected_at: u64,
-    /// True when the detection was emitted from a chapter-only reference (no verse spoken yet).
-    /// The verse defaults to 1 and may be refined later when the speaker says the verse number.
+    /// Set when the speaker named a chapter but no verse yet. The verse
+    /// defaults to 1 and may change once the speaker says it.
     #[serde(default)]
     pub is_chapter_only: bool,
 }

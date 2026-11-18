@@ -4,17 +4,17 @@ import { transitionDurationSeconds } from "@/lib/transition"
 import type { TransitionSpec } from "@/types/transition"
 
 /**
- * A small looping preview that plays the given transition between two sample
- * frames, so picking/adjusting a transition shows what it looks like. It cycles
- * on a timer (duration + a short hold) and always reflects the current spec.
+ * A small looping preview that plays the transition between two sample frames
+ * while you pick or adjust it. Each cycle lasts the duration plus a short hold
+ * and always uses the current spec.
  */
 export function TransitionPreview({ transition }: { transition: TransitionSpec }) {
   const [n, setN] = useState(0)
   const cycleMs = Math.max(1400, Math.round(transitionDurationSeconds(transition) * 1000) + 1100)
 
   useEffect(() => {
-    // setState in a timer callback (not synchronously in the effect body) — the
-    // same pattern as the countdown ticker, and lint-safe.
+    // Call setState from the timer callback rather than the effect body, which
+    // keeps the lint rule happy. The countdown ticker does the same.
     const id = setInterval(() => setN((v) => v + 1), cycleMs)
     return () => clearInterval(id)
   }, [cycleMs])

@@ -1,23 +1,24 @@
 use crate::command::RemoteCommand;
 use crate::error::CommandError;
 
-/// Trait abstracting how commands reach the application.
+/// How commands reach the application.
 ///
-/// Frontend-bound commands (queue navigation, theme, opacity, on-air) go through
-/// `emit_event` which maps to Tauri event emission. Backend-bound commands
-/// (show/hide broadcast windows, confidence threshold) go through `invoke_backend`.
+/// Frontend-bound commands go through `emit_event`, which emits a Tauri event.
+/// These are queue navigation, theme, opacity and on-air. Backend-bound
+/// commands go through `invoke_backend`. These show or hide the broadcast
+/// windows and set the confidence threshold.
 ///
-/// This trait keeps the `hark-api` crate free of any `tauri` dependency,
-/// following the pattern established by `hark-stt` and `hark-detection`.
+/// The trait keeps `hark-api` free of a `tauri` dependency, the same way
+/// `hark-stt` and `hark-detection` avoid it.
 pub trait CommandSink: Send + Sync {
     fn emit_event(&self, event: &str, payload: &str) -> Result<(), CommandError>;
     fn invoke_backend(&self, action: &str, args: &str) -> Result<(), CommandError>;
 }
 
-/// Routes `RemoteCommand` variants to the correct sink method.
+/// Routes each `RemoteCommand` variant to a sink method.
 ///
-/// Frontend-bound (`emit_event`): Next, Prev, Theme, Opacity, `OnAir`
-/// Backend-bound (`invoke_backend`): Show, Hide, Confidence
+/// `Next`, `Prev`, `Theme`, `Opacity` and `OnAir` go to `emit_event`.
+/// `Show`, `Hide` and `Confidence` go to `invoke_backend`.
 pub struct CommandDispatcher;
 
 impl CommandDispatcher {
@@ -55,7 +56,7 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    /// Mock sink that records all calls for assertion.
+    /// Mock sink that records every call so tests can assert on them.
     struct MockSink {
         events: Mutex<Vec<(String, String)>>,
         backend_calls: Mutex<Vec<(String, String)>>,
@@ -104,7 +105,7 @@ mod tests {
         }
     }
 
-    /// Sink that always returns errors, for error propagation testing.
+    /// Sink that always fails, for testing error propagation.
     struct ErrorSink;
 
     impl CommandSink for ErrorSink {

@@ -20,9 +20,8 @@ export const useSongDetectionStore = create<SongDetectionState>((set) => ({
       // Sort within the incoming batch by confidence descending (defensive).
       const sorted = [...incoming].sort((a, b) => b.confidence - a.confidence)
 
-      // Recency-first: evict stale occurrences of re-detected songs so they
-      // don't remain pinned above the freshly-spoken detection.  Position always
-      // goes to the newest batch; confidence reflects the current score.
+      // Evict older copies of re-detected songs so they don't stay pinned above
+      // what was just sung. The newest batch always leads, at its current score.
       const incomingKeys = new Set(sorted.map(keyOf))
       const prior = state.songDetections.filter((d) => !incomingKeys.has(keyOf(d)))
 

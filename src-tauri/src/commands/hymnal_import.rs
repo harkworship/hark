@@ -3,28 +3,26 @@
     reason = "Tauri command extractors require pass-by-value"
 )]
 
-//! Hymnal import — turn external song collections into user hymnals.
+//! Hymnal import. Turns external song collections into user hymnals.
 //!
-//! Three on-disk formats are accepted, each with a pure, unit-testable parser
-//! that knows nothing about Tauri:
-//!   * **`OpenLyrics`** (`<song>` XML, optionally many in a `.zip` or folder) —
-//!     the de-facto interchange format used by `OpenLP` and friends.
-//!   * **Hark JSON**: our own `{ name, language?, family?, songs[] }` shape,
-//!     a thin serde mirror of the bundled-DB build input.
-//!   * **TXT folder** — the Seventh-day Adventist raw-text convention
-//!     (`NNN.txt`, one hymn per file) ported from `data/download-hymnal.ts`.
+//! Three file formats are supported. Each has a pure parser that knows nothing
+//! about Tauri, so the tests can call it directly:
+//!   * `OpenLyrics`: `<song>` XML, one file or many in a `.zip` or folder.
+//!     This is the format `OpenLP` and similar apps exchange.
+//!   * Hark JSON: our own `{ name, language?, family?, songs[] }` shape, a serde
+//!     mirror of the input used to build the bundled DB.
+//!   * TXT folder: the Seventh-day Adventist raw-text layout (`NNN.txt`, one
+//!     hymn per file), ported from `data/download-hymnal.ts`.
 //!
-//! The thin `#[tauri::command]` wrappers decode their input (a path, a folder,
-//! or base64 bytes for drag-drop), run the matching parser, then hand the
-//! resulting [`hark_bible::NewSong`]s to the user-hymnal write layer
-//! (`BibleDb::create_user_hymnal`). A fully-failed parse (zero songs) surfaces
-//! as an `Err` rather than creating an empty hymnal.
+//! The `#[tauri::command]` wrappers decode their input (a path, a folder, or
+//! base64 bytes for drag-drop), run the matching parser, and pass the
+//! resulting [`hark_bible::NewSong`]s to `BibleDb::create_user_hymnal`. If no
+//! song parses, the command returns an `Err` and creates no hymnal.
 //!
 //! # Known limitations
 //!
-//! * **`verseOrder` is ignored.** Sections are imported in document order; a
-//!   chorus that `verseOrder` intends to repeat after every verse will appear
-//!   only once in the imported song.
+//! `verseOrder` is ignored. Sections are imported in document order, so a
+//! chorus that `verseOrder` repeats after every verse appears only once.
 
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
@@ -39,18 +37,17 @@ use tauri::State;
 use crate::state::AppState;
 use hark_bible::{HymnalInfo, NewHymnal, NewSong, NewSongSection};
 
-/// The known section kinds. Anything outside this set is normalized to "other"
-/// so the write layer and frontend only ever see these five values.
+/// Section kinds the write layer and frontend understand. Any other kind is
+/// normalized to "other".
 const KNOWN_KINDS: &[&str] = &["verse", "refrain", "chorus", "bridge", "other"];
 
-/// Cap on how many per-file error strings an [`ImportResult`] carries; the rest
-/// are summarized as a single "…and N more" line so a pathological archive
-/// can't return a multi-megabyte error list to the UI.
+/// Max per-file error strings in an [`ImportResult`]. The rest collapse into one
+/// "…and N more" line so a bad archive can't send megabytes of errors to the UI.
 const MAX_ERRORS: usize = 20;
 
-// ── Result + upload shapes (serialize to the TS layer) ───────────────────────
+// ── Result and upload shapes, serialized to the TS layer ─────────────────────
 
-/// Outcome of one import: where it landed plus per-song success/failure tallies.
+/// Outcome of one import: the new hymnal and how many songs made it in.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportResult {
@@ -60,40 +57,39 @@ pub struct ImportResult {
     pub name: String,
     /// Number of songs successfully imported.
     pub imported: usize,
-    /// Number of songs skipped (unparseable / empty), counted but not imported.
+    /// Songs that were unparseable or empty and so not imported.
     pub skipped: usize,
-    /// Human-readable reasons for skipped songs / files (capped, see [`MAX_ERRORS`]).
+    /// Reasons for skipped songs or files, capped at [`MAX_ERRORS`].
     pub errors: Vec<String>,
 }
 
-/// One file uploaded by drag-and-drop (the webview sends bytes, not a path,
-/// when native drag-drop is disabled — mirrors `media::MediaUpload`).
+/// One file from drag-and-drop. With native drag-drop disabled the webview
+/// sends bytes instead of a path. Same shape as `media::MediaUpload`.
 #[derive(Deserialize)]
 pub struct HymnalUpload {
-    /// Original file name (used in decode-error messages).
+    /// Original file name, used in decode error messages.
     name: String,
-    /// Base64-encoded file contents. Both `data_base64` and the camelCase
-    /// `dataBase64` the JS bridge tends to emit are accepted.
+    /// Base64 file contents. Accepts `data_base64` and the camelCase `dataBase64`
+    /// that the JS bridge tends to send.
     #[serde(alias = "dataBase64")]
     data_base64: String,
 }
 
-// ── Tiny namespace-tolerant XML DOM (built over quick-xml) ───────────────────
+// ── Small namespace-tolerant XML DOM over quick-xml ──────────────────────────
 
-/// A parsed XML element addressed by its **local name** (the part after any
-/// `prefix:`). `OpenLyrics` files in the wild bind the song namespace either as
-/// the default (`xmlns="…2009/song"`, no prefix) or under an arbitrary prefix;
-/// matching on the local name makes the parser tolerant of both without having
-/// to resolve URIs.
+/// A parsed XML element, keyed by its local name (the part after any
+/// `prefix:`). Real `OpenLyrics` files bind the song namespace either as the
+/// default (`xmlns="…2009/song"`) or under some prefix. Matching on the local
+/// name handles both without resolving URIs.
 struct XmlNode {
     /// Local name with any namespace prefix stripped (`song`, `verse`, `lines`).
-    /// Synthetic text nodes use the reserved name `#text` and carry their content
-    /// in [`XmlNode::raw_text`].
+    /// Text nodes use the reserved name `#text` and keep their content in
+    /// [`XmlNode::raw_text`].
     name: String,
     attrs: Vec<(String, String)>,
-    /// Child nodes **and inline text in document order**. Text between tags
-    /// becomes a synthetic `#text` child so the original reading order survives —
-    /// essential for `<lines>` where `<br/>` sits between bare text runs.
+    /// Child elements and text nodes in document order. Text between tags becomes
+    /// a `#text` child so reading order is kept. `<lines>` depends on this, since
+    /// `<br/>` sits between bare runs of text.
     children: Vec<XmlNode>,
     /// Content of a `#text` node (empty for element nodes).
     raw_text: String,
@@ -118,7 +114,7 @@ impl XmlNode {
         }
     }
 
-    /// Attribute value by **local** name (prefix-stripped), e.g. `entry`/`name`.
+    /// Attribute value by local name, e.g. `entry` or `name`.
     fn attr(&self, name: &str) -> Option<&str> {
         self.attrs
             .iter()
@@ -126,8 +122,8 @@ impl XmlNode {
             .map(|(_, v)| v.as_str())
     }
 
-    /// All direct text of this element, concatenated (ignores nested elements'
-    /// text). Adequate for leaf-ish elements like `<title>`.
+    /// Direct text of this element, concatenated. Text inside nested elements is
+    /// ignored, which is fine for leaf elements like `<title>`.
     fn text(&self) -> String {
         self.children
             .iter()
@@ -136,12 +132,12 @@ impl XmlNode {
             .collect()
     }
 
-    /// First direct **element** child with the given local name.
+    /// First direct element child with the given local name.
     fn child(&self, name: &str) -> Option<&XmlNode> {
         self.children.iter().find(|c| c.name == name)
     }
 
-    /// All direct **element** children with the given local name, in order.
+    /// All direct element children with the given local name, in order.
     fn children_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a XmlNode> {
         self.children.iter().filter(move |c| c.name == name)
     }
@@ -169,8 +165,8 @@ fn local_name(qname: &[u8]) -> String {
     }
 }
 
-/// Build an [`XmlNode`] (name + attrs) from a start/empty tag. Attribute keys
-/// are also reduced to their local name so namespaced attrs match too.
+/// Build an [`XmlNode`] from a start or empty tag. Attribute keys are reduced to
+/// their local name too, so namespaced attributes match.
 fn node_from(e: &BytesStart) -> Result<XmlNode, String> {
     let name = local_name(e.name().as_ref());
     let mut attrs = Vec::new();
@@ -188,12 +184,12 @@ fn node_from(e: &BytesStart) -> Result<XmlNode, String> {
 
 /// Parse an XML document into a single root [`XmlNode`].
 ///
-/// Self-closing tags become childless element nodes; `<br/>` is preserved as an
-/// empty `br` node so verse parsing can turn it into a newline. Text between
-/// tags is stored as a synthetic `#text` child **in document order**, so inline
-/// markup like `… sound<br/>That saved …` keeps its line break in the right
-/// place. Inline elements we don't model (`<chord/>`, `<tag/>`, …) are simply
-/// recursed-into for their text. Malformed XML is an `Err`.
+/// Self-closing tags become childless elements. `<br/>` stays as an empty `br`
+/// node so verse parsing can turn it into a newline. Text between tags is
+/// stored as `#text` children in document order, so `… sound<br/>That saved …`
+/// keeps its line break in the right place. Inline elements we don't model,
+/// like `<chord/>` or `<tag/>`, are walked for their text. Malformed XML
+/// returns an `Err`.
 fn parse_xml(bytes: &[u8]) -> Result<XmlNode, String> {
     let mut reader = Reader::from_reader(bytes);
     let mut buf = Vec::new();
@@ -238,8 +234,8 @@ fn parse_xml(bytes: &[u8]) -> Result<XmlNode, String> {
         buf.clear();
     }
 
-    // The document element is the first non-`#text` child of the synthetic root
-    // (skip any whitespace text the parser emitted before the root tag).
+    // The document element is the first non-`#text` child of the synthetic root.
+    // The parser may emit whitespace text before the root tag.
     stack
         .pop()
         .and_then(|root| root.children.into_iter().find(|c| c.name != "#text"))
@@ -248,7 +244,7 @@ fn parse_xml(bytes: &[u8]) -> Result<XmlNode, String> {
 
 // ── Section-kind / label helpers ─────────────────────────────────────────────
 
-/// Normalize an arbitrary kind string to the known set; unknown → "other".
+/// Normalize a kind string to [`KNOWN_KINDS`]. Unknown kinds become "other".
 fn normalize_kind(kind: &str) -> String {
     let k = kind.trim().to_lowercase();
     if KNOWN_KINDS.contains(&k.as_str()) {
@@ -258,8 +254,8 @@ fn normalize_kind(kind: &str) -> String {
     }
 }
 
-/// Capitalize the first character of `s`, lowercasing the rest — used to turn an
-/// unknown verse name into a presentable label.
+/// Uppercase the first character of `s` and lowercase the rest. Turns an
+/// unknown verse name into a label.
 fn capitalize(s: &str) -> String {
     let mut chars = s.chars();
     match chars.next() {
@@ -268,8 +264,8 @@ fn capitalize(s: &str) -> String {
     }
 }
 
-/// Collapse runs of blank lines and trim leading/trailing blank lines from a
-/// section body, preserving interior single blank lines as paragraph breaks.
+/// Collapse runs of blank lines and trim blank lines from both ends of a
+/// section body. Single blank lines inside stay as paragraph breaks.
 fn tidy_section_text(text: &str) -> String {
     let lines: Vec<&str> = text.split('\n').map(str::trim).collect();
     let mut out: Vec<&str> = Vec::with_capacity(lines.len());
@@ -289,9 +285,9 @@ fn tidy_section_text(text: &str) -> String {
     out.join("\n")
 }
 
-/// Derive a per-kind label from an ordinal counter, e.g. the 2nd verse → "Verse
-/// 2"; the (only) refrain → "Refrain". Verses are always numbered; single
-/// chorus/refrain/bridge stay bare and only gain a number on repeats.
+/// Label a section from its per-kind ordinal, e.g. the 2nd verse is "Verse 2".
+/// Verses are always numbered. Chorus, refrain and bridge stay bare the first
+/// time and get a number only when they repeat.
 fn derive_label(kind: &str, ordinal: usize) -> String {
     match kind {
         "verse" => format!("Verse {ordinal}"),
@@ -330,15 +326,15 @@ fn derive_label(kind: &str, ordinal: usize) -> String {
 
 /// Map an `OpenLyrics` `<verse name="…">` value to `(kind, label)`.
 ///
-/// `OpenLyrics` names encode the section type in a leading letter plus an optional
-/// number and language/part suffix: `v1`, `v1a`, `c`, `c2`, `b`, `p`, `e`, …
-/// We key off the first letter and the first run of digits:
-///   * `v<n>` → verse / "Verse <n>" (missing n → "Verse")
+/// `OpenLyrics` names are a letter for the section type, then an optional
+/// number and a language or part suffix: `v1`, `v1a`, `c`, `c2`, `b`, `p`, `e`.
+/// We read the first letter and the first run of digits:
+///   * `v<n>` → verse / "Verse <n>", or "Verse" with no number
 ///   * `c` / `c<n>` → chorus / "Chorus[ n]"
 ///   * `b…` → bridge / "Bridge"
 ///   * `p…` → other / "Pre-Chorus"
 ///   * `e…` → other / "Ending"
-///   * anything else → other / capitalized raw name
+///   * anything else → other / the raw name, capitalized
 fn map_verse_name(name: &str) -> (&'static str, String) {
     let trimmed = name.trim();
     let lower = trimmed.to_lowercase();
@@ -375,20 +371,19 @@ fn map_verse_name(name: &str) -> (&'static str, String) {
     }
 }
 
-/// Flatten the inline content of a `<lines>` element into a single string.
+/// Flatten the inline content of a `<lines>` element into one string.
 ///
-/// Walks children in document order: a `<br/>` becomes `\n`; a `#text` node
-/// contributes its content; any other inline element (`<chord/>`, `<tag>`, …) is
-/// skipped as a tag but recursed-into so its own text is kept. Because text is
-/// stored as ordered `#text` children, `… sound<br/>That …` flattens to
-/// `… sound\nThat …` with the break in the right place.
+/// Children are walked in document order. `<br/>` becomes `\n` and a `#text`
+/// node adds its content. Other inline elements like `<chord/>` or `<tag>` add
+/// nothing themselves, but their own text is kept. So `… sound<br/>That …`
+/// becomes `… sound\nThat …`.
 fn flatten_lines(lines: &XmlNode) -> String {
     fn walk(node: &XmlNode, out: &mut String) {
         for child in &node.children {
             match child.name.as_str() {
                 "#text" => out.push_str(&child.raw_text),
                 "br" => out.push('\n'),
-                "comment" => {} // non-sung editorial text — skip entirely
+                "comment" => {} // editorial text that isn't sung
                 _ => walk(child, out), // chord/tag/etc: keep nested text only
             }
         }
@@ -400,13 +395,13 @@ fn flatten_lines(lines: &XmlNode) -> String {
 
 /// Parse a single `OpenLyrics` `<song>` document into a [`NewSong`].
 ///
-/// Namespace-tolerant (matches on local names). Title is the first
-/// `properties/titles/title`; number is the first numeric `songbook@entry`.
-/// Each `lyrics/verse` becomes one section; multiple `<lines>` blocks inside a
-/// verse are joined as paragraph stanzas (blank-line separated). Sections that
-/// reduce to empty text are dropped — the write layer's FTS body builder assumes
-/// non-empty section text. A song with no title or no non-empty section is an
-/// `Err` so the caller can count it as skipped.
+/// Elements match on local name, so any namespace prefix works. The title is
+/// the first `properties/titles/title` and the number is the first numeric
+/// `songbook@entry`. Each `lyrics/verse` becomes one section. Several `<lines>`
+/// blocks in one verse become stanzas separated by a blank line. Sections with
+/// no text are dropped, because the write layer's FTS body builder expects
+/// text. A song with no title or no non-empty section returns an `Err` so the
+/// caller can count it as skipped.
 fn parse_openlyrics(xml: &str) -> Result<NewSong, String> {
     let root = parse_xml(xml.as_bytes())?;
     if root.name != "song" {
@@ -428,9 +423,8 @@ fn parse_openlyrics(xml: &str) -> Result<NewSong, String> {
 
     let mut sections = Vec::new();
     if let Some(lyrics) = root.descendant("lyrics") {
-        // Two-pass lang-variant disambiguation: count how many <verse> elements
-        // share the same `name` attribute; only those with duplicates need a
-        // lang/translit suffix appended to their label.
+        // Count how many <verse> elements share each `name`. Only names that repeat
+        // need a lang/translit suffix on their label.
         let mut name_counts: std::collections::HashMap<&str, usize> =
             std::collections::HashMap::new();
         for verse in lyrics.children_named("verse") {
@@ -442,9 +436,8 @@ fn parse_openlyrics(xml: &str) -> Result<NewSong, String> {
             let name = verse.attr("name").unwrap_or("");
             let (kind, base_label) = map_verse_name(name);
 
-            // Disambiguate when the same verse name appears more than once
-            // (e.g. v1 in lang="he", v1 in lang="en") by appending the lang
-            // tag — and translit if present — in parentheses.
+            // When a verse name repeats (v1 in lang="he" and v1 in lang="en"), append
+            // the lang tag, plus translit if present, in parentheses.
             let label = if name_counts.get(name).copied().unwrap_or(0) > 1 {
                 let lang = verse.attr("lang");
                 let translit = verse.attr("translit");
@@ -457,8 +450,8 @@ fn parse_openlyrics(xml: &str) -> Result<NewSong, String> {
                 base_label
             };
 
-            // Each <lines> block is its own stanza paragraph; join with a blank
-            // line, then tidy (collapse/trim) the whole section.
+            // Each <lines> block is a stanza. Join them with a blank line, then tidy the
+            // whole section.
             let stanzas: Vec<String> = verse
                 .children_named("lines")
                 .map(flatten_lines)
@@ -488,18 +481,18 @@ fn parse_openlyrics(xml: &str) -> Result<NewSong, String> {
     })
 }
 
-/// Sort key giving (number ascending, `None` last, then title) ordering.
+/// Sort key: number ascending with `None` last, then title.
 fn song_sort_key(song: &NewSong) -> (i64, &str) {
     (song.number.unwrap_or(i64::MAX), song.title.as_str())
 }
 
 /// Parse every `*.xml` in a `.zip` or a directory as `OpenLyrics` songs.
 ///
-/// Zip: each non-directory `*.xml` entry (skipping the `__MACOSX/` cruft Finder
-/// adds) is read in memory and parsed. Directory: every `*.xml` directly in the
-/// folder plus one level of subdirectories. A per-file parse failure is recorded
-/// as `"<filename>: <error>"` and skipped; everything else continues. Songs come
-/// back sorted by [`song_sort_key`] for stable output.
+/// For a zip, every `*.xml` entry is read in memory and parsed, skipping the
+/// `__MACOSX/` folder Finder adds. For a directory, it reads `*.xml` in the
+/// folder and one level of subfolders. A file that fails to parse is recorded
+/// as `"<filename>: <error>"` and skipped. Songs are sorted by
+/// [`song_sort_key`] so output order is stable.
 fn parse_openlyrics_source(path: &Path) -> Result<(Vec<NewSong>, Vec<String>), String> {
     let mut songs = Vec::new();
     let mut errors = Vec::new();
@@ -518,7 +511,7 @@ fn parse_openlyrics_source(path: &Path) -> Result<(Vec<NewSong>, Vec<String>), S
             let data = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
             parse_openlyrics_zip(&data, &mut songs, &mut errors)?;
         } else if ext == "xml" {
-            // A single .xml file — convenience over requiring a folder/zip.
+            // A single .xml file also works, so users don't need a folder or zip.
             let bytes =
                 std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
             let label = file_label(path);
@@ -557,14 +550,14 @@ fn parse_openlyrics_zip(
             errors.push(format!("{name}: {e}"));
             continue;
         }
-        // Display just the file name, not the full archive path.
+        // Show only the file name, not the path inside the archive.
         let label = name.rsplit('/').next().unwrap_or(&name).to_string();
         push_openlyrics(&label, &bytes, songs, errors);
     }
     Ok(())
 }
 
-/// Parse one `OpenLyrics` file's bytes, routing success/failure to the accumulators.
+/// Parse one `OpenLyrics` file and push the song or the error into the lists.
 fn push_openlyrics(
     label: &str,
     bytes: &[u8],
@@ -586,12 +579,12 @@ fn file_label(path: &Path) -> String {
     )
 }
 
-/// Collect `(filename, bytes)` for every `*.xml` directly in `dir` and in its
-/// immediate subdirectories (one level deep). Used by the `OpenLyrics` folder path.
+/// Collect `(filename, bytes)` for every `*.xml` in `dir` and in its direct
+/// subdirectories. Used for `OpenLyrics` folder imports.
 fn read_dir_xml_files(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut out = Vec::new();
     let mut roots = vec![dir.to_path_buf()];
-    // Add immediate subdirectories (one level).
+    // Add direct subdirectories, one level only.
     for entry in std::fs::read_dir(dir).map_err(|e| format!("read dir {}: {e}", dir.display()))? {
         let entry = entry.map_err(|e| e.to_string())?;
         if entry.path().is_dir() {
@@ -625,8 +618,8 @@ fn read_dir_xml_files(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
 
 // ── Hark JSON parser ─────────────────────────────────────────────────────────
 
-/// Hymnal metadata extracted from a Hark JSON file (the `songs` array lives
-/// alongside it but is returned separately as parsed [`NewSong`]s).
+/// Hymnal metadata from a Hark JSON file. The `songs` array is returned
+/// separately as parsed [`NewSong`]s.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HymnalMeta {
     pub name: String,
@@ -634,7 +627,7 @@ pub struct HymnalMeta {
     pub family: Option<String>,
 }
 
-/// serde mirror of the Hark hymnal JSON file.
+/// Serde mirror of the Hark hymnal JSON file.
 #[derive(Deserialize)]
 struct HarkHymnalJson {
     name: String,
@@ -674,14 +667,14 @@ fn default_kind() -> String {
     "verse".to_string()
 }
 
-/// Parse a Hark hymnal JSON document into its metadata + songs.
+/// Parse a Hark hymnal JSON document into its metadata and songs.
 ///
-/// Defaults: missing `language` → "en"; missing section `kind` → "verse";
-/// unknown kinds → "other"; missing `label` → derived per-kind ordinal
-/// ("Verse 1", "Chorus", …). Empty-text sections are dropped; a song that ends
-/// up with no sections (or no title) is skipped. This is the documented
-/// `(meta, songs)` parser entry point; the commands use [`parse_hark_json_full`]
-/// (same parse) to additionally recover the per-song skip reasons for the UI.
+/// A missing `language` defaults to "en" and a missing section `kind` to
+/// "verse". Unknown kinds become "other". A missing `label` is derived from the
+/// per-kind ordinal, like "Verse 1" or "Chorus". Sections with no text are
+/// dropped, and a song left with no sections or no title is skipped. The
+/// commands call [`parse_hark_json_full`] instead, which does the same parse
+/// and also returns why each song was skipped.
 #[cfg_attr(
     not(test),
     allow(
@@ -695,9 +688,9 @@ fn parse_hark_json(text: &str) -> Result<(HymnalMeta, Vec<NewSong>), String> {
     Ok((meta, songs))
 }
 
-/// Like [`parse_hark_json`] but also returns the reasons each skipped song was
-/// dropped (`"<title>: <reason>"`), so a single parse feeds both the imported
-/// songs and the `skipped`/`errors` tallies of an [`ImportResult`].
+/// Like [`parse_hark_json`], but also returns why each skipped song was dropped
+/// (`"<title>: <reason>"`). One parse fills both the songs and the
+/// `skipped`/`errors` counts of an [`ImportResult`].
 fn parse_hark_json_full(
     text: &str,
 ) -> Result<(HymnalMeta, Vec<NewSong>, Vec<String>), String> {
@@ -739,7 +732,7 @@ fn parse_hark_json_full(
         };
 
         let mut sections = Vec::new();
-        // Per-kind ordinal counters so missing labels become "Verse 1/2", etc.
+        // Per-kind counters, so missing labels become "Verse 1", "Verse 2", and so on.
         let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         for sec in raw.sections {
             let kind = normalize_kind(&sec.kind);
@@ -778,11 +771,11 @@ fn parse_hark_json_full(
     Ok((meta, songs, errors))
 }
 
-// ── TXT folder parser (ported from data/download-hymnal.ts) ──────────────────
+// ── TXT folder parser, ported from data/download-hymnal.ts ───────────────────
 
-/// Word markers that introduce a non-stanza section (optionally numbered), kept
-/// to a known set so a short lyric like "Alleluia!" is never mistaken for a
-/// header. Mirrors `WORD_MARKER` in `data/download-hymnal.ts`.
+/// Words that start a non-stanza section, optionally followed by a number. The
+/// list is fixed so a short lyric line like "Alleluia!" is never read as a
+/// header. Same list as `WORD_MARKER` in `data/download-hymnal.ts`.
 fn match_word_marker(line: &str) -> Option<(String, Option<String>)> {
     const WORDS: &[&str] = &[
         "refrain",
@@ -804,7 +797,7 @@ fn match_word_marker(line: &str) -> Option<(String, Option<String>)> {
     if !WORDS.contains(&word) {
         return None;
     }
-    // Optional trailing number ("Chorus 2"); anything else disqualifies it.
+    // An optional trailing number ("Chorus 2"). Anything else rules it out.
     let num = if rest.is_empty() {
         None
     } else if rest.chars().all(|c| c.is_ascii_digit()) {
@@ -826,10 +819,9 @@ fn marker_kind(word: &str) -> &'static str {
 }
 
 /// Parse the first line `001 – Praise to the Lord` into `(number, title)`.
-/// Accepts en-dash, em-dash, or hyphen as the separator (mirrors `TITLE_LINE`).
+/// The separator can be an en-dash, em-dash or hyphen, as in `TITLE_LINE`.
 fn parse_title_line(line: &str) -> Option<(i64, String)> {
     let trimmed = line.trim();
-    // Leading digits.
     let digits: String = trimmed.chars().take_while(char::is_ascii_digit).collect();
     if digits.is_empty() {
         return None;
@@ -855,14 +847,14 @@ struct TxtSection {
     lines: Vec<String>,
 }
 
-/// Parse one raw hymn file's text into a `(number, title, sections)` triple,
-/// porting `parseHymn` from `data/download-hymnal.ts`. `fallback_number` (from
-/// the file name) is used only when the title line carries no leading number.
+/// Parse one raw hymn file into `(number, title, sections)`. Ported from
+/// `parseHymn` in `data/download-hymnal.ts`. `fallback_number` comes from the
+/// file name and is used only when the title line has no leading number.
 fn parse_txt_hymn(raw: &str, fallback_number: Option<i64>) -> (Option<i64>, String, Vec<NewSongSection>) {
     let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<&str> = normalized.split('\n').collect();
 
-    // Title: first non-empty line.
+    // The title is the first non-empty line.
     let mut i = 0;
     while i < lines.len() && lines[i].trim().is_empty() {
         i += 1;
@@ -885,7 +877,7 @@ fn parse_txt_hymn(raw: &str, fallback_number: Option<i64>) -> (Option<i64>, Stri
             continue; // blanks only separate sections in this format
         }
 
-        // Bare number → stanza (verse) marker.
+        // A bare number starts a stanza (verse).
         if !t.is_empty() && t.chars().all(|c| c.is_ascii_digit()) {
             let n: i64 = t.parse().unwrap_or(0);
             sections.push(TxtSection {
@@ -896,7 +888,7 @@ fn parse_txt_hymn(raw: &str, fallback_number: Option<i64>) -> (Option<i64>, Stri
             continue;
         }
 
-        // Word marker → refrain/chorus/bridge/other.
+        // A word marker starts a refrain, chorus, bridge or other section.
         if let Some((word, num)) = match_word_marker(t) {
             let label_base = capitalize(&word);
             let label = match num {
@@ -911,8 +903,7 @@ fn parse_txt_hymn(raw: &str, fallback_number: Option<i64>) -> (Option<i64>, Stri
             continue;
         }
 
-        // Body line. If the hymn omitted a leading "1" marker, open an implicit
-        // verse 1.
+        // A body line. If the hymn has no leading "1" marker, open verse 1 here.
         if sections.is_empty() {
             sections.push(TxtSection {
                 label: "Verse 1".to_string(),
@@ -927,7 +918,7 @@ fn parse_txt_hymn(raw: &str, fallback_number: Option<i64>) -> (Option<i64>, Stri
             .push(raw_line.trim_end().to_string());
     }
 
-    // Drop empty sections (trailing markers) and join each section's lines.
+    // Drop empty sections left by trailing markers, then join each section's lines.
     let out = sections
         .into_iter()
         .filter(|s| !s.lines.is_empty())
@@ -947,11 +938,11 @@ fn number_from_filename(path: &Path) -> Option<i64> {
     digits.parse::<i64>().ok()
 }
 
-/// Parse a folder of `NNN.txt` hymn files (the SDA raw-text convention).
+/// Parse a folder of `NNN.txt` hymn files in the SDA raw-text layout.
 ///
-/// Every `*.txt` directly in `dir` is parsed; per-file failures (read errors, or
-/// a file that yields no title / no sections) are recorded and skipped. Songs
-/// come back sorted by [`song_sort_key`].
+/// Every `*.txt` directly in `dir` is parsed. A file that can't be read, or that
+/// has no title or no sections, is recorded and skipped. Songs are sorted by
+/// [`song_sort_key`].
 fn parse_txt_folder(dir: &Path) -> Result<(Vec<NewSong>, Vec<String>), String> {
     let rd = std::fs::read_dir(dir).map_err(|e| format!("read dir {}: {e}", dir.display()))?;
     let mut files: Vec<PathBuf> = rd
@@ -998,7 +989,7 @@ fn parse_txt_folder(dir: &Path) -> Result<(Vec<NewSong>, Vec<String>), String> {
     Ok((songs, errors))
 }
 
-// ── Commit helper: parsed songs → user hymnal ────────────────────────────────
+// ── Commit parsed songs as a user hymnal ─────────────────────────────────────
 
 /// Cap and summarize an error list for an [`ImportResult`].
 fn cap_errors(mut errors: Vec<String>) -> Vec<String> {
@@ -1010,16 +1001,15 @@ fn cap_errors(mut errors: Vec<String>) -> Vec<String> {
     errors
 }
 
-/// Generate a fresh user-hymnal slug.
 fn new_slug() -> String {
     format!("user-{}", uuid::Uuid::new_v4())
 }
 
-/// Create a user hymnal from already-parsed songs and shape the [`ImportResult`].
+/// Create a user hymnal from parsed songs and build the [`ImportResult`].
 ///
-/// A fully-failed parse (no songs) is an `Err` carrying the collected reasons —
-/// we don't create an empty hymnal from an import that produced nothing. `meta`
-/// supplies name/language/family; the license is always empty for user imports.
+/// If no songs parsed, this returns an `Err` with the collected reasons and
+/// creates nothing. `meta` supplies the name, language and family. User
+/// imports never carry a license.
 fn commit_import(
     state: &State<'_, Mutex<AppState>>,
     meta: HymnalMeta,
@@ -1070,7 +1060,7 @@ fn decode_upload(file: &HymnalUpload) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("decode {}: {e}", file.name))
 }
 
-// ── Tauri commands (thin wrappers) ───────────────────────────────────────────
+// ── Tauri commands ───────────────────────────────────────────────────────────
 
 /// Import an `OpenLyrics` source (a `.zip`, `.xml`, or folder of `*.xml`) into a
 /// new user hymnal named `name`.
@@ -1112,7 +1102,7 @@ pub fn import_openlyrics_bytes(
     let bytes = decode_upload(&file)?;
     let mut songs = Vec::new();
     let mut errors = Vec::new();
-    // Drag-drop always delivers a zip (a folder can't be dropped as one blob).
+    // Drag-drop always delivers a zip. A folder can't be dropped as one blob.
     parse_openlyrics_zip(&bytes, &mut songs, &mut errors)?;
     songs.sort_by(|a, b| song_sort_key(a).cmp(&song_sort_key(b)));
 
@@ -1127,9 +1117,8 @@ pub fn import_openlyrics_bytes(
     commit_import(&state, meta, songs, errors)
 }
 
-/// Import a Hark hymnal: a `.json` file (metadata from the file), or — when
-/// `path` is a directory — a TXT folder (the SDA raw-text convention), in which
-/// case `name` is required.
+/// Import a Hark hymnal. `path` is either a `.json` file, which carries its own
+/// metadata, or a directory in the SDA TXT layout. A directory needs `name`.
 #[tauri::command]
 pub fn import_hark_hymnal(
     state: State<'_, Mutex<AppState>>,
@@ -1138,7 +1127,7 @@ pub fn import_hark_hymnal(
 ) -> Result<ImportResult, String> {
     let p = Path::new(&path);
     if p.is_dir() {
-        // TXT folder mode — name is required (the folder carries no metadata).
+        // TXT folder mode. The folder has no metadata, so `name` is required.
         let name = name
             .map(|n| n.trim().to_string())
             .filter(|n| !n.is_empty())
@@ -1169,7 +1158,7 @@ pub fn import_hark_hymnal_bytes(
     commit_import(&state, meta, songs, errors)
 }
 
-/// Delete a user-imported hymnal (delegates to the write layer).
+/// Delete a user-imported hymnal.
 #[tauri::command]
 pub fn delete_hymnal(
     state: State<'_, Mutex<AppState>>,
@@ -1183,7 +1172,7 @@ pub fn delete_hymnal(
     db.delete_user_hymnal(&slug).map_err(|e| e.to_string())
 }
 
-/// Rename a user-imported hymnal (delegates to the write layer).
+/// Rename a user-imported hymnal.
 #[tauri::command]
 pub fn rename_hymnal(
     state: State<'_, Mutex<AppState>>,
@@ -1242,7 +1231,7 @@ mod tests {
         assert_eq!(song.number, Some(42));
         assert_eq!(song.sections.len(), 3);
 
-        // v1: chord skipped but its tail kept; <br/> → newline.
+        // v1: the chord is skipped but its tail text is kept, and <br/> becomes a newline.
         assert_eq!(song.sections[0].label, "Verse 1");
         assert_eq!(song.sections[0].kind, "verse");
         assert_eq!(
@@ -1250,12 +1239,11 @@ mod tests {
             "Amazing grace how sweet the sound\nThat saved a wretch like me"
         );
 
-        // chorus.
         assert_eq!(song.sections[1].label, "Chorus");
         assert_eq!(song.sections[1].kind, "chorus");
         assert_eq!(song.sections[1].text, "Praise the Lord\nPraise Him");
 
-        // v2: two <lines> → two stanzas joined by a blank line.
+        // v2: two <lines> blocks become two stanzas with a blank line between them.
         assert_eq!(song.sections[2].label, "Verse 2");
         assert_eq!(song.sections[2].kind, "verse");
         assert_eq!(song.sections[2].text, "I once was lost\n\nBut now am found");
@@ -1273,7 +1261,7 @@ mod tests {
         assert_eq!(map_verse_name("b1"), ("bridge", "Bridge".to_string()));
         assert_eq!(map_verse_name("p"), ("other", "Pre-Chorus".to_string()));
         assert_eq!(map_verse_name("e"), ("other", "Ending".to_string()));
-        // Unknown leading letter → capitalized raw name.
+        // An unknown leading letter gives the raw name, capitalized.
         assert_eq!(map_verse_name("x1"), ("other", "X1".to_string()));
         assert_eq!(map_verse_name("intro"), ("other", "Intro".to_string()));
     }
@@ -1301,7 +1289,7 @@ mod tests {
             </lyrics>
         </song>"#;
         let song = parse_openlyrics(xml).unwrap();
-        // The empty v1 is dropped; only v2 remains.
+        // The empty v1 is dropped, so only v2 remains.
         assert_eq!(song.sections.len(), 1);
         assert_eq!(song.sections[0].label, "Verse 2");
         assert_eq!(song.sections[0].text, "Real content");
@@ -1332,9 +1320,9 @@ mod tests {
         assert!(parse_openlyrics("<notasong/>").is_err());
     }
 
-    // ── Archive walker (zip + dir) ───────────────────────────────────
+    // ── Archive walker (zip and dir) ─────────────────────────────────
 
-    /// A minimal valid `OpenLyrics` song for a given title/entry.
+    /// A minimal valid `OpenLyrics` song with the given title and entry.
     fn ol_song(title: &str, entry: Option<i64>) -> String {
         let songbook = match entry {
             Some(n) => format!("<songbooks><songbook entry=\"{n}\"/></songbooks>"),
@@ -1379,11 +1367,11 @@ mod tests {
         parse_openlyrics_zip(&zip, &mut songs, &mut errors).unwrap();
         songs.sort_by(|a, b| song_sort_key(a).cmp(&song_sort_key(b)));
 
-        // Two good songs, sorted by number (Alpha=1 before Bravo=2).
+        // Two good songs, sorted by number. Alpha=1 comes before Bravo=2.
         assert_eq!(songs.len(), 2);
         assert_eq!(songs[0].title, "Alpha");
         assert_eq!(songs[1].title, "Bravo");
-        // Exactly one error, for the broken file (not the txt or __MACOSX entry).
+        // One error, for the broken file. The txt and __MACOSX entries don't count.
         assert_eq!(errors.len(), 1);
         assert!(errors[0].starts_with("broken.xml:"), "got {:?}", errors[0]);
     }
@@ -1423,7 +1411,7 @@ mod tests {
 
     #[test]
     fn archive_sorts_none_number_last() {
-        // A song without a songbook entry (number None) sorts after numbered ones.
+        // A song with no songbook entry has number None and sorts after numbered ones.
         let zip = build_zip(&[
             ("a.xml", &ol_song("Numbered", Some(3))),
             ("b.xml", &ol_song("Unnumbered", None)),
@@ -1458,7 +1446,7 @@ mod tests {
             ]
         }"#;
         let (meta, songs) = parse_hark_json(json).unwrap();
-        // name trimmed; language defaults to "en"; family None.
+        // The name is trimmed, language defaults to "en", family is None.
         assert_eq!(meta.name, "My Hymns");
         assert_eq!(meta.language, "en");
         assert_eq!(meta.family, None);
@@ -1467,14 +1455,13 @@ mod tests {
         let s = &songs[0];
         assert_eq!(s.number, Some(1));
         assert_eq!(s.sections.len(), 5);
-        // Per-kind ordinal label derivation.
         assert_eq!(s.sections[0].label, "Verse 1");
         assert_eq!(s.sections[1].label, "Verse 2");
         assert_eq!(s.sections[2].label, "Chorus");
-        // Unknown kind → "other"; label derived as "Section".
+        // An unknown kind becomes "other" with the derived label "Section".
         assert_eq!(s.sections[3].kind, "other");
         assert_eq!(s.sections[3].label, "Section");
-        // Explicit label wins; ordinal still advanced (3rd verse).
+        // An explicit label wins, but the ordinal still advances. This is the 3rd verse.
         assert_eq!(s.sections[4].label, "Custom");
         assert_eq!(s.sections[4].kind, "verse");
     }
@@ -1500,7 +1487,7 @@ mod tests {
         let (_meta, songs) = parse_hark_json(json).unwrap();
         assert_eq!(songs[0].sections.len(), 1);
         assert_eq!(songs[0].sections[0].text, "kept");
-        // The kept section is the only one → ordinal 1.
+        // The kept section is the only one, so its ordinal is 1.
         assert_eq!(songs[0].sections[0].label, "Verse 1");
     }
 
@@ -1515,7 +1502,7 @@ mod tests {
         // Only the good song survives.
         assert_eq!(songs.len(), 1);
         assert_eq!(songs[0].title, "Good");
-        // Both bad songs are reported by title in the errors list.
+        // Both bad songs show up by title in the errors list.
         assert_eq!(errs.len(), 2);
         assert!(errs.iter().any(|e| e.starts_with("Bad:")));
         assert!(errs.iter().any(|e| e.starts_with("AlsoBad:")));
@@ -1542,25 +1529,25 @@ mod tests {
         assert!(parse_hark_json("{ not valid").is_err());
     }
 
-    // ── TXT folder (SDA raw-text rules) ──────────────────────────────
+    // ── TXT folder, SDA raw-text rules ───────────────────────────────
 
     #[test]
     fn txt_folder_parses_sda_rules() {
         let dir = temp_dir();
-        // 001: numbered title line, "1" stanza marker, a Refrain word marker.
+        // 001 has a numbered title line, a "1" stanza marker and a Refrain marker.
         std::fs::write(
             dir.join("001.txt"),
             "001 – Praise to the Lord\n\n1\nPraise to the Lord, the Almighty\nThe King of creation\n\nRefrain\nO praise Him! O praise Him!\n",
         )
         .unwrap();
-        // 002: no leading number on the title, no "1" marker → implicit Verse 1,
-        // number falls back to the file name.
+        // 002 has no number on the title and no "1" marker. It gets an implicit
+        // Verse 1, and the number comes from the file name.
         std::fs::write(
             dir.join("002.txt"),
             "Just a Title\nFirst body line\nSecond body line\n",
         )
         .unwrap();
-        // 010: Chorus 2 numbered marker.
+        // 010 has a numbered "Chorus 2" marker.
         std::fs::write(
             dir.join("010.txt"),
             "010 — Tenth Hymn\n\n1\nStanza one\n\nChorus 2\nThe second chorus\n",
@@ -1607,7 +1594,7 @@ mod tests {
     fn txt_folder_skips_unparseable_files() {
         let dir = temp_dir();
         std::fs::write(dir.join("001.txt"), "001 – Good\n1\nA line\n").unwrap();
-        // Empty file → no title, no sections → skipped with an error.
+        // An empty file has no title and no sections, so it's skipped with an error.
         std::fs::write(dir.join("002.txt"), "   \n\n  \n").unwrap();
 
         let (songs, errors) = parse_txt_folder(&dir).unwrap();
@@ -1630,8 +1617,7 @@ mod tests {
             errors: vec!["x.xml: boom".to_string()],
         };
         let json = serde_json::to_string(&r).unwrap();
-        // imported/skipped are already single words; the assertion that matters
-        // is the shape round-trips with the documented field names.
+        // Check that the JSON uses the documented field names.
         assert!(json.contains("\"slug\":\"user-abc\""));
         assert!(json.contains("\"name\":\"Mine\""));
         assert!(json.contains("\"imported\":3"));
@@ -1645,14 +1631,14 @@ mod tests {
         let capped = cap_errors(errors);
         assert_eq!(capped.len(), MAX_ERRORS + 1);
         assert_eq!(capped[MAX_ERRORS], "…and 5 more");
-        // Under the cap: untouched.
+        // Under the cap, the list is unchanged.
         let small = cap_errors(vec!["only".to_string()]);
         assert_eq!(small, vec!["only".to_string()]);
     }
 
-    // ── Regression tests for review fixes ───────────────────────────
+    // ── Regression tests ─────────────────────────────────────────────
 
-    /// (a) Pretty-printed <lines> with leading indentation must arrive trimmed.
+    /// Pretty-printed <lines> with leading indentation come out trimmed.
     #[test]
     fn openlyrics_indented_lines_are_trimmed() {
         let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -1669,7 +1655,6 @@ mod tests {
 </song>"#;
         let song = parse_openlyrics(xml).unwrap();
         let text = &song.sections[0].text;
-        // No line must start with whitespace.
         for line in text.lines() {
             assert!(
                 !line.starts_with(' ') && !line.starts_with('\t'),
@@ -1682,7 +1667,7 @@ mod tests {
         );
     }
 
-    /// (b) <comment> inside <lines> is excluded; surrounding/tail text is kept.
+    /// A <comment> inside <lines> is dropped. Text around and after it is kept.
     #[test]
     fn openlyrics_comment_in_lines_excluded() {
         let xml = r#"<song xmlns="http://openlyrics.info/namespace/2009/song">
@@ -1697,12 +1682,11 @@ mod tests {
         let text = &song.sections[0].text;
         assert!(!text.contains("optional"), "comment text leaked: {text:?}");
         assert!(!text.contains("choir"), "comment text leaked: {text:?}");
-        // Text on both sides of the comment must be present.
         assert!(text.contains("Sing to the Lord"), "pre-comment text missing: {text:?}");
         assert!(text.contains("all the earth"), "post-comment text missing: {text:?}");
     }
 
-    /// (c) Lang-variant duplicates of the same verse name get disambiguating labels.
+    /// Verses that share a name across languages get labels that tell them apart.
     #[test]
     fn openlyrics_lang_variant_duplicate_verse_labels() {
         let xml = r#"<song xmlns="http://openlyrics.info/namespace/2009/song">
@@ -1721,7 +1705,7 @@ mod tests {
 </song>"#;
         let song = parse_openlyrics(xml).unwrap();
         assert_eq!(song.sections.len(), 3);
-        // Document order preserved; labels disambiguated by lang/translit.
+        // Document order is kept and labels carry the lang/translit suffix.
         assert_eq!(song.sections[0].label, "Verse 1 (he)");
         assert_eq!(song.sections[0].text, "Hebrew text");
         assert_eq!(song.sections[1].label, "Verse 1 (he, translit)");
@@ -1730,7 +1714,7 @@ mod tests {
         assert_eq!(song.sections[2].text, "English text");
     }
 
-    /// (d) A single <verse name="v1"> (no duplicates, no lang) keeps the bare label.
+    /// A single <verse name="v1"> with no duplicates and no lang keeps the bare label.
     #[test]
     fn openlyrics_single_verse_no_lang_keeps_bare_label() {
         let xml = r#"<song xmlns="http://openlyrics.info/namespace/2009/song">

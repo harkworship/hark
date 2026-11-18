@@ -5,8 +5,8 @@ use crate::models::CrossReference;
 impl BibleDb {
     /// # Panics
     ///
-    /// Panics if the internal mutex is poisoned (i.e., a thread panicked
-    /// while holding the database lock).
+    /// Panics if the internal mutex is poisoned, which happens when a thread
+    /// panicked while holding the database lock.
     pub fn get_cross_references(
         &self,
         book_number: i32,

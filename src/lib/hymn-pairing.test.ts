@@ -96,8 +96,8 @@ describe("pairSections", () => {
   })
 
   it("does not consume a sibling section twice", () => {
-    // Two primary choruses, one sibling chorus → second chorus gets null,
-    // not a re-use of the first.
+    // Two primary choruses and one sibling chorus. The second chorus gets
+    // null and doesn't reuse the first.
     const primary = [sec("chorus", "Chorus", "c1"), sec("chorus", "Chorus", "c2")]
     const sibling = [sec("chorus", "Refrain", "tw c")]
     const result = pairSections(primary, sibling)

@@ -27,9 +27,9 @@ const DESIGNER_SAMPLE_VERSE: VerseRenderData = {
   segments: [{ verseNumber: 1, text: "In the beginning God created the heaven and the earth." }],
 }
 
-// The Song tab previews a multi-line stanza (the renderer honors \n hard breaks).
+// The Song tab previews a multi-line stanza. The renderer keeps \n hard breaks.
 const DESIGNER_SAMPLE_SONG: VerseRenderData = {
-  reference: "Amazing Grace — Verse 1",
+  reference: "Amazing Grace · Verse 1",
   segments: [
     {
       text: "Amazing grace! how sweet the sound,\nThat saved a wretch like me!\nI once was lost, but now am found,\nWas blind, but now I see.",
@@ -41,10 +41,10 @@ const DESIGNER_SAMPLE_SONG: VerseRenderData = {
 type OverlayHandle = fabric.Rect & { overlayId?: string }
 
 /**
- * Position a handle over its overlay. Coords are anchored to the workspace's
- * true TOP-LEFT — `workspace.left/top` is the *center* (the rect has a center
- * origin after `centerObject`), so we must use `getPointByOrigin` like the
- * verse/reference regions do, or handles end up off by half the canvas.
+ * Position a handle over its overlay, measured from the workspace's top-left
+ * corner. After `centerObject` the rect has a center origin, so
+ * `workspace.left/top` is its center. Use `getPointByOrigin` like the verse and
+ * reference regions do, or handles land half a canvas off.
  */
 function applyOverlayToHandle(handle: fabric.Rect, o: ThemeOverlay, workspace: fabric.Rect): void {
   const tl = workspace.getPointByOrigin("left", "top")
@@ -60,7 +60,7 @@ function applyOverlayToHandle(handle: fabric.Rect, o: ThemeOverlay, workspace: f
   handle.setCoords()
 }
 
-/** Read a handle's transform back into overlay (design-px) geometry. */
+/** Read a handle's transform back into overlay geometry in design pixels. */
 function readHandleGeometry(handle: fabric.Rect, workspace: fabric.Rect) {
   const tl = workspace.getPointByOrigin("left", "top")
   const w = (handle.width ?? 0) * (handle.scaleX ?? 1)
@@ -117,12 +117,12 @@ export function DesignCanvas() {
     resyncLatestTheme()
   }, [designerTab, resyncLatestTheme])
 
-  // Preload background + overlay images so the baked bitmap shows them.
+  // Preload background and overlay images so the baked bitmap shows them.
   useEffect(() => {
     if (draftTheme) ensureThemeImages(draftTheme, imageCacheRef.current, resyncLatestTheme)
   }, [draftTheme, resyncLatestTheme])
 
-  // Keep a movable/resizable Fabric handle per overlay in sync with the model.
+  // Keep one Fabric handle per overlay in sync with the model.
   const syncOverlayHandles = useCallback(() => {
     const canvas = fabricRef.current
     const workspace = objectsRef.current.workspace
@@ -169,7 +169,7 @@ export function DesignCanvas() {
     syncOverlayHandles()
   }, [draftTheme, syncOverlayHandles])
 
-  // Delete / Backspace removes the selected overlay (unless typing in a field).
+  // Delete or Backspace removes the selected overlay, unless focus is in a field.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Delete" && e.key !== "Backspace") return
@@ -184,7 +184,7 @@ export function DesignCanvas() {
     return () => window.removeEventListener("keydown", onKey)
   }, [])
 
-  // Auto-zoom: fit workspace into container
+  // Fit the workspace into the container.
   const autoZoom = useCallback(() => {
     const canvas = fabricRef.current
     const container = containerRef.current
@@ -195,15 +195,12 @@ export function DesignCanvas() {
     const ch = container.offsetHeight
     canvas.setDimensions({ width: cw, height: ch })
 
-    // Reset viewport
     const identity: fabric.TMat2D = [1, 0, 0, 1, 0, 0]
     canvas.setViewportTransform(identity)
 
-    // Calculate zoom to fit workspace with padding
     const scale = fabric.util.findScaleToFit(workspace, { width: cw, height: ch }) * 0.85
     canvas.setZoom(scale)
 
-    // Center the workspace
     const wsCenter = workspace.getCenterPoint()
     const vpTransform = canvas.viewportTransform!
     vpTransform[4] = cw / 2 - wsCenter.x * vpTransform[0]
@@ -215,7 +212,6 @@ export function DesignCanvas() {
     setZoomLevel(Math.round(scale * 100))
   }, [resyncLatestTheme])
 
-  // Initialize Fabric canvas + workspace
   useEffect(() => {
     if (!canvasElRef.current || !containerRef.current || !editingThemeId) return
 
@@ -225,12 +221,11 @@ export function DesignCanvas() {
       controlsAboveOverlay: true,
     })
 
-    // Set canvas to container size
     const cw = containerRef.current.offsetWidth
     const ch = containerRef.current.offsetHeight
     canvas.setDimensions({ width: cw, height: ch })
 
-    // Create workspace rect (the 1920x1080 "page")
+    // The workspace rect is the 1920x1080 page.
     const workspace = new fabric.Rect({
       width: WS_WIDTH,
       height: WS_HEIGHT,
@@ -238,8 +233,8 @@ export function DesignCanvas() {
       selectable: false,
       hasControls: false,
       hoverCursor: "default",
-      // The fill (a baked bitmap pattern) changes on every edit, so caching just
-      // adds an extra full-size cache canvas + re-cache blit each frame.
+      // The fill is a baked bitmap that changes on every edit. Caching would
+      // only add a full-size cache canvas and an extra blit each frame.
       objectCaching: false,
       shadow: new fabric.Shadow({ color: "rgba(0,0,0,0.4)", blur: 20 }),
     })
@@ -291,7 +286,6 @@ export function DesignCanvas() {
     canvas.add(verseRegion)
     objectsRef.current.verseRegion = verseRegion
 
-    // Selection events (verse / reference regions or an overlay handle).
     const onSelect = (e: { selected?: fabric.Object[] }) => {
       const obj = e.selected?.[0] as OverlayHandle | undefined
       if (!obj) return
@@ -309,9 +303,9 @@ export function DesignCanvas() {
       useBroadcastStore.getState().setSelectedElement(null)
     })
 
-    // Live, store-free re-bake of just the workspace bitmap while dragging — paints
-    // the overlay at the handle's current geometry without touching Zustand (no
-    // panel re-renders, no IPC emit, no per-frame canvas allocation → smooth).
+    // While dragging, re-bake only the workspace bitmap with the overlay at the
+    // handle's current geometry. Skipping Zustand avoids panel re-renders, IPC
+    // emits and per-frame canvas allocation.
     const bakeDrag = (overlayId: string, geom: ReturnType<typeof readHandleGeometry>) => {
       const ws = objectsRef.current.workspace
       const base = latestThemeRef.current
@@ -321,10 +315,10 @@ export function DesignCanvas() {
       )
       const { bitmap } = renderThemeBitmap({ ...base, overlays }, imageCacheRef.current)
       ws.set({ fill: new fabric.Pattern({ source: bitmap, repeat: "no-repeat" }) })
-      canvas.renderAll() // synchronous so the reused offscreen is consumed before the next bake
+      canvas.renderAll() // Synchronous, so the shared offscreen is used before the next bake.
     }
 
-    // During a gesture: re-bake live (cheap). On release: commit once to the store.
+    // Re-bake live during a gesture and commit to the store once on release.
     const onOverlayTransform = (e: { target?: fabric.Object }, final: boolean) => {
       const obj = e.target as OverlayHandle | undefined
       const ws = objectsRef.current.workspace
@@ -343,7 +337,7 @@ export function DesignCanvas() {
     canvas.on("object:rotating", (e) => onOverlayTransform(e, false))
     canvas.on("object:modified", (e) => onOverlayTransform(e, true))
 
-    // Wheel: Ctrl/pinch → zoom to pointer; plain scroll → pan.
+    // Ctrl-wheel or pinch zooms to the pointer. A plain scroll pans.
     canvas.on("mouse:wheel", (opt) => {
       const e = opt.e as WheelEvent
       e.preventDefault()
@@ -363,7 +357,7 @@ export function DesignCanvas() {
       }
     })
 
-    // Alt-drag (or middle mouse) pans the canvas.
+    // Alt-drag or middle-mouse drag pans the canvas.
     let panning = false
     let lastPos = { x: 0, y: 0 }
     canvas.on("mouse:down", (opt) => {
@@ -392,13 +386,12 @@ export function DesignCanvas() {
 
     fabricRef.current = canvas
 
-    // Auto-zoom after a tick (canvas needs to be in DOM)
+    // Wait a frame so the canvas is in the DOM before zooming.
     requestAnimationFrame(() => {
       autoZoom()
       syncOverlayHandles()
     })
 
-    // ResizeObserver for auto-zoom on container resize
     const observer = new ResizeObserver(() => autoZoom())
     observer.observe(containerRef.current)
 
@@ -413,13 +406,13 @@ export function DesignCanvas() {
     }
   }, [editingThemeId, autoZoom, resyncLatestTheme, syncOverlayHandles])
 
-  // Sync draft theme to the existing Fabric objects (throttled to 1 per frame)
+  // Sync the draft theme to the Fabric objects at most once per frame.
   useEffect(() => {
     const canvas = fabricRef.current
     if (!canvas || !draftTheme) return
     latestThemeRef.current = draftTheme
 
-    if (rafIdRef.current) return // already scheduled
+    if (rafIdRef.current) return
     rafIdRef.current = requestAnimationFrame(() => {
       rafIdRef.current = null
       const latest = latestThemeRef.current
@@ -476,7 +469,7 @@ export function DesignCanvas() {
     setZoomLevel(Math.round(newZoom * 100))
   }, [resyncLatestTheme])
 
-  // Toggle a faint reference grid aligned to the (centered) workspace rect.
+  // Toggle a faint grid aligned to the workspace rect.
   const toggleGrid = useCallback(() => {
     const canvas = fabricRef.current
     const workspace = objectsRef.current.workspace
@@ -505,7 +498,7 @@ export function DesignCanvas() {
     canvas.requestRenderAll()
   }, [])
 
-  // The arrow is the select tool — clicking it clears the current selection.
+  // The arrow is the select tool. Clicking it clears the selection.
   const clearSelection = useCallback(() => {
     const canvas = fabricRef.current
     if (!canvas) return
@@ -523,7 +516,6 @@ export function DesignCanvas() {
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      {/* Toolbar */}
       <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border/40 px-3" style={{ background: "#18181b" }}>
         <Button
           variant="ghost"
@@ -594,7 +586,6 @@ export function DesignCanvas() {
         </Button>
       </div>
 
-      {/* Canvas container */}
       <div ref={containerRef} className="relative min-h-0 flex-1">
         <canvas ref={canvasElRef} />
         {!draftTheme && (
@@ -604,7 +595,6 @@ export function DesignCanvas() {
         )}
       </div>
 
-      {/* Status bar */}
       <div className="flex h-8 shrink-0 items-center border-t border-border/40 px-3 text-[0.5625rem] text-muted-foreground/70" style={{ background: "#18181b" }}>
         <span>Output: {WS_WIDTH} × {WS_HEIGHT}px</span>
         <span className="mx-2">·</span>
@@ -639,7 +629,6 @@ export function DesignCanvas() {
   )
 }
 
-/** Sync BroadcastTheme properties to existing Fabric objects */
 async function syncThemeToCanvas(
   theme: BroadcastTheme,
   objectsRef: React.MutableRefObject<{
@@ -713,8 +702,8 @@ async function syncThemeToCanvas(
   canvas.bringObjectToFront(verseRegion)
   canvas.bringObjectToFront(refRegion)
 
-  // Overlay handles must sit ABOVE the text regions, or the (centered) verse
-  // region swallows clicks on overlays — making them un-selectable/movable.
+  // Overlay handles go above the text regions. Otherwise the verse region
+  // swallows their clicks and they can't be selected or moved.
   for (const obj of canvas.getObjects()) {
     if ((obj as OverlayHandle).overlayId) canvas.bringObjectToFront(obj)
   }
@@ -758,7 +747,7 @@ function tightenTextHitRects(
   const refPadTop = Math.max(2, refFont * 0.2)
   const refPadBottom = Math.max(0, refFont * 0)
 
-  // Renderer rects include spacing blocks; trim to closer glyph hit areas for designer selection.
+  // Renderer rects include spacing blocks. Trim them closer to the glyphs for hit testing.
   const referenceTight = {
     x: referenceRect.x - refPadX,
     y: referenceRect.y + refFont * 0.22 - refPadTop,
@@ -822,8 +811,8 @@ function loadImage(url: string): Promise<HTMLImageElement> {
   })
 }
 
-// One reusable offscreen canvas for every bake. Re-allocating a 1920×1080 canvas
-// per frame (≈8 MB) during a drag thrashes the GC and is the main source of jank.
+// Every bake reuses one offscreen canvas. Allocating a 1920×1080 canvas, about
+// 8 MB, on each frame of a drag thrashes the GC and causes most of the jank.
 let sharedOffscreen: HTMLCanvasElement | null = null
 
 function renderThemeBitmap(

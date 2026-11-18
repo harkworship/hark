@@ -41,8 +41,8 @@ export const useMediaStore = create<MediaState>((set) => ({
   },
 }))
 
-// ── Persistence (tauri-plugin-store) — the media library survives restarts ──
-// `src` (an asset-protocol URL) is recomputed from `path` on load, never stored.
+// The media library persists through tauri-plugin-store. `src` is an
+// asset-protocol URL rebuilt from `path` on load and never stored.
 
 interface PersistedMedia {
   id: string

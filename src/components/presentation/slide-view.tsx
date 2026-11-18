@@ -39,9 +39,9 @@ interface ParagraphBuild {
   animation: ElementAnimation
   /** Seconds before the first paragraph starts. */
   delaySeconds: number
-  /** Click-driven reveal: paragraphs below this count are shown (undefined = mount cascade). */
+  /** Paragraphs below this count are shown. Undefined plays the mount cascade instead. */
   revealedCount?: number
-  /** Snap (reduced motion) instead of animating. */
+  /** Snap into place instead of animating, for reduced motion. */
   instant?: boolean
 }
 
@@ -75,7 +75,7 @@ function paragraphTargets(a: ElementAnimation): {
   }
 }
 
-/** A paragraph/line that builds in (motion) when `build` is set, else renders plain. */
+/** A paragraph or line that animates in when `build` is set and renders plain otherwise. */
 function Para({
   index,
   build,
@@ -90,7 +90,7 @@ function Para({
   if (!build) return <div style={style}>{children}</div>
   const a = build.animation
   const t = paragraphTargets(a)
-  // Click-driven by-paragraph build: paragraphs toggle with the build cursor.
+  // In a click-driven build, each paragraph toggles with the build cursor.
   if (build.revealedCount !== undefined) {
     const revealed = index < build.revealedCount
     return (
@@ -130,11 +130,10 @@ function Para({
 }
 
 /**
- * The inner text content: rich paragraphs/runs when present (preserving mixed
- * per-run styling and per-paragraph alignment/bullets, e.g. from a PowerPoint
- * import), otherwise the plain `text` (back-compatible with hand-authored text).
- * Box-level font/size/color/etc. are applied by the parent; runs only override.
- * With `build`, each paragraph/line animates in sequence (text builds).
+ * Renders rich paragraphs and runs when present, which keeps per-run styling,
+ * alignment and bullets from a PowerPoint import. Falls back to plain `text`.
+ * The parent applies box-level font, size and color, and runs only override
+ * them. With `build`, each paragraph animates in sequence.
  */
 function TextContent({ el, build }: { el: TextElement; build?: ParagraphBuild }) {
   if (hasRichText(el)) {
@@ -211,10 +210,10 @@ function TextContent({ el, build }: { el: TextElement; build?: ParagraphBuild })
 }
 
 /**
- * Just the visual of an element, filling its parent box (no positioning). Shared
- * by `SlideView` (read-only) and the editor canvas (interactive), so the editor
- * is pixel-identical to what airs. Memoized: re-renders only when its element
- * actually changes (so editing one element doesn't repaint the others).
+ * The visual of one element, filling its parent box without positioning it.
+ * `SlideView` and the editor canvas both use it, so the editor matches what
+ * airs pixel for pixel. Memoized so editing one element doesn't repaint the
+ * others.
  */
 export const ElementContent = memo(function ElementContent({
   el,
@@ -279,7 +278,7 @@ export const ElementContent = memo(function ElementContent({
   }
 
   if (el.type === "video") {
-    // Prefer deriving from `path` (asset URLs aren't stable across sessions).
+    // Prefer `path` because asset URLs change between sessions.
     const src = el.path ? convertFileSrc(el.path) : (el.src ?? "")
     return (
       <video
@@ -296,7 +295,7 @@ export const ElementContent = memo(function ElementContent({
   return <ShapeView el={el} />
 })
 
-/** SVG-rendered shape: rect (rounded), ellipse (full or pie/arc), or a true line. */
+/** SVG shape. A rounded rect, an ellipse or pie sector, or a line. */
 function ShapeView({ el }: { el: ShapeElement }) {
   const w = el.w
   const h = el.h
@@ -359,7 +358,7 @@ function ShapeView({ el }: { el: ShapeElement }) {
     )
   }
 
-  // ellipse — full, or a pie sector when the angle span is < 360
+  // Ellipse. Draws a pie sector when the angle span is under 360.
   const start = el.startAngle ?? 0
   const end = el.endAngle ?? 360
   const span = ((end - start) % 360 + 360) % 360
@@ -394,7 +393,7 @@ function ShapeView({ el }: { el: ShapeElement }) {
   )
 }
 
-/** SVG gradient def for a shape fill (true circle for radial+circle). */
+/** SVG gradient def for a shape fill. Radial gradients with `circle` stay round. */
 function SvgGradient({ id, g, w, h }: { id: string; g: SlideGradient; w: number; h: number }) {
   const stops = (g.stops ?? []).map((s, i) => (
     <stop key={i} offset={`${s.position}%`} stopColor={s.color} />
@@ -431,10 +430,10 @@ const ElementView = memo(function ElementView({ el }: { el: SlideElement }) {
   )
 })
 
-/** Gap between successive element builds (build order stagger). */
+/** Seconds between successive element builds. */
 const BUILD_STAGGER = 0.15
 
-/** Off-slide offset for a fly-in, so the element enters from past the slide edge. */
+/** Offset for a fly-in so the element starts past the slide edge. */
 function flyOffset(
   el: SlideElement,
   direction: ElementAnimation["direction"],
@@ -455,8 +454,8 @@ function elementTargets(
   el: SlideElement,
   a: ElementAnimation,
 ): { initial: TargetAndTransition; animate: TargetAndTransition } {
-  // The settled state carries the element's own opacity/rotation — motion owns
-  // `transform`, so rotation must live in the targets, not the style.
+  // Motion owns `transform`, so the element's rotation and opacity go in the
+  // animation targets instead of the style.
   const shown: TargetAndTransition = {
     opacity: el.opacity,
     rotate: el.rotation,
@@ -484,10 +483,10 @@ function elementTargets(
 }
 
 /**
- * An element whose entrance "build" plays when its slide comes on air. The
- * motion wrapper IS the positioned element box, so zoom/pop scale around the
- * element (not the slide) and fly travels from past the slide edge. Text
- * elements with `byParagraph` instead build line-by-line via {@link Para}.
+ * An element whose entrance build plays when its slide goes on air. The motion
+ * wrapper is the positioned element box, so zoom and pop scale around the
+ * element and fly starts past the slide edge. Text elements with `byParagraph`
+ * build line by line through {@link Para}.
  */
 function AnimatedElementView({ el, delaySeconds }: { el: SlideElement; delaySeconds: number }) {
   const a = el.animation!
@@ -526,10 +525,10 @@ function AnimatedElementView({ el, delaySeconds }: { el: SlideElement; delaySeco
 }
 
 /**
- * A click-driven build: stays mounted and toggles between its hidden and shown
- * targets as Page Down/Up moves the build cursor. Hiding (back-step) is a quick
- * fade-back; `instant` (reduced motion) snaps both ways but still respects the
- * cursor — hiding content is semantic, not just decorative.
+ * A click-driven build. It stays mounted and toggles between hidden and shown
+ * as Page Down and Page Up move the build cursor. Stepping back fades it out
+ * quickly. With `instant` it snaps both ways but still follows the cursor,
+ * because hidden content has to stay hidden.
  */
 function ClickBuildElementView({
   el,
@@ -569,7 +568,7 @@ function ClickBuildElementView({
   )
 }
 
-/** Looping motion background for a slide/master, rendered behind the elements. */
+/** Looping motion background for a slide or master, drawn behind the elements. */
 export function SlideBackgroundVideo({ video }: { video: NonNullable<SlideBackground["video"]> }) {
   const src = video.path ? convertFileSrc(video.path) : (video.src ?? "")
   if (!src) return null
@@ -595,13 +594,12 @@ export function SlideBackgroundVideo({ video }: { video: NonNullable<SlideBackgr
 }
 
 /**
- * Renders a slide at its native 1920×1080 design size. Wrap in `ScaledSlideView`
- * (or apply your own transform) to fit a container. Used identically in the
- * editor, the Preview/Program monitors, the slide strip, and the live output —
- * so what you author is exactly what airs. Memoized so it only repaints when the
- * slide object changes (pass a stable slide, e.g. a memoized `flattenForDisplay`).
+ * Renders a slide at its native 1920×1080 size. Wrap it in `ScaledSlideView` to
+ * fit a container. The editor, monitors, slide strip and live output all use
+ * it, so what you author is what airs. It only repaints when the slide object
+ * changes, so pass a stable slide such as a memoized `flattenForDisplay`.
  */
-/** Which layer(s) of a slide to render — lets the background animate ahead of the elements. */
+/** Which layers of a slide to render. Lets the background animate ahead of the elements. */
 export type SlideLayer = "all" | "background" | "foreground"
 
 export const SlideView = memo(function SlideView({
@@ -615,13 +613,13 @@ export const SlideView = memo(function SlideView({
   slide: Slide
   className?: string
   layer?: SlideLayer
-  /** Play element entrance builds (live output / Program monitor only). */
+  /** Play element entrance builds. Only the live output and Program monitor set this. */
   animateBuilds?: boolean
-  /** Seconds before the first auto build starts (after the slide transition). */
+  /** Seconds after the slide transition before the first auto build starts. */
   buildDelaySeconds?: number
   /**
-   * Click-to-build cursor: how many click builds are revealed. Undefined
-   * (editor, thumbnails, stage) shows click builds in full.
+   * How many click builds are revealed. Leave undefined in the editor,
+   * thumbnails and stage to show every build.
    */
   buildStep?: number
 }) {
@@ -630,7 +628,7 @@ export const SlideView = memo(function SlideView({
     () => [...slide.elements].sort((a, b) => a.zIndex - b.zIndex),
     [slide.elements],
   )
-  // Auto-build sequence (click builds are user-paced, so they don't stagger).
+  // Only auto builds stagger. The operator paces click builds.
   const buildIndex = useMemo(() => {
     const seq = ordered
       .filter(
@@ -642,7 +640,7 @@ export const SlideView = memo(function SlideView({
       .sort((a, b) => (a.animation?.order ?? 0) - (b.animation?.order ?? 0))
     return new Map(seq.map((e, i) => [e.id, i]))
   }, [ordered])
-  // Click-build reveal state (live contexts pass a numeric cursor).
+  // Live views pass a numeric cursor.
   const revealMap = useMemo(
     () => (animateBuilds && buildStep !== undefined ? clickRevealMap(ordered, buildStep) : null),
     [animateBuilds, buildStep, ordered],
@@ -670,8 +668,8 @@ export const SlideView = memo(function SlideView({
           const a = el.animation
           if (!a || a.type === "none") return <ElementView key={el.id} el={el} />
 
-          // Click-driven build (Page Down reveals it). Applies even under reduced
-          // motion — visibility is semantic — just with instant transitions.
+          // Page Down reveals click builds. Reduced motion still hides them
+          // and only makes the transition instant.
           if ((a.trigger ?? "auto") === "click" && revealMap) {
             const info = revealMap.get(el.id)
             if (a.byParagraph && el.type === "text") {
@@ -699,7 +697,7 @@ export const SlideView = memo(function SlideView({
             )
           }
 
-          // Auto build (plays with the slide); in non-animated contexts, plain.
+          // Auto builds play with the slide. Views that don't animate render plain.
           if (builds) {
             const delay =
               buildDelaySeconds + (buildIndex.get(el.id) ?? 0) * BUILD_STAGGER + a.delayMs / 1000
@@ -712,9 +710,9 @@ export const SlideView = memo(function SlideView({
 })
 
 /**
- * Fits a `SlideView` into its container, preserving 16:9 and centering
- * (letterbox). The scale math is identical everywhere, so monitors, strip
- * thumbnails, and the fullscreen output stay WYSIWYG with the editor.
+ * Fits a `SlideView` into its container at 16:9, centered and letterboxed.
+ * Every view uses this scale math, so monitors, thumbnails and the output
+ * match the editor.
  */
 export const ScaledSlideView = memo(function ScaledSlideView({
   slide,

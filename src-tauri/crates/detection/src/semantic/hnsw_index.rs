@@ -1,10 +1,8 @@
-//! Brute-force cosine-similarity vector index.
+//! Brute-force cosine similarity index. Despite the name it doesn't build
+//! an HNSW graph. A full scan of about 31K verses at 1024 dims takes a few
+//! milliseconds, so approximate search isn't worth it yet.
 //!
-//! At ~31 K verses x 1024 dims the brute-force scan takes only a few
-//! milliseconds on modern hardware, so there is no need for approximate
-//! nearest-neighbour structures yet.
-//!
-//! This module is only compiled when the `vector-search` feature is enabled.
+//! Only built with the `vector-search` feature.
 
 #[cfg(feature = "vector-search")]
 use std::path::Path;
@@ -14,37 +12,28 @@ use crate::error::DetectionError;
 #[cfg(feature = "vector-search")]
 use super::index::{SearchResult, VectorIndex};
 
-/// Vector index backed by a flat array of pre-computed embeddings.
+/// Flat array of precomputed embeddings, searched by a full scan.
 ///
-/// Search is exhaustive (brute-force dot product).  Because all stored
-/// vectors and query vectors are L2-normalised, the dot product equals
-/// cosine similarity.
+/// All stored and query vectors are L2-normalised, so the dot product is
+/// the cosine similarity.
 #[cfg(feature = "vector-search")]
 pub struct HnswVectorIndex {
-    /// Flattened embedding matrix: `embeddings[i * dim .. (i+1) * dim]`
-    /// is the vector for verse `verse_ids[i]`.
+    /// `embeddings[i * dim .. (i+1) * dim]` is the vector for `verse_ids[i]`.
     embeddings: Vec<f32>,
-    /// Verse (or row) identifiers, one per stored vector.
     verse_ids: Vec<i64>,
-    /// Dimensionality of each embedding vector.
     dimension: usize,
 }
 
 #[cfg(feature = "vector-search")]
 impl HnswVectorIndex {
-    /// Load pre-computed embeddings and their verse IDs from binary files.
-    ///
-    /// **Embeddings file** — a sequence of `f32` values in native byte
-    /// order.  Each consecutive `dim` floats form one vector.
-    ///
-    /// **IDs file** — a sequence of `i64` values in native byte order,
-    /// one per vector.
+    /// Loads the files written by `precompute_embeddings`. Both use native
+    /// byte order. The embeddings file holds `f32` values, `dim` per vector.
+    /// The ids file holds one `i64` per vector.
     pub fn load(
         embeddings_path: &Path,
         ids_path: &Path,
         dim: usize,
     ) -> Result<Self, DetectionError> {
-        // --- Read embeddings ---
         let emb_bytes = std::fs::read(embeddings_path).map_err(|e| {
             DetectionError::Internal(format!(
                 "read embeddings {}: {e}",
@@ -69,7 +58,6 @@ impl HnswVectorIndex {
             )));
         }
 
-        // --- Read IDs ---
         let ids_bytes = std::fs::read(ids_path).map_err(|e| {
             DetectionError::Internal(format!("read ids {}: {e}", ids_path.display()))
         })?;
@@ -101,9 +89,7 @@ impl HnswVectorIndex {
         })
     }
 
-    /// Build an index directly from in-memory data.
-    ///
-    /// Useful for tests or when embeddings have just been computed.
+    /// Builds an index from vectors already in memory.
     pub fn from_vecs(
         embeddings: Vec<Vec<f32>>,
         verse_ids: Vec<i64>,
@@ -141,8 +127,6 @@ impl VectorIndex for HnswVectorIndex {
             return Ok(vec![]);
         }
 
-        // Compute dot product (= cosine similarity for L2-normalised vectors)
-        // with every stored vector and keep the top k.
         let mut scores: Vec<(usize, f64)> = Vec::with_capacity(n);
 
         for i in 0..n {
@@ -159,8 +143,8 @@ impl VectorIndex for HnswVectorIndex {
             scores.push((i, f64::from(dot)));
         }
 
-        // Partial sort: we only need the top-k, but for 31K entries a full
-        // sort is perfectly fine (~0.1 ms).
+        // A full sort of 31K scores takes about 0.1 ms, so a partial sort
+        // for the top k isn't worth it.
         scores.sort_unstable_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
 
         let results: Vec<SearchResult> = scores

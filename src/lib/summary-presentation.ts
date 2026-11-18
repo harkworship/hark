@@ -2,13 +2,13 @@ import type { Presentation, Slide, SlideMaster, TextElement } from "@/types"
 import { SLIDE_W, SLIDE_H } from "@/types/presentation"
 
 /**
- * Build the presentable summary deck: one prose slide per paragraph, themed by
- * the operator's presentation master. The id is the caller's STABLE deck id so
- * re-presenting updates the same presentation/schedule item instead of
- * duplicating.
+ * Build the summary deck, one prose slide per paragraph, themed by the
+ * operator's presentation master. The id is the caller's stable deck id, so
+ * re-presenting updates the same presentation and schedule item instead of
+ * adding another.
  *
- * Pure: no store imports, no `Date.now()` — the caller supplies `now` and the
- * `dateLabel`.
+ * This is pure. It imports no stores and never calls `Date.now()`. The caller
+ * passes `now` and the `dateLabel`.
  */
 export function summaryToPresentation(
   presentationId: string,
@@ -17,7 +17,7 @@ export function summaryToPresentation(
   now: number,
   dateLabel: string,
 ): Presentation {
-  // Never produce a zero-slide deck — an empty summary still presents one blank.
+  // Never return an empty deck. An empty summary still presents one blank slide.
   const bodies = paragraphs.length > 0 ? paragraphs : [""]
 
   const slides: Slide[] = bodies.map((paragraph) => ({
@@ -38,11 +38,11 @@ export function summaryToPresentation(
 }
 
 /**
- * The single prose text box on a summary slide. Mirrors the full `TextElement`
- * shape the presentation `makeText` factory builds, sized for body prose. Theme
- * typography/color (`master.textDefaults`) overrides the prose base — matching
- * how `makeText`/`addText` apply textDefaults last — but the paragraph `text`
- * always wins (textDefaults can never clobber the content).
+ * The single prose text box on a summary slide. It has the same `TextElement`
+ * shape the presentation `makeText` factory builds, sized for body prose.
+ * Theme typography and color (`master.textDefaults`) override the prose base,
+ * the same way `makeText` and `addText` apply textDefaults last. The paragraph
+ * `text` always wins, so textDefaults can't overwrite the content.
  */
 function summarySlideText(paragraph: string, textDefaults: Partial<TextElement>): TextElement {
   return {

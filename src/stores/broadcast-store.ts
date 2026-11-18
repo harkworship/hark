@@ -28,10 +28,10 @@ export function selectedOverlayId(sel: SelectedElement): string | null {
   return sel && typeof sel === "object" ? sel.overlayId : null
 }
 
-/** Which per-type default a broadcast theme is used as (live output picks by this). */
+/** Which per-type default a broadcast theme is. The live output picks themes by this. */
 export type ThemeKind = "scripture" | "song"
 
-/** The default broadcast theme for a content kind (scripture is the fallback). */
+/** The default broadcast theme for a content kind. Scripture is the fallback. */
 export function pickThemeForKind(
   themes: BroadcastTheme[],
   scriptureThemeId: string,
@@ -47,40 +47,40 @@ interface BroadcastState {
   /** Per-type default themes; the live output picks by the program's content kind. */
   scriptureThemeId: string
   songThemeId: string
-  /** Which type the Theme Designer is editing (drives the library's "set as default"). */
+  /** Which type the Theme Designer is editing. Drives the library's "set as default". */
   designerTab: ThemeKind | "presentation"
 
-  // ── Preview / Program staging model ──
-  // `preview` is what the operator is lining up; `program` is what is actually
-  // on the live output window. `take()` copies preview → program. The output
-  // window only ever reflects `program`.
+  // `preview` is what the operator is lining up. `program` is what is on the
+  // live output window, and the output window only ever shows `program`.
+  // `take()` copies preview to program.
   //
-  // Each stage is two layers: a `*` text layer (VerseRenderData) and a `*Media`
-  // image/video layer drawn behind it. A pure verse/song has media null; a media
-  // library item has an empty-segment text layer with media set. The output
-  // payload is `{ theme, verse, media }`.
+  // Each stage has two layers. The bare field is the text layer
+  // (VerseRenderData) and the `*Media` field is an image or video drawn behind
+  // it. A verse or song has media null. A media library item has an
+  // empty-segment text layer with media set. The output payload is
+  // `{ theme, verse, media }`.
   preview: VerseRenderData | null
   previewMedia: MediaItem | null
   previewSlide: Slide | null
   program: VerseRenderData | null
   programMedia: MediaItem | null
   programSlide: Slide | null
-  /** A live pre-service countdown (mutually exclusive with verse/media/slide). */
+  /** A live pre-service countdown. Never shown together with a verse, media or slide. */
   programCountdown: CountdownState | null
   /** Holds the program while the screen is blacked, so `B` can restore it. */
   preBlackProgram: VerseRenderData | null
   preBlackMedia: MediaItem | null
   preBlackSlide: Slide | null
-  /** Live playback position of the program video (driven by the Program monitor). */
+  /** Live playback position of the program video, reported by the Program monitor. */
   mediaProgress: { currentTime: number; duration: number }
   /** Content kind staged / live / blacked, so the output picks the right per-type theme. */
   previewKind: ThemeKind | null
   programKind: ThemeKind | null
   preBlackKind: ThemeKind | null
-  /** Frame identities of the live program (background + optional foreground) — drive the transition. */
+  /** Frame keys for the live program's background and optional foreground. They drive the transition. */
   programBackgroundKey: string
   programForegroundKey: string | null
-  /** Transition currently resolved for the live program (slide → theme → global). */
+  /** Transition resolved for the live program. Slide wins over theme, theme over global. */
   programTransition: TransitionSpec
   /** Click-to-build cursor: how many of the live slide's click builds are revealed. */
   programBuildStep: number
@@ -113,7 +113,7 @@ interface BroadcastState {
     kind?: ThemeKind | null,
   ) => void
   take: () => void
-  /** Set Program directly (bypasses Preview) — used by live slide-advance. */
+  /** Set Program directly, skipping Preview. Live slide-advance uses this. */
   setProgram: (
     item: VerseRenderData | null,
     media?: MediaItem | null,
@@ -159,7 +159,7 @@ interface BroadcastState {
 }
 
 
-/** Push the live frame (content + transition keys + build cursor) to the Rust source of truth → the live-output window. */
+/** Push the live frame (content, transition keys, build cursor) to Rust, which owns it and forwards it to the live-output window. */
 function pushToOutput(
   theme: BroadcastTheme,
   verse: VerseRenderData | null,
@@ -203,14 +203,17 @@ function slideBackgroundSig(bg: SlideBackground): string {
 }
 
 /**
- * Derive the AnimatePresence frame keys (background + optional foreground) +
- * resolved transition for the current program. Keys are content-identity-based,
- * so re-pushing the same content (a live theme edit, a media-settings patch)
- * keeps the keys and does NOT animate. The background key is the *background's*
- * identity, so it stays put when only the verse/elements change (no flash);
- * the foreground key is the content's identity so the text/elements animate.
- * Transition precedence: presentation slide (slide-or-master) → broadcast theme
- * (verse/song) → global default; media uses the global default; black/countdown a fade.
+ * Work out the AnimatePresence frame keys (background plus optional
+ * foreground) and the resolved transition for the current program. Keys come
+ * from content identity, so re-pushing the same content (a live theme edit, a
+ * media-settings patch) keeps the keys and does not animate. The background
+ * key is the background's identity, so it stays put when only the verse or
+ * elements change and nothing flashes. The foreground key is the content's
+ * identity, so text and elements animate.
+ *
+ * Presentation slides take their transition from the slide or its master,
+ * verses and songs from the broadcast theme, and everything else from the
+ * global default. Media always uses the global default. Black and countdown fade.
  */
 function deriveProgramFrame(
   s: BroadcastState,
@@ -248,10 +251,10 @@ function deriveProgramFrame(
 
 function emitDraftToBroadcast(state: BroadcastState): void {
   if (!state.draftTheme) return
-  // When editing the theme that the current program kind uses, push the draft so
-  // theme edits preview live on the output window. The frame key is unchanged
-  // (same content), so the edit updates the look WITHOUT re-animating; the new
-  // transition just takes effect on the next content change.
+  // When editing the theme the current program kind uses, push the draft so
+  // edits show live on the output window. The content and so the frame key are
+  // unchanged, so the look updates without re-animating. A new transition takes
+  // effect on the next content change.
   const liveThemeId = state.programKind === "song" ? state.songThemeId : state.scriptureThemeId
   if (state.editingThemeId === liveThemeId) {
     const globalDefault = useSettingsStore.getState().defaultTransition
@@ -367,12 +370,11 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
 
   setDefaultTheme: (kind, id) => {
     set(kind === "song" ? { songThemeId: id } : { scriptureThemeId: id })
-    // Default changed → re-render whatever is live with the new look.
+    // The default changed, so re-render whatever is live with the new look.
     get().syncProgramToOutput()
   },
   setDesignerTab: (designerTab) => set({ designerTab }),
 
-  // ── Staging / live ──
   setPreview: (preview, media = null, slide = null, kind = null) =>
     set({ preview, previewMedia: media, previewSlide: slide, previewKind: kind }),
   take: () => {
@@ -689,7 +691,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   setRenamingTheme: (id) => set({ renamingThemeId: id }),
 }))
 
-// ── Theme persistence via tauri-plugin-store ──
+// Themes persist through tauri-plugin-store.
 
 let tauriStore: Store | null = null
 let hydrationPromise: Promise<void> | null = null
@@ -709,13 +711,13 @@ export function hydrateBroadcastThemes(): Promise<void> {
       const customThemes = (await store.get("customThemes")) as BroadcastTheme[] | undefined
       const scriptureId = (await store.get("scriptureThemeId")) as string | undefined
       const songId = (await store.get("songThemeId")) as string | undefined
-      // Migrate the old single active theme into both per-type defaults.
+      // Older saves had one active theme. It seeds both per-type defaults.
       const legacyId = (await store.get("activeThemeId")) as string | undefined
 
       const patch: Partial<BroadcastState> = {}
       if (customThemes && Array.isArray(customThemes) && customThemes.length > 0) {
-        // Self-heal persisted themes: coerce the (possibly legacy `{type:"scale",
-        // duration}`) transition into the current TransitionSpec shape.
+        // Older saves stored the transition as `{type:"scale", duration}`.
+        // Coerce it into the current TransitionSpec shape.
         const migrated = customThemes.map((t) => ({
           ...t,
           transition: normalizeLegacyTransition(t.transition),
@@ -729,7 +731,7 @@ export function hydrateBroadcastThemes(): Promise<void> {
         useBroadcastStore.setState(patch)
       }
 
-      // Auto-persist on changes (debounced)
+      // Save on change, debounced.
       useBroadcastStore.subscribe((state, prevState) => {
         const changed =
           state.themes !== prevState.themes ||

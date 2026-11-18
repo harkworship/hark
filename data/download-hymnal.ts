@@ -26,11 +26,10 @@ const DATA_DIR = import.meta.dir
 const SOURCES_DIR = join(DATA_DIR, "sources")
 const OUTPUT_JSON = join(SOURCES_DIR, "adventist-hymnal.json")
 
-// One tarball instead of 694 individual requests (kinder to GitHub, faster).
+// One tarball instead of 694 requests. Faster, and easier on GitHub.
 const TARBALL_URL =
   "https://codeload.github.com/ariseforgod/adventist_hymnal/tar.gz/refs/heads/master"
 
-// ── Types ────────────────────────────────────────────────────────────
 export type SectionKind = "verse" | "refrain" | "chorus" | "bridge" | "other"
 
 export interface HymnSection {
@@ -45,8 +44,6 @@ export interface Hymn {
   sections: HymnSection[]
 }
 
-// ── Parser ───────────────────────────────────────────────────────────
-
 /** Word markers that introduce a non-stanza section, optionally numbered
  *  ("Refrain", "Chorus 2"). Kept to a known set so a short lyric line like
  *  "Alleluia!" is never mistaken for a section header. */
@@ -54,7 +51,7 @@ const WORD_MARKER =
   /^(refrain|chorus|bridge|coda|ending|interlude|vamp|tag|antiphon)(\s+\d+)?:?$/i
 
 /** First line of a file: `001 – Praise to the Lord` (en-dash, em-dash, or hyphen). */
-const TITLE_LINE = /^(\d+)\s*[–—-]\s*(.+)$/
+const TITLE_LINE = /^(\d+)\s*[–\u2014-]\s*(.+)$/
 
 function markerKind(word: string): SectionKind {
   const w = word.toLowerCase()
@@ -123,8 +120,6 @@ export function parseHymn(raw: string, fallbackNumber: number): Hymn {
   return { number, title, sections: sections.filter((s) => s.lines.length > 0) }
 }
 
-// ── Download + extract ───────────────────────────────────────────────
-
 async function downloadAndExtract(tmpDir: string): Promise<string> {
   const tarPath = join(DATA_DIR, "adventist-hymnal.tar.gz")
   console.log(`  Downloading ${TARBALL_URL}...`)
@@ -150,8 +145,6 @@ async function downloadAndExtract(tmpDir: string): Promise<string> {
   if (!top) throw new Error("Extracted tarball missing expected top-level dir")
   return join(tmpDir, top, "raw_text")
 }
-
-// ── Main ─────────────────────────────────────────────────────────────
 
 async function main() {
   await mkdir(SOURCES_DIR, { recursive: true })

@@ -75,10 +75,10 @@ pub fn bible_keyterms() -> Vec<String> {
     ];
     terms.extend(books.iter().map(ToString::to_string));
 
-    // Worship/song terms — the song-detection feature keys on these words;
-    // without boosting, Deepgram hears "hymn" as "him"/"hem" (observed live).
-    // Placed BEFORE the abbreviations: deepgram.rs caps keyterms at 100 and
-    // fills in order, so anything after the abbreviations is silently dropped.
+    // Worship and song terms. Song detection keys on these words, and without
+    // boosting Deepgram hears "hymn" as "him" or "hem" in live use. They go
+    // before the abbreviations because deepgram.rs caps keyterms at 100 and
+    // fills in order, so anything after the abbreviations gets dropped.
     let worship = [
         "hymn",
         "hymnal",
@@ -165,9 +165,9 @@ pub fn bible_keyterms() -> Vec<String> {
 mod tests {
     use super::*;
 
-    /// deepgram.rs builds its keyterm list as 5 core terms + this list,
-    /// capped at 100. The worship terms are mission-critical for song
-    /// detection — pin that they land inside the cap window.
+    /// deepgram.rs builds its keyterm list from 5 core terms plus this list,
+    /// capped at 100. Song detection depends on the worship terms, so check
+    /// that they fall inside the cap.
     #[test]
     fn worship_terms_survive_the_100_term_cap() {
         let terms = bible_keyterms();

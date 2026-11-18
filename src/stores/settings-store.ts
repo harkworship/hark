@@ -13,7 +13,7 @@ interface SettingsState {
   audioDeviceId: string | null
   gain: number
   autoMode: boolean
-  /** When on, high-confidence direct detections auto-publish to Live (hands-off). */
+  /** When on, high-confidence direct detections go to Live on their own. */
   autoTake: boolean
   confidenceThreshold: number
   cooldownMs: number
@@ -29,7 +29,7 @@ interface SettingsState {
   /** AI inference device: "auto" tries the GPU (DirectML/Vulkan) and falls
    *  back to CPU; "cpu" keeps all AI work on the processor. */
   aiAcceleration: "auto" | "cpu"
-  /** API key for OpenRouter — used by the AI sermon-summary feature. */
+  /** OpenRouter API key for the AI sermon summary. */
   openrouterApiKey: string | null
   /** OpenRouter model id to use for rolling sermon summaries. */
   summaryModel: string
@@ -123,9 +123,9 @@ async function getStore(): Promise<Store> {
   return tauriStore
 }
 
-/** Load all persisted settings into the Zustand store. Idempotent and
- *  safe against concurrent callers — the first call owns the work and
- *  subsequent callers await the same promise. */
+/** Load all persisted settings into the Zustand store. Safe to call more
+ *  than once or concurrently. The first call does the work and later
+ *  callers await the same promise. */
 export function hydrateSettings(): Promise<void> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
