@@ -1,0 +1,122 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { elapsed, HEARD_MS, island, type Heard } from "./island"
+
+function heard(key: string, seq: number, extra?: Partial<Heard>): Heard {
+  return {
+    key,
+    seq,
+    kind: "verse",
+    title: key,
+    text: "",
+    preview: vi.fn(),
+    show: vi.fn(),
+    ...extra,
+  }
+}
+
+const keys = () => island.get().heard.map((h) => h.key)
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  island.reset()
+})
+
+afterEach(() => vi.useRealTimers())
+
+describe("heard queue", () => {
+  it("keeps the newest batch first, even when an older one arrives late", () => {
+    island.hear(heard("John 3:17", 2))
+    island.hear(heard("John 3:16", 1))
+    island.hear(heard("Romans 8:28", 3))
+    expect(keys()).toEqual(["Romans 8:28", "John 3:17", "John 3:16"])
+  })
+
+  it("moves an item heard again instead of listing it twice", () => {
+    island.hear(heard("John 3:16", 1))
+    island.hear(heard("Romans 8:28", 2))
+    island.hear(heard("John 3:16", 3))
+    expect(keys()).toEqual(["John 3:16", "Romans 8:28"])
+  })
+
+  it("hides the card 20 seconds after the last thing heard or pressed", () => {
+    island.hear(heard("John 3:16", 1))
+    island.hear(heard("Romans 8:28", 2))
+    vi.advanceTimersByTime(HEARD_MS - 1000)
+    island.turn(1)
+    expect(island.get().page).toBe(1)
+    vi.advanceTimersByTime(HEARD_MS - 1000)
+    expect(keys()).toHaveLength(2)
+    vi.advanceTimersByTime(1000)
+    expect(keys()).toEqual([])
+    expect(island.get().hidesAt).toBe(0)
+  })
+
+  it("previews, shows or drops only the item on screen", () => {
+    const a = heard("John 3:16", 1)
+    const b = heard("Romans 8:28", 2)
+    island.hear(a)
+    island.hear(b)
+    island.turn(1)
+    expect(island.previewHeard()).toBe(true)
+    expect(a.preview).toHaveBeenCalledOnce()
+    expect(b.preview).not.toHaveBeenCalled()
+    expect(keys()).toEqual(["Romans 8:28"])
+
+    island.dismissHeard()
+    expect(keys()).toEqual([])
+    expect(island.showHeard()).toBe(false)
+    expect(b.show).not.toHaveBeenCalled()
+  })
+
+  it("does not page past either end", () => {
+    island.hear(heard("John 3:16", 1))
+    island.turn(-1)
+    island.turn(1)
+    expect(island.get().page).toBe(0)
+  })
+})
+
+describe("notices", () => {
+  it("replaces the older notice and clears itself", () => {
+    island.notify({ tone: "info", title: "Saved" })
+    island.notify({ tone: "error", title: "Could not save", detail: "Disk full" })
+    expect(island.get().notice?.title).toBe("Could not save")
+    vi.advanceTimersByTime(9999)
+    expect(island.get().notice).not.toBeNull()
+    vi.advanceTimersByTime(1)
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("keeps a busy notice until it is done, and done never clears a newer one", () => {
+    const busy = island.notify({ tone: "busy", title: "Importing" })
+    vi.advanceTimersByTime(60_000)
+    expect(island.get().notice?.id).toBe(busy)
+    island.notify({ tone: "success", title: "Imported" })
+    island.clearNotice(busy)
+    expect(island.get().notice?.title).toBe("Imported")
+  })
+})
+
+describe("problem", () => {
+  it("opens, hides to the status row and clears", () => {
+    island.setProblem({ title: "Hark can't hear the sermon", detail: "" })
+    expect(island.get().problem?.open).toBe(true)
+    island.toggleProblem()
+    expect(island.get().problem?.open).toBe(false)
+    island.setProblem(null)
+    expect(island.get().problem).toBeNull()
+  })
+})
+
+describe("service clock", () => {
+  it("starts once and reads as minutes, then hours", () => {
+    vi.setSystemTime(1000)
+    island.startService()
+    vi.setSystemTime(5000)
+    island.startService()
+    expect(island.get().serviceStart).toBe(1000)
+    expect(elapsed(42 * 60_000 + 17_000)).toBe("42:17")
+    expect(elapsed(3600_000 + 5 * 60_000 + 3000)).toBe("1:05:03")
+    expect(elapsed(-5)).toBe("0:00")
+  })
+})

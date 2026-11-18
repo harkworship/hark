@@ -1,4 +1,4 @@
-import { TransportBar } from "@/components/controls/transport-bar"
+import { TopBar } from "@/components/shell/top-bar"
 import { TranscriptPanel } from "@/components/panels/transcript-panel"
 import { PreviewPanel } from "@/components/panels/preview-panel"
 import { ProgramPanel } from "@/components/panels/program-panel"
@@ -14,13 +14,13 @@ export function Dashboard() {
         position: "fixed",
         inset: "0px",
         display: "grid",
-        gridTemplateRows: "56px minmax(0, 2fr) 96px minmax(0, 3fr)",
+        gridTemplateRows: "64px minmax(0, 2fr) 96px minmax(0, 3fr)",
         overflow: "hidden",
       }}
       className="bg-canvas"
     >
       <div className="col-span-4">
-        <TransportBar />
+        <TopBar />
       </div>
 
       <div

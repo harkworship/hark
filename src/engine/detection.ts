@@ -6,14 +6,16 @@ import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
 import type { DetectionResult, ReadingAdvance, Song, SongDetectionResult, Verse } from "@/types"
+import { island } from "./island"
 import { all, on } from "./tauri"
 import { transcription } from "./transcription"
 
 /**
- * Counts batches that can stage something as they arrive. Lookups finish out
- * of order, so a batch may stage, take or change the active item only while
- * it is still the newest one heard. An older batch that finishes late still
- * gets queued. Semantic-only batches never stage, so they do not count and
+ * Counts batches that can put something in front of the operator as they
+ * arrive. Lookups finish out of order, so a batch may take or change the
+ * active item only while it is still the newest one heard. An older batch
+ * that finishes late still reaches the schedule and the heard queue, behind
+ * newer items. Semantic-only batches never stage, so they do not count and
  * cannot cancel a direct hit whose lookup is still in flight.
  */
 let heard = 0
@@ -48,12 +50,41 @@ async function resolveDetectionVerse(d: DetectionResult): Promise<Verse> {
   }
 }
 
-/** A direct hit on a real verse: the only kind of detection that goes to Preview. */
+/** A direct hit on a real verse: the only kind of detection that is offered to show. */
 function isStageable(d: DetectionResult): boolean {
   return d.source === "direct" && !d.is_chapter_only && d.book_number > 0
 }
 
-/** Handle a detection batch: stage the top direct hit to Preview and auto-queue. */
+/** Put a detected verse in Preview and point the Bible panel at it. */
+function stageVerse(d: DetectionResult, verse: Verse): void {
+  bibleActions.selectVerse(verse)
+  useBibleStore.getState().setPendingNavigation({
+    bookNumber: d.book_number,
+    chapter: d.chapter,
+    verse: d.verse,
+    cue: false,
+  })
+}
+
+/**
+ * Hands-off mode takes a hit live on its own. Only what the backend marked
+ * auto-queueable qualifies, so a lowered threshold slider cannot let a
+ * suggestion publish itself.
+ */
+function autoTakes(autoQueued: boolean, confidence: number): boolean {
+  const { autoTake, confidenceThreshold } = useSettingsStore.getState()
+  return autoTake && autoQueued && confidence >= confidenceThreshold
+}
+
+function translationTag(translationId: number): string | undefined {
+  return useBibleStore.getState().translations.find((t) => t.id === translationId)?.abbreviation
+}
+
+/**
+ * Handle a detection batch. The top direct hit goes to the island's heard
+ * card, where the operator previews or shows it, unless hands-off mode takes
+ * it live. Confident hits are added to the schedule either way.
+ */
 export async function handleDetections(detections: DetectionResult[]): Promise<void> {
   const batch = detections.some(isStageable) ? ++heard : heard
   const session = transcription.session()
@@ -64,21 +95,27 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   if (session !== transcription.session()) return
   const newest = batch === heard
 
-  // Stage the top direct hit into Preview (and auto-take if hands-off mode is on).
   const direct = resolved.find(({ d }) => isStageable(d))
-  if (direct && newest) {
-    bibleActions.selectVerse(direct.verse)
-    useBibleStore.getState().setPendingNavigation({
-      bookNumber: direct.d.book_number,
-      chapter: direct.d.chapter,
-      verse: direct.d.verse,
-      cue: false,
-    })
-    const { autoTake, confidenceThreshold } = useSettingsStore.getState()
-    // Publish only what the backend marked auto-queueable, as songs do. A
-    // lowered threshold slider must not let a suggestion publish itself.
-    if (autoTake && direct.d.auto_queued && direct.d.confidence >= confidenceThreshold) {
+  if (direct) {
+    const { d, verse } = direct
+    if (newest && autoTakes(d.auto_queued, d.confidence)) {
+      stageVerse(d, verse)
       scheduleActions.commitLive()
+    } else {
+      island.hear({
+        key: `verse:${d.book_number}:${d.chapter}:${d.verse}`,
+        seq: batch,
+        kind: "verse",
+        title: d.verse_ref,
+        tag: translationTag(verse.translation_id),
+        text: verse.text,
+        maybe: !d.auto_queued,
+        preview: () => stageVerse(d, verse),
+        show: () => {
+          stageVerse(d, verse)
+          scheduleActions.commitLive()
+        },
+      })
     }
   }
 
@@ -130,7 +167,21 @@ async function resolveDetectionSong(d: SongDetectionResult): Promise<Song | null
   }
 }
 
-/** Handle a song-detection batch: stage the top hit to Preview and auto-queue. */
+/**
+ * The words under the heard card's title. A hymn number gets the song title
+ * over the first line. A song already named in the card title gets its first
+ * two lines instead.
+ */
+function songQuote(song: Song, named: boolean): string {
+  const lines = song.sections[0]?.text.split("\n") ?? []
+  if (named) return lines.slice(0, 2).join("\n")
+  return lines[0] ? `${song.title}\n${lines[0]}` : song.title
+}
+
+/**
+ * Handle a song-detection batch. The top hit goes to the heard card, or live
+ * in hands-off mode, and confident hits are added to the schedule.
+ */
 export async function handleSongDetections(detections: SongDetectionResult[]): Promise<void> {
   if (detections.length === 0) return
   const batch = ++heard
@@ -153,17 +204,28 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   if (session !== transcription.session()) return
   const newest = batch === heard
 
-  // Stage the top hit into Preview (and auto-take if hands-off mode is on).
+  // Auto-queueable songs are numbers and exactly cued titles.
   const top = sorted[0]
   const topSong = resolved.get(`${top.hymnalSlug}:${top.songId}`)
-  if (topSong && newest) {
-    scheduleActions.cueSong(topSong, 0)
-    const { autoTake, confidenceThreshold } = useSettingsStore.getState()
-    // Publish only what the backend marked auto-queueable, which is numbers
-    // and exactly cued titles. A lowered threshold slider must not let a
-    // suggested title publish itself.
-    if (autoTake && top.autoQueued && top.confidence >= confidenceThreshold) {
+  if (topSong) {
+    if (newest && autoTakes(top.autoQueued, top.confidence)) {
+      scheduleActions.cueSong(topSong, 0)
       scheduleActions.commitLive()
+    } else {
+      island.hear({
+        key: `song:${top.hymnalSlug}:${top.songId}`,
+        seq: batch,
+        kind: "song",
+        title: top.number === null ? topSong.title : `Hymn ${top.number}`,
+        tag: top.collection,
+        text: songQuote(topSong, top.number === null),
+        maybe: !top.autoQueued,
+        preview: () => scheduleActions.cueSong(topSong, 0),
+        show: () => {
+          scheduleActions.cueSong(topSong, 0)
+          scheduleActions.commitLive()
+        },
+      })
     }
   }
 

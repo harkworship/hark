@@ -67,8 +67,8 @@ invoke("stop_transcription")
   .then(() => initBiblePersistence())
   .then(() => initStageSync())
   .finally(() => {
-    // Rendered synchronously, so the toaster is listening before the engine
-    // starts and a part that fails to start is reported on screen.
+    // Rendered synchronously, so the window paints before the engine starts.
+    // A part that fails to start is reported on the island.
     flushSync(() =>
       root.render(
         <StrictMode>

@@ -4,7 +4,9 @@ import { useBibleStore } from "@/stores/bible-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
+import { openSettings } from "@/lib/settings-dialog"
 import type { AudioLevel } from "@/types"
+import { island } from "./island"
 import { notify } from "./notify"
 import { all, on } from "./tauri"
 
@@ -48,7 +50,10 @@ export const transcription = {
         // Detection events come back tagged with it.
         session: id,
       })
-      if (id === session) transcript.setTranscribing(true)
+      if (id === session) {
+        transcript.setTranscribing(true)
+        island.startService()
+      }
     } catch (e) {
       if (id !== session) return
       const msg = String(e)
@@ -74,7 +79,19 @@ export const transcription = {
     transcript.setTranscribing(false)
     transcript.setPartial("")
     transcript.setConnectionStatus("disconnected")
+    endMicProblem()
   },
+}
+
+/** Nothing is listening any more, so a lost mic is no longer a problem. */
+function endMicProblem(): void {
+  useAudioStore.getState().setSourceLost(false)
+  island.setProblem(null)
+}
+
+/** The time of day as the operator reads it, like 10:44. */
+function clock(): string {
+  return new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 }
 
 /** Speech, audio and voice-command events from the backend. */
@@ -90,6 +107,7 @@ export function startTranscriptionEvents(): () => void {
       t.setTranscribing(false)
       t.setPartial("")
       t.setConnectionStatus(error ? "error" : "disconnected")
+      endMicProblem()
       notify.error("Transcription stopped", {
         detail: error ?? "The speech provider closed the connection.",
       })
@@ -103,14 +121,16 @@ export function startTranscriptionEvents(): () => void {
     // back. The STT provider stays alive across the gap.
     on("audio_source_lost", () => {
       useAudioStore.getState().setSourceLost(true)
-      notify.warn("Audio source disconnected", {
-        detail: "Waiting for the device to come back…",
-        id: "audio-source-status",
+      island.setProblem({
+        title: "Hark can't hear the sermon",
+        detail: `Check the mic cable or pick another mic. Nothing heard since ${clock()}. Detection is paused.`,
+        action: { label: "Fix mic", run: () => openSettings("audio") },
       })
     }),
     on("audio_source_recovered", () => {
       useAudioStore.getState().setSourceLost(false)
-      notify.success("Audio source reconnected", { id: "audio-source-status" })
+      island.setProblem(null)
+      notify.success("Mic is back")
     }),
 
     on<AudioLevel>("audio_level", (level) => useAudioStore.getState().setLevel(level)),

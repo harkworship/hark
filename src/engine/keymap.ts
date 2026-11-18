@@ -2,6 +2,7 @@ import { scheduleActions } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useUiStore } from "@/stores/ui-store"
+import { island } from "./island"
 
 /**
  * Operator keys, bound once on the main window.
@@ -10,6 +11,7 @@ import { useUiStore } from "@/stores/ui-store"
  *   ← / →          previous / next schedule item, into Preview
  *   Home / End     first / last slide of the live item
  *   Space, Enter   Take: Preview goes to Program
+ *   Shift+Enter    show the verse or song on the island's heard card
  *   B              black the output
  *   ?              shortcut sheet
  *
@@ -67,7 +69,10 @@ function onKeyDown(e: KeyboardEvent): void {
     const pressable = el?.closest(PRESSABLE)
     if (pressable && (pressable === tabbedTo || pressable.contains(tabbedTo))) return
     e.preventDefault()
-    if (!e.repeat) scheduleActions.commitLive()
+    if (e.repeat) return
+    // Shift+Enter with nothing heard does nothing, so a stray press never takes.
+    if (e.key === "Enter" && e.shiftKey) island.showHeard()
+    else scheduleActions.commitLive()
     return
   }
 

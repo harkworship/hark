@@ -1,9 +1,9 @@
-import { toast } from "sonner"
+import { island, type NoticeTone } from "./island"
 
 /**
- * Every operator-facing message goes through here. Components and engine code
- * never import a toast library directly, so the island can replace sonner
- * without touching call sites.
+ * Every operator-facing message goes through here and shows in the island.
+ * Components and engine code call `notify`, never the island directly, so
+ * call sites stay the same if the island changes.
  */
 export interface NotifyOptions {
   /** Second line of the message. */
@@ -14,23 +14,18 @@ export interface NotifyOptions {
   action?: { label: string; run: () => void }
 }
 
-function opts(o?: NotifyOptions) {
-  if (!o) return undefined
-  return {
-    description: o.detail,
-    id: o.id,
-    action: o.action ? { label: o.action.label, onClick: o.action.run } : undefined,
-  }
+function post(tone: NoticeTone, title: string, o?: NotifyOptions) {
+  island.notify({ tone, title, ...o })
 }
 
 export const notify = {
-  info: (title: string, o?: NotifyOptions) => void toast.info(title, opts(o)),
-  success: (title: string, o?: NotifyOptions) => void toast.success(title, opts(o)),
-  warn: (title: string, o?: NotifyOptions) => void toast.warning(title, opts(o)),
-  error: (title: string, o?: NotifyOptions) => void toast.error(title, opts(o)),
+  info: (title: string, o?: NotifyOptions) => post("info", title, o),
+  success: (title: string, o?: NotifyOptions) => post("success", title, o),
+  warn: (title: string, o?: NotifyOptions) => post("warn", title, o),
+  error: (title: string, o?: NotifyOptions) => post("error", title, o),
   /** A message that stays up until `done` is called. */
   busy(title: string): { done: () => void } {
-    const id = toast.loading(title)
-    return { done: () => void toast.dismiss(id) }
+    const id = island.notify({ tone: "busy", title })
+    return { done: () => island.clearNotice(id) }
   },
 }

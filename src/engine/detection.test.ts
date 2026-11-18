@@ -1,10 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { DetectionResult, Verse } from "@/types"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { DetectionResult, SongDetectionResult, Verse } from "@/types"
 import { useBibleStore } from "@/stores/bible-store"
 import { useDetectionStore } from "@/stores/detection-store"
-import { useScheduleStore } from "@/stores/schedule-store"
+import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
-import { handleDetections, startDetectionEvents } from "./detection"
+import { handleDetections, handleSongDetections, startDetectionEvents } from "./detection"
+import { island } from "./island"
 import { transcription } from "./transcription"
 
 const pending = new Map<number, (v: Verse | null) => void>()
@@ -14,7 +16,16 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args: { verse: number }) =>
     cmd === "get_verse"
       ? new Promise((resolve) => pending.set(args.verse, resolve))
-      : Promise.resolve(null),
+      : cmd === "get_song"
+        ? Promise.resolve({
+            id: 250,
+            title: "Amazing Grace",
+            number: 250,
+            sections: [
+              { position: 0, label: "Verse 1", kind: "verse", text: "Amazing grace\nhow sweet" },
+            ],
+          })
+        : Promise.resolve(null),
 }))
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -55,12 +66,18 @@ function verse(n: number): Verse {
 
 beforeEach(() => {
   pending.clear()
+  island.reset()
   useBibleStore.setState({ pendingNavigation: null })
   useScheduleStore.setState({ items: [] })
+  useSettingsStore.setState({ autoTake: false })
 })
 
+afterEach(() => vi.restoreAllMocks())
+
+const heardTitles = () => island.get().heard.map((h) => h.title)
+
 describe("handleDetections", () => {
-  it("keeps the newer detection in Preview when an older lookup finishes last", async () => {
+  it("puts the newer verse first on the heard card when an older lookup finishes last", async () => {
     const older = handleDetections([detection(16)])
     const newer = handleDetections([detection(17)])
     pending.get(17)!(verse(17))
@@ -68,8 +85,10 @@ describe("handleDetections", () => {
     pending.get(16)!(verse(16))
     await older
 
-    expect(useBibleStore.getState().pendingNavigation?.verse).toBe(17)
-    // The late batch is still queued, it just does not take over Preview.
+    expect(heardTitles()).toEqual(["John 3:17", "John 3:16"])
+    // Nothing reaches Preview until the operator asks for it.
+    expect(useBibleStore.getState().pendingNavigation).toBeNull()
+    // Both are still queued in the schedule.
     const refs = useScheduleStore
       .getState()
       .items.flatMap((i) => (i.kind === "scripture" ? [i.verses[0]?.verse] : []))
@@ -84,7 +103,79 @@ describe("handleDetections", () => {
     pending.get(16)!(verse(16))
     await direct
 
+    expect(heardTitles()).toEqual(["John 3:16"])
+  })
+
+  it("previews or shows the heard verse only when asked", async () => {
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const done = handleDetections([detection(16)])
+    pending.get(16)!(verse(16))
+    await done
+
+    expect(island.get().heard[0]?.text).toBe("verse 16")
+    expect(take).not.toHaveBeenCalled()
+    expect(island.showHeard()).toBe(true)
     expect(useBibleStore.getState().pendingNavigation?.verse).toBe(16)
+    expect(take).toHaveBeenCalledTimes(1)
+    expect(island.get().heard).toEqual([])
+  })
+
+  it("takes a confident hit live in hands-off mode without asking", async () => {
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    useSettingsStore.setState({ autoTake: true, confidenceThreshold: 0.9 })
+    const done = handleDetections([detection(16)])
+    pending.get(16)!(verse(16))
+    await done
+
+    expect(take).toHaveBeenCalledTimes(1)
+    expect(useBibleStore.getState().pendingNavigation?.verse).toBe(16)
+    expect(island.get().heard).toEqual([])
+  })
+
+  it("asks about a hit hands-off mode may not take on its own", async () => {
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    useSettingsStore.setState({ autoTake: true, confidenceThreshold: 0.9 })
+    const done = handleDetections([{ ...detection(16), auto_queued: false }])
+    pending.get(16)!(verse(16))
+    await done
+
+    expect(take).not.toHaveBeenCalled()
+    expect(heardTitles()).toEqual(["John 3:16"])
+  })
+})
+
+describe("handleSongDetections", () => {
+  const song = (extra: Partial<SongDetectionResult>): SongDetectionResult => ({
+    hymnalSlug: "sda",
+    songId: 250,
+    number: 250,
+    title: "Amazing Grace",
+    collection: "SDA Hymnal",
+    confidence: 0.95,
+    source: "hymn-number",
+    autoQueued: true,
+    transcriptSnippet: "hymn 250",
+    ...extra,
+  })
+
+  it("offers a hymn number as Hymn 250 with the title over the first line", async () => {
+    await handleSongDetections([song({})])
+    const [h] = island.get().heard
+    expect(h).toMatchObject({
+      title: "Hymn 250",
+      tag: "SDA Hymnal",
+      text: "Amazing Grace\nAmazing grace",
+      maybe: false,
+    })
+  })
+
+  it("marks a title it is unsure of as Maybe, quoting its first lines", async () => {
+    await handleSongDetections([song({ number: null, autoQueued: false, confidence: 0.7 })])
+    expect(island.get().heard[0]).toMatchObject({
+      title: "Amazing Grace",
+      text: "Amazing grace\nhow sweet",
+      maybe: true,
+    })
   })
 
   it("drops a batch whose transcription stopped while its verse was looked up", async () => {
@@ -93,14 +184,16 @@ describe("handleDetections", () => {
     pending.get(16)!(verse(16))
     await late
 
+    expect(island.get().heard).toEqual([])
     expect(useBibleStore.getState().pendingNavigation).toBeNull()
     expect(useScheduleStore.getState().items).toEqual([])
   })
 
-  it("moves the Bible panel to a detection without cueing it again", async () => {
+  it("moves the Bible panel to a previewed detection without cueing it again", async () => {
     const batch = handleDetections([detection(16)])
     pending.get(16)!(verse(16))
     await batch
+    island.get().heard[0]!.preview()
 
     expect(useBibleStore.getState().pendingNavigation).toMatchObject({ verse: 16, cue: false })
   })

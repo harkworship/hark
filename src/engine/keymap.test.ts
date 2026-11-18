@@ -9,6 +9,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { scheduleActions } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { island } from "./island"
 import { startKeymap } from "./keymap"
 
 function press(target: Element, init: KeyboardEventInit) {
@@ -134,5 +135,26 @@ describe("operator keys", () => {
     press(input, { code: "Space", key: " " })
     expect(black).not.toHaveBeenCalled()
     expect(take).not.toHaveBeenCalled()
+  })
+
+  it("shows the heard item on Shift+Enter and never takes Preview with it", () => {
+    island.reset()
+    press(document.body, { code: "Enter", key: "Enter", shiftKey: true })
+    expect(take).not.toHaveBeenCalled()
+
+    const show = vi.fn()
+    island.hear({
+      key: "v",
+      seq: 1,
+      kind: "verse",
+      title: "John 3:16",
+      text: "",
+      preview: vi.fn(),
+      show,
+    })
+    press(document.body, { code: "Enter", key: "Enter", shiftKey: true })
+    expect(show).toHaveBeenCalledTimes(1)
+    expect(take).not.toHaveBeenCalled()
+    island.reset()
   })
 })

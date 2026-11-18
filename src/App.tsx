@@ -1,4 +1,3 @@
-import { Toaster } from "sonner"
 import { Dashboard } from "@/components/layout/dashboard"
 import { KeyPrompts } from "@/components/key-prompts"
 import { PresentationEditor } from "@/components/lazy"
@@ -11,7 +10,6 @@ export function App() {
       <PresentationEditor />
       <ShortcutsOverlay />
       <KeyPrompts />
-      <Toaster position="bottom-right" />
     </>
   )
 }
