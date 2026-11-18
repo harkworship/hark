@@ -11,6 +11,7 @@ import {
   STOPPED,
 } from "@/lib/sermon-timer"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
+import { keepFocus } from "./keymap"
 
 /**
  * The sermon timer. A plain module store, so the Sermon toggle can start it
@@ -50,6 +51,17 @@ export const sermonTimer = {
   reset: () => set(STOPPED),
   /** Put back a clock from before, for Undo. A running one carries on as if never reset. */
   restore: (c: SermonClock) => set(c),
+  /** Add time counted before, for Undo after a new count began. Running or paused stays as it is. */
+  addTime: (ms: number) => set({ ...clock, banked: clock.banked + ms }),
+}
+
+/**
+ * Put focus on the timer's Start or Pause button, if a desk shows the piece.
+ * Reset and Undo hide themselves, and this keeps focus off the page.
+ */
+export function focusTimer(): void {
+  const run = document.querySelector<HTMLElement>("[data-slot=timer-piece] [data-part=run]")
+  if (run) keepFocus(run)
 }
 
 /** Sermon back on within this long of going off is the same sermon, so the count resumes. */
@@ -83,7 +95,14 @@ export function startSermonTimerLink(): () => void {
     notify.info("Sermon timer started again", {
       id: "sermon-timer-reset",
       detail: `It had ${clockText(elapsedMs(was, at))} from before.`,
-      action: { label: "Undo", run: () => sermonTimer.restore(was) },
+      // The new count keeps running, now with the time from before.
+      action: {
+        label: "Undo",
+        run: () => {
+          sermonTimer.addTime(was.banked)
+          focusTimer()
+        },
+      },
     })
   })
 }

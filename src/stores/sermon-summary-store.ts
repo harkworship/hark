@@ -29,12 +29,15 @@ interface SermonSummaryState {
   generation: number
   /** Bumped by every edit the operator makes, so a reply asked for before it does not undo it. */
   revision: number
+  /** The first transcript segment of this sermon. The ones before it belong to an earlier one. */
+  firstSegment: number
 
   setEnabled: (enabled: boolean) => void
   setStatus: (status: SummaryStatus) => void
   applyResult: (text: string, paragraphs: string[], wordCount: number, now: number) => void
   setError: (message: string) => void
-  reset: () => void
+  /** Start a new sermon, whose transcript begins at segment `firstSegment`. */
+  reset: (firstSegment?: number) => void
   /**
    * Replace point `index`, if it still reads `was`. A rewrite that landed
    * while the operator was typing moves the points, so this refuses and
@@ -70,53 +73,91 @@ function joined(paragraphs: string[]): string {
   return paragraphs.join("\n\n")
 }
 
-/** The words of a point that carry its meaning, lower case. */
+/** The words of a point, lower case. */
+function wordsOf(text: string): string[] {
+  return (
+    text
+      .toLowerCase()
+      .replace(/\u2019/g, "'")
+      .match(/[\p{L}\p{N}']+/gu) ?? []
+  )
+}
+
+/** The words of a point that carry its meaning. */
 function words(text: string): Set<string> {
-  const all = text.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []
+  const all = wordsOf(text)
   const long = all.filter((w) => w.length > 3)
   return new Set(long.length > 0 ? long : all)
 }
 
-/**
- * Whether two points say much the same thing: most of their longer words are
- * shared. Two different points of one sermon share some words, but not most.
- */
-export function samePoint(a: string, b: string): boolean {
+/** How much of two points' longer words they share, 0 to 1. */
+function likeness(a: string, b: string): number {
   const x = words(a)
   const y = words(b)
-  if (x.size === 0 || y.size === 0) return false
+  if (x.size === 0 || y.size === 0) return 0
   let shared = 0
   for (const w of x) if (y.has(w)) shared++
-  return (2 * shared) / (x.size + y.size) >= 0.6
+  return (2 * shared) / (x.size + y.size)
+}
+
+/**
+ * The point that is `text`, or failing that the one most like it: most of
+ * their longer words shared. Its index, or -1 if none is. Two points about
+ * different people can share most of their words, so this only finds where
+ * a point went. Nothing is replaced or dropped on a likeness alone.
+ */
+export function closestPoint(text: string, paragraphs: string[]): number {
+  const exact = paragraphs.indexOf(text)
+  if (exact >= 0) return exact
+  let at = -1
+  let best = 0.6
+  paragraphs.forEach((p, i) => {
+    const l = likeness(text, p)
+    if (l >= best) {
+      at = i
+      best = l
+    }
+  })
+  return at
+}
+
+/** The same words in the same order. Case, punctuation and spacing do not count. */
+function sameWording(a: string, b: string): boolean {
+  const x = wordsOf(a).join(" ")
+  return x !== "" && x === wordsOf(b).join(" ")
 }
 
 /**
  * Lay a rewrite over the points, keeping the operator's wording. The model is
- * asked to keep their points and leave out the ones they dropped, so a point
- * in the rewrite that matches one of theirs, or the wording they replaced,
- * takes their wording. Points they dropped stay out. Their points the rewrite
- * left out go back at their old place, in front of whatever is there now, so
- * their words are never lost and no new point is overwritten.
+ * asked to keep their points word for word and leave out the ones they
+ * dropped, so a point in the rewrite with the wording of one of theirs, or
+ * the wording they replaced, takes their wording. Points they dropped stay
+ * out. A point only worded like one of theirs stays as the model wrote it,
+ * since it may be a different point. Their points the rewrite left out go
+ * back at their old place, in front of whatever is there now, so their words
+ * are never lost and no new point is overwritten.
  */
 export function keepMine(rewrite: string[], old: Points): Points {
   const theirs = old.paragraphs.flatMap((text, at) => {
     const mark = old.mine[at]
     return mark ? [{ text, mark, at }] : []
   })
+  const isTheirs = (p: string, t: (typeof theirs)[number]) =>
+    sameWording(p, t.text) || (t.mark.replaced !== null && sameWording(p, t.mark.replaced))
   const placed = new Set<(typeof theirs)[number]>()
   const paragraphs: string[] = []
   const mine: (Mine | null)[] = []
   for (const p of rewrite) {
-    const own = theirs.find(
-      (t) =>
-        !placed.has(t) &&
-        (samePoint(p, t.text) || (t.mark.replaced !== null && samePoint(p, t.mark.replaced))),
-    )
+    const own = theirs.find((t) => !placed.has(t) && isTheirs(p, t))
     if (own) {
       placed.add(own)
       paragraphs.push(own.text)
       mine.push(own.mark)
-    } else if (!old.dropped.some((d) => samePoint(p, d))) {
+    } else if (
+      // A second copy of their point, or of the wording it replaced, stays out.
+      !theirs.some((t) => isTheirs(p, t)) &&
+      !old.dropped.some((d) => sameWording(p, d))
+    ) {
       paragraphs.push(p)
       mine.push(null)
     }
@@ -150,6 +191,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
   presentationId: initialPresentationId,
   generation: 0,
   revision: 0,
+  firstSegment: 0,
 
   setEnabled: (enabled) => set({ enabled }),
   setStatus: (status) => set({ status }),
@@ -168,8 +210,9 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
     })
   },
   setError: (errorMessage) => set({ status: "error", errorMessage }),
-  reset: () =>
+  reset: (firstSegment = 0) =>
     set((state) => ({
+      firstSegment,
       status: "idle",
       summaryText: "",
       paragraphs: [],

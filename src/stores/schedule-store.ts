@@ -457,13 +457,13 @@ export const scheduleActions = {
   cuePresentation: (presentation: Presentation, index: number) =>
     cueItem(presentationItem(presentation), index),
 
-  /** Single-click a schedule item to cue it into Preview. */
-  selectItem: (id: string) => {
+  /** Single-click a schedule item to cue it into Preview, at its first slide or at `index`. */
+  selectItem: (id: string, index = 0) => {
     const s = useScheduleStore.getState()
     const item = s.items.find((i) => i.id === id)
     if (!item) return
     s.setActiveItem(id)
-    cueItem(item, 0)
+    cueItem(item, index)
   },
   /** Double-click a schedule item to cue it and take it live. */
   takeItem: (id: string) => {

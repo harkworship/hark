@@ -120,7 +120,7 @@ describe("SummaryPiece", () => {
     land(["Grace comes first."])
     act(() => button("Edit point 1")!.click())
     type(host.querySelector("textarea")!, "Grace, always first.")
-    land(["Grace is first, the preacher says."])
+    land(["Grace comes first, the preacher says."])
     act(() => button("Save")!.click())
 
     const field = host.querySelector<HTMLTextAreaElement>("textarea")!
@@ -129,7 +129,41 @@ describe("SummaryPiece", () => {
 
     act(() => button("Save")!.click())
     expect(store().paragraphs).toEqual(["Grace, always first."])
-    expect(store().mine).toEqual([{ replaced: "Grace is first, the preacher says." }])
+    expect(store().mine).toEqual([{ replaced: "Grace comes first, the preacher says." }])
+  })
+
+  it("follows the point being edited when a rewrite adds one above it", () => {
+    land(["Grace comes first.", "Love follows faith."])
+    act(() => button("Edit point 2")!.click())
+    type(host.querySelector("textarea")!, "Love is how faith shows.")
+    land(["Grace comes first.", "Prayer keeps us close.", "Love follows faith."])
+    act(() => button("Save")!.click())
+    expect(store().paragraphs).toEqual([
+      "Grace comes first.",
+      "Prayer keeps us close.",
+      "Love is how faith shows.",
+    ])
+  })
+
+  it("moves the editor with its point when a rewrite adds one above and rewords it", () => {
+    land(["Grace comes first.", "Love follows faith."])
+    act(() => button("Edit point 2")!.click())
+    type(host.querySelector("textarea")!, "Love is how faith shows.")
+    land(["Grace comes first.", "Prayer keeps us close.", "Love follows faith, always."])
+    act(() => button("Save")!.click())
+
+    // The editor is on point 3 now, with what was typed, and point 2 is untouched.
+    const field = host.querySelector<HTMLTextAreaElement>("textarea")!
+    expect(field.getAttribute("aria-label")).toBe("Point 3")
+    expect(field.value).toBe("Love is how faith shows.")
+    expect(store().paragraphs[1]).toBe("Prayer keeps us close.")
+
+    act(() => button("Save")!.click())
+    expect(store().paragraphs).toEqual([
+      "Grace comes first.",
+      "Prayer keeps us close.",
+      "Love is how faith shows.",
+    ])
   })
 
   it("drops a point with Undo in the island", () => {

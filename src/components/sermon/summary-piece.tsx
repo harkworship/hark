@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { notify } from "@/engine/notify"
 import { useSermonSummary } from "@/hooks/use-sermon-summary"
-import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
+import { closestPoint, useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 
 /** The point being edited. `was` is its text when editing began, so a rewrite can be caught. */
@@ -19,6 +19,8 @@ interface Editing {
   was: string
   /** A rewrite changed the point while the operator typed. */
   moved: boolean
+  /** What they typed, when a rewrite moved the point to another row. */
+  draft?: string
 }
 
 /** Focus the field when it opens. Stable, so it runs once per opening. */
@@ -94,14 +96,19 @@ export function SummaryPiece() {
       close(editing.index)
       return
     }
-    // A rewrite landed while the operator typed. Point at the new wording so
-    // a second Save replaces it, or add theirs if the point is gone.
-    const now = store.paragraphs[editing.index]
-    if (now === undefined) {
+    // A rewrite landed while the operator typed and may have moved the
+    // point. Find it by its words, not its place, since a point added above
+    // moves it down. If it only moved, save there. If it was reworded, point
+    // at the new wording so a second Save replaces it. If it is gone, add theirs.
+    const { paragraphs } = store
+    const at = closestPoint(editing.was, paragraphs)
+    if (at < 0) {
       store.addPoint(text)
       close(useSermonSummaryStore.getState().paragraphs.length - 1)
+    } else if (store.editPoint(at, editing.was, text)) {
+      close(at)
     } else {
-      setEditing({ index: editing.index, was: now, moved: true })
+      setEditing({ index: at, was: paragraphs[at]!, moved: true, draft: text })
     }
   }
 
@@ -191,7 +198,7 @@ export function SummaryPiece() {
                     {editing?.index === i ? (
                       <PointEditor
                         number={i + 1}
-                        initial={text}
+                        initial={editing.draft ?? text}
                         note={
                           editing.moved
                             ? "Hark rewrote this point while you typed. Save again to put your wording in its place."
@@ -249,7 +256,7 @@ export function SummaryPiece() {
                       </span>
                       <PointEditor
                         number={count + 1}
-                        initial={editing.was}
+                        initial={editing.draft ?? editing.was}
                         note="Hark rewrote the summary and this point is gone. Save to add your wording as a new point."
                         onSave={save}
                         onCancel={() => close(count - 1)}

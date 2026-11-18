@@ -1,13 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { save } from "@tauri-apps/plugin-dialog"
 import { writeTextFile } from "@tauri-apps/plugin-fs"
-import {
-  formatForPath,
-  pathWithExtension,
-  SUMMARY_FILTERS,
-  summaryFile,
-  summaryFileName,
-} from "@/lib/sermon-export"
+import { formatForPath, SUMMARY_FILTERS, summaryFile, summaryFileName } from "@/lib/sermon-export"
 import { summaryToPresentation } from "@/lib/summary-presentation"
 import { defaultMaster, usePresentationStore } from "@/stores/presentation-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
@@ -37,7 +31,8 @@ export function wordCount(text: string): number {
   return text.split(/\s+/).filter(Boolean).length
 }
 
-let inFlight = false
+/** The generation of the summary a rewrite is out for, or null when none is. */
+let inFlight: number | null = null
 /** The transcription session the Sermon toggle started, so turning it off stops only that one. */
 let owned: number | null = null
 
@@ -52,10 +47,17 @@ interface Ended {
   at: Date
   /** Its points, once a new transcription has cleared them from the store. */
   points: (Points & { revision: number }) | null
-  /** The save offer has shown. */
-  offered: boolean
 }
 let ended: Ended | null = null
+
+/** The summary last written to a file: its generation and its points. */
+let saved: { generation: number; text: string } | null = null
+
+/** The final transcript of this sermon. Segments from an earlier one stay in the store. */
+function sermonSegments(): { text: string }[] {
+  const first = useSermonSummaryStore.getState().firstSegment
+  return useTranscriptStore.getState().segments.slice(first)
+}
 
 /** The points of an ended sermon: in the store while it is still current. */
 function pointsOf(e: Ended): string[] {
@@ -65,12 +67,11 @@ function pointsOf(e: Ended): string[] {
 }
 
 async function summarize(force: boolean): Promise<void> {
-  if (inFlight) return
+  if (inFlight !== null) return
 
   const store = useSermonSummaryStore.getState()
-  const transcript = useTranscriptStore
-    .getState()
-    .segments.map((s) => s.text)
+  const transcript = sermonSegments()
+    .map((s) => s.text)
     .join("\n")
   const words = wordCount(transcript)
 
@@ -82,7 +83,7 @@ async function summarize(force: boolean): Promise<void> {
     return
   }
 
-  inFlight = true
+  inFlight = store.generation
   store.setStatus("updating")
   // A reply that lands after a new transcription began belongs to the old
   // sermon. The reset that began it already set the status back to idle, and
@@ -116,19 +117,19 @@ async function summarize(force: boolean): Promise<void> {
     useSermonSummaryStore.getState().setError(String(e))
     notify.error("Sermon summary failed", { detail: String(e) })
   } finally {
-    inFlight = false
+    inFlight = null
     settled(generation, revision, rewrite)
   }
 }
 
 /**
- * A rewrite came back. If listening stopped while it was out and there was
- * nothing to save then, offer the save now. If a new transcription began
- * meanwhile, the reply still finishes the old sermon's points.
+ * A rewrite came back. If listening stopped while it was out, the save offer
+ * waited for it, so offer the finished summary now. If a new transcription
+ * began meanwhile, the reply still finishes the old sermon's points.
  */
 function settled(generation: number, revision: number, rewrite: string[] | null) {
   const e = ended
-  if (!e || e.generation !== generation || e.offered) return
+  if (!e || e.generation !== generation) return
   if (e.points && rewrite && e.points.revision === revision) {
     e.points = { ...keepMine(rewrite, e.points), revision }
   }
@@ -196,16 +197,30 @@ export const sermon = {
       .getState()
       .items.find((i) => i.kind === "presentation" && i.presentationId === deck.id)
     if (!item) return
-    scheduleActions.selectItem(item.id)
+    // With this deck on air, cue the slide on air, so Take keeps the place.
+    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
+    const onAir = liveItem?.kind === "presentation" && liveItem.presentationId === deck.id
+    scheduleActions.selectItem(
+      item.id,
+      onAir ? Math.min(liveSlideIndex, deck.slides.length - 1) : 0,
+    )
     useScheduleStore.getState().flashItem(item.id)
   },
 
   exportSummary: (): Promise<boolean> => exportSummary(),
 }
 
-/** Final transcript words, the same count the rolling loop uses. */
+/** This sermon's final transcript words, the same count the rolling loop uses. */
 function wordsHeard(): number {
-  return useTranscriptStore.getState().segments.reduce((n, s) => n + wordCount(s.text), 0)
+  return sermonSegments().reduce((n, s) => n + wordCount(s.text), 0)
+}
+
+/** Points that have not been written to a file as they stand. */
+function unsaved(generation: number, paragraphs: string[]): boolean {
+  return (
+    paragraphs.length > 0 &&
+    !(saved?.generation === generation && saved.text === paragraphs.join("\n\n"))
+  )
 }
 
 /**
@@ -215,6 +230,7 @@ function wordsHeard(): number {
  * write fails. A failure says so in the island.
  */
 async function exportSummary(from?: Ended): Promise<boolean> {
+  const generation = from ? from.generation : useSermonSummaryStore.getState().generation
   const paragraphs = from ? pointsOf(from) : useSermonSummaryStore.getState().paragraphs
   if (paragraphs.length === 0) {
     notify.info("No summary to save yet")
@@ -229,15 +245,17 @@ async function exportSummary(from?: Ended): Promise<boolean> {
       filters: SUMMARY_FILTERS,
     })
     if (!picked) return false
-    const path = pathWithExtension(picked)
+    // Write to the very path the dialog gave back: the file system only
+    // allows that one. A name without .txt is written as Markdown.
     const text = summaryFile({
       paragraphs,
       dateLabel: now.toLocaleDateString(undefined, { dateStyle: "full" }),
       wordsHeard: words,
-      format: formatForPath(path),
+      format: formatForPath(picked),
     })
-    await writeTextFile(path, text)
-    notify.success("Summary saved", { detail: path })
+    await writeTextFile(picked, text)
+    saved = { generation, text: paragraphs.join("\n\n") }
+    notify.success("Summary saved", { detail: picked })
     return true
   } catch (e) {
     notify.error("Summary was not saved", { detail: String(e) })
@@ -257,18 +275,18 @@ function endSermon() {
     words: wordsHeard(),
     at: new Date(),
     points: null,
-    offered: false,
   }
   // Not gated on the toggle: turning Sermon off is the usual way to end, and
   // it stops listening after the toggle is already off.
   offer(ended)
 }
 
+/** Offer to save an ended sermon's points, unless a rewrite of them is still out or they are saved. */
 function offer(e: Ended) {
-  if (pointsOf(e).length === 0) return
+  if (inFlight === e.generation) return
+  if (!unsaved(e.generation, pointsOf(e))) return
   // A problem with the mic or the stop says more than this does.
   if (island.get().notice?.tone === "error") return
-  e.offered = true
   notify.info("Sermon summary is ready", {
     id: "sermon-summary-ready",
     detail: e.points
@@ -279,19 +297,25 @@ function offer(e: Ended) {
   })
 }
 
-/** A new sermon is starting. Keep the last one's points for its save offer. */
+/**
+ * A new sermon is starting. Keep the last one's points for its save offer,
+ * and offer again if they are not saved, since the piece no longer shows them.
+ */
 function beginSermon() {
   const s = useSermonSummaryStore.getState()
-  if (ended?.generation === s.generation) {
-    ended.points = {
+  const e = ended?.generation === s.generation ? ended : null
+  if (e) {
+    e.points = {
       paragraphs: s.paragraphs,
       mine: s.mine,
       dropped: s.dropped,
       revision: s.revision,
     }
   }
-  // The toggle and the stable deck id survive a reset.
-  s.reset()
+  // The toggle and the stable deck id survive a reset. This sermon's
+  // transcript starts after the segments already heard.
+  s.reset(useTranscriptStore.getState().segments.length)
+  if (e) offer(e)
 }
 
 /**

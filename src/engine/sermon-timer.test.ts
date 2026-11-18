@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { isRunning } from "@/lib/sermon-timer"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
@@ -59,9 +60,12 @@ describe("sermon timer", () => {
     const [title, options] = info.mock.calls.at(-1)!
     expect(title).toBe("Sermon timer started again")
     expect(options?.detail).toBe("It had 40:00 from before.")
+    // Undo gives back the 40 minutes and the count keeps running.
     options!.action!.run()
-    expect(isRunning(sermonTimer.get())).toBe(false)
-    expect(time()).toBe(40 * MIN)
+    expect(isRunning(sermonTimer.get())).toBe(true)
+    expect(time()).toBe(41 * MIN)
+    vi.advanceTimersByTime(MIN)
+    expect(time()).toBe(42 * MIN)
     info.mockRestore()
   })
 

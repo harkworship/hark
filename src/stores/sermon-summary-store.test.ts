@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach } from "vitest"
 import {
   guidance,
-  samePoint,
+  closestPoint,
   shouldRefresh,
   REFRESH_MIN_NEW_WORDS,
   REFRESH_MIN_INTERVAL_MS,
@@ -228,7 +228,7 @@ describe("the operator's points", () => {
     store().dropPoint(1, "The offering supports the building fund this month")
     store().applyResult(
       "x",
-      ["Grace comes first", "This month the offering supports our building fund", "Love wins"],
+      ["Grace comes first", "The offering supports the building fund, this month.", "Love wins"],
       500,
       2,
     )
@@ -237,12 +237,43 @@ describe("the operator's points", () => {
     expect(store().summaryText).toBe("Grace comes first\n\nLove wins")
   })
 
-  it("keeps out Hark's wording under an edited point that was dropped", () => {
+  it("does not take an unrelated point for one the operator edited", () => {
+    store().applyResult("x", ["Jesus heals Susan's daughter", "Faith answers grace"], 300, 1)
+    store().editPoint(
+      0,
+      "Jesus heals Susan's daughter",
+      "Jesus heals Susan\u2019s daughter at home",
+    )
+    store().applyResult(
+      "x",
+      [
+        "Jesus heals James's daughter",
+        "Jesus heals Susan's daughter at home",
+        "Faith answers grace",
+      ],
+      500,
+      2,
+    )
+    expect(store().paragraphs).toEqual([
+      "Jesus heals James's daughter",
+      "Jesus heals Susan\u2019s daughter at home",
+      "Faith answers grace",
+    ])
+    expect(theirs()).toEqual([false, true, false])
+  })
+
+  it("does not hide an unrelated point like one the operator dropped", () => {
+    store().applyResult("x", ["Jesus heals Susan's daughter", "Faith answers grace"], 300, 1)
+    store().dropPoint(0, "Jesus heals Susan's daughter")
+    store().applyResult("x", ["Jesus heals James's daughter", "Faith answers grace"], 500, 2)
+    expect(store().paragraphs).toEqual(["Jesus heals James's daughter", "Faith answers grace"])
+  })
+
+  it("leaves out a second copy of the wording the operator replaced", () => {
     store().editPoint(0, "one", "First, mine")
-    store().dropPoint(0, "First, mine")
-    expect(store().dropped).toEqual(["First, mine", "one"])
-    store().applyResult("x", ["ONE", "TWO"], 500, 2)
-    expect(store().paragraphs).toEqual(["TWO"])
+    store().applyResult("x", ["First, mine", "One.", "TWO"], 500, 2)
+    expect(store().paragraphs).toEqual(["First, mine", "TWO"])
+    expect(theirs()).toEqual([true, false])
   })
 
   it("tells the model which points to keep and which to leave out", () => {
@@ -300,24 +331,31 @@ describe("the operator's points", () => {
   })
 })
 
-describe("samePoint", () => {
-  it("matches a point written back in other words", () => {
+describe("closestPoint", () => {
+  const sermon = [
+    "God's grace comes before anything we do, and it is free.",
+    "Faith is how we answer God's grace, and it shows in what we do.",
+    "This month the offering supports our building fund",
+  ]
+
+  it("finds a point written back in other words", () => {
+    expect(closestPoint("The offering supports the building fund this month", sermon)).toBe(2)
     expect(
-      samePoint(
-        "The offering supports the building fund this month",
-        "This month the offering supports our building fund",
-      ),
-    ).toBe(true)
-    expect(samePoint("ONE", "one")).toBe(true)
+      closestPoint("Faith is how we answer God's grace, and it shows in what we do.", sermon),
+    ).toBe(1)
   })
 
-  it("tells apart two points of the same sermon", () => {
+  it("finds nothing for a point that is not there", () => {
+    expect(closestPoint("Prayer keeps us close", sermon)).toBe(-1)
+  })
+
+  it("takes the closest of two alike points, not the first", () => {
     expect(
-      samePoint(
-        "God's grace comes before anything we do, and it is free.",
-        "Faith is how we answer God's grace, and it shows in what we do.",
-      ),
-    ).toBe(false)
-    expect(samePoint("one", "two")).toBe(false)
+      closestPoint("Jesus heals Susan's daughter", [
+        "Jesus heals James's daughter",
+        "Jesus heals Susan's daughter at home",
+        "Jesus heals Susan's son",
+      ]),
+    ).toBe(1)
   })
 })

@@ -5,7 +5,12 @@ import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { elapsed as clockText } from "@/engine/island"
 import { notify } from "@/engine/notify"
-import { sermonTimer, subscribeSermonClock, useSermonClock } from "@/engine/sermon-timer"
+import {
+  focusTimer,
+  sermonTimer,
+  subscribeSermonClock,
+  useSermonClock,
+} from "@/engine/sermon-timer"
 import {
   isFresh,
   isRunning,
@@ -67,13 +72,23 @@ function bindTimer(root: HTMLDivElement | null) {
   }
 }
 
-/** Reset can be undone, since a slip mid-sermon would lose the count. */
+/**
+ * Reset can be undone, since a slip mid-sermon would lose the count. Reset
+ * and Undo both hide themselves, so focus moves to Start or Pause.
+ */
 function resetTimer() {
   const was = sermonTimer.get()
   sermonTimer.reset()
+  focusTimer()
   notify.info("Sermon timer reset", {
     id: "sermon-timer-reset",
-    action: { label: "Undo", run: () => sermonTimer.restore(was) },
+    action: {
+      label: "Undo",
+      run: () => {
+        sermonTimer.restore(was)
+        focusTimer()
+      },
+    },
   })
 }
 
@@ -127,12 +142,12 @@ export function TimerPiece() {
 
       <div className="mt-auto flex flex-wrap gap-2">
         {running ? (
-          <Button variant="secondary" size="sm" onClick={sermonTimer.pause}>
+          <Button data-part="run" variant="secondary" size="sm" onClick={sermonTimer.pause}>
             <PauseIcon />
             Pause
           </Button>
         ) : (
-          <Button size="sm" onClick={sermonTimer.start}>
+          <Button data-part="run" size="sm" onClick={sermonTimer.start}>
             <PlayIcon />
             {fresh ? "Start" : "Resume"}
           </Button>

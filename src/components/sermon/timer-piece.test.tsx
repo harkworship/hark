@@ -7,7 +7,9 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(nul
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }))
 
 import { island } from "@/engine/island"
+import { startKeymap } from "@/engine/keymap"
 import { sermonTimer } from "@/engine/sermon-timer"
+import { scheduleActions } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { TimerPiece } from "./timer-piece"
 
@@ -200,5 +202,47 @@ describe("TimerPiece", () => {
     expect(notice.title).toBe("Sermon timer reset")
     act(() => notice.action!.run())
     expect(part("digits").textContent).toBe("1:00")
+  })
+
+  describe("with the keyboard", () => {
+    let stopKeys: () => void
+    let take: ReturnType<typeof vi.spyOn>
+    beforeEach(() => {
+      stopKeys = startKeymap()
+      take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    })
+    afterEach(() => {
+      stopKeys()
+      take.mockRestore()
+    })
+
+    const key = (el: Element, init: KeyboardEventInit) =>
+      el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }))
+    /** Tab to `el` and press Space, as the webview does: keydown, then click. */
+    const tabAndPress = (el: HTMLElement) => {
+      key(document.activeElement ?? document.body, { key: "Tab" })
+      act(() => el.focus())
+      key(el, { code: "Space", key: " " })
+      act(() => el.click())
+    }
+
+    it("keeps focus and Space on the timer after Reset and Undo hide themselves", () => {
+      act(() => sermonTimer.start())
+      act(() => vi.advanceTimersByTime(MIN))
+      tabAndPress(button("Reset")!)
+      expect(button("Reset")).toBeUndefined()
+      expect(document.activeElement).toBe(button("Start"))
+      key(document.activeElement!, { code: "Space", key: " " })
+      expect(take).not.toHaveBeenCalled()
+
+      // Undo is in the island. Stand in for its button.
+      const undo = document.body.appendChild(document.createElement("button"))
+      undo.onclick = () => island.get().notice!.action!.run()
+      tabAndPress(undo)
+      undo.remove()
+      expect(document.activeElement).toBe(button("Pause"))
+      key(document.activeElement!, { code: "Space", key: " " })
+      expect(take).not.toHaveBeenCalled()
+    })
   })
 })

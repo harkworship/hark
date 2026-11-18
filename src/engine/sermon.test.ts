@@ -130,6 +130,22 @@ describe("sermon.refresh", () => {
     })
   })
 
+  it("sends the model only this sermon's transcript", async () => {
+    const stopLoop = startSermonLoop()
+    useTranscriptStore.setState({ isTranscribing: true, segments: [] })
+    useTranscriptStore.getState().addSegment({ text: "first sermon" } as never)
+    useTranscriptStore.setState({ isTranscribing: false })
+    useTranscriptStore.setState({ isTranscribing: true })
+    useTranscriptStore.getState().addSegment({ text: "second sermon" } as never)
+    const pending = sermon.refresh()
+    finishSummary({ text: "x", paragraphs: ["x"] })
+    await pending
+    useTranscriptStore.setState({ isTranscribing: false })
+    stopLoop()
+
+    expect(summaryArgs.at(-1)).toMatchObject({ transcript: "second sermon" })
+  })
+
   it("drops a summary that comes back after a new transcription started", async () => {
     const stopLoop = startSermonLoop()
     const pending = sermon.refresh()
@@ -192,6 +208,30 @@ describe("sermon.exportSummary", () => {
     saveDialog.mockResolvedValueOnce("/tmp/notes.md")
     await sermon.exportSummary()
     expect(writeTextFile.mock.calls[1]![1]).toMatch(/^# Sermon summary\n/)
+  })
+
+  it("writes to the exact path the dialog approved, as Markdown when it has no .txt", async () => {
+    useSermonSummaryStore.getState().applyResult("a", ["a"], 0, 1)
+    saveDialog.mockResolvedValueOnce("/home/a/Sermon summary")
+    expect(await sermon.exportSummary()).toBe(true)
+    const [path, text] = writeTextFile.mock.calls[0]!
+    expect(path).toBe("/home/a/Sermon summary")
+    expect(text).toMatch(/^# Sermon summary\n/)
+  })
+
+  it("counts only this sermon's words when an earlier one was heard", async () => {
+    const stop = startSermonLoop()
+    useTranscriptStore.setState({ isTranscribing: true, segments: [] })
+    useTranscriptStore.getState().addSegment({ text: "one two three" } as never)
+    useTranscriptStore.setState({ isTranscribing: false })
+    useTranscriptStore.setState({ isTranscribing: true })
+    useTranscriptStore.getState().addSegment({ text: "four five" } as never)
+    useSermonSummaryStore.getState().applyResult("a", ["a"], 0, 1)
+    stop()
+
+    saveDialog.mockResolvedValueOnce("/tmp/summary.txt")
+    await sermon.exportSummary()
+    expect(writeTextFile.mock.calls[0]![1]).toMatch(/· 2 words heard\n/)
   })
 
   it("does nothing when the operator cancels, and says so when the write fails", async () => {
@@ -310,6 +350,49 @@ describe("offering to save at the end", () => {
     expect(await saveFromOffer()).toMatch(/Old point\.\n$/)
   })
 
+  it("waits for a rewrite out at the stop and saves its points after listening starts again", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    listen(true)
+    segments("old sermon")
+    useSermonSummaryStore.getState().applyResult("Early point.", ["Early point."], 2, 1)
+    const pending = sermon.refresh()
+    listen(false)
+    listen(true)
+    expect(saveOffers()).toHaveLength(0)
+
+    finishSummary({ text: "Final point.", paragraphs: ["Final point."] })
+    await pending
+    stop()
+
+    expect(saveOffers()).toHaveLength(1)
+    expect(await saveFromOffer()).toMatch(/\n\nFinal point\.\n$/)
+  })
+
+  it("offers again when listening starts before the summary was saved, and not once it was", async () => {
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    listen(true)
+    useSermonSummaryStore.getState().applyResult("Old point.", ["Old point."], 0, 1)
+    listen(false)
+    expect(saveOffers()).toHaveLength(1)
+    listen(true)
+    expect(saveOffers()).toHaveLength(2)
+    expect(saveOffers()[1]![1]!.detail).toBe("The summary from before listening started again.")
+
+    // Saved from the offer, so the next restart does not ask again.
+    expect(await saveFromOffer()).toMatch(/Old point\.\n$/)
+    useSermonSummaryStore.getState().applyResult("New point.", ["New point."], 0, 2)
+    listen(false)
+    expect(saveOffers()).toHaveLength(3)
+    saveDialog.mockResolvedValueOnce("/tmp/new.md")
+    await sermon.exportSummary()
+    listen(true)
+    stop()
+    expect(saveOffers()).toHaveLength(3)
+  })
+
   it("stays quiet with no points, or after a stop that went wrong", () => {
     const stop = startSermonLoop()
     useSermonSummaryStore.setState({ enabled: true })
@@ -359,15 +442,28 @@ describe("sermon.present", () => {
     sermon.present()
 
     // The audience still sees the slide that was on air, and it still counts
-    // as on air. The new wording waits in Preview.
+    // as on air. The new wording of that slide waits in Preview, so Take
+    // keeps the place in the deck.
     const live = useBroadcastStore.getState()
     expect(live.programSlide).toBe(aired)
     expect(programShows(live, useScheduleStore.getState().liveItem)).toBe(true)
-    expect(text(live.previewSlide)).toBe("a")
+    expect(text(live.previewSlide)).toBe("B, reworded")
 
     scheduleActions.commitLive()
-    expect(text(useBroadcastStore.getState().programSlide)).toBe("a")
-    scheduleActions.selectSlide(1)
     expect(text(useBroadcastStore.getState().programSlide)).toBe("B, reworded")
+    expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
+  })
+
+  it("cues the last slide when the slide on air is no longer in the deck", () => {
+    useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+    useSermonSummaryStore.getState().reset()
+    useSermonSummaryStore.getState().applyResult("a\n\nb\n\nc", ["a", "b", "c"], 0, 1)
+    sermon.present()
+    scheduleActions.commitLive()
+    scheduleActions.selectSlide(2)
+
+    useSermonSummaryStore.getState().dropPoint(2, "c")
+    sermon.present()
+    expect(useScheduleStore.getState().cuedIndex).toBe(1)
   })
 })
