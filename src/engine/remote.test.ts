@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { useBroadcastStore } from "@/stores/broadcast-store"
+import { startRemote } from "./remote"
 
 const mockInvoke = vi.fn()
 
@@ -21,11 +23,6 @@ beforeEach(() => mockInvoke.mockReset().mockResolvedValue(undefined))
 
 describe("remote status", () => {
   it("reports a countdown as on air and sends null once the verse is cleared", async () => {
-    vi.resetModules()
-    const [{ startRemote }, { useBroadcastStore }] = await Promise.all([
-      import("./remote"),
-      import("@/stores/broadcast-store"),
-    ])
     const stop = startRemote()
 
     useBroadcastStore.setState({

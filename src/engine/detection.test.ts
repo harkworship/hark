@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { DetectionResult, Verse } from "@/types"
+import { useBibleStore } from "@/stores/bible-store"
+import { useScheduleStore } from "@/stores/schedule-store"
+import { handleDetections } from "./detection"
 
 const pending = new Map<number, (v: Verse | null) => void>()
 
@@ -43,13 +46,6 @@ beforeEach(() => pending.clear())
 
 describe("handleDetections", () => {
   it("keeps the newer detection in Preview when an older lookup finishes last", async () => {
-    vi.resetModules()
-    const [{ handleDetections }, { useBibleStore }, { useScheduleStore }] = await Promise.all([
-      import("./detection"),
-      import("@/stores/bible-store"),
-      import("@/stores/schedule-store"),
-    ])
-
     const older = handleDetections([detection(16)])
     const newer = handleDetections([detection(17)])
     pending.get(17)!(verse(17))
