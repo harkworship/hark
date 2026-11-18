@@ -4,6 +4,8 @@ import type { CropRatio } from "../crop"
 import type { CopiedStyle } from "./ops"
 import type { Slide, SlideElement } from "@/types/presentation"
 
+export type SaveState = "saved" | "saving" | "trial"
+
 export type LibraryTab = "templates" | "elements" | "text" | "uploads" | "background" | "layers"
 
 export type SidePanel =
@@ -52,7 +54,8 @@ interface StudioUi {
   /** True while a menu or popover is open, so the hint row shows only Esc. */
   menuOpen: boolean
   templatePreview: TemplatePreview | null
-  saveState: "saved" | "saving"
+  /** "trial" while a template is on trial: the deck holds its save until it ends. */
+  saveState: SaveState
   /** Selected slide ids in the grid and strip. */
   slideSel: string[]
   clipboard: SlideElement[] | null

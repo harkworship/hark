@@ -172,6 +172,46 @@ describe("SlidesStudio", () => {
     expect(unnamed.map((b) => b.outerHTML.slice(0, 120))).toEqual([])
   })
 
+  // jsdom has no layout, so these check the classes that keep the 1024 wide
+  // window readable: the stage label and the hint row.
+  describe("narrow stage", () => {
+    it("keeps the slide label whole and gives it a short form", () => {
+      const stage = get("main", "Slide")
+      expect(stage.className).toContain("@container/stage")
+      const label = stage.querySelector("[data-stage-label]")!
+      expect(label.className).toContain("whitespace-nowrap")
+      expect(label.className).not.toContain("truncate")
+      // The label column never shrinks below its text.
+      expect(label.parentElement!.className).toContain("minmax(max-content,1fr)")
+      const [full, short] = label.children
+      expect(full.textContent).toBe("Slide 1 of 3")
+      expect(full.className).toContain("@max-[800px]/stage:sr-only")
+      expect(short.textContent).toBe("1 / 3")
+      expect(short.getAttribute("aria-hidden")).toBe("true")
+      expect(short.className).toContain("hidden")
+      expect(short.className).toContain("@max-[800px]/stage:inline")
+    })
+
+    it("keeps each hint on one line and clips the ones that don't fit", () => {
+      const row = studio().querySelector("[data-hint-row]")!
+      // One line high; hints that don't fit wrap below and are clipped whole.
+      expect(row.className).toContain("h-8")
+      expect(row.className).toContain("flex-wrap")
+      expect(row.className).toContain("overflow-hidden")
+      const hints = [...row.children]
+      expect(hints.map((h) => h.textContent)).toEqual([
+        "Shift-clickAdd to selection",
+        "DragSelect several",
+        "Right-clickMore options",
+      ])
+      for (const h of hints) {
+        expect(h.className).toContain("whitespace-nowrap")
+        expect(h.className).toContain("shrink-0")
+        expect(h.className).toContain("h-8")
+      }
+    })
+  })
+
   describe("canvas keys", () => {
     it("picks items with Tab, nudges, resizes, rotates and deletes", () => {
       const c = focusCanvas()
@@ -300,6 +340,81 @@ describe("SlidesStudio", () => {
       expect(els().map((e) => e.id)).toEqual(before)
     })
 
+    describe("saving", () => {
+      // The deck as the library holds it, which is what survives a crash.
+      const savedSlide = () => {
+        const s = ps()
+        const item = s.items.find((i) => i.id === s.draft!.id)!
+        return item.slides.find((x) => x.id === s.activeSlideId)!.elements.map((e) => e.id)
+      }
+      const saveLabel = () => get("status", /saved|Saving/).textContent
+
+      beforeEach(() => {
+        ps().saveEditor()
+        vi.useFakeTimers()
+      })
+      afterEach(() => vi.useRealTimers())
+
+      it("saves once when the changes stop, not on every change", () => {
+        const orig = ps().saveEditor
+        let saves = 0
+        usePresentationStore.setState({
+          saveEditor: () => {
+            saves++
+            orig()
+          },
+        })
+        const c = focusCanvas()
+        key(c, "Tab")
+        key(c, "Tab")
+        for (let i = 0; i < 3; i++) key(c, "ArrowRight")
+        expect(saves).toBe(0)
+        expect(saveLabel()).toBe("Saving")
+        act(() => void vi.advanceTimersByTime(700))
+        expect(saves).toBe(1)
+        expect(saveLabel()).toBe("All changes saved")
+      })
+
+      it("never saves a template on trial and saves once it is kept", () => {
+        const before = els().map((e) => e.id)
+        click(get("button", "Try Title on this slide"))
+        const tried = els().map((e) => e.id)
+        act(() => void vi.advanceTimersByTime(2000))
+        expect(savedSlide()).toEqual(before)
+        expect(saveLabel()).toBe("Trial not saved")
+
+        click(get("button", "Use on slide 1"))
+        expect(savedSlide()).toEqual(tried)
+        expect(saveLabel()).toBe("All changes saved")
+      })
+
+      it("saves the slide as it was after Go back", () => {
+        const before = els().map((e) => e.id)
+        click(get("button", "Try Title on this slide"))
+        act(() => void vi.advanceTimersByTime(2000))
+        click(get("button", "Go back"))
+        // Saved at once, and as it was, not with the trial still on it.
+        expect(savedSlide()).toEqual(before)
+        expect(saveLabel()).toBe("All changes saved")
+        act(() => void vi.advanceTimersByTime(2000))
+        expect(savedSlide()).toEqual(before)
+      })
+
+      it("saves a change made just before the trial, without the trial", () => {
+        const c = focusCanvas()
+        key(c, "Tab")
+        key(c, "Tab")
+        key(c, "ArrowRight")
+        const moved = shape().x
+        click(get("button", "Try Title on this slide"))
+        act(() => void vi.advanceTimersByTime(2000))
+        const s = ps()
+        const item = s.items.find((i) => i.id === s.draft!.id)!
+        const saved = item.slides[0].elements.find((e) => e.type === "shape")
+        expect(saved?.x).toBe(moved)
+      })
+    })
+
     it("Shift-click adds the template as a new slide instead", () => {
       click(get("button", "Try Title on this slide"), { shiftKey: true })
       expect(ps().draft!.slides).toHaveLength(4)
@@ -342,6 +457,18 @@ describe("SlidesStudio", () => {
       act(() => first.focus())
       return first
     }
+
+    it("marks the active slide when the grid opens, as the strip does", () => {
+      ps().setActiveSlide(order()[1])
+      click(get("button", "Grid view"))
+      const [first, second] = all("option", /./)
+      expect(second.getAttribute("aria-current")).toBe("page")
+      expect(second.getAttribute("aria-selected")).toBe("true")
+      expect(second.className).toContain("ring-chalk")
+      expect(first.getAttribute("aria-current")).toBeNull()
+      expect(first.getAttribute("aria-selected")).toBe("false")
+      expect(first.className).not.toContain("ring-chalk")
+    })
 
     it("moves focus with the arrows and extends with Shift", async () => {
       const first = openGrid()

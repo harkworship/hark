@@ -9,6 +9,7 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  CircleDashedIcon,
   EyeIcon,
   LoaderIcon,
   RedoIcon,
@@ -62,6 +63,12 @@ export function Kbd({ children, className }: { children: ReactNode; className?: 
 
 // Top bar
 
+const SAVE_LABEL = {
+  saved: "All changes saved",
+  saving: "Saving",
+  trial: "Trial not saved",
+} as const
+
 export function StudioTopBar({
   name,
   onRename,
@@ -85,7 +92,8 @@ export function StudioTopBar({
   canRedo: boolean
   onUndo: () => void
   onRedo: () => void
-  saveState: "saved" | "saving"
+  /** "trial" means a change is on show but not saved, such as a template on trial. */
+  saveState: "saved" | "saving" | "trial"
   onPreview: () => void
   onDone: () => void
   /** When set, Done is disabled and this explains why. */
@@ -158,10 +166,12 @@ export function StudioTopBar({
         <span className="flex items-center gap-1.5 text-[13px] text-on-canvas" role="status">
           {saveState === "saved" ? (
             <CheckIcon className="size-4" />
-          ) : (
+          ) : saveState === "saving" ? (
             <LoaderIcon className="size-4 animate-spin" />
+          ) : (
+            <CircleDashedIcon className="size-4" />
           )}
-          {saveState === "saved" ? "All changes saved" : "Saving"}
+          {SAVE_LABEL[saveState]}
         </span>
         <Button variant="secondary" className="border-transparent bg-ink" onClick={onPreview}>
           <EyeIcon />
@@ -400,11 +410,20 @@ export function Chip({
 
 // Stage
 
+/**
+ * Key hints, most useful first. Each hint stays on one line, and hints that
+ * don't fit wrap to a second line the row clips away, so a narrow row shows
+ * fewer hints and never half of one.
+ */
 export function HintRow({ hints }: { hints: [key: string, label: string][] }) {
   return (
-    <div className="flex h-8 items-center gap-4 text-[13px] text-text-2" aria-hidden>
+    <div
+      data-hint-row
+      className="flex h-8 min-w-0 flex-1 flex-wrap gap-x-4 overflow-hidden text-[13px] text-text-2"
+      aria-hidden
+    >
       {hints.map(([k, label]) => (
-        <span key={k + label} className="flex items-center gap-2">
+        <span key={k + label} className="flex h-8 shrink-0 items-center gap-2 whitespace-nowrap">
           <Kbd>{k}</Kbd>
           {label}
         </span>

@@ -23,11 +23,12 @@ export function previewTemplate(t: SlideTemplate) {
   }
   const before = structuredClone({ background: slide.background, elements: slide.elements })
   const pastLen = s.past.length
-  s.replaceSlide(slide.id, content)
+  // Mark the trial before the slide changes, so the studio never saves it.
   studioUi.set({
     templatePreview: { slideId: slide.id, name: t.name, before, pastLen },
     panel: null,
   })
+  s.replaceSlide(slide.id, content)
 }
 
 export function keepTemplate() {
@@ -38,8 +39,9 @@ export function keepTemplate() {
 export function leaveTemplate() {
   const open = studioUi.get().templatePreview
   if (!open) return
-  studioUi.set({ templatePreview: null })
+  // Restore first and end the trial after, so the studio saves the slide as it was.
   const s = ps()
   if (s.past.length === open.pastLen + 1) s.undo()
   else s.replaceSlide(open.slideId, open.before)
+  studioUi.set({ templatePreview: null })
 }

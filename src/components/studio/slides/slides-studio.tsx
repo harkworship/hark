@@ -56,18 +56,28 @@ function isTextField(t: EventTarget | null): boolean {
 
 /**
  * Save the deck a moment after each change and keep the template preview
- * honest. Runs while the studio is open and flushes a pending save on close.
+ * honest. A template on trial is never saved: the deck saves as the trial
+ * begins, holds while it runs, and saves again once it ends, kept or not.
+ * Runs while the studio is open and flushes a pending save on close.
  */
 function startStudio(): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null
-  const flush = () => {
+  const save = () => {
     if (timer) clearTimeout(timer)
     timer = null
     ps().saveEditor()
     studioUi.set({ saveState: "saved" })
   }
-  const unsub = usePresentationStore.subscribe((s, prev) => {
-    if (s.draft && prev.draft && s.draft !== prev.draft) {
+  const flush = () => {
+    if (studioUi.get().templatePreview) {
+      if (timer) clearTimeout(timer)
+      timer = null
+      return
+    }
+    save()
+  }
+  const unsubDeck = usePresentationStore.subscribe((s, prev) => {
+    if (s.draft && prev.draft && s.draft !== prev.draft && !studioUi.get().templatePreview) {
       studioUi.set({ saveState: "saving" })
       if (timer) clearTimeout(timer)
       timer = setTimeout(flush, SAVE_AFTER_MS)
@@ -77,8 +87,19 @@ function startStudio(): () => void {
     if (preview && (s.activeSlideId !== preview.slideId || s.masterMode))
       studioUi.set({ templatePreview: null })
   })
+  const unsubUi = useStudioUi.subscribe((s, prev) => {
+    if (!!s.templatePreview === !!prev.templatePreview || !ps().draft) return
+    if (s.templatePreview) {
+      // The trial has not touched the slide yet, so a pending save is still safe.
+      if (timer) save()
+      studioUi.set({ saveState: "trial" })
+    } else {
+      save()
+    }
+  })
   return () => {
-    unsub()
+    unsubDeck()
+    unsubUi()
     if (timer) flush()
   }
 }
@@ -264,11 +285,18 @@ function Stage() {
   return (
     <main
       aria-label="Slide"
-      className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-card bg-surface"
+      className="@container/stage flex min-w-0 flex-1 flex-col overflow-hidden rounded-card bg-surface"
     >
-      <div className="grid h-[72px] shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4">
-        <span className="truncate pl-2 text-[13px] text-text-2">
-          {masterMode ? "Master · behind every slide" : `Slide ${index + 1} of ${count}`}
+      {/* The label column never shrinks below its text, so the toolbar gives way
+          instead. On a narrow stage the label takes its short form. */}
+      <div className="grid h-[72px] shrink-0 grid-cols-[minmax(max-content,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4">
+        <span data-stage-label className="pl-2 text-[13px] whitespace-nowrap text-text-2">
+          <span className="@max-[800px]/stage:sr-only">
+            {masterMode ? "Master · behind every slide" : `Slide ${index + 1} of ${count}`}
+          </span>
+          <span aria-hidden className="hidden @max-[800px]/stage:inline">
+            {masterMode ? "Master" : `${index + 1} / ${count}`}
+          </span>
         </span>
         {previewing ? <TemplateBar /> : <ContextToolbar />}
       </div>
@@ -333,7 +361,6 @@ export function SlidesStudio() {
     <DialogPrimitive.Root open={isOpen} onOpenChange={(open) => !open && back()}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Content
-          ref={contentRef}
           data-studio-root
           aria-describedby={undefined}
           className="fixed inset-0 z-50 flex flex-col bg-canvas text-text outline-none"
@@ -359,7 +386,9 @@ export function SlidesStudio() {
             onDone={close}
             doneDisabledReason={doneWhy}
           />
-          <div className="flex min-h-0 flex-1 gap-2.5 px-4 pb-4">
+          {/* The ref sits on a plain div: Radix rebuilds the Content's ref on each
+              render, which would restart the studio and flush every pending save. */}
+          <div ref={contentRef} className="flex min-h-0 flex-1 gap-2.5 px-4 pb-4">
             <StudioRail
               tabs={TABS}
               value={tab}

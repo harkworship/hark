@@ -34,6 +34,7 @@ function GridTile({
   index,
   master,
   picked,
+  active,
   tabbable,
   dragging,
   gap,
@@ -42,7 +43,10 @@ function GridTile({
   slide: Slide
   index: number
   master: SlideMaster
+  /** Selected, or the current slide while nothing is: what the grid's actions act on. */
   picked: boolean
+  /** The slide the canvas shows. */
+  active: boolean
   tabbable: boolean
   dragging: boolean
   gap: "before" | "after" | null
@@ -65,6 +69,7 @@ function GridTile({
         role="option"
         draggable
         aria-selected={picked}
+        aria-current={active ? "page" : undefined}
         data-grid-button={slide.id}
         tabIndex={tabbable ? 0 : -1}
         aria-label={`Slide ${index + 1}, ${title}${slide.hidden ? ", hidden" : ""}`}
@@ -317,7 +322,8 @@ export function SlideGrid() {
               slide={s}
               index={i}
               master={master}
-              picked={picked.includes(s.id)}
+              picked={picked.length > 0 ? picked.includes(s.id) : s.id === current}
+              active={s.id === activeSlideId}
               tabbable={s.id === current}
               dragging={!!drag?.includes(s.id)}
               gap={

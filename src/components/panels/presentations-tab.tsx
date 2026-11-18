@@ -6,6 +6,7 @@ import {
   Trash2Icon,
   PencilIcon,
   PencilLineIcon,
+  PaletteIcon,
   RefreshCwIcon,
   DownloadIcon,
   LayersIcon,
@@ -17,6 +18,7 @@ import {
   Grid3x3Icon,
   LayoutListIcon,
   ListIcon,
+  type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -323,6 +325,42 @@ const Thumb = memo(function Thumb({ presentation }: { presentation: Presentation
   )
 })
 
+/**
+ * A card action. Hidden until the card is hovered, but shown whenever one of
+ * the card's buttons has keyboard focus, so tabbing onto it never lands on
+ * something invisible.
+ */
+function CardAction({
+  label,
+  icon: Icon,
+  onClick,
+  className,
+}: {
+  label: string
+  icon: LucideIcon
+  onClick: () => void
+  className?: string
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      className={cn(
+        "size-5 shrink-0 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100",
+        className,
+      )}
+      title={label}
+      aria-label={label}
+      onClick={(e) => {
+        e.stopPropagation()
+        onClick()
+      }}
+    >
+      <Icon className="size-3" />
+    </Button>
+  )
+}
+
 function Actions({
   isPptx,
   onAdd,
@@ -346,97 +384,26 @@ function Actions({
     <>
       {isPptx ? (
         <>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            className="size-5 shrink-0 opacity-0 group-hover:opacity-100"
-            title="Edit in PowerPoint"
-            onClick={(e) => {
-              e.stopPropagation()
-              onEditPpt()
-            }}
-          >
-            <PencilIcon className="size-3" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            className="size-5 shrink-0 opacity-0 group-hover:opacity-100"
-            title="Refresh slides from PowerPoint"
-            onClick={(e) => {
-              e.stopPropagation()
-              onRerender()
-            }}
-          >
-            <RefreshCwIcon className="size-3" />
-          </Button>
+          <CardAction label="Edit in PowerPoint" icon={PencilIcon} onClick={onEditPpt} />
+          <CardAction
+            label="Refresh slides from PowerPoint"
+            icon={RefreshCwIcon}
+            onClick={onRerender}
+          />
         </>
       ) : (
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="size-5 shrink-0 opacity-0 group-hover:opacity-100"
-          title="Edit"
-          onClick={(e) => {
-            e.stopPropagation()
-            onEdit()
-          }}
-        >
-          <PencilIcon className="size-3" />
-        </Button>
+        // The palette reads as "open the designer", unlike Rename's pencil.
+        <CardAction label="Edit slides" icon={PaletteIcon} onClick={onEdit} />
       )}
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        className="size-5 shrink-0 opacity-0 group-hover:opacity-100"
-        title="Add to schedule"
-        onClick={(e) => {
-          e.stopPropagation()
-          onAdd()
-        }}
-      >
-        <ListPlusIcon className="size-3" />
-      </Button>
-      {onStartRename && (
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="size-5 shrink-0 opacity-0 group-hover:opacity-100"
-          title="Rename"
-          onClick={(e) => {
-            e.stopPropagation()
-            onStartRename()
-          }}
-        >
-          <PencilLineIcon className="size-3" />
-        </Button>
-      )}
-      {!isPptx && (
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="size-5 shrink-0 opacity-0 group-hover:opacity-100"
-          title="Export as .harkpres"
-          onClick={(e) => {
-            e.stopPropagation()
-            onExport()
-          }}
-        >
-          <DownloadIcon className="size-3" />
-        </Button>
-      )}
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        className="size-5 shrink-0 opacity-0 group-hover:opacity-100 hover:text-warning"
-        title="Remove from library"
-        onClick={(e) => {
-          e.stopPropagation()
-          onRemove()
-        }}
-      >
-        <Trash2Icon className="size-3" />
-      </Button>
+      <CardAction label="Add to schedule" icon={ListPlusIcon} onClick={onAdd} />
+      {onStartRename && <CardAction label="Rename" icon={PencilLineIcon} onClick={onStartRename} />}
+      {!isPptx && <CardAction label="Export as .harkpres" icon={DownloadIcon} onClick={onExport} />}
+      <CardAction
+        label="Remove from library"
+        icon={Trash2Icon}
+        onClick={onRemove}
+        className="hover:text-warning"
+      />
     </>
   )
 }
