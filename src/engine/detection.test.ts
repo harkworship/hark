@@ -1,0 +1,67 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { DetectionResult, Verse } from "@/types"
+
+const pending = new Map<number, (v: Verse | null) => void>()
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (cmd: string, args: { verse: number }) =>
+    cmd === "get_verse"
+      ? new Promise((resolve) => pending.set(args.verse, resolve))
+      : Promise.resolve(null),
+}))
+
+function detection(verse: number): DetectionResult {
+  return {
+    verse_ref: `John 3:${verse}`,
+    verse_text: "",
+    book_name: "John",
+    book_number: 43,
+    chapter: 3,
+    verse,
+    confidence: 0.95,
+    source: "direct",
+    auto_queued: true,
+    transcript_snippet: "",
+    is_chapter_only: false,
+  }
+}
+
+function verse(n: number): Verse {
+  return {
+    id: n,
+    translation_id: 1,
+    book_number: 43,
+    book_name: "John",
+    book_abbreviation: "Jn",
+    chapter: 3,
+    verse: n,
+    text: `verse ${n}`,
+  }
+}
+
+beforeEach(() => pending.clear())
+
+describe("handleDetections", () => {
+  it("keeps the newer detection in Preview when an older lookup finishes last", async () => {
+    vi.resetModules()
+    const [{ handleDetections }, { useBibleStore }, { useScheduleStore }] = await Promise.all([
+      import("./detection"),
+      import("@/stores/bible-store"),
+      import("@/stores/schedule-store"),
+    ])
+
+    const older = handleDetections([detection(16)])
+    const newer = handleDetections([detection(17)])
+    pending.get(17)!(verse(17))
+    await newer
+    pending.get(16)!(verse(16))
+    await older
+
+    expect(useBibleStore.getState().pendingNavigation?.verse).toBe(17)
+    // The late batch is still queued, it just does not take over Preview.
+    const refs = useScheduleStore
+      .getState()
+      .items.flatMap((i) => (i.kind === "scripture" ? [i.verses[0]?.verse] : []))
+    expect(refs.sort()).toEqual([16, 17])
+  })
+})

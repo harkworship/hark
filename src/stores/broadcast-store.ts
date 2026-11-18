@@ -276,6 +276,18 @@ function emitDraftToBroadcast(state: BroadcastState): void {
   }
 }
 
+/** True while anything is on the output: a verse, media, a slide or a countdown. */
+export function isOnAir(
+  s: Pick<BroadcastState, "program" | "programMedia" | "programSlide" | "programCountdown">,
+): boolean {
+  return (
+    s.program !== null ||
+    s.programMedia !== null ||
+    s.programSlide !== null ||
+    s.programCountdown !== null
+  )
+}
+
 export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   themes: [...BUILTIN_THEMES],
   scriptureThemeId: BUILTIN_THEMES[0].id,

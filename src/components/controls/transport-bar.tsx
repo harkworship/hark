@@ -8,11 +8,12 @@ import { ThemeDesigner } from "@/components/lazy"
 import { BroadcastSettings } from "@/components/broadcast/broadcast-settings"
 import { CountdownDialog } from "@/components/controls/countdown-dialog"
 import { useBroadcastStore } from "@/stores"
+import { isOnAir } from "@/stores/broadcast-store"
 import { useTheme } from "@/components/theme-provider"
 
 export function TransportBar() {
   const { theme, setTheme } = useTheme()
-  const onAir = useBroadcastStore((s) => s.program !== null)
+  const onAir = useBroadcastStore(isOnAir)
   const programCountdown = useBroadcastStore((s) => s.programCountdown)
   const [broadcastOpen, setBroadcastOpen] = useState(false)
   const [countdownOpen, setCountdownOpen] = useState(false)

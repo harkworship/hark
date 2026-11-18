@@ -179,6 +179,19 @@ describe("backend events", () => {
     })
   })
 
+  it("stt_ended stops listening when the provider ends on its own", async () => {
+    const { transcript, startEvents } = await load()
+    startEvents()
+    transcript.getState().setTranscribing(true)
+    transcript.getState().setPartial("for God so")
+    handlers.get("stt_ended")!({ payload: "socket closed" })
+
+    expect(transcript.getState().isTranscribing).toBe(false)
+    expect(transcript.getState().currentPartial).toBe("")
+    expect(transcript.getState().connectionStatus).toBe("error")
+    expect(mockError).toHaveBeenCalledWith("Transcription stopped", { detail: "socket closed" })
+  })
+
   it("transcript_final appends a segment and clears the partial", async () => {
     const { transcript, startEvents } = await load()
     startEvents()

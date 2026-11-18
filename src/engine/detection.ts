@@ -9,6 +9,13 @@ import type { DetectionResult, ReadingAdvance, Song, SongDetectionResult, Verse 
 import { all, on } from "./tauri"
 
 /**
+ * Counts detection batches as they arrive. Lookups finish out of order, so a
+ * batch may stage, take or change the active item only while it is still the
+ * newest one heard. An older batch that finishes late still gets queued.
+ */
+let heard = 0
+
+/**
  * Detections can carry empty or partial `verse_text`, direct hits most of all.
  * Load the full verse before staging or queuing it, or the output shows only
  * the verse number.
@@ -40,15 +47,17 @@ async function resolveDetectionVerse(d: DetectionResult): Promise<Verse> {
 
 /** Handle a detection batch: stage the top direct hit to Preview and auto-queue. */
 export async function handleDetections(detections: DetectionResult[]): Promise<void> {
+  const batch = ++heard
   const resolved = await Promise.all(
     detections.map(async (d) => ({ d, verse: await resolveDetectionVerse(d) })),
   )
+  const newest = batch === heard
 
   // Stage the top direct hit into Preview (and auto-take if hands-off mode is on).
   const direct = resolved.find(
     ({ d }) => d.source === "direct" && !d.is_chapter_only && d.book_number > 0,
   )
-  if (direct) {
+  if (direct && newest) {
     bibleActions.selectVerse(direct.verse)
     useBibleStore.getState().setPendingNavigation({
       bookNumber: direct.d.book_number,
@@ -88,7 +97,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
     if (dupIdx !== -1) {
       const existing = schedule.items[dupIdx]
       schedule.flashItem(existing.id)
-      if (!d.is_chapter_only) schedule.setActiveItem(existing.id)
+      if (newest && !d.is_chapter_only) schedule.setActiveItem(existing.id)
       continue
     }
     schedule.addScripture([verse], d.verse_ref, {
@@ -114,6 +123,7 @@ async function resolveDetectionSong(d: SongDetectionResult): Promise<Song | null
 /** Handle a song-detection batch: stage the top hit to Preview and auto-queue. */
 export async function handleSongDetections(detections: SongDetectionResult[]): Promise<void> {
   if (detections.length === 0) return
+  const batch = ++heard
 
   // The backend builds the array, but sort defensively so the top hit is the
   // highest-confidence one and stages into Preview.
@@ -129,10 +139,12 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
     }),
   )
 
+  const newest = batch === heard
+
   // Stage the top hit into Preview (and auto-take if hands-off mode is on).
   const top = sorted[0]
   const topSong = resolved.get(`${top.hymnalSlug}:${top.songId}`)
-  if (topSong) {
+  if (topSong && newest) {
     scheduleActions.cueSong(topSong, 0)
     const { autoTake, confidenceThreshold } = useSettingsStore.getState()
     // Publish only what the backend marked auto-queueable, which is numbers
@@ -155,7 +167,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
     )
     if (existing) {
       schedule.flashItem(existing.id)
-      schedule.setActiveItem(existing.id)
+      if (newest) schedule.setActiveItem(existing.id)
       continue
     }
     schedule.addSong(song, { source: "ai-direct", confidence: d.confidence })
@@ -165,6 +177,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
 /** Reading mode moved to a new verse: follow it in the Bible panel. Never queues. */
 function handleReadingAdvance(advance: ReadingAdvance): void {
   if (advance.book_number <= 0) return
+  heard++
   bibleActions.selectVerse({
     id: 0,
     translation_id: useBibleStore.getState().activeTranslationId,

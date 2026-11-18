@@ -373,15 +373,22 @@ pub async fn start_transcription(
     let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<TranscriptEvent>(64);
 
     let conn_active = stt_active.clone();
+    let conn_audio = audio_active.clone();
+    let ended_app = app.clone();
     let provider_log_name = stt_provider.name().to_string();
 
     // Task A runs the STT provider (Deepgram WS+REST or local Whisper).
     tauri::async_runtime::spawn(async move {
-        let result = stt_provider.start(audio_send_rx, event_tx).await;
-        if let Err(e) = result {
+        let error = stt_provider.start(audio_send_rx, event_tx).await.err().map(|e| {
             log::error!("[STT-{provider_log_name}] Provider failed: {e}");
+            e.to_string()
+        });
+        // The flag is still set only when the provider ended on its own. A stop
+        // from the frontend clears it first and the frontend already knows.
+        if conn_active.swap(false, Ordering::SeqCst) {
+            conn_audio.store(false, Ordering::SeqCst);
+            let _ = ended_app.emit("stt_ended", error);
         }
-        conn_active.store(false, Ordering::SeqCst);
         log::info!("[STT-{provider_log_name}] Provider task exited");
     });
 

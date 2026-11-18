@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
-import { pickThemeForKind, useBroadcastStore } from "@/stores/broadcast-store"
+import { isOnAir, pickThemeForKind, useBroadcastStore } from "@/stores/broadcast-store"
 import { useRemoteStore } from "@/stores/remote-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -46,7 +46,7 @@ function snapshot() {
   const b = broadcast()
   const theme = pickThemeForKind(b.themes, b.scriptureThemeId, b.songThemeId, b.programKind)
   return {
-    onAir: b.program !== null,
+    onAir: isOnAir(b),
     activeTheme: theme?.name ?? null,
     liveVerse: b.program?.reference ?? null,
     queueLength: useScheduleStore.getState().items.length,

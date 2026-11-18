@@ -3,7 +3,7 @@ import { PanelHeader } from "@/components/ui/panel-header"
 import { Button } from "@/components/ui/button"
 import { StagePreview } from "@/components/ui/stage-preview"
 import { useBroadcastStore, useScheduleStore, scheduleActions } from "@/stores"
-import { pickThemeForKind } from "@/stores/broadcast-store"
+import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { totalClickSteps } from "@/lib/element-builds"
 import {
@@ -34,8 +34,7 @@ export function ProgramPanel() {
   const programBuildStep = useBroadcastStore((s) => s.programBuildStep)
 
   const activeTheme = pickThemeForKind(themes, scriptureThemeId, songThemeId, programKind)
-  const onAir =
-    program !== null || programMedia !== null || programSlide !== null || programCountdown !== null
+  const onAir = isOnAir({ program, programMedia, programSlide, programCountdown })
 
   // Lets ◀ ▶ step through a multi-slide item such as a song.
   const liveItem = useScheduleStore((s) => s.liveItem)

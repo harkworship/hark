@@ -64,6 +64,16 @@ export function startTranscriptionEvents(): () => void {
   return all([
     on("stt_connected", () => transcript().setConnectionStatus("connected")),
     on("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),
+    // The provider ended without a stop from here, so nothing is listening now.
+    on<string | null>("stt_ended", (error) => {
+      const t = transcript()
+      t.setTranscribing(false)
+      t.setPartial("")
+      t.setConnectionStatus(error ? "error" : "disconnected")
+      notify.error("Transcription stopped", {
+        detail: error ?? "The speech provider closed the connection.",
+      })
+    }),
     on<string>("stt_error", (msg) => {
       transcript().setConnectionStatus("error")
       notify.error("Transcription error", { detail: msg })
