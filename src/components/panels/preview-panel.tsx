@@ -42,7 +42,7 @@ export function PreviewPanel() {
           size="sm"
           disabled={!hasPreview}
           onClick={() => scheduleActions.commitLive()}
-          className="h-7 gap-1.5 bg-glacier-500 text-xs font-medium text-glacier-ink hover:bg-glacier-400 disabled:opacity-40"
+          className="h-7 gap-1.5 text-xs font-medium"
         >
           Take
           <kbd className="rounded border border-white/25 bg-white/10 px-1 py-px text-[0.5625rem] font-medium tracking-wide">

@@ -173,7 +173,7 @@ export function LayersPanel() {
           {front.length > 0 ? (
             renderRows(front)
           ) : (
-            <p className="px-2 py-0.5 text-[0.625rem] text-muted-foreground/60">Nothing in front</p>
+            <p className="px-2 py-0.5 text-[0.625rem] text-text-dim">Nothing in front</p>
           )}
 
           <GroupLabel>Text</GroupLabel>
@@ -194,7 +194,7 @@ export function LayersPanel() {
           {behind.length > 0 ? (
             renderRows(behind)
           ) : (
-            <p className="px-2 py-0.5 text-[0.625rem] text-muted-foreground/60">Nothing behind</p>
+            <p className="px-2 py-0.5 text-[0.625rem] text-text-dim">Nothing behind</p>
           )}
         </div>
       </ScrollArea>

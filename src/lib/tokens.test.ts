@@ -103,6 +103,14 @@ const TEXT: [string, string][] = [
   ["color-text", "color-live/10"],
   ["color-text-2", "color-sel/10"],
   ["color-sel-muted", "color-sel"],
+  // The shadcn names the older screens still use.
+  ["foreground", "card"],
+  ["foreground", "popover"],
+  ["muted-foreground", "card"],
+  ["muted-foreground", "popover"],
+  ["muted-foreground", "muted"],
+  ["accent-foreground", "accent"],
+  ["primary-foreground", "primary"],
 ]
 
 /** Control edges that must reach 3:1, as [edge, background]. */
@@ -119,6 +127,7 @@ const EDGES: [string, string][] = [
   // The scrollbar thumb is often the only sign of where a long list is.
   ["mono-scroll-thumb", "mono-surface-card"],
   ["mono-scroll-thumb", "mono-canvas"],
+  ["color-scroll-thumb", "popover"],
 ]
 
 describe.each(["light", "booth"] as const)("Mono tokens in %s", (mode) => {
@@ -158,12 +167,26 @@ describe("Mono native chrome", () => {
     expect(css).toMatch(/html \{[^}]*scrollbar-color: var\(--mono-scroll-thumb\) transparent;/)
   })
 
+  it("draws the ScrollArea thumb with the scroll thumb token", () => {
+    const src = readFileSync(join(here, "../components/ui/scroll-area.tsx"), "utf8")
+    expect(src).toMatch(/ScrollAreaThumb[\s\S]*bg-scroll-thumb/)
+    expect(src).not.toMatch(/ScrollAreaThumb[\s\S]*bg-border/)
+  })
+
+  it("keeps the bridge colours equal to the Mono action and warning", () => {
+    for (const mode of ["light", "booth"] as const) {
+      expect(token("primary", mode)).toBe(token("color-action", mode))
+      expect(token("destructive", mode)).toBe(token("color-warning", mode))
+    }
+  })
+
   it("edges unselected segment buttons with control-line, not the hairline border", () => {
     const dir = join(here, "../components")
     for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
       if (!file.endsWith(".tsx")) continue
       const src = readFileSync(join(dir, file), "utf8")
-      expect(src, file).not.toMatch(/"border-border text-muted-foreground/)
+      // A muted control whose only edge is the hairline (1.2:1) does not read as a button.
+      expect(src, file).not.toMatch(/border-border[^"]*text-muted-foreground hover:/)
     }
   })
 

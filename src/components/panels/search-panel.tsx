@@ -596,7 +596,7 @@ export function SearchPanel() {
               "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
               activeTab === "context"
                 ? "border-sel-edge bg-sel text-sel-text"
-                : "border-border bg-background text-muted-foreground hover:text-foreground",
+                : "border-control-line bg-background text-muted-foreground hover:text-foreground",
             )}
           >
             <SparklesIcon
@@ -613,7 +613,7 @@ export function SearchPanel() {
               "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
               activeTab === "songs"
                 ? "border-sel-edge bg-sel text-sel-text"
-                : "border-border bg-background text-muted-foreground hover:text-foreground",
+                : "border-control-line bg-background text-muted-foreground hover:text-foreground",
             )}
           >
             <MusicIcon
@@ -630,7 +630,7 @@ export function SearchPanel() {
               "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
               activeTab === "media"
                 ? "border-sel-edge bg-sel text-sel-text"
-                : "border-border bg-background text-muted-foreground hover:text-foreground",
+                : "border-control-line bg-background text-muted-foreground hover:text-foreground",
             )}
           >
             <ImageIcon
@@ -647,7 +647,7 @@ export function SearchPanel() {
               "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
               activeTab === "presentations"
                 ? "border-sel-edge bg-sel text-sel-text"
-                : "border-border bg-background text-muted-foreground hover:text-foreground",
+                : "border-control-line bg-background text-muted-foreground hover:text-foreground",
             )}
           >
             <MonitorPlayIcon
@@ -910,7 +910,7 @@ export function SearchPanel() {
                               "shrink-0 opacity-0 transition-opacity group-hover:opacity-100",
                               verse.id === effectiveSelectedVerseId
                                 ? "hover:bg-glacier-500/20 hover:text-glacier-500"
-                                : "bg-primary/40! text-primary-foreground hover:bg-primary!",
+                                : "bg-action! text-on-action hover:bg-action-hover!",
                             )}
                             onClick={(e) => {
                               e.stopPropagation()

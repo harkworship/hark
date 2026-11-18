@@ -59,6 +59,7 @@
   --color-sel-edge: var(--mono-selection-stroke);
   --color-sel-text: var(--mono-selection-text);
   --color-sel-muted: var(--mono-selection-text-muted);
+  --color-scroll-thumb: var(--mono-scroll-thumb);
   --color-live: #ff3b30;
   --color-live-hover: #ff6259;
   --color-live-pressed: #e8392f;
@@ -175,23 +176,25 @@
   --mono-selection-text: #0b0b0b;
   --mono-selection-text-muted: #3a3a3a;
 
-  --background: #0b0b0b;
-  --foreground: #f5f5f5;
-  --card: #0b0b0b;
-  --card-foreground: #f5f5f5;
+  /* The shadcn names used by the older screens. They follow the Mono tokens
+     so a change there reaches every bg-primary and text-muted-foreground. */
+  --background: var(--mono-surface-card);
+  --foreground: var(--mono-text-primary);
+  --card: var(--mono-surface-card);
+  --card-foreground: var(--mono-text-primary);
   --popover: #141414;
-  --popover-foreground: #f5f5f5;
+  --popover-foreground: var(--mono-text-primary);
   --primary: #38d6ff;
   --primary-foreground: #0b0b0b;
-  --secondary: #1c1c1c;
-  --secondary-foreground: #f5f5f5;
-  --muted: #1c1c1c;
-  --muted-foreground: #bdbdbd;
+  --secondary: var(--mono-control-dark);
+  --secondary-foreground: var(--mono-text-primary);
+  --muted: var(--mono-control-dark);
+  --muted-foreground: var(--mono-text-tertiary);
   --accent: #262626;
-  --accent-foreground: #f5f5f5;
+  --accent-foreground: var(--mono-text-primary);
   /* Hark never uses red for errors or deletes. Red means on air. */
   --destructive: #ffb020;
-  --border: #ffffff14;
+  --border: var(--mono-border-hairline);
   --input: #ffffff1f;
   --ring: #f5f5f5;
   --radius: 0.875rem;

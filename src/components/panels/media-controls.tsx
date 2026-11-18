@@ -364,14 +364,14 @@ function TrimControls({
               onClick={() =>
                 onCommit({ inPoint: liveCurrentTime > 0.05 ? liveCurrentTime : undefined })
               }
-              className="rounded border border-border px-1.5 py-0.5 text-[0.625rem] text-muted-foreground hover:text-foreground"
+              className="rounded border border-control-line px-1.5 py-0.5 text-[0.625rem] text-muted-foreground hover:text-foreground"
               title="Set the start to the current playhead"
             >
               Set In
             </button>
             <button
               onClick={() => onCommit({ outPoint: liveCurrentTime })}
-              className="rounded border border-border px-1.5 py-0.5 text-[0.625rem] text-muted-foreground hover:text-foreground"
+              className="rounded border border-control-line px-1.5 py-0.5 text-[0.625rem] text-muted-foreground hover:text-foreground"
               title="Set the end to the current playhead"
             >
               Set Out
@@ -381,7 +381,7 @@ function TrimControls({
         {hasTrim && (
           <button
             onClick={() => onCommit({ inPoint: undefined, outPoint: undefined })}
-            className="rounded border border-border px-1.5 py-0.5 text-[0.625rem] text-muted-foreground hover:text-foreground"
+            className="rounded border border-control-line px-1.5 py-0.5 text-[0.625rem] text-muted-foreground hover:text-foreground"
             title="Clear trim (play the full clip)"
           >
             Clear
