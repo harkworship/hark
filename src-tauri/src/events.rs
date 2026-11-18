@@ -13,6 +13,10 @@ pub struct AudioLevelPayload {
 
 #[derive(Clone, serde::Serialize)]
 pub struct TranscriptPayload {
+    /// The frontend's id for the session the words were heard in. Words can
+    /// still be on their way after that session stops, so the frontend checks
+    /// it before it keeps them.
+    pub session: u64,
     pub text: String,
     pub is_final: bool,
     pub confidence: f64,

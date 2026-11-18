@@ -161,16 +161,26 @@ export function startMicWatch(): () => void {
 }
 
 /**
+ * A mic change is stopping listening to start it again. Another change in
+ * that time joins it: the start reads the mic chosen by then. A second stop
+ * would lose what kind of session was listening.
+ */
+let restarting = false
+
+/**
  * Listen again so the new mic choice takes effect, for the service or for the
  * test, whichever was listening. Listening that ends while the old session
- * stops stays ended: a stop, a start or a newer restart in that time changes
- * the session, and closing Settings ends the test.
+ * stops stays ended: a stop or a start in that time changes the session, and
+ * closing Settings ends the test.
  */
 async function restartListening(): Promise<void> {
+  if (restarting) return
+  restarting = true
   const test = transcription.testOnly()
   const stopping = transcription.stop()
   const stopped = transcription.session()
   await stopping
+  restarting = false
   if (transcription.session() !== stopped) return
   if (test && !useMicTest.getState().ownsListening) return
   await (test ? transcription.startTest() : transcription.resume())

@@ -1,5 +1,5 @@
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use axum::{
     extract::{Request, State as AxumState},
@@ -40,14 +40,41 @@ impl Default for HttpConfig {
     }
 }
 
+/// Whether the server may still act on requests. Graceful shutdown lets
+/// requests already in flight finish, so a stop closes this first. A request
+/// that got past the key check before the stop is then refused, not run.
+#[derive(Clone)]
+struct Gate(Arc<RwLock<bool>>);
+
+impl Gate {
+    fn new() -> Self {
+        Self(Arc::new(RwLock::new(true)))
+    }
+
+    /// Refuse every request from now on. Waits for a command being
+    /// dispatched right now, so none runs after this returns.
+    fn close(&self) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = false;
+    }
+
+    /// Run `act` only while the gate is open. Holds the gate while it runs.
+    fn run<T>(&self, act: impl FnOnce() -> T) -> Option<T> {
+        let open = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        open.then(act)
+    }
+}
+
 /// Handle to a running HTTP server. Call `stop()` to shut it down.
 pub struct HttpHandle {
     shutdown_tx: Option<watch::Sender<bool>>,
+    gate: Gate,
 }
 
 impl HttpHandle {
-    /// Signal the HTTP server to stop gracefully.
+    /// Refuse requests from now on, including ones already in flight, and
+    /// signal the HTTP server to stop gracefully.
     pub fn stop(&mut self) {
+        self.gate.close();
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(true);
         }
@@ -75,6 +102,7 @@ pub struct HttpStartResult {
 struct AppState<S: CommandSink> {
     sink: Arc<S>,
     status: Arc<tokio::sync::RwLock<StatusSnapshot>>,
+    gate: Gate,
 }
 
 /// Snapshot of the current application state, served by `GET /api/v1/status`.
@@ -118,12 +146,17 @@ where
         .parse()
         .map_err(|e| CommandError::DispatchFailed(format!("Invalid bind address: {e}")))?;
 
+    let gate = Gate::new();
     let state = Arc::new(AppState {
         sink,
         status,
+        gate: gate.clone(),
     });
 
-    let key: Arc<str> = config.key.into();
+    let key = Key {
+        secret: config.key.into(),
+        gate: gate.clone(),
+    };
     let guarded = Router::new()
         .route("/api/v1/status", get(status_handler::<S>))
         .route("/api/v1/control", post(control_handler::<S>))
@@ -164,6 +197,7 @@ where
     Ok(HttpStartResult {
         handle: HttpHandle {
             shutdown_tx: Some(shutdown_tx),
+            gate,
         },
         bound_port,
     })
@@ -171,13 +205,20 @@ where
 
 // --- Route handlers ---
 
-/// Let a request through only when it carries the server's key.
-async fn require_key(
-    AxumState(key): AxumState<Arc<str>>,
-    request: Request,
-    next: Next,
-) -> Response {
-    if key_matches(request.headers(), &key) {
+/// The key check's state: the secret, and the gate a stop closes.
+#[derive(Clone)]
+struct Key {
+    secret: Arc<str>,
+    gate: Gate,
+}
+
+/// Let a request through only when it carries the server's key, and only
+/// while the server has not been stopped.
+async fn require_key(AxumState(key): AxumState<Key>, request: Request, next: Next) -> Response {
+    if key.gate.run(|| ()).is_none() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    if key_matches(request.headers(), &key.secret) {
         next.run(request).await
     } else {
         StatusCode::UNAUTHORIZED.into_response()
@@ -248,7 +289,21 @@ async fn control_handler<S: CommandSink + 'static>(
     AxumState(state): AxumState<Arc<AppState<S>>>,
     Json(request): Json<ControlRequest>,
 ) -> impl IntoResponse {
-    match CommandDispatcher::dispatch(&request.command, &*state.sink) {
+    // The body can take a while to arrive. Remote may have been turned off
+    // since the key check, and then the command must not run.
+    let Some(result) = state
+        .gate
+        .run(|| CommandDispatcher::dispatch(&request.command, &*state.sink))
+    else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(ControlResponse {
+                success: false,
+                error: Some("Remote is off".into()),
+            }),
+        );
+    };
+    match result {
         Ok(()) => (
             StatusCode::OK,
             Json(ControlResponse {
@@ -533,6 +588,40 @@ mod tests {
 
         let mut handle = result.handle;
         handle.stop();
+    }
+
+    #[tokio::test]
+    async fn a_command_in_flight_when_remote_turns_off_does_not_run() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let sink = Arc::new(MockSink::new());
+        let mut result = start_http_server(local_config(0), sink.clone(), new_shared_status())
+            .await
+            .expect("should bind");
+        let port = result.bound_port;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        // A phone with the right key sends Show, but the body is still on its way.
+        let body = r#"{"command":"show"}"#;
+        let (head, tail) = body.split_at(5);
+        let mut stream = tokio::net::TcpStream::connect(format!("127.0.0.1:{port}"))
+            .await
+            .expect("connect");
+        let request = format!(
+            "POST /api/v1/control HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Hark-Key: {KEY}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{head}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).await.expect("write");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        // Remote turns off. Then the rest of the body arrives.
+        result.handle.stop();
+        stream.write_all(tail.as_bytes()).await.expect("write");
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.expect("read");
+
+        assert!(response.contains("503"), "Expected 503, got: {response}");
+        assert_eq!(sink.command_count(), 0, "Show must not run after Remote is off");
     }
 
     #[test]

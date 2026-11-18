@@ -12,6 +12,8 @@ import { notify } from "./notify"
 import { all, on } from "./tauri"
 
 interface TranscriptPayload {
+  /** The session the words were heard in. */
+  session: number
   text: string
   is_final: boolean
   confidence: number
@@ -42,15 +44,15 @@ let pending: number | null = null
 let device: string | null = null
 
 /**
- * Test mic's listening ended and nothing has started since. Words the
- * backend heard before it stopped can still arrive. They belong to the test,
- * so they are dropped and never reach the service transcript.
+ * Every session Test mic started. Words heard in one can still arrive after
+ * it ends, even after the service has started again. They belong to the
+ * test, so only the test itself shows them and the service never keeps them.
  */
-let testEnded = false
+const tests = new Set<number>()
 
-/** The current session is a test and is ending now. */
-function endingTest(): void {
-  if (transcription.testOnly()) testEnded = true
+/** Words heard in `heardIn` belong in the transcript now. */
+function keeps(heardIn: number): boolean {
+  return heardIn === session || !tests.has(heardIn)
 }
 
 export const transcription = {
@@ -105,10 +107,10 @@ export const transcription = {
 
   async stop(): Promise<void> {
     const transcript = useTranscriptStore.getState()
-    endingTest()
-    session++
+    // A start still on its way to the backend is refused when it gets there.
+    const stopping = session++
     try {
-      await invoke("stop_transcription")
+      await invoke("stop_transcription", { session: stopping })
     } catch (e) {
       if (String(e) !== NOT_RUNNING_ERROR) {
         notify.error("Could not stop transcription", { detail: String(e) })
@@ -135,6 +137,7 @@ async function begin(kind: "service" | "test" | "resume"): Promise<void> {
   const transcript = useTranscriptStore.getState()
   const id = ++session
   testSession = test ? id : null
+  if (test) tests.add(id)
   resumedSession = kind === "resume" ? id : null
   if (kind !== "resume") origin = id
   pending = id
@@ -156,7 +159,6 @@ async function begin(kind: "service" | "test" | "resume"): Promise<void> {
     })
     if (pending === id) pending = null
     if (id === session) {
-      testEnded = false
       transcript.setTranscribing(true)
       if (!test) island.startService()
     }
@@ -194,7 +196,6 @@ export function startTranscriptionEvents(): () => void {
     on("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),
     // The provider ended without a stop from here, so nothing is listening now.
     on<string | null>("stt_ended", (error) => {
-      endingTest()
       session++
       closeMicTest()
       const t = transcript()
@@ -229,12 +230,11 @@ export function startTranscriptionEvents(): () => void {
 
     on<AudioLevel>("audio_level", (level) => useAudioStore.getState().setLevel(level)),
 
-    // Words carry no session yet. Any that come after a test ended are the test's.
     on<TranscriptPayload>("transcript_partial", (p) => {
-      if (!testEnded) transcript().setPartial(p.text)
+      if (keeps(p.session)) transcript().setPartial(p.text)
     }),
     on<TranscriptPayload>("transcript_final", (p) => {
-      if (testEnded) return
+      if (!keeps(p.session)) return
       transcript().addSegment({
         id: crypto.randomUUID(),
         text: p.text,

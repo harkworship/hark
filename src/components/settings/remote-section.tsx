@@ -119,6 +119,7 @@ function ControlPads() {
         detail={
           <>
             <p
+              id="osc-control-warning"
               className={cn(
                 "flex items-start gap-2 font-medium",
                 on ? "text-warning" : "text-text-2",
@@ -132,7 +133,12 @@ function ControlPads() {
           </>
         }
       >
-        <Switch id="osc-control" checked={on} onCheckedChange={setOn} />
+        <Switch
+          id="osc-control"
+          aria-describedby="osc-control-warning"
+          checked={on}
+          onCheckedChange={setOn}
+        />
       </SwitchRow>
       <p role="status" className="text-[13px] font-medium">
         {oscError ? (

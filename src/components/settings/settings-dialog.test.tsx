@@ -14,7 +14,9 @@ import { useMicCheck } from "@/engine/mic"
 import { openSettings, SETTINGS_SECTIONS, useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useServiceKeys } from "@/lib/service-keys"
 import { useAudioStore } from "@/stores/audio-store"
+import { applyNdiOutput } from "@/lib/ndi-lifecycle"
 import { useBibleStore } from "@/stores/bible-store"
+import { NDI_FEED_OFF, useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -89,6 +91,12 @@ const open = (section: (typeof SETTINGS_SECTIONS)[number]) =>
 
 const dialog = () => document.querySelector<HTMLElement>("[role=dialog]")!
 const region = () => dialog().querySelector<HTMLElement>("section[aria-labelledby]")!
+/** What a screen reader says after the control's name. */
+const descriptionOf = (el: Element) =>
+  (el.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .map((id) => document.getElementById(id)?.textContent?.trim() ?? "")
+    .join(" ")
 const nameOf = (el: Element) =>
   el.getAttribute("aria-label") ??
   document.getElementById(el.getAttribute("aria-labelledby") ?? "")?.textContent?.trim()
@@ -251,6 +259,50 @@ describe("SettingsDialog", () => {
     )
     expect(dialog().textContent).toContain("192.168.1.20 · port 8000")
     expect(dialog().textContent).toContain("Off. Phones and tablets can't control Hark.")
+  })
+
+  it("reads the control pad warning with its switch", () => {
+    open("remote")
+    expect(descriptionOf(document.getElementById("osc-control")!)).toContain(
+      "anything on this network can send Hark commands",
+    )
+  })
+
+  it("names hymns in the automatic switch and warns with it, since a heard hymn goes live too", () => {
+    open("detection")
+    const auto = document.getElementById("auto-take")!
+    expect(document.querySelector("label[for=auto-take]")?.textContent).toBe(
+      "Show heard verses and hymns on screen automatically",
+    )
+    expect(descriptionOf(auto)).toBe(
+      "When on, heard verses and hymns go on the room's screens without your approval.",
+    )
+    expect(document.querySelector("label[for=add-heard]")?.textContent).toBe(
+      "Add heard verses and hymns to the schedule",
+    )
+  })
+
+  it("says the video feed is off and why when it fails to start", async () => {
+    useNdiFeeds.setState({ audience: NDI_FEED_OFF })
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "start_ndi" ? Promise.reject("NDI runtime not found") : Promise.resolve(),
+    )
+    useNdiStore.getState().setOutput("audience", { enabled: true })
+    open("ndi")
+    expect(dialog().textContent).toContain("Starting the feed…")
+
+    await act(() => applyNdiOutput("audience"))
+    expect(dialog().textContent).toContain("Video feed is off")
+    expect(dialog().textContent).not.toContain("Video feed is on")
+    expect(dialog().textContent).toContain("The feed didn't start: NDI runtime not found")
+
+    // Once the backend has started it, it says so.
+    invoke.mockImplementation(() => Promise.resolve())
+    await act(() => applyNdiOutput("audience"))
+    expect(dialog().textContent).toContain("Video feed is on")
+    act(() => useNdiStore.getState().setOutput("audience", { enabled: false }))
+    await act(() => applyNdiOutput("audience"))
+    expect(dialog().textContent).toContain("Video feed is off")
   })
 
   it("closes and opens Screens on the video feed tab", () => {

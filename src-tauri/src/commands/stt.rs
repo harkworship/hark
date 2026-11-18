@@ -114,6 +114,45 @@ impl Drop for Reservation {
     }
 }
 
+/// Claim the pipeline for `session`, under the state lock. Fails when it is
+/// already running, or when the frontend stopped this session before its
+/// start got here. Returns the session's running flags, which start out true.
+fn reserve_session(
+    app_state: &mut AppState,
+    session: u64,
+) -> Result<(Arc<AtomicBool>, Arc<AtomicBool>), String> {
+    // A stop left for an older start that never came is no use any more, so
+    // the token goes either way.
+    if app_state.stt_stopped.take() == Some(session) {
+        return Err("Transcription was stopped while starting".into());
+    }
+    if app_state.stt_active.load(Ordering::Relaxed) {
+        return Err("Transcription is already running".into());
+    }
+    // Each session gets its own flags, so tasks still winding down from the
+    // last session cannot stop this one.
+    app_state.stt_active = Arc::new(AtomicBool::new(true));
+    app_state.audio_active = Arc::new(AtomicBool::new(true));
+    app_state.stt_session = session;
+    Ok((app_state.stt_active.clone(), app_state.audio_active.clone()))
+}
+
+/// Stop whatever is running, under the state lock. When `session` is not the
+/// one running, its start is still on its way here, so it is remembered and
+/// that start refuses to open the mic. Returns whether anything was running.
+fn request_stop(app_state: &mut AppState, session: Option<u64>) -> bool {
+    let running = app_state.stt_active.load(Ordering::Relaxed);
+    if let Some(session) = session {
+        if !running || app_state.stt_session != session {
+            app_state.stt_stopped = Some(session);
+        }
+    }
+    // Clearing these flags makes the background threads and tasks exit.
+    app_state.stt_active.store(false, Ordering::SeqCst);
+    app_state.audio_active.store(false, Ordering::SeqCst);
+    running
+}
+
 /// The session a detection worker runs for: its running flag, and the id the
 /// frontend gave it at start. Every detection event carries that id.
 #[derive(Clone)]
@@ -166,24 +205,19 @@ pub async fn start_transcription(
     // ── 1. Refuse to start twice ────────────────────────────────────────
     let (stt_active, audio_active, use_gpu_pref, mic_gain) = {
         let mut app_state = lock_or_recover(&state);
-        if app_state.stt_active.load(Ordering::Relaxed) {
-            return Err("Transcription is already running".into());
-        }
+        // The flags start out true, which reserves the session while still
+        // under the lock: a second start sees it running, and a stop during
+        // setup reaches this session.
+        let (stt_active, audio_active) = reserve_session(&mut app_state, session)?;
         // The settings mic check holds the same device. Transcription takes over
         // and sends the level meter its own readings.
         crate::commands::audio::end_mic_check();
         if let Some(gain) = gain {
             app_state.mic_gain.set(gain);
         }
-        // Each session gets its own flags, so tasks still winding down from
-        // the last session cannot stop this one. They start out true, which
-        // reserves the session while still under the lock: a second start
-        // sees it running, and a stop during setup reaches this session.
-        app_state.stt_active = Arc::new(AtomicBool::new(true));
-        app_state.audio_active = Arc::new(AtomicBool::new(true));
         (
-            app_state.stt_active.clone(),
-            app_state.audio_active.clone(),
+            stt_active,
+            audio_active,
             // "auto" means try the GPU. WhisperProvider also checks
             // cfg!(feature = "vulkan"), so this preference alone doesn't decide the
             // inference device.
@@ -578,6 +612,7 @@ pub async fn start_transcription(
                                 let _ = event_app.emit(
                                     EVENT_TRANSCRIPT_PARTIAL,
                                     TranscriptPayload {
+                                        session,
                                         text: transcript.clone(),
                                         is_final: false,
                                         confidence: 0.0,
@@ -621,6 +656,7 @@ pub async fn start_transcription(
                                 let _ = event_app.emit(
                                     EVENT_TRANSCRIPT_FINAL,
                                     TranscriptPayload {
+                                        session,
                                         text: transcript.clone(),
                                         is_final: true,
                                         confidence,
@@ -1278,20 +1314,17 @@ fn check_translation_command(app: &AppHandle, transcript: &str, session: u64) {
 }
 
 /// Stop the transcription pipeline, both audio capture and the STT provider.
+///
+/// `session` is the frontend's id for the session it stops. Its start can
+/// still be on its way here, and then it is refused when it arrives.
 #[tauri::command]
 pub fn stop_transcription(
     state: State<'_, Mutex<AppState>>,
+    session: Option<u64>,
 ) -> Result<(), String> {
-    let app_state = lock_or_recover(&state);
-
-    if !app_state.stt_active.load(Ordering::Relaxed) {
+    if !request_stop(&mut lock_or_recover(&state), session) {
         return Err("Transcription is not running".into());
     }
-
-    // Clearing these flags makes the background threads and tasks exit.
-    app_state.stt_active.store(false, Ordering::SeqCst);
-    app_state.audio_active.store(false, Ordering::SeqCst);
-
     log::info!("Transcription stop requested");
     Ok(())
 }
@@ -1324,10 +1357,53 @@ mod tests {
     }
 
     #[test]
+    fn heard_words_carry_their_session() {
+        let json = serde_json::to_value(TranscriptPayload {
+            session: 9,
+            text: "in the beginning".into(),
+            is_final: true,
+            confidence: 1.0,
+        })
+        .unwrap();
+        assert_eq!(json["session"], 9);
+    }
+
+    #[test]
     fn a_mic_test_does_not_act_on_what_it_hears() {
         assert!(!acts_on_speech(Some(true)));
         assert!(acts_on_speech(Some(false)));
         assert!(acts_on_speech(None));
+    }
+
+    #[test]
+    fn a_stop_that_overtakes_its_start_keeps_the_mic_closed() {
+        let mut state = AppState::new();
+        // Test mic closes before its start reaches the backend.
+        assert!(!request_stop(&mut state, Some(4)));
+        assert!(reserve_session(&mut state, 4).is_err());
+        assert!(!state.stt_active.load(Ordering::SeqCst));
+        // The next start is not held back by it.
+        let (stt, _) = reserve_session(&mut state, 5).expect("a later start runs");
+        assert!(stt.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_stop_after_the_start_stops_that_session() {
+        let mut state = AppState::new();
+        let (stt, audio) = reserve_session(&mut state, 4).expect("start");
+        assert!(request_stop(&mut state, Some(4)));
+        assert!(!stt.load(Ordering::SeqCst));
+        assert!(!audio.load(Ordering::SeqCst));
+        assert!(reserve_session(&mut state, 5).is_ok());
+    }
+
+    #[test]
+    fn an_unused_stop_does_not_hold_back_a_later_start() {
+        let mut state = AppState::new();
+        request_stop(&mut state, Some(2));
+        assert!(reserve_session(&mut state, 3).is_ok());
+        request_stop(&mut state, None);
+        assert!(reserve_session(&mut state, 2).is_ok());
     }
 
     #[test]

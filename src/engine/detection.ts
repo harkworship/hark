@@ -81,7 +81,7 @@ function autoTakes(sure: boolean): boolean {
   return true
 }
 
-/** Settings "Add heard verses to the schedule". */
+/** Settings "Add heard verses and hymns to the schedule". */
 const addsToSchedule = () => useSettingsStore.getState().addHeardToSchedule
 
 function translationTag(translationId: number): string | undefined {

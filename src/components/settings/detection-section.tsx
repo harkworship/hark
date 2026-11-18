@@ -22,13 +22,13 @@ export function DetectionSection() {
     <>
       <SectionHead
         title="Verse detection"
-        intro="Hark listens for Bible verses in the sermon. Choose how much it does on its own."
+        intro="Hark listens for Bible verses and hymns in the sermon. Choose how much it does on its own."
       />
       <Card>
         <SwitchRow
           id="add-heard"
-          title="Add heard verses to the schedule"
-          detail="Verses Hark is sure of join the schedule as it hears them."
+          title="Add heard verses and hymns to the schedule"
+          detail="Verses and hymns Hark is sure of join the schedule as it hears them."
         >
           <Switch id="add-heard" checked={add} onCheckedChange={setAdd} />
         </SwitchRow>
@@ -36,27 +36,33 @@ export function DetectionSection() {
       <Card>
         <SwitchRow
           id="auto-take"
-          title="Show heard verses on screen automatically"
+          title="Show heard verses and hymns on screen automatically"
           detail={
             <div className="mt-1 flex flex-col gap-1">
               <p
+                id="auto-take-warning"
                 className={cn(
                   "flex items-start gap-2 font-medium",
                   auto ? "text-warning" : "text-text-2",
                 )}
               >
                 <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
-                When on, heard verses go on the room's screens without your approval.
+                When on, heard verses and hymns go on the room's screens without your approval.
               </p>
               <p className="pl-6">
                 Hark waits {cooldown / 1000} seconds between changes so the screen doesn't flicker.
-                A verse read in order goes up when the wait ends. Other verses heard sooner wait for
-                you on the heard card.
+                A verse read in order goes up when the wait ends. Anything else heard sooner waits
+                for you on the heard card.
               </p>
             </div>
           }
         >
-          <Switch id="auto-take" checked={auto} onCheckedChange={setAuto} />
+          <Switch
+            id="auto-take"
+            aria-describedby="auto-take-warning"
+            checked={auto}
+            onCheckedChange={setAuto}
+          />
         </SwitchRow>
       </Card>
       <Card>

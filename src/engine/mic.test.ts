@@ -56,9 +56,9 @@ function holdStart(): (error?: string) => void {
   }
 }
 
-/** The backend sends words heard. They carry no session. */
-function hear(text: string) {
-  handlers.get("transcript_final")!({ payload: { text, is_final: true, confidence: 1 } })
+/** The backend sends words heard in a session, by default the current one. */
+function hear(text: string, session = transcription.session()) {
+  handlers.get("transcript_final")!({ payload: { session, text, is_final: true, confidence: 1 } })
 }
 
 function emit(event: string, data: unknown) {
@@ -208,15 +208,16 @@ describe("Test mic", () => {
     cleanups.push(startTranscriptionEvents())
     useTranscriptStore.setState({ segments: [segment("before")] })
     await micTest.start()
+    const test = transcription.session()
     hear("testing one two")
     expect(words()).toEqual(["before", "testing one two"])
 
     held.set("stop_transcription", () => {})
     const stopping = micTest.stop()
-    hear("late from the test")
+    hear("late from the test", test)
     held.get("stop_transcription")!()
     await stopping
-    hear("later still")
+    hear("later still", test)
     expect(words()).toEqual(["before"])
 
     // The service that starts next keeps what it hears.
@@ -228,14 +229,40 @@ describe("Test mic", () => {
   it("drops words from the test that arrive while the service takes over", async () => {
     cleanups.push(startTranscriptionEvents())
     await micTest.start()
+    const test = transcription.session()
     const release = holdStart()
     const starting = transcription.start()
     await tick()
-    hear("late from the test")
+    hear("late from the test", test)
     release()
     await starting
     hear("in the beginning")
     expect(words()).toEqual(["in the beginning"])
+  })
+
+  it("keeps a test's words out of the service when they arrive after the service started", async () => {
+    cleanups.push(startTranscriptionEvents())
+    await micTest.start()
+    const test = transcription.session()
+    await micTest.stop()
+    await transcription.start()
+
+    // The backend was slow to deliver the test's last words.
+    hear("late from the test", test)
+    hear("in the beginning")
+    expect(words()).toEqual(["in the beginning"])
+  })
+
+  it("tells the backend which start it stops, so one still on its way does not open the mic", async () => {
+    const release = holdStart()
+    const starting = micTest.start()
+    const test = transcription.session()
+    await micTest.stop()
+    release()
+    await starting
+
+    expect(sent("stop_transcription").at(-1)?.[1]).toEqual({ session: test })
+    expect(sent("start_transcription").at(-1)?.[1]).toMatchObject({ session: test })
   })
 
   it("closes when the service start it opened during fails", async () => {
@@ -283,6 +310,37 @@ describe("mic watch", () => {
     held.set("stop_transcription", () => {})
     useSettingsStore.setState({ audioDeviceId: "mic-2" })
     useSettingsDialogStore.setState({ isOpen: false })
+    held.get("stop_transcription")!()
+    await tick()
+
+    expect(sent("start_transcription")).toHaveLength(1)
+    expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+  })
+
+  it("restarts a test once, still as a test, when the mic changes twice while it stops", async () => {
+    cleanups.push(startMicWatch())
+    await micTest.start()
+
+    held.set("stop_transcription", () => {})
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    useSettingsStore.setState({ audioDeviceId: "mic-3" })
+    held.get("stop_transcription")!()
+    await tick()
+
+    expect(sent("stop_transcription")).toHaveLength(1)
+    expect(mics()).toEqual(["mic-1", "mic-3"])
+    expect(sent("start_transcription")[1]?.[1]).toMatchObject({ logTranscripts: false, test: true })
+    expect(transcription.testOnly()).toBe(true)
+  })
+
+  it("stays off when the test ends while two mic changes wait on its stop", async () => {
+    cleanups.push(startMicWatch())
+    await micTest.start()
+
+    held.set("stop_transcription", () => {})
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    useSettingsStore.setState({ audioDeviceId: "mic-3" })
+    await micTest.stop()
     held.get("stop_transcription")!()
     await tick()
 

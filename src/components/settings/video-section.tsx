@@ -1,4 +1,4 @@
-import { CastIcon } from "lucide-react"
+import { CastIcon, TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Select,
@@ -8,7 +8,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
-import { useNdiStore } from "@/stores/ndi-store"
+import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { useUiStore } from "@/stores/ui-store"
 import type { NdiAlphaMode, NdiFrameRate, NdiResolution } from "@/types/ndi"
 import { cn } from "@/lib/utils"
@@ -36,6 +36,8 @@ const BACKGROUNDS: [NdiAlphaMode, string][] = [
 export function VideoSection() {
   const feed = useNdiStore((s) => s.audience)
   const setOutput = useNdiStore((s) => s.setOutput)
+  // What the backend reported, not the switch: a start can fail.
+  const { on, error } = useNdiFeeds((s) => s.audience)
   const locked = feed.enabled
 
   return (
@@ -49,15 +51,24 @@ export function VideoSection() {
           <p className="flex items-center gap-2.5 text-sm font-semibold text-text">
             <span
               aria-hidden
-              className={cn("size-2 rounded-full", locked ? "bg-action" : "bg-text-3")}
+              className={cn("size-2 rounded-full", on ? "bg-action" : "bg-text-3")}
             />
-            {locked ? "Video feed is on" : "Video feed is off"}
+            {on ? "Video feed is on" : "Video feed is off"}
           </p>
-          <p className="text-[13px] text-text-2">
-            {locked
-              ? `OBS and vMix can add the NDI source "${feed.sourceName}".`
-              : `When on, add the NDI source "${feed.sourceName}" in OBS or vMix.`}
-          </p>
+          {error ? (
+            <p className="flex items-start gap-2 text-[13px] font-medium text-warning">
+              <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
+              {feed.enabled ? "The feed didn't start" : "The feed didn't stop"}: {error}
+            </p>
+          ) : (
+            <p className="text-[13px] text-text-2">
+              {on
+                ? `OBS and vMix can add the NDI source "${feed.sourceName}".`
+                : feed.enabled
+                  ? "Starting the feed…"
+                  : `When on, add the NDI source "${feed.sourceName}" in OBS or vMix.`}
+            </p>
+          )}
         </div>
       </Card>
       <Card>

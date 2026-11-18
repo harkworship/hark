@@ -21,6 +21,11 @@ pub struct AppState {
     pub number_hymnal: String,
     pub audio_active: Arc<AtomicBool>,
     pub stt_active: Arc<AtomicBool>,
+    /// The frontend's id for the transcription session that holds `stt_active`.
+    pub stt_session: u64,
+    /// A session the frontend stopped before its start got here. That start
+    /// refuses to open the mic when it arrives.
+    pub stt_stopped: Option<u64>,
     /// Mic boost. Capture reads it on every callback, so `set_mic_gain` applies
     /// to a running transcription or mic check without restarting it.
     pub mic_gain: hark_audio::Gain,
@@ -45,6 +50,8 @@ impl AppState {
             number_hymnal: "sda".to_string(),
             audio_active: Arc::new(AtomicBool::new(false)),
             stt_active: Arc::new(AtomicBool::new(false)),
+            stt_session: 0,
+            stt_stopped: None,
             mic_gain: hark_audio::Gain::default(),
             deepgram_api_key: None,
             ai_acceleration: "auto".to_string(),

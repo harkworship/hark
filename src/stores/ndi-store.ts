@@ -43,6 +43,22 @@ export const useNdiStore = create<NdiState>((set) => ({
   setOutput: (id, patch) => set((s) => ({ [id]: { ...s[id], ...patch } }) as Partial<NdiState>),
 }))
 
+/** What the backend said when an output's NDI session last started or stopped. */
+export interface NdiFeed {
+  /** The backend started the session and it has not been stopped since. */
+  on: boolean
+  /** Why the last start or stop failed. */
+  error: string | null
+}
+
+export const NDI_FEED_OFF: NdiFeed = { on: false, error: null }
+
+/** Each output's feed as the backend reports it, apart from what was asked for. */
+export const useNdiFeeds = create<Record<NdiOutputId, NdiFeed>>(() => ({
+  audience: NDI_FEED_OFF,
+  stage: NDI_FEED_OFF,
+}))
+
 // Only the profile (name, resolution, fps, alpha) persists to ndi.json.
 // `enabled` always starts false so the app never broadcasts on boot.
 
