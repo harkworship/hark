@@ -119,6 +119,16 @@ describe("TimerPiece", () => {
     expect(vi.getTimerCount()).toBe(1)
   })
 
+  it("does not jump to amber when the system clock moves forward", () => {
+    act(() => sermonTimer.start())
+    act(() => vi.advanceTimersByTime(10 * MIN + 10))
+    vi.setSystemTime(Date.now() + 30 * MIN)
+    act(() => vi.advanceTimersByTime(1000))
+    expect(part("digits").textContent).toBe("10:01")
+    expect(phase()).toBe("under")
+    expect(part("announce").textContent).toBe("")
+  })
+
   it("repaints when the target changes", () => {
     act(() => sermonTimer.start())
     act(() => vi.advanceTimersByTime(9 * MIN))
@@ -126,6 +136,17 @@ describe("TimerPiece", () => {
     expect(phase()).toBe("near")
     expect(part("standing").textContent).toBe("1:00 left")
     expect(host.textContent).toContain("of 10:00")
+  })
+
+  it("says the same time left as the screen when a target change starts the warning", () => {
+    act(() => useSettingsStore.getState().setSermonTargetMinutes(45))
+    act(() => sermonTimer.start())
+    act(() => vi.advanceTimersByTime(34 * MIN + 10))
+    expect(phase()).toBe("under")
+    act(() => useSettingsStore.getState().setSermonTargetMinutes(35))
+    expect(phase()).toBe("near")
+    expect(part("standing").textContent).toBe("1:00 left")
+    expect(part("announce").textContent).toBe("Sermon timer: 1 minute left")
   })
 
   it("fills the bar with the transform alone", () => {
@@ -151,6 +172,23 @@ describe("TimerPiece", () => {
     expect(useSettingsStore.getState().sermonTargetMinutes).toBe(40)
     expect(document.querySelector("#sermon-target")).toBeNull()
     expect(document.activeElement).toBe(button("Target 40 min"))
+  })
+
+  it("keeps the same target field while the target changes", () => {
+    act(() => button("Target 35 min")!.click())
+    const field = document.querySelector<HTMLInputElement>("#sermon-target")!
+    act(() => field.focus())
+    // A preset, then a typed value committed by leaving the field.
+    act(() => document.querySelector<HTMLButtonElement>("[aria-label='40 minutes']")!.click())
+    expect(useSettingsStore.getState().sermonTargetMinutes).toBe(40)
+    expect(document.querySelector("#sermon-target")).toBe(field)
+    expect(field.value).toBe("40")
+
+    field.value = "500"
+    act(() => field.dispatchEvent(new FocusEvent("focusout", { bubbles: true })))
+    expect(useSettingsStore.getState().sermonTargetMinutes).toBe(240)
+    expect(document.querySelector("#sermon-target")).toBe(field)
+    expect(field.value).toBe("240")
   })
 
   it("resets with a way to undo it", () => {

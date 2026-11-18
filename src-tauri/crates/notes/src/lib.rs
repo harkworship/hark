@@ -53,16 +53,54 @@ summary prose, with no headings, labels, or preamble."
 /// When `prior_summary` is `Some`, the prompt asks the model to keep the
 /// existing summary as it is and only extend it where the new transcript adds
 /// something. Otherwise the summary drifts and earlier points get rewritten.
-pub fn build_user_prompt(transcript: &str, prior_summary: Option<&str>) -> String {
-    match prior_summary {
-        Some(prior) => format!(
+///
+/// `keep` holds paragraphs the operator wrote or reworded. The model is told
+/// to keep each one word for word. `leave_out` holds points the operator
+/// dropped. The model is told not to write them back, even though the
+/// transcript still has them.
+pub fn build_user_prompt(
+    transcript: &str,
+    prior_summary: Option<&str>,
+    keep: &[String],
+    leave_out: &[String],
+) -> String {
+    let mut prompt = String::new();
+    if let Some(prior) = prior_summary {
+        prompt.push_str(
             "Here is the summary so far. Keep it stable: extend or refine it \
-only where the new transcript adds content.\n\n\
-{prior}\n\n\
-Transcript so far:\n{transcript}"
-        ),
-        None => format!("Transcript so far:\n{transcript}"),
+only where the new transcript adds content.\n\n",
+        );
+        prompt.push_str(prior);
+        prompt.push_str("\n\n");
     }
+    if !keep.is_empty() {
+        prompt.push_str(
+            "The operator wrote these paragraphs. Keep each one word for word, \
+as its own paragraph:\n",
+        );
+        push_list(&mut prompt, keep);
+    }
+    if !leave_out.is_empty() {
+        prompt.push_str(
+            "The operator removed these points. Leave them out of the summary, \
+even where the transcript still covers them:\n",
+        );
+        push_list(&mut prompt, leave_out);
+    }
+    prompt.push_str("Transcript so far:\n");
+    prompt.push_str(transcript);
+    prompt
+}
+
+/// One `- ` line per item, then a blank line. Line breaks inside an item are
+/// folded so each item stays on its line.
+fn push_list(prompt: &mut String, items: &[String]) {
+    for item in items {
+        prompt.push_str("- ");
+        prompt.push_str(&item.split_whitespace().collect::<Vec<_>>().join(" "));
+        prompt.push('\n');
+    }
+    prompt.push('\n');
 }
 
 /// Build the JSON request body for an `OpenRouter` chat completion call.
@@ -160,18 +198,21 @@ pub fn parse_response(body: &str) -> Result<SummaryResult, SummaryError> {
 /// POST a summarization request to `OpenRouter` or any other OpenAI-compatible URL.
 ///
 /// Tests can pass their own `url`. The app passes [`OPENROUTER_URL`]. The API
-/// key comes with each call and the crate never stores it.
+/// key comes with each call and the crate never stores it. `keep` and
+/// `leave_out` are as in [`build_user_prompt`].
 pub async fn summarize(
     url: &str,
     api_key: &str,
     model: &str,
     transcript: &str,
     prior_summary: Option<&str>,
+    keep: &[String],
+    leave_out: &[String],
 ) -> Result<SummaryResult, SummaryError> {
     let body = build_request_body(
         model,
         build_system_prompt(),
-        &build_user_prompt(transcript, prior_summary),
+        &build_user_prompt(transcript, prior_summary, keep, leave_out),
     );
     let client = reqwest::Client::new();
     let resp = client
@@ -207,18 +248,41 @@ mod tests {
 
     #[test]
     fn user_prompt_without_prior_contains_transcript_only() {
-        let prompt = build_user_prompt("The sermon text.", None);
-        assert!(prompt.contains("The sermon text."));
-        assert!(!prompt.contains("summary so far"));
-        assert!(!prompt.contains("stable"));
+        let prompt = build_user_prompt("The sermon text.", None, &[], &[]);
+        assert_eq!(prompt, "Transcript so far:\nThe sermon text.");
     }
 
     #[test]
     fn user_prompt_with_prior_includes_stability_instruction_and_both_texts() {
-        let prompt = build_user_prompt("New transcript material.", Some("Existing summary text."));
+        let prompt = build_user_prompt(
+            "New transcript material.",
+            Some("Existing summary text."),
+            &[],
+            &[],
+        );
         assert!(prompt.contains("Keep it stable"), "should include stability instruction");
         assert!(prompt.contains("Existing summary text."), "should include prior summary");
         assert!(prompt.contains("New transcript material."), "should include transcript");
+        assert!(!prompt.contains("operator"), "no operator lists when there are none");
+    }
+
+    #[test]
+    fn user_prompt_asks_to_keep_the_operator_points_and_leave_out_the_dropped_ones() {
+        let keep = vec!["Grace comes first,\nalways.".to_owned()];
+        let leave_out = vec!["The offering supports the building fund.".to_owned()];
+        let prompt = build_user_prompt("Transcript.", Some("Prior."), &keep, &leave_out);
+        assert!(prompt.contains(
+            "Keep each one word for word, as its own paragraph:\n- Grace comes first, always.\n"
+        ));
+        assert!(prompt.contains(
+            "Leave them out of the summary, even where the transcript still covers them:\n\
+- The offering supports the building fund.\n"
+        ));
+        // The lists sit between the prior summary and the transcript.
+        let prior = prompt.find("Prior.").unwrap();
+        let kept = prompt.find("Grace comes first").unwrap();
+        let transcript = prompt.find("Transcript so far:").unwrap();
+        assert!(prior < kept && kept < transcript);
     }
 
     // ── build_request_body ───────────────────────────────────────────────────

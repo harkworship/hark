@@ -16,7 +16,11 @@ import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
  * The sermon timer. A plain module store, so the Sermon toggle can start it
  * without React. It holds only when the clock started and what it banked, so
  * nothing here ticks. The piece works out the time when it paints.
+ *
+ * Times come from performance.now, which only moves forward. A change to the
+ * system clock, by hand or by a time sync, does not move the count.
  */
+const now = () => performance.now()
 
 let clock: SermonClock = STOPPED
 const listeners = new Set<() => void>()
@@ -38,8 +42,10 @@ export function useSermonClock(): SermonClock {
 
 export const sermonTimer = {
   get: (): SermonClock => clock,
-  start: () => set(start(clock, Date.now())),
-  pause: () => set(pause(clock, Date.now())),
+  /** How long the sermon has run. */
+  elapsed: (): number => elapsedMs(clock, now()),
+  start: () => set(start(clock, now())),
+  pause: () => set(pause(clock, now())),
   toggle: () => (clock.startedAt === null ? sermonTimer.start() : sermonTimer.pause()),
   reset: () => set(STOPPED),
   /** Put back a clock from before, for Undo. A running one carries on as if never reset. */
@@ -60,23 +66,23 @@ export function startSermonTimerLink(): () => void {
   let offAt: number | null = null
   return useSermonSummaryStore.subscribe((s, prev) => {
     if (s.enabled === prev.enabled) return
-    const now = Date.now()
+    const at = now()
     if (!s.enabled) {
-      offAt = now
+      offAt = at
       sermonTimer.pause()
       return
     }
-    const resume = offAt !== null && now - offAt < RESUME_WITHIN_MS
+    const resume = offAt !== null && at - offAt < RESUME_WITHIN_MS
     offAt = null
     if (isFresh(clock) || isRunning(clock) || resume) {
       sermonTimer.start()
       return
     }
     const was = clock
-    set(start(STOPPED, now))
+    set(start(STOPPED, at))
     notify.info("Sermon timer started again", {
       id: "sermon-timer-reset",
-      detail: `It had ${clockText(elapsedMs(was, now))} from before.`,
+      detail: `It had ${clockText(elapsedMs(was, at))} from before.`,
       action: { label: "Undo", run: () => sermonTimer.restore(was) },
     })
   })

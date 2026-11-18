@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { useScheduleStore } from "@/stores/schedule-store"
+import { useBroadcastStore } from "@/stores/broadcast-store"
+import { programShows, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -16,12 +17,14 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ save: saveDialog }))
 vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile }))
 
 const calls: string[] = []
+const summaryArgs: Record<string, unknown>[] = []
 let finishStart: () => void = () => {}
 let finishSummary: (r: { text: string; paragraphs: string[] }) => void = () => {}
 
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string) => {
+  invoke: (cmd: string, args?: Record<string, unknown>) => {
     calls.push(cmd)
+    if (cmd === "summarize_transcript") summaryArgs.push(args!)
     if (cmd === "start_transcription") return new Promise<void>((r) => (finishStart = r))
     if (cmd === "summarize_transcript") return new Promise((r) => (finishSummary = r))
     return Promise.resolve()
@@ -111,6 +114,22 @@ describe("sermon.refresh", () => {
     })
   })
 
+  it("asks the model to keep the operator's points and leave out the dropped ones", async () => {
+    const store = () => useSermonSummaryStore.getState()
+    store().applyResult("one\n\ntwo", ["one", "two"], 0, 1)
+    store().editPoint(0, "one", "One, mine")
+    store().dropPoint(1, "two")
+    const pending = sermon.refresh()
+    finishSummary({ text: "x", paragraphs: ["x"] })
+    await pending
+
+    expect(summaryArgs.at(-1)).toMatchObject({
+      priorSummary: "One, mine",
+      keep: ["One, mine"],
+      leaveOut: ["two"],
+    })
+  })
+
   it("drops a summary that comes back after a new transcription started", async () => {
     const stopLoop = startSermonLoop()
     const pending = sermon.refresh()
@@ -193,6 +212,8 @@ describe("offering to save at the end", () => {
     vi.mocked(notify.info).mockClear()
     island.reset()
     useSermonSummaryStore.getState().reset()
+    useTranscriptStore.setState({ segments: [] })
+    saveDialog.mockReset()
   })
 
   const saveOffers = () =>
@@ -220,6 +241,73 @@ describe("offering to save at the end", () => {
     stop()
 
     expect(saveOffers()).toHaveLength(1)
+  })
+
+  /** Points in the file the offer's Save writes. */
+  async function saveFromOffer(index = -1): Promise<string> {
+    saveDialog.mockResolvedValueOnce("/tmp/summary.txt")
+    writeTextFile.mockClear().mockResolvedValue(undefined)
+    saveOffers().at(index)![1]!.action!.run()
+    await tick()
+    return writeTextFile.mock.calls[0]![1]
+  }
+
+  const listen = (on: boolean) => useTranscriptStore.setState({ isTranscribing: on })
+  const segments = (...texts: string[]) =>
+    useTranscriptStore.setState({ segments: texts.map((text) => ({ text })) as never })
+
+  it("offers the save when a rewrite that was out at the stop comes back", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    listen(true)
+    segments("grace comes first")
+    const pending = sermon.refresh()
+    listen(false)
+    expect(saveOffers()).toHaveLength(0)
+
+    finishSummary({ text: "Grace comes first.", paragraphs: ["Grace comes first."] })
+    await pending
+    stop()
+
+    expect(saveOffers()).toHaveLength(1)
+    expect(await saveFromOffer()).toMatch(/· 3 words heard\n\nGrace comes first\.\n$/)
+  })
+
+  it("saves the ended sermon from its offer after listening starts again", async () => {
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    listen(true)
+    segments("first sermon words")
+    useSermonSummaryStore.getState().applyResult("Old point.", ["Old point."], 3, 1)
+    listen(false)
+
+    segments()
+    listen(true)
+    useSermonSummaryStore.getState().applyResult("New point.", ["New point."], 0, 2)
+    stop()
+
+    expect(await saveFromOffer(0)).toMatch(/· 3 words heard\n\nOld point\.\n$/)
+  })
+
+  it("finishes the ended sermon with a rewrite that lands after listening starts again", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    listen(true)
+    segments("old sermon")
+    const pending = sermon.refresh()
+    listen(false)
+    listen(true)
+    finishSummary({ text: "Old point.", paragraphs: ["Old point."] })
+    await pending
+    stop()
+
+    // The new sermon starts clean, and the old one can still be saved.
+    expect(useSermonSummaryStore.getState().paragraphs).toEqual([])
+    expect(saveOffers()).toHaveLength(1)
+    expect(saveOffers()[0]![1]!.detail).toBe("The summary from before listening started again.")
+    expect(await saveFromOffer()).toMatch(/Old point\.\n$/)
   })
 
   it("stays quiet with no points, or after a stop that went wrong", () => {
@@ -253,5 +341,33 @@ describe("sermon.present", () => {
     useSermonSummaryStore.getState().dropPoint(1, "b")
     sermon.present()
     expect(useScheduleStore.getState().items).toHaveLength(1)
+  })
+
+  it("cues new points without changing what is on air until Take", () => {
+    useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+    useSermonSummaryStore.getState().reset()
+    useSermonSummaryStore.getState().applyResult("a\n\nb", ["a", "b"], 0, 1)
+    sermon.present()
+    scheduleActions.commitLive()
+    scheduleActions.selectSlide(1)
+    const text = (slide: { elements: unknown[] } | null) =>
+      (slide?.elements[0] as { text?: string } | undefined)?.text
+    const aired = useBroadcastStore.getState().programSlide
+    expect(text(aired)).toBe("b")
+
+    useSermonSummaryStore.getState().editPoint(1, "b", "B, reworded")
+    sermon.present()
+
+    // The audience still sees the slide that was on air, and it still counts
+    // as on air. The new wording waits in Preview.
+    const live = useBroadcastStore.getState()
+    expect(live.programSlide).toBe(aired)
+    expect(programShows(live, useScheduleStore.getState().liveItem)).toBe(true)
+    expect(text(live.previewSlide)).toBe("a")
+
+    scheduleActions.commitLive()
+    expect(text(useBroadcastStore.getState().programSlide)).toBe("a")
+    scheduleActions.selectSlide(1)
+    expect(text(useBroadcastStore.getState().programSlide)).toBe("B, reworded")
   })
 })

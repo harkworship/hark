@@ -11,8 +11,10 @@ interface SermonSummaryState {
   summaryText: string
   /** The same summary split into paragraphs, the points. One slide each on Present. */
   paragraphs: string[]
-  /** Which points hold the operator's own wording. Lines up with `paragraphs`. */
-  mine: boolean[]
+  /** Which points hold the operator's own wording, null for Hark's. Lines up with `paragraphs`. */
+  mine: (Mine | null)[]
+  /** Points the operator dropped this session, so a rewrite leaves them out. */
+  dropped: string[]
   /** Epoch ms of the last successful refresh; null before the first. */
   lastUpdatedAt: number | null
   /** Final-transcript word count at the last successful refresh. */
@@ -50,10 +52,17 @@ interface SermonSummaryState {
   restorePoints: (before: Points, after: string[]) => boolean
 }
 
-/** The points and which of them are the operator's, as one snapshot. */
+/** A point in the operator's wording. */
+export interface Mine {
+  /** Hark's wording this point took the place of, or null for a point they added. */
+  replaced: string | null
+}
+
+/** The points, which of them are the operator's and what they dropped, as one snapshot. */
 export interface Points {
   paragraphs: string[]
-  mine: boolean[]
+  mine: (Mine | null)[]
+  dropped: string[]
 }
 
 /** The summary text the model gets back as its prior summary, rebuilt from the points. */
@@ -61,20 +70,69 @@ function joined(paragraphs: string[]): string {
   return paragraphs.join("\n\n")
 }
 
+/** The words of a point that carry its meaning, lower case. */
+function words(text: string): Set<string> {
+  const all = text.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []
+  const long = all.filter((w) => w.length > 3)
+  return new Set(long.length > 0 ? long : all)
+}
+
 /**
- * Lay a rewrite over the points, keeping the operator's wording. A point they
- * edited keeps its place. If the rewrite came back shorter, their points go
- * on the end, so their words are never lost.
+ * Whether two points say much the same thing: most of their longer words are
+ * shared. Two different points of one sermon share some words, but not most.
+ */
+export function samePoint(a: string, b: string): boolean {
+  const x = words(a)
+  const y = words(b)
+  if (x.size === 0 || y.size === 0) return false
+  let shared = 0
+  for (const w of x) if (y.has(w)) shared++
+  return (2 * shared) / (x.size + y.size) >= 0.6
+}
+
+/**
+ * Lay a rewrite over the points, keeping the operator's wording. The model is
+ * asked to keep their points and leave out the ones they dropped, so a point
+ * in the rewrite that matches one of theirs, or the wording they replaced,
+ * takes their wording. Points they dropped stay out. Their points the rewrite
+ * left out go back at their old place, in front of whatever is there now, so
+ * their words are never lost and no new point is overwritten.
  */
 export function keepMine(rewrite: string[], old: Points): Points {
-  const paragraphs = rewrite.map((p, i) => (old.mine[i] ? old.paragraphs[i]! : p))
-  const mine = rewrite.map((_, i) => old.mine[i] === true)
-  for (let i = rewrite.length; i < old.paragraphs.length; i++) {
-    if (!old.mine[i]) continue
-    paragraphs.push(old.paragraphs[i]!)
-    mine.push(true)
+  const theirs = old.paragraphs.flatMap((text, at) => {
+    const mark = old.mine[at]
+    return mark ? [{ text, mark, at }] : []
+  })
+  const placed = new Set<(typeof theirs)[number]>()
+  const paragraphs: string[] = []
+  const mine: (Mine | null)[] = []
+  for (const p of rewrite) {
+    const own = theirs.find(
+      (t) =>
+        !placed.has(t) &&
+        (samePoint(p, t.text) || (t.mark.replaced !== null && samePoint(p, t.mark.replaced))),
+    )
+    if (own) {
+      placed.add(own)
+      paragraphs.push(own.text)
+      mine.push(own.mark)
+    } else if (!old.dropped.some((d) => samePoint(p, d))) {
+      paragraphs.push(p)
+      mine.push(null)
+    }
   }
-  return { paragraphs, mine }
+  for (const t of theirs) {
+    if (placed.has(t)) continue
+    const at = Math.min(t.at, paragraphs.length)
+    paragraphs.splice(at, 0, t.text)
+    mine.splice(at, 0, t.mark)
+  }
+  return { paragraphs, mine, dropped: old.dropped }
+}
+
+/** What the model is told to keep word for word, and to leave out. */
+export function guidance(s: Points): { keep: string[]; leaveOut: string[] } {
+  return { keep: s.paragraphs.filter((_, i) => s.mine[i]), leaveOut: s.dropped }
 }
 
 const initialPresentationId = crypto.randomUUID()
@@ -85,6 +143,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
   summaryText: "",
   paragraphs: [],
   mine: [],
+  dropped: [],
   lastUpdatedAt: null,
   wordCountAtLastRun: 0,
   errorMessage: null,
@@ -96,9 +155,12 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
   setStatus: (status) => set({ status }),
   applyResult: (text, rewrite, wordCountAtLastRun, lastUpdatedAt) => {
     const points = keepMine(rewrite, get())
+    const asWritten =
+      points.paragraphs.length === rewrite.length &&
+      points.paragraphs.every((p, i) => p === rewrite[i])
     set({
       ...points,
-      summaryText: points.mine.includes(true) ? joined(points.paragraphs) : text,
+      summaryText: asWritten ? text : joined(points.paragraphs),
       wordCountAtLastRun,
       lastUpdatedAt,
       status: "idle",
@@ -112,6 +174,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       summaryText: "",
       paragraphs: [],
       mine: [],
+      dropped: [],
       lastUpdatedAt: null,
       wordCountAtLastRun: 0,
       errorMessage: null,
@@ -121,29 +184,33 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       generation: state.generation + 1,
     })),
   editPoint: (index, was, text) => {
-    const { paragraphs, mine } = get()
+    const { paragraphs, mine, dropped } = get()
     const next = text.trim()
     if (paragraphs[index] !== was || !next) return false
     if (next === was) return true
     commit(set, {
       paragraphs: paragraphs.map((p, i) => (i === index ? next : p)),
-      mine: mine.map((m, i) => i === index || m),
+      mine: mine.map((m, i) => (i === index ? (m ?? { replaced: was }) : m)),
+      dropped,
     })
     return true
   },
   addPoint: (text) => {
-    const { paragraphs, mine } = get()
+    const { paragraphs, mine, dropped } = get()
     const next = text.trim()
     if (!next) return false
-    commit(set, { paragraphs: [...paragraphs, next], mine: [...mine, true] })
+    commit(set, { paragraphs: [...paragraphs, next], mine: [...mine, { replaced: null }], dropped })
     return true
   },
   dropPoint: (index, was) => {
-    const { paragraphs, mine } = get()
+    const { paragraphs, mine, dropped } = get()
     if (paragraphs[index] !== was) return false
+    // Hark's wording under an edited point stays out too.
+    const replaced = mine[index]?.replaced
     commit(set, {
       paragraphs: paragraphs.filter((_, i) => i !== index),
       mine: mine.filter((_, i) => i !== index),
+      dropped: replaced ? [...dropped, was, replaced] : [...dropped, was],
     })
     return true
   },

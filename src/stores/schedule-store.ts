@@ -67,7 +67,11 @@ interface ScheduleState {
     reference: string,
     verseText: string,
   ) => boolean
-  /** Replace a presentation item's slides/title in place (summary re-present). Returns false when no item carries that presentationId. */
+  /**
+   * Replace a presentation item's slides and title in place (summary
+   * re-present). The live item keeps its slides until the next Take. Returns
+   * false when no item carries that presentationId.
+   */
   updatePresentationItem: (presentationId: string, slides: Slide[], title: string) => boolean
 }
 
@@ -263,13 +267,12 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
       const updated = { ...item, slides, title }
       items[idx] = updated
 
-      // Refresh the live/cued references if they point at this same deck so a
-      // live summary picks up the new slides on the next strip rebuild.
+      // A cued copy of this deck picks up the new slides. The live item is
+      // left alone: it is what Program shows, and that changes only on Take.
       const sameDeck = (i: ScheduleItem | null) =>
         i?.kind === "presentation" && i.presentationId === presentationId
       return {
         items,
-        liveItem: sameDeck(state.liveItem) ? { ...state.liveItem!, slides, title } : state.liveItem,
         cuedItem: sameDeck(state.cuedItem) ? { ...state.cuedItem!, slides, title } : state.cuedItem,
       }
     })

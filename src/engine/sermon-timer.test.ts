@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { elapsedMs, isRunning } from "@/lib/sermon-timer"
+import { isRunning } from "@/lib/sermon-timer"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { notify } from "./notify"
 import { sermonTimer, startSermonTimerLink, subscribeSermonClock } from "./sermon-timer"
@@ -19,7 +19,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-const time = () => elapsedMs(sermonTimer.get(), Date.now())
+const time = () => sermonTimer.elapsed()
 
 describe("sermon timer", () => {
   it("starts when Sermon is turned on", () => {
@@ -63,6 +63,17 @@ describe("sermon timer", () => {
     expect(isRunning(sermonTimer.get())).toBe(false)
     expect(time()).toBe(40 * MIN)
     info.mockRestore()
+  })
+
+  it("keeps counting true time when the system clock is changed", () => {
+    sermonTimer.start()
+    vi.advanceTimersByTime(10 * MIN)
+    // A time sync or a hand change sets the clock back an hour, then on two.
+    vi.setSystemTime(Date.now() - 60 * MIN)
+    expect(time()).toBe(10 * MIN)
+    vi.advanceTimersByTime(MIN)
+    vi.setSystemTime(Date.now() + 120 * MIN)
+    expect(time()).toBe(11 * MIN)
   })
 
   it("leaves a clock the operator started by hand running", () => {

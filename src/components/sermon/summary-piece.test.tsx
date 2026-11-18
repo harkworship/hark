@@ -129,7 +129,7 @@ describe("SummaryPiece", () => {
 
     act(() => button("Save")!.click())
     expect(store().paragraphs).toEqual(["Grace, always first."])
-    expect(store().mine).toEqual([true])
+    expect(store().mine).toEqual([{ replaced: "Grace is first, the preacher says." }])
   })
 
   it("drops a point with Undo in the island", () => {
@@ -202,5 +202,27 @@ describe("SummaryPiece", () => {
     expect(points()).toEqual(["One."])
     act(() => button("Try again")!.click())
     expect(sermon.refresh).toHaveBeenCalled()
+  })
+
+  // jsdom has no layout, so this checks the parts that make a short card
+  // scroll as a whole. The sizes were measured in Chrome by hand.
+  it("scrolls the whole card when it is short, so every action stays reachable", () => {
+    land(["One.", "Two.", "Three."])
+    const card = host.querySelector("[data-slot=summary-piece]")!
+    const body = card.querySelector("[data-part=body]")!
+    const list = body.querySelector("[data-part=points]")!
+    const short = "[@container(height<20rem)]:"
+    expect(card.className).toContain("[container-type:size]")
+    expect(card.className).toContain("overflow-hidden")
+    expect(body.parentElement).toBe(card)
+    expect(body.className).toContain(`${short}overflow-y-auto`)
+    expect(list.className).toContain("overflow-y-auto")
+    expect(list.className).toContain(`${short}overflow-visible`)
+    expect(list.className).toContain(`${short}flex-none`)
+    // The heading and every footer action sit inside the part that scrolls.
+    expect(body.contains(card.querySelector("h2"))).toBe(true)
+    for (const label of ["Rewrite now", "Save summary", "Send 3 points to Preview"]) {
+      expect(body.contains(button(label)!)).toBe(true)
+    }
   })
 })

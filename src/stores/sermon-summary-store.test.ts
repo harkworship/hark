@@ -1,5 +1,7 @@
 import { describe, expect, it, beforeEach } from "vitest"
 import {
+  guidance,
+  samePoint,
   shouldRefresh,
   REFRESH_MIN_NEW_WORDS,
   REFRESH_MIN_INTERVAL_MS,
@@ -139,6 +141,12 @@ describe("useSermonSummaryStore", () => {
 
 describe("the operator's points", () => {
   const store = () => useSermonSummaryStore.getState()
+  const theirs = () => store().mine.map((m) => m !== null)
+  const snapshot = () => ({
+    paragraphs: store().paragraphs,
+    mine: store().mine,
+    dropped: store().dropped,
+  })
 
   beforeEach(() => {
     store().reset()
@@ -149,7 +157,7 @@ describe("the operator's points", () => {
     const before = store().revision
     expect(store().editPoint(1, "two", "  Two, in my words  ")).toBe(true)
     expect(store().paragraphs).toEqual(["one", "Two, in my words", "three"])
-    expect(store().mine).toEqual([false, true, false])
+    expect(store().mine).toEqual([null, { replaced: "two" }, null])
     expect(store().summaryText).toBe("one\n\nTwo, in my words\n\nthree")
     expect(store().revision).toBe(before + 1)
   })
@@ -164,7 +172,7 @@ describe("the operator's points", () => {
     store().editPoint(0, "one", "First, mine")
     store().applyResult("x", ["ONE", "TWO", "THREE", "FOUR"], 500, 2)
     expect(store().paragraphs).toEqual(["First, mine", "TWO", "THREE", "FOUR"])
-    expect(store().mine).toEqual([true, false, false, false])
+    expect(theirs()).toEqual([true, false, false, false])
     expect(store().summaryText).toBe("First, mine\n\nTWO\n\nTHREE\n\nFOUR")
   })
 
@@ -172,29 +180,103 @@ describe("the operator's points", () => {
     store().editPoint(2, "three", "Third, mine")
     store().applyResult("x", ["ONE"], 500, 2)
     expect(store().paragraphs).toEqual(["ONE", "Third, mine"])
-    expect(store().mine).toEqual([false, true])
+    expect(theirs()).toEqual([false, true])
+  })
+
+  it("keeps an edit with its own point when a rewrite adds one in front of it", () => {
+    store().applyResult(
+      "x",
+      ["Grace comes first", "Faith answers grace", "Love follows faith"],
+      300,
+      1,
+    )
+    store().editPoint(1, "Faith answers grace", "Faith is our answer to grace")
+    store().applyResult(
+      "x",
+      [
+        "Grace comes first",
+        "Prayer keeps us close to God",
+        "Faith answers grace",
+        "Love follows faith",
+      ],
+      500,
+      2,
+    )
+    expect(store().paragraphs).toEqual([
+      "Grace comes first",
+      "Prayer keeps us close to God",
+      "Faith is our answer to grace",
+      "Love follows faith",
+    ])
+    expect(theirs()).toEqual([false, false, true, false])
+  })
+
+  it("puts back an edited point the rewrite left out without overwriting a new one", () => {
+    store().editPoint(1, "two", "Second, mine")
+    store().applyResult("x", ["ONE", "NEW", "THREE"], 500, 2)
+    expect(store().paragraphs).toEqual(["ONE", "Second, mine", "NEW", "THREE"])
+    expect(theirs()).toEqual([false, true, false, false])
+  })
+
+  it("keeps a dropped point out when a rewrite writes it back", () => {
+    store().applyResult(
+      "x",
+      ["Grace comes first", "The offering supports the building fund this month", "Love wins"],
+      300,
+      1,
+    )
+    store().dropPoint(1, "The offering supports the building fund this month")
+    store().applyResult(
+      "x",
+      ["Grace comes first", "This month the offering supports our building fund", "Love wins"],
+      500,
+      2,
+    )
+    expect(store().paragraphs).toEqual(["Grace comes first", "Love wins"])
+    // The prior summary sent next time leaves it out too.
+    expect(store().summaryText).toBe("Grace comes first\n\nLove wins")
+  })
+
+  it("keeps out Hark's wording under an edited point that was dropped", () => {
+    store().editPoint(0, "one", "First, mine")
+    store().dropPoint(0, "First, mine")
+    expect(store().dropped).toEqual(["First, mine", "one"])
+    store().applyResult("x", ["ONE", "TWO"], 500, 2)
+    expect(store().paragraphs).toEqual(["TWO"])
+  })
+
+  it("tells the model which points to keep and which to leave out", () => {
+    store().editPoint(0, "one", "First, mine")
+    store().dropPoint(1, "two")
+    store().addPoint("A closing word")
+    expect(guidance(store())).toEqual({
+      keep: ["First, mine", "A closing word"],
+      leaveOut: ["two"],
+    })
   })
 
   it("takes the rewrite as is when nothing was edited", () => {
     store().applyResult("ONE\n\nTWO", ["ONE", "TWO"], 500, 2)
     expect(store().summaryText).toBe("ONE\n\nTWO")
-    expect(store().mine).toEqual([false, false])
+    expect(store().mine).toEqual([null, null])
   })
 
   it("drops a point and puts it back on Undo", () => {
     store().editPoint(2, "three", "Third, mine")
-    const before = { paragraphs: store().paragraphs, mine: store().mine }
+    const before = snapshot()
     expect(store().dropPoint(0, "one")).toBe(true)
     expect(store().paragraphs).toEqual(["two", "Third, mine"])
-    expect(store().mine).toEqual([false, true])
+    expect(theirs()).toEqual([false, true])
+    expect(store().dropped).toEqual(["one"])
 
     expect(store().restorePoints(before, store().paragraphs)).toBe(true)
     expect(store().paragraphs).toEqual(["one", "two", "Third, mine"])
-    expect(store().mine).toEqual([false, false, true])
+    expect(theirs()).toEqual([false, false, true])
+    expect(store().dropped).toEqual([])
   })
 
   it("will not undo over a rewrite that landed since", () => {
-    const before = { paragraphs: store().paragraphs, mine: store().mine }
+    const before = snapshot()
     store().dropPoint(0, "one")
     const after = store().paragraphs
     store().applyResult("x", ["NEW"], 500, 2)
@@ -206,12 +288,36 @@ describe("the operator's points", () => {
     expect(store().addPoint("  A closing word ")).toBe(true)
     expect(store().addPoint(" ")).toBe(false)
     expect(store().paragraphs.at(-1)).toBe("A closing word")
-    expect(store().mine.at(-1)).toBe(true)
+    expect(store().mine.at(-1)).toEqual({ replaced: null })
   })
 
-  it("forgets whose points were whose on reset", () => {
+  it("forgets whose points were whose, and what was dropped, on reset", () => {
     store().editPoint(0, "one", "mine")
+    store().dropPoint(1, "two")
     store().reset()
     expect(store().mine).toEqual([])
+    expect(store().dropped).toEqual([])
+  })
+})
+
+describe("samePoint", () => {
+  it("matches a point written back in other words", () => {
+    expect(
+      samePoint(
+        "The offering supports the building fund this month",
+        "This month the offering supports our building fund",
+      ),
+    ).toBe(true)
+    expect(samePoint("ONE", "one")).toBe(true)
+  })
+
+  it("tells apart two points of the same sermon", () => {
+    expect(
+      samePoint(
+        "God's grace comes before anything we do, and it is free.",
+        "Faith is how we answer God's grace, and it shows in what we do.",
+      ),
+    ).toBe(false)
+    expect(samePoint("one", "two")).toBe(false)
   })
 })

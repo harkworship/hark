@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { PauseIcon, PlayIcon, RotateCcwIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -7,7 +7,6 @@ import { elapsed as clockText } from "@/engine/island"
 import { notify } from "@/engine/notify"
 import { sermonTimer, subscribeSermonClock, useSermonClock } from "@/engine/sermon-timer"
 import {
-  elapsedMs,
   isFresh,
   isRunning,
   msToNextChange,
@@ -40,7 +39,7 @@ function bindTimer(root: HTMLDivElement | null) {
     clearTimeout(timer)
     const clock = sermonTimer.get()
     const target = useSettingsStore.getState().sermonTargetMinutes * 60_000
-    const time = elapsedMs(clock, Date.now())
+    const time = sermonTimer.elapsed()
     const phase = phaseAt(time, target)
     digits.textContent = clockText(time)
     bar.style.transform = `scaleX(${progress(time, target)})`
@@ -155,8 +154,15 @@ function TargetPicker({ minutes }: { minutes: number }) {
   // Enter closes the popover, so focus goes back to the trigger and the next
   // Space or Enter does not reach Take.
   const [open, setOpen] = useState(false)
+  // The field keeps its node while the target changes, so it never loses
+  // focus to a remount. A preset or a clamped value is written into it.
+  const field = useRef<HTMLInputElement>(null)
+  const choose = (m: number) => {
+    setMinutes(m)
+    if (field.current) field.current.value = String(m)
+  }
   const commit = (value: string) => {
-    if (value.trim() !== "") setMinutes(clampSermonMinutes(Number(value)))
+    if (value.trim() !== "") choose(clampSermonMinutes(Number(value)))
   }
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -177,9 +183,8 @@ function TargetPicker({ minutes }: { minutes: number }) {
           <label htmlFor="sermon-target" className="text-xs font-semibold text-text-2">
             Target in minutes
           </label>
-          {/* Keyed on the target, so a preset shows in the field. */}
           <Input
-            key={minutes}
+            ref={field}
             id="sermon-target"
             name="minutes"
             type="number"
@@ -197,7 +202,7 @@ function TargetPicker({ minutes }: { minutes: number }) {
               type="button"
               aria-pressed={m === minutes}
               aria-label={`${m} minutes`}
-              onClick={() => setMinutes(m)}
+              onClick={() => choose(m)}
               className={
                 m === minutes
                   ? "h-8 rounded-full bg-sel px-3 text-[13px] font-semibold text-sel-text outline-none focus-visible:shadow-focus"

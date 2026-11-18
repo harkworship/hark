@@ -6,7 +6,10 @@ import { elapsed as clockText } from "@/engine/island"
  */
 
 export interface SermonClock {
-  /** When the clock last started running, in ms since the epoch. Null while stopped. */
+  /**
+   * When the clock last started running, in ms on a clock that only moves
+   * forward (performance.now), not the time of day. Null while stopped.
+   */
   startedAt: number | null
   /** Time counted before the last pause. */
   banked: number

@@ -35,7 +35,7 @@ function plural(n: number, one: string, many: string) {
 /** Drop a point, with Undo. Returns false if a rewrite moved it first. */
 function dropPoint(index: number, was: string): boolean {
   const store = useSermonSummaryStore.getState()
-  const before = { paragraphs: store.paragraphs, mine: store.mine }
+  const before = { paragraphs: store.paragraphs, mine: store.mine, dropped: store.dropped }
   if (!store.dropPoint(index, was)) return false
   const after = useSermonSummaryStore.getState().paragraphs
   notify.info("Point dropped", {
@@ -112,173 +112,188 @@ export function SummaryPiece() {
     else focusNext.current = Math.min(index, left - 1)
   }
 
+  // The card is a size container. When it is short, as it can be at the
+  // smallest desk size, the whole card scrolls, so no point and no action is
+  // cut off. Taller, only the points scroll, between a fixed header and footer.
   return (
     <div
       data-slot="summary-piece"
-      className="@container flex min-h-0 flex-col overflow-hidden rounded-lg border border-card-edge bg-card"
+      className="[container-type:size] min-h-0 overflow-hidden rounded-lg border border-card-edge bg-card"
     >
-      <div className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-3">
-        <h2 ref={heading} tabIndex={-1} className="text-sm font-semibold text-text outline-none">
-          Sermon summary
-        </h2>
-        <p className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-text-2">
-          {updating && <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 animate-spin" />}
-          <span className="truncate">
-            <StatusText
-              enabled={sermon.enabled}
-              updating={updating}
-              listening={listening}
-              lastUpdatedAt={sermon.lastUpdatedAt}
-              words={sermon.wordsHeard}
-            />
-          </span>
-        </p>
-        <p className="hidden shrink-0 text-xs text-text-3 @[36rem]:block">
-          Rewrites at most once a minute as new words come in.
-        </p>
-      </div>
-
-      {sermon.status === "error" && (
-        <div className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2">
-          <p className="flex-1 text-sm text-warning">
-            Couldn't rewrite just now. Your points are unchanged.
+      <div
+        data-part="body"
+        className="flex h-full flex-col [@container(height<20rem)]:overflow-y-auto"
+      >
+        <div className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-3 [@container(height<20rem)]:py-2">
+          <h2 ref={heading} tabIndex={-1} className="text-sm font-semibold text-text outline-none">
+            Sermon summary
+          </h2>
+          <p className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-text-2">
+            {updating && (
+              <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 animate-spin" />
+            )}
+            <span className="truncate">
+              <StatusText
+                enabled={sermon.enabled}
+                updating={updating}
+                listening={listening}
+                lastUpdatedAt={sermon.lastUpdatedAt}
+                words={sermon.wordsHeard}
+              />
+            </span>
           </p>
-          <Button variant="outline" size="xs" onClick={sermon.refreshNow}>
-            Try again
-          </Button>
+          <p className="hidden shrink-0 text-xs text-text-3 @[36rem]:block">
+            Rewrites at most once a minute as new words come in.
+          </p>
         </div>
-      )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-        {!sermon.enabled && count === 0 && !gone ? (
-          <div className="flex h-full flex-col items-start justify-center gap-3">
-            <p className="max-w-prose text-sm text-text-2">
-              Turn on Sermon to listen and write the main points as the preacher speaks.
+        {sermon.status === "error" && (
+          <div className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2">
+            <p className="flex-1 text-sm text-warning">
+              Couldn't rewrite just now. Your points are unchanged.
             </p>
-            <Button size="sm" onClick={sermon.toggle}>
-              <SparklesIcon />
-              Turn on Sermon
+            <Button variant="outline" size="xs" onClick={sermon.refreshNow}>
+              Try again
             </Button>
           </div>
-        ) : count === 0 && !gone ? (
-          <FirstPoints updating={updating} listening={listening} />
-        ) : (
-          <ol aria-label="Points" className="flex flex-col gap-2">
-            {/* Keyed by place, so a rewrite under an open editor keeps what was
+        )}
+
+        <div
+          data-part="points"
+          className="min-h-0 flex-1 overflow-y-auto px-4 py-3 [@container(height<20rem)]:flex-none [@container(height<20rem)]:overflow-visible [@container(height<20rem)]:py-2"
+        >
+          {!sermon.enabled && count === 0 && !gone ? (
+            <div className="flex h-full flex-col items-start justify-center gap-3">
+              <p className="max-w-prose text-sm text-text-2">
+                Turn on Sermon to listen and write the main points as the preacher speaks.
+              </p>
+              <Button size="sm" onClick={sermon.toggle}>
+                <SparklesIcon />
+                Turn on Sermon
+              </Button>
+            </div>
+          ) : count === 0 && !gone ? (
+            <FirstPoints updating={updating} listening={listening} />
+          ) : (
+            <ol aria-label="Points" className="flex flex-col gap-2">
+              {/* Keyed by place, so a rewrite under an open editor keeps what was
                 typed. The row for a point that has gone is in the same list with
                 the same key, for the same reason. */}
-            {sermon.paragraphs
-              .map((text, i) => (
-                <li key={i} className="flex items-start gap-3 rounded-md bg-inset px-3 py-2.5">
-                  <span
-                    aria-hidden
-                    className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-control text-xs font-semibold text-text tabular-nums"
-                  >
-                    {i + 1}
-                  </span>
-                  {editing?.index === i ? (
-                    <PointEditor
-                      number={i + 1}
-                      initial={text}
-                      note={
-                        editing.moved
-                          ? "Hark rewrote this point while you typed. Save again to put your wording in its place."
-                          : undefined
-                      }
-                      onSave={save}
-                      onCancel={() => close(i)}
-                    />
-                  ) : (
-                    <>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm leading-relaxed text-text">{text}</p>
-                        {sermon.mine[i] && (
-                          <span className="mt-1 inline-block rounded-full bg-control px-2 py-0.5 text-[11px] font-semibold text-text-2">
-                            Your wording
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex shrink-0 gap-1">
-                        <Button
-                          ref={editRef(i)}
-                          variant="outline"
-                          size="xs"
-                          aria-label={`Edit point ${i + 1}`}
-                          disabled={editing !== null}
-                          onClick={() => setEditing({ index: i, was: text, moved: false })}
-                        >
-                          Edit
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="xs"
-                          aria-label={`Drop point ${i + 1}`}
-                          disabled={editing !== null}
-                          onClick={() => drop(i, text)}
-                        >
-                          Drop
-                        </Button>
-                      </div>
-                    </>
-                  )}
-                </li>
-              ))
-              .concat(
-                gone ? (
-                  <li
-                    key={editing.index}
-                    className="flex items-start gap-3 rounded-md bg-inset px-3 py-2.5"
-                  >
+              {sermon.paragraphs
+                .map((text, i) => (
+                  <li key={i} className="flex items-start gap-3 rounded-md bg-inset px-3 py-2.5">
                     <span
                       aria-hidden
                       className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-control text-xs font-semibold text-text tabular-nums"
                     >
-                      {count + 1}
+                      {i + 1}
                     </span>
-                    <PointEditor
-                      number={count + 1}
-                      initial={editing.was}
-                      note="Hark rewrote the summary and this point is gone. Save to add your wording as a new point."
-                      onSave={save}
-                      onCancel={() => close(count - 1)}
-                    />
+                    {editing?.index === i ? (
+                      <PointEditor
+                        number={i + 1}
+                        initial={text}
+                        note={
+                          editing.moved
+                            ? "Hark rewrote this point while you typed. Save again to put your wording in its place."
+                            : undefined
+                        }
+                        onSave={save}
+                        onCancel={() => close(i)}
+                      />
+                    ) : (
+                      <>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm leading-relaxed text-text">{text}</p>
+                          {sermon.mine[i] && (
+                            <span className="mt-1 inline-block rounded-full bg-control px-2 py-0.5 text-[11px] font-semibold text-text-2">
+                              Your wording
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 gap-1">
+                          <Button
+                            ref={editRef(i)}
+                            variant="outline"
+                            size="xs"
+                            aria-label={`Edit point ${i + 1}`}
+                            disabled={editing !== null}
+                            onClick={() => setEditing({ index: i, was: text, moved: false })}
+                          >
+                            Edit
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            aria-label={`Drop point ${i + 1}`}
+                            disabled={editing !== null}
+                            onClick={() => drop(i, text)}
+                          >
+                            Drop
+                          </Button>
+                        </div>
+                      </>
+                    )}
                   </li>
-                ) : (
-                  []
-                ),
-              )}
-          </ol>
-        )}
-      </div>
+                ))
+                .concat(
+                  gone ? (
+                    <li
+                      key={editing.index}
+                      className="flex items-start gap-3 rounded-md bg-inset px-3 py-2.5"
+                    >
+                      <span
+                        aria-hidden
+                        className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-control text-xs font-semibold text-text tabular-nums"
+                      >
+                        {count + 1}
+                      </span>
+                      <PointEditor
+                        number={count + 1}
+                        initial={editing.was}
+                        note="Hark rewrote the summary and this point is gone. Save to add your wording as a new point."
+                        onSave={save}
+                        onCancel={() => close(count - 1)}
+                      />
+                    </li>
+                  ) : (
+                    []
+                  ),
+                )}
+            </ol>
+          )}
+        </div>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-4 py-3">
-        <p className="mr-auto text-sm text-text-2">
-          {count === 0
-            ? "No points yet."
-            : `${plural(count, "point is", "points are")} ready to send.`}
-        </p>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={sermon.refreshNow}
-          disabled={updating || sermon.wordsHeard === 0}
-        >
-          <RefreshCwIcon />
-          Rewrite now
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => void sermon.exportSummary()}
-          disabled={count === 0}
-        >
-          <DownloadIcon />
-          Save summary
-        </Button>
-        <Button size="sm" onClick={sermon.present} disabled={count === 0}>
-          <MonitorUpIcon />
-          {count === 0 ? "Send to Preview" : `Send ${plural(count, "point", "points")} to Preview`}
-        </Button>
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-4 py-3 [@container(height<20rem)]:py-2">
+          <p className="mr-auto text-sm text-text-2">
+            {count === 0
+              ? "No points yet."
+              : `${plural(count, "point is", "points are")} ready to send.`}
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={sermon.refreshNow}
+            disabled={updating || sermon.wordsHeard === 0}
+          >
+            <RefreshCwIcon />
+            Rewrite now
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void sermon.exportSummary()}
+            disabled={count === 0}
+          >
+            <DownloadIcon />
+            Save summary
+          </Button>
+          <Button size="sm" onClick={sermon.present} disabled={count === 0}>
+            <MonitorUpIcon />
+            {count === 0
+              ? "Send to Preview"
+              : `Send ${plural(count, "point", "points")} to Preview`}
+          </Button>
+        </div>
       </div>
     </div>
   )
