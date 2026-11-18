@@ -1,0 +1,279 @@
+/** Small Studio form controls: slider rows, number fields, a stepper and tiles. */
+import { useId, useState, type ReactNode } from "react"
+import { MinusIcon, PlusIcon } from "lucide-react"
+import { Slider } from "@/components/ui/slider"
+import { Switch } from "@/components/ui/switch"
+import { cn } from "@/lib/utils"
+
+const MINUS = "−"
+
+/** Show a number with a true minus sign. */
+function signed(n: number): string {
+  return n < 0 ? `${MINUS}${Math.abs(n)}` : String(n)
+}
+
+/**
+ * A labelled slider. `onStart` runs once before a drag or key press so the
+ * caller can take one undo step, then `onChange` runs live without history.
+ */
+export function SliderRow({
+  label,
+  value,
+  min,
+  max,
+  step = 1,
+  unit = "",
+  centre,
+  onStart,
+  onChange,
+}: {
+  label: string
+  value: number
+  min: number
+  max: number
+  step?: number
+  unit?: string
+  /** Draw a tick at this value, for sliders that run both ways from zero. */
+  centre?: number
+  onStart: () => void
+  onChange: (v: number) => void
+}) {
+  const id = useId()
+  return (
+    <div className="mt-3">
+      <div className="mb-1.5 flex items-center justify-between text-[14px]">
+        <span id={id} className="text-text-2">
+          {label}
+        </span>
+        <span className="text-text tabular-nums">
+          {signed(Math.round(value * 10) / 10)}
+          {unit}
+        </span>
+      </div>
+      <div
+        className="relative"
+        onPointerDownCapture={onStart}
+        onKeyDownCapture={(e) =>
+          e.key.startsWith("Arrow") ||
+          e.key === "Home" ||
+          e.key === "End" ||
+          e.key.startsWith("Page")
+            ? onStart()
+            : undefined
+        }
+      >
+        {centre !== undefined && (
+          <span
+            aria-hidden
+            className="absolute top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded bg-text-3"
+            style={{ left: `${((centre - min) / (max - min)) * 100}%` }}
+          />
+        )}
+        <Slider
+          aria-labelledby={id}
+          value={[value]}
+          min={min}
+          max={max}
+          step={step}
+          onValueChange={(v) => onChange(v[0])}
+        />
+      </div>
+    </div>
+  )
+}
+
+/** A number box that commits on Enter or blur. Arrow keys step it (Shift for 10). */
+export function NumberField({
+  label,
+  value,
+  onCommit,
+  unit,
+  min,
+  max,
+  className,
+}: {
+  label: string
+  value: number
+  onCommit: (v: number) => void
+  unit?: string
+  min?: number
+  max?: number
+  className?: string
+}) {
+  const shown = String(Math.round(value))
+  const [draft, setDraft] = useState(shown)
+  const [seen, setSeen] = useState(shown)
+  if (shown !== seen) {
+    setSeen(shown)
+    setDraft(shown)
+  }
+  const clamp = (n: number) => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, n))
+  const commit = (raw: string) => {
+    const n = Number(raw.replace(MINUS, "-"))
+    if (Number.isFinite(n)) onCommit(clamp(Math.round(n)))
+    else setDraft(shown)
+  }
+  return (
+    <label className={cn("flex h-10 items-center gap-2 rounded-full bg-control px-3", className)}>
+      <span className="text-[13px] text-text-3">{label}</span>
+      <input
+        inputMode="numeric"
+        value={draft}
+        aria-label={label}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={(e) => commit(e.target.value)}
+        onKeyDown={(e) => {
+          e.stopPropagation()
+          if (e.key === "Enter") commit(e.currentTarget.value)
+          if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.preventDefault()
+            const n = clamp(
+              Math.round(value) + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1),
+            )
+            onCommit(n)
+          }
+        }}
+        className="h-full min-w-0 flex-1 bg-transparent text-[14px] text-text tabular-nums outline-none"
+      />
+      {unit && <span className="text-[13px] text-text-3">{unit}</span>}
+    </label>
+  )
+}
+
+/** − value + with an editable middle. */
+export function Stepper({
+  label,
+  value,
+  step = 1,
+  min,
+  max,
+  onChange,
+  format = (v) => String(v),
+}: {
+  label: string
+  value: number
+  step?: number
+  min: number
+  max: number
+  onChange: (v: number) => void
+  format?: (v: number) => string
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const clamp = (n: number) => Math.min(max, Math.max(min, n))
+  const commit = () => {
+    if (draft === null) return
+    const n = Number(draft)
+    if (Number.isFinite(n) && n > 0) onChange(clamp(Math.round(n)))
+    setDraft(null)
+  }
+  return (
+    <div
+      className="flex h-10 items-center rounded-full bg-control-hover/60"
+      role="group"
+      aria-label={label}
+    >
+      <button
+        type="button"
+        aria-label={`Smaller ${label.toLowerCase()}`}
+        disabled={value <= min}
+        onClick={() => onChange(clamp(value - step))}
+        className="flex size-10 items-center justify-center rounded-full outline-none hover:bg-control-hover focus-visible:shadow-focus disabled:opacity-40"
+      >
+        <MinusIcon className="size-4" />
+      </button>
+      <input
+        aria-label={label}
+        inputMode="numeric"
+        value={draft ?? format(value)}
+        onFocus={(e) => {
+          setDraft(String(value))
+          e.currentTarget.select()
+        }}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          e.stopPropagation()
+          if (e.key === "Enter") e.currentTarget.blur()
+          if (e.key === "Escape") {
+            setDraft(null)
+            e.currentTarget.blur()
+          }
+        }}
+        className="h-full w-10 bg-transparent text-center text-[14px] text-text tabular-nums outline-none"
+      />
+      <button
+        type="button"
+        aria-label={`Bigger ${label.toLowerCase()}`}
+        disabled={value >= max}
+        onClick={() => onChange(clamp(value + step))}
+        className="flex size-10 items-center justify-center rounded-full outline-none hover:bg-control-hover focus-visible:shadow-focus disabled:opacity-40"
+      >
+        <PlusIcon className="size-4" />
+      </button>
+    </div>
+  )
+}
+
+/** A square preset tile with a caption. Chalk ring when picked. */
+export function Tile({
+  label,
+  on,
+  onClick,
+  children,
+  className,
+}: {
+  label: string
+  on?: boolean
+  onClick: () => void
+  children: ReactNode
+  className?: string
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={cn(
+        "group flex flex-col items-center gap-1.5 rounded-tile outline-none focus-visible:shadow-focus",
+        className,
+      )}
+    >
+      <span
+        className={cn(
+          "flex aspect-square w-full items-center justify-center overflow-hidden rounded-[18px] bg-control ring-offset-2 ring-offset-surface group-hover:bg-control-hover",
+          on && "ring-2 ring-chalk",
+        )}
+      >
+        {children}
+      </span>
+      <span className={cn("text-[13px] text-text-2", on && "font-semibold text-text")}>
+        {label}
+      </span>
+    </button>
+  )
+}
+
+export function SwitchRow({
+  label,
+  checked,
+  onChange,
+  helper,
+}: {
+  label: string
+  checked: boolean
+  onChange: (v: boolean) => void
+  helper?: string
+}) {
+  const id = useId()
+  return (
+    <div className="mt-4">
+      <div className="flex items-center justify-between gap-3">
+        <label htmlFor={id} className="text-[14px] text-text">
+          {label}
+        </label>
+        <Switch id={id} checked={checked} onCheckedChange={onChange} />
+      </div>
+      {helper && <p className="mt-1.5 text-[13px] text-text-3">{helper}</p>}
+    </div>
+  )
+}

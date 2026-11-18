@@ -96,6 +96,14 @@ interface SlideElementBase {
   zIndex: number
   /** Entrance build animation (absent / "none" = appears with the slide). */
   animation?: ElementAnimation
+  /** Locked elements can't be moved, resized or rotated on the canvas. */
+  locked?: boolean
+  /** Hidden elements stay in the layer list but don't render anywhere. */
+  hidden?: boolean
+  /** Elements that share a group id select and move together. */
+  groupId?: string
+  /** Optional name shown in the layer list. */
+  name?: string
 }
 
 /**
@@ -153,6 +161,53 @@ export interface TextElement extends SlideElementBase {
   list?: "none" | "bullet" | "number"
   shadow?: SlideShadow | null
   outline?: { color: string; width: number } | null
+  /** A preset look from the Effects panel. When set it replaces `shadow` and `outline`. */
+  effect?: TextEffect | null
+}
+
+export type TextEffectType =
+  | "none"
+  | "shadow"
+  | "lift"
+  | "glow"
+  | "outline"
+  | "hollow"
+  | "echo"
+  | "neon"
+
+export interface TextEffect {
+  type: TextEffectType
+  /** 0 to 100. */
+  intensity: number
+  /** Effect colour. Falls back to a sensible default per effect. */
+  color?: string
+}
+
+/** The visible part of an image, as fractions of the original picture (0 to 1). */
+export interface ImageCrop {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export type ImageFilterType =
+  | "none"
+  | "warm"
+  | "cool"
+  | "mono"
+  | "fade"
+  | "vivid"
+  | "dusk"
+  | "film"
+  | "bright"
+
+/** Quick adjustments. Brightness and contrast run from -100 to 100, blur and vignette 0 to 100. */
+export interface ImageAdjust {
+  brightness: number
+  contrast: number
+  blur: number
+  vignette: number
 }
 
 export interface ImageElement extends SlideElementBase {
@@ -160,6 +215,14 @@ export interface ImageElement extends SlideElementBase {
   /** Embedded base64 data URL or media-library asset URL. */
   src: string
   fit: "cover" | "contain" | "stretch"
+  /** Size of the original picture in pixels. Crop math needs it. */
+  natural?: { w: number; h: number }
+  crop?: ImageCrop | null
+  filter?: { type: ImageFilterType; strength: number } | null
+  adjust?: ImageAdjust | null
+  frame?: "none" | "circle" | "rounded" | "arch"
+  flipX?: boolean
+  flipY?: boolean
 }
 
 export interface VideoElement extends SlideElementBase {
@@ -202,6 +265,8 @@ export interface Slide {
   elements: SlideElement[]
   /** Per-slide transition override. Falls back to the master, then theme, then global. */
   transition?: TransitionSpec
+  /** Hidden slides stay in the deck but are skipped in the service and on air. */
+  hidden?: boolean
 }
 
 /**
@@ -244,7 +309,12 @@ export interface Presentation {
   source?: PptxSource
   createdAt: number
   updatedAt: number
+  /** Format version. Decks saved before the Studio have none. */
+  version?: number
 }
+
+/** The current saved deck format. */
+export const PRESENTATION_VERSION = 2
 
 /** A reusable presentation theme, which is a saved master. */
 export interface PresentationTheme {
