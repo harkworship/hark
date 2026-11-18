@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import { EmptyState } from "@/components/ui/empty-state"
 import {
   ImagePlusIcon,
   FilmIcon,
@@ -209,16 +210,26 @@ export function MediaTab() {
       </div>
 
       {items.length === 0 ? (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-          <ImageIcon className="size-6 text-muted-foreground/50" />
-          <p className="text-xs text-muted-foreground">
-            No media yet. Import images or videos to show them live.
-          </p>
-        </div>
+        <EmptyState
+          icon={ImageIcon}
+          title="No media yet"
+          detail="Add images or videos to show them during a service."
+        >
+          <Button variant="secondary" onClick={() => void importFiles()}>
+            <ImagePlusIcon />
+            Add media
+          </Button>
+        </EmptyState>
       ) : shown.length === 0 ? (
-        <p className="p-6 text-center text-xs text-muted-foreground">
-          No {filter === "video" ? "videos" : "images"} in the library yet.
-        </p>
+        <EmptyState
+          icon={filter === "video" ? FilmIcon : ImageIcon}
+          title={filter === "video" ? "No videos yet" : "No images yet"}
+          detail="The library has media of the other kind."
+        >
+          <Button variant="secondary" onClick={() => setFilter("all")}>
+            Show all media
+          </Button>
+        </EmptyState>
       ) : view === "list" || view === "tiles" ? (
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
           <div className={cn("grid gap-1.5", view === "tiles" ? GRID_COLS.tiles : "grid-cols-1")}>

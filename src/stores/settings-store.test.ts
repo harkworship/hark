@@ -69,6 +69,32 @@ describe("settings store", () => {
     expect(mockGet).not.toHaveBeenCalledWith("autoMode")
   })
 
+  it("hydrate leaves first launch setup to do on a fresh install", async () => {
+    mockGet.mockResolvedValue(null)
+
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+    expect(useSettingsStore.getState().tourOffered).toBe(false)
+  })
+
+  it("hydrate counts setup as done when a mic or Deepgram key is already saved", async () => {
+    for (const [key, value] of [
+      ["audioDeviceId", "usb-mic"],
+      ["deepgramApiKey", "dg-key"],
+    ]) {
+      vi.resetModules()
+      // An earlier save may have stored setup as not done alongside the key.
+      mockGet.mockImplementation(async (k: string) =>
+        k === key ? value : k === "setupDone" ? false : null,
+      )
+      const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+      await hydrateSettings()
+      expect(useSettingsStore.getState().setupDone).toBe(true)
+    }
+  })
+
   it("hydrate with no persisted values falls back to defaults", async () => {
     mockGet.mockResolvedValue(null)
 

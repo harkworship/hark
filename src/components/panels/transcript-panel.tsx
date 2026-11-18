@@ -1,7 +1,17 @@
 import { PanelHeader } from "@/components/ui/panel-header"
 import { LevelMeter } from "@/components/ui/level-meter"
 import { Button } from "@/components/ui/button"
-import { MicIcon, MicOffIcon, SparklesIcon, RefreshCwIcon, MonitorUpIcon } from "lucide-react"
+import {
+  MessageSquareTextIcon,
+  MicIcon,
+  MicOffIcon,
+  SparklesIcon,
+  RefreshCwIcon,
+  MonitorUpIcon,
+} from "lucide-react"
+import { EmptyState } from "@/components/ui/empty-state"
+import { useSetup } from "@/lib/first-launch"
+import { useSettingsStore } from "@/stores/settings-store"
 import { cn } from "@/lib/utils"
 import { useTranscriptStore } from "@/stores"
 import { useTranscription } from "@/hooks/use-transcription"
@@ -71,6 +81,9 @@ export function TranscriptPanel() {
   const { segments, isTranscribing, connectionStatus, startTranscription, stopTranscription } =
     useTranscription()
   const hasPartial = useTranscriptStore((s) => s.currentPartial.length > 0)
+  const setupDone = useSettingsStore((s) => s.setupDone)
+  const setupHidden = useSetup((s) => s.hidden)
+  const setupPending = !setupDone && !setupHidden
   // A start still connecting counts, so the operator can cancel it.
   const listening = isTranscribing || connectionStatus === "connecting"
 
@@ -111,11 +124,28 @@ export function TranscriptPanel() {
       </PanelHeader>
 
       <div ref={followTranscript} className="relative min-h-0 flex-1 overflow-y-auto">
-        <div className="flex flex-col gap-2 p-3">
+        <div
+          className={cn(
+            "flex flex-col gap-2 p-3",
+            segments.length === 0 && !hasPartial && "h-full",
+          )}
+        >
           <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-linear-to-b from-card to-transparent" />
 
-          {segments.length === 0 && !hasPartial && !listening && (
-            <p className="text-sm text-muted-foreground">Click "Start transcribing" to begin</p>
+          {segments.length === 0 && !hasPartial && (
+            <EmptyState
+              compact
+              icon={MessageSquareTextIcon}
+              {...(listening
+                ? { title: "Waiting for words", detail: "What the speaker says appears here." }
+                : setupPending
+                  ? { title: "Not listening yet", detail: "Finish setup to begin." }
+                  : {
+                      title: "Not listening",
+                      detail:
+                        "Press Start transcribing below, and what the speaker says appears here.",
+                    })}
+            />
           )}
 
           {/* Older segments fade out. */}

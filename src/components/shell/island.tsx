@@ -9,6 +9,8 @@ import {
   InfoIcon,
   LoaderIcon,
   MicIcon,
+  TriangleAlertIcon,
+  TvIcon,
   XIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -20,6 +22,7 @@ import { cn } from "@/lib/utils"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import { useUiStore } from "@/stores/ui-store"
 import type { ScheduleItem } from "@/types"
 
 /**
@@ -30,7 +33,16 @@ import type { ScheduleItem } from "@/types"
 export function Island() {
   const hasHeard = useIsland((s) => s.heard.length > 0)
   const problemOpen = useIsland((s) => s.problem?.open ?? false)
-  const body = problemOpen ? <ProblemCard /> : hasHeard ? <HeardCard /> : null
+  const lostOpen = useIsland((s) => s.screenLost?.open ?? false)
+  const urgent = problemOpen || lostOpen
+  const body = urgent ? (
+    <>
+      {problemOpen && <ProblemCard />}
+      {lostOpen && <ScreenLostCard />}
+    </>
+  ) : hasHeard ? (
+    <HeardCard />
+  ) : null
 
   // The status row stays in the flow, so the top bar keeps room for it alone.
   // The dark card behind it is positioned, and when it opens it widens and
@@ -44,7 +56,7 @@ export function Island() {
       <StatusRow />
       <div
         data-open={body ? "" : undefined}
-        data-heard={!problemOpen && hasHeard ? "" : undefined}
+        data-heard={!urgent && hasHeard ? "" : undefined}
         className={cn(
           "absolute top-0 left-1/2 -z-10 h-full w-full min-w-full -translate-x-1/2 rounded-[26px] border border-card-edge bg-ink shadow-[0_8px_24px_#0000004d]",
           "data-open:h-auto data-open:w-[min(640px,calc(100vw-32px))] data-open:rounded-3xl",
@@ -74,7 +86,7 @@ function StatusRow() {
         <Hearing />
         <Editing />
       </span>
-      <AirPill />
+      <AirOrLost />
       <span className="flex min-w-0 items-center gap-3">
         <UndoEdit />
         <ServiceClock />
@@ -90,6 +102,7 @@ function Hearing() {
   const listening = useTranscriptStore((s) => s.isTranscribing)
   const connecting = useTranscriptStore((s) => s.connectionStatus === "connecting")
   const problem = useIsland((s) => s.problem)
+  const screenLost = useIsland((s) => s.screenLost !== null)
 
   if (problem) {
     return (
@@ -106,7 +119,7 @@ function Hearing() {
         <>
           <LevelMeter tone="hear" bars={10} className="items-center" />
           <span className="text-sm font-semibold whitespace-nowrap">
-            {listening ? "Listening" : "Connecting…"}
+            {listening ? (screenLost ? "Still listening" : "Listening") : "Connecting…"}
           </span>
         </>
       ) : (
@@ -212,6 +225,27 @@ function itemLabel(item: ScheduleItem | null): string {
   if (item.kind === "scripture") return item.reference
   if (item.kind === "media") return item.media.name
   return item.title
+}
+
+/** A lost screen takes the pill's place, since what is on air may not be showing. */
+function AirOrLost() {
+  const lost = useIsland((s) => s.screenLost)
+  if (!lost) return <AirPill />
+  return (
+    <button
+      type="button"
+      aria-expanded={lost.open}
+      title={lost.open ? "Hide details" : "Show details"}
+      onClick={island.toggleScreenLost}
+      className="flex h-9 min-w-0 cursor-pointer items-center gap-2 rounded-full border-2 border-warning px-3.5 text-sm font-semibold whitespace-nowrap outline-none focus-visible:shadow-focus"
+    >
+      <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
+      Screen lost
+      <span className="max-w-40 truncate font-medium" title={lost.name}>
+        {lost.name}
+      </span>
+    </button>
+  )
 }
 
 /** On air with what, off air, or blank with something held to come back. */
@@ -333,6 +367,64 @@ function ProblemCard() {
         <ChevronUpIcon />
         Hide
       </Button>
+    </div>
+  )
+}
+
+/**
+ * A screen's display went away. Hark can't see what the room sees now, so it
+ * says what it last sent and how to get the screen back.
+ */
+function ScreenLostCard() {
+  const lost = useIsland((s) => s.screenLost)
+  if (!lost) return null
+
+  return (
+    <div role="alert" className="mx-4 flex flex-col gap-3 border-t border-hairline py-4">
+      <div className="flex items-start gap-3">
+        <TriangleAlertIcon aria-hidden className="mt-0.5 size-5 shrink-0 text-warning" />
+        <div className="min-w-0 flex-1">
+          <p className="font-display text-lg leading-tight font-semibold text-warning">
+            {lost.name} is disconnected
+          </p>
+          <p className="text-sm text-text-2">
+            New content will not reach it. Hark can&apos;t tell what it is showing.
+          </p>
+          <p className="mt-1 text-sm text-text-2">
+            Check the cable and that the {lost.screen === "live" ? "projector" : "stage screen"} is
+            on, then choose the screen again.
+          </p>
+        </div>
+      </div>
+      <div className="flex items-center gap-3">
+        {lost.lastSent && (
+          <div className="flex min-w-0 items-center gap-3 opacity-70">
+            <span
+              aria-hidden
+              className="flex h-10 w-16 shrink-0 flex-col justify-center gap-1 rounded-md border border-hairline bg-control px-3"
+            >
+              <span className="h-0.5 rounded-full bg-text-3" />
+              <span className="h-0.5 w-3/4 rounded-full bg-text-3" />
+            </span>
+            <span className="flex min-w-0 flex-col leading-tight">
+              <span className="text-xs text-text-2">Last sent, may not be showing</span>
+              <span className="truncate text-sm font-semibold" title={lost.lastSent}>
+                {lost.lastSent}
+              </span>
+            </span>
+          </div>
+        )}
+        <span className="ml-auto flex shrink-0 gap-2">
+          <Button onClick={() => useUiStore.getState().openScreens("output")}>
+            <TvIcon />
+            Choose screen
+          </Button>
+          <Button variant="secondary" onClick={island.toggleScreenLost}>
+            <ChevronUpIcon />
+            Hide details
+          </Button>
+        </span>
+      </div>
     </div>
   )
 }

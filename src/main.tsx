@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core"
 
 import "./index.css"
 import App from "./App"
+import { CrashCard } from "@/components/crash-card"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { hydrateSettings } from "@/stores/settings-store"
@@ -75,7 +76,9 @@ invoke("stop_transcription")
     flushSync(() =>
       root.render(
         <StrictMode>
-          <ErrorBoundary>
+          <ErrorBoundary
+            fallback={(error, stack) => <CrashCard error={error} componentStack={stack} />}
+          >
             <TooltipProvider>
               <App />
             </TooltipProvider>

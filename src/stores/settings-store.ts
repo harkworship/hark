@@ -63,6 +63,10 @@ interface SettingsState {
   summaryModel: string
   /** How long the sermon should run, in whole minutes. The Sermon timer warns near it. */
   sermonTargetMinutes: number
+  /** First launch setup is finished, or was never needed, so it never shows again. */
+  setupDone: boolean
+  /** The tour has offered itself once after setup. Help in Settings still starts it. */
+  tourOffered: boolean
 
   setDeepgramApiKey: (key: string | null) => void
   setOpenaiApiKey: (key: string | null) => void
@@ -82,6 +86,8 @@ interface SettingsState {
   setOpenrouterApiKey: (key: string | null) => void
   setSummaryModel: (model: string) => void
   setSermonTargetMinutes: (minutes: number) => void
+  setSetupDone: (done: boolean) => void
+  setTourOffered: (offered: boolean) => void
 }
 
 export const useSettingsStore = create<SettingsState>((set) => ({
@@ -103,6 +109,8 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   openrouterApiKey: null,
   summaryModel: "anthropic/claude-haiku-4.5",
   sermonTargetMinutes: DEFAULT_SERMON_MINUTES,
+  setupDone: false,
+  tourOffered: false,
 
   setDeepgramApiKey: (deepgramApiKey) => set({ deepgramApiKey }),
   setOpenaiApiKey: (openaiApiKey) => set({ openaiApiKey }),
@@ -132,6 +140,8 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setSermonTargetMinutes: (minutes) => {
     if (Number.isFinite(minutes)) set({ sermonTargetMinutes: clampSermonMinutes(minutes) })
   },
+  setSetupDone: (setupDone) => set({ setupDone }),
+  setTourOffered: (tourOffered) => set({ tourOffered }),
 }))
 
 const PERSISTED_KEYS = [
@@ -152,6 +162,8 @@ const PERSISTED_KEYS = [
   "openrouterApiKey",
   "summaryModel",
   "sermonTargetMinutes",
+  "setupDone",
+  "tourOffered",
 ] as const satisfies readonly (keyof SettingsState)[]
 
 let tauriStore: Store | null = null
@@ -185,6 +197,12 @@ export function hydrateSettings(): Promise<void> {
       }
       if (patch.sermonTargetMinutes !== undefined) {
         patch.sermonTargetMinutes = clampSermonMinutes(patch.sermonTargetMinutes)
+      }
+      // First launch setup is for a fresh install: no mic chosen and no
+      // Deepgram key. A copy of Hark that already has either skips it, even
+      // if an earlier save stored setup as not done.
+      if (!patch.setupDone && (patch.audioDeviceId || patch.deepgramApiKey)) {
+        patch.setupDone = true
       }
       if (Object.keys(patch).length > 0) {
         useSettingsStore.setState(patch)

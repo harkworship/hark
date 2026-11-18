@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react"
 
 /**
- * The island at the top of the window: what Hark heard, short notices and
- * the one standing problem (the mic). It is a plain store, so engine code can
+ * The island at the top of the window: what Hark heard, short notices, the
+ * standing mic problem and a lost screen. It is a plain store, so engine code can
  * write to it without React, and each part of the island subscribes only to
  * the slice it shows.
  */
@@ -49,6 +49,17 @@ export interface Problem {
   open: boolean
 }
 
+/** A screen window whose display went away while it was showing. */
+export interface ScreenLost {
+  screen: "live" | "stage"
+  /** The display's name as the Screens dialog lists it. */
+  name: string
+  /** What was on air when it went, if anything. */
+  lastSent: string | null
+  /** False once the operator hides the details down to the status row. */
+  open: boolean
+}
+
 export interface IslandState {
   /** Newest first. */
   heard: Heard[]
@@ -58,6 +69,7 @@ export interface IslandState {
   hidesAt: number
   notice: Notice | null
   problem: Problem | null
+  screenLost: ScreenLost | null
   /** When listening first started, in ms since the epoch. 0 before that. */
   serviceStart: number
 }
@@ -80,6 +92,7 @@ const EMPTY: IslandState = {
   hidesAt: 0,
   notice: null,
   problem: null,
+  screenLost: null,
   serviceStart: 0,
 }
 
@@ -177,6 +190,29 @@ export const island = {
   /** Hide the problem down to the status row, or open it again. */
   toggleProblem() {
     if (state.problem) set({ problem: { ...state.problem, open: !state.problem.open } })
+  },
+
+  /** A screen's display went away, or null once it is back or closed. */
+  setScreenLost(lost: Omit<ScreenLost, "open"> | null) {
+    const was = state.screenLost
+    if (!lost) {
+      if (was) set({ screenLost: null })
+      return
+    }
+    // The same loss reported again keeps the operator's choice to hide it.
+    const same = was?.screen === lost.screen && was.name === lost.name
+    set({
+      screenLost: {
+        ...lost,
+        lastSent: same ? was.lastSent : lost.lastSent,
+        open: same ? was.open : true,
+      },
+    })
+  },
+
+  /** Hide the lost screen's details down to the status row, or open them again. */
+  toggleScreenLost() {
+    if (state.screenLost) set({ screenLost: { ...state.screenLost, open: !state.screenLost.open } })
   },
 
   /** Listening started. The service clock counts from the first time. */

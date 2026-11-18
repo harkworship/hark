@@ -6,6 +6,7 @@ import { startMicWatch } from "./mic"
 import { startOutputEvents } from "./outputs"
 import { startProgramVideo } from "./program-video"
 import { startRemote } from "./remote"
+import { startScreenWatch } from "./screen-watch"
 import { startSermonLoop } from "./sermon"
 import { startSermonTimerLink } from "./sermon-timer"
 import { all, on, reportListenFailures } from "./tauri"
@@ -29,6 +30,7 @@ const parts: Record<string, () => () => void> = {
   keys: startKeymap,
   remote: startRemote,
   outputs: startOutputEvents,
+  "lost screens": startScreenWatch,
   countdown: startCountdownWatch,
   "program video": startProgramVideo,
   // PowerPoint saved an edited deck: re-render it.

@@ -1,0 +1,289 @@
+import { invoke } from "@tauri-apps/api/core"
+import {
+  CheckIcon,
+  ExternalLinkIcon,
+  LockIcon,
+  MicIcon,
+  PlayIcon,
+  SparklesIcon,
+} from "lucide-react"
+import { DeviceSelect, MicMeter } from "@/components/settings/microphone-section"
+import { KeyField } from "@/components/settings/keys-section"
+import { Button } from "@/components/ui/button"
+import { setup, speechReady, tourOffer, useSetup } from "@/lib/first-launch"
+import { tour, useTour } from "@/lib/tour"
+import { cn } from "@/lib/utils"
+import { useAudioStore } from "@/stores/audio-store"
+import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { useSettingsStore } from "@/stores/settings-store"
+
+/**
+ * First launch: a card over the desk with the three things Hark needs before
+ * it can listen. It goes for good once the operator presses Start listening.
+ * Right after that, the tour offers itself once.
+ */
+export function FirstLaunch() {
+  const done = useSettingsStore((s) => s.setupDone)
+  const offered = useSettingsStore((s) => s.tourOffered)
+  const hidden = useSetup((s) => s.hidden)
+  const finished = useSetup((s) => s.finished)
+  const touring = useTour((s) => s.steps !== null)
+  if (touring) return null
+  if (tourOffer(done, offered, finished)) return <TourOffer />
+  if (done || hidden) return null
+  return <Setup />
+}
+
+/** Starts the tour from a setup button. Taking it counts as the one offer. */
+function startTour() {
+  if (tour.start()) useSettingsStore.getState().setTourOffered(true)
+}
+
+function Setup() {
+  const onAir = useBroadcastStore(isOnAir)
+  return (
+    <div className="pointer-events-none absolute inset-x-0 top-16 bottom-0 z-30 flex justify-center overflow-y-auto p-6">
+      <section
+        aria-labelledby="setup-title"
+        data-slot="first-launch"
+        className="pointer-events-auto flex h-fit w-[min(780px,100%)] flex-col gap-6 rounded-card border border-card-edge bg-ink p-8 text-text shadow-[0_12px_32px_#00000066]"
+      >
+        <header className="flex items-start justify-between gap-6">
+          <div className="flex flex-col gap-1">
+            <h2 id="setup-title" className="font-display text-3xl leading-tight font-semibold">
+              Get Hark ready
+            </h2>
+            <p className="text-sm text-text-2">
+              Three steps. You can change all of it later in Settings.
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              variant="outline"
+              disabled={onAir}
+              title={onAir ? "The tour waits until nothing is on air" : undefined}
+              onClick={startTour}
+            >
+              <PlayIcon />
+              Take the tour
+            </Button>
+            <Button variant="ghost" onClick={() => setup.hide()}>
+              Hide for now
+            </Button>
+          </div>
+        </header>
+        <ol className="flex flex-col">
+          <MicStep />
+          <SpeechStep />
+          <ListenStep />
+        </ol>
+      </section>
+    </div>
+  )
+}
+
+function Step({
+  n,
+  title,
+  detail,
+  done = false,
+  locked = false,
+  last = false,
+  children,
+}: {
+  n: number
+  title: string
+  detail: string
+  done?: boolean
+  locked?: boolean
+  last?: boolean
+  children?: React.ReactNode
+}) {
+  return (
+    <li className="grid grid-cols-[32px_minmax(0,1fr)] gap-x-4">
+      <div className="flex flex-col items-center">
+        <span
+          className={cn(
+            "flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold",
+            done ? "bg-chalk text-ink" : "bg-control text-text ring-1 ring-control-line",
+            locked && "text-text-3",
+          )}
+        >
+          {done ? (
+            <CheckIcon className="size-4" aria-label="Done" />
+          ) : locked ? (
+            <LockIcon className="size-4" aria-label="Locked" />
+          ) : (
+            n
+          )}
+        </span>
+        {!last && <span className="mt-2 w-px flex-1 bg-hairline" aria-hidden />}
+      </div>
+      <div className={cn("flex min-w-0 flex-col gap-3", !last && "pb-7")}>
+        <div className="flex flex-col gap-0.5">
+          <h3
+            className={cn(
+              "flex min-h-8 items-center text-base font-semibold",
+              locked ? "text-text-3" : "text-text",
+            )}
+          >
+            {title}
+          </h3>
+          <p className={cn("text-[13px]", locked ? "text-text-3" : "text-text-2")}>{detail}</p>
+        </div>
+        {children}
+      </div>
+    </li>
+  )
+}
+
+/** The chosen mic's name, or the system default's. */
+function useMicName(): string {
+  const id = useSettingsStore((s) => s.audioDeviceId)
+  const devices = useAudioStore((s) => s.devices)
+  if (id === null) return "System default"
+  return devices.find((d) => d.id === id)?.name ?? id
+}
+
+function MicStep() {
+  const choosing = useSetup((s) => s.choosingMic)
+  const chosen = useSetup((s) => s.micChosen)
+  const name = useMicName()
+
+  return (
+    <Step
+      n={1}
+      title="Choose your microphone"
+      detail="Pick the mic nearest the pastor or the sound desk. Speak, and the level bar should move."
+      done={chosen && !choosing}
+    >
+      {choosing ? (
+        <div className="flex flex-col gap-4 rounded-tile bg-control p-5">
+          <DeviceSelect id="setup-mic" aria-label="Microphone" />
+          <MicMeter />
+          <Button className="w-fit" onClick={() => setup.keepMic()}>
+            <CheckIcon />
+            Use this mic
+          </Button>
+        </div>
+      ) : chosen ? (
+        <p className="flex items-center gap-3 text-sm">
+          <span className="min-w-0 truncate font-medium">{name}</span>
+          <Button variant="outline" size="sm" onClick={() => setup.chooseMic()}>
+            Change
+          </Button>
+        </p>
+      ) : (
+        <Button className="w-fit" onClick={() => setup.chooseMic()}>
+          <MicIcon />
+          Choose microphone
+        </Button>
+      )}
+    </Step>
+  )
+}
+
+function SpeechStep() {
+  const chosen = useSetup((s) => s.micChosen)
+  const choosing = useSetup((s) => s.choosingMic)
+  const offline = useSetup((s) => s.offline)
+  const key = useSettingsStore((s) => s.deepgramApiKey)
+  const ready = speechReady(key, offline)
+
+  return (
+    <Step
+      n={2}
+      title="Connect speech recognition"
+      detail="Hark needs a Deepgram key to hear the sermon. Paste it once and it stays on this computer."
+      done={ready}
+    >
+      {offline ? (
+        <p className="text-sm text-text-2">
+          Speech runs on this computer with Whisper. No key needed. You can add a key later in
+          Settings.
+        </p>
+      ) : (
+        <>
+          {/* One Glacier button at a time: Check key waits while the mic step is open. */}
+          <KeyField service="deepgram" quiet={!chosen || choosing} />
+          {!key && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-text-2">
+              <span>Ask whoever set up Hark for your church's Deepgram key.</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => void invoke("open_key_page", { service: "deepgram" })}
+              >
+                <ExternalLinkIcon />
+                Get a key
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setup.useOffline()}>
+                No key? Use speech on this computer
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+    </Step>
+  )
+}
+
+function ListenStep() {
+  const chosen = useSetup((s) => s.micChosen)
+  const choosing = useSetup((s) => s.choosingMic)
+  const offline = useSetup((s) => s.offline)
+  const key = useSettingsStore((s) => s.deepgramApiKey)
+  const ready = chosen && !choosing && speechReady(key, offline)
+
+  return (
+    <Step
+      n={3}
+      title="Press Start listening"
+      detail="The bar at the top lights up. Verses Hark hears are listed in Heard today, ready to show."
+      locked={!ready}
+      last
+    >
+      <div className="flex items-center gap-3">
+        <Button disabled={!ready} onClick={() => setup.finish()}>
+          <MicIcon />
+          Start listening
+        </Button>
+        {!ready && (
+          <span className="text-[13px] text-text-3">Complete steps 1 and 2 to unlock.</span>
+        )}
+      </div>
+    </Step>
+  )
+}
+
+/** Offered once, right after setup. Either answer counts as the offer. */
+function TourOffer() {
+  const onAir = useBroadcastStore(isOnAir)
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-6 z-30 flex justify-center px-6">
+      <section
+        aria-labelledby="tour-offer-title"
+        data-slot="tour-offer"
+        className="pointer-events-auto flex w-[min(560px,100%)] items-center gap-4 rounded-card border border-card-edge bg-ink px-6 py-4 text-text shadow-[0_12px_32px_#00000066]"
+      >
+        <SparklesIcon aria-hidden className="size-6 shrink-0 text-text-2" />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <h2 id="tour-offer-title" className="text-sm font-semibold">
+            Hark is set up
+          </h2>
+          <p className="text-[13px] text-text-2">
+            {onAir
+              ? "The tour can start once nothing is on air."
+              : "Want a short walk around the live screen? About two minutes."}
+          </p>
+        </div>
+        <Button variant="ghost" onClick={() => useSettingsStore.getState().setTourOffered(true)}>
+          Not now
+        </Button>
+        <Button disabled={onAir} onClick={startTour}>
+          Take the tour
+        </Button>
+      </section>
+    </div>
+  )
+}

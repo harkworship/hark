@@ -1,0 +1,221 @@
+import { useCallback, useState } from "react"
+import { ChevronLeftIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { useIsland } from "@/engine/island"
+import { placeCard, tour, useTour, type Box, type Placement, type TourStep } from "@/lib/tour"
+import { cn } from "@/lib/utils"
+
+/**
+ * The tour card and the veil behind it. The desk blurs except the part the
+ * card is about, which keeps a light ring. It steps aside while the island has
+ * a problem to show, and picks up where it was once that is dealt with.
+ */
+export function Tour() {
+  const steps = useTour((s) => s.steps)
+  const at = useTour((s) => s.at)
+  const urgent = useIsland((s) => s.problem !== null || s.screenLost !== null)
+  if (!steps || urgent) return null
+  const step = steps[at]
+  return (
+    <>
+      <p role="status" className="sr-only">
+        Tour, step {at + 1} of {steps.length}: {step.title}
+      </p>
+      <TourStepView key={step.id} step={step} at={at} count={steps.length} />
+    </>
+  )
+}
+
+interface Measured {
+  /** The part, padded for its ring. Null when the card sits in the middle. */
+  ring: Box | null
+  /** Where the blur starts, below the top bar. */
+  veilTop: number
+  place: Placement
+}
+
+const PAD = 6
+
+function measure(root: HTMLElement, step: TourStep): Measured {
+  const card = root.querySelector<HTMLElement>("[data-tour-card]")!
+  const el = document.querySelector(step.target)
+  const view = { width: window.innerWidth, height: window.innerHeight }
+  const bar = document.querySelector('[data-slot="top-bar"]')?.getBoundingClientRect()
+  let ring: Box | null = null
+  if (el && el.getClientRects().length > 0) {
+    el.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+    const r = el.getBoundingClientRect()
+    ring = {
+      left: r.left - PAD,
+      top: r.top - PAD,
+      width: r.width + PAD * 2,
+      height: r.height + PAD * 2,
+    }
+  }
+  const size = { width: card.offsetWidth, height: card.offsetHeight }
+  return { ring, veilTop: bar?.bottom ?? 64, place: placeCard(ring, size, view) }
+}
+
+const FOCUSABLE = "button:not(:disabled)"
+
+function TourStepView({ step, at, count }: { step: TourStep; at: number; count: number }) {
+  const [box, setBox] = useState<Measured | null>(null)
+  const last = at === count - 1
+
+  // Measured once the card is in the page, then again if the window resizes.
+  // Focus moves into the card and stays there until the tour ends.
+  const bind = useCallback(
+    (root: HTMLDivElement | null) => {
+      if (!root) return
+      const again = () => setBox(measure(root, step))
+      again()
+      root.querySelector<HTMLElement>("[data-tour-next]")?.focus()
+      // Once the tour has ended, focus is on its way back and is let go.
+      const keep = (e: FocusEvent) => {
+        if (!useTour.getState().steps) return
+        if (e.target instanceof Node && !root.contains(e.target)) {
+          root.querySelector<HTMLElement>("[data-tour-next]")?.focus()
+        }
+      }
+      window.addEventListener("resize", again)
+      document.addEventListener("focusin", keep)
+      return () => {
+        window.removeEventListener("resize", again)
+        document.removeEventListener("focusin", keep)
+      }
+    },
+    [step],
+  )
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") tour.end()
+    else if (e.key === "ArrowRight") tour.next()
+    else if (e.key === "ArrowLeft") tour.back()
+    else if (e.key === "Tab") {
+      // Tab goes round the card's buttons and never leaves it.
+      const all = Array.from(e.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE))
+      const i = all.indexOf(document.activeElement as HTMLElement)
+      const to = e.shiftKey ? (i <= 0 ? all.length - 1 : i - 1) : (i + 1) % all.length
+      all[to]?.focus()
+    } else return
+    e.preventDefault()
+  }
+
+  const ring = box?.ring ?? null
+  const place = box?.place
+  const titleId = `tour-title-${step.id}`
+  const bodyId = `tour-body-${step.id}`
+
+  return (
+    <div ref={bind} data-slot="tour" className="fixed inset-0 z-50">
+      {/* Clicks land here, so nothing underneath changes during the tour. */}
+      <div aria-hidden className="absolute inset-0" />
+      {box && <Veil ring={ring} top={box.veilTop} />}
+      {ring && (
+        <div
+          aria-hidden
+          data-tour-ring
+          style={ring}
+          className="pointer-events-none absolute rounded-[24px] ring-4 ring-chalk"
+        />
+      )}
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={bodyId}
+        data-tour-card
+        onKeyDown={onKeyDown}
+        style={place ? { left: place.left, top: place.top } : undefined}
+        className={cn(
+          "absolute flex w-[min(370px,calc(100vw-32px))] flex-col gap-3 rounded-[20px] border border-card-edge bg-ink p-6 text-text shadow-[0_12px_32px_#00000066]",
+          !place && "invisible",
+        )}
+      >
+        {place?.side && <Arrow side={place.side} at={place.arrow} />}
+        <div className="flex items-center justify-between gap-4">
+          <p className="text-sm text-text-2">
+            Step {at + 1} of {count}
+          </p>
+          <span aria-hidden className="flex items-center gap-1.5">
+            {Array.from({ length: count }, (_, i) => (
+              <span
+                key={i}
+                className={cn("h-1.5 rounded-full", i === at ? "w-4 bg-chalk" : "w-1.5 bg-text-3")}
+              />
+            ))}
+          </span>
+        </div>
+        <h2 id={titleId} className="font-display text-2xl leading-tight font-semibold">
+          {step.title}
+        </h2>
+        <p id={bodyId} className="text-[15px] leading-snug text-text-2">
+          {step.body}
+        </p>
+        <div className="mt-2 flex items-center gap-2">
+          <Button variant="ghost" className="-ml-3" onClick={() => tour.end()}>
+            Skip tour
+          </Button>
+          <span className="flex-1" />
+          {at > 0 && (
+            <Button variant="outline" onClick={() => tour.back()}>
+              <ChevronLeftIcon />
+              Back
+            </Button>
+          )}
+          <Button data-tour-next onClick={() => tour.next()}>
+            {last ? "Done" : "Next"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** Blur and dim everything below the top bar except the part in the ring. */
+function Veil({ ring, top }: { ring: Box | null; top: number }) {
+  const pane = "pointer-events-none absolute bg-ink/40 backdrop-blur-md"
+  // A part in the top bar, which never blurs, leaves the whole desk veiled.
+  const hole = ring && ring.top + ring.height > top + PAD * 2 ? ring : null
+  if (!hole)
+    return <div aria-hidden className={pane} style={{ top, left: 0, right: 0, bottom: 0 }} />
+  const holeTop = Math.max(hole.top, top)
+  const holeBottom = hole.top + hole.height
+  return (
+    <div aria-hidden data-tour-veil>
+      <div className={pane} style={{ top, left: 0, right: 0, height: holeTop - top }} />
+      <div className={pane} style={{ top: holeBottom, left: 0, right: 0, bottom: 0 }} />
+      <div
+        className={pane}
+        style={{ top: holeTop, height: holeBottom - holeTop, left: 0, width: hole.left }}
+      />
+      <div
+        className={pane}
+        style={{
+          top: holeTop,
+          height: holeBottom - holeTop,
+          left: hole.left + hole.width,
+          right: 0,
+        }}
+      />
+    </div>
+  )
+}
+
+/** The small point on the card's edge, aimed at the part. */
+function Arrow({ side, at }: { side: NonNullable<Placement["side"]>; at: number }) {
+  const along = side === "left" || side === "right" ? { top: at } : { left: at }
+  return (
+    <span
+      aria-hidden
+      style={along}
+      className={cn(
+        "absolute size-3.5 rotate-45 border-card-edge bg-ink",
+        side === "left" && "-right-[8px] -translate-y-1/2 border-t border-r",
+        side === "right" && "-left-[8px] -translate-y-1/2 border-b border-l",
+        side === "below" && "-top-[8px] -translate-x-1/2 border-t border-l",
+        side === "above" && "-bottom-[8px] -translate-x-1/2 border-r border-b",
+      )}
+    />
+  )
+}

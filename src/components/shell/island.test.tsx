@@ -12,6 +12,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { island } from "@/engine/island"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import { useUiStore } from "@/stores/ui-store"
 import type { VerseRenderData } from "@/types"
 import { Island } from "./island"
 
@@ -166,5 +167,42 @@ describe("Island", () => {
     expect(host.textContent).not.toContain("Hark can't hear the sermon")
     act(() => button("Details")!.click())
     expect(host.textContent).toContain("Hark can't hear the sermon")
+  })
+
+  it("warns in amber when a screen is lost, with what was last sent", () => {
+    act(() => useBroadcastStore.setState({ program: verse("Psalm 23:1") }))
+    act(() =>
+      island.setScreenLost({ screen: "live", name: "Epson Projector", lastSent: "Psalm 23:1" }),
+    )
+    const alert = host.querySelector('[role="alert"]')!
+    expect(alert.textContent).toContain("Epson Projector is disconnected")
+    expect(alert.textContent).toContain("Last sent, may not be showing")
+    expect(alert.textContent).toContain("Psalm 23:1")
+    expect(alert.textContent).toContain("that the projector is on")
+    // The pill says the screen is lost instead of on air, and listening goes on.
+    expect(button("Screen lost")?.getAttribute("aria-expanded")).toBe("true")
+    expect(host.textContent).toContain("Still listening")
+  })
+
+  it("opens the Output tab from Choose screen, and hides down to the pill", () => {
+    useUiStore.setState({ screens: null })
+    act(() => island.setScreenLost({ screen: "stage", name: "Stage TV", lastSent: null }))
+    expect(host.textContent).not.toContain("Last sent")
+    act(() => button("Choose screen")!.click())
+    expect(useUiStore.getState().screens).toBe("output")
+
+    act(() => button("Hide details")!.click())
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(button("Screen lost")?.getAttribute("aria-expanded")).toBe("false")
+    act(() => button("Screen lost")!.click())
+    expect(host.querySelector('[role="alert"]')).not.toBeNull()
+  })
+
+  it("goes back to the on air pill once the screen is back", () => {
+    act(() => island.setScreenLost({ screen: "live", name: "Epson Projector", lastSent: null }))
+    act(() => island.setScreenLost(null))
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(button("Screen lost")).toBeUndefined()
+    expect(host.textContent).not.toContain("Still listening")
   })
 })

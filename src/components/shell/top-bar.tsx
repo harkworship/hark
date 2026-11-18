@@ -11,6 +11,7 @@ import {
   SunIcon,
   TimerIcon,
   TimerOffIcon,
+  TriangleAlertIcon,
   TvIcon,
 } from "lucide-react"
 import { BroadcastSettings } from "@/components/broadcast/broadcast-settings"
@@ -28,6 +29,7 @@ import {
 import { missingPieces, PIECE_NAME } from "@/desks/model"
 import { refocusAfterEdit } from "@/desks/focus"
 import { desks, useDesks } from "@/desks/store"
+import { useIsland } from "@/engine/island"
 import { toggleMode, useMode } from "@/lib/mode"
 import { openSettings } from "@/lib/settings-dialog"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
@@ -88,15 +90,7 @@ export function TopBar() {
           <>
             <MoreMenu onCountdown={() => setCountdownOpen(true)} />
             <BlankButton />
-            <Button
-              variant="secondary"
-              className={NARROW_CIRCLE}
-              title="Screens"
-              onClick={() => useUiStore.getState().openScreens()}
-            >
-              <TvIcon />
-              <Label>Screens</Label>
-            </Button>
+            <ScreensButton />
             <Button
               variant="secondary"
               size="icon"
@@ -133,6 +127,24 @@ const NARROW_CIRCLE = "max-[1439px]:size-10 max-[1439px]:p-0"
 
 function Label({ children }: { children: string }) {
   return <span className="max-[1439px]:sr-only">{children}</span>
+}
+
+/** Opens the Screens dialog. A lost screen marks it amber and opens the Output tab. */
+function ScreensButton() {
+  const lost = useIsland((s) => s.screenLost !== null)
+  return (
+    <Button
+      variant="secondary"
+      className={NARROW_CIRCLE}
+      title={lost ? "Screens: a screen is disconnected" : "Screens"}
+      data-tour="screens"
+      onClick={() => useUiStore.getState().openScreens(lost ? "output" : undefined)}
+    >
+      {lost ? <TriangleAlertIcon className="text-warning" /> : <TvIcon />}
+      <Label>Screens</Label>
+      {lost && <span className="sr-only">, a screen is disconnected</span>}
+    </Button>
+  )
 }
 
 /** Blank every screen, or bring back what was on them (the B key does the same). */

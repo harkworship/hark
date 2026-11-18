@@ -1,6 +1,7 @@
 import { outputs } from "@/engine"
 import { PanelHeader } from "@/components/ui/panel-header"
 import { Button } from "@/components/ui/button"
+import { EmptyState } from "@/components/ui/empty-state"
 import { FIT_STAGE, StagePreview } from "@/components/ui/stage-preview"
 import { useBroadcastStore, useScheduleStore, scheduleActions } from "@/stores"
 import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
@@ -120,19 +121,27 @@ export function ProgramPanel() {
       )}
       {/* A size container, so the 16:9 stage fits the piece however a desk shapes it. */}
       <div className="[container-type:size] flex min-h-0 flex-1 items-center justify-center p-3">
-        <StagePreview
-          className={FIT_STAGE}
-          theme={activeTheme}
-          verse={program}
-          media={programMedia}
-          slide={programSlide}
-          countdown={programCountdown}
-          program
-          transition={programTransition}
-          backgroundKey={programBackgroundKey}
-          foregroundKey={programForegroundKey}
-          buildStep={programBuildStep}
-        />
+        {onAir ? (
+          <StagePreview
+            className={FIT_STAGE}
+            theme={activeTheme}
+            verse={program}
+            media={programMedia}
+            slide={programSlide}
+            countdown={programCountdown}
+            program
+            transition={programTransition}
+            backgroundKey={programBackgroundKey}
+            foregroundKey={programForegroundKey}
+            buildStep={programBuildStep}
+          />
+        ) : (
+          <EmptyState
+            icon={MonitorIcon}
+            title="Nothing on screen"
+            detail="No verse, song, slide or media is showing. Take something from Preview to show it."
+          />
+        )}
       </div>
     </div>
   )

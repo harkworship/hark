@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from "react"
 import { ArrowLeftIcon, MusicIcon, SearchIcon, ListPlusIcon, FolderInputIcon } from "lucide-react"
+import { EmptyState } from "@/components/ui/empty-state"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import {
@@ -84,6 +85,13 @@ export function SongsTab() {
     },
     [],
   )
+
+  const clearSearch = () => {
+    if (debounceRef.current) clearTimeout(debounceRef.current)
+    debounceRef.current = null
+    setQuery("")
+    void search("")
+  }
 
   // Uppercase language code for a hymnal slug, such as "TW" or "EN". Unknown
   // slugs get a generic label.
@@ -305,7 +313,29 @@ export function SongsTab() {
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
           {results.length === 0 ? (
-            <p className="p-4 text-center text-xs text-muted-foreground">No hymns found</p>
+            query.trim() ? (
+              <EmptyState
+                icon={SearchIcon}
+                title={`Nothing found for “${query.trim()}”`}
+                detail="Check the spelling or try another search."
+                className="h-full"
+              >
+                <Button onClick={clearSearch}>Clear search</Button>
+              </EmptyState>
+            ) : (
+              // Songs come from hymnals. Hark has no way to write a song by hand yet.
+              <EmptyState
+                icon={MusicIcon}
+                title="No songs yet"
+                detail="Import a hymnal and its songs appear here."
+                className="h-full"
+              >
+                <Button onClick={() => setManageOpen(true)}>
+                  <FolderInputIcon />
+                  Import hymnal
+                </Button>
+              </EmptyState>
+            )
           ) : (
             <div className="flex flex-col p-2">
               {results.map((song) => (

@@ -1,0 +1,203 @@
+import { create } from "zustand"
+import { MOD } from "@/lib/keys"
+import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+
+/**
+ * The tour: a short walk around the live screen, one card per part. It only
+ * runs while nothing is on air, and it stops if something goes on air midway.
+ */
+export interface TourStep {
+  id: string
+  /** The part to point at. A step whose part isn't on screen is left out. */
+  target: string
+  title: string
+  body: string
+  /** Shown in the middle of the screen when its part isn't there, instead of left out. */
+  keep?: boolean
+}
+
+export const TOUR_STEPS: TourStep[] = [
+  {
+    id: "top-bar",
+    target: '[data-slot="top-bar"]',
+    title: "The top bar",
+    body: "It stays put on every desk. Blank screen clears every screen at once, and Screens picks where things show.",
+  },
+  {
+    id: "island",
+    target: '[data-slot="island"]',
+    title: "The island",
+    body: "It says whether Hark is listening and what the room sees. When something needs you, like a lost mic or screen, it opens here.",
+  },
+  {
+    id: "desks",
+    target: "[data-desk-button]",
+    title: "Desks",
+    body: "A desk is a layout you make for part of the service. Switch between them here or with Alt+1 to Alt+9.",
+  },
+  {
+    id: "schedule",
+    target: '[data-piece="schedule"]',
+    title: "Schedule",
+    body: "Put scripture, songs and slides in the order you will use them.",
+  },
+  {
+    id: "preview",
+    target: '[data-piece="preview"]',
+    title: "Preview",
+    body: "Check what comes next. Only you see it until you show it.",
+  },
+  {
+    id: "program",
+    target: '[data-piece="program"]',
+    title: "On screen",
+    body: "This is what the room sees right now.",
+  },
+  {
+    id: "heard",
+    target: '[data-piece="heard"]',
+    title: "Verses Hark heard",
+    body: "Verses Hark hears appear here. Press Present on a verse to put it straight on the room screen.",
+  },
+  {
+    id: "finder",
+    target: '[data-piece="search"]',
+    title: "Find anything",
+    body: `Press ${MOD}K from anywhere to find a verse, song, media or slides.`,
+    keep: true,
+  },
+  // P6 (Notes and Timer): add their steps here, before Settings, once those pieces land.
+  {
+    id: "settings",
+    target: '[data-tour="settings"]',
+    title: "Settings",
+    body: "The mic, speech and keys live here. Help has the shortcuts and this tour again.",
+  },
+]
+
+/** A part counts as on screen when it takes up room. Pieces off this desk don't. */
+function shown(selector: string): boolean {
+  const el = document.querySelector(selector)
+  return el !== null && el.getClientRects().length > 0
+}
+
+interface TourState {
+  /** The steps for this run, or null when the tour isn't running. */
+  steps: TourStep[] | null
+  at: number
+}
+
+export const useTour = create<TourState>(() => ({ steps: null, at: 0 }))
+
+let returnTo: HTMLElement | null = null
+let stopWatching: (() => void) | null = null
+
+export const tour = {
+  /**
+   * Start from the first step. Refuses while something is on air, since the
+   * operator needs the whole screen then. Focus goes back to `from`, or to
+   * what had it, when the tour ends.
+   */
+  start(from?: HTMLElement | null): boolean {
+    if (isOnAir(useBroadcastStore.getState())) return false
+    const steps = TOUR_STEPS.filter((s) => s.keep || shown(s.target))
+    if (steps.length === 0) return false
+    const active = document.activeElement
+    returnTo = from ?? (active instanceof HTMLElement && active !== document.body ? active : null)
+    stopWatching?.()
+    stopWatching = useBroadcastStore.subscribe((s) => {
+      if (isOnAir(s)) tour.end()
+    })
+    useTour.setState({ steps, at: 0 })
+    return true
+  },
+
+  next() {
+    const { steps, at } = useTour.getState()
+    if (!steps) return
+    if (at >= steps.length - 1) tour.end()
+    else useTour.setState({ at: at + 1 })
+  },
+
+  back() {
+    const { steps, at } = useTour.getState()
+    if (steps && at > 0) useTour.setState({ at: at - 1 })
+  },
+
+  /** Finish or skip. Either way focus goes back where it was. */
+  end() {
+    if (!useTour.getState().steps) return
+    stopWatching?.()
+    stopWatching = null
+    useTour.setState({ steps: null, at: 0 })
+    const el = returnTo
+    returnTo = null
+    if (el?.isConnected) el.focus()
+    else document.querySelector<HTMLElement>('[data-tour="settings"]')?.focus()
+  },
+}
+
+export interface Box {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+export interface Placement {
+  left: number
+  top: number
+  /** Which side of the part the card sits on, or null in the middle of the screen. */
+  side: "left" | "right" | "below" | "above" | null
+  /** How far along the card's edge the arrow points from. */
+  arrow: number
+}
+
+const GAP = 18
+const MARGIN = 16
+
+function clamp(n: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(n, Math.max(lo, hi)))
+}
+
+/**
+ * Where the card goes beside its part. Short parts like the top bar and its
+ * buttons get it below. Tall pieces get it to the side, near their top, so
+ * it points at the heading.
+ */
+export function placeCard(
+  target: Box | null,
+  card: { width: number; height: number },
+  view: { width: number; height: number },
+): Placement {
+  const middle = {
+    left: (view.width - card.width) / 2,
+    top: (view.height - card.height) / 2,
+    side: null,
+    arrow: 0,
+  }
+  if (!target) return middle
+  const right = target.left + target.width
+  const bottom = target.top + target.height
+  const tall = target.height > 120
+
+  const beside = (side: "left" | "right"): Placement | null => {
+    const left = side === "left" ? target.left - GAP - card.width : right + GAP
+    if (left < MARGIN || left + card.width > view.width - MARGIN) return null
+    const at = target.height > card.height + 48 ? target.top + 56 : target.top + target.height / 2
+    const top = clamp(at - 40, MARGIN, view.height - card.height - MARGIN)
+    return { left, top, side, arrow: clamp(at - top, 24, card.height - 24) }
+  }
+  const across = (side: "below" | "above"): Placement | null => {
+    const top = side === "below" ? bottom + GAP : target.top - GAP - card.height
+    if (top < MARGIN || top + card.height > view.height - MARGIN) return null
+    const at = target.left + target.width / 2
+    const left = clamp(at - card.width / 2, MARGIN, view.width - card.width - MARGIN)
+    return { left, top, side, arrow: clamp(at - left, 24, card.width - 24) }
+  }
+
+  const order = tall
+    ? [beside("left"), beside("right"), across("below"), across("above")]
+    : [across("below"), across("above"), beside("left"), beside("right")]
+  return order.find((p) => p !== null) ?? middle
+}

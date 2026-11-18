@@ -11,6 +11,7 @@ vi.mock("./sermon", () => ({ sermon: {}, startSermonLoop: () => () => {} }))
 vi.mock("./keymap", () => ({ startKeymap: () => () => {} }))
 vi.mock("./remote", () => ({ startRemote: () => () => {} }))
 vi.mock("./outputs", () => ({ outputs: {}, startOutputEvents: () => () => {} }))
+vi.mock("./screen-watch", () => ({ startScreenWatch: () => () => {} }))
 vi.mock("./countdown", () => ({ startCountdownWatch: () => () => {} }))
 vi.mock("./program-video", () => ({ startProgramVideo: () => () => {} }))
 vi.mock("./tauri", () => ({
