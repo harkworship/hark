@@ -259,8 +259,9 @@ export function resizeBox(
   if (opts.keepAspect && start.w > 0 && start.h > 0) {
     const ratio = start.w / start.h
     if (sx !== 0 && sy !== 0) {
-      // Corners follow whichever side moved further.
-      if (Math.abs(w / start.w) > Math.abs(h / start.h)) h = w / ratio
+      // Corners follow the axis the pointer moved further along, for its size.
+      // A drag inward on one axis then shrinks the box instead of leaving it.
+      if (Math.abs(lx) / start.w >= Math.abs(ly) / start.h) h = w / ratio
       else w = h * ratio
     } else if (sx !== 0) {
       h = w / ratio

@@ -55,7 +55,7 @@ import {
   SLIDE,
 } from "./actions"
 import { elementMenu, emptyMenu } from "./menus"
-import { elementLabel, withGroups } from "./ops"
+import { elementLabel, focusStops, withGroups } from "./ops"
 import { studioUi, useStudioUi } from "./studio-ui"
 import { TextEditor } from "./text-editor"
 import { CropLayer } from "./crop-layer"
@@ -124,6 +124,7 @@ export function SlidesCanvas() {
   const zoom = useStudioUi((s) => s.zoom)
   const editingTextId = useStudioUi((s) => s.editingTextId)
   const crop = useStudioUi((s) => s.crop)
+  const trial = useStudioUi((s) => s.templatePreview)
 
   const slide = draft?.slides.find((x) => x.id === activeSlideId) ?? null
   const editing = masterMode && draft ? draft.master : slide
@@ -149,6 +150,14 @@ export function SlidesCanvas() {
       }
     return slide ? flattenForDisplay(slide, draft.master) : null
   }, [buildPreviewing, draft, masterMode, slide])
+  // A template on trial shows over the slide. It is not in the deck.
+  const trialSlide: Slide | null = useMemo(
+    () =>
+      trial && draft && !masterMode && trial.slideId === activeSlideId
+        ? flattenForDisplay({ id: trial.slideId, ...trial.content }, draft.master)
+        : null,
+    [trial, draft, masterMode, activeSlideId],
+  )
 
   // Stage size, measured by an observer that lives as long as the stage node.
   const [size, setSize] = useState({ w: 0, h: 0 })
@@ -463,7 +472,7 @@ export function SlidesCanvas() {
   }
 
   const onStagePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (gesture.current || buildPreviewing) return
+    if (gesture.current || buildPreviewing || trialSlide) return
     const target = e.target as HTMLElement
     if (target.closest("[data-studio-handle]")) return
     if (studioUi.get().crop) {
@@ -496,6 +505,7 @@ export function SlidesCanvas() {
   }
 
   const onDoubleClick = (e: ReactMouseEvent) => {
+    if (trialSlide) return
     const id = (e.target as HTMLElement).closest<HTMLElement>("[data-eid]")?.dataset.eid
     const el = id ? currentElements().find((x) => x.id === id) : null
     if (!el || el.locked) return
@@ -517,19 +527,19 @@ export function SlidesCanvas() {
     // A template on trial or an open panel goes first; the studio backs out of those.
     if (cmd.kind === "escape" && (ui.templatePreview || ui.panel)) return
     if (cmd.kind === "cycle") {
-      // Tab walks through the items in stacking order. Past either end the
-      // selection clears and Tab moves on, so the keyboard can leave the canvas.
-      const cur = elements.findIndex((x) => x.id === selectedIds[0])
+      // Tab walks through the items in stacking order, each group as one stop.
+      // Past either end the selection clears and Tab moves on, so the keyboard
+      // can leave the canvas.
+      const stops = focusStops(elements)
+      const cur = stops.findIndex((stop) => stop.some((id) => selectedIds.includes(id)))
       if (cur === -1 && cmd.back) return
       const next = cur + (cmd.back ? -1 : 1)
-      if (next < 0 || next >= elements.length) {
+      if (next < 0 || next >= stops.length) {
         usePresentationStore.getState().setSelection([])
         return
       }
       e.preventDefault()
-      usePresentationStore
-        .getState()
-        .setSelection(withGroups(currentElements(), [elements[next].id]))
+      usePresentationStore.getState().setSelection(withGroups(currentElements(), stops[next]))
       return
     }
     if (cmd.kind === "edit") {
@@ -640,6 +650,14 @@ export function SlidesCanvas() {
                     return el?.type === "text" ? <TextEditor key={el.id} el={el} k={k} /> : null
                   })()}
                 {crop && cropEl?.type === "image" && <CropLayer el={cropEl} crop={crop} k={k} />}
+                {trialSlide && !buildPreviewing && (
+                  <div
+                    data-template-trial
+                    style={{ position: "absolute", inset: 0, zIndex: 9400, pointerEvents: "none" }}
+                  >
+                    <SlideView slide={trialSlide} />
+                  </div>
+                )}
                 {buildPreviewing && previewSlide && (
                   <div
                     style={{
@@ -662,7 +680,7 @@ export function SlidesCanvas() {
 
               {/* Screen-space overlay: selection frame, guides, marquee and the size readout. */}
               <div className="pointer-events-none absolute inset-0 overflow-visible">
-                {frame && !editingTextId && !crop && !buildPreviewing && (
+                {frame && !editingTextId && !crop && !buildPreviewing && !trialSlide && (
                   <SelectionFrame
                     ref={frameRef}
                     frame={frame}

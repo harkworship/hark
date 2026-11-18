@@ -6,7 +6,6 @@ import type {
   VerseRenderData,
   MediaItem,
   Slide,
-  SlideBackground,
   CountdownState,
   ThemeOverlay,
   ThemeShapeOverlay,
@@ -15,7 +14,8 @@ import type {
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { setNestedValue } from "@/lib/nested"
 import { normalizeLegacyTransition, resolveTransition } from "@/lib/transition"
-import { totalClickSteps } from "@/lib/element-builds"
+import { nextBuildStep } from "@/lib/element-builds"
+import { slideFrameKeys } from "@/lib/slide-frame"
 import { useSettingsStore } from "@/stores/settings-store"
 import { BLACK_TRANSITION, DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
@@ -185,22 +185,6 @@ function pushToOutput(
   }).catch(() => {})
 }
 
-/** A cheap, stable signature of a slide background so a shared master bg keeps the same key. */
-function slideBackgroundSig(bg: SlideBackground): string {
-  switch (bg.type) {
-    case "solid":
-      return `solid:${bg.color}`
-    case "gradient":
-      return `grad:${JSON.stringify(bg.gradient)}`
-    case "image":
-      return `img:${bg.image?.src?.length ?? 0}:${bg.image?.src?.slice(0, 32) ?? ""}`
-    case "video":
-      return `vid:${bg.video?.path ?? bg.video?.src ?? ""}`
-    default:
-      return bg.type
-  }
-}
-
 /**
  * Work out the AnimatePresence frame keys (background plus optional
  * foreground) and the resolved transition for the current program. Keys come
@@ -224,8 +208,7 @@ function deriveProgramFrame(
   }
   if (s.programSlide) {
     return {
-      backgroundKey: `slidebg:${slideBackgroundSig(s.programSlide.background)}`,
-      foregroundKey: `slidefg:${s.programSlide.id}`,
+      ...slideFrameKeys(s.programSlide),
       transition: resolveTransition({ slide: s.programSlide.transition, global: globalDefault }),
     }
   }
@@ -513,10 +496,8 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   stepProgramBuild: (delta) => {
     const s = get()
     if (!s.programSlide) return false
-    const total = totalClickSteps(s.programSlide)
-    if (total === 0) return false
-    const next = s.programBuildStep + delta
-    if (next < 0 || next > total) return false
+    const next = nextBuildStep(s.programSlide, s.programBuildStep, delta)
+    if (next === null) return false
     set({ programBuildStep: next })
     get().syncProgramToOutput()
     return true

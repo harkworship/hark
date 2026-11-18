@@ -92,6 +92,19 @@ describe("resizeBox", () => {
     expect(b.y).toBe(100)
   })
 
+  it("shrinks with the ratio kept when a corner moves inward on one axis only", () => {
+    // 200x100: dragging the south-east corner 80 px left and not down at all.
+    const b = resizeBox(start, "se", -80, 0, { keepAspect: true })
+    expect(b.w).toBe(120)
+    expect(b.h).toBe(60)
+    expect(b.x).toBe(100)
+    expect(b.y).toBe(100)
+    // And the same straight up.
+    const up = resizeBox(start, "se", 0, -40, { keepAspect: true })
+    expect(up.w).toBe(120)
+    expect(up.h).toBe(60)
+  })
+
   it("keeps the ratio on an edge and grows evenly on the other axis", () => {
     const b = resizeBox(start, "e", 100, 0, { keepAspect: true })
     expect(b).toEqual({ x: 100, y: 75, w: 300, h: 150 })

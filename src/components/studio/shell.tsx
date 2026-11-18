@@ -13,6 +13,7 @@ import {
   EyeIcon,
   LoaderIcon,
   RedoIcon,
+  TriangleAlertIcon,
   UndoIcon,
   XIcon,
   type LucideIcon,
@@ -67,6 +68,7 @@ const SAVE_LABEL = {
   saved: "All changes saved",
   saving: "Saving",
   trial: "Trial not saved",
+  failed: "Not saved",
 } as const
 
 export function StudioTopBar({
@@ -93,7 +95,8 @@ export function StudioTopBar({
   onUndo: () => void
   onRedo: () => void
   /** "trial" means a change is on show but not saved, such as a template on trial. */
-  saveState: "saved" | "saving" | "trial"
+  /** "trial" while a template is on show, which is never saved. */
+  saveState: keyof typeof SAVE_LABEL
   onPreview: () => void
   onDone: () => void
   /** When set, Done is disabled and this explains why. */
@@ -168,6 +171,8 @@ export function StudioTopBar({
             <CheckIcon className="size-4" />
           ) : saveState === "saving" ? (
             <LoaderIcon className="size-4 animate-spin" />
+          ) : saveState === "failed" ? (
+            <TriangleAlertIcon className="size-4 text-warning" />
           ) : (
             <CircleDashedIcon className="size-4" />
           )}
@@ -471,8 +476,14 @@ function rovingKeys(e: React.KeyboardEvent<HTMLDivElement>) {
   if (i === -1) return
   e.preventDefault()
   e.stopPropagation()
-  const next = items[(i + (e.key === "ArrowRight" ? 1 : -1) + items.length) % items.length]
-  next.focus()
+  // Tools folded away on a narrow stage are not shown and take no focus, so
+  // step past them to the next one that does.
+  const d = e.key === "ArrowRight" ? 1 : -1
+  for (let n = 1; n < items.length; n++) {
+    const next = items[(((i + d * n) % items.length) + items.length) % items.length]
+    next.focus()
+    if (document.activeElement === next) return
+  }
 }
 
 export function BarDivider() {

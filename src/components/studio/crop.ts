@@ -4,6 +4,7 @@
  * design pixels, and the crop rectangle is edited inside it in pixels too.
  */
 import type { ImageCrop } from "@/types/presentation"
+import { clampCropRect, MIN_CROP_PX } from "@/lib/image-crop"
 import { resizeBox, type Box, type Handle } from "./geometry"
 
 export const FULL_CROP: ImageCrop = { x: 0, y: 0, w: 1, h: 1 }
@@ -31,14 +32,8 @@ export function cropRect(full: Box, crop: ImageCrop | null | undefined): Box {
   return { x: c.x * full.w, y: c.y * full.h, w: c.w * full.w, h: c.h * full.h }
 }
 
-/** Keep a crop rectangle inside the picture and at least `min` pixels each way. */
-export function clampRect(r: Box, full: Box, min = 16): Box {
-  const w = Math.min(full.w, Math.max(min, r.w))
-  const h = Math.min(full.h, Math.max(min, r.h))
-  const x = Math.min(full.w - w, Math.max(0, r.x))
-  const y = Math.min(full.h - h, Math.max(0, r.y))
-  return { x, y, w, h }
-}
+/** Keep a crop rectangle inside the picture and at least 16 pixels each way. */
+export const clampRect = clampCropRect
 
 /** Move the crop rectangle by a pixel delta, staying inside the picture. */
 export function moveRect(r: Box, dx: number, dy: number, full: Box): Box {
@@ -58,7 +53,7 @@ export function resizeRect(
   if (ratio) {
     // Start from the rectangle reshaped to the ratio, then resize with the aspect locked.
     const shaped = fitRatio(r, ratio, full)
-    next = resizeBox(shaped, handle, dx, dy, { keepAspect: true, min: 16 })
+    next = resizeBox(shaped, handle, dx, dy, { keepAspect: true, min: MIN_CROP_PX })
     if (
       next.x < 0 ||
       next.y < 0 ||
@@ -69,7 +64,7 @@ export function resizeRect(
     }
     return next
   }
-  next = resizeBox(r, handle, dx, dy, { min: 16 })
+  next = resizeBox(r, handle, dx, dy, { min: MIN_CROP_PX })
   // Pin the edges that hit the picture border instead of sliding the rectangle.
   const x1 = Math.max(0, next.x)
   const y1 = Math.max(0, next.y)

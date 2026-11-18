@@ -11,7 +11,7 @@ import { objectFitOf } from "@/types/media"
 import { loopFromStart, nativeLoop, reachedOut, seekToStart, trimStart } from "@/lib/media-trim"
 import { useVideoSync } from "@/hooks/use-video-sync"
 import { followState, hideSelf } from "@/lib/screens"
-import { ScaledSlideView } from "@/components/presentation/slide-view"
+import { slideLayers } from "@/components/broadcast/slide-layers"
 import { CountdownView } from "@/components/broadcast/countdown-view"
 import {
   LayeredTransition,
@@ -183,23 +183,7 @@ function renderFrame(payload: LivePayload | null): {
   if (!payload?.theme) return { background: <BlackFrame />, foreground: null }
   const { theme, verse, media, slide, countdown } = payload
   if (slide) {
-    const transition = payload.transition ?? DEFAULT_TRANSITION
-    return {
-      background: (
-        <BackgroundMotionLayer motion={slide.background.motion}>
-          <ScaledSlideView slide={slide} layer="background" />
-        </BackgroundMotionLayer>
-      ),
-      foreground: (
-        <ScaledSlideView
-          slide={slide}
-          layer="foreground"
-          animateBuilds
-          buildDelaySeconds={buildStartDelaySeconds(transition)}
-          buildStep={payload.buildStep ?? 0}
-        />
-      ),
-    }
+    return slideLayers(slide, payload.transition ?? DEFAULT_TRANSITION, payload.buildStep ?? 0)
   }
   if (media) return { background: <OutputMedia media={media} />, foreground: null }
   if (countdown) {

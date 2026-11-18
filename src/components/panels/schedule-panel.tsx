@@ -19,6 +19,7 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { search } from "@/search/store"
 import { useScheduleStore, scheduleActions, useLiveOnAir } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
+import { visibleSlides } from "@/lib/presentation-migrate"
 import type { ScheduleItem, Song } from "@/types"
 
 function itemLabel(item: ScheduleItem): string {
@@ -61,7 +62,7 @@ function ScheduleRow({
     item.kind === "song"
       ? item.sections.length
       : item.kind === "presentation"
-        ? item.slides.length
+        ? visibleSlides(item.slides).length
         : 1
 
   return (
@@ -89,6 +90,11 @@ function ScheduleRow({
       <Icon className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="flex-1 truncate text-sm text-foreground">{itemLabel(item)}</span>
       {isLive && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-live" />}
+      {item.kind === "presentation" && slideCount === 0 && (
+        <Badge variant="outline" className="shrink-0 text-[0.5rem]" title="Every slide is hidden">
+          All hidden
+        </Badge>
+      )}
       {slideCount > 1 && (
         <Badge variant="outline" className="shrink-0 text-[0.5rem]">
           {slideCount}

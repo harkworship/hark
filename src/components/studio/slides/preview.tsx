@@ -1,38 +1,56 @@
 /**
- * Preview plays the deck the way the output will: hidden slides skipped,
- * each slide's transition through the same compositor, builds included.
+ * Preview plays the deck the way the output will. It takes the same slides
+ * (hidden ones left out), the same transitions, the same layered renderer and
+ * the same build steps as the live output, so a press here does what Next
+ * does on air.
  */
 import { useCallback, useMemo, useState } from "react"
 import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { flattenForDisplay } from "@/lib/flatten-slide"
-import { visibleSlides } from "@/lib/presentation-migrate"
+import { outputSlides } from "@/lib/flatten-slide"
+import { nextBuildStep, totalClickSteps } from "@/lib/element-builds"
+import { slideFrameKeys } from "@/lib/slide-frame"
+import { resolveTransition } from "@/lib/transition"
 import { usePresentationStore } from "@/stores/presentation-store"
-import { DEFAULT_TRANSITION } from "@/types/transition"
-import { ScaledSlideView } from "@/components/presentation/slide-view"
-import { TransitionCompositor } from "@/components/broadcast/transition-compositor"
+import { useSettingsStore } from "@/stores/settings-store"
+import { LayeredTransition } from "@/components/broadcast/transition-compositor"
+import { slideLayers } from "@/components/broadcast/slide-layers"
 import { HintRow } from "../shell"
+
+interface Place {
+  /** The slide, among the slides that air. */
+  at: number
+  /** How many click builds are showing. */
+  build: number
+}
 
 export function DeckPreview({ onClose }: { onClose: () => void }) {
   const draft = usePresentationStore((s) => s.draft)
   const activeSlideId = usePresentationStore((s) => s.activeSlideId)
-  const slides = useMemo(() => (draft ? visibleSlides(draft.slides) : []), [draft])
-  const [at, setAt] = useState(() =>
-    Math.max(
+  const globalTransition = useSettingsStore((s) => s.defaultTransition)
+  const slides = useMemo(() => (draft ? outputSlides(draft.slides, draft.master) : []), [draft])
+  const [place, setPlace] = useState<Place>(() => ({
+    at: Math.max(
       0,
       slides.findIndex((s) => s.id === activeSlideId),
     ),
-  )
-  const i = Math.min(at, slides.length - 1)
+    build: 0,
+  }))
+  const i = Math.min(place.at, slides.length - 1)
   const slide = slides[i]
-  const flat = useMemo(
-    () => (slide && draft ? flattenForDisplay(slide, draft.master) : null),
-    [slide, draft],
-  )
+  const build = slide ? place.build : 0
 
+  // Builds first, then slides, as Next and Back do on air.
   const step = useCallback(
-    (d: number) => setAt((n) => Math.max(0, Math.min(slides.length - 1, n + d))),
-    [slides.length],
+    (d: 1 | -1) =>
+      setPlace((p) => {
+        const at = Math.min(p.at, slides.length - 1)
+        const next = nextBuildStep(slides[at], p.build, d)
+        if (next !== null) return { at, build: next }
+        const to = at + d
+        return to < 0 || to >= slides.length ? p : { at: to, build: 0 }
+      }),
+    [slides],
   )
 
   // Keys go to the preview while it is up, so the canvas behind never sees them.
@@ -43,8 +61,8 @@ export function DeckPreview({ onClose }: { onClose: () => void }) {
       const onKey = (e: KeyboardEvent) => {
         if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") step(1)
         else if (e.key === "ArrowLeft" || e.key === "PageUp") step(-1)
-        else if (e.key === "Home") setAt(0)
-        else if (e.key === "End") setAt(slides.length - 1)
+        else if (e.key === "Home") setPlace({ at: 0, build: 0 })
+        else if (e.key === "End") setPlace({ at: Math.max(0, slides.length - 1), build: 0 })
         else if (e.key === "Escape") onClose()
         else return
         e.preventDefault()
@@ -56,8 +74,13 @@ export function DeckPreview({ onClose }: { onClose: () => void }) {
     [step, onClose, slides.length],
   )
 
-  if (!draft || !slide || !flat) return null
-  const transition = slide.transition ?? draft.master.transition ?? DEFAULT_TRANSITION
+  if (!draft) return null
+  const transition = slide
+    ? resolveTransition({ slide: slide.transition, global: globalTransition })
+    : null
+  const builds = totalClickSteps(slide)
+  const canBack = i > 0 || build > 0
+  const canNext = i < slides.length - 1 || build < builds
 
   return (
     <div
@@ -65,15 +88,25 @@ export function DeckPreview({ onClose }: { onClose: () => void }) {
       tabIndex={-1}
       role="dialog"
       aria-modal
-      aria-label={`Preview, slide ${i + 1} of ${slides.length}`}
+      aria-label={
+        slide ? `Preview, slide ${i + 1} of ${slides.length}` : "Preview, nothing to show"
+      }
       className="fixed inset-0 z-[80] flex flex-col bg-black outline-none"
     >
       <div className="relative min-h-0 flex-1" onClick={() => step(1)}>
-        <div className="absolute inset-0 m-auto aspect-video max-h-full max-w-full">
-          <TransitionCompositor contentKey={slide.id} transition={transition}>
-            <ScaledSlideView slide={flat} className="absolute inset-0" animateBuilds />
-          </TransitionCompositor>
-        </div>
+        {slide && transition ? (
+          <div className="absolute inset-0 m-auto aspect-video max-h-full max-w-full">
+            <LayeredTransition
+              transition={transition}
+              {...slideFrameKeys(slide)}
+              {...slideLayers(slide, transition, build)}
+            />
+          </div>
+        ) : (
+          <p className="absolute inset-0 m-auto h-fit text-center text-[15px] text-text-2">
+            Every slide is hidden, so nothing shows on screen.
+          </p>
+        )}
       </div>
       <div className="flex h-16 shrink-0 items-center gap-4 px-6 text-text">
         <Button
@@ -81,19 +114,20 @@ export function DeckPreview({ onClose }: { onClose: () => void }) {
           size="icon-sm"
           aria-label="Previous slide"
           onClick={() => step(-1)}
-          disabled={i === 0}
+          disabled={!canBack}
         >
           <ChevronLeftIcon />
         </Button>
         <span className="min-w-24 text-center text-[14px]" aria-live="polite">
-          {i + 1} of {slides.length}
+          {slide ? `${i + 1} of ${slides.length}` : "No slides"}
+          {builds > 0 && ` · Build ${build} of ${builds}`}
         </span>
         <Button
           variant="secondary"
           size="icon-sm"
           aria-label="Next slide"
           onClick={() => step(1)}
-          disabled={i === slides.length - 1}
+          disabled={!canNext}
         >
           <ChevronRightIcon />
         </Button>

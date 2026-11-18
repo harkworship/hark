@@ -14,7 +14,8 @@ import {
   UploadIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { usePresentationStore } from "@/stores/presentation-store"
+import { flushPresentations, usePresentationStore } from "@/stores/presentation-store"
+import { notify } from "@/engine/notify"
 import { HintRow, StudioRail, StudioTopBar, type RailTab } from "../shell"
 import { KEY } from "../keys"
 import { SlidesCanvas } from "./canvas"
@@ -55,53 +56,74 @@ function isTextField(t: EventTarget | null): boolean {
 }
 
 /**
- * Save the deck a moment after each change and keep the template preview
- * honest. A template on trial is never saved: the deck saves as the trial
- * begins, holds while it runs, and saves again once it ends, kept or not.
- * Runs while the studio is open and flushes a pending save on close.
+ * Save the deck a moment after each change. The bar says Saved only once the
+ * write is on disk. A template on trial is not in the deck, so it never
+ * saves; any change to the deck or a move to another slide ends the trial.
+ * Runs while the studio is open and starts a pending save on close.
  */
 function startStudio(): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null
+  // Bumped on every change, so a write that finishes late can't claim a newer change.
+  let edits = 0
   const save = () => {
     if (timer) clearTimeout(timer)
     timer = null
+    const mine = edits
     ps().saveEditor()
-    studioUi.set({ saveState: "saved" })
-  }
-  const flush = () => {
-    if (studioUi.get().templatePreview) {
-      if (timer) clearTimeout(timer)
-      timer = null
-      return
-    }
-    save()
+    void flushPresentations().then((ok) => {
+      if (mine === edits) studioUi.set({ saveState: ok ? "saved" : "failed" })
+    })
   }
   const unsubDeck = usePresentationStore.subscribe((s, prev) => {
-    if (s.draft && prev.draft && s.draft !== prev.draft && !studioUi.get().templatePreview) {
+    // Undo can take slides away, so the slide selection keeps only those still here.
+    if (s.draft?.slides !== prev.draft?.slides) {
+      const sel = studioUi.get().slideSel
+      const kept = sel.filter((id) => s.draft?.slides.some((x) => x.id === id))
+      if (kept.length !== sel.length) studioUi.set({ slideSel: kept })
+    }
+    const trial = studioUi.get().templatePreview
+    if (trial && (s.draft !== prev.draft || s.activeSlideId !== trial.slideId || s.masterMode))
+      leaveTemplate()
+    if (s.draft && prev.draft && s.draft !== prev.draft) {
+      edits++
       studioUi.set({ saveState: "saving" })
       if (timer) clearTimeout(timer)
-      timer = setTimeout(flush, SAVE_AFTER_MS)
-    }
-    // Moving to another slide keeps whatever template was on show.
-    const preview = studioUi.get().templatePreview
-    if (preview && (s.activeSlideId !== preview.slideId || s.masterMode))
-      studioUi.set({ templatePreview: null })
-  })
-  const unsubUi = useStudioUi.subscribe((s, prev) => {
-    if (!!s.templatePreview === !!prev.templatePreview || !ps().draft) return
-    if (s.templatePreview) {
-      // The trial has not touched the slide yet, so a pending save is still safe.
-      if (timer) save()
-      studioUi.set({ saveState: "trial" })
-    } else {
-      save()
+      timer = setTimeout(save, SAVE_AFTER_MS)
     }
   })
   return () => {
     unsubDeck()
-    unsubUi()
-    if (timer) flush()
+    if (timer) save()
   }
+}
+
+/**
+ * Save the deck and wait for the disk before the studio closes. If the write
+ * fails the studio stays open with the changes and says so. A second failed
+ * try closes it anyway, so a broken disk can't trap the operator.
+ */
+async function saveAndClose() {
+  const failedBefore = studioUi.get().saveState === "failed"
+  for (;;) {
+    const draft = ps().draft
+    if (!draft) return
+    ps().saveEditor()
+    studioUi.set({ saveState: "saving" })
+    const ok = await flushPresentations()
+    if (!ok && !failedBefore) {
+      studioUi.set({ saveState: "failed" })
+      notify.warn("The deck didn't save", {
+        id: "studio-save-failed",
+        detail:
+          "Your changes are kept until Hark closes, but not on disk. Done again closes anyway.",
+      })
+      return
+    }
+    if (!ok) break
+    // A change made while the write ran goes round again.
+    if (ps().draft === draft) break
+  }
+  ps().closeEditor()
 }
 
 /**
@@ -313,7 +335,8 @@ function statusLine(slides: { hidden?: boolean }[], masterMode: boolean): string
   const n = slides.length
   const hidden = slides.filter((s) => s.hidden).length
   const parts = [`${n} ${n === 1 ? "slide" : "slides"}`]
-  if (hidden) parts.push(`${hidden} hidden`)
+  if (hidden && hidden === n) parts.push("all hidden, nothing will show on screen")
+  else if (hidden) parts.push(`${hidden} hidden`)
   if (masterMode) parts.push("Editing the master")
   return parts.join(" · ")
 }
@@ -340,12 +363,9 @@ export function SlidesStudio() {
     return startStudio()
   }, [])
 
-  const close = () => {
-    ps().saveEditor()
-    ps().closeEditor()
-  }
+  const close = () => void saveAndClose()
   const back = () => {
-    // A template on trial goes back to the slide it replaced before leaving.
+    // A template on trial is dropped; the slide under it never changed.
     leaveTemplate()
     studioUi.set({ crop: null })
     close()
@@ -381,7 +401,7 @@ export function SlidesStudio() {
             canRedo={canRedo}
             onUndo={() => ps().undo()}
             onRedo={() => ps().redo()}
-            saveState={saveState}
+            saveState={previewing ? "trial" : saveState}
             onPreview={() => setPlaying(true)}
             onDone={close}
             doneDisabledReason={doneWhy}

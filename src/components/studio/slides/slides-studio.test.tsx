@@ -11,12 +11,39 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
 }))
+// A disk the tests control: a write can be held back or made to fail.
+const disk = vi.hoisted(() => ({
+  staged: null as unknown,
+  items: null as unknown,
+  writes: 0,
+  hold: null as Promise<void> | null,
+  fail: false,
+}))
 vi.mock("@tauri-apps/plugin-store", () => ({
-  load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
+  load: vi.fn(() =>
+    Promise.resolve({
+      get: vi.fn(),
+      set: vi.fn((key: string, value: unknown) => {
+        if (key === "items") disk.staged = structuredClone(value)
+      }),
+      save: vi.fn(async () => {
+        if (disk.hold) await disk.hold
+        if (disk.fail) throw new Error("disk full")
+        disk.items = disk.staged
+        disk.writes++
+      }),
+    }),
+  ),
 }))
 
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { usePresentationStore } from "@/stores/presentation-store"
+import {
+  flushPresentations,
+  hydratePresentations,
+  usePresentationStore,
+} from "@/stores/presentation-store"
+import { island } from "@/engine/island"
+import type { Presentation } from "@/types/presentation"
 import { SlidesStudio } from "./slides-studio"
 import { studioUi } from "./studio-ui"
 
@@ -42,7 +69,8 @@ class SizedObserver {
   disconnect() {}
 }
 
-beforeAll(() => {
+beforeAll(async () => {
+  await hydratePresentations()
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   globalThis.ResizeObserver = SizedObserver as unknown as typeof ResizeObserver
   Element.prototype.scrollIntoView ??= () => {}
@@ -80,6 +108,7 @@ const shape = () => els().find((e) => e.type === "shape")!
 const order = () => ps().draft!.slides.map((s) => s.id)
 
 beforeEach(() => {
+  Object.assign(disk, { hold: null, fail: false })
   studioUi.reset()
   openDeck()
   host = document.createElement("div")
@@ -192,6 +221,35 @@ describe("SlidesStudio", () => {
       expect(short.className).toContain("@max-[800px]/stage:inline")
     })
 
+    it("folds the end of the text bar into More, where every folded tool still works", () => {
+      const text = els().find((e) => e.type === "text")!
+      act(() => usePresentationStore.setState({ selectedIds: [text.id] }))
+      const bar = get("toolbar", "Text tools")
+      // Effects, Position and Animate sit in a group that shows only on a
+      // stage 1200px or wider. jsdom lays nothing out, so here it is folded.
+      const folds = bar.querySelector<HTMLElement>("[data-folds]")!
+      expect(folds.className).toContain("hidden")
+      expect(folds.className).toContain("@min-[1200px]/stage:flex")
+      expect([...folds.querySelectorAll("button")].map(nameOf)).toEqual([
+        "Effects",
+        "Position",
+        "Animate",
+      ])
+      // The words on a button hide with the fold, and its name stays.
+      const colour = get("button", "Text colour")
+      expect(colour.querySelector(".hidden")?.textContent).toBe("Colour")
+      // More is on the arrow path: Left from the first tool wraps to it.
+      const font = get("button", /^Font: /)
+      act(() => font.focus())
+      key(font, "ArrowLeft")
+      const more = get("button", "More")
+      expect(document.activeElement).toBe(more)
+      key(more, "Enter")
+      for (const name of ["Effects", "Position", "Animate"]) get("menuitem", name)
+      click(get("menuitem", "Effects"))
+      expect(studioUi.get().panel).toBe("effects")
+    })
+
     it("keeps each hint on one line and clips the ones that don't fit", () => {
       const row = studio().querySelector("[data-hint-row]")!
       // One line high; hints that don't fit wrap below and are clipped whole.
@@ -255,6 +313,32 @@ describe("SlidesStudio", () => {
       expect(shape().rotation).toBe(15)
     })
 
+    it("stops once on each group and leaves after the last one", () => {
+      // Two groups whose members interleave in the stack: A, B, A, B.
+      ps().addShape("rect")
+      ps().addShape("ellipse")
+      usePresentationStore.setState({ selectedIds: [] })
+      const [t, r1, r2, r3] = els()
+      ps().commitElements((list) =>
+        list.map((e) =>
+          e.id === t.id || e.id === r2.id
+            ? { ...e, groupId: "A" }
+            : e.id === r1.id || e.id === r3.id
+              ? { ...e, groupId: "B" }
+              : e,
+        ),
+      )
+      const c = focusCanvas()
+      key(c, "Tab")
+      expect([...ps().selectedIds].sort()).toEqual([t.id, r2.id].sort())
+      key(c, "Tab")
+      expect([...ps().selectedIds].sort()).toEqual([r1.id, r3.id].sort())
+      const ev = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })
+      act(() => void c.dispatchEvent(ev))
+      expect(ps().selectedIds).toEqual([])
+      expect(ev.defaultPrevented).toBe(false)
+    })
+
     it("lets Tab leave the canvas past the last item", () => {
       const c = focusCanvas()
       key(c, "Tab")
@@ -308,18 +392,24 @@ describe("SlidesStudio", () => {
   })
 
   describe("template preview", () => {
-    it("tries a template, then Go back puts the slide back", async () => {
-      const before = els().map((e) => e.id)
+    const trialShown = () => document.querySelector("[data-template-trial]")
+
+    it("tries a template over the slide, then Go back leaves the slide as it was", async () => {
+      const draft = ps().draft
       click(get("button", "Try Title on this slide"))
-      expect(els().map((e) => e.id)).not.toEqual(before)
+      expect(trialShown()).not.toBeNull()
+      expect(ps().draft).toBe(draft)
       expect(get("button", "Use on slide 1")).toBeTruthy()
 
       const back = get("button", "Go back")
       act(() => back.focus())
       click(back)
       await frames()
-      expect(els().map((e) => e.id)).toEqual(before)
+      expect(trialShown()).toBeNull()
+      expect(ps().draft).toBe(draft)
       expect(all("toolbar", "Template preview")).toHaveLength(0)
+      // Nothing was undone, so there is nothing to redo.
+      expect(get("button", "Redo")).toHaveProperty("disabled", true)
       // The bar went away under the focus, so focus lands on the canvas.
       expect(document.activeElement).toBe(canvas())
     })
@@ -327,91 +417,154 @@ describe("SlidesStudio", () => {
     it("Use on slide N keeps the template as one undo step", async () => {
       const before = els().map((e) => e.id)
       click(get("button", "Try Title on this slide"))
-      const tried = els().map((e) => e.id)
       const use = get("button", "Use on slide 1")
       act(() => use.focus())
       click(use)
       await frames()
-      expect(els().map((e) => e.id)).toEqual(tried)
+      const used = els().map((e) => e.id)
+      expect(used).not.toEqual(before)
+      expect(trialShown()).toBeNull()
       expect(all("toolbar", "Template preview")).toHaveLength(0)
       expect(document.activeElement).toBe(canvas())
 
       key(canvas(), "z", { ctrlKey: true })
       expect(els().map((e) => e.id)).toEqual(before)
+      key(canvas(), "z", { ctrlKey: true, shiftKey: true })
+      expect(els().map((e) => e.id)).toEqual(used)
+    })
+
+    it("moving to another slide or adding one ends the trial and keeps the slide", () => {
+      const [first, second] = order()
+      const before = els().map((e) => e.id)
+      click(get("button", "Try Title on this slide"))
+      click(get("button", /^Slide 2,/))
+      expect(ps().activeSlideId).toBe(second)
+      expect(trialShown()).toBeNull()
+      expect(all("toolbar", "Template preview")).toHaveLength(0)
+
+      ps().setActiveSlide(first)
+      click(get("button", "Try Title on this slide"))
+      click(get("button", "Add slide"))
+      expect(trialShown()).toBeNull()
+      expect(
+        ps()
+          .draft!.slides.find((x) => x.id === first)!
+          .elements.map((e) => e.id),
+      ).toEqual(before)
+      // Undo takes away the new slide and nothing else.
+      key(focusCanvas(), "z", { ctrlKey: true })
+      expect(order()).toHaveLength(3)
+      expect(els().map((e) => e.id)).toEqual(before)
+      expect(get("button", "Redo")).toHaveProperty("disabled", false)
     })
 
     describe("saving", () => {
-      // The deck as the library holds it, which is what survives a crash.
-      const savedSlide = () => {
-        const s = ps()
-        const item = s.items.find((i) => i.id === s.draft!.id)!
-        return item.slides.find((x) => x.id === s.activeSlideId)!.elements.map((e) => e.id)
-      }
+      // The deck as the disk holds it, which is what survives a quit.
+      const onDisk = () =>
+        (disk.items as Presentation[] | null)?.find((p) => p.id === ps().draft!.id)
+      const diskSlide = () =>
+        onDisk()!
+          .slides.find((x) => x.id === ps().activeSlideId)!
+          .elements.map((e) => e.id)
       const saveLabel = () => get("status", /saved|Saving/).textContent
-
-      beforeEach(() => {
-        ps().saveEditor()
-        vi.useFakeTimers()
-      })
-      afterEach(() => vi.useRealTimers())
-
-      it("saves once when the changes stop, not on every change", () => {
-        const orig = ps().saveEditor
-        let saves = 0
-        usePresentationStore.setState({
-          saveEditor: () => {
-            saves++
-            orig()
-          },
-        })
-        const c = focusCanvas()
-        key(c, "Tab")
-        key(c, "Tab")
-        for (let i = 0; i < 3; i++) key(c, "ArrowRight")
-        expect(saves).toBe(0)
-        expect(saveLabel()).toBe("Saving")
-        act(() => void vi.advanceTimersByTime(700))
-        expect(saves).toBe(1)
-        expect(saveLabel()).toBe("All changes saved")
-      })
-
-      it("never saves a template on trial and saves once it is kept", () => {
-        const before = els().map((e) => e.id)
-        click(get("button", "Try Title on this slide"))
-        const tried = els().map((e) => e.id)
-        act(() => void vi.advanceTimersByTime(2000))
-        expect(savedSlide()).toEqual(before)
-        expect(saveLabel()).toBe("Trial not saved")
-
-        click(get("button", "Use on slide 1"))
-        expect(savedSlide()).toEqual(tried)
-        expect(saveLabel()).toBe("All changes saved")
-      })
-
-      it("saves the slide as it was after Go back", () => {
-        const before = els().map((e) => e.id)
-        click(get("button", "Try Title on this slide"))
-        act(() => void vi.advanceTimersByTime(2000))
-        click(get("button", "Go back"))
-        // Saved at once, and as it was, not with the trial still on it.
-        expect(savedSlide()).toEqual(before)
-        expect(saveLabel()).toBe("All changes saved")
-        act(() => void vi.advanceTimersByTime(2000))
-        expect(savedSlide()).toEqual(before)
-      })
-
-      it("saves a change made just before the trial, without the trial", () => {
+      const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+      const hold = () => {
+        let release = () => {}
+        disk.hold = new Promise<void>((r) => (release = r))
+        return async () => {
+          disk.hold = null
+          release()
+          await wait(0)
+        }
+      }
+      const nudge = () => {
         const c = focusCanvas()
         key(c, "Tab")
         key(c, "Tab")
         key(c, "ArrowRight")
+      }
+
+      beforeEach(async () => {
+        ps().saveEditor()
+        await flushPresentations()
+        vi.useFakeTimers()
+      })
+      afterEach(() => vi.useRealTimers())
+
+      it("says saved only once the write is on disk, and writes once per pause", async () => {
+        const writes = disk.writes
+        const c = focusCanvas()
+        key(c, "Tab")
+        key(c, "Tab")
+        for (let i = 0; i < 3; i++) key(c, "ArrowRight")
+        const x = shape().x
+        expect(saveLabel()).toBe("Saving")
+        const release = hold()
+        await wait(700)
+        // The deck went to the disk, but the disk hasn't finished.
+        expect(saveLabel()).toBe("Saving")
+        expect(onDisk()!.slides[0].elements.find((e) => e.type === "shape")?.x).not.toBe(x)
+        await release()
+        expect(saveLabel()).toBe("All changes saved")
+        expect(onDisk()!.slides[0].elements.find((e) => e.type === "shape")?.x).toBe(x)
+        expect(disk.writes).toBe(writes + 1)
+      })
+
+      it("says not saved when the write fails", async () => {
+        disk.fail = true
+        nudge()
+        await wait(700)
+        expect(saveLabel()).toBe("Not saved")
+      })
+
+      it("never saves a template on trial and saves once it is used", async () => {
+        const before = els().map((e) => e.id)
+        click(get("button", "Try Title on this slide"))
+        await wait(2000)
+        expect(diskSlide()).toEqual(before)
+        expect(saveLabel()).toBe("Trial not saved")
+
+        click(get("button", "Use on slide 1"))
+        await wait(700)
+        expect(diskSlide()).toEqual(els().map((e) => e.id))
+        expect(diskSlide()).not.toEqual(before)
+        expect(saveLabel()).toBe("All changes saved")
+      })
+
+      it("saves a change made just before the trial", async () => {
+        nudge()
         const moved = shape().x
         click(get("button", "Try Title on this slide"))
-        act(() => void vi.advanceTimersByTime(2000))
-        const s = ps()
-        const item = s.items.find((i) => i.id === s.draft!.id)!
-        const saved = item.slides[0].elements.find((e) => e.type === "shape")
-        expect(saved?.x).toBe(moved)
+        await wait(2000)
+        expect(onDisk()!.slides[0].elements.find((e) => e.type === "shape")?.x).toBe(moved)
+      })
+
+      it("Done waits for the disk before closing", async () => {
+        nudge()
+        const moved = shape().x
+        const release = hold()
+        click(get("button", "Done"))
+        await wait(0)
+        // Still open while the write runs.
+        expect(ps().isEditorOpen).toBe(true)
+        await release()
+        expect(ps().isEditorOpen).toBe(false)
+        expect(
+          (disk.items as Presentation[])[0].slides[0].elements.find((e) => e.type === "shape")?.x,
+        ).toBe(moved)
+      })
+
+      it("Done stays open and says why when the write fails, then closes on a second try", async () => {
+        disk.fail = true
+        nudge()
+        click(get("button", "Done"))
+        await wait(0)
+        expect(ps().isEditorOpen).toBe(true)
+        expect(saveLabel()).toBe("Not saved")
+        expect(island.get().notice?.title).toBe("The deck didn't save")
+        click(get("button", "Done"))
+        await wait(0)
+        expect(ps().isEditorOpen).toBe(false)
       })
     })
 
@@ -419,6 +572,26 @@ describe("SlidesStudio", () => {
       click(get("button", "Try Title on this slide"), { shiftKey: true })
       expect(ps().draft!.slides).toHaveLength(4)
       expect(all("toolbar", "Template preview")).toHaveLength(0)
+    })
+
+    it("Undo and Redo of a new template slide open a slide that exists", () => {
+      const [first] = order()
+      click(get("button", "Try Title on this slide"), { shiftKey: true })
+      const added = ps().activeSlideId!
+      studioUi.set({ slideSel: [first, added] })
+      key(focusCanvas(), "z", { ctrlKey: true })
+      expect(order()).not.toContain(added)
+      // Back on the slide the template was added from, with its items on the canvas.
+      expect(ps().activeSlideId).toBe(first)
+      expect(canvas().getAttribute("aria-label")).toMatch(/^Slide canvas\. 2 items/)
+      const strip = (n: number) => get("button", new RegExp(`^Slide ${n},`))
+      expect(strip(1).getAttribute("aria-current")).toBe("page")
+      expect(strip(1).tabIndex).toBe(0)
+      expect(studioUi.get().slideSel).toEqual([first])
+
+      key(canvas(), "z", { ctrlKey: true, shiftKey: true })
+      expect(ps().activeSlideId).toBe(added)
+      expect(strip(order().indexOf(added) + 1).getAttribute("aria-current")).toBe("page")
     })
   })
 
@@ -450,6 +623,66 @@ describe("SlidesStudio", () => {
     })
   })
 
+  describe("preview", () => {
+    // Slide 1 has a click build and a hidden click build, slide 2 is hidden.
+    function buildDeck() {
+      const d = ps().draft!
+      const click = { type: "fade", durationMs: 300, delayMs: 0, trigger: "click" } as const
+      const [first, second, third] = d.slides
+      usePresentationStore.setState({
+        draft: {
+          ...d,
+          slides: [
+            {
+              ...first,
+              elements: first.elements.map((e, n) => ({
+                ...e,
+                animation: click,
+                hidden: n === 0 ? true : undefined,
+              })),
+            },
+            { ...second, hidden: true },
+            third,
+          ],
+        },
+      })
+    }
+    const counter = () => document.querySelector("[role=dialog][aria-label^=Preview] [aria-live]")!
+
+    it("plays builds and slides the way the output does, skipping hidden ones", () => {
+      buildDeck()
+      click(get("button", "Preview"))
+      const preview = get("dialog", /^Preview, slide 1 of 2$/)
+      // The same background and foreground layers the live output draws.
+      expect(preview.querySelector('[data-slide-layer="background"]')).toBeTruthy()
+      expect(preview.querySelector('[data-slide-layer="foreground"]')).toBeTruthy()
+      expect(counter().textContent).toBe("1 of 2 · Build 0 of 1")
+      key(preview, "ArrowRight")
+      expect(counter().textContent).toBe("1 of 2 · Build 1 of 1")
+      expect(get("dialog", /^Preview, slide 1 of 2$/)).toBe(preview)
+      // The hidden build takes no press and the hidden slide is not shown.
+      key(preview, "ArrowRight")
+      expect(get("dialog", /^Preview, slide 2 of 2$/)).toBe(preview)
+      expect(counter().textContent).toBe("2 of 2")
+      expect(get("button", "Next slide").hasAttribute("disabled")).toBe(true)
+      key(preview, "ArrowLeft")
+      expect(counter().textContent).toBe("1 of 2 · Build 0 of 1")
+    })
+
+    it("says why nothing shows when every slide is hidden", () => {
+      const d = ps().draft!
+      usePresentationStore.setState({
+        draft: { ...d, slides: d.slides.map((x) => ({ ...x, hidden: true })) },
+      })
+      click(get("button", "Preview"))
+      const preview = get("dialog", "Preview, nothing to show")
+      expect(preview.textContent).toContain("Every slide is hidden, so nothing shows on screen.")
+      expect(preview.querySelector("[data-slide-layer]")).toBeNull()
+      click(get("button", "Close preview"))
+      expect(all("dialog", /^Preview/)).toHaveLength(0)
+    })
+  })
+
   describe("slide grid", () => {
     function openGrid() {
       click(get("button", "Grid view"))
@@ -468,6 +701,20 @@ describe("SlidesStudio", () => {
       expect(first.getAttribute("aria-current")).toBeNull()
       expect(first.getAttribute("aria-selected")).toBe("false")
       expect(first.className).not.toContain("ring-chalk")
+    })
+
+    it("keeps the active slide marked when another tile is selected", () => {
+      ps().setActiveSlide(order()[1])
+      click(get("button", "Grid view"))
+      click(get("option", /^Slide 3,/))
+      const [first, second, third] = all("option", /./)
+      expect(third.getAttribute("aria-selected")).toBe("true")
+      expect(second.getAttribute("aria-selected")).toBe("false")
+      // The selection ring moved, but the slide on the canvas still says so.
+      expect(second.getAttribute("aria-current")).toBe("page")
+      expect(second.querySelector("[data-current-mark]")?.textContent).toBe("On canvas")
+      expect(first.querySelector("[data-current-mark]")).toBeNull()
+      expect(third.querySelector("[data-current-mark]")).toBeNull()
     })
 
     it("moves focus with the arrows and extends with Shift", async () => {

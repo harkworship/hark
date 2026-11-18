@@ -2,6 +2,7 @@ import { StrictMode } from "react"
 import { flushSync } from "react-dom"
 import { createRoot } from "react-dom/client"
 import { invoke } from "@tauri-apps/api/core"
+import { getCurrentWindow } from "@tauri-apps/api/window"
 
 import "./index.css"
 import App from "./App"
@@ -23,6 +24,7 @@ import { initStageSync } from "@/lib/stage-sync"
 import { startEngine } from "@/engine"
 import { notify } from "@/engine/notify"
 import { applyMode } from "@/lib/mode"
+import { saveOnClose } from "@/lib/save-on-close"
 
 applyMode()
 
@@ -68,7 +70,11 @@ invoke("stop_transcription")
       hydrateDesks(),
     ]),
   )
-  .then(() => initBiblePersistence())
+  .then(() => {
+    // Only the main window holds the Studio, so only it waits to save on close.
+    void saveOnClose(getCurrentWindow()).catch(console.error)
+    return initBiblePersistence()
+  })
   .then(() => initStageSync())
   .finally(() => {
     // Rendered synchronously, so the window paints before the engine starts.

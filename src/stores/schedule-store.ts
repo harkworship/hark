@@ -18,6 +18,7 @@ import { useBroadcastStore } from "@/stores/broadcast-store"
 import type { BroadcastTheme } from "@/types/broadcast"
 import { pairSections, type HymnDisplayMode } from "@/lib/hymn-pairing"
 import { visibleSlides } from "@/lib/presentation-migrate"
+import { notify } from "@/engine/notify"
 
 interface ScheduleState {
   items: ScheduleItem[]
@@ -390,9 +391,22 @@ function scriptureTheme(): BroadcastTheme | undefined {
   return bs.themes.find((t) => t.id === bs.scriptureThemeId)
 }
 
+/**
+ * Say why a deck shows nothing. A deck always keeps one slide, so a deck with
+ * no slides to show has every slide hidden.
+ */
+function sayNothingToShow(item: ScheduleItem, slides: unknown[]): void {
+  if (item.kind !== "presentation" || slides.length > 0) return
+  notify.warn(`Nothing to show from ${item.title}`, {
+    id: "deck-all-hidden",
+    detail: "Every slide is hidden. Show a slide in the Studio to present it.",
+  })
+}
+
 /** Cue an item's slide into Preview on single click. Nothing airs. */
 function cueItem(item: ScheduleItem, index: number): void {
   const slides = slidesForItem(item, scriptureTheme())
+  sayNothingToShow(item, slides)
   const slide = slides[index]
   useScheduleStore.getState().setCued(item, index)
   useBroadcastStore
@@ -408,6 +422,7 @@ function cueItem(item: ScheduleItem, index: number): void {
 /** Move the live program to a slide of the live item. The strip and ↑/↓ keys use this. */
 function liveGoto(item: ScheduleItem, index: number): void {
   const slides = slidesForItem(item, scriptureTheme())
+  sayNothingToShow(item, slides)
   const slide = slides[index]
   if (!slide) return
   useScheduleStore.getState().setLive(item, index)

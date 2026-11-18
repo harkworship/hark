@@ -87,6 +87,16 @@ function GridTile({
         </span>
         <TransitionMark slide={slide} />
         {slide.hidden && <HiddenBadge />}
+        {/* The slide on the canvas keeps this mark whatever is selected. */}
+        {active && (
+          <span
+            data-current-mark
+            aria-hidden
+            className="absolute top-1.5 left-1.5 rounded-full bg-chalk px-2 py-0.5 text-[12px] font-semibold text-ink"
+          >
+            On canvas
+          </span>
+        )}
       </button>
       <SlideMenuButton
         slideId={slide.id}

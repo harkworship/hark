@@ -4,7 +4,8 @@ import type { CropRatio } from "../crop"
 import type { CopiedStyle } from "./ops"
 import type { Slide, SlideElement } from "@/types/presentation"
 
-export type SaveState = "saved" | "saving" | "trial"
+/** Where the deck stands against the disk. "failed" means the last write didn't land. */
+export type SaveState = "saved" | "saving" | "failed"
 
 export type LibraryTab = "templates" | "elements" | "text" | "uploads" | "background" | "layers"
 
@@ -33,10 +34,8 @@ export interface CropState {
 export interface TemplatePreview {
   slideId: string
   name: string
-  /** The slide as it was, put back by Go back. */
-  before: Pick<Slide, "background" | "elements">
-  /** Undo depth when the preview began, so Go back can undo it cleanly. */
-  pastLen: number
+  /** What the slide would hold. It shows over the canvas and is not in the deck. */
+  content: Pick<Slide, "background" | "elements">
 }
 
 interface StudioUi {
@@ -54,7 +53,6 @@ interface StudioUi {
   /** True while a menu or popover is open, so the hint row shows only Esc. */
   menuOpen: boolean
   templatePreview: TemplatePreview | null
-  /** "trial" while a template is on trial: the deck holds its save until it ends. */
   saveState: SaveState
   /** Selected slide ids in the grid and strip. */
   slideSel: string[]

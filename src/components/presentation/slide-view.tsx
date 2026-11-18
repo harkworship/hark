@@ -714,6 +714,7 @@ export const SlideView = memo(function SlideView({
   return (
     <div
       className={className}
+      data-slide-layer={layer}
       style={{
         position: "relative",
         width: SLIDE_W,

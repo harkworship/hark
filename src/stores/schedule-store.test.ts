@@ -17,6 +17,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 
 import { useScheduleStore, scheduleActions, programShows } from "./schedule-store"
 import { useBroadcastStore } from "./broadcast-store"
+import { island } from "@/engine/island"
 
 const SONG: Song = {
   id: 7,
@@ -378,6 +379,70 @@ describe("updatePresentationItem", () => {
     expect((s.liveItem as PresentationScheduleItem).slides[0].id).toBe("s2")
     expect((s.cuedItem as PresentationScheduleItem).title).toBe("New Title")
     expect((s.cuedItem as PresentationScheduleItem).slides[0].id).toBe("s2")
+  })
+
+  describe("hidden slides", () => {
+    const aired = () =>
+      invokeMock.mock.calls
+        .filter(([cmd]) => cmd === "set_live_output")
+        .map(([, arg]) => (arg as { payload: { slide: Slide | null } }).payload.slide)
+
+    beforeEach(() => {
+      useBroadcastStore.getState().clearProgram()
+      invokeMock.mockClear()
+      const n = island.get().notice
+      if (n) island.clearNotice(n.id)
+    })
+
+    it("airs nothing from a deck whose only slide is hidden, and says why", () => {
+      const only = { ...slide("s1", "secret"), hidden: true }
+      scheduleActions.cuePresentation(deck("d1", "Notices", [only]), 0)
+      scheduleActions.commitLive()
+      expect(useBroadcastStore.getState().programSlide).toBeNull()
+      expect(aired().filter(Boolean)).toEqual([])
+      expect(island.get().notice).toMatchObject({
+        tone: "warn",
+        title: "Nothing to show from Notices",
+      })
+    })
+
+    it("skips a hidden slide even in an item saved before it was hidden", () => {
+      const hidden = { ...slide("s1", "secret"), hidden: true }
+      useScheduleStore.getState().addPresentation(deck("d1", "Deck", [slide("s0", "first")]))
+      // An older schedule kept the slide; it was hidden in the Studio since.
+      useScheduleStore
+        .getState()
+        .updatePresentationItem("d1", [hidden, slide("s2", "shown")], "Deck")
+      scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+      const live = useBroadcastStore.getState().programSlide
+      expect(live?.elements.map((e) => e.id)).toEqual(["s2-t"])
+      scheduleActions.nextSlide()
+      expect(useBroadcastStore.getState().programSlide?.elements.map((e) => e.id)).toEqual(["s2-t"])
+      expect(aired().some((x) => x?.elements.some((e) => e.id === "s1-t"))).toBe(false)
+    })
+
+    it("spends Next only on builds that show", () => {
+      const click = { type: "fade", durationMs: 300, delayMs: 0, trigger: "click" } as const
+      const base = slide("s1", "one")
+      const built: Slide = {
+        ...base,
+        elements: [
+          { ...base.elements[0], animation: click },
+          { ...base.elements[0], id: "s1-hidden", hidden: true, animation: click },
+        ],
+      }
+      scheduleActions.cuePresentation(deck("d1", "Deck", [built, slide("s2", "two")]), 0)
+      scheduleActions.commitLive()
+      const live = () => useBroadcastStore.getState()
+      expect(live().programSlide?.elements[0].id).toBe("s1-t")
+      expect(live().programBuildStep).toBe(0)
+      scheduleActions.nextSlide()
+      expect(live().programBuildStep).toBe(1)
+      expect(live().programSlide?.elements[0].id).toBe("s1-t")
+      // The hidden build would have taken this press before.
+      scheduleActions.nextSlide()
+      expect(live().programSlide?.elements.map((e) => e.id)).toEqual(["s2-t"])
+    })
   })
 
   it("does not touch non-presentation items", () => {

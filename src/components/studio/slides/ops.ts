@@ -21,6 +21,29 @@ export function withGroups(els: SlideElement[], ids: string[]): string[] {
   return out
 }
 
+/**
+ * Tab stops on the canvas, in the order given (stacking order on the canvas).
+ * A group is one stop where its first member sits; every other item is its own.
+ */
+export function focusStops(els: SlideElement[]): string[][] {
+  const stops: string[][] = []
+  const byGroup = new Map<string, string[]>()
+  for (const e of els) {
+    if (!e.groupId) {
+      stops.push([e.id])
+      continue
+    }
+    const stop = byGroup.get(e.groupId)
+    if (stop) stop.push(e.id)
+    else {
+      const fresh = [e.id]
+      byGroup.set(e.groupId, fresh)
+      stops.push(fresh)
+    }
+  }
+  return stops
+}
+
 export function groupEls(els: SlideElement[], ids: string[]): SlideElement[] {
   if (ids.length < 2) return els
   const gid = newId()

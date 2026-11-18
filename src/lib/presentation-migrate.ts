@@ -7,6 +7,7 @@ import type {
   ImageElement,
 } from "@/types/presentation"
 import { PRESENTATION_VERSION } from "@/types/presentation"
+import { limitCrop } from "@/lib/image-crop"
 
 function num(v: unknown, fallback: number): number {
   return typeof v === "number" && Number.isFinite(v) ? v : fallback
@@ -22,14 +23,8 @@ function blankBackground(): SlideBackground {
 
 function migrateImage(el: ImageElement): ImageElement {
   const next = { ...el }
-  // A crop must stay inside the picture and keep some area, or the photo vanishes.
-  if (next.crop) {
-    const x = clamp01(num(next.crop.x, 0))
-    const y = clamp01(num(next.crop.y, 0))
-    const w = Math.min(1 - x, Math.max(0.01, num(next.crop.w, 1)))
-    const h = Math.min(1 - y, Math.max(0.01, num(next.crop.h, 1)))
-    next.crop = w >= 0.01 && h >= 0.01 ? { x, y, w, h } : null
-  }
+  // A crop keeps to the crop tool's own limits, so any crop it made opens again.
+  if (next.crop) next.crop = limitCrop(next.crop, next)
   if (!next.fit) next.fit = "contain"
   return next
 }
@@ -100,9 +95,10 @@ export function migratePresentation(
   }
 }
 
-/** Slides that should reach the service and the output. Hidden slides stay in the deck only. */
+/**
+ * Slides that may reach the output. Hidden slides stay in the deck only, so a
+ * deck with every slide hidden has nothing to show and nothing airs.
+ */
 export function visibleSlides(slides: Slide[]): Slide[] {
-  const shown = slides.filter((s) => !s.hidden)
-  // A deck with every slide hidden would vanish from the service. Send all of them instead.
-  return shown.length > 0 ? shown : slides
+  return slides.filter((s) => !s.hidden)
 }

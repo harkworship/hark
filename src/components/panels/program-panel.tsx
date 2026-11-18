@@ -7,6 +7,7 @@ import { useBroadcastStore, useScheduleStore, scheduleActions } from "@/stores"
 import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { totalClickSteps } from "@/lib/element-builds"
+import { visibleSlides } from "@/lib/presentation-migrate"
 import {
   MonitorIcon,
   MonitorOffIcon,
@@ -44,7 +45,7 @@ export function ProgramPanel() {
     liveItem?.kind === "song"
       ? liveItem.sections.length
       : liveItem?.kind === "presentation"
-        ? liveItem.slides.length
+        ? visibleSlides(liveItem.slides).length
         : liveItem
           ? 1
           : 0

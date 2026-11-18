@@ -170,44 +170,35 @@ describe("template preview", () => {
     vi.resetModules()
   })
 
-  it("trying templates takes one undo step, and Go back restores the slide", async () => {
+  it("a trial leaves the deck and its history alone until Use", async () => {
     const { get } = await openDeck()
     const { previewTemplate, leaveTemplate, keepTemplate } =
       await import("@/components/studio/slides/template-preview")
     const { TEMPLATES } = await import("@/components/studio/slides/templates")
     const { studioUi } = await import("@/components/studio/slides/studio-ui")
     get().addText()
-    const before = structuredClone(get().draft!.slides[0].elements)
+    const draft = get().draft
+    const before = structuredClone(draft!.slides[0].elements)
     const pastLen = get().past.length
 
     previewTemplate(TEMPLATES[0])
     previewTemplate(TEMPLATES[1])
-    expect(get().past.length).toBe(pastLen + 1)
+    expect(get().draft).toBe(draft)
+    expect(get().past.length).toBe(pastLen)
     expect(studioUi.get().templatePreview?.name).toBe(TEMPLATES[1].name)
 
     leaveTemplate()
     expect(studioUi.get().templatePreview).toBeNull()
-    expect(get().draft!.slides[0].elements).toEqual(before)
-    expect(get().past.length).toBe(pastLen)
+    expect(get().draft).toBe(draft)
+    expect(get().future).toEqual([])
 
     previewTemplate(TEMPLATES[2])
     keepTemplate()
     expect(studioUi.get().templatePreview).toBeNull()
     expect(get().draft!.slides[0].elements).not.toEqual(before)
-  })
-
-  it("Go back after other edits puts the old content back without undoing them", async () => {
-    const { get } = await openDeck()
-    const { previewTemplate, leaveTemplate } =
-      await import("@/components/studio/slides/template-preview")
-    const { TEMPLATES } = await import("@/components/studio/slides/templates")
-    const bg = get().draft!.slides[0].background
-    previewTemplate(TEMPLATES[0])
-    get().setSlidesHidden(["s3"], true)
-    leaveTemplate()
-    expect(get().draft!.slides[0].elements).toEqual([])
-    expect(get().draft!.slides[0].background).toEqual(bg)
-    expect(get().draft!.slides[3].hidden).toBe(true)
+    expect(get().past.length).toBe(pastLen + 1)
+    get().undo()
+    expect(get().draft!.slides[0].elements).toEqual(before)
   })
 
   it("does nothing in master mode", async () => {
@@ -272,15 +263,27 @@ describe("migration", () => {
       w: 10,
       h: 10,
       fit: "cover",
-      crop: { x: 0.8, y: -1, w: 0.5, h: 0 },
-    } as never
+      crop: { x: 0.8, y: -1, w: 0.5, h: 0.5 },
+    }
+    const out = migrateElement(img as never, 0)
+    // It slides back inside the picture and keeps its size, as the crop tool does.
+    expect(out.type === "image" && out.crop).toEqual({ x: 0.5, y: 0, w: 0.5, h: 0.5 })
+    // A crop with no height shows no picture, so it goes.
+    const flat = migrateElement({ ...img, crop: { x: 0, y: 0, w: 1, h: 0 } } as never, 0)
+    expect(flat.type === "image" && flat.crop).toBeNull()
+  })
+
+  it("opens again every crop the crop tool can make", async () => {
+    const { migrateElement } = await import("@/lib/presentation-migrate")
+    const { applyCrop, clampRect } = await import("@/components/studio/crop")
+    // The smallest crop, hard against the right edge of a 1920 px picture.
+    const full = { x: 0, y: 0, w: 1920, h: 1080 }
+    const rect = clampRect({ x: 1920, y: 0, w: 1, h: 1080 }, full)
+    expect(rect).toEqual({ x: 1904, y: 0, w: 16, h: 1080 })
+    const { box, crop } = applyCrop(full, rect)
+    const img = { id: "i", type: "image", src: "x", ...box, fit: "cover", crop } as never
     const out = migrateElement(img, 0)
-    const crop = out.type === "image" ? out.crop! : null
-    expect(crop).not.toBeNull()
-    expect(crop!.x).toBe(0.8)
-    expect(crop!.y).toBe(0)
-    expect(crop!.w).toBeCloseTo(0.2)
-    expect(crop!.h).toBe(0.01)
+    expect(out.type === "image" && out.crop).toEqual(crop)
   })
 
   it("is safe to run twice", async () => {
@@ -290,13 +293,13 @@ describe("migration", () => {
     expect(migratePresentation(structuredClone(once), master)).toEqual(once)
   })
 
-  it("visibleSlides skips hidden slides unless all are hidden", async () => {
+  it("visibleSlides skips hidden slides, even when all are hidden", async () => {
     const { visibleSlides } = await import("@/lib/presentation-migrate")
     const bg = { type: "solid" as const, color: "#000" }
     const a = { id: "a", background: bg, elements: [] }
     const b = { id: "b", background: bg, elements: [], hidden: true }
     expect(visibleSlides([a, b]).map((x) => x.id)).toEqual(["a"])
-    expect(visibleSlides([b]).map((x) => x.id)).toEqual(["b"])
+    expect(visibleSlides([b])).toEqual([])
   })
 })
 

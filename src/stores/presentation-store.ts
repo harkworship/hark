@@ -180,6 +180,27 @@ function makeVideo(elements: SlideElement[], src: string, path?: string): VideoE
 
 const HISTORY_LIMIT = 50
 
+/** The slide that was open when each history entry was taken. */
+const activeAt = new WeakMap<Presentation, string | null>()
+
+/**
+ * The slide to open after Undo or Redo moves from `from` to `to`. The slide
+ * that was open when `to` was taken comes first, then the one open now. If
+ * neither is in the deck any more, the slide at the same place opens.
+ */
+function restoredActive(from: Presentation, to: Presentation, current: string | null) {
+  const has = (id: string | null | undefined): id is string =>
+    !!id && to.slides.some((s) => s.id === id)
+  const remembered = activeAt.get(to)
+  if (has(remembered)) return remembered
+  if (has(current)) return current
+  const at = Math.max(
+    0,
+    from.slides.findIndex((s) => s.id === current),
+  )
+  return to.slides[Math.min(at, to.slides.length - 1)]?.id ?? null
+}
+
 interface PresentationState {
   // Library (persisted)
   items: Presentation[]
@@ -587,9 +608,11 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
   setSelection: (ids) => set({ selectedIds: ids }),
 
   snapshot: () => {
-    const { draft, past } = get()
+    const { draft, past, activeSlideId } = get()
     if (!draft) return
-    set({ past: [...past, structuredClone(draft)].slice(-HISTORY_LIMIT), future: [] })
+    const copy = structuredClone(draft)
+    activeAt.set(copy, activeSlideId)
+    set({ past: [...past, copy].slice(-HISTORY_LIMIT), future: [] })
   },
 
   addSlide: () => {
@@ -869,24 +892,28 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
   },
 
   undo: () => {
-    const { past, future, draft } = get()
+    const { past, future, draft, activeSlideId } = get()
     if (past.length === 0 || !draft) return
     const prev = past[past.length - 1]
+    activeAt.set(draft, activeSlideId)
     set({
       draft: prev,
       past: past.slice(0, -1),
       future: [draft, ...future].slice(0, HISTORY_LIMIT),
+      activeSlideId: restoredActive(draft, prev, activeSlideId),
       selectedIds: [],
     })
   },
   redo: () => {
-    const { past, future, draft } = get()
+    const { past, future, draft, activeSlideId } = get()
     if (future.length === 0 || !draft) return
     const next = future[0]
+    activeAt.set(draft, activeSlideId)
     set({
       draft: next,
       future: future.slice(1),
       past: [...past, draft].slice(-HISTORY_LIMIT),
+      activeSlideId: restoredActive(draft, next, activeSlideId),
       selectedIds: [],
     })
   },
@@ -1083,7 +1110,10 @@ let libHydration: Promise<void> | null = null
 let themeHydration: Promise<void> | null = null
 let libTimer: ReturnType<typeof setTimeout> | null = null
 let themeTimer: ReturnType<typeof setTimeout> | null = null
-let libPending: Promise<void> = Promise.resolve()
+/** The library's last write. It resolves true once that write reached the disk. */
+let libPending: Promise<boolean> = Promise.resolve(true)
+/** True once the library has loaded and its changes are being written. */
+let libWriting = false
 let themePending: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 500
 
@@ -1121,16 +1151,32 @@ export function hydratePresentations(): Promise<void> {
       usePresentationStore.subscribe((state: ItemsTrigger, prev: ItemsTrigger) => {
         if (state.items === prev.items) return
         if (libTimer) clearTimeout(libTimer)
-        libTimer = setTimeout(() => {
-          libTimer = null
-          libPending = libPending.then(() => persistItems(usePresentationStore.getState().items))
-        }, SAVE_DEBOUNCE_MS)
+        libTimer = setTimeout(writeLibrary, SAVE_DEBOUNCE_MS)
       })
+      libWriting = true
     } catch {
       console.warn("[presentations] Failed to load library, using sample only")
     }
   })()
   return libHydration
+}
+
+function writeLibrary(): Promise<boolean> {
+  if (libTimer) clearTimeout(libTimer)
+  libTimer = null
+  libPending = libPending.then(() => persistItems(usePresentationStore.getState().items))
+  return libPending
+}
+
+/**
+ * Write the library now instead of after the pause, and wait for it. Resolves
+ * true only once the latest decks are on disk, and false if the write failed
+ * or the library never loaded.
+ */
+export async function flushPresentations(): Promise<boolean> {
+  if (libHydration) await libHydration
+  if (!libWriting) return false
+  return libTimer ? writeLibrary() : libPending
 }
 
 export function hydratePresentationThemes(): Promise<void> {
@@ -1169,13 +1215,15 @@ export function hydratePresentationThemes(): Promise<void> {
   return themeHydration
 }
 
-async function persistItems(items: Presentation[]): Promise<void> {
+async function persistItems(items: Presentation[]): Promise<boolean> {
   try {
     const store = await getLibStore()
     await store.set("items", items)
     await store.save()
+    return true
   } catch {
     console.warn("[presentations] Failed to persist library")
+    return false
   }
 }
 

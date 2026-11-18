@@ -30,6 +30,7 @@ import {
   SearchIcon,
   SlidersHorizontalIcon,
   SparklesIcon,
+  TypeIcon,
   UnderlineIcon,
   UngroupIcon,
   Volume2Icon,
@@ -102,11 +103,13 @@ function PanelButton({
   panel,
   label,
   icon,
+  className,
   children,
 }: {
   panel: SidePanel
   label: string
   icon?: LucideIcon
+  className?: string
   children?: ReactNode
 }) {
   const open = useStudioUi((s) => s.panel === panel)
@@ -116,6 +119,7 @@ function PanelButton({
       icon={icon}
       pressed={open}
       aria-expanded={open}
+      className={className}
       onClick={() => studioUi.openPanel(panel)}
     >
       {children}
@@ -123,29 +127,100 @@ function PanelButton({
   )
 }
 
-function MoreButton() {
+/*
+ * The bars fit the stage at three widths. The stage is the space between the
+ * rail and the side panel: 564px at the smallest window (1024px) with a panel
+ * open, 820px at 1280px, and 1460px at 1920px.
+ *
+ * - 1200px and wider: every tool shows with its words. The text bar is the
+ *   widest at about 930px, and the slide label beside it can take 190px.
+ * - Under 1200px: the panels at the end of a bar (Effects, Position, Animate)
+ *   move into More, buttons with words show only their icon and keep their
+ *   name, and the font picker narrows. The text bar is then about 510px.
+ * - Under 640px: the font picker shows only an icon, and the text bar is
+ *   about 440px.
+ */
+
+/** Words on a bar button. Under 1200px the button shows only its icon. */
+function Words({ children }: { children: ReactNode }) {
+  return <span className="hidden @min-[1200px]/stage:inline">{children}</span>
+}
+/** Makes a button with Words round once its words hide. */
+const ICON_WHEN_NARROW = "@max-[1200px]/stage:w-10 @max-[1200px]/stage:px-0"
+
+/** The folded tools showing in the bar right now, or null under 1200px. */
+let shownFolds: HTMLElement | null = null
+const folded = () => !shownFolds || shownFolds.getClientRects().length === 0
+
+/** Tools that sit in the bar on a wide stage and move into More under 1200px. */
+function Folds({ children }: { children: ReactNode }) {
+  return (
+    <span
+      ref={(node) => {
+        shownFolds = node
+      }}
+      data-folds
+      className="hidden items-center gap-0.5 @min-[1200px]/stage:flex"
+    >
+      {children}
+    </span>
+  )
+}
+
+interface FoldPanel {
+  panel: SidePanel
+  label: string
+  icon: LucideIcon
+}
+const EFFECTS: FoldPanel = { panel: "effects", label: "Effects", icon: SparklesIcon }
+const POSITION: FoldPanel = { panel: "position", label: "Position", icon: MoveIcon }
+const ANIMATE: FoldPanel = { panel: "animate", label: "Animate", icon: WandSparklesIcon }
+
+function MoreButton({ fold = [] }: { fold?: FoldPanel[] }) {
+  const spec = (): MenuSpec => {
+    if (fold.length === 0 || !folded()) return elementMenu()
+    const open = studioUi.get().panel
+    return [
+      ...fold.map((f) => ({
+        label: f.label,
+        icon: f.icon,
+        checked: open === f.panel,
+        onSelect: () => studioUi.openPanel(f.panel),
+      })),
+      "separator" as const,
+      ...elementMenu(),
+    ]
+  }
   return (
     <StudioMenu
       align="end"
-      spec={elementMenu}
+      spec={spec}
       onOpenChange={(menuOpen) => studioUi.set({ menuOpen })}
       trigger={<ToolButton label="More" icon={EllipsisIcon} />}
     />
   )
 }
 
-/** Position and Animate, then More. Every item bar ends with these. */
-function Tail() {
+/**
+ * The panels at the end of a bar, Position and Animate, then More. Under
+ * 1200px the panels move into More.
+ */
+function Tail({ panels = [] }: { panels?: FoldPanel[] }) {
+  const fold = [...panels, POSITION, ANIMATE]
   return (
     <>
-      <BarDivider />
-      <PanelButton panel="position" label="Position" icon={MoveIcon}>
-        Position
-      </PanelButton>
-      <PanelButton panel="animate" label="Animate" icon={WandSparklesIcon}>
-        Animate
-      </PanelButton>
-      <MoreButton />
+      <Folds>
+        {panels.length > 0 && <BarDivider />}
+        {panels.map((p) => (
+          <PanelButton key={p.panel} {...p}>
+            {p.label}
+          </PanelButton>
+        ))}
+        <BarDivider />
+        <PanelButton {...POSITION}>Position</PanelButton>
+        <PanelButton {...ANIMATE}>Animate</PanelButton>
+      </Folds>
+      <MoreButton fold={fold} />
     </>
   )
 }
@@ -236,13 +311,17 @@ function TextBar({ el, editing }: { el: TextElement; editing: boolean }) {
         onChange={setSize}
       />
       <BarDivider />
-      <ToolButton label="Text colour" onClick={() => studioUi.openColour("text")}>
+      <ToolButton
+        label="Text colour"
+        className={ICON_WHEN_NARROW}
+        onClick={() => studioUi.openColour("text")}
+      >
         <span
           aria-hidden
           className="size-4 rounded-full border border-control-line"
           style={{ background: el.color }}
         />
-        Colour
+        <Words>Colour</Words>
       </ToolButton>
       <ToolButton
         label="Bold"
@@ -266,11 +345,7 @@ function TextBar({ el, editing }: { el: TextElement; editing: boolean }) {
         onClick={() => toggleInline("underline", el)}
       />
       <ParagraphPopover el={el} />
-      <BarDivider />
-      <PanelButton panel="effects" label="Effects" icon={SparklesIcon}>
-        Effects
-      </PanelButton>
-      <Tail />
+      <Tail panels={[EFFECTS]} />
     </FloatingBar>
   )
 }
@@ -359,11 +434,19 @@ function FontPicker({ value, onPick }: { value: string; onPick: (f: string) => v
         studioUi.set({ menuOpen: o })
       }}
       trigger={
-        <ToolButton label={`Font: ${name(value)}`} tip="Font" className="w-40 justify-between px-3">
-          <span className="truncate" style={{ fontFamily: value }}>
+        <ToolButton
+          label={`Font: ${name(value)}`}
+          tip="Font"
+          className="w-10 px-0 @min-[640px]/stage:w-28 @min-[640px]/stage:justify-between @min-[640px]/stage:px-3 @min-[1200px]/stage:w-40"
+        >
+          <TypeIcon className="size-[18px] @min-[640px]/stage:hidden" aria-hidden />
+          <span className="hidden truncate @min-[640px]/stage:block" style={{ fontFamily: value }}>
             {name(value)}
           </span>
-          <ChevronDownIcon className="size-4 shrink-0 text-text-3" aria-hidden />
+          <ChevronDownIcon
+            className="hidden size-4 shrink-0 text-text-3 @min-[640px]/stage:block"
+            aria-hidden
+          />
         </ToolButton>
       }
     >
@@ -427,24 +510,35 @@ function ImageBar({ el }: { el: ImageElement }) {
   ]
   return (
     <FloatingBar label="Photo tools">
-      <ToolButton label="Crop" tip="Crop  Enter" icon={CropIcon} onClick={() => act.startCrop()}>
-        Crop
+      <ToolButton
+        label="Crop"
+        tip="Crop  Enter"
+        icon={CropIcon}
+        className={ICON_WHEN_NARROW}
+        onClick={() => act.startCrop()}
+      >
+        <Words>Crop</Words>
       </ToolButton>
-      <PanelButton panel="filters" label="Filters" icon={BlendIcon}>
-        Filters
+      <PanelButton panel="filters" label="Filters" icon={BlendIcon} className={ICON_WHEN_NARROW}>
+        <Words>Filters</Words>
       </PanelButton>
-      <PanelButton panel="adjust" label="Adjust" icon={SlidersHorizontalIcon}>
-        Adjust
+      <PanelButton
+        panel="adjust"
+        label="Adjust"
+        icon={SlidersHorizontalIcon}
+        className={ICON_WHEN_NARROW}
+      >
+        <Words>Adjust</Words>
       </PanelButton>
-      <PanelButton panel="frame" label="Frame" icon={FrameIcon}>
-        Frame
+      <PanelButton panel="frame" label="Frame" icon={FrameIcon} className={ICON_WHEN_NARROW}>
+        <Words>Frame</Words>
       </PanelButton>
       <StudioMenu
         spec={flips}
         onOpenChange={(menuOpen) => studioUi.set({ menuOpen })}
         trigger={
-          <ToolButton label="Flip" icon={FlipHorizontal2Icon}>
-            Flip
+          <ToolButton label="Flip" icon={FlipHorizontal2Icon} className={ICON_WHEN_NARROW}>
+            <Words>Flip</Words>
           </ToolButton>
         }
       />
@@ -669,25 +763,35 @@ function MultiBar({ sel }: { sel: SlideElement[] }) {
           label="Ungroup"
           tip="Ungroup  Ctrl Shift G"
           icon={UngroupIcon}
+          className={ICON_WHEN_NARROW}
           onClick={act.ungroup}
         >
-          Ungroup
+          <Words>Ungroup</Words>
         </ToolButton>
       ) : (
-        <ToolButton label="Group" tip="Group  Ctrl G" icon={GroupIcon} onClick={act.group}>
-          Group
+        <ToolButton
+          label="Group"
+          tip="Group  Ctrl G"
+          icon={GroupIcon}
+          className={ICON_WHEN_NARROW}
+          onClick={act.group}
+        >
+          <Words>Group</Words>
         </ToolButton>
       )}
       <ToolButton
         label={allLocked ? "Unlock" : "Lock"}
         tip={allLocked ? "Unlock  Ctrl Shift L" : "Lock  Ctrl Shift L"}
         icon={allLocked ? LockOpenIcon : LockIcon}
+        className={ICON_WHEN_NARROW}
         onClick={act.lock}
       >
-        {allLocked ? "Unlock" : "Lock"}
+        <Words>{allLocked ? "Unlock" : "Lock"}</Words>
       </ToolButton>
-      <PanelButton panel="animate" label="Animate" icon={WandSparklesIcon} />
-      <MoreButton />
+      <Folds>
+        <PanelButton {...ANIMATE} />
+      </Folds>
+      <MoreButton fold={[ANIMATE]} />
     </FloatingBar>
   )
 }
