@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
+import { listen } from "@tauri-apps/api/event"
 
 /** The two fullscreen windows: the audience output and the stage display. */
 export type Screen = "live" | "stage"
@@ -21,4 +22,32 @@ export const HIDDEN = "screen-hidden"
  */
 export function hideSelf(screen: Screen) {
   void invoke(commands[screen].hide).catch(() => {})
+}
+
+/**
+ * Follow backend state from a screen window: listen for changes first, then
+ * fetch the current value. The fetch only applies if no change arrived in the
+ * meantime, so a slow snapshot never overwrites newer content.
+ */
+export function followState<T>(
+  event: string,
+  command: string,
+  apply: (value: T | null) => void,
+): () => void {
+  let heard = false
+  let disposed = false
+  const unlisten = listen<T>(event, (e) => {
+    heard = true
+    apply(e.payload ?? null)
+  })
+  unlisten
+    .then(() => invoke<T | null>(command))
+    .then((value) => {
+      if (!heard && !disposed) apply(value ?? null)
+    })
+    .catch(() => {})
+  return () => {
+    disposed = true
+    void unlisten.then((off) => off()).catch(() => {})
+  }
 }

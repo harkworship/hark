@@ -138,7 +138,23 @@ fn show_fullscreen_window(
 
     let _ = win.unminimize();
     win.show().map_err(|e| e.to_string())?;
-    let _ = win.set_focus();
+    // Operator keys live in the main window. A screen on its own display
+    // hands focus straight back; one covering the operator's display keeps
+    // it, so Esc can hide it.
+    let main = app.get_webview_window(MAIN_LABEL);
+    let shares_display = match (&main, &monitor) {
+        (Some(main), Some(m)) => main
+            .current_monitor()
+            .ok()
+            .flatten()
+            .is_some_and(|cur| cur.position() == m.position()),
+        _ => true,
+    };
+    if shares_display {
+        let _ = win.set_focus();
+    } else if let Some(main) = main {
+        let _ = main.set_focus();
+    }
     Ok(())
 }
 

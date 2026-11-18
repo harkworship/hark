@@ -77,8 +77,10 @@ export const sermon = {
       return
     }
     setEnabled(false)
-    // A transcription the operator started by hand keeps running.
-    if (startedListening && listening) void transcription.stop()
+    // A transcription the operator started by hand keeps running. One Sermon
+    // started is stopped even while it is still connecting, or the late
+    // start would leave the microphone on with Sermon off.
+    if (startedListening) void transcription.stop()
     startedListening = false
   },
 

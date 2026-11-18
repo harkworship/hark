@@ -26,6 +26,8 @@ let session = 0
 export const transcription = {
   async start(): Promise<void> {
     const transcript = useTranscriptStore.getState()
+    // A second click while one start is in flight would race it.
+    if (transcript.isTranscribing || transcript.connectionStatus === "connecting") return
     const id = ++session
     transcript.setConnectionStatus("connecting")
 

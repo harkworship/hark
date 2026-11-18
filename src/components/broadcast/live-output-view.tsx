@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
-import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { renderVerse } from "@/lib/verse-renderer"
 import { ensureThemeImages } from "@/lib/theme-images"
@@ -11,7 +10,7 @@ import { buildStartDelaySeconds } from "@/lib/transition"
 import { objectFitOf } from "@/types/media"
 import { loopFromStart, nativeLoop, reachedOut, seekToStart, trimStart } from "@/lib/media-trim"
 import { useVideoSync } from "@/hooks/use-video-sync"
-import { hideSelf } from "@/lib/screens"
+import { followState, hideSelf } from "@/lib/screens"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { CountdownView } from "@/components/broadcast/countdown-view"
 import {
@@ -99,14 +98,7 @@ export function LiveOutputView() {
   )
 
   useEffect(() => {
-    // Fetch the current state first so the window never starts blank.
-    void invoke<LivePayload | null>("get_live_output")
-      .then((p) => apply(p ?? null))
-      .catch(() => {})
-
-    const unlisten = listen<LivePayload>("live-output-changed", (e) => {
-      apply(e.payload ?? null)
-    })
+    const unfollow = followState<LivePayload>("live-output-changed", "get_live_output", apply)
 
     // Esc hides the output, for when it covers the operator's only screen.
     const onKey = (e: KeyboardEvent) => {
@@ -115,7 +107,7 @@ export function LiveOutputView() {
     window.addEventListener("keydown", onKey)
 
     return () => {
-      void unlisten.then((fn) => fn())
+      unfollow()
       window.removeEventListener("keydown", onKey)
     }
   }, [apply])

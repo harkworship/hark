@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
-import { hideSelf } from "@/lib/screens"
+import { followState, hideSelf } from "@/lib/screens"
 import type { BroadcastTheme, CountdownState, VerseRenderData } from "@/types/broadcast"
 import type { MediaItem, Slide, TextElement } from "@/types"
 import { wrapText } from "@/lib/verse-renderer"
@@ -151,29 +150,14 @@ export function StageDisplayView() {
 
   // The live payload gives the current item. Stage data gives the next item and message.
   useEffect(() => {
-    void invoke<LivePayload | null>("get_live_output")
-      .then((p) => {
-        payloadRef.current = p ?? null
-        setPayload(p ?? null)
-        drawStage()
-      })
-      .catch(() => {})
-    void invoke<StageData | null>("get_stage_data")
-      .then((d) => {
-        stageDataRef.current = d ?? null
-        setStageData(d ?? null)
-        drawStage()
-      })
-      .catch(() => {})
-
-    const un1 = listen<LivePayload>("live-output-changed", (e) => {
-      payloadRef.current = e.payload ?? null
-      setPayload(e.payload ?? null)
+    const unfollowLive = followState<LivePayload>("live-output-changed", "get_live_output", (p) => {
+      payloadRef.current = p
+      setPayload(p)
       drawStage()
     })
-    const un2 = listen<StageData>("stage-data-changed", (e) => {
-      stageDataRef.current = e.payload ?? null
-      setStageData(e.payload ?? null)
+    const unfollowStage = followState<StageData>("stage-data-changed", "get_stage_data", (d) => {
+      stageDataRef.current = d
+      setStageData(d)
       drawStage()
     })
 
@@ -184,8 +168,8 @@ export function StageDisplayView() {
     window.addEventListener("keydown", onKey)
 
     return () => {
-      void un1.then((fn) => fn())
-      void un2.then((fn) => fn())
+      unfollowLive()
+      unfollowStage()
       window.removeEventListener("keydown", onKey)
     }
   }, [drawStage])
