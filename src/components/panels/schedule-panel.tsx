@@ -13,7 +13,7 @@ import {
   XIcon,
   GripVerticalIcon,
 } from "lucide-react"
-import { useScheduleStore, scheduleActions, useLiveOnAir } from "@/stores"
+import { useScheduleStore, useBroadcastStore, scheduleActions, programShows } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { ScheduleItem, Song } from "@/types"
 
@@ -128,7 +128,11 @@ export function SchedulePanel() {
   const items = useScheduleStore((s) => s.items)
   const activeItemId = useScheduleStore((s) => s.activeItemId)
   const liveItemId = useScheduleStore((s) => s.liveItem?.id ?? null)
-  const onAir = useLiveOnAir()
+  // A row is red only while Program shows its current content. Detection can
+  // refine a taken verse in place, which keeps the id but not the words.
+  const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
+  const liveRow = items.find((i) => i.id === liveItemId) ?? null
+  const liveRowOnAir = useBroadcastStore((s) => programShows(s, liveRow, liveSlideIndex))
   const highlightedId = useScheduleStore((s) => s.highlightedId)
   const [dragIndex, setDragIndex] = useState<number | null>(null)
 
@@ -225,7 +229,7 @@ export function SchedulePanel() {
               item={item}
               index={idx}
               isActive={item.id === activeItemId}
-              isLive={onAir && item.id === liveItemId}
+              isLive={liveRowOnAir && item === liveRow}
               isHighlighted={item.id === highlightedId}
               onDragStart={setDragIndex}
               onDragOver={(e) => e.preventDefault()}

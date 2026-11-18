@@ -1,6 +1,6 @@
 import { useMemo, useRef, useEffect } from "react"
 import { FilmIcon } from "lucide-react"
-import { useScheduleStore, scheduleActions, useLiveOnAir } from "@/stores"
+import { useScheduleStore, scheduleActions, useLiveOnAir, programHasSlide } from "@/stores"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { MediaControls } from "@/components/panels/media-controls"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
@@ -26,6 +26,10 @@ export function SlideStrip() {
     () => (liveItem ? slidesForItem(liveItem, scriptureTheme) : []),
     [liveItem, scriptureTheme],
   )
+  // A theme change can repaginate the passage after Take. The cursor tile is
+  // only red while Program's frame holds its words.
+  const cursorSlide = slides[liveSlideIndex]
+  const cursorPublished = useBroadcastStore((s) => programHasSlide(s, cursorSlide))
 
   // Keep the live slide scrolled into view as it advances.
   const liveRef = useRef<HTMLButtonElement>(null)
@@ -98,7 +102,7 @@ export function SlideStrip() {
           // The cursor stays put after Black or Clear so the arrows still work
           // from there, but it is only red while Program shows it.
           const isCursor = idx === liveSlideIndex
-          const isLive = isCursor && onAir
+          const isLive = isCursor && onAir && cursorPublished
           return (
             <button
               key={slide.id}

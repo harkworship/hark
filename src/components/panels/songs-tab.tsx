@@ -38,16 +38,20 @@ export function SongsTab() {
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [manageOpen, setManageOpen] = useState(false)
   // Clicking a stanza only cues it. It turns red once Program shows it and
-  // stops being red when the screen is blacked or cleared.
+  // stops being red when the screen is blacked or cleared. Program keeps the
+  // language it was taken in, so switching language here without a Take
+  // leaves the stanza shown in another language off air.
   const liveItem = useScheduleStore((s) => s.liveItem)
   const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
   const onAir = useLiveOnAir()
+  const shownMode = familySibling ? displayMode : "primary"
   const liveSectionIndex =
     onAir &&
     liveItem?.kind === "song" &&
     selectedSong &&
     liveItem.songId === selectedSong.id &&
-    (liveItem.hymnalSlug ?? "sda") === selectedSong.hymnalSlug
+    (liveItem.hymnalSlug ?? "sda") === selectedSong.hymnalSlug &&
+    (liveItem.displayMode ?? "primary") === shownMode
       ? liveSlideIndex
       : -1
 
@@ -171,8 +175,8 @@ export function SongsTab() {
               {selectedSong.title}
             </h3>
             {/* Language toggle, shown only when the hymn has a sibling in
-                another language. Switching re-presents the active stanza so
-                Preview and live update right away. */}
+                another language. Switching cues the active stanza again so
+                Preview updates right away. Program changes on the next Take. */}
             {familySibling && (
               <TooltipProvider>
                 <Tooltip>

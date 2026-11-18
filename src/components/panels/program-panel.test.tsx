@@ -1,0 +1,106 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => new Promise(() => {})) }))
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: () => Promise.resolve(() => {}),
+  emit: () => Promise.resolve(),
+}))
+
+import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useScheduleStore, scheduleActions } from "@/stores/schedule-store"
+import type { Song, Verse } from "@/types"
+import { ProgramPanel } from "./program-panel"
+
+const SONG: Song = {
+  id: 7,
+  number: 7,
+  title: "Test Hymn",
+  collection: "SDA Hymnal",
+  hymnalSlug: "sda",
+  sections: [
+    { position: 0, label: "Verse 1", kind: "verse", text: "line a" },
+    { position: 1, label: "Refrain", kind: "refrain", text: "ref a" },
+    { position: 2, label: "Verse 2", kind: "verse", text: "line b" },
+  ],
+}
+
+const VERSE: Verse = {
+  id: 1,
+  translation_id: 1,
+  book_number: 43,
+  book_name: "John",
+  book_abbreviation: "John",
+  chapter: 3,
+  verse: 16,
+  text: "For God so loved the world",
+}
+
+// jsdom has no container queries, so these check the classes that switch the
+// header to compact controls. The layout itself is not measured here.
+const NARROW = "@max-md/panel-header:"
+
+describe("program header", () => {
+  let root: Root
+
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    // The monitor sizes itself with a ResizeObserver, which jsdom lacks.
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+    document.body.innerHTML = ""
+    useBroadcastStore.getState().clearProgram()
+    useScheduleStore.setState({ items: [], liveItem: null, cuedItem: null, liveSlideIndex: 0 })
+    root = createRoot(document.body.appendChild(document.createElement("div")))
+  })
+
+  afterEach(() => act(() => root.unmount()))
+
+  const header = () => document.querySelector<HTMLElement>('[data-slot="panel-header"]')!
+  const button = (name: string) =>
+    [...header().querySelectorAll("button")].find(
+      (b) => (b.getAttribute("aria-label") ?? b.textContent) === name,
+    )
+
+  function expectCompactLabels() {
+    for (const name of ["Black", "Show output"]) {
+      const b = button(name)!
+      expect(b, name).toBeDefined()
+      expect(b.className).toContain(`${NARROW}size-6`)
+      expect(b.className).toContain(`${NARROW}px-0!`)
+      // The label leaves the layout but still names the button.
+      const label = [...b.querySelectorAll("span")].find((s) => s.textContent === name)!
+      expect(label.className).toContain(`${NARROW}sr-only`)
+    }
+    // The title stays on one line and the group may wrap under it.
+    expect(header().className).toContain("flex-wrap")
+    expect(header().firstElementChild!.className).toContain("whitespace-nowrap")
+  }
+
+  it("switches a multi-slide item's controls to compact ones in a narrow header", async () => {
+    scheduleActions.cueSong(SONG, 0)
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+
+    expect(button("Previous slide")).toBeDefined()
+    expect(button("Next slide")).toBeDefined()
+    expect(header().textContent).toContain("1/3")
+    expectCompactLabels()
+    const group = button("Black")!.parentElement!
+    expect(group.className).toContain(`${NARROW}gap-1`)
+  })
+
+  it("switches a single-slide item's controls to compact ones in a narrow header", async () => {
+    scheduleActions.cueVerse(VERSE, "John 3:16")
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+
+    expect(button("Previous slide")).toBeUndefined()
+    expectCompactLabels()
+  })
+})

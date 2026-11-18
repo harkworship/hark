@@ -6,6 +6,7 @@ import { useBroadcastStore, useScheduleStore, scheduleActions } from "@/stores"
 import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { totalClickSteps } from "@/lib/element-builds"
+import { cn } from "@/lib/utils"
 import {
   MonitorIcon,
   MonitorOffIcon,
@@ -13,6 +14,11 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
 } from "lucide-react"
+
+/** In a narrow header a labelled button becomes a 24px circle like the arrows. */
+const COMPACT_BUTTON = "@max-md/panel-header:size-6 @max-md/panel-header:px-0!"
+/** The label leaves the layout in a narrow header but still names the button. */
+const COMPACT_LABEL = "@max-md/panel-header:sr-only"
 
 /**
  * Program shows what is on the live output window. Only `take()` and
@@ -59,8 +65,12 @@ export function ProgramPanel() {
       data-slot="program-panel"
       className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-card-edge bg-card"
     >
-      <PanelHeader title="Program">
-        <div className="flex items-center gap-2">
+      {/* At the 1024px minimum window Program can be about 160px wide. Below
+          the header's md width the buttons drop their visible labels (the
+          text stays for screen readers) and the build count, and the group
+          wraps under the title if it still does not fit. */}
+      <PanelHeader title="Program" className="flex-wrap py-1.5">
+        <div className="flex items-center gap-2 @max-md/panel-header:gap-1">
           {canStep && (
             <div className="flex items-center gap-0.5">
               <Button
@@ -69,12 +79,17 @@ export function ProgramPanel() {
                 onClick={() => scheduleActions.liveAdvance(-1)}
                 disabled={liveSlideIndex <= 0 && programBuildStep <= 0}
                 title="Previous slide (PageUp)"
+                aria-label="Previous slide"
               >
                 <ChevronLeftIcon className="size-3.5" />
               </Button>
               <span className="px-0.5 text-[0.625rem] text-muted-foreground tabular-nums">
                 {liveSlideIndex + 1}/{liveSlideCount}
-                {totalBuilds > 0 ? ` · ${programBuildStep}/${totalBuilds}` : ""}
+                {totalBuilds > 0 && (
+                  <span className="@max-md/panel-header:hidden">
+                    {` · ${programBuildStep}/${totalBuilds}`}
+                  </span>
+                )}
               </span>
               <Button
                 variant="outline"
@@ -82,6 +97,7 @@ export function ProgramPanel() {
                 onClick={() => scheduleActions.liveAdvance(1)}
                 disabled={liveSlideIndex >= liveSlideCount - 1 && !buildsAhead}
                 title="Next slide (PageDown)"
+                aria-label="Next slide"
               >
                 <ChevronRightIcon className="size-3.5" />
               </Button>
@@ -90,17 +106,19 @@ export function ProgramPanel() {
           <Button
             variant="outline"
             size="sm"
-            className="h-7 gap-1.5 text-xs"
+            className={cn("h-7 gap-1.5 text-xs", COMPACT_BUTTON)}
             disabled={!onAir}
+            title="Black"
             onClick={() => useBroadcastStore.getState().clearProgram()}
           >
             <SquareIcon className="size-3" />
-            Black
+            <span className={COMPACT_LABEL}>Black</span>
           </Button>
           <Button
             variant={outputOpen ? "secondary" : "outline"}
             size="sm"
-            className="h-7 gap-1.5 text-xs"
+            className={cn("h-7 gap-1.5 text-xs", COMPACT_BUTTON)}
+            title={outputOpen ? "Hide output" : "Show output"}
             onClick={() => void outputs.toggle("live")}
           >
             {outputOpen ? (
@@ -108,7 +126,7 @@ export function ProgramPanel() {
             ) : (
               <MonitorIcon className="size-3.5" />
             )}
-            {outputOpen ? "Hide output" : "Show output"}
+            <span className={COMPACT_LABEL}>{outputOpen ? "Hide output" : "Show output"}</span>
           </Button>
         </div>
       </PanelHeader>

@@ -14,7 +14,9 @@ import type {
   MediaItem,
   Presentation,
   Slide,
+  ScheduleSlide,
 } from "@/types"
+import type { VerseSegment } from "@/types/broadcast"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import type { BroadcastTheme } from "@/types/broadcast"
@@ -412,21 +414,47 @@ function liveGoto(item: ScheduleItem, index: number): void {
     )
 }
 
+const revisions = new WeakMap<ScheduleItem, string>()
+
 /**
- * The key Program keeps for the item and slide it shows. Ephemeral song ids
- * don't change with the bilingual mode, so the mode is part of the key.
+ * The content an item publishes, as a string. Items are replaced, never
+ * mutated, so it is cached per object. Ids stay the same when the content
+ * changes: detection refines a chapter-only verse in place, an ephemeral song
+ * id ignores the language mode, and a sermon summary swaps its slides.
  */
+function contentRevision(item: ScheduleItem): string {
+  let rev = revisions.get(item)
+  if (rev !== undefined) return rev
+  switch (item.kind) {
+    case "scripture":
+      rev = `${item.reference}|${item.verses.map((v) => `${v.book_number}.${v.chapter}.${v.verse}`).join(",")}`
+      break
+    case "song":
+      rev = `${item.displayMode ?? "primary"}|${item.pairedLabel ?? ""}`
+      break
+    case "media":
+      rev = item.media.id
+      break
+    case "presentation":
+      rev = `${item.title}|${item.slides.map((s) => s.id).join(",")}`
+      break
+  }
+  revisions.set(item, rev)
+  return rev
+}
+
+/** The key Program keeps for the item, its content and the slide it shows. */
 function programSourceKey(item: ScheduleItem, index: number): string {
-  const mode = item.kind === "song" ? (item.displayMode ?? "primary") : ""
-  return `${item.id}|${mode}|${index}`
+  return `${item.id}|${contentRevision(item)}|${index}`
 }
 
 type ProgramState = ReturnType<typeof useBroadcastStore.getState>
 
 /**
- * Whether Program is showing this exact item and slide right now. Black,
- * Clear and a countdown keep the live item as the strip's cursor but take it
- * off air, so the red on-air markers follow this and not `liveItem` alone.
+ * Whether Program is showing this exact item, content and slide right now.
+ * Black, Clear and a countdown keep the live item as the strip's cursor but
+ * take it off air, so the red on-air markers follow this and not `liveItem`
+ * alone.
  */
 export function programShows(
   s: ProgramState,
@@ -435,6 +463,25 @@ export function programShows(
 ): boolean {
   if (!item || s.programCountdown || s.programSource === null) return false
   return s.programSource === programSourceKey(item, slideIndex)
+}
+
+const sameSegments = (a: VerseSegment[] | undefined, b: VerseSegment[] | undefined) =>
+  (a?.length ?? 0) === (b?.length ?? 0) &&
+  (a ?? []).every((x, i) => x.verseNumber === b![i].verseNumber && x.text === b![i].text)
+
+/**
+ * Whether Program's frame holds this slide's words, slide and media. A theme
+ * change can repaginate a passage after Take, so the same index can name a
+ * different page than the one on air.
+ */
+export function programHasSlide(s: ProgramState, slide: ScheduleSlide | undefined): boolean {
+  if (!slide || !s.program) return false
+  return (
+    (s.programSlide?.id ?? null) === (slide.slide?.id ?? null) &&
+    (s.programMedia?.id ?? null) === (slide.media?.id ?? null) &&
+    sameSegments(s.program.segments, slide.render.segments) &&
+    sameSegments(s.program.secondary?.segments, slide.render.secondary?.segments)
+  )
 }
 
 /** True while the live item's live slide is on the output. */
