@@ -61,7 +61,7 @@ function LevelMeter({
         <span
           key={i}
           className={cn(
-            "w-0.75 rounded-sm transition-[background-color] duration-75",
+            "w-0.75 rounded-sm transition-[background-color] duration-(--duration-instant)",
             tone === "hear"
               ? "bg-white/20 data-lit:bg-hear"
               : ["bg-muted-foreground/15", LIT[Math.min(i, LIT.length - 1)]],
