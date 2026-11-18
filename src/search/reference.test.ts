@@ -256,6 +256,13 @@ describe("versesBetween", () => {
     const gappy = verses.filter((v) => v.verse !== 3)
     expect(nums(versesBetween(gappy, 1, 5))).toEqual([1, 2, 4, 5])
   })
+
+  it("takes nothing when an end is a verse the chapter leaves out", () => {
+    const gappy = verses.filter((v) => v.verse !== 3)
+    expect(versesBetween(gappy, 3, 5)).toEqual([])
+    expect(versesBetween(gappy, 1, 3)).toEqual([])
+    expect(versesBetween(gappy, 3, 3)).toEqual([])
+  })
 })
 
 describe("verseTextQuery", () => {

@@ -16,7 +16,9 @@ import { search, TYPE_MS } from "@/search/store"
 import { useBibleStore } from "@/stores/bible-store"
 import { useMediaStore } from "@/stores/media-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
-import type { MediaItem, Song } from "@/types"
+import { useSongStore } from "@/stores/song-store"
+import type { MediaItem, Song, Verse } from "@/types"
+import { BiblePicker } from "./bible-picker"
 import { Finder } from "./finder"
 
 declare global {
@@ -38,6 +40,7 @@ beforeEach(() => {
   invoke.mockImplementation(answer)
   useBibleStore.setState({ activeTranslationId: 1, selectedVerse: null })
   useScheduleStore.setState({ items: [] })
+  useSongStore.setState({ selectedSong: null, familySibling: null })
   host = document.createElement("div")
   document.body.appendChild(host)
   root = createRoot(host)
@@ -52,6 +55,11 @@ afterEach(() => {
 
 async function settle() {
   for (let i = 0; i < 3; i++) await act(async () => {})
+}
+
+/** Radix moves focus on close from a timer, so wait one task for it. */
+async function afterClose() {
+  await act(() => new Promise((done) => setTimeout(done, 0)))
 }
 
 async function open(query = "") {
@@ -292,6 +300,143 @@ describe("Finder", () => {
     await act(async () => release())
     await settle()
     expect(cue).not.toHaveBeenCalled()
+    // The stale load leaves the Songs tab alone too.
+    expect(useSongStore.getState().selectedSong).toBeNull()
+  })
+
+  it("drops a slow hymn Enter once Tab opens its verses", async () => {
+    const cue = vi.spyOn(scheduleActions, "cueSong").mockImplementation(() => {})
+    let release = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    let loads = 0
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "find_songs" && args.query === "237")
+        return [{ ...GRACE_HIT, id: 237, number: 237, title: "Hymn 237" }]
+      if (cmd === "get_song" && args.id === 237) {
+        // Only the Enter's load is slow. The verses view loads at once.
+        if (loads++ === 0) await gate
+        return { ...GRACE, id: 237, number: 237, title: "Hymn 237" }
+      }
+      return answer(cmd, args)
+    })
+    await open("237")
+    await press("Enter")
+    await press("Tab")
+    expect(document.body.textContent).toContain("1 of 4 ticked")
+    await act(async () => release())
+    await settle()
+    expect(cue).not.toHaveBeenCalled()
+    expect(search.get().open).toBe("finder")
+    expect(document.body.textContent).toContain("1 of 4 ticked")
+    expect(useSongStore.getState().selectedSong).toBeNull()
+  })
+
+  it("puts the sent hymn in the Songs tab once the send goes", async () => {
+    vi.spyOn(scheduleActions, "cueSong").mockImplementation(() => {})
+    await open("amazing")
+    await press("Enter")
+    await settle()
+    expect(useSongStore.getState().selectedSong?.id).toBe(GRACE.id)
+  })
+
+  it("hides the old Bible's answer and drops a waiting Enter when the Bible changes", async () => {
+    const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
+    let release = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "search_verses" && args.translationId === 1) {
+        await gate
+        return answer(cmd, args)
+      }
+      if (cmd === "search_verses" && args.translationId === 2) {
+        const [hit] = (await answer(cmd, args)) as Verse[]
+        return [{ ...hit!, translation_id: 2, text: "In the new Bible" }]
+      }
+      return answer(cmd, args)
+    })
+    await open()
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+    await act(async () => {
+      set.call(field(), "god so love")
+      field().dispatchEvent(new Event("input", { bubbles: true }))
+      field().dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      )
+    })
+    // Settings or a spoken command switches the Bible while Enter waits.
+    await act(async () => useBibleStore.setState({ activeTranslationId: 2 }))
+    await settle()
+    await act(async () => release())
+    await settle()
+    expect(cue).not.toHaveBeenCalled()
+    expect(search.get().verses.map((v) => v.translation_id)).toEqual([2])
+    expect(picked()?.textContent).toContain("In the new Bible")
+  })
+
+  it("shows no verse from the Bible in use before a switch", async () => {
+    let release = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "search_verses" && args.translationId === 2) await gate
+      return answer(cmd, args)
+    })
+    await open("god so love")
+    expect(picked()?.textContent).toContain("John 3:16")
+    await act(async () => useBibleStore.setState({ activeTranslationId: 2 }))
+    await settle()
+    expect(options().some((o) => o.textContent?.includes("John 3:16"))).toBe(false)
+    await act(async () => release())
+    await settle()
+  })
+
+  describe("focus on close", () => {
+    let outside: HTMLInputElement
+    beforeEach(() => {
+      outside = document.createElement("input")
+      document.body.appendChild(outside)
+      outside.focus()
+    })
+    afterEach(() => outside.remove())
+
+    it("goes back to the field that had it when Esc closes the finder", async () => {
+      await open("amazing")
+      expect(document.activeElement).toBe(field())
+      await press("Escape")
+      await afterClose()
+      expect(search.get().open).toBeNull()
+      expect(document.activeElement).toBe(outside)
+    })
+
+    it("stays with the picker when the finder hands over, and goes back when it closes", async () => {
+      const other = document.createElement("div")
+      document.body.appendChild(other)
+      const pickerRoot = createRoot(other)
+      act(() => pickerRoot.render(<BiblePicker />))
+      try {
+        await open()
+        await press("Enter")
+        await settle()
+        await afterClose()
+        expect(search.get().open).toBe("picker")
+        const reference = document.querySelector('[aria-label="Reference"]')
+        expect(document.activeElement).toBe(reference)
+        await press("Escape")
+        await afterClose()
+        expect(search.get().open).toBeNull()
+        expect(document.activeElement).toBe(outside)
+      } finally {
+        act(() => pickerRoot.unmount())
+        other.remove()
+      }
+    })
+
+    it("does not go back to a field that is no longer shown", async () => {
+      outside.checkVisibility = () => false
+      await open("amazing")
+      await press("Escape")
+      await afterClose()
+      expect(document.activeElement).not.toBe(outside)
+    })
   })
 
   it("stays open and says so when Enter names a verse the chapter lacks", async () => {

@@ -32,6 +32,7 @@ pub fn run() {
         .manage(Mutex::new(commands::remote::HttpRuntime::new()))
         .manage(Mutex::new(commands::live_output::LiveOutputState::default()))
         .manage(Mutex::new(commands::live_output::StageDataState::default()))
+        .manage(commands::detection::MeaningSearch::new())
         .invoke_handler(tauri::generate_handler![
             commands::bible::list_translations,
             commands::bible::list_books,

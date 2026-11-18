@@ -229,6 +229,72 @@ describe("Bible picker", () => {
     expect(field().hasAttribute("aria-activedescendant")).toBe(false)
   })
 
+  it("does not point the field at a grid that is not there, and says why once", async () => {
+    await open()
+    const status = () => document.querySelector('[role="status"]')!.textContent
+    await type("joh")
+    expect(field().getAttribute("aria-expanded")).toBe("true")
+    expect(document.getElementById(field().getAttribute("aria-controls")!)).not.toBeNull()
+    expect(status()).toBe("")
+    await type("zzz")
+    expect(field().getAttribute("aria-expanded")).toBe("false")
+    expect(field().hasAttribute("aria-controls")).toBe(false)
+    expect(status()).toBe(
+      "No book matches. Type a book, like John, or a reference, like John 3:16.",
+    )
+    await type("zzzz")
+    expect(status()).toBe(
+      "No book matches. Type a book, like John, or a reference, like John 3:16.",
+    )
+  })
+
+  it("writes a reference typed while the new Bible's books load in the new names", async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    useBibleStore.setState({
+      translations: [
+        ...useBibleStore.getState().translations,
+        ...[12, 13].map((id) => ({
+          id,
+          abbreviation: id === 12 ? "RVR" : "PART",
+          title: String(id),
+          language: "xx",
+          is_copyrighted: false,
+          is_downloaded: true,
+        })),
+      ],
+    })
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "list_books" && args.translationId === 12) {
+        await gate
+        return BOOKS.map((b) => ({
+          ...b,
+          translation_id: 12,
+          name: b.book_number === 43 ? "Juan" : b.name,
+        }))
+      }
+      // A Bible with no John.
+      if (cmd === "list_books" && args.translationId === 13)
+        return BOOKS.filter((b) => b.book_number !== 43).map((b) => ({ ...b, translation_id: 13 }))
+      return answer(cmd, args)
+    })
+    const radio = (name: string) =>
+      [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+        (b) => b.textContent === name,
+      )!
+    await open("John 3:16")
+    await act(async () => radio("RVR").click())
+    await type("John 3:17")
+    release()
+    await settle()
+    expect(useBibleStore.getState().activeTranslationId).toBe(12)
+    expect(field().value).toBe("Juan 3:17")
+    await act(async () => radio("PART").click())
+    await settle()
+    expect(useBibleStore.getState().activeTranslationId).toBe(13)
+    expect(field().value).toBe("")
+  })
+
   it("keeps the place in the book's own name when the translation changes", async () => {
     useBibleStore.setState({
       translations: [

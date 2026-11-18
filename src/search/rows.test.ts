@@ -22,7 +22,8 @@ function rows(over: Partial<RowSources>) {
     verses: [],
     media,
     decks,
-    answered: answerKey(over.scope ?? "all", over.query ?? ""),
+    translationId: 1,
+    answered: answerKey(over.scope ?? "all", over.query ?? "", 1),
     ...over,
   })
 }
@@ -67,12 +68,12 @@ describe("buildRows", () => {
       query: "235",
       songs: [GRACE_HIT],
       verses: [verse(43, 3, 16)],
-      answered: answerKey("all", "amazing"),
+      answered: answerKey("all", "amazing", 1),
     })
     expect(kinds(r)).toEqual([])
-    expect(kinds(rows({ query: "235 ", songs: [GRACE_HIT], answered: "all|235" }))).toEqual([
-      "song",
-    ])
+    expect(
+      kinds(rows({ query: "235 ", songs: [GRACE_HIT], answered: answerKey("all", "235", 1) })),
+    ).toEqual(["song"])
   })
 
   it("counts results without the picker line", () => {

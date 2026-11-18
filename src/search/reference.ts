@@ -208,15 +208,16 @@ export function referenceText(book: Book, chapter?: number, from?: number, to?: 
 }
 
 /**
- * The verses from `from` to `to` in a chapter. A range with an end outside
- * the chapter, such as John 3:16-999, picks nothing. A verse the translation
- * leaves out inside the range is skipped.
+ * The verses from `from` to `to` in a chapter. Both ends must be in the
+ * chapter, so John 3:16-999 picks nothing, and so does a range that starts or
+ * ends on a verse the translation leaves out. A verse left out inside the
+ * range is skipped.
  */
 export function versesBetween(chapter: Verse[], from: number, to: number): Verse[] {
   const lo = Math.min(from, to)
   const hi = Math.max(from, to)
-  const last = chapter.reduce((n, v) => Math.max(n, v.verse), 0)
-  if (lo < 1 || hi > last) return []
+  const has = (n: number) => chapter.some((v) => v.verse === n)
+  if (!has(lo) || !has(hi)) return []
   return chapter.filter((v) => v.verse >= lo && v.verse <= hi)
 }
 

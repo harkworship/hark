@@ -4,11 +4,13 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use hark_detection::{DetectionPipeline, MergedDetection, ReadingMode};
 
 use crate::state::{lock_or_recover, AppState};
+
+use super::latest_only::LatestOnly;
 
 /// Confidence assigned to the best FTS5 BM25 match (rank 0) in context search.
 pub(crate) const FTS5_RANK0_CONFIDENCE: f64 = 0.75;
@@ -189,27 +191,55 @@ pub struct SemanticSearchResult {
     pub similarity: f64,
 }
 
+/// The worker that runs search by meaning. Embedding the query, the vector
+/// scan and BM25 can take a while, so they run off the main thread, and a
+/// newer query replaces one still waiting.
+pub struct MeaningSearch(LatestOnly);
+
+impl MeaningSearch {
+    pub fn new() -> Self {
+        Self(LatestOnly::new("meaning-search"))
+    }
+}
+
+/// Search verses by meaning. The reply is an error when a newer search
+/// superseded this one, which the finder drops anyway.
 #[tauri::command]
-pub fn semantic_search(
-    state: State<'_, Mutex<AppState>>,
-    pipeline_state: State<'_, Mutex<DetectionPipeline>>,
+pub async fn semantic_search(
+    app: AppHandle,
+    worker: State<'_, MeaningSearch>,
     query: String,
     limit: Option<usize>,
     translation_id: Option<i64>,
 ) -> Result<Vec<SemanticSearchResult>, String> {
     let k = limit.unwrap_or(10);
+    worker
+        .0
+        .submit(move || {
+            search_by_meaning(&app.state(), &app.state(), &query, k, translation_id)
+        })
+        .await
+        .unwrap_or_else(|| Err("A newer search replaced this one".into()))
+}
 
+fn search_by_meaning(
+    state: &Mutex<AppState>,
+    pipeline_state: &Mutex<DetectionPipeline>,
+    query: &str,
+    k: usize,
+    translation_id: Option<i64>,
+) -> Result<Vec<SemanticSearchResult>, String> {
     // Lock the pipeline for vector search. This can be slow when ONNX runs.
     let vector_results = {
-        let mut pipeline = lock_or_recover(&pipeline_state);
+        let mut pipeline = lock_or_recover(pipeline_state);
         if !pipeline.has_semantic() {
             return Err("Semantic search not available. The model or embeddings not loaded".into());
         }
-        pipeline.semantic_search(&query, k)
+        pipeline.semantic_search(query, k)
     }; // Pipeline lock dropped
 
     // Lock AppState only for the DB lookups, which are fast.
-    let app_state = lock_or_recover(&state);
+    let app_state = lock_or_recover(state);
     let translation_id = translation_id.unwrap_or(app_state.active_translation_id);
 
     // The embeddings cover one translation. Each hit is read again in the
@@ -237,7 +267,7 @@ pub fn semantic_search(
     // FTS5 BM25 searches every English translation. Hits are shown in the
     // translation asked for.
     if let Some(ref db) = app_state.bible_db {
-        let fts_results = db.search_verses_bm25(&query, k).unwrap_or_default();
+        let fts_results = db.search_verses_bm25(query, k).unwrap_or_default();
         let seen: HashSet<(i32, i32, i32)> = results
             .iter()
             .map(|r| (r.book_number, r.chapter, r.verse))

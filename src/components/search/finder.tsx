@@ -56,6 +56,7 @@ export function Finder() {
       <DialogContent
         showCloseButton={false}
         aria-describedby={undefined}
+        onCloseAutoFocus={search.returnFocus}
         // Pinned near the top, so the box doesn't jump as results come and go.
         className="top-[9vh] flex max-h-[82vh] translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-[920px]"
       >
@@ -71,14 +72,19 @@ export function Finder() {
 function FinderBody() {
   const [cursor, setCursor] = useState({ key: "", i: 0 })
   const [detail, setDetail] = useState<SongHit | null>(null)
+  // A send started in one view must not land after the operator moved to the other.
+  const show = (hit: SongHit | null) => {
+    search.drop()
+    setDetail(hit)
+  }
   if (detail) {
     return (
       <Suspense fallback={<div className="h-80" />}>
-        <SongVerses hit={detail} onBack={() => setDetail(null)} />
+        <SongVerses hit={detail} onBack={() => show(null)} />
       </Suspense>
     )
   }
-  return <FinderList cursor={cursor} setCursor={setCursor} onVerses={setDetail} />
+  return <FinderList cursor={cursor} setCursor={setCursor} onVerses={show} />
 }
 
 function songMeta(hit: SongHit, inSchedule: boolean): string {
@@ -146,8 +152,8 @@ function FinderList({
   const scheduled = useScheduleStore((s) => s.items)
 
   const rows = useMemo(
-    () => buildRows({ query, scope, books, songs, verses, answered, media, decks }),
-    [query, scope, books, songs, verses, answered, media, decks],
+    () => buildRows({ query, scope, books, songs, verses, answered, translationId, media, decks }),
+    [query, scope, books, songs, verses, answered, translationId, media, decks],
   )
   // The cursor belongs to one text and scope. New text starts it at the top.
   const listKey = `${scope}|${query}`
@@ -247,7 +253,8 @@ function FinderList({
     const pointed = cursor.key === listKey ? row?.key : undefined
     await search.settle()
     const s = search.get()
-    const same = answerKey(s.scope, s.query) === answerKey(scope, query)
+    const same =
+      answerKey(s.scope, s.query, translationId) === answerKey(scope, query, translationId)
     if (!live() || s.open !== "finder" || !same || s.loading) return
     const fresh = buildRows({
       query: s.query,
@@ -256,6 +263,7 @@ function FinderList({
       songs: s.songs,
       verses: s.verses,
       answered: s.answered,
+      translationId,
       media: useMediaStore.getState().items,
       decks: usePresentationStore.getState().items,
     })

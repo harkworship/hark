@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const { invoke, fuzzy } = vi.hoisted(() => ({ invoke: vi.fn(), fuzzy: vi.fn() }))
@@ -5,7 +6,8 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@/lib/context-search", () => ({ searchContextWithFuse: fuzzy }))
 
 import { answer, BOOKS, GRACE_HIT, verse } from "./fixtures"
-import { search, TYPE_MS } from "./store"
+import { answerKey } from "./rows"
+import { MEANING_FLOOR, search, TYPE_MS } from "./store"
 
 const asked = (cmd: string) => invoke.mock.calls.filter(([c]) => c === cmd)
 
@@ -80,7 +82,7 @@ describe("search store", () => {
     expect(search.get()).toMatchObject({
       loading: false,
       songs: [GRACE_HIT],
-      answered: "songs|amazing",
+      answered: answerKey("songs", "amazing", 1),
     })
   })
 
@@ -111,6 +113,55 @@ describe("search store", () => {
     await vi.waitFor(() => expect(search.get().loading).toBe(false))
     expect(search.get().verses.map((v) => v.verse)).toEqual([16, 17])
     expect(search.get().verses[1]!.text).toBe("meaning")
+  })
+
+  it("trusts meaning hits above the floor and skips the fuzzy match", async () => {
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) =>
+      cmd === "semantic_search"
+        ? [{ ...verse(43, 3, 17), verse_ref: "", verse_text: "close", similarity: 0.8 }]
+        : answer(cmd, args),
+    )
+    search.openFinder({ scope: "bible", query: "lord is my shepard" })
+    await search.settle()
+    expect(fuzzy).not.toHaveBeenCalled()
+    expect(search.get().verses.map((v) => v.text)).toEqual(["close"])
+  })
+
+  it("runs the fuzzy match when meaning hits are weak, and puts its hits first", async () => {
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) =>
+      cmd === "semantic_search"
+        ? [{ ...verse(1, 1, 2), verse_ref: "", verse_text: "weak", similarity: MEANING_FLOOR }]
+        : answer(cmd, args),
+    )
+    fuzzy.mockResolvedValue([
+      { ...verse(1, 1, 1), verse_ref: "", verse_text: "shepherd", similarity: 0.6 },
+    ])
+    search.openFinder({ scope: "bible", query: "lord is my shepard" })
+    await search.settle()
+    expect(fuzzy).toHaveBeenCalledWith("lord is my shepard", 1, 15)
+    expect(search.get().verses.map((v) => v.text)).toEqual(["shepherd", "weak"])
+  })
+
+  it("drops actions on their way and asks again when the Bible changes", async () => {
+    const { useBibleStore } = await import("@/stores/bible-store")
+    const was = useBibleStore.getState().activeTranslationId
+    try {
+      search.openFinder({ scope: "bible", query: "god so love" })
+      await search.settle()
+      const live = search.begin()
+      useBibleStore.setState({ activeTranslationId: 9 })
+      expect(live()).toBe(false)
+      await search.settle()
+      expect(asked("search_verses").at(-1)![1]).toMatchObject({ translationId: 9 })
+      expect(search.get().answered).toBe(answerKey("bible", "god so love", 9))
+      // Once search closes, a switch no longer touches it.
+      search.close()
+      const after = search.begin()
+      useBibleStore.setState({ activeTranslationId: was })
+      expect(after()).toBe(true)
+    } finally {
+      useBibleStore.setState({ activeTranslationId: was })
+    }
   })
 
   it("opens the picker where the last verse was picked", async () => {

@@ -41,6 +41,7 @@ export function BiblePicker() {
       <DialogContent
         showCloseButton={false}
         aria-describedby={undefined}
+        onCloseAutoFocus={search.returnFocus}
         className="top-[7vh] flex max-h-[86vh] translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-[1040px]"
       >
         {/* The title stays up while the books load, so the dialog is always named. */}
@@ -83,7 +84,10 @@ let switching: Promise<void> = Promise.resolve()
 /**
  * Switch the Bible and keep the place. Another translation may name its books
  * differently, so the field is written again from the book number. The new
- * Bible and the new field are set together, once the backend has switched.
+ * Bible and the new field are set together, once the backend has switched,
+ * from what the field says then. A reference typed while the books loaded is
+ * written in the new names too, and one whose book the new Bible lacks is
+ * cleared.
  */
 function chooseTranslation(id: number): Promise<void> {
   switching = switching.then(() => switchTo(id))
@@ -93,13 +97,12 @@ function chooseTranslation(id: number): Promise<void> {
 async function switchTo(id: number) {
   const was = useBibleStore.getState().activeTranslationId
   if (id === was) return
-  const typed = search.get().reference
   try {
     await invoke("set_active_translation", { translationId: id })
     const [before, after] = await Promise.all([booksOf(was), booksOf(id)])
-    const step = pickerStep(typed, before)
-    // Leave the field alone if the operator typed on while the books loaded.
-    if (step.kind !== "books" && search.get().reference === typed) {
+    // A few letters of a book name stay as typed. They filter the new list.
+    const step = pickerStep(search.get().reference, before)
+    if (step.kind !== "books") {
       const book = after.find((b) => b.book_number === step.book.book_number)
       search.setReference(
         !book
@@ -298,6 +301,19 @@ function PickerBody() {
         ? at
         : -1
   const activeTile = activeIndex >= 0 ? `pick-${activeIndex}` : undefined
+  // When no grid is up, say why once in the status line, and don't point the
+  // field at a grid. The text stays the same while the typing goes on, so it
+  // is read out once. The visible copy is hidden from screen readers.
+  const empty =
+    step.kind === "books"
+      ? books.length === 0
+        ? "No Bible is installed yet. Add one in Settings."
+        : tiles.length === 0
+          ? "No book matches. Type a book, like John, or a reference, like John 3:16."
+          : null
+      : step.kind === "verses" && verses.length === 0
+        ? `${bookLabel(step.book.name)} has ${step.book.chapters} ${step.book.chapters === 1 ? "chapter" : "chapters"} in ${abbreviation || "this Bible"}.`
+        : null
   const pickName =
     step.kind === "verses" && picked.length > 0
       ? pickLabel(step.book, step.chapter, picked[0]!.verse, picked.at(-1)!.verse)
@@ -312,8 +328,8 @@ function PickerBody() {
             autoFocus
             role="combobox"
             aria-label="Reference"
-            aria-expanded
-            aria-controls="picker-grid"
+            aria-expanded={empty == null}
+            aria-controls={empty == null ? "picker-grid" : undefined}
             aria-activedescendant={activeTile}
             aria-autocomplete="list"
             value={reference}
@@ -347,6 +363,9 @@ function PickerBody() {
             ))}
           </ol>
         </div>
+        <p role="status" className="sr-only">
+          {empty}
+        </p>
       </div>
 
       <div
@@ -447,12 +466,14 @@ function BooksGrid({
 }) {
   if (empty === "none") {
     return (
-      <p className="m-auto text-sm text-text-2">No Bible is installed yet. Add one in Settings.</p>
+      <p aria-hidden className="m-auto text-sm text-text-2">
+        No Bible is installed yet. Add one in Settings.
+      </p>
     )
   }
   if (empty != null) {
     return (
-      <p className="m-auto text-sm text-text-2">
+      <p aria-hidden className="m-auto text-sm text-text-2">
         No book starts with “{empty}”. Type a book, like John, or a reference, like John 3:16.
       </p>
     )
@@ -636,7 +657,7 @@ function VersesGrid({
     return (
       <>
         <StepHead back="Chapters" onBack={onBack} title={name} meta="" />
-        <p className="m-auto text-sm text-text-2">
+        <p aria-hidden className="m-auto text-sm text-text-2">
           {bookLabel(step.book.name)} has {step.book.chapters}{" "}
           {step.book.chapters === 1 ? "chapter" : "chapters"} in {abbreviation || "this Bible"}.
         </p>

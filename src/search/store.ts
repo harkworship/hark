@@ -19,7 +19,7 @@ export interface SearchState {
   reference: string
   songs: SongHit[]
   verses: Verse[]
-  /** The scope and text that `songs` and `verses` answer, as `answerKey` writes it. */
+  /** The scope, text and Bible that `songs` and `verses` answer, as `answerKey` writes it. */
   answered: string
   /** Song and verse results for the current text are still on the way. */
   loading: boolean
@@ -32,7 +32,7 @@ const INITIAL: SearchState = {
   reference: "",
   songs: [],
   verses: [],
-  answered: answerKey("all", ""),
+  answered: answerKey("all", "", 0),
   loading: false,
 }
 
@@ -52,6 +52,40 @@ let landing: Promise<void> = Promise.resolve()
  * has not moved since it started.
  */
 let acts = 0
+/** Where focus was when search opened, so closing can hand it back. */
+let opener: HTMLElement | null = null
+/** Stops watching the active Bible. Set while a window is open. */
+let unwatch: (() => void) | undefined
+
+const bible = () => useBibleStore.getState().activeTranslationId
+
+/**
+ * A search window opens. Note where focus was, and watch the active Bible:
+ * a switch drops every action on its way, since each one read the old Bible,
+ * and asks the finder's text again in the new one.
+ */
+function opening() {
+  if (state.open === null) {
+    const el = document.activeElement
+    opener = el instanceof HTMLElement && el !== document.body ? el : null
+  }
+  unwatch ??= useBibleStore.subscribe((now, before) => {
+    if (now.activeTranslationId === before.activeTranslationId) return
+    acts++
+    if (state.open === "finder") void lookUp()
+  })
+}
+
+function closing() {
+  unwatch?.()
+  unwatch = undefined
+}
+
+/** Whether an element can take focus back: still in the page and shown. */
+function canFocus(el: HTMLElement): boolean {
+  if (!el.isConnected) return false
+  return typeof el.checkVisibility === "function" ? el.checkVisibility() : true
+}
 
 function set(patch: Partial<SearchState>) {
   state = { ...state, ...patch }
@@ -71,6 +105,21 @@ export function useSearch<T>(select: (s: SearchState) => T): T {
 /** Bible scope also looks for verses by meaning, so a loose paraphrase still finds its verse. */
 const MEANING_MIN = 5
 
+/**
+ * A meaning hit counts as the answer only above this score. Below it the
+ * fuzzy match runs too, so a misspelled quote still finds its verse. The
+ * backend mixes in word hits from BM25 scored from 0.75 for rank 0 down to
+ * 0.50, and its OR tier matches almost any sentence, so a score of 0.75 or
+ * less says nothing about meaning. Only a vector hit closer than that is
+ * trusted.
+ */
+export const MEANING_FLOOR = 0.75
+
+interface Hit {
+  verse: Verse
+  score: number
+}
+
 function asVerse(r: SemanticSearchResult, translationId: number): Verse {
   return {
     // Meaning hits carry no row id. This one is unique per verse.
@@ -86,13 +135,13 @@ function asVerse(r: SemanticSearchResult, translationId: number): Verse {
 }
 
 /** The vector search, when its model is loaded. Hits come back in the translation asked for. */
-async function byMeaning(q: string, translationId: number): Promise<Verse[]> {
+async function byMeaning(q: string, translationId: number): Promise<Hit[]> {
   const hits = await invoke<SemanticSearchResult[]>("semantic_search", {
     query: q,
     limit: 15,
     translationId,
   }).catch(() => [])
-  return hits.map((r) => asVerse(r, translationId))
+  return hits.map((r) => ({ verse: asVerse(r, translationId), score: r.similarity }))
 }
 
 /** A fuzzy match over every verse, for a misspelled line. It is slow, so it runs in a worker. */
@@ -127,13 +176,13 @@ function lookUp(): Promise<void> {
 async function ask(id: number) {
   const { scope } = state
   const { q, words, wantSongs, wantVerses } = plan(state.query, scope)
-  const answered = answerKey(scope, q)
+  const translationId = bible()
+  const answered = answerKey(scope, q, translationId)
   if (!wantSongs && !wantVerses) {
     set({ songs: [], verses: [], answered, loading: false })
     return
   }
   set({ loading: true })
-  const translationId = useBibleStore.getState().activeTranslationId
   const wantMeaning = wantVerses && scope === "bible" && q.length >= MEANING_MIN
   const [songs, verses, meaning] = await Promise.all([
     wantSongs
@@ -153,9 +202,10 @@ async function ask(id: number) {
     wantMeaning ? byMeaning(q, translationId) : [],
   ])
   if (id !== asked) return
-  let extra = meaning
-  if (wantMeaning && verses.length === 0 && meaning.length === 0) {
-    extra = await byLikeness(q, translationId)
+  let extra = meaning.map((h) => h.verse)
+  if (wantMeaning && verses.length === 0 && !meaning.some((h) => h.score > MEANING_FLOOR)) {
+    // The weak meaning hits stay, after the fuzzy ones.
+    extra = merge(await byLikeness(q, translationId), extra)
     if (id !== asked) return
   }
   set({ songs, verses: merge(verses, extra), answered, loading: false })
@@ -174,7 +224,16 @@ export const search = {
     return () => mine === acts
   },
 
+  /**
+   * Drop every action on its way, because the view changed under it, as when
+   * the finder opens a song's verses or goes back.
+   */
+  drop() {
+    acts++
+  },
+
   openFinder(opts: { scope?: Scope; query?: string } = {}) {
+    opening()
     acts++
     set({
       open: "finder",
@@ -191,6 +250,7 @@ export const search = {
    */
   openPicker(reference?: string) {
     const { selectedVerse: last, activeTranslationId } = useBibleStore.getState()
+    opening()
     const live = search.begin()
     if (reference != null || !last) {
       set({ open: "picker", reference: reference ?? "" })
@@ -208,13 +268,27 @@ export const search = {
     timer = undefined
     asked++
     acts++
+    closing()
     set({ open: null, loading: false })
+  },
+
+  /**
+   * For a window's `onCloseAutoFocus`. Hand focus back to where it was when
+   * search opened, so Enter does not fall through to Take. When one window
+   * hands over to the other, the new one takes focus, so this leaves it.
+   */
+  returnFocus(e: Event) {
+    e.preventDefault()
+    if (state.open !== null) return
+    const el = opener
+    opener = null
+    if (el && canFocus(el)) el.focus()
   },
 
   setQuery(query: string) {
     if (query !== state.query) acts++
     const { scope } = state
-    if (answerKey(scope, query) === answerKey(scope, state.query)) {
+    if (answerKey(scope, query, 0) === answerKey(scope, state.query, 0)) {
       set({ query })
       return
     }
@@ -224,7 +298,13 @@ export const search = {
     asked++
     const { wantSongs, wantVerses } = plan(query, scope)
     if (!wantSongs && !wantVerses) {
-      set({ query, songs: [], verses: [], answered: answerKey(scope, query), loading: false })
+      set({
+        query,
+        songs: [],
+        verses: [],
+        answered: answerKey(scope, query, bible()),
+        loading: false,
+      })
       return
     }
     set({ query, loading: true })
@@ -262,6 +342,8 @@ export const search = {
     timer = undefined
     asked++
     acts++
+    closing()
+    opener = null
     state = INITIAL
     for (const l of listeners) l()
   },
