@@ -1,0 +1,82 @@
+import { create } from "zustand"
+import { load, type Store } from "@tauri-apps/plugin-store"
+import type { HymnalInfo, Song, SongSummary } from "@/types"
+import type { HymnDisplayMode } from "@/lib/hymn-pairing"
+
+interface SongState {
+  /** Hymnals available to browse/search (builtin-first, then sortOrder, then name). */
+  hymnals: HymnalInfo[]
+  /** The hymnal slug to scope browse/search to; null = All hymnals. */
+  selectedHymnal: string | null
+  /** Current search/browse results. */
+  results: SongSummary[]
+  /** The song the operator has opened for presentation. */
+  selectedSong: Song | null
+  /** Index into `selectedSong.sections` currently shown live (null = none). */
+  activeSectionIndex: number | null
+  /**
+   * The same hymn from the other language of `selectedSong`'s family (e.g. the
+   * Twi sibling of an English SDA hymn), or null when there is none / not yet
+   * fetched. Never persisted — re-fetched per song open.
+   */
+  familySibling: Song | null
+  /** Which language(s) of a paired hymn to push to the live output. */
+  displayMode: HymnDisplayMode
+
+  setHymnals: (hymnals: HymnalInfo[]) => void
+  setSelectedHymnal: (slug: string | null) => void
+  setResults: (results: SongSummary[]) => void
+  setSelectedSong: (song: Song | null) => void
+  setActiveSectionIndex: (index: number | null) => void
+  setFamilySibling: (sibling: Song | null) => void
+  setDisplayMode: (mode: HymnDisplayMode) => void
+}
+
+export const useSongStore = create<SongState>((set) => ({
+  hymnals: [],
+  // Default to the bundled SDA Hymnal until the real list loads / the operator chooses.
+  selectedHymnal: "sda",
+  results: [],
+  selectedSong: null,
+  activeSectionIndex: null,
+  familySibling: null,
+  displayMode: "primary",
+
+  setHymnals: (hymnals) => set({ hymnals }),
+  setSelectedHymnal: (selectedHymnal) => set({ selectedHymnal }),
+  setResults: (results) => set({ results }),
+  // Opening a different song clears the active-section highlight and the stale
+  // sibling (loadSong re-fetches the correct one for the new song).
+  setSelectedSong: (selectedSong) =>
+    set({ selectedSong, activeSectionIndex: null, familySibling: null }),
+  setActiveSectionIndex: (activeSectionIndex) => set({ activeSectionIndex }),
+  setFamilySibling: (familySibling) => set({ familySibling }),
+  setDisplayMode: (displayMode) => set({ displayMode }),
+}))
+
+// ── Persistence (songs.json) — ONLY the bilingual display mode survives restarts.
+// The selected song, results, and family sibling are session state and stay clear
+// on boot. Mirrors output-store: lazy hydrate + subscribe-on-change, error-tolerant.
+
+let songStore: Store | null = null
+let hydrated = false
+
+export async function hydrateSongPrefs(): Promise<void> {
+  if (hydrated) return
+  hydrated = true
+  try {
+    songStore = await load("songs.json", { autoSave: false, defaults: {} })
+    const saved = await songStore.get<HymnDisplayMode>("displayMode")
+    if (saved === "primary" || saved === "secondary" || saved === "both") {
+      useSongStore.setState({ displayMode: saved })
+    }
+    useSongStore.subscribe((state, prev) => {
+      if (state.displayMode === prev.displayMode) return
+      void Promise.resolve(songStore?.set("displayMode", state.displayMode)).then(
+        () => songStore?.save(),
+      )
+    })
+  } catch {
+    console.warn("[songs] Failed to hydrate song preferences")
+  }
+}

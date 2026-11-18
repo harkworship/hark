@@ -1,0 +1,155 @@
+import { useState } from "react"
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { useBroadcastStore } from "@/stores/broadcast-store"
+import { pickThemeBackgroundVideo } from "@/lib/theme-designer-files"
+import { cn } from "@/lib/utils"
+import type { CountdownState } from "@/types"
+
+const ON_ZERO: { value: CountdownState["onZero"]; label: string; hint: string }[] = [
+  { value: "black", label: "Go black", hint: "Blank the screen at zero" },
+  { value: "hold", label: "Hold 0:00", hint: "Keep showing 0:00" },
+  { value: "message", label: "Show message", hint: "Show the end message" },
+]
+
+/**
+ * Quick "Start Countdown" composer. Computes the target end-time once and puts a
+ * self-ticking countdown on the live output. An optional looping video plays
+ * behind it (a pre-service motion loop).
+ */
+export function CountdownDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const [minutes, setMinutes] = useState(5)
+  const [message, setMessage] = useState("Service begins in")
+  const [onZero, setOnZero] = useState<CountdownState["onZero"]>("black")
+  const [endMessage, setEndMessage] = useState("Welcome!")
+  const [bgPath, setBgPath] = useState<string | undefined>(undefined)
+
+  const start = () => {
+    const ms = Math.max(0, Math.round(minutes * 60_000))
+    useBroadcastStore.getState().startCountdown({
+      endsAtEpochMs: Date.now() + ms,
+      message: message.trim(),
+      onZero,
+      endMessage: endMessage.trim() || undefined,
+      backgroundVideoPath: bgPath,
+    })
+    onOpenChange(false)
+  }
+
+  const bgName = bgPath ? bgPath.replace(/.*[\\/]/, "") : null
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle>Start countdown</DialogTitle>
+          <DialogDescription>
+            Put a pre-service countdown on the live output.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center gap-3">
+            <label className="w-24 text-xs text-muted-foreground">Minutes</label>
+            <Input
+              type="number"
+              min={0}
+              step={0.5}
+              value={minutes}
+              onChange={(e) => setMinutes(Math.max(0, Number(e.target.value)))}
+              className="w-24"
+            />
+          </div>
+
+          <div className="flex items-center gap-3">
+            <label className="w-24 shrink-0 text-xs text-muted-foreground">Message</label>
+            <Input value={message} onChange={(e) => setMessage(e.target.value)} />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs text-muted-foreground">At zero</label>
+            <div className="flex items-center gap-1">
+              {ON_ZERO.map((o) => (
+                <button
+                  key={o.value}
+                  title={o.hint}
+                  onClick={() => setOnZero(o.value)}
+                  className={cn(
+                    "rounded border px-2 py-1 text-[0.6875rem] font-medium transition-colors",
+                    onZero === o.value
+                      ? "border-primary/50 bg-primary/15 text-foreground"
+                      : "border-border text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {onZero === "message" && (
+            <div className="flex items-center gap-3">
+              <label className="w-24 shrink-0 text-xs text-muted-foreground">End message</label>
+              <Input value={endMessage} onChange={(e) => setEndMessage(e.target.value)} />
+            </div>
+          )}
+
+          <div className="flex items-center gap-3">
+            <label className="w-24 shrink-0 text-xs text-muted-foreground">Background</label>
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs"
+                onClick={() => {
+                  void (async () => {
+                    const path = await pickThemeBackgroundVideo()
+                    if (path) setBgPath(path)
+                  })()
+                }}
+              >
+                {bgName ? "Change video" : "Choose video"}
+              </Button>
+              {bgName && (
+                <>
+                  <span className="min-w-0 flex-1 truncate text-[0.625rem] text-muted-foreground">
+                    {bgName}
+                  </span>
+                  <button
+                    onClick={() => setBgPath(undefined)}
+                    className="text-[0.625rem] text-muted-foreground hover:text-foreground"
+                  >
+                    Clear
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button size="sm" onClick={start}>
+            Go live
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

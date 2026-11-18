@@ -1,0 +1,70 @@
+{
+  "$schema": "../../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Hark",
+  "version": "0.1.0",
+  "identifier": "com.hijackermills.hark",
+  "build": {
+    "frontendDist": "../build",
+    "devUrl": "http://localhost:3000",
+    "beforeDevCommand": "bun dev",
+    "beforeBuildCommand": "bun build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Hark",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 1024,
+        "minHeight": 600,
+        "resizable": true,
+        "fullscreen": false,
+        "center": true,
+        "dragDropEnabled": false
+      },
+      {
+        "label": "live-output",
+        "title": "Hark Live Output",
+        "url": "index.html?view=output",
+        "width": 1280,
+        "height": 720,
+        "visible": false,
+        "decorations": false,
+        "resizable": true,
+        "fullscreen": false,
+        "skipTaskbar": false
+      },
+      {
+        "label": "stage-display",
+        "title": "Hark Stage Display",
+        "url": "index.html?view=stage",
+        "width": 1280,
+        "height": 720,
+        "visible": false,
+        "decorations": false,
+        "resizable": true,
+        "fullscreen": false,
+        "skipTaskbar": false
+      }
+    ],
+    "security": {
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$APPLOCALDATA/media/**", "$APPLOCALDATA/pptx/**"]
+      },
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: http://asset.localhost; font-src 'self' data:; connect-src 'self' asset: http://asset.localhost; media-src 'self' blob: asset: http://asset.localhost; worker-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

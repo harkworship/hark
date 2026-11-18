@@ -1,0 +1,81 @@
+name: Bug report
+description: Something in Hark doesn't work the way it should
+labels: [bug]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where is the problem?
+      options:
+        - Listening, transcript or captions
+        - Verse, hymn or song detection
+        - Schedule, Preview or On screen
+        - Search, Bible or songs
+        - Slides, presentations or media
+        - Room output, stage display or countdown
+        - NDI
+        - Themes or Studio
+        - Sermon summary
+        - Desks and layout
+        - Settings
+        - Remote control (OSC or HTTP)
+        - Installing or building
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what Hark did instead. If it happened during a service, say what was on screen at the time.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen again?
+      placeholder: |
+        1. Start listening
+        2. Say "John 3:16"
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Hark version or commit
+      placeholder: 0.1.0, or a commit hash if you built it yourself
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: macOS 15.2, Windows 11, Ubuntu 24.04
+    validations:
+      required: true
+  - type: dropdown
+    id: stt
+    attributes:
+      label: Speech recognition
+      options:
+        - Whisper
+        - Deepgram
+        - Not relevant
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Console output from devtools (F12, or Cmd+Option+I on a Mac) or the terminal running Hark.
+      render: shell
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots or recording
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I searched the [existing issues](https://github.com/hijacker-mills/hark/issues) and this isn't one of them.
+          required: true

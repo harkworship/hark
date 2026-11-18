@@ -1,0 +1,35 @@
+name: Feature idea
+description: Something Hark should do that it doesn't
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What's the problem?
+      description: Describe the moment in a service where this would help. Who's running Hark, what are they trying to do, and what gets in the way?
+      placeholder: During the reading, the preacher jumps between two chapters and I lose my place because...
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should Hark do?
+      description: How you'd like it to work. Sketches and screenshots are welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What do you do today instead?
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else
+      description: Other software you compare it to, hardware involved (Stream Deck, mixers, cameras), or how often this comes up.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I searched the [existing issues](https://github.com/hijacker-mills/hark/issues) and nobody has asked for this yet.
+          required: true

@@ -1,0 +1,150 @@
+import { describe, it, expect } from "vitest"
+import { migrateScheduleItems } from "@/stores/schedule-store"
+import type { ScriptureScheduleItem, SongScheduleItem } from "@/types"
+
+const verse = (v: number) => ({
+  book_number: 43,
+  chapter: 3,
+  verse: v,
+  text: `verse ${v}`,
+})
+
+describe("migrateScheduleItems", () => {
+  it("upgrades a legacy single-verse scripture item to a verses array", () => {
+    const legacy = {
+      id: "a",
+      kind: "scripture",
+      source: "manual",
+      confidence: 1,
+      addedAt: 0,
+      verse: verse(16),
+      reference: "John 3:16",
+    }
+    const [out] = migrateScheduleItems([legacy]) as ScriptureScheduleItem[]
+    expect(Array.isArray(out.verses)).toBe(true)
+    expect(out.verses.map((v) => v.verse)).toEqual([16])
+    expect((out as unknown as Record<string, unknown>).verse).toBeUndefined()
+    expect(out.reference).toBe("John 3:16")
+  })
+
+  it("defaults to an empty verses array when a scripture item has neither field", () => {
+    const broken = { id: "b", kind: "scripture", source: "manual", confidence: 1, addedAt: 0 }
+    const [out] = migrateScheduleItems([broken]) as ScriptureScheduleItem[]
+    expect(out.verses).toEqual([])
+  })
+
+  it("leaves current-shape scripture items untouched", () => {
+    const current = {
+      id: "c",
+      kind: "scripture",
+      source: "manual",
+      confidence: 1,
+      addedAt: 0,
+      verses: [verse(1), verse(2)],
+      reference: "John 3:1-2",
+    }
+    const [out] = migrateScheduleItems([current]) as ScriptureScheduleItem[]
+    expect(out.verses.map((v) => v.verse)).toEqual([1, 2])
+  })
+
+  it("passes non-scripture items through unchanged", () => {
+    const media = { id: "m", kind: "media", source: "manual", confidence: 1, addedAt: 0, media: { id: "x" } }
+    const out = migrateScheduleItems([media])
+    expect(out[0]).toBe(media)
+  })
+})
+
+describe("migrateScheduleItems — hymnal back-fill", () => {
+  it("back-fills hymnalSlug with 'sda' on a legacy song item that lacks the field", () => {
+    const legacy = {
+      id: "s1",
+      kind: "song",
+      source: "manual",
+      confidence: 1,
+      addedAt: 0,
+      songId: 42,
+      number: 42,
+      title: "All Hail the Power",
+      sections: [],
+    }
+    const [out] = migrateScheduleItems([legacy]) as SongScheduleItem[]
+    expect(out.hymnalSlug).toBe("sda")
+    // Original fields are preserved
+    expect(out.songId).toBe(42)
+    expect(out.title).toBe("All Hail the Power")
+  })
+
+  it("leaves a modern song item with a non-sda hymnalSlug untouched", () => {
+    const modern = {
+      id: "s2",
+      kind: "song",
+      source: "manual",
+      confidence: 1,
+      addedAt: 0,
+      songId: 7,
+      hymnalSlug: "user-x",
+      number: 7,
+      title: "Custom Hymn",
+      sections: [],
+    }
+    const [out] = migrateScheduleItems([modern]) as SongScheduleItem[]
+    expect(out.hymnalSlug).toBe("user-x")
+  })
+
+  it("leaves a modern song item that already has hymnalSlug 'sda' untouched (no clone)", () => {
+    const modern = {
+      id: "s3",
+      kind: "song",
+      source: "manual",
+      confidence: 1,
+      addedAt: 0,
+      songId: 1,
+      hymnalSlug: "sda",
+      number: 1,
+      title: "A Mighty Fortress",
+      sections: [],
+    }
+    const [out] = migrateScheduleItems([modern])
+    // Existing sda item passes through unchanged (same reference — no re-wrap needed)
+    expect((out as SongScheduleItem).hymnalSlug).toBe("sda")
+  })
+
+  it("leaves a song item without the bilingual fields untouched (no migration branch for them)", () => {
+    // A modern monolingual song item: has hymnalSlug, lacks displayMode/
+    // pairedSections/pairedLabel. Those fields are optional (absent ⇒ "primary"),
+    // so migration must not add or alter them — the item passes through as-is.
+    const monolingual = {
+      id: "s4",
+      kind: "song",
+      source: "manual",
+      confidence: 1,
+      addedAt: 0,
+      songId: 12,
+      hymnalSlug: "sda",
+      number: 12,
+      title: "Holy, Holy, Holy",
+      sections: [{ position: 0, label: "Verse 1", kind: "verse", text: "x" }],
+    }
+    const [out] = migrateScheduleItems([monolingual]) as SongScheduleItem[]
+    expect(out).toBe(monolingual) // same reference — no re-wrap
+    const rec = out as unknown as Record<string, unknown>
+    expect(rec.displayMode).toBeUndefined()
+    expect(rec.pairedSections).toBeUndefined()
+    expect(rec.pairedLabel).toBeUndefined()
+  })
+
+  it("does not affect non-song items in the same array", () => {
+    const scripture = {
+      id: "sc1",
+      kind: "scripture",
+      source: "manual",
+      confidence: 1,
+      addedAt: 0,
+      verses: [{ book_number: 1, chapter: 1, verse: 1, text: "In the beginning" }],
+      reference: "Gen 1:1",
+    }
+    const [out] = migrateScheduleItems([scripture]) as ScriptureScheduleItem[]
+    expect(out.kind).toBe("scripture")
+    expect((out as unknown as Record<string, unknown>).hymnalSlug).toBeUndefined()
+  })
+})

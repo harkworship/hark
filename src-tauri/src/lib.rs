@@ -1,0 +1,287 @@
+mod commands;
+mod events;
+mod memstats;
+mod state;
+
+use std::sync::Mutex;
+
+#[expect(clippy::too_many_lines, reason = "app setup is inherently complex")]
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    // Load .env file — try src-tauri/.env first, then project root ../.env
+    dotenvy::dotenv().ok();
+    dotenvy::from_filename("../.env").ok();
+    tauri::Builder::default()
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .level(tauri_plugin_log::log::LevelFilter::Info)
+                .build(),
+        )
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_store::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .manage(Mutex::new(state::AppState::new()))
+        .manage(Mutex::new(hark_detection::DetectionPipeline::new()))
+        .manage(Mutex::new(hark_broadcast::ndi::NdiRuntime::default()))
+        .manage(Mutex::new(hark_detection::DirectDetector::new()))
+        .manage(Mutex::new(hark_detection::DetectionMerger::new()))
+        .manage(Mutex::new(hark_detection::ReadingMode::new()))
+        .manage(Mutex::new(hark_detection::SongSpotter::new()))
+        .manage(Mutex::new(commands::song_detection::SongCooldown::new()))
+        .manage(Mutex::new(commands::remote::OscRuntime::new()))
+        .manage(Mutex::new(commands::remote::HttpRuntime::new()))
+        .manage(Mutex::new(commands::live_output::LiveOutputState::default()))
+        .manage(Mutex::new(commands::live_output::StageDataState::default()))
+        .invoke_handler(tauri::generate_handler![
+            commands::bible::list_translations,
+            commands::bible::list_books,
+            commands::bible::get_chapter,
+            commands::bible::get_verse,
+            commands::bible::search_verses,
+            commands::bible::get_translation_verses_for_search,
+            commands::bible::get_cross_references,
+            commands::bible::get_active_translation,
+            commands::bible::set_active_translation,
+            commands::songs::list_hymnals,
+            commands::songs::list_songs,
+            commands::songs::get_song,
+            commands::songs::get_family_sibling,
+            commands::songs::search_songs,
+            commands::hymnal_import::import_openlyrics,
+            commands::hymnal_import::import_openlyrics_bytes,
+            commands::hymnal_import::import_hark_hymnal,
+            commands::hymnal_import::import_hark_hymnal_bytes,
+            commands::hymnal_import::delete_hymnal,
+            commands::hymnal_import::rename_hymnal,
+            commands::detection::detect_verses,
+            commands::detection::detection_status,
+            commands::detection::semantic_search,
+            commands::detection::toggle_paraphrase_detection,
+            commands::detection::reading_mode_status,
+            commands::detection::stop_reading_mode,
+            commands::detection::set_ai_acceleration,
+            commands::song_detection::set_number_hymnal,
+            commands::audio::get_audio_devices,
+            commands::stt::start_transcription,
+            commands::stt::stop_transcription,
+            commands::notes::summarize_transcript,
+            commands::broadcast::list_monitors,
+            commands::broadcast::start_ndi,
+            commands::broadcast::stop_ndi,
+            commands::broadcast::get_ndi_status,
+            commands::broadcast::push_ndi_frame,
+            commands::live_output::set_live_output,
+            commands::live_output::get_live_output,
+            commands::live_output::show_live_output,
+            commands::live_output::hide_live_output,
+            commands::live_output::live_output_is_open,
+            commands::live_output::set_stage_data,
+            commands::live_output::get_stage_data,
+            commands::live_output::show_stage_display,
+            commands::live_output::hide_stage_display,
+            commands::live_output::stage_display_is_open,
+            commands::media::import_media,
+            commands::media::import_media_bytes,
+            commands::media::delete_media,
+            commands::presentations::import_pptx,
+            commands::presentations::import_pptx_bytes,
+            commands::pptx::render_pptx,
+            commands::pptx::render_pptx_bytes,
+            commands::pptx::rerender_pptx,
+            commands::pptx::open_in_powerpoint,
+            commands::pptx::delete_pptx,
+            commands::pptx::cleanup_pptx,
+            commands::fonts::list_system_fonts,
+            commands::remote::start_osc,
+            commands::remote::stop_osc,
+            commands::remote::get_osc_status,
+            commands::remote::start_http,
+            commands::remote::stop_http,
+            commands::remote::get_http_status,
+            commands::remote::update_remote_status,
+        ])
+        .setup(|app| {
+            use tauri::Manager;
+            use tauri_plugin_store::StoreExt;
+
+            memstats::spawn();
+
+            // Try resource dir first (production), then dev fallback
+            let db_path = app
+                .path()
+                .resource_dir()
+                .map(|p| p.join("hark.db"))
+                .ok()
+                .filter(|p| p.exists())
+                .unwrap_or_else(|| {
+                    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                        .join("../data/hark.db")
+                });
+
+            if db_path.exists() {
+                // Resolve the writable user-hymnal DB path.  Fall back to
+                // plain open() (in-memory user corpus) if the local-data dir
+                // cannot be obtained or the parent directory cannot be created
+                // so the app always boots even in restricted environments.
+                let user_db_path = app
+                    .path()
+                    .app_local_data_dir()
+                    .ok()
+                    .map(|dir| dir.join("hymnals").join("user-hymnals.db"))
+                    .and_then(|p| {
+                        if let Some(parent) = p.parent() {
+                            if let Err(e) = std::fs::create_dir_all(parent) {
+                                log::warn!(
+                                    "Could not create user-hymnal directory {}: {e} — \
+                                     hymn imports will not persist this session",
+                                    parent.display()
+                                );
+                                return None;
+                            }
+                        }
+                        Some(p)
+                    });
+
+                let bible_db = if let Some(ref user_path) = user_db_path {
+                    match hark_bible::BibleDb::open_with_user_db(&db_path, user_path) {
+                        Ok(db) => {
+                            log::info!(
+                                "Bible database loaded from {} (user DB: {})",
+                                db_path.display(),
+                                user_path.display()
+                            );
+                            db
+                        }
+                        Err(e) => {
+                            log::warn!(
+                                "Failed to open user-hymnal DB {}: {e} — \
+                                 falling back to in-memory user corpus",
+                                user_path.display()
+                            );
+                            hark_bible::BibleDb::open(&db_path)
+                                .expect("Failed to open Bible database")
+                        }
+                    }
+                } else {
+                    log::info!("Bible database loaded from {}", db_path.display());
+                    hark_bible::BibleDb::open(&db_path)
+                        .expect("Failed to open Bible database")
+                };
+
+                let managed_state = app.state::<Mutex<state::AppState>>();
+                let mut state = managed_state.lock().unwrap();
+                state.bible_db = Some(bible_db);
+                drop(state);
+            } else {
+                log::warn!("Bible database not found at {}", db_path.display());
+            }
+
+            // AI-acceleration preference. The frontend hydrates settings
+            // AFTER setup runs, so read the persisted store directly here.
+            // Drop the store Arc immediately after this read — do NOT retain
+            // it. Dropping removes the registry entry, letting the frontend's
+            // later load("settings.json", { autoSave: false }) create its own
+            // fresh handle; a retained backend handle (autoSave 100ms) would
+            // shadow the frontend's settings and diverge.
+            let accel_pref = app
+                .store("settings.json")
+                .ok()
+                .and_then(|s| s.get("aiAcceleration"))
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_else(|| "auto".to_string());
+            let accel = if accel_pref == "cpu" {
+                hark_detection::Acceleration::Cpu
+            } else {
+                hark_detection::Acceleration::Auto
+            };
+
+            // Store the preference in AppState immediately (embedder_device
+            // will be updated on success below; this ensures the field is
+            // correct even when the ONNX model is absent).
+            {
+                let managed_state = app.state::<Mutex<state::AppState>>();
+                let mut st = state::lock_or_recover(&managed_state);
+                st.ai_acceleration.clone_from(&accel_pref);
+            }
+            log::info!("[AI] acceleration preference at boot: {accel_pref}");
+
+            // Try to load ONNX embedding model and pre-computed verse index.
+            // Each artifact resolves dev-first (repo-relative — only meaningful
+            // on the build machine), then falls back to the bundled resource
+            // dir — the same strategy as the DB above and the Whisper model.
+            // Without the fallback, packaged builds silently lose semantic
+            // search because CARGO_MANIFEST_DIR is baked in at compile time.
+            let resource_dir = app.path().resource_dir().ok();
+            let resolve_resource = |rel: &str| -> Option<std::path::PathBuf> {
+                let dev = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("..")
+                    .join(rel);
+                if dev.exists() {
+                    return Some(dev);
+                }
+                resource_dir
+                    .as_ref()
+                    .map(|dir| dir.join(rel))
+                    .filter(|p| p.exists())
+            };
+
+            // Prefer INT8 quantized model (~571MB) over FP32 (~2.4GB)
+            let model_path = resolve_resource("models/qwen3-embedding-0.6b-int8/model_quantized.onnx")
+                .inspect(|_| log::info!("Using INT8 quantized ONNX model"))
+                .or_else(|| {
+                    resolve_resource("models/qwen3-embedding-0.6b/model.onnx")
+                        .inspect(|_| log::info!("Using FP32 ONNX model (INT8 not found)"))
+                });
+            let tokenizer_path = resolve_resource("models/qwen3-embedding-0.6b/tokenizer.json");
+            let embeddings_path = resolve_resource("embeddings/kjv-qwen3-0.6b.bin");
+            let ids_path = resolve_resource("embeddings/kjv-qwen3-0.6b-ids.bin");
+
+            if let (Some(model_path), Some(tokenizer_path)) = (model_path, tokenizer_path) {
+                use hark_detection::semantic::embedder::TextEmbedder;
+                use hark_detection::semantic::index::VectorIndex;
+                match hark_detection::OnnxEmbedder::load_with_acceleration(&model_path, &tokenizer_path, accel) {
+                    Ok(embedder) => {
+                        log::info!("ONNX embedding model loaded on {}", embedder.device_label());
+                        {
+                            let managed_state = app.state::<Mutex<state::AppState>>();
+                            let mut st = state::lock_or_recover(&managed_state);
+                            st.embedder_device = embedder.device_label().to_string();
+                        }
+                        let managed_pipeline = app.state::<Mutex<hark_detection::DetectionPipeline>>();
+                        let mut pipeline = managed_pipeline.lock().unwrap();
+
+                        // If pre-computed embeddings exist, load the vector index
+                        if let (Some(embeddings_path), Some(ids_path)) = (embeddings_path, ids_path) {
+                            let dim = embedder.dimension();
+                            match hark_detection::HnswVectorIndex::load(&embeddings_path, &ids_path, dim) {
+                                Ok(index) => {
+                                    log::info!("Verse embeddings loaded ({} vectors)", index.len());
+                                    pipeline.set_semantic(
+                                        hark_detection::SemanticDetector::new(
+                                            Box::new(embedder),
+                                            Box::new(index),
+                                        ),
+                                    );
+                                }
+                                Err(e) => {
+                                    log::warn!("Failed to load verse embeddings: {e}");
+                                }
+                            }
+                        } else {
+                            log::info!("No pre-computed verse embeddings found. Run 'bun run export:verses' then the precompute binary.");
+                        }
+                    }
+                    Err(e) => {
+                        log::warn!("Failed to load ONNX model: {e}");
+                    }
+                }
+            } else {
+                log::info!("ONNX model not found in repo or resource dir. Semantic search disabled. Run 'bun run download:model' to download.");
+            }
+
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

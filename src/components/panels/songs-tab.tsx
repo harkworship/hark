@@ -1,0 +1,346 @@
+import { useEffect, useRef, useState, useCallback, useMemo } from "react"
+import { ArrowLeftIcon, MusicIcon, SearchIcon, ListPlusIcon, FolderInputIcon } from "lucide-react"
+import { Input } from "@/components/ui/input"
+import { Button } from "@/components/ui/button"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import { cn } from "@/lib/utils"
+import { visibleHymnals } from "@/lib/hymnal-visibility"
+import { useSongs } from "@/hooks/use-songs"
+import { useSongStore } from "@/stores/song-store"
+import { useScheduleStore, scheduleActions } from "@/stores"
+import { ManageHymnalsDialog } from "@/components/panels/manage-hymnals-dialog"
+import { pairSections } from "@/lib/hymn-pairing"
+
+/** Sentinel Select value for "All hymnals" (Radix Select forbids empty strings). */
+const ALL_HYMNALS = "__all"
+
+/**
+ * Hymn library tab. Search by number or title, open a hymn, then click a stanza
+ * to send it to the live output. Self-contained (owns its search input + list)
+ * so the parent search panel only needs to mount it.
+ */
+export function SongsTab() {
+  const {
+    results,
+    selectedSong,
+    activeSectionIndex,
+    loadHymnals,
+    search,
+    loadSong,
+    present,
+  } = useSongs()
+  const hymnals = useSongStore((s) => s.hymnals)
+  const selectedHymnal = useSongStore((s) => s.selectedHymnal)
+  const familySibling = useSongStore((s) => s.familySibling)
+  const displayMode = useSongStore((s) => s.displayMode)
+  const [query, setQuery] = useState("")
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [manageOpen, setManageOpen] = useState(false)
+
+  // Stanza-panel pairing: which sibling stanza belongs to each primary stanza.
+  // Mirrors the projection's pairing exactly (same function, same inputs).
+  const paired = useMemo(
+    () =>
+      selectedSong && familySibling
+        ? pairSections(selectedSong.sections, familySibling.sections)
+        : null,
+    [selectedSong, familySibling],
+  )
+
+  // On first open: load the hymnal list (reconciles the selection), then browse.
+  useEffect(() => {
+    void (async () => {
+      await loadHymnals()
+      await search("")
+    })()
+  }, [loadHymnals, search])
+
+  const onQueryChange = useCallback(
+    (value: string) => {
+      setQuery(value)
+      if (debounceRef.current) clearTimeout(debounceRef.current)
+      debounceRef.current = setTimeout(() => search(value), 200)
+    },
+    [search],
+  )
+
+  useEffect(
+    () => () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current)
+    },
+    [],
+  )
+
+  // Uppercased language code for a hymnal slug (e.g. "TW", "EN"), from the
+  // loaded hymnal list; falls back to a generic label when unknown.
+  const langOf = useCallback(
+    (slug: string | undefined, fallback: string) => {
+      const lang = hymnals.find((h) => h.slug === slug)?.language
+      return lang ? lang.toUpperCase() : fallback
+    },
+    [hymnals],
+  )
+
+  const pickerHymnals = visibleHymnals(hymnals)
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* Search input */}
+      <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
+        <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        <Input
+          value={query}
+          onChange={(e) => onQueryChange(e.target.value)}
+          placeholder="Search hymns by number or title..."
+          className="h-7 flex-1 text-xs"
+        />
+        <Select
+          value={selectedHymnal ?? ALL_HYMNALS}
+          onValueChange={(v) => {
+            const next = v === ALL_HYMNALS ? null : v
+            useSongStore.getState().setSelectedHymnal(next)
+            // Switching scope invalidates any open song; cancel any pending
+            // debounce and immediately re-fetch so a mid-keystroke timer can't
+            // race the picker-change refetch.
+            if (debounceRef.current) clearTimeout(debounceRef.current)
+            debounceRef.current = null
+            useSongStore.getState().setSelectedSong(null)
+            void search(query)
+          }}
+        >
+          <SelectTrigger size="sm" className="h-7 w-[130px] shrink-0 text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {pickerHymnals.map((h) => (
+              <SelectItem key={h.slug} value={h.slug} className="text-xs">
+                <span className="truncate">
+                  {h.name} ({h.songCount})
+                </span>
+              </SelectItem>
+            ))}
+            {pickerHymnals.length > 0 && <SelectSeparator />}
+            <SelectItem value={ALL_HYMNALS} className="text-xs">
+              All hymnals
+            </SelectItem>
+          </SelectContent>
+        </Select>
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                onClick={() => setManageOpen(true)}
+                aria-label="Manage hymnals"
+              >
+                <FolderInputIcon className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">Manage hymnals</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      </div>
+
+      <ManageHymnalsDialog open={manageOpen} onOpenChange={setManageOpen} />
+
+      {selectedSong ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {/* Open-hymn header */}
+          <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-border bg-card px-3 py-2">
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              onClick={() => useSongStore.getState().setSelectedSong(null)}
+            >
+              <ArrowLeftIcon className="size-3.5" />
+            </Button>
+            <h3 className="flex-1 truncate text-sm font-semibold text-foreground">
+              {selectedSong.number != null ? `${selectedSong.number}. ` : ""}
+              {selectedSong.title}
+            </h3>
+            {/* Bilingual language toggle — only when a family sibling exists.
+                Switching re-presents the active stanza so Preview/live update
+                immediately. */}
+            {familySibling && (
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <div className="flex shrink-0 items-center gap-0.5 rounded-md border border-border p-0.5">
+                      {(
+                        [
+                          { mode: "primary", label: langOf(selectedSong.hymnalSlug, "Primary") },
+                          { mode: "secondary", label: langOf(familySibling.hymnalSlug, "Secondary") },
+                          { mode: "both", label: "Both" },
+                        ] as const
+                      ).map(({ mode, label }) => (
+                        <Button
+                          key={mode}
+                          variant={displayMode === mode ? "secondary" : "ghost"}
+                          size="sm"
+                          className="h-6 px-2 text-[0.6875rem] font-medium"
+                          onClick={() => {
+                            useSongStore.getState().setDisplayMode(mode)
+                            if (activeSectionIndex != null) present(activeSectionIndex)
+                          }}
+                        >
+                          {label}
+                        </Button>
+                      ))}
+                    </div>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">Display language</TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 shrink-0 gap-1.5 text-xs"
+              onClick={() => {
+                const { displayMode, familySibling } = useSongStore.getState()
+                useScheduleStore.getState().addSong(selectedSong, {
+                  displayMode,
+                  sibling: familySibling,
+                })
+                const added = useScheduleStore
+                  .getState()
+                  .items.find(
+                    (i) =>
+                      i.kind === "song" &&
+                      i.songId === selectedSong.id &&
+                      (i.hymnalSlug ?? "sda") === selectedSong.hymnalSlug,
+                  )
+                if (added) scheduleActions.selectItem(added.id)
+              }}
+            >
+              <ListPlusIcon className="size-3.5" />
+              Add to schedule
+            </Button>
+          </div>
+
+          {/* Stanzas — click to present */}
+          <div className="flex flex-col gap-2 p-2">
+            {selectedSong.sections.map((section, idx) => (
+              <button
+                key={idx}
+                onClick={() => present(idx)}
+                onDoubleClick={() => {
+                  present(idx)
+                  scheduleActions.commitLive()
+                }}
+                className={cn(
+                  "flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors",
+                  idx === activeSectionIndex
+                    ? "border-glacier-500/60 bg-glacier-500/10"
+                    : "border-border hover:bg-muted/50",
+                )}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[0.625rem] font-medium uppercase tracking-wider text-muted-foreground">
+                    {section.label}
+                  </span>
+                  {idx === activeSectionIndex && (
+                    <span className="text-[0.625rem] font-semibold uppercase tracking-wider text-glacier-400">
+                      Live
+                    </span>
+                  )}
+                </div>
+                {(() => {
+                  const sibling = paired?.[idx]?.paired ?? null
+                  // TW mode: sibling words in the panel (operator sees what projects);
+                  // stanzas without a counterpart fall back to the primary text.
+                  if (displayMode === "secondary" && sibling) {
+                    return (
+                      <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/80">
+                        {sibling.text}
+                      </p>
+                    )
+                  }
+                  // Both: the two languages side by side, equal weight — primary left,
+                  // sibling right, mirroring the projection's column layout.
+                  if (displayMode === "both" && sibling) {
+                    return (
+                      <div className="grid grid-cols-2 gap-3">
+                        <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/80">
+                          {section.text}
+                        </p>
+                        <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/80">
+                          {sibling.text}
+                        </p>
+                      </div>
+                    )
+                  }
+                  return (
+                    <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/80">
+                      {section.text}
+                    </p>
+                  )
+                })()}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {results.length === 0 ? (
+            <p className="p-4 text-center text-xs text-muted-foreground">
+              No hymns found
+            </p>
+          ) : (
+            <div className="flex flex-col p-2">
+              {results.map((song) => (
+                <button
+                  key={`${song.hymnalSlug}:${song.id}`}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData(
+                      "application/json",
+                      JSON.stringify({
+                        kind: "song",
+                        hymnal: song.hymnalSlug,
+                        id: song.id,
+                      }),
+                    )
+                    e.dataTransfer.effectAllowed = "copy"
+                  }}
+                  onClick={() => loadSong(song.hymnalSlug, song.id)}
+                  className="flex items-center gap-3 rounded-lg border border-transparent p-2.5 text-left transition-colors hover:bg-muted/50"
+                >
+                  <span className="w-8 shrink-0 text-right text-sm font-semibold tabular-nums text-primary">
+                    {song.number ?? "—"}
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-sm text-foreground/90">
+                      {song.title}
+                    </span>
+                    {/* All-hymnals mode: show which hymnal each result belongs to. */}
+                    {selectedHymnal === null && song.collection && (
+                      <span className="truncate text-[0.625rem] text-muted-foreground">
+                        {song.collection}
+                      </span>
+                    )}
+                  </span>
+                  <MusicIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

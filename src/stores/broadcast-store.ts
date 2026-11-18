@@ -1,0 +1,769 @@
+import { create } from "zustand"
+import { invoke } from "@tauri-apps/api/core"
+import { load, type Store } from "@tauri-apps/plugin-store"
+import type {
+  BroadcastTheme,
+  VerseRenderData,
+  MediaItem,
+  Slide,
+  SlideBackground,
+  CountdownState,
+  ThemeOverlay,
+  ThemeShapeOverlay,
+  ThemeImageOverlay,
+} from "@/types"
+import { BUILTIN_THEMES } from "@/lib/builtin-themes"
+import { setNestedValue } from "@/lib/nested"
+import { normalizeLegacyTransition, resolveTransition } from "@/lib/transition"
+import { totalClickSteps } from "@/lib/element-builds"
+import { useSettingsStore } from "@/stores/settings-store"
+import { BLACK_TRANSITION, DEFAULT_TRANSITION } from "@/types/transition"
+import type { TransitionSpec } from "@/types/transition"
+
+/** What's selected in the designer: a text region, or a specific overlay. */
+type SelectedElement = "verse" | "reference" | { overlayId: string } | null
+
+/** Convenience guard used across the designer. */
+export function selectedOverlayId(sel: SelectedElement): string | null {
+  return sel && typeof sel === "object" ? sel.overlayId : null
+}
+
+/** Which per-type default a broadcast theme is used as (live output picks by this). */
+export type ThemeKind = "scripture" | "song"
+
+/** The default broadcast theme for a content kind (scripture is the fallback). */
+export function pickThemeForKind(
+  themes: BroadcastTheme[],
+  scriptureThemeId: string,
+  songThemeId: string,
+  kind: ThemeKind | null,
+): BroadcastTheme {
+  const id = kind === "song" ? songThemeId : scriptureThemeId
+  return themes.find((t) => t.id === id) ?? themes[0]
+}
+
+interface BroadcastState {
+  themes: BroadcastTheme[]
+  /** Per-type default themes; the live output picks by the program's content kind. */
+  scriptureThemeId: string
+  songThemeId: string
+  /** Which type the Theme Designer is editing (drives the library's "set as default"). */
+  designerTab: ThemeKind | "presentation"
+
+  // ── Preview / Program staging model ──
+  // `preview` is what the operator is lining up; `program` is what is actually
+  // on the live output window. `take()` copies preview → program. The output
+  // window only ever reflects `program`.
+  //
+  // Each stage is two layers: a `*` text layer (VerseRenderData) and a `*Media`
+  // image/video layer drawn behind it. A pure verse/song has media null; a media
+  // library item has an empty-segment text layer with media set. The output
+  // payload is `{ theme, verse, media }`.
+  preview: VerseRenderData | null
+  previewMedia: MediaItem | null
+  previewSlide: Slide | null
+  program: VerseRenderData | null
+  programMedia: MediaItem | null
+  programSlide: Slide | null
+  /** A live pre-service countdown (mutually exclusive with verse/media/slide). */
+  programCountdown: CountdownState | null
+  /** Holds the program while the screen is blacked, so `B` can restore it. */
+  preBlackProgram: VerseRenderData | null
+  preBlackMedia: MediaItem | null
+  preBlackSlide: Slide | null
+  /** Live playback position of the program video (driven by the Program monitor). */
+  mediaProgress: { currentTime: number; duration: number }
+  /** Content kind staged / live / blacked, so the output picks the right per-type theme. */
+  previewKind: ThemeKind | null
+  programKind: ThemeKind | null
+  preBlackKind: ThemeKind | null
+  /** Frame identities of the live program (background + optional foreground) — drive the transition. */
+  programBackgroundKey: string
+  programForegroundKey: string | null
+  /** Transition currently resolved for the live program (slide → theme → global). */
+  programTransition: TransitionSpec
+  /** Click-to-build cursor: how many of the live slide's click builds are revealed. */
+  programBuildStep: number
+  /** Build cursor saved while blacked, restored with the program. */
+  preBlackBuildStep: number
+
+  // Designer state
+  isDesignerOpen: boolean
+  editingThemeId: string | null
+  renamingThemeId: string | null
+  draftTheme: BroadcastTheme | null
+  selectedElement: SelectedElement
+
+  // Theme management
+  loadThemes: () => void
+  saveTheme: (theme: BroadcastTheme) => void
+  deleteTheme: (id: string) => void
+  duplicateTheme: (id: string) => void
+  createNewTheme: () => void
+  renameTheme: (id: string, name: string) => void
+  togglePinTheme: (id: string) => void
+  setDefaultTheme: (kind: ThemeKind, id: string) => void
+  setDesignerTab: (tab: ThemeKind | "presentation") => void
+
+  // Staging / live
+  setPreview: (
+    item: VerseRenderData | null,
+    media?: MediaItem | null,
+    slide?: Slide | null,
+    kind?: ThemeKind | null,
+  ) => void
+  take: () => void
+  /** Set Program directly (bypasses Preview) — used by live slide-advance. */
+  setProgram: (
+    item: VerseRenderData | null,
+    media?: MediaItem | null,
+    slide?: Slide | null,
+    kind?: ThemeKind | null,
+  ) => void
+  /** Patch the live media layer's settings (fit/loop/mute/paused/…) and re-push. */
+  setProgramMedia: (patch: Partial<MediaItem>) => void
+  /** Patch the staged media layer's settings (no effect on the live output). */
+  setPreviewMedia: (patch: Partial<MediaItem>) => void
+  /** Report the live program video's playback position (from the monitor). */
+  setMediaProgress: (p: { currentTime: number; duration: number }) => void
+  clearProgram: () => void
+  /** Black the live screen; press again to restore the previous program. */
+  toggleBlack: () => void
+  /** Put a pre-service countdown live (replaces any current program content). */
+  startCountdown: (countdown: CountdownState) => void
+  /** Clear the live countdown (goes to black). */
+  stopCountdown: () => void
+  /** Re-push the current program to the output window (after it opens / theme change). */
+  syncProgramToOutput: () => void
+  /**
+   * Consume one click-build step (Page Down/Up) on the live slide. Returns true
+   * when a step was consumed; false lets the caller advance the slide instead.
+   */
+  stepProgramBuild: (delta: 1 | -1) => boolean
+
+  // Designer actions
+  setDesignerOpen: (open: boolean) => void
+  startEditing: (themeId: string) => void
+  stopEditing: () => void
+  updateDraft: (updates: Partial<BroadcastTheme>) => void
+  updateDraftNested: (path: string, value: unknown) => void
+  // Overlay (shape/image) ops on the draft theme.
+  addOverlay: (kind: "rect" | "ellipse" | "line" | "image", src?: string) => void
+  updateOverlay: (id: string, patch: Partial<ThemeShapeOverlay> | Partial<ThemeImageOverlay>) => void
+  deleteOverlay: (id: string) => void
+  reorderOverlay: (id: string, dir: "front" | "back" | "forward" | "backward") => void
+  saveDraft: () => void
+  discardDraft: () => void
+  setSelectedElement: (el: SelectedElement) => void
+  setRenamingTheme: (id: string | null) => void
+}
+
+
+/** Push the live frame (content + transition keys + build cursor) to the Rust source of truth → the live-output window. */
+function pushToOutput(
+  theme: BroadcastTheme,
+  verse: VerseRenderData | null,
+  media: MediaItem | null,
+  slide: Slide | null,
+  countdown: CountdownState | null,
+  backgroundKey: string,
+  foregroundKey: string | null,
+  transition: TransitionSpec,
+  buildStep: number,
+): void {
+  void invoke("set_live_output", {
+    payload: {
+      theme,
+      verse,
+      media,
+      slide,
+      countdown,
+      backgroundKey,
+      foregroundKey,
+      transition,
+      buildStep,
+    },
+  }).catch(() => {})
+}
+
+/** A cheap, stable signature of a slide background so a shared master bg keeps the same key. */
+function slideBackgroundSig(bg: SlideBackground): string {
+  switch (bg.type) {
+    case "solid":
+      return `solid:${bg.color}`
+    case "gradient":
+      return `grad:${JSON.stringify(bg.gradient)}`
+    case "image":
+      return `img:${bg.image?.src?.length ?? 0}:${bg.image?.src?.slice(0, 32) ?? ""}`
+    case "video":
+      return `vid:${bg.video?.path ?? bg.video?.src ?? ""}`
+    default:
+      return bg.type
+  }
+}
+
+/**
+ * Derive the AnimatePresence frame keys (background + optional foreground) +
+ * resolved transition for the current program. Keys are content-identity-based,
+ * so re-pushing the same content (a live theme edit, a media-settings patch)
+ * keeps the keys and does NOT animate. The background key is the *background's*
+ * identity, so it stays put when only the verse/elements change (no flash);
+ * the foreground key is the content's identity so the text/elements animate.
+ * Transition precedence: presentation slide (slide-or-master) → broadcast theme
+ * (verse/song) → global default; media uses the global default; black/countdown a fade.
+ */
+function deriveProgramFrame(
+  s: BroadcastState,
+  theme: BroadcastTheme,
+  globalDefault: TransitionSpec,
+): { backgroundKey: string; foregroundKey: string | null; transition: TransitionSpec } {
+  if (s.programCountdown) {
+    return { backgroundKey: "__countdown__", foregroundKey: null, transition: BLACK_TRANSITION }
+  }
+  if (s.programSlide) {
+    return {
+      backgroundKey: `slidebg:${slideBackgroundSig(s.programSlide.background)}`,
+      foregroundKey: `slidefg:${s.programSlide.id}`,
+      transition: resolveTransition({ slide: s.programSlide.transition, global: globalDefault }),
+    }
+  }
+  const hasVerseText = !!s.program && s.program.segments.length > 0
+  if (s.programMedia && !hasVerseText) {
+    return {
+      backgroundKey: `media:${s.programMedia.id}`,
+      foregroundKey: null,
+      transition: resolveTransition({ global: globalDefault }),
+    }
+  }
+  if (hasVerseText && s.program) {
+    const sig = `${s.program.reference}|${s.program.segments.map((seg) => seg.text).join("¶")}`
+    return {
+      backgroundKey: `versebg:${theme.id}:${theme.background.type}`,
+      foregroundKey: `verse:${sig}`,
+      transition: resolveTransition({ theme: theme.transition, global: globalDefault }),
+    }
+  }
+  return { backgroundKey: "__black__", foregroundKey: null, transition: BLACK_TRANSITION }
+}
+
+function emitDraftToBroadcast(state: BroadcastState): void {
+  if (!state.draftTheme) return
+  // When editing the theme that the current program kind uses, push the draft so
+  // theme edits preview live on the output window. The frame key is unchanged
+  // (same content), so the edit updates the look WITHOUT re-animating; the new
+  // transition just takes effect on the next content change.
+  const liveThemeId = state.programKind === "song" ? state.songThemeId : state.scriptureThemeId
+  if (state.editingThemeId === liveThemeId) {
+    const globalDefault = useSettingsStore.getState().defaultTransition
+    const { backgroundKey, foregroundKey, transition } = deriveProgramFrame(
+      state,
+      state.draftTheme,
+      globalDefault,
+    )
+    pushToOutput(
+      state.draftTheme,
+      state.program,
+      state.programMedia,
+      state.programSlide,
+      state.programCountdown,
+      backgroundKey,
+      foregroundKey,
+      transition,
+      state.programBuildStep,
+    )
+  }
+}
+
+export const useBroadcastStore = create<BroadcastState>((set, get) => ({
+  themes: [...BUILTIN_THEMES],
+  scriptureThemeId: BUILTIN_THEMES[0].id,
+  songThemeId: BUILTIN_THEMES[0].id,
+  designerTab: "scripture",
+  preview: null,
+  previewMedia: null,
+  previewSlide: null,
+  program: null,
+  programMedia: null,
+  programSlide: null,
+  programCountdown: null,
+  preBlackProgram: null,
+  preBlackMedia: null,
+  preBlackSlide: null,
+  mediaProgress: { currentTime: 0, duration: 0 },
+  previewKind: null,
+  programKind: null,
+  preBlackKind: null,
+  programBackgroundKey: "__black__",
+  programForegroundKey: null,
+  programTransition: DEFAULT_TRANSITION,
+  programBuildStep: 0,
+  preBlackBuildStep: 0,
+  isDesignerOpen: false,
+  editingThemeId: null,
+  renamingThemeId: null,
+  draftTheme: null,
+  selectedElement: null,
+
+  loadThemes: () => {
+    set({ themes: [...BUILTIN_THEMES] })
+  },
+  saveTheme: (theme) =>
+    set((s) => ({
+      themes: s.themes.some((t) => t.id === theme.id)
+        ? s.themes.map((t) => (t.id === theme.id ? theme : t))
+        : [...s.themes, theme],
+    })),
+  deleteTheme: (id) =>
+    set((s) => ({ themes: s.themes.filter((t) => t.id !== id || t.builtin) })),
+  duplicateTheme: (id) => {
+    const s = get()
+    const source = s.themes.find((t) => t.id === id)
+    if (!source) return
+    const newTheme: BroadcastTheme = {
+      ...source,
+      id: crypto.randomUUID(),
+      name: `${source.name} Copy`,
+      builtin: false,
+      pinned: false,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    }
+    set((s) => ({ themes: [...s.themes, newTheme] }))
+  },
+  createNewTheme: () => {
+    const source = BUILTIN_THEMES[0]
+    const newTheme: BroadcastTheme = {
+      ...source,
+      id: crypto.randomUUID(),
+      name: "Untitled Theme",
+      builtin: false,
+      pinned: false,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      background: {
+        type: "solid",
+        color: "#000000",
+        gradient: null,
+        image: null,
+      },
+    }
+    set((s) => ({ themes: [...s.themes, newTheme] }))
+    get().startEditing(newTheme.id)
+  },
+  renameTheme: (id, name) =>
+    set((s) => ({
+      themes: s.themes.map((t) =>
+        t.id === id && !t.builtin ? { ...t, name, updatedAt: Date.now() } : t
+      ),
+      draftTheme:
+        s.draftTheme?.id === id ? { ...s.draftTheme, name, updatedAt: Date.now() } : s.draftTheme,
+    })),
+  togglePinTheme: (id) =>
+    set((s) => ({
+      themes: s.themes.map((t) =>
+        t.id === id ? { ...t, pinned: !t.pinned, updatedAt: Date.now() } : t
+      ),
+    })),
+
+  setDefaultTheme: (kind, id) => {
+    set(kind === "song" ? { songThemeId: id } : { scriptureThemeId: id })
+    // Default changed → re-render whatever is live with the new look.
+    get().syncProgramToOutput()
+  },
+  setDesignerTab: (designerTab) => set({ designerTab }),
+
+  // ── Staging / live ──
+  setPreview: (preview, media = null, slide = null, kind = null) =>
+    set({ preview, previewMedia: media, previewSlide: slide, previewKind: kind }),
+  take: () => {
+    set((s) => ({
+      program: s.preview,
+      programMedia: s.previewMedia,
+      programSlide: s.previewSlide,
+      programKind: s.previewKind,
+      programCountdown: null,
+      programBuildStep: 0,
+      mediaProgress: { currentTime: 0, duration: 0 },
+    }))
+    get().syncProgramToOutput()
+  },
+  setProgram: (program, media = null, slide = null, kind = null) => {
+    set({
+      program,
+      programMedia: media,
+      programSlide: slide,
+      programKind: kind,
+      programCountdown: null,
+      programBuildStep: 0,
+      mediaProgress: { currentTime: 0, duration: 0 },
+    })
+    get().syncProgramToOutput()
+  },
+  setProgramMedia: (patch) => {
+    const current = get().programMedia
+    if (!current) return
+    set({ programMedia: { ...current, ...patch } })
+    get().syncProgramToOutput()
+  },
+  setPreviewMedia: (patch) => {
+    const current = get().previewMedia
+    if (!current) return
+    set({ previewMedia: { ...current, ...patch } })
+  },
+  setMediaProgress: (mediaProgress) => set({ mediaProgress }),
+  clearProgram: () => {
+    set({
+      program: null,
+      programMedia: null,
+      programSlide: null,
+      programKind: null,
+      programCountdown: null,
+      programBuildStep: 0,
+      preBlackProgram: null,
+      preBlackMedia: null,
+      preBlackSlide: null,
+      preBlackKind: null,
+      preBlackBuildStep: 0,
+      mediaProgress: { currentTime: 0, duration: 0 },
+    })
+    get().syncProgramToOutput()
+  },
+  startCountdown: (countdown) => {
+    set({
+      program: null,
+      programMedia: null,
+      programSlide: null,
+      programKind: null,
+      programCountdown: countdown,
+      programBuildStep: 0,
+      mediaProgress: { currentTime: 0, duration: 0 },
+    })
+    get().syncProgramToOutput()
+  },
+  stopCountdown: () => {
+    set({ programCountdown: null })
+    get().syncProgramToOutput()
+  },
+  toggleBlack: () => {
+    const s = get()
+    if (
+      s.program !== null ||
+      s.programMedia !== null ||
+      s.programSlide !== null ||
+      s.programCountdown !== null
+    ) {
+      set({
+        preBlackProgram: s.program,
+        preBlackMedia: s.programMedia,
+        preBlackSlide: s.programSlide,
+        preBlackKind: s.programKind,
+        preBlackBuildStep: s.programBuildStep,
+        program: null,
+        programMedia: null,
+        programSlide: null,
+        programKind: null,
+        programCountdown: null,
+        programBuildStep: 0,
+      })
+    } else if (
+      s.preBlackProgram !== null ||
+      s.preBlackMedia !== null ||
+      s.preBlackSlide !== null
+    ) {
+      set({
+        program: s.preBlackProgram,
+        programMedia: s.preBlackMedia,
+        programSlide: s.preBlackSlide,
+        programKind: s.preBlackKind,
+        programBuildStep: s.preBlackBuildStep,
+        preBlackProgram: null,
+        preBlackMedia: null,
+        preBlackSlide: null,
+        preBlackKind: null,
+        preBlackBuildStep: 0,
+      })
+    }
+    get().syncProgramToOutput()
+  },
+  syncProgramToOutput: () => {
+    const s = get()
+    const theme = pickThemeForKind(s.themes, s.scriptureThemeId, s.songThemeId, s.programKind)
+    if (!theme) return
+    const globalDefault = useSettingsStore.getState().defaultTransition
+    const { backgroundKey, foregroundKey, transition } = deriveProgramFrame(s, theme, globalDefault)
+    set({
+      programBackgroundKey: backgroundKey,
+      programForegroundKey: foregroundKey,
+      programTransition: transition,
+    })
+    pushToOutput(
+      theme,
+      s.program,
+      s.programMedia,
+      s.programSlide,
+      s.programCountdown,
+      backgroundKey,
+      foregroundKey,
+      transition,
+      s.programBuildStep,
+    )
+  },
+  stepProgramBuild: (delta) => {
+    const s = get()
+    if (!s.programSlide) return false
+    const total = totalClickSteps(s.programSlide)
+    if (total === 0) return false
+    const next = s.programBuildStep + delta
+    if (next < 0 || next > total) return false
+    set({ programBuildStep: next })
+    get().syncProgramToOutput()
+    return true
+  },
+
+  // Designer
+  setDesignerOpen: (isDesignerOpen) => {
+    if (!isDesignerOpen) {
+      set({ isDesignerOpen, editingThemeId: null, draftTheme: null, selectedElement: null })
+    } else {
+      set({ isDesignerOpen })
+    }
+  },
+  startEditing: (themeId) => {
+    const theme = get().themes.find((t) => t.id === themeId)
+    if (!theme) return
+    set({
+      editingThemeId: themeId,
+      draftTheme: { ...theme, updatedAt: Date.now() },
+      selectedElement: null,
+    })
+  },
+  stopEditing: () => {
+    set({
+      editingThemeId: null,
+      draftTheme: null,
+      selectedElement: null,
+    })
+  },
+  updateDraft: (updates) => {
+    set((s) => ({
+      draftTheme: s.draftTheme ? { ...s.draftTheme, ...updates, updatedAt: Date.now() } : null,
+    }))
+    emitDraftToBroadcast(get())
+  },
+  updateDraftNested: (path, value) => {
+    set((s) => ({
+      draftTheme: s.draftTheme
+        ? (setNestedValue(s.draftTheme as unknown as Record<string, unknown>, path, value) as unknown as BroadcastTheme)
+        : null,
+    }))
+    emitDraftToBroadcast(get())
+  },
+  addOverlay: (kind, src) => {
+    const { draftTheme } = get()
+    if (!draftTheme) return
+    const overlays = draftTheme.overlays ?? []
+    const zIndex = overlays.reduce((m, o) => Math.max(m, o.zIndex), 0) + 1
+    const W = draftTheme.resolution.width
+    const H = draftTheme.resolution.height
+    const w = kind === "line" ? Math.round(W * 0.5) : Math.round(W * 0.25)
+    const h = kind === "line" ? 24 : Math.round(H * 0.25)
+    const base = {
+      id: crypto.randomUUID(),
+      x: Math.round((W - w) / 2),
+      y: Math.round((H - h) / 2),
+      w,
+      h,
+      rotation: 0,
+      opacity: 1,
+      zIndex,
+    }
+    const overlay: ThemeOverlay =
+      kind === "image"
+        ? { ...base, layer: "front", type: "image", src: src ?? "", fit: "contain" }
+        : {
+            ...base,
+            layer: "behind",
+            type: "shape",
+            shape: kind,
+            fill: "#3b82f6",
+            fillType: "solid",
+            fillGradient: null,
+            stroke: "#ffffff",
+            strokeWidth: kind === "line" ? 8 : 0,
+            radius: kind === "rect" ? 16 : 0,
+            shadow: null,
+            lineCap: "round",
+          }
+    set({
+      draftTheme: { ...draftTheme, overlays: [...overlays, overlay], updatedAt: Date.now() },
+      selectedElement: { overlayId: overlay.id },
+    })
+    emitDraftToBroadcast(get())
+  },
+  updateOverlay: (id, patch) => {
+    const { draftTheme } = get()
+    if (!draftTheme?.overlays) return
+    set({
+      draftTheme: {
+        ...draftTheme,
+        overlays: draftTheme.overlays.map((o) => (o.id === id ? ({ ...o, ...patch } as ThemeOverlay) : o)),
+        updatedAt: Date.now(),
+      },
+    })
+    emitDraftToBroadcast(get())
+  },
+  deleteOverlay: (id) => {
+    const { draftTheme } = get()
+    if (!draftTheme?.overlays) return
+    set({
+      draftTheme: {
+        ...draftTheme,
+        overlays: draftTheme.overlays.filter((o) => o.id !== id),
+        updatedAt: Date.now(),
+      },
+      selectedElement: null,
+    })
+    emitDraftToBroadcast(get())
+  },
+  reorderOverlay: (id, dir) => {
+    const { draftTheme } = get()
+    if (!draftTheme?.overlays) return
+    const target = draftTheme.overlays.find((o) => o.id === id)
+    if (!target) return
+    const group = draftTheme.overlays
+      .filter((o) => o.layer === target.layer)
+      .sort((a, b) => a.zIndex - b.zIndex)
+    const i = group.findIndex((o) => o.id === id)
+    const j =
+      dir === "front"
+        ? group.length - 1
+        : dir === "back"
+          ? 0
+          : dir === "forward"
+            ? Math.min(group.length - 1, i + 1)
+            : Math.max(0, i - 1)
+    if (i === j) return
+    group.splice(j, 0, group.splice(i, 1)[0])
+    const zById = new Map(group.map((o, idx) => [o.id, idx]))
+    set({
+      draftTheme: {
+        ...draftTheme,
+        overlays: draftTheme.overlays.map((o) => (zById.has(o.id) ? { ...o, zIndex: zById.get(o.id)! } : o)),
+        updatedAt: Date.now(),
+      },
+    })
+    emitDraftToBroadcast(get())
+  },
+  saveDraft: () => {
+    const { draftTheme } = get()
+    if (!draftTheme) return
+    // If editing a builtin, save as a new custom theme
+    if (draftTheme.builtin) {
+      const customTheme = {
+        ...draftTheme,
+        id: crypto.randomUUID(),
+        name: `${draftTheme.name} (Custom)`,
+        builtin: false,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      }
+      const songTab = get().designerTab === "song"
+      set((s) => ({
+        themes: [...s.themes, customTheme],
+        // Make the saved theme the default for the type tab being edited.
+        ...(songTab ? { songThemeId: customTheme.id } : { scriptureThemeId: customTheme.id }),
+        editingThemeId: customTheme.id,
+        draftTheme: customTheme,
+      }))
+    } else {
+      get().saveTheme(draftTheme)
+    }
+  },
+  discardDraft: () => {
+    const { editingThemeId } = get()
+    if (editingThemeId) {
+      get().startEditing(editingThemeId)
+    }
+  },
+  setSelectedElement: (selectedElement) => set({ selectedElement }),
+  setRenamingTheme: (id) => set({ renamingThemeId: id }),
+}))
+
+// ── Theme persistence via tauri-plugin-store ──
+
+let tauriStore: Store | null = null
+let hydrationPromise: Promise<void> | null = null
+
+async function getThemeStore(): Promise<Store> {
+  if (!tauriStore) {
+    tauriStore = await load("broadcast-themes.json", { autoSave: false, defaults: {} })
+  }
+  return tauriStore
+}
+
+export function hydrateBroadcastThemes(): Promise<void> {
+  if (hydrationPromise) return hydrationPromise
+  hydrationPromise = (async () => {
+    try {
+      const store = await getThemeStore()
+      const customThemes = (await store.get("customThemes")) as BroadcastTheme[] | undefined
+      const scriptureId = (await store.get("scriptureThemeId")) as string | undefined
+      const songId = (await store.get("songThemeId")) as string | undefined
+      // Migrate the old single active theme into both per-type defaults.
+      const legacyId = (await store.get("activeThemeId")) as string | undefined
+
+      const patch: Partial<BroadcastState> = {}
+      if (customThemes && Array.isArray(customThemes) && customThemes.length > 0) {
+        // Self-heal persisted themes: coerce the (possibly legacy `{type:"scale",
+        // duration}`) transition into the current TransitionSpec shape.
+        const migrated = customThemes.map((t) => ({
+          ...t,
+          transition: normalizeLegacyTransition(t.transition),
+        }))
+        patch.themes = [...BUILTIN_THEMES, ...migrated]
+      }
+      if (scriptureId ?? legacyId) patch.scriptureThemeId = (scriptureId ?? legacyId)!
+      if (songId ?? legacyId) patch.songThemeId = (songId ?? legacyId)!
+
+      if (Object.keys(patch).length > 0) {
+        useBroadcastStore.setState(patch)
+      }
+
+      // Auto-persist on changes (debounced)
+      useBroadcastStore.subscribe((state, prevState) => {
+        const changed =
+          state.themes !== prevState.themes ||
+          state.scriptureThemeId !== prevState.scriptureThemeId ||
+          state.songThemeId !== prevState.songThemeId
+        if (!changed) return
+        if (saveTimer) clearTimeout(saveTimer)
+        saveTimer = setTimeout(() => {
+          saveTimer = null
+          pendingSave = pendingSave.then(() =>
+            persistBroadcastThemes(useBroadcastStore.getState())
+          )
+        }, SAVE_DEBOUNCE_MS)
+      })
+    } catch {
+      console.warn("[broadcast] Failed to load persisted themes, using defaults")
+    }
+  })()
+  return hydrationPromise
+}
+
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+let pendingSave: Promise<void> = Promise.resolve()
+const SAVE_DEBOUNCE_MS = 500
+
+async function persistBroadcastThemes(state: BroadcastState): Promise<void> {
+  try {
+    const store = await getThemeStore()
+    const customThemes = state.themes.filter((t) => !t.builtin)
+    await store.set("customThemes", customThemes)
+    await store.set("scriptureThemeId", state.scriptureThemeId)
+    await store.set("songThemeId", state.songThemeId)
+    await store.save()
+  } catch {
+    console.warn("[broadcast] Failed to persist themes")
+  }
+}

@@ -1,0 +1,972 @@
+import { create } from "zustand"
+import { load, type Store } from "@tauri-apps/plugin-store"
+import { convertFileSrc, invoke } from "@tauri-apps/api/core"
+import type {
+  Presentation,
+  Slide,
+  SlideMaster,
+  SlideElement,
+  TextElement,
+  ImageElement,
+  VideoElement,
+  ShapeElement,
+  PresentationTheme,
+} from "@/types"
+import { SLIDE_W, SLIDE_H } from "@/types/presentation"
+import { setNestedValue } from "@/lib/nested"
+import { flattenParagraphs, stripRunProp, RUN_STYLE_KEYS, type RunStyleKey } from "@/lib/rich-text"
+import { SAMPLE_PRESENTATION } from "@/lib/sample-presentation"
+import { BUILTIN_PRESENTATION_THEMES } from "@/lib/builtin-presentation-themes"
+import { DEFAULT_TRANSITION } from "@/types/transition"
+import type { TransitionSpec } from "@/types/transition"
+
+// ── Factories ──────────────────────────────────────────────────────────────
+
+function uid(): string {
+  return crypto.randomUUID()
+}
+
+/** Auto-dismiss timer for the editor's transient build preview. */
+let buildPreviewTimer: ReturnType<typeof setTimeout> | null = null
+
+export function defaultMaster(): SlideMaster {
+  return {
+    background: { type: "solid", color: "#000000", gradient: null, image: null },
+    elements: [],
+    textDefaults: {},
+    shapeDefaults: {},
+  }
+}
+
+function blankSlide(master?: SlideMaster): Slide {
+  return {
+    id: uid(),
+    background: master
+      ? structuredClone(master.background)
+      : { type: "solid", color: "#000000", gradient: null, image: null },
+    elements: [],
+  }
+}
+
+/** A new, empty deck with a master and a single slide inheriting it. */
+export function blankPresentation(): Presentation {
+  const now = Date.now()
+  const master = defaultMaster()
+  return {
+    id: uid(),
+    title: "Untitled Presentation",
+    size: { w: SLIDE_W, h: SLIDE_H },
+    master,
+    createdAt: now,
+    updatedAt: now,
+    slides: [blankSlide(master)],
+  }
+}
+
+function nextZ(elements: SlideElement[]): number {
+  return elements.reduce((m, e) => Math.max(m, e.zIndex), 0) + 1
+}
+
+function centered(w: number, h: number) {
+  return { x: Math.round((SLIDE_W - w) / 2), y: Math.round((SLIDE_H - h) / 2) }
+}
+
+function makeText(elements: SlideElement[], defaults: Partial<TextElement> = {}): TextElement {
+  const w = 1000
+  const h = 200
+  return {
+    id: uid(),
+    type: "text",
+    ...centered(w, h),
+    w,
+    h,
+    rotation: 0,
+    opacity: 1,
+    zIndex: nextZ(elements),
+    text: "New text",
+    fontFamily: "Inter, sans-serif",
+    fontSize: 72,
+    fontWeight: 600,
+    color: "#ffffff",
+    italic: false,
+    underline: false,
+    align: "center",
+    vAlign: "middle",
+    lineHeight: 1.2,
+    letterSpacing: 0,
+    list: "none",
+    shadow: null,
+    outline: null,
+    ...defaults,
+  }
+}
+
+function makeShape(
+  elements: SlideElement[],
+  shape: ShapeElement["shape"],
+  defaults: Partial<ShapeElement> = {},
+): ShapeElement {
+  const w = shape === "line" ? 600 : shape === "ellipse" ? 300 : 400
+  const h = shape === "line" ? 40 : 300
+  return {
+    id: uid(),
+    type: "shape",
+    ...centered(w, h),
+    w,
+    h,
+    rotation: 0,
+    opacity: 1,
+    zIndex: nextZ(elements),
+    shape,
+    fill: "#38d6ff",
+    fillType: "solid",
+    fillGradient: null,
+    stroke: "#38d6ff",
+    strokeWidth: shape === "line" ? 6 : 0,
+    radius: 12,
+    shadow: null,
+    startAngle: 0,
+    endAngle: 360,
+    lineCap: "round",
+    ...defaults,
+  }
+}
+
+function makeImage(
+  elements: SlideElement[],
+  src: string,
+  naturalW: number,
+  naturalH: number,
+): ImageElement {
+  const maxW = SLIDE_W * 0.7
+  const maxH = SLIDE_H * 0.7
+  const ratio = Math.min(maxW / naturalW, maxH / naturalH, 1)
+  const w = Math.round(naturalW * ratio) || 600
+  const h = Math.round(naturalH * ratio) || 400
+  return {
+    id: uid(),
+    type: "image",
+    ...centered(w, h),
+    w,
+    h,
+    rotation: 0,
+    opacity: 1,
+    zIndex: nextZ(elements),
+    src,
+    fit: "contain",
+  }
+}
+
+function makeVideo(elements: SlideElement[], src: string, path?: string): VideoElement {
+  const w = Math.round(SLIDE_W * 0.5)
+  const h = Math.round((w * 9) / 16)
+  return {
+    id: uid(),
+    type: "video",
+    ...centered(w, h),
+    w,
+    h,
+    rotation: 0,
+    opacity: 1,
+    zIndex: nextZ(elements),
+    src,
+    path,
+    fit: "contain",
+    loop: true,
+    mute: true,
+  }
+}
+
+// ── Store ────────────────────────────────────────────────────────────────
+
+const HISTORY_LIMIT = 50
+
+interface PresentationState {
+  // Library (persisted)
+  items: Presentation[]
+  addItems: (items: Presentation[]) => void
+  upsert: (p: Presentation) => void
+  removeItem: (id: string) => void
+  /** Rename a deck in the library (persisted). */
+  renameDeck: (id: string, title: string) => void
+
+  // Theme library (persisted, builtin + custom)
+  themes: PresentationTheme[]
+  activeThemeId: string | null
+  applyTheme: (id: string) => void
+  saveMasterAsTheme: (name: string) => void
+  /** Overwrite an existing (custom) theme's master with the current draft's master. */
+  overwriteTheme: (id: string) => void
+  deleteTheme: (id: string) => void
+  renameTheme: (id: string, name: string) => void
+  /** Theme seeded into NEW decks (persisted). */
+  defaultPresentationThemeId: string | null
+  setDefaultPresentationTheme: (id: string) => void
+
+  // ── Theme designer (master-based; reuses the editor draft + master mode) ──
+  themeEditingId: string | null
+  themeDraftName: string
+  openThemeDesigner: (themeId?: string) => void
+  closeThemeDesigner: () => void
+  saveThemeDesigner: () => void
+  setThemeDraftName: (name: string) => void
+
+  // ── Editor ──
+  isEditorOpen: boolean
+  editingId: string | null
+  draft: Presentation | null
+  activeSlideId: string | null
+  masterMode: boolean
+  selectedIds: string[]
+  past: Presentation[]
+  future: Presentation[]
+
+  openNew: () => void
+  openEditor: (id: string) => void
+  closeEditor: () => void
+  saveEditor: () => void
+
+  setActiveSlide: (slideId: string) => void
+  setMasterMode: (on: boolean) => void
+  setSelection: (ids: string[]) => void
+
+  addSlide: () => void
+  duplicateSlide: (slideId: string) => void
+  deleteSlide: (slideId: string) => void
+  reorderSlides: (from: number, to: number) => void
+
+  addText: () => void
+  addShape: (shape: ShapeElement["shape"]) => void
+  addImage: (src: string, naturalW: number, naturalH: number) => void
+  addVideo: (src: string, path?: string) => void
+  updateElement: (id: string, patch: Partial<SlideElement>, history?: boolean) => void
+  updateElementNested: (id: string, path: string, value: unknown, history?: boolean) => void
+  deleteSelected: () => void
+  reorderElement: (id: string, dir: "front" | "back" | "forward" | "backward") => void
+  updateSlideBackgroundNested: (path: string, value: unknown) => void
+  /** Copy the master background onto the active slide (re-inherit after an override). */
+  resetSlideBackgroundToMaster: () => void
+  /** Merge into the master's default text/shape styles (new elements inherit these). */
+  updateMasterTextDefaults: (patch: Partial<TextElement>) => void
+  updateMasterShapeDefaults: (patch: Partial<ShapeElement>) => void
+  /** Merge a patch into the master's (master mode) or active slide's transition. */
+  updateTransition: (patch: Partial<TransitionSpec>) => void
+  /** Transient editor build preview: replay the active slide's element builds. */
+  buildPreviewToken: number
+  buildPreviewing: boolean
+  previewBuilds: () => void
+  setTitle: (title: string) => void
+
+  snapshot: () => void
+  undo: () => void
+  redo: () => void
+}
+
+/** The elements currently being edited — the master's, or the active slide's. */
+function editableElements(s: PresentationState): SlideElement[] {
+  if (!s.draft) return []
+  if (s.masterMode) return s.draft.master.elements
+  return s.draft.slides.find((x) => x.id === s.activeSlideId)?.elements ?? []
+}
+
+/** Apply an element-list transform to the master or the active slide. */
+function withEditableElements(
+  draft: Presentation,
+  masterMode: boolean,
+  activeSlideId: string | null,
+  fn: (els: SlideElement[]) => SlideElement[],
+): Presentation {
+  if (masterMode) {
+    return { ...draft, master: { ...draft.master, elements: fn(draft.master.elements) } }
+  }
+  return {
+    ...draft,
+    slides: draft.slides.map((s) => (s.id === activeSlideId ? { ...s, elements: fn(s.elements) } : s)),
+  }
+}
+
+/**
+ * Merge a patch into an element, keeping a text element's flat `text` and rich
+ * `paragraphs` in sync: setting `paragraphs` refreshes `text` from the runs; a
+ * plain `text` edit (with no `paragraphs` in the patch) supersedes and drops any
+ * rich content (the simple editor flattens styling — Stage 3's rich editor edits
+ * `paragraphs` directly to preserve it).
+ */
+function applyElementPatch(el: SlideElement, patch: Partial<SlideElement>): SlideElement {
+  const next = { ...el, ...patch } as SlideElement
+  if (next.type === "text") {
+    if ("paragraphs" in patch && next.paragraphs && next.paragraphs.length > 0) {
+      next.text = flattenParagraphs(next.paragraphs)
+    } else if ("text" in patch && !("paragraphs" in patch)) {
+      next.paragraphs = undefined
+    } else if (next.paragraphs && next.paragraphs.length > 0) {
+      // A box-level text-style change (e.g. inspector "Color") should restyle the
+      // whole box, so clear that property's per-run overrides and let the default win.
+      const touched = RUN_STYLE_KEYS.filter((k) => k in patch) as RunStyleKey[]
+      let paras = next.paragraphs
+      for (const key of touched) paras = stripRunProp(paras, key)
+      next.paragraphs = paras
+    }
+  }
+  return next
+}
+
+/** Recompute a rendered-PowerPoint deck's slide image URLs from their on-disk paths. */
+function rehydratePptxDeck(p: Presentation): Presentation {
+  if (p.source?.kind !== "pptx") return p
+  const { slidePaths, renderedAt } = p.source
+  return {
+    ...p,
+    slides: p.slides.map((s, i) =>
+      slidePaths[i] && s.background.type === "image"
+        ? {
+            ...s,
+            background: {
+              ...s.background,
+              // `?v=` busts the webview cache so an edited deck shows fresh frames.
+              image: {
+                src: `${convertFileSrc(slidePaths[i])}?v=${renderedAt}`,
+                fit: s.background.image?.fit ?? "contain",
+              },
+            },
+          }
+        : s,
+    ),
+  }
+}
+
+export const usePresentationStore = create<PresentationState>((set, get) => ({
+  items: [SAMPLE_PRESENTATION],
+  addItems: (incoming) =>
+    set((state) => {
+      const seen = new Set(state.items.map((i) => i.id))
+      const fresh = incoming.filter((i) => !seen.has(i.id))
+      return { items: [...fresh, ...state.items] }
+    }),
+  upsert: (p) =>
+    set((state) => {
+      const exists = state.items.some((i) => i.id === p.id)
+      return {
+        items: exists
+          ? state.items.map((i) => (i.id === p.id ? p : i))
+          : [p, ...state.items],
+      }
+    }),
+  removeItem: (id) => set((state) => ({ items: state.items.filter((i) => i.id !== id) })),
+  renameDeck: (id, title) => {
+    const trimmed = title.trim()
+    if (!trimmed) return
+    set((state) => ({
+      items: state.items.map((i) =>
+        i.id === id ? { ...i, title: trimmed, updatedAt: Date.now() } : i,
+      ),
+    }))
+  },
+
+  // ── Theme library ──
+  themes: [...BUILTIN_PRESENTATION_THEMES],
+  activeThemeId: null,
+  applyTheme: (id) => {
+    const { themes, draft } = get()
+    const theme = themes.find((t) => t.id === id)
+    if (!theme || !draft) return
+    get().snapshot()
+    const master = structuredClone(theme.master)
+    const slides = draft.slides.map((s) => ({ ...s, background: structuredClone(master.background) }))
+    set({ draft: { ...draft, master, slides }, activeThemeId: id })
+  },
+  saveMasterAsTheme: (name) => {
+    const { draft, themes } = get()
+    if (!draft) return
+    const now = Date.now()
+    const theme: PresentationTheme = {
+      id: uid(),
+      name: name.trim() || "Untitled theme",
+      builtin: false,
+      pinned: false,
+      createdAt: now,
+      updatedAt: now,
+      master: structuredClone(draft.master),
+    }
+    set({ themes: [...themes, theme], activeThemeId: theme.id })
+  },
+  overwriteTheme: (id) => {
+    const { draft, themes } = get()
+    if (!draft) return
+    const theme = themes.find((t) => t.id === id)
+    if (!theme || theme.builtin) return // built-ins can't be overwritten
+    set({
+      themes: themes.map((t) =>
+        t.id === id ? { ...t, master: structuredClone(draft.master), updatedAt: Date.now() } : t,
+      ),
+    })
+  },
+  deleteTheme: (id) =>
+    set((state) => ({ themes: state.themes.filter((t) => t.id !== id || t.builtin) })),
+  renameTheme: (id, name) =>
+    set((state) => ({
+      themes: state.themes.map((t) =>
+        t.id === id && !t.builtin ? { ...t, name, updatedAt: Date.now() } : t,
+      ),
+    })),
+  // Blank (Black) is the default theme — new decks and the theme designer open
+  // to it rather than a styled preset.
+  defaultPresentationThemeId: "builtin-pres-black",
+  setDefaultPresentationTheme: (id) => set({ defaultPresentationThemeId: id }),
+
+  // ── Theme designer (master-based; reuses the editor draft + master mode) ──
+  themeEditingId: null,
+  themeDraftName: "",
+  openThemeDesigner: (themeId) => {
+    const theme = themeId ? get().themes.find((t) => t.id === themeId) : undefined
+    const master = theme ? structuredClone(theme.master) : defaultMaster()
+    const sample = blankSlide(master)
+    const now = Date.now()
+    set({
+      // Reuse the editor's draft + master mode: EditorCanvas/ElementInspector
+      // then edit `draft.master` directly. We don't set isEditorOpen, so the deck
+      // editor modal stays closed — this renders inside the Theme Designer instead.
+      draft: {
+        id: uid(),
+        title: "Theme",
+        size: { w: SLIDE_W, h: SLIDE_H },
+        master,
+        slides: [sample],
+        createdAt: now,
+        updatedAt: now,
+      },
+      activeSlideId: sample.id,
+      masterMode: true,
+      selectedIds: [],
+      past: [],
+      future: [],
+      themeEditingId: theme?.id ?? "new",
+      themeDraftName: theme?.name ?? "New theme",
+    })
+  },
+  closeThemeDesigner: () =>
+    set({
+      draft: null,
+      activeSlideId: null,
+      masterMode: false,
+      selectedIds: [],
+      past: [],
+      future: [],
+      themeEditingId: null,
+    }),
+  saveThemeDesigner: () => {
+    const { draft, themeEditingId, themeDraftName, themes } = get()
+    if (!draft) return
+    const now = Date.now()
+    const master = structuredClone(draft.master)
+    const existing = themes.find((t) => t.id === themeEditingId)
+    if (!existing || existing.builtin) {
+      // New theme, or editing a built-in → save as a new custom theme.
+      const theme: PresentationTheme = {
+        id: uid(),
+        name: themeDraftName.trim() || "Untitled theme",
+        builtin: false,
+        pinned: false,
+        createdAt: now,
+        updatedAt: now,
+        master,
+      }
+      set((s) => ({ themes: [...s.themes, theme], themeEditingId: theme.id }))
+    } else {
+      set((s) => ({
+        themes: s.themes.map((t) =>
+          t.id === themeEditingId
+            ? { ...t, name: themeDraftName.trim() || t.name, master, updatedAt: now }
+            : t,
+        ),
+      }))
+    }
+  },
+  setThemeDraftName: (themeDraftName) => set({ themeDraftName }),
+
+  // ── Editor ──
+  isEditorOpen: false,
+  editingId: null,
+  draft: null,
+  activeSlideId: null,
+  masterMode: false,
+  selectedIds: [],
+  past: [],
+  future: [],
+  buildPreviewToken: 0,
+  buildPreviewing: false,
+
+  openNew: () => {
+    const p = blankPresentation()
+    // Seed the new deck from the default presentation theme, if one is set.
+    const { defaultPresentationThemeId, themes } = get()
+    const theme = defaultPresentationThemeId
+      ? themes.find((t) => t.id === defaultPresentationThemeId)
+      : null
+    if (theme) {
+      p.master = structuredClone(theme.master)
+      p.slides = p.slides.map((s) => ({ ...s, background: structuredClone(theme.master.background) }))
+    }
+    set({
+      isEditorOpen: true,
+      editingId: p.id,
+      draft: p,
+      activeSlideId: p.slides[0]?.id ?? null,
+      masterMode: false,
+      selectedIds: [],
+      past: [],
+      future: [],
+    })
+  },
+  openEditor: (id) => {
+    const found = get().items.find((i) => i.id === id)
+    if (!found) return
+    const draft = structuredClone(found)
+    if (!draft.master) draft.master = defaultMaster()
+    set({
+      isEditorOpen: true,
+      editingId: id,
+      draft,
+      activeSlideId: draft.slides[0]?.id ?? null,
+      masterMode: false,
+      selectedIds: [],
+      past: [],
+      future: [],
+    })
+  },
+  closeEditor: () =>
+    set({
+      isEditorOpen: false,
+      editingId: null,
+      draft: null,
+      activeSlideId: null,
+      masterMode: false,
+      selectedIds: [],
+      past: [],
+      future: [],
+    }),
+  saveEditor: () => {
+    const { draft } = get()
+    if (!draft) return
+    get().upsert({ ...draft, updatedAt: Date.now() })
+  },
+
+  setActiveSlide: (slideId) => set({ activeSlideId: slideId, masterMode: false, selectedIds: [] }),
+  setMasterMode: (on) => set({ masterMode: on, selectedIds: [] }),
+  setSelection: (ids) => set({ selectedIds: ids }),
+
+  snapshot: () => {
+    const { draft, past } = get()
+    if (!draft) return
+    set({ past: [...past, structuredClone(draft)].slice(-HISTORY_LIMIT), future: [] })
+  },
+
+  addSlide: () => {
+    const { draft } = get()
+    if (!draft) return
+    get().snapshot()
+    const slide = blankSlide(draft.master)
+    set({
+      draft: { ...draft, slides: [...draft.slides, slide] },
+      activeSlideId: slide.id,
+      masterMode: false,
+      selectedIds: [],
+    })
+  },
+  duplicateSlide: (slideId) => {
+    const { draft } = get()
+    if (!draft) return
+    const idx = draft.slides.findIndex((s) => s.id === slideId)
+    if (idx === -1) return
+    get().snapshot()
+    const copy: Slide = {
+      ...structuredClone(draft.slides[idx]),
+      id: uid(),
+      elements: draft.slides[idx].elements.map((e) => ({ ...structuredClone(e), id: uid() })),
+    }
+    const slides = [...draft.slides]
+    slides.splice(idx + 1, 0, copy)
+    set({ draft: { ...draft, slides }, activeSlideId: copy.id, masterMode: false, selectedIds: [] })
+  },
+  deleteSlide: (slideId) => {
+    const { draft, activeSlideId } = get()
+    if (!draft || draft.slides.length <= 1) return
+    get().snapshot()
+    const idx = draft.slides.findIndex((s) => s.id === slideId)
+    const slides = draft.slides.filter((s) => s.id !== slideId)
+    const nextActive =
+      activeSlideId === slideId
+        ? (slides[Math.min(idx, slides.length - 1)]?.id ?? null)
+        : activeSlideId
+    set({ draft: { ...draft, slides }, activeSlideId: nextActive, selectedIds: [] })
+  },
+  reorderSlides: (from, to) => {
+    const { draft } = get()
+    if (!draft || from === to) return
+    get().snapshot()
+    const slides = [...draft.slides]
+    const [moved] = slides.splice(from, 1)
+    slides.splice(to, 0, moved)
+    set({ draft: { ...draft, slides } })
+  },
+
+  addText: () => {
+    const s = get()
+    if (!s.draft) return
+    s.snapshot()
+    const el = makeText(editableElements(get()), get().draft!.master.textDefaults)
+    set({
+      draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, (e) => [...e, el]),
+      selectedIds: [el.id],
+    })
+  },
+  addShape: (shape) => {
+    const s = get()
+    if (!s.draft) return
+    s.snapshot()
+    const el = makeShape(editableElements(get()), shape, get().draft!.master.shapeDefaults)
+    set({
+      draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, (e) => [...e, el]),
+      selectedIds: [el.id],
+    })
+  },
+  addImage: (src, naturalW, naturalH) => {
+    const s = get()
+    if (!s.draft) return
+    s.snapshot()
+    const el = makeImage(editableElements(get()), src, naturalW, naturalH)
+    set({
+      draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, (e) => [...e, el]),
+      selectedIds: [el.id],
+    })
+  },
+  addVideo: (src, path) => {
+    const s = get()
+    if (!s.draft) return
+    s.snapshot()
+    const el = makeVideo(editableElements(get()), src, path)
+    set({
+      draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, (e) => [...e, el]),
+      selectedIds: [el.id],
+    })
+  },
+  updateElement: (id, patch, history = true) => {
+    const s = get()
+    if (!s.draft) return
+    if (history) s.snapshot()
+    set({
+      draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, (els) =>
+        els.map((e) => (e.id === id ? applyElementPatch(e, patch) : e)),
+      ),
+    })
+  },
+  updateElementNested: (id, path, value, history = true) => {
+    const s = get()
+    if (!s.draft) return
+    if (history) s.snapshot()
+    set({
+      draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, (els) =>
+        els.map((e) =>
+          e.id === id
+            ? (setNestedValue(e as unknown as Record<string, unknown>, path, value) as unknown as SlideElement)
+            : e,
+        ),
+      ),
+    })
+  },
+  deleteSelected: () => {
+    const s = get()
+    if (!s.draft || s.selectedIds.length === 0) return
+    s.snapshot()
+    const sel = new Set(s.selectedIds)
+    set({
+      draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, (els) =>
+        els.filter((e) => !sel.has(e.id)),
+      ),
+      selectedIds: [],
+    })
+  },
+  reorderElement: (id, dir) => {
+    const s = get()
+    if (!s.draft) return
+    s.snapshot()
+    set({
+      draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, (els) => {
+        const sorted = [...els].sort((a, b) => a.zIndex - b.zIndex)
+        const idx = sorted.findIndex((e) => e.id === id)
+        if (idx === -1) return els
+        const [moved] = sorted.splice(idx, 1)
+        if (dir === "front") sorted.push(moved)
+        else if (dir === "back") sorted.unshift(moved)
+        else if (dir === "forward") sorted.splice(Math.min(idx + 1, sorted.length), 0, moved)
+        else sorted.splice(Math.max(idx - 1, 0), 0, moved)
+        return sorted.map((e, i) => ({ ...e, zIndex: i + 1 }))
+      }),
+    })
+  },
+  updateSlideBackgroundNested: (path, value) => {
+    const { draft, activeSlideId, masterMode } = get()
+    if (!draft) return
+    get().snapshot()
+    if (masterMode) {
+      // Editing the master background re-skins every slide (whole-deck).
+      const master = setNestedValue(
+        draft.master as unknown as Record<string, unknown>,
+        `background.${path}`,
+        value,
+      ) as unknown as SlideMaster
+      const slides = draft.slides.map((s) => ({ ...s, background: structuredClone(master.background) }))
+      set({ draft: { ...draft, master, slides } })
+      return
+    }
+    set({
+      draft: {
+        ...draft,
+        slides: draft.slides.map((s) =>
+          s.id === activeSlideId
+            ? (setNestedValue(s as unknown as Record<string, unknown>, `background.${path}`, value) as unknown as Slide)
+            : s,
+        ),
+      },
+    })
+  },
+  resetSlideBackgroundToMaster: () => {
+    const { draft, activeSlideId } = get()
+    if (!draft || !activeSlideId) return
+    get().snapshot()
+    set({
+      draft: {
+        ...draft,
+        slides: draft.slides.map((s) =>
+          s.id === activeSlideId ? { ...s, background: structuredClone(draft.master.background) } : s,
+        ),
+      },
+    })
+  },
+  updateMasterTextDefaults: (patch) => {
+    const { draft } = get()
+    if (!draft) return
+    get().snapshot()
+    set({
+      draft: {
+        ...draft,
+        master: { ...draft.master, textDefaults: { ...draft.master.textDefaults, ...patch } },
+      },
+    })
+  },
+  updateMasterShapeDefaults: (patch) => {
+    const { draft } = get()
+    if (!draft) return
+    get().snapshot()
+    set({
+      draft: {
+        ...draft,
+        master: { ...draft.master, shapeDefaults: { ...draft.master.shapeDefaults, ...patch } },
+      },
+    })
+  },
+  updateTransition: (patch) => {
+    const { draft, activeSlideId, masterMode } = get()
+    if (!draft) return
+    get().snapshot()
+    if (masterMode) {
+      set({
+        draft: {
+          ...draft,
+          master: {
+            ...draft.master,
+            transition: { ...(draft.master.transition ?? DEFAULT_TRANSITION), ...patch },
+          },
+        },
+      })
+      return
+    }
+    set({
+      draft: {
+        ...draft,
+        slides: draft.slides.map((s) =>
+          s.id === activeSlideId
+            ? {
+                ...s,
+                transition: {
+                  ...(s.transition ?? draft.master.transition ?? DEFAULT_TRANSITION),
+                  ...patch,
+                },
+              }
+            : s,
+        ),
+      },
+    })
+  },
+  previewBuilds: () => {
+    const { draft, activeSlideId, masterMode } = get()
+    if (!draft) return
+    const slide = masterMode ? null : (draft.slides.find((s) => s.id === activeSlideId) ?? null)
+    const elements = masterMode ? draft.master.elements : (slide?.elements ?? [])
+    const animated = elements.filter((e) => e.animation && e.animation.type !== "none")
+    if (animated.length === 0) return
+    // Hold the preview long enough for the slowest build (+ settle buffer), capped.
+    const totalMs = animated.reduce(
+      (max, e, i) =>
+        Math.max(max, i * 150 + (e.animation?.delayMs ?? 0) + (e.animation?.durationMs ?? 0)),
+      0,
+    )
+    set((s) => ({ buildPreviewToken: s.buildPreviewToken + 1, buildPreviewing: true }))
+    if (buildPreviewTimer) clearTimeout(buildPreviewTimer)
+    buildPreviewTimer = setTimeout(
+      () => set({ buildPreviewing: false }),
+      Math.min(15000, totalMs + 1500),
+    )
+  },
+  setTitle: (title) => {
+    const { draft } = get()
+    if (!draft) return
+    set({ draft: { ...draft, title } })
+  },
+
+  undo: () => {
+    const { past, future, draft } = get()
+    if (past.length === 0 || !draft) return
+    const prev = past[past.length - 1]
+    set({
+      draft: prev,
+      past: past.slice(0, -1),
+      future: [draft, ...future].slice(0, HISTORY_LIMIT),
+      selectedIds: [],
+    })
+  },
+  redo: () => {
+    const { past, future, draft } = get()
+    if (future.length === 0 || !draft) return
+    const next = future[0]
+    set({
+      draft: next,
+      future: future.slice(1),
+      past: [...past, draft].slice(-HISTORY_LIMIT),
+      selectedIds: [],
+    })
+  },
+}))
+
+// ── Persistence: library (presentations-library.json) ────────────────────────
+
+interface ItemsTrigger {
+  items: Presentation[]
+}
+interface ThemesTrigger {
+  themes: PresentationTheme[]
+  activeThemeId: string | null
+  defaultPresentationThemeId: string | null
+}
+
+let libStore: Store | null = null
+let themeStore: Store | null = null
+let libHydration: Promise<void> | null = null
+let themeHydration: Promise<void> | null = null
+let libTimer: ReturnType<typeof setTimeout> | null = null
+let themeTimer: ReturnType<typeof setTimeout> | null = null
+let libPending: Promise<void> = Promise.resolve()
+let themePending: Promise<void> = Promise.resolve()
+const SAVE_DEBOUNCE_MS = 500
+
+async function getLibStore(): Promise<Store> {
+  if (!libStore) libStore = await load("presentations-library.json", { autoSave: false, defaults: {} })
+  return libStore
+}
+async function getThemeStore(): Promise<Store> {
+  if (!themeStore) themeStore = await load("presentation-themes.json", { autoSave: false, defaults: {} })
+  return themeStore
+}
+
+export function hydratePresentations(): Promise<void> {
+  if (libHydration) return libHydration
+  libHydration = (async () => {
+    try {
+      const store = await getLibStore()
+      const saved = (await store.get("items")) as Presentation[] | undefined
+      if (saved && Array.isArray(saved)) {
+        const ids = new Set(saved.map((p) => p.id))
+        const withSample = ids.has(SAMPLE_PRESENTATION.id) ? saved : [...saved, SAMPLE_PRESENTATION]
+        const migrated = withSample
+          // Migrate decks saved before masters existed.
+          .map((p) => (p.master ? p : { ...p, master: defaultMaster() }))
+          // Rendered-PowerPoint decks store slide PNG paths; recompute their
+          // display URLs from disk (asset URLs aren't persisted, like media).
+          .map(rehydratePptxDeck)
+        usePresentationStore.setState({ items: migrated })
+        // Drop render folders for decks that are no longer in the library.
+        const pptxIds = migrated.filter((p) => p.source?.kind === "pptx").map((p) => p.id)
+        void invoke("cleanup_pptx", { keepIds: pptxIds }).catch(() => {})
+      }
+      usePresentationStore.subscribe((state: ItemsTrigger, prev: ItemsTrigger) => {
+        if (state.items === prev.items) return
+        if (libTimer) clearTimeout(libTimer)
+        libTimer = setTimeout(() => {
+          libTimer = null
+          libPending = libPending.then(() => persistItems(usePresentationStore.getState().items))
+        }, SAVE_DEBOUNCE_MS)
+      })
+    } catch {
+      console.warn("[presentations] Failed to load library, using sample only")
+    }
+  })()
+  return libHydration
+}
+
+export function hydratePresentationThemes(): Promise<void> {
+  if (themeHydration) return themeHydration
+  themeHydration = (async () => {
+    try {
+      const store = await getThemeStore()
+      const custom = (await store.get("customThemes")) as PresentationTheme[] | undefined
+      const activeId = (await store.get("activeThemeId")) as string | undefined
+      const defaultId = (await store.get("defaultPresentationThemeId")) as string | undefined
+      const patch: Partial<PresentationState> = {}
+      if (custom && Array.isArray(custom) && custom.length > 0) {
+        patch.themes = [...BUILTIN_PRESENTATION_THEMES, ...custom]
+      }
+      if (activeId) patch.activeThemeId = activeId
+      if (defaultId) patch.defaultPresentationThemeId = defaultId
+      if (Object.keys(patch).length > 0) usePresentationStore.setState(patch)
+
+      usePresentationStore.subscribe((state: ThemesTrigger, prev: ThemesTrigger) => {
+        if (
+          state.themes === prev.themes &&
+          state.activeThemeId === prev.activeThemeId &&
+          state.defaultPresentationThemeId === prev.defaultPresentationThemeId
+        )
+          return
+        if (themeTimer) clearTimeout(themeTimer)
+        themeTimer = setTimeout(() => {
+          themeTimer = null
+          themePending = themePending.then(() => persistThemes(usePresentationStore.getState()))
+        }, SAVE_DEBOUNCE_MS)
+      })
+    } catch {
+      console.warn("[presentations] Failed to load themes, using built-ins")
+    }
+  })()
+  return themeHydration
+}
+
+async function persistItems(items: Presentation[]): Promise<void> {
+  try {
+    const store = await getLibStore()
+    await store.set("items", items)
+    await store.save()
+  } catch {
+    console.warn("[presentations] Failed to persist library")
+  }
+}
+
+async function persistThemes(state: ThemesTrigger): Promise<void> {
+  try {
+    const store = await getThemeStore()
+    await store.set("customThemes", state.themes.filter((t) => !t.builtin))
+    await store.set("activeThemeId", state.activeThemeId)
+    await store.set("defaultPresentationThemeId", state.defaultPresentationThemeId)
+    await store.save()
+  } catch {
+    console.warn("[presentations] Failed to persist themes")
+  }
+}

@@ -1,0 +1,142 @@
+{
+  "cases": [
+    {
+      "name": "ordinary speech",
+      "category": "negative/plain",
+      "fragments": ["The weather is nice today and we are glad to be here"],
+      "expect": []
+    },
+    {
+      "name": "bare number with no pending reference",
+      "category": "negative/plain",
+      "fragments": ["3"],
+      "expect": []
+    },
+    {
+      "name": "time of day far after a name",
+      "category": "negative/colon-lookahead",
+      "fragments": ["John was there at 5:30 in the evening"],
+      "expect": []
+    },
+    {
+      "name": "time directly after a name",
+      "category": "negative/colon-lookahead",
+      "fragments": ["John at 5:30 will lead the prayer"],
+      "expect": []
+    },
+    {
+      "name": "meeting time after distant book word",
+      "category": "negative/colon-lookahead",
+      "fragments": ["Mark told everyone that the meeting starts at 7:15 sharp"],
+      "expect": []
+    },
+    {
+      "name": "huge verse number is not scripture",
+      "category": "negative/plausibility",
+      "fragments": ["John 3 verse 200 of the manuscript collection"],
+      "expect": []
+    },
+    {
+      "name": "random acts then bare numbers",
+      "category": "negative/ambiguous-book",
+      "fragments": ["these were truly random acts", "3", "22"],
+      "expect": []
+    },
+    {
+      "name": "numbers as statistics",
+      "category": "negative/ambiguous-book",
+      "fragments": ["consider the numbers", "7"],
+      "expect": []
+    },
+    {
+      "name": "job as occupation",
+      "category": "negative/ambiguous-book",
+      "fragments": ["he finally got a job", "15"],
+      "expect": []
+    },
+    {
+      "name": "mark as a name at fragment end",
+      "category": "negative/ambiguous-book",
+      "fragments": ["that decision was made by Mark", "5"],
+      "expect": []
+    },
+    {
+      "name": "return to is not a cue phrase",
+      "category": "negative/ambiguous-book",
+      "fragments": ["we must return to Job", "15"],
+      "expect": []
+    },
+    {
+      "name": "weak phrase does not license person name",
+      "category": "negative/ambiguous-book",
+      "fragments": ["reading from John", "verse 5"],
+      "expect": []
+    },
+    {
+      "name": "distant cue does not license ambiguous word",
+      "category": "negative/ambiguous-book",
+      "fragments": ["turn to the scriptures for these random acts", "3", "22"],
+      "expect": []
+    },
+    {
+      "name": "bare epistle family without context",
+      "category": "negative/epistle-family",
+      "fragments": ["Corinthians 5 17 is a favorite of mine"],
+      "expect": []
+    },
+    {
+      "name": "jon the person is not job the book",
+      "category": "negative/fuzzy-tie",
+      "fragments": ["Jon 3 16"],
+      "expect": []
+    },
+    {
+      "name": "clock time does not arm an ordinal",
+      "category": "negative/ordinal-trap",
+      "fragments": ["the meeting is at 2", "Timothy 4 12"],
+      "expect": []
+    },
+    {
+      "name": "chapter number does not arm an ordinal",
+      "category": "negative/ordinal-trap",
+      "fragments": ["Genesis 2", "Timothy 4 12"],
+      "expect": []
+    },
+    {
+      "name": "counting does not arm an ordinal",
+      "category": "negative/ordinal-trap",
+      "fragments": ["and that brings me to point number two", "Peter 3 8 reminds us to be ready"],
+      "expect": []
+    },
+    {
+      "name": "bare family word never primes",
+      "category": "negative/epistle-family",
+      "fragments": ["turn with me to second", "Corinthians", "5", "17"],
+      "expect": []
+    },
+    {
+      "name": "bare peter never primes",
+      "category": "negative/epistle-family",
+      "fragments": ["here are two", "Peter", "3", "8"],
+      "expect": []
+    },
+    {
+      "name": "is a verse is not isaiah",
+      "category": "negative/stopword-alias",
+      "fragments": ["this is a verse we love"],
+      "expect": []
+    },
+    {
+      "name": "counting numbers is not the book of numbers",
+      "category": "negative/ambiguous-book",
+      "fragments": ["there are several reasons number one, two"],
+      "expect": []
+    },
+    {
+      "name": "ordinal does not leak past an intervening full reference",
+      "category": "negative/ordinal-trap",
+      "fragments": ["turn with me to second", "John 3:16 is the gospel", "Corinthians 5 17 we also love"],
+      "expect": [{ "after_fragment": 1, "ref": "John 3:16" }]
+    }
+  ]
+}

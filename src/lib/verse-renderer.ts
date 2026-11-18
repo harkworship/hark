@@ -1,0 +1,1435 @@
+import type {
+  BroadcastTheme,
+  VerseRenderData,
+  VerseSegment,
+  RenderOptions,
+  ThemeOverlay,
+  ThemeShapeOverlay,
+  ThemeImageOverlay,
+} from "@/types/broadcast"
+import type { SlideGradient } from "@/types/presentation"
+
+export interface VerseLayoutRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface VerseLayoutMetrics {
+  scaledTheme: BroadcastTheme
+  textAreaRect: VerseLayoutRect
+  textRect: VerseLayoutRect
+  referenceRect: VerseLayoutRect | null
+  verseRect: VerseLayoutRect | null
+}
+
+// ── Bilingual secondary block (side-by-side columns) ──────────────────────────
+// When `VerseRenderData.secondary` is present (e.g. the English stanza beside a
+// Twi one) the two stanzas render as two columns — primary LEFT, secondary
+// RIGHT — at EQUAL font size (equal-language treatment). Each column wraps at
+// its own half-width budget; the secondary keeps a slight mute so the primary
+// stays visually primary. The two columns are top-aligned with each other and
+// the combined block (height = the taller column) centers per the theme alignY,
+// exactly as a single block does. Absent `secondary` ⇒ single-language path,
+// byte-identical to before.
+/** Horizontal gap between the two columns, as a fraction of the full text width.
+ *  Each column then gets (textWidth − gap) / 2. */
+const COLUMN_GAP_RATIO = 0.05
+/** Secondary column opacity relative to the primary (multiplies current alpha). */
+const SECONDARY_ALPHA_FACTOR = 0.8
+
+/**
+ * Split the full text width into the two bilingual columns. Returns the per-
+ * column width and the left x-origin of each column relative to `textRectX`.
+ * Shared by measurement and drawing so the two stay in lockstep.
+ */
+function columnLayout(
+  textRectX: number,
+  textRectWidth: number
+): {
+  columnWidth: number
+  primaryX: number
+  secondaryX: number
+} {
+  const gap = textRectWidth * COLUMN_GAP_RATIO
+  const columnWidth = Math.max(1, (textRectWidth - gap) / 2)
+  return {
+    columnWidth,
+    primaryX: textRectX,
+    secondaryX: textRectX + columnWidth + gap,
+  }
+}
+
+export function wrapText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string[] {
+  // Honor explicit line breaks (`\n`) as hard breaks, then word-wrap each
+  // segment to fit. Bible verses contain no newlines, so their wrapping is
+  // unchanged; hymn stanzas use `\n` to preserve their original line layout.
+  const lines: string[] = []
+
+  for (const paragraph of text.split("\n")) {
+    const words = paragraph.split(" ")
+    let currentLine = ""
+
+    for (const word of words) {
+      const testLine = currentLine ? `${currentLine} ${word}` : word
+      const metrics = ctx.measureText(testLine)
+
+      if (metrics.width > maxWidth && currentLine) {
+        lines.push(currentLine)
+        currentLine = word
+      } else {
+        currentLine = testLine
+      }
+    }
+
+    lines.push(currentLine)
+  }
+
+  return lines
+}
+
+function alignX(
+  textAlign: "left" | "center" | "right",
+  rectX: number,
+  rectWidth: number
+): number {
+  switch (textAlign) {
+    case "left":
+      return rectX
+    case "center":
+      return rectX + rectWidth / 2
+    case "right":
+      return rectX + rectWidth
+  }
+}
+
+function alignY(
+  verticalAlign: "top" | "middle" | "bottom",
+  rectY: number,
+  rectHeight: number,
+  contentHeight: number
+): number {
+  switch (verticalAlign) {
+    case "middle":
+      return rectY + (rectHeight - contentHeight) / 2
+    case "bottom":
+      return rectY + rectHeight - contentHeight
+    case "top":
+    default:
+      return rectY
+  }
+}
+
+function resolveHorizontalAlign(
+  value:
+    | BroadcastTheme["verseText"]["horizontalAlign"]
+    | BroadcastTheme["reference"]["horizontalAlign"]
+    | undefined,
+  fallback: BroadcastTheme["layout"]["textAlign"],
+  allowJustify: boolean
+): "left" | "center" | "right" | "justify" {
+  if (!value) return fallback
+  if (value === "justify" && !allowJustify) return fallback
+  return value
+}
+
+function resolveVerticalAlign(
+  value:
+    | BroadcastTheme["verseText"]["verticalAlign"]
+    | BroadcastTheme["reference"]["verticalAlign"]
+    | undefined
+): "top" | "middle" | "bottom" {
+  return value ?? "top"
+}
+
+function resolveTextTransform(
+  value:
+    | BroadcastTheme["verseText"]["textTransform"]
+    | BroadcastTheme["reference"]["textTransform"]
+    | undefined
+): "none" | "uppercase" | "lowercase" | "capitalize" {
+  return value ?? "none"
+}
+
+function resolveTextDecoration(
+  value:
+    | BroadcastTheme["verseText"]["textDecoration"]
+    | BroadcastTheme["reference"]["textDecoration"]
+    | undefined
+): "none" | "underline" | "line-through" {
+  return value ?? "none"
+}
+
+function applyTextTransform(
+  text: string,
+  transform: "none" | "uppercase" | "lowercase" | "capitalize"
+): string {
+  switch (transform) {
+    case "uppercase":
+      return text.toUpperCase()
+    case "lowercase":
+      return text.toLowerCase()
+    case "capitalize":
+      return text.replace(/\b\w/g, (char) => char.toUpperCase())
+    case "none":
+    default:
+      return text
+  }
+}
+
+function drawTextDecorationLine(
+  ctx: CanvasRenderingContext2D,
+  decoration: "none" | "underline" | "line-through",
+  color: string,
+  align: "left" | "center" | "right" | "justify",
+  x: number,
+  y: number,
+  width: number,
+  fontSize: number,
+  fallbackLeftX?: number
+): void {
+  if (decoration === "none" || width <= 0) return
+  const startX =
+    align === "left"
+      ? x
+      : align === "center"
+        ? x - width / 2
+        : align === "right"
+          ? x - width
+          : (fallbackLeftX ?? x)
+  const lineY =
+    decoration === "underline" ? y + fontSize * 0.92 : y + fontSize * 0.52
+  ctx.save()
+  ctx.strokeStyle = color
+  ctx.lineWidth = Math.max(1, fontSize * 0.06)
+  ctx.beginPath()
+  ctx.moveTo(startX, lineY)
+  ctx.lineTo(startX + width, lineY)
+  ctx.stroke()
+  ctx.restore()
+}
+
+function anchorPosition(
+  anchor: BroadcastTheme["layout"]["anchor"],
+  areaWidth: number,
+  areaHeight: number,
+  canvasWidth: number,
+  canvasHeight: number,
+  offsetX: number,
+  offsetY: number
+): { x: number; y: number } {
+  let x: number
+  let y: number
+
+  switch (anchor) {
+    case "top-left":
+      x = 0
+      y = 0
+      break
+    case "top-center":
+      x = (canvasWidth - areaWidth) / 2
+      y = 0
+      break
+    case "top-right":
+      x = canvasWidth - areaWidth
+      y = 0
+      break
+    case "center":
+      x = (canvasWidth - areaWidth) / 2
+      y = (canvasHeight - areaHeight) / 2
+      break
+    case "bottom-left":
+      x = 0
+      y = canvasHeight - areaHeight
+      break
+    case "bottom-center":
+      x = (canvasWidth - areaWidth) / 2
+      y = canvasHeight - areaHeight
+      break
+    case "bottom-right":
+      x = canvasWidth - areaWidth
+      y = canvasHeight - areaHeight
+      break
+  }
+
+  return { x: x + offsetX, y: y + offsetY }
+}
+
+function roundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number
+): void {
+  ctx.beginPath()
+  ctx.moveTo(x + radius, y)
+  ctx.lineTo(x + width - radius, y)
+  ctx.arcTo(x + width, y, x + width, y + radius, radius)
+  ctx.lineTo(x + width, y + height - radius)
+  ctx.arcTo(x + width, y + height, x + width - radius, y + height, radius)
+  ctx.lineTo(x + radius, y + height)
+  ctx.arcTo(x, y + height, x, y + height - radius, radius)
+  ctx.lineTo(x, y + radius)
+  ctx.arcTo(x, y, x + radius, y, radius)
+  ctx.closePath()
+}
+
+// ── Overlay elements (shapes + images) ───────────────────────────────────────
+
+/** Build a canvas gradient from a SlideGradient within the box [x,y,w,h]. */
+function overlayGradient(
+  ctx: CanvasRenderingContext2D,
+  g: SlideGradient,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): CanvasGradient {
+  let grad: CanvasGradient
+  if (g.type === "radial") {
+    const cx = x + ((g.cx ?? 50) / 100) * w
+    const cy = y + ((g.cy ?? 50) / 100) * h
+    const r = Math.max(1, (Math.max(w, h) / 2) * ((g.radius ?? 50) / 50))
+    grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r)
+  } else {
+    const angle = ((g.angle ?? 0) * Math.PI) / 180
+    const cx = x + w / 2
+    const cy = y + h / 2
+    const len = Math.sqrt(w * w + h * h) / 2
+    grad = ctx.createLinearGradient(
+      cx - Math.cos(angle) * len,
+      cy - Math.sin(angle) * len,
+      cx + Math.cos(angle) * len,
+      cy + Math.sin(angle) * len,
+    )
+  }
+  for (const s of g.stops ?? []) {
+    grad.addColorStop(Math.min(1, Math.max(0, s.position / 100)), s.color)
+  }
+  return grad
+}
+
+function drawOverlayShape(ctx: CanvasRenderingContext2D, o: ThemeShapeOverlay): void {
+  const fillStyle =
+    o.fillType === "gradient" && o.fillGradient
+      ? overlayGradient(ctx, o.fillGradient, o.x, o.y, o.w, o.h)
+      : o.fill
+
+  ctx.save()
+  if (o.shadow) {
+    ctx.shadowColor = o.shadow.color
+    ctx.shadowBlur = o.shadow.blur
+    ctx.shadowOffsetX = o.shadow.x
+    ctx.shadowOffsetY = o.shadow.y
+  }
+
+  if (o.shape === "line") {
+    ctx.strokeStyle = o.stroke
+    ctx.lineWidth = Math.max(1, o.strokeWidth)
+    ctx.lineCap = o.lineCap ?? "round"
+    ctx.beginPath()
+    ctx.moveTo(o.x, o.y + o.h / 2)
+    ctx.lineTo(o.x + o.w, o.y + o.h / 2)
+    ctx.stroke()
+    ctx.restore()
+    return
+  }
+
+  if (o.shape === "ellipse") {
+    ctx.beginPath()
+    ctx.ellipse(o.x + o.w / 2, o.y + o.h / 2, o.w / 2, o.h / 2, 0, 0, Math.PI * 2)
+  } else {
+    roundRect(ctx, o.x, o.y, o.w, o.h, o.radius)
+  }
+  ctx.fillStyle = fillStyle
+  ctx.fill()
+  if (o.strokeWidth > 0) {
+    ctx.shadowColor = "transparent" // shadow already cast by the fill
+    ctx.strokeStyle = o.stroke
+    ctx.lineWidth = o.strokeWidth
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+
+function drawOverlayImage(
+  ctx: CanvasRenderingContext2D,
+  o: ThemeImageOverlay,
+  imageCache?: Map<string, HTMLImageElement>,
+): void {
+  const img = imageCache?.get(o.src)
+  if (!img || !img.complete || img.naturalWidth === 0) return
+  let dx = o.x
+  let dy = o.y
+  let dw = o.w
+  let dh = o.h
+  const imgRatio = img.naturalWidth / img.naturalHeight
+  const boxRatio = o.w / o.h
+  if (o.fit === "cover") {
+    if (imgRatio > boxRatio) {
+      dh = o.h
+      dw = o.h * imgRatio
+      dx = o.x + (o.w - dw) / 2
+    } else {
+      dw = o.w
+      dh = o.w / imgRatio
+      dy = o.y + (o.h - dh) / 2
+    }
+  } else if (o.fit === "contain") {
+    if (imgRatio > boxRatio) {
+      dw = o.w
+      dh = o.w / imgRatio
+      dy = o.y + (o.h - dh) / 2
+    } else {
+      dh = o.h
+      dw = o.h * imgRatio
+      dx = o.x + (o.w - dw) / 2
+    }
+  }
+  ctx.save()
+  if (o.fit === "cover") {
+    ctx.beginPath()
+    ctx.rect(o.x, o.y, o.w, o.h)
+    ctx.clip()
+  }
+  ctx.drawImage(img, dx, dy, dw, dh)
+  ctx.restore()
+}
+
+/** Draw the overlays of one layer ("behind" or "front"), ordered by zIndex. */
+function drawOverlays(
+  ctx: CanvasRenderingContext2D,
+  overlays: ThemeOverlay[] | undefined,
+  layer: "behind" | "front",
+  imageCache?: Map<string, HTMLImageElement>,
+  baseOpacity = 1,
+): void {
+  if (!overlays || overlays.length === 0) return
+  const items = overlays.filter((o) => o.layer === layer).sort((a, b) => a.zIndex - b.zIndex)
+  for (const o of items) {
+    ctx.save()
+    ctx.globalAlpha = baseOpacity * o.opacity
+    if (o.rotation) {
+      const cx = o.x + o.w / 2
+      const cy = o.y + o.h / 2
+      ctx.translate(cx, cy)
+      ctx.rotate((o.rotation * Math.PI) / 180)
+      ctx.translate(-cx, -cy)
+    }
+    if (o.type === "image") drawOverlayImage(ctx, o, imageCache)
+    else drawOverlayShape(ctx, o)
+    ctx.restore()
+  }
+}
+
+/** Scale an overlay's geometry into the render's display space. */
+function scaleOverlay(o: ThemeOverlay, scale: number): ThemeOverlay {
+  const base = { ...o, x: o.x * scale, y: o.y * scale, w: o.w * scale, h: o.h * scale }
+  if (base.type === "shape") {
+    return {
+      ...base,
+      strokeWidth: base.strokeWidth * scale,
+      radius: base.radius * scale,
+      shadow: base.shadow
+        ? {
+            ...base.shadow,
+            blur: base.shadow.blur * scale,
+            x: base.shadow.x * scale,
+            y: base.shadow.y * scale,
+          }
+        : base.shadow,
+    }
+  }
+  return base
+}
+
+function drawBackground(
+  ctx: CanvasRenderingContext2D,
+  theme: BroadcastTheme,
+  imageCache?: Map<string, HTMLImageElement>
+): void {
+  const { width, height } = theme.resolution
+  const bg = theme.background
+
+  switch (bg.type) {
+    case "solid":
+      ctx.fillStyle = bg.color
+      ctx.fillRect(0, 0, width, height)
+      break
+
+    case "gradient": {
+      if (!bg.gradient) break
+      let grad: CanvasGradient
+
+      if (bg.gradient.type === "linear") {
+        const angle = (bg.gradient.angle * Math.PI) / 180
+        const cx = width / 2
+        const cy = height / 2
+        const len = Math.sqrt(width * width + height * height) / 2
+        grad = ctx.createLinearGradient(
+          cx - Math.cos(angle) * len,
+          cy - Math.sin(angle) * len,
+          cx + Math.cos(angle) * len,
+          cy + Math.sin(angle) * len
+        )
+      } else {
+        grad = ctx.createRadialGradient(
+          width / 2,
+          height / 2,
+          0,
+          width / 2,
+          height / 2,
+          Math.max(width, height) / 2
+        )
+      }
+
+      for (const stop of bg.gradient.stops) {
+        grad.addColorStop(stop.position / 100, stop.color)
+      }
+
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, width, height)
+      break
+    }
+
+    case "image": {
+      if (!bg.image) {
+        ctx.fillStyle = "#000"
+        ctx.fillRect(0, 0, width, height)
+        break
+      }
+      const img = imageCache?.get(bg.image.url)
+      if (!img || !img.complete || img.naturalWidth === 0) {
+        // Use a deterministic fallback while image is still loading.
+        ctx.fillStyle = bg.image.tint ?? "#000"
+        ctx.fillRect(0, 0, width, height)
+        break
+      }
+
+      ctx.save()
+
+      if (bg.image.blur > 0) {
+        ctx.filter = `blur(${bg.image.blur}px) brightness(${bg.image.brightness / 100})`
+      } else if (bg.image.brightness !== 100) {
+        ctx.filter = `brightness(${bg.image.brightness / 100})`
+      }
+
+      let drawX = 0
+      let drawY = 0
+      let drawW = width
+      let drawH = height
+
+      const imgRatio = img.naturalWidth / img.naturalHeight
+      const canvasRatio = width / height
+
+      switch (bg.image.fit) {
+        case "cover":
+          if (imgRatio > canvasRatio) {
+            drawH = height
+            drawW = height * imgRatio
+            drawX = (width - drawW) / 2
+          } else {
+            drawW = width
+            drawH = width / imgRatio
+            drawY = (height - drawH) / 2
+          }
+          break
+        case "contain":
+          if (imgRatio > canvasRatio) {
+            drawW = width
+            drawH = width / imgRatio
+            drawY = (height - drawH) / 2
+          } else {
+            drawH = height
+            drawW = height * imgRatio
+            drawX = (width - drawW) / 2
+          }
+          break
+        case "stretch":
+          break
+      }
+
+      ctx.drawImage(img, drawX, drawY, drawW, drawH)
+      ctx.restore()
+
+      if (bg.image.tint) {
+        ctx.fillStyle = bg.image.tint
+        ctx.fillRect(0, 0, width, height)
+      }
+      break
+    }
+
+    case "transparent":
+    case "video":
+      // Video plays in a DOM <video> sibling behind the canvas; clear so it
+      // shows through. (See ThemeVideoBackground.)
+      ctx.clearRect(0, 0, width, height)
+      break
+  }
+}
+
+function drawReference(
+  ctx: CanvasRenderingContext2D,
+  theme: BroadcastTheme,
+  text: string,
+  textRectX: number,
+  textRectWidth: number,
+  y: number,
+  reveal?: number
+): number {
+  const ref = theme.reference
+  const transformed = applyTextTransform(
+    ref.uppercase ? text.toUpperCase() : text,
+    resolveTextTransform(ref.textTransform)
+  )
+  const refAlign = resolveHorizontalAlign(
+    ref.horizontalAlign,
+    theme.layout.textAlign,
+    false
+  )
+  const refDecoration = resolveTextDecoration(ref.textDecoration)
+
+  ctx.save()
+  // Reveal: the reference arrives during the second half of the build.
+  if (reveal !== undefined) {
+    ctx.globalAlpha = ctx.globalAlpha * Math.min(1, Math.max(0, reveal * 2 - 1))
+  }
+  ctx.font = `${ref.fontWeight} ${ref.fontSize}px "${ref.fontFamily}", sans-serif`
+  ctx.fillStyle = ref.color
+  ctx.textBaseline = "top"
+
+  if (ref.letterSpacing > 0) {
+    try {
+      ctx.letterSpacing = `${ref.letterSpacing}px`
+    } catch {
+      /* unsupported in some WebViews */
+    }
+  }
+
+  const canvasAlign = refAlign === "justify" ? "left" : refAlign
+  ctx.textAlign = canvasAlign
+  const x = alignX(canvasAlign, textRectX, textRectWidth)
+  ctx.fillText(transformed, x, y)
+  const drawnWidth = Math.min(
+    textRectWidth,
+    Math.max(1, ctx.measureText(transformed).width)
+  )
+  drawTextDecorationLine(
+    ctx,
+    refDecoration,
+    ref.color,
+    refAlign,
+    x,
+    y,
+    drawnWidth,
+    ref.fontSize,
+    textRectX
+  )
+  ctx.restore()
+
+  return ref.fontSize * 1.5
+}
+
+function drawVerseText(
+  ctx: CanvasRenderingContext2D,
+  theme: BroadcastTheme,
+  verse: VerseRenderData,
+  textRectX: number,
+  textRectWidth: number,
+  startY: number,
+  scaledFontSize?: number,
+  reveal?: number
+): number {
+  const vt = theme.verseText
+  const verseAlign = resolveHorizontalAlign(
+    vt.horizontalAlign,
+    theme.layout.textAlign,
+    true
+  )
+  const verseDecoration = resolveTextDecoration(vt.textDecoration)
+  const actualFontSize = scaledFontSize ?? vt.fontSize
+
+  /**
+   * Draw one text block (the primary stanza, or the bilingual secondary one)
+   * within the rect [`blockX`, `blockWidth`] starting at `blockStartY`,
+   * returning the Y just past its last line. Font
+   * family/weight/alignment/shadow/outline are inherited from the theme exactly
+   * the same way for both blocks; only `fontSize` differs. Wrapping, alignment,
+   * justification and decoration are all relative to the block's own rect, so a
+   * column lays out within its half (center alignment centers within the half).
+   * `decorationFontSize` sizes the underline/strike offset (kept = vt.fontSize
+   * for the primary so its single-language output is unchanged). When `reveal`
+   * is undefined the block draws fully.
+   */
+  const drawBlock = (
+    segments: VerseSegment[],
+    fontSize: number,
+    blockStartY: number,
+    decorationFontSize: number,
+    blockX: number,
+    blockWidth: number
+  ): number => {
+    const lineHeightPx = fontSize * vt.lineHeight
+
+    ctx.save()
+    ctx.font = `${vt.fontWeight} ${fontSize}px "${vt.fontFamily}", serif`
+    ctx.fillStyle = vt.color
+    ctx.textBaseline = "top"
+    ctx.textAlign = verseAlign === "justify" ? "left" : verseAlign
+
+    if (vt.letterSpacing > 0) {
+      try {
+        ctx.letterSpacing = `${vt.letterSpacing}px`
+      } catch {
+        /* unsupported in some WebViews */
+      }
+    }
+
+    const fullText = composeBlockText(segments, theme)
+    const wrappedLines = wrapText(ctx, fullText, blockWidth)
+
+    let currentY = blockStartY
+    const x = alignX(
+      verseAlign === "justify" ? "left" : verseAlign,
+      blockX,
+      blockWidth
+    )
+
+    const drawStyledLine = (line: string, drawX: number, drawY: number) => {
+      if (vt.shadow) {
+        ctx.save()
+        ctx.shadowColor = vt.shadow.color
+        ctx.shadowBlur = vt.shadow.blur
+        ctx.shadowOffsetX = vt.shadow.x
+        ctx.shadowOffsetY = vt.shadow.y
+        ctx.fillText(line, drawX, drawY)
+        ctx.restore()
+      }
+
+      if (vt.outline) {
+        ctx.save()
+        ctx.strokeStyle = vt.outline.color
+        ctx.lineWidth = vt.outline.width
+        ctx.strokeText(line, drawX, drawY)
+        ctx.restore()
+      }
+
+      if (!vt.shadow) {
+        ctx.fillText(line, drawX, drawY)
+      }
+    }
+
+    for (const [index, line] of wrappedLines.entries()) {
+      // Reveal: lines fade in sequentially with progress (later lines still hidden).
+      const lineAlpha =
+        reveal === undefined
+          ? 1
+          : Math.min(1, Math.max(0, reveal * wrappedLines.length - index))
+      if (lineAlpha <= 0) break
+      ctx.save()
+      ctx.globalAlpha = ctx.globalAlpha * lineAlpha
+      const isJustifiedLine =
+        verseAlign === "justify" &&
+        index < wrappedLines.length - 1 &&
+        /\s+/.test(line)
+      if (isJustifiedLine) {
+        const words = line.trim().split(/\s+/).filter(Boolean)
+        if (words.length > 1) {
+          const wordsWidth = words.reduce(
+            (sum, word) => sum + ctx.measureText(word).width,
+            0
+          )
+          const gap = (blockWidth - wordsWidth) / (words.length - 1)
+          let cursorX = blockX
+          for (const word of words) {
+            drawStyledLine(word, cursorX, currentY)
+            cursorX += ctx.measureText(word).width + gap
+          }
+        } else {
+          drawStyledLine(line, blockX, currentY)
+        }
+        drawTextDecorationLine(
+          ctx,
+          verseDecoration,
+          vt.color,
+          "left",
+          blockX,
+          currentY,
+          blockWidth,
+          decorationFontSize,
+          blockX
+        )
+      } else {
+        drawStyledLine(line, x, currentY)
+        const lineWidth = Math.min(
+          blockWidth,
+          Math.max(1, ctx.measureText(line).width)
+        )
+        drawTextDecorationLine(
+          ctx,
+          verseDecoration,
+          vt.color,
+          verseAlign,
+          x,
+          currentY,
+          lineWidth,
+          decorationFontSize,
+          blockX
+        )
+      }
+      ctx.restore()
+      currentY += lineHeightPx
+    }
+
+    ctx.restore()
+    return currentY
+  }
+
+  if (verse.secondary) {
+    // Two columns: primary LEFT, secondary RIGHT, EQUAL font size, both starting
+    // at the same Y (top-aligned with each other). The combined block was already
+    // vertically centered by computeVerseLayoutMetrics via the taller column's
+    // height, so we just draw both from `startY`.
+    const { columnWidth, primaryX, secondaryX } = columnLayout(
+      textRectX,
+      textRectWidth
+    )
+    // Primary column. Decoration uses vt.fontSize, matching the single-language path.
+    const primaryEndY = drawBlock(
+      verse.segments,
+      actualFontSize,
+      startY,
+      vt.fontSize,
+      primaryX,
+      columnWidth
+    )
+    // Secondary column — muted so the primary stays visually primary. During a
+    // line-by-line reveal it draws ONLY at the final stage: the reveal sequences
+    // the primary stanza alone for v1 (mixing two languages mid-build reads as
+    // clutter), so the secondary pops in once the primary is fully on.
+    let secondaryEndY = startY
+    if (reveal === undefined || reveal >= 1) {
+      ctx.save()
+      ctx.globalAlpha = ctx.globalAlpha * SECONDARY_ALPHA_FACTOR
+      secondaryEndY = drawBlock(
+        verse.secondary.segments,
+        actualFontSize,
+        startY,
+        actualFontSize,
+        secondaryX,
+        columnWidth
+      )
+      ctx.restore()
+    }
+    return Math.max(primaryEndY, secondaryEndY) - startY
+  }
+
+  // Single-language path — output unchanged from before (decoration uses
+  // vt.fontSize, the block spans the full text rect).
+  const endY = drawBlock(
+    verse.segments,
+    actualFontSize,
+    startY,
+    vt.fontSize,
+    textRectX,
+    textRectWidth
+  )
+  return endY - startY
+}
+
+function buildScaledTheme(
+  theme: BroadcastTheme,
+  scale: number
+): BroadcastTheme {
+  const layout = {
+    ...theme.layout,
+    offsetX: theme.layout.offsetX * scale,
+    offsetY: theme.layout.offsetY * scale,
+    padding: {
+      top: theme.layout.padding.top * scale,
+      right: theme.layout.padding.right * scale,
+      bottom: theme.layout.padding.bottom * scale,
+      left: theme.layout.padding.left * scale,
+    },
+  }
+  return {
+    ...theme,
+    layout,
+    resolution: {
+      width: theme.resolution.width * scale,
+      height: theme.resolution.height * scale,
+    },
+    verseText: {
+      ...theme.verseText,
+      fontSize: theme.verseText.fontSize * scale,
+      letterSpacing: theme.verseText.letterSpacing * scale,
+      shadow: theme.verseText.shadow
+        ? {
+            ...theme.verseText.shadow,
+            blur: theme.verseText.shadow.blur * scale,
+            x: theme.verseText.shadow.x * scale,
+            y: theme.verseText.shadow.y * scale,
+          }
+        : null,
+      outline: theme.verseText.outline
+        ? {
+            ...theme.verseText.outline,
+            width: theme.verseText.outline.width * scale,
+          }
+        : null,
+    },
+    verseNumbers: {
+      ...theme.verseNumbers,
+      fontSize: theme.verseNumbers.fontSize * scale,
+    },
+    reference: {
+      ...theme.reference,
+      fontSize: theme.reference.fontSize * scale,
+      letterSpacing: theme.reference.letterSpacing * scale,
+    },
+    textBox: {
+      ...theme.textBox,
+      borderRadius: theme.textBox.borderRadius * scale,
+      padding: theme.textBox.padding * scale,
+    },
+    overlays: theme.overlays?.map((o) => scaleOverlay(o, scale)),
+  }
+}
+
+/**
+ * Figure out how much vertical space is left for the verse text after accounting for the reference (and its gap).
+ *
+ * @param theme
+ * @param textRect
+ * @param referenceHeight
+ * @returns
+ */
+function calculateMaxAvailableVerseHeight(
+  theme: BroadcastTheme,
+  textRect: VerseLayoutRect,
+  referenceHeight: number
+): number {
+  const referenceGap = Math.max(
+    0,
+    // 0.5 x fontSize scales naturally with different themes
+    theme.layout.referenceGap ?? theme.reference.fontSize * 0.5
+  )
+
+  switch (theme.reference.position) {
+    case "above":
+      return textRect.height - referenceHeight
+    case "below":
+      return textRect.height - referenceHeight - referenceGap
+    case "inline":
+    default:
+      return textRect.height
+  }
+}
+
+/** 
+ * Returns the largest verse font size that fits within the available height without overflowing, using binary search.
+ * 
+ * @param ctx 
+ * @param theme 
+ * @param verse 
+ * @param textRectWidth 
+ * @param maxHeight 
+ * @returns 
+ */
+function calculateScaledFontSize(
+  ctx: CanvasRenderingContext2D,
+  theme: BroadcastTheme,
+  verse: VerseRenderData,
+  textRectWidth: number,
+  maxHeight: number
+): number {
+  const originalFontSize = theme.verseText.fontSize
+  const minFontSize = Math.max(8, originalFontSize * 0.3) // Don't go below 30% of original or 8px
+
+  // Binary search for optimal font size
+  let low = minFontSize
+  let high = originalFontSize
+  let bestFit = originalFontSize
+
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2)
+
+    // Simulate a temporary theme with the test font size
+    const testTheme = {
+      ...theme,
+      verseText: {
+        ...theme.verseText,
+        fontSize: mid,
+      },
+    }
+
+    // If I use this font size, how tall will the verse be?
+    const metrics = measureVerseHeight(ctx, testTheme, verse, textRectWidth)
+
+    // Check if the rendered verse is still too big to fit
+    if (metrics.height <= maxHeight) {
+      // Increase the font size
+      bestFit = mid
+      low = mid + 1
+    } else {
+      // Doesn't fit, decrease the font size
+      high = mid - 1
+    }
+  }
+
+  return bestFit
+}
+
+/** Compose a block's segments into the wrapped string (verse numbers inline
+ *  when visible). Shared by measurement and drawing so they stay in lockstep. */
+function composeBlockText(
+  segments: VerseSegment[],
+  theme: BroadcastTheme
+): string {
+  const vt = theme.verseText
+  const vn = theme.verseNumbers
+  let fullText = ""
+  for (const segment of segments) {
+    if (vn.visible && segment.verseNumber !== undefined)
+      fullText += `${segment.verseNumber} `
+    fullText += `${segment.text} `
+  }
+  return applyTextTransform(fullText.trim(), resolveTextTransform(vt.textTransform))
+}
+
+/**
+ * Measure ONE block of segments wrapped at an explicit `fontSize` (the theme's
+ * verseText font/weight/spacing/align are honored; only the size is overridden).
+ * Returns its rendered height and widest line. Factored out of
+ * {@link measureVerseHeight} so the primary and the bilingual secondary block
+ * are measured by identical logic at their respective sizes.
+ */
+function measureBlockHeight(
+  ctx: CanvasRenderingContext2D,
+  theme: BroadcastTheme,
+  segments: VerseSegment[],
+  textRectWidth: number,
+  fontSize: number
+): { height: number; maxLineWidth: number } {
+  const vt = theme.verseText
+  const verseAlign = resolveHorizontalAlign(
+    vt.horizontalAlign,
+    theme.layout.textAlign,
+    true
+  )
+  const lineHeightPx = fontSize * vt.lineHeight
+  ctx.save()
+  ctx.font = `${vt.fontWeight} ${fontSize}px "${vt.fontFamily}", serif`
+  if (vt.letterSpacing > 0) {
+    try {
+      ctx.letterSpacing = `${vt.letterSpacing}px`
+    } catch {
+      /* unsupported in some WebViews */
+    }
+  }
+  const transformed = composeBlockText(segments, theme)
+  const lines = wrapText(ctx, transformed, textRectWidth)
+  let maxLineWidth = 0
+  for (const [index, line] of lines.entries()) {
+    const isJustifiedLine =
+      verseAlign === "justify" && index < lines.length - 1 && /\s+/.test(line)
+    const width = isJustifiedLine ? textRectWidth : ctx.measureText(line).width
+    if (width > maxLineWidth) maxLineWidth = width
+  }
+  ctx.restore()
+  return {
+    height: Math.max(lineHeightPx, lines.length * lineHeightPx),
+    maxLineWidth: Math.max(1, maxLineWidth),
+  }
+}
+
+/**
+ * Pure (canvas-free) composition of the primary + bilingual secondary blocks
+ * laid out as two SIDE-BY-SIDE columns. The columns are top-aligned, so the
+ * combined height is the TALLER column (no vertical gap is added — the gap
+ * between columns is horizontal). The combined width is the full text width
+ * (`fullTextWidth`), since the two columns together span it; that width feeds
+ * the verse bounding rect (centering / editor hit-box). With no secondary it
+ * returns the primary unchanged (a byte-identical single-language regression
+ * guard). Exported for unit tests.
+ */
+export function combineColumnHeights(
+  primary: { height: number; maxLineWidth: number },
+  secondary: { height: number; maxLineWidth: number } | null,
+  fullTextWidth: number
+): { height: number; maxLineWidth: number } {
+  if (!secondary) return primary
+  return {
+    height: Math.max(primary.height, secondary.height),
+    maxLineWidth: fullTextWidth,
+  }
+}
+
+/**
+ * Total rendered height (and widest extent) of a verse, INCLUDING the bilingual
+ * secondary block when present. In bilingual mode the two stanzas are two
+ * EQUAL-font columns each wrapped at its own half-width budget; the rendered
+ * height is the taller column and the extent is the full text width. The binary
+ * search in {@link calculateScaledFontSize} drives this via a temporary theme
+ * whose `fontSize` is the test size, so the taller column shrinks until it fits.
+ */
+function measureVerseHeight(
+  ctx: CanvasRenderingContext2D,
+  theme: BroadcastTheme,
+  verse: VerseRenderData,
+  textRectWidth: number
+): { height: number; maxLineWidth: number } {
+  const fontSize = theme.verseText.fontSize
+  if (!verse.secondary) {
+    // Single-language path — measured at the full text width, unchanged.
+    const primary = measureBlockHeight(
+      ctx,
+      theme,
+      verse.segments,
+      textRectWidth,
+      fontSize
+    )
+    return combineColumnHeights(primary, null, textRectWidth)
+  }
+  // Bilingual: each column wraps at its half-width budget, equal font size.
+  const { columnWidth } = columnLayout(0, textRectWidth)
+  const primary = measureBlockHeight(
+    ctx,
+    theme,
+    verse.segments,
+    columnWidth,
+    fontSize
+  )
+  const secondary = measureBlockHeight(
+    ctx,
+    theme,
+    verse.secondary.segments,
+    columnWidth,
+    fontSize
+  )
+  return combineColumnHeights(primary, secondary, textRectWidth)
+}
+
+function rectForAlignedText(
+  align: BroadcastTheme["layout"]["textAlign"],
+  drawX: number,
+  drawY: number,
+  width: number,
+  height: number,
+  textRect: VerseLayoutRect
+): VerseLayoutRect {
+  let x = drawX
+  if (align === "center") x = drawX - width / 2
+  if (align === "right") x = drawX - width
+  const clampedX = Math.max(
+    textRect.x,
+    Math.min(x, textRect.x + textRect.width - width)
+  )
+  const clampedY = Math.max(textRect.y, drawY)
+  return {
+    x: clampedX,
+    y: clampedY,
+    width: Math.min(width, textRect.width),
+    height: Math.min(height, textRect.height),
+  }
+}
+
+export function computeVerseLayoutMetrics(
+  ctx: CanvasRenderingContext2D,
+  theme: BroadcastTheme,
+  verse: VerseRenderData | null,
+  options?: RenderOptions
+): VerseLayoutMetrics {
+  const scale = options?.scale ?? 1
+  const scaledTheme = buildScaledTheme(theme, scale)
+  const canvasW = scaledTheme.resolution.width
+  const canvasH = scaledTheme.resolution.height
+  const layout = scaledTheme.layout
+
+  const bgW = (layout.backgroundWidth / 100) * canvasW
+  const bgH = (layout.backgroundHeight / 100) * canvasH
+  const textAreaW = (layout.textAreaWidth / 100) * bgW
+  const textAreaH = (layout.textAreaHeight / 100) * bgH
+  const globalOffsetX = (options?.offsetX ?? 0) + layout.offsetX
+  const globalOffsetY = (options?.offsetY ?? 0) + layout.offsetY
+  const pos = anchorPosition(
+    layout.anchor,
+    textAreaW,
+    textAreaH,
+    canvasW,
+    canvasH,
+    globalOffsetX,
+    globalOffsetY
+  )
+
+  const pad = layout.padding
+  const textRectX = pos.x + pad.left
+  const textRectY = pos.y + pad.top
+  const textRectW = textAreaW - pad.left - pad.right
+  const textRectH = textAreaH - pad.top - pad.bottom
+  const textAreaRect: VerseLayoutRect = {
+    x: pos.x,
+    y: pos.y,
+    width: textAreaW,
+    height: textAreaH,
+  }
+  const textRect: VerseLayoutRect = {
+    x: textRectX,
+    y: textRectY,
+    width: textRectW,
+    height: textRectH,
+  }
+
+  if (!verse) {
+    return {
+      scaledTheme,
+      textAreaRect,
+      textRect,
+      referenceRect: null,
+      verseRect: null,
+    }
+  }
+
+  const referenceHeight = scaledTheme.reference.fontSize * 1.5
+  const verseAlign = resolveHorizontalAlign(
+    scaledTheme.verseText.horizontalAlign,
+    scaledTheme.layout.textAlign,
+    true
+  )
+  const referenceAlign = resolveHorizontalAlign(
+    scaledTheme.reference.horizontalAlign,
+    scaledTheme.layout.textAlign,
+    false
+  )
+  const blockVerticalAlign = resolveVerticalAlign(
+    scaledTheme.reference.position === "above"
+      ? (scaledTheme.reference.verticalAlign ??
+          scaledTheme.verseText.verticalAlign)
+      : (scaledTheme.verseText.verticalAlign ??
+          scaledTheme.reference.verticalAlign)
+  )
+  const referenceGap = Math.max(
+    0,
+    scaledTheme.layout.referenceGap ?? scaledTheme.reference.fontSize * 0.5
+  )
+  const verseMetrics = measureVerseHeight(ctx, scaledTheme, verse, textRectW)
+  const verseHeight = verseMetrics.height
+  const verseDrawX = alignX(
+    verseAlign === "justify" ? "left" : verseAlign,
+    textRectX,
+    textRectW
+  )
+  const referenceDrawX = alignX(
+    referenceAlign === "justify" ? "left" : referenceAlign,
+    textRectX,
+    textRectW
+  )
+
+  const refText = applyTextTransform(
+    scaledTheme.reference.uppercase
+      ? verse.reference.toUpperCase()
+      : verse.reference,
+    resolveTextTransform(scaledTheme.reference.textTransform)
+  )
+  ctx.save()
+  ctx.font = `${scaledTheme.reference.fontWeight} ${scaledTheme.reference.fontSize}px "${scaledTheme.reference.fontFamily}", sans-serif`
+  const referenceWidth = Math.max(
+    1,
+    Math.min(textRectW, ctx.measureText(refText).width)
+  )
+  ctx.restore()
+
+  const blockHeight =
+    scaledTheme.reference.position === "above"
+      ? referenceHeight + verseHeight
+      : scaledTheme.reference.position === "below"
+        ? verseHeight + referenceGap + referenceHeight
+        : verseHeight + referenceHeight
+  const blockStartY = alignY(
+    blockVerticalAlign,
+    textRectY,
+    textRectH,
+    blockHeight
+  )
+
+  let referenceRect: VerseLayoutRect
+  let verseRect: VerseLayoutRect
+  if (scaledTheme.reference.position === "above") {
+    const refY = blockStartY
+    const verseY = blockStartY + referenceHeight
+    referenceRect = rectForAlignedText(
+      referenceAlign === "justify" ? "left" : referenceAlign,
+      referenceDrawX,
+      refY,
+      referenceWidth,
+      referenceHeight,
+      textRect
+    )
+    verseRect = rectForAlignedText(
+      verseAlign === "justify" ? "left" : verseAlign,
+      verseDrawX,
+      verseY,
+      verseMetrics.maxLineWidth,
+      verseHeight,
+      textRect
+    )
+  } else if (scaledTheme.reference.position === "below") {
+    const verseY = blockStartY
+    const refY = blockStartY + verseHeight + referenceGap
+    verseRect = rectForAlignedText(
+      verseAlign === "justify" ? "left" : verseAlign,
+      verseDrawX,
+      verseY,
+      verseMetrics.maxLineWidth,
+      verseHeight,
+      textRect
+    )
+    referenceRect = rectForAlignedText(
+      referenceAlign === "justify" ? "left" : referenceAlign,
+      referenceDrawX,
+      refY,
+      referenceWidth,
+      referenceHeight,
+      textRect
+    )
+  } else {
+    const verseY = blockStartY
+    const refY = blockStartY + verseHeight
+    verseRect = rectForAlignedText(
+      verseAlign === "justify" ? "left" : verseAlign,
+      verseDrawX,
+      verseY,
+      verseMetrics.maxLineWidth,
+      verseHeight,
+      textRect
+    )
+    referenceRect = rectForAlignedText(
+      referenceAlign === "justify" ? "left" : referenceAlign,
+      referenceDrawX,
+      refY,
+      referenceWidth,
+      referenceHeight,
+      textRect
+    )
+  }
+
+  return { scaledTheme, textAreaRect, textRect, referenceRect, verseRect }
+}
+
+export function renderVerse(
+  ctx: CanvasRenderingContext2D,
+  theme: BroadcastTheme,
+  verse: VerseRenderData | null,
+  options?: RenderOptions
+): VerseLayoutMetrics | null {
+  try {
+    return renderVerseImpl(ctx, theme, verse, options)
+  } catch (e) {
+    console.error("[verse-renderer] render error:", e)
+    return null
+  }
+}
+
+function renderVerseImpl(
+  ctx: CanvasRenderingContext2D,
+  theme: BroadcastTheme,
+  verse: VerseRenderData | null,
+  options?: RenderOptions
+): VerseLayoutMetrics {
+  const metrics = computeVerseLayoutMetrics(ctx, theme, verse, options)
+  const scaledTheme = metrics.scaledTheme
+
+  ctx.save()
+
+  // Apply global opacity
+  if (options?.opacity !== undefined) {
+    ctx.globalAlpha = options.opacity
+  }
+
+  // Foreground/background split: a transition can render the background ahead of
+  // the verse text by drawing each layer separately (default draws both).
+  const layer = options?.layer ?? "all"
+  const drawBg = layer !== "foreground"
+  const drawFg = layer !== "background"
+
+  // Draw background
+  if (drawBg) drawBackground(ctx, scaledTheme, options?.imageCache)
+
+  // Draw text box if enabled. The box backdrop belongs with the TEXT (foreground
+  // layer) so it stays glued to the verse during transitions and bg motion.
+  if (drawFg && scaledTheme.textBox.enabled) {
+    ctx.save()
+    ctx.globalAlpha = (options?.opacity ?? 1) * scaledTheme.textBox.opacity
+    ctx.fillStyle = scaledTheme.textBox.color
+    roundRect(
+      ctx,
+      metrics.textAreaRect.x,
+      metrics.textAreaRect.y,
+      metrics.textAreaRect.width,
+      metrics.textAreaRect.height,
+      scaledTheme.textBox.borderRadius
+    )
+    ctx.fill()
+    ctx.restore()
+  }
+
+  // Behind overlays (decorative shapes/images under the verse text).
+  if (drawBg)
+    drawOverlays(ctx, scaledTheme.overlays, "behind", options?.imageCache, options?.opacity ?? 1)
+
+  if (drawFg && verse) {
+    const referenceRect = metrics.referenceRect
+    const verseRect = metrics.verseRect
+    if (verseRect) {
+      const maxAvailableVerseHeight = calculateMaxAvailableVerseHeight(
+        scaledTheme,
+        metrics.textRect,
+        referenceRect?.height ?? 0
+      )
+
+      const scaledFontSize = calculateScaledFontSize(
+        ctx,
+        scaledTheme,
+        verse,
+        metrics.textAreaRect.width,
+        maxAvailableVerseHeight
+      )
+
+      drawVerseText(
+        ctx,
+        scaledTheme,
+        verse,
+        metrics.textRect.x,
+        metrics.textRect.width,
+        verseRect.y,
+        scaledFontSize,
+        options?.reveal?.progress
+      )
+    }
+    if (referenceRect) {
+      drawReference(
+        ctx,
+        scaledTheme,
+        verse.reference,
+        metrics.textRect.x,
+        metrics.textRect.width,
+        referenceRect.y,
+        options?.reveal?.progress
+      )
+    }
+  }
+
+  // Front overlays (logos / watermarks) on top of the text.
+  if (drawFg)
+    drawOverlays(ctx, scaledTheme.overlays, "front", options?.imageCache, options?.opacity ?? 1)
+
+  ctx.restore()
+  return metrics
+}
