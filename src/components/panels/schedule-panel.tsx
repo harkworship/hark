@@ -45,15 +45,16 @@ function followSchedule(box: HTMLDivElement | null) {
   const check = (s: { liveItem: ScheduleItem | null; highlightedId: string | null }) => {
     const seen = seenBy.get(box)
     const now = { live: s.liveItem?.id ?? null, heard: s.highlightedId }
-    seenBy.set(box, now)
     const live = now.live !== seen?.live
     const heard = now.heard !== seen?.heard
     if (!live && !heard) return
     cancelAnimationFrame(frame)
-    // After React has painted the row.
+    // After React has painted the row. It only counts as seen once scrolled,
+    // so a box hidden before the frame scrolls when it shows again.
     frame = requestAnimationFrame(() => {
       if (live) scrollTo(now.live)
       if (heard) scrollTo(now.heard)
+      seenBy.set(box, now)
     })
   }
   check(useScheduleStore.getState())

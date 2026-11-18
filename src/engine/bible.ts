@@ -45,8 +45,13 @@ export function startBible(): () => void {
   }
 
   // A new translation reloads the chapter on screen in it, whether or not
-  // Search is on the desk.
+  // Search is on the desk. A navigation still loading starts again in the new
+  // translation instead, so it lands where it was going.
   function retranslate(s: BibleState) {
+    if (s.pendingNavigation) {
+      handled = null
+      return
+    }
     const head = s.currentChapter[0]
     if (!head || head.translation_id === s.activeTranslationId) return
     bibleActions.loadChapter(head.book_number, head.chapter).catch(console.error)

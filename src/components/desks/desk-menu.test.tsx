@@ -12,7 +12,9 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { type Layout, templateLayout } from "@/desks/model"
 import { activeDesk, desks } from "@/desks/store"
 import { island } from "@/engine/island"
-import { NewDeskDialog } from "./desk-menu"
+import { startKeymap } from "@/engine/keymap"
+import { scheduleActions } from "@/stores/schedule-store"
+import { DeskButton, NewDeskDialog } from "./desk-menu"
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
@@ -37,7 +39,6 @@ beforeEach(() => {
   // New desks copy the one you are on, so start somewhere that is not Main.
   desks.switchTo("sermon")
   root = createRoot(document.body.appendChild(document.createElement("div")))
-  act(() => root.render(<NewDeskDialog open onOpenChange={onOpenChange} />))
 })
 
 afterEach(() => {
@@ -67,6 +68,10 @@ function create(name: string, start: string) {
 }
 
 describe("NewDeskDialog", () => {
+  beforeEach(() => {
+    act(() => root.render(<NewDeskDialog open onOpenChange={onOpenChange} />))
+  })
+
   it.each<[string, Layout]>([
     ["This desk", templateLayout("sermon")],
     ["Empty", {}],
@@ -80,5 +85,108 @@ describe("NewDeskDialog", () => {
     expect(desk.pieces).toEqual(pieces)
     expect(desks.get().desks).toHaveLength(4)
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+})
+
+describe("desk button dialogs, by keyboard", () => {
+  let stopKeys: () => void
+  let take: ReturnType<typeof vi.spyOn>
+
+  beforeEach(() => {
+    take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    stopKeys = startKeymap()
+    act(() => root.render(<DeskButton />))
+  })
+
+  afterEach(() => {
+    stopKeys()
+    take.mockRestore()
+  })
+
+  const deskButton = () => document.querySelector<HTMLElement>("[data-desk-button]")!
+  const button = (text: string) =>
+    [...document.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent === text)!
+  const byLabel = (label: string) => document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+
+  function press(k: string) {
+    const at = document.activeElement ?? document.body
+    act(() => {
+      at.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }))
+    })
+  }
+
+  /** The dialog hands focus back a task after it closes. */
+  const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
+
+  /** Desk button, Enter, down to an item, Enter. */
+  async function openFromMenu(item: string) {
+    act(() => deskButton().focus())
+    press("Enter")
+    const entry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((m) =>
+      m.textContent!.includes(item),
+    )!
+    act(() => entry.focus())
+    press("Enter")
+    await settle()
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+  }
+
+  /** Focus is back on the desk button, and Enter opens its menu instead of taking. */
+  async function expectBackOnButton() {
+    await settle()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.activeElement).toBe(deskButton())
+    press("Enter")
+    expect(take).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="menu"]')).not.toBeNull()
+  }
+
+  it("after Esc closes Manage desks", async () => {
+    await openFromMenu("Manage desks")
+    press("Escape")
+    await expectBackOnButton()
+  })
+
+  it("after Done in Manage desks", async () => {
+    await openFromMenu("Manage desks")
+    act(() => button("Done").click())
+    await expectBackOnButton()
+  })
+
+  it("after the close button in Manage desks", async () => {
+    await openFromMenu("Manage desks")
+    act(() => button("Close").click())
+    await expectBackOnButton()
+  })
+
+  it("after the desk on screen is deleted and Manage desks closes", async () => {
+    desks.switchTo("main")
+    await openFromMenu("Manage desks")
+    act(() => byLabel("More for Main").focus())
+    press("Enter")
+    const del = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((m) =>
+      m.textContent!.startsWith("Delete"),
+    )!
+    act(() => del.focus())
+    press("Enter")
+    await settle()
+    act(() => button("Delete").click())
+    await settle()
+    expect(desks.get().desks.map((d) => d.name)).not.toContain("Main")
+    press("Escape")
+    await expectBackOnButton()
+  })
+
+  it("after New desk is cancelled", async () => {
+    await openFromMenu("New desk")
+    act(() => button("Cancel").click())
+    await expectBackOnButton()
+  })
+
+  it("keeps focus in New desk when Manage desks hands over to it", async () => {
+    await openFromMenu("Manage desks")
+    act(() => button("New desk").click())
+    await settle()
+    expect(document.activeElement).toBe(document.querySelector('input[placeholder="Youth night"]'))
   })
 })

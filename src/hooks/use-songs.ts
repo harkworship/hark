@@ -37,10 +37,19 @@ async function loadHymnals() {
 }
 
 /**
+ * A typed search waiting for typing to pause. It lives here, not in the Hymns
+ * tab, so hiding the tab does not drop it.
+ */
+let typed: ReturnType<typeof setTimeout> | undefined
+
+/**
  * Search by number, title or lyrics. An empty query browses the full list.
- * Both cases stay within the selected hymnal (null = all hymnals).
+ * Both cases stay within the selected hymnal (null = all hymnals). It replaces
+ * any typed search still waiting.
  */
 async function search(query: string) {
+  clearTimeout(typed)
+  typed = undefined
   const q = query.trim()
   const hymnal = useSongStore.getState().selectedHymnal
   try {
@@ -57,8 +66,14 @@ async function search(query: string) {
   }
 }
 
+/** Search once typing pauses for 200 ms. */
+function searchTyped(query: string) {
+  clearTimeout(typed)
+  typed = setTimeout(() => void search(query), 200)
+}
+
 /** Plain functions over getState(), so the engine and components share them. */
-export const songActions = { loadHymnals, search }
+export const songActions = { loadHymnals, search, searchTyped }
 
 export function useSongs() {
   const results = useSongStore((s) => s.results)

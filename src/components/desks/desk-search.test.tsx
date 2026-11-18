@@ -248,6 +248,27 @@ describe("Search off the desk", () => {
     })
   })
 
+  it("finishes a navigation in a translation picked while it was loading", async () => {
+    await open()
+    goPlain()
+
+    let release = () => {}
+    held.set(43, new Promise<void>((r) => (release = r)))
+    act(() => bibleActions.navigateToVerse(43, 3, 16))
+    await settle()
+    // The operator switches to ESV before John 3 arrives.
+    act(() => useBibleStore.getState().setActiveTranslation(2))
+    await settle()
+    release()
+    await settle()
+
+    const s = useBibleStore.getState()
+    expect(s.currentChapter[0]).toMatchObject({ book_number: 43, chapter: 3, translation_id: 2 })
+    expect(s.selectedVerse).toMatchObject({ book_number: 43, chapter: 3, verse: 16 })
+    expect(s.landed).toMatchObject({ chapter: 3, verseId: 430316 })
+    expect(s.pendingNavigation).toBeNull()
+  })
+
   it("keeps the hymn search and its results when Search comes back", async () => {
     await open()
     act(() => tab("Hymns").click())
@@ -265,6 +286,29 @@ describe("Search off the desk", () => {
 
     goPlain()
     await settle()
+    act(() => desks.switchTo("main"))
+    await settle()
+
+    expect(field.value).toBe("amazing")
+    expect(host.textContent).toContain("Amazing Grace")
+    expect(host.textContent).not.toContain("Browse hymn")
+  })
+
+  it("runs a hymn search typed just before Search left the desk", async () => {
+    await open()
+    act(() => tab("Hymns").click())
+    await settle()
+    expect(host.textContent).toContain("Browse hymn")
+
+    const field = host.querySelector<HTMLInputElement>('input[placeholder^="Search hymns"]')!
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+    act(() => {
+      set.call(field, "amazing")
+      field.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    // The desk changes before the search fires.
+    goPlain()
+    await act(() => new Promise<void>((r) => setTimeout(r, 250)))
     act(() => desks.switchTo("main"))
     await settle()
 

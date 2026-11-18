@@ -37,10 +37,12 @@ export function ManageDesksDialog({
   open,
   onOpenChange,
   onNew,
+  onCloseAutoFocus,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   onNew: () => void
+  onCloseAutoFocus?: (e: Event) => void
 }) {
   const all = useDesks((s) => s.desks)
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -93,6 +95,7 @@ export function ManageDesksDialog({
     >
       <DialogContent
         className="gap-5 sm:max-w-xl"
+        onCloseAutoFocus={onCloseAutoFocus}
         // Esc first backs out of a rename or a delete question, then closes.
         // Focus goes back to that row's ··· button.
         onEscapeKeyDown={(e) => {

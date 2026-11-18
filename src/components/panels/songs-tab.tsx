@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback, useMemo } from "react"
+import { useState, useCallback, useMemo } from "react"
 import { ArrowLeftIcon, MusicIcon, SearchIcon, ListPlusIcon, FolderInputIcon } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
@@ -13,7 +13,7 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { visibleHymnals } from "@/lib/hymnal-visibility"
-import { useSongs } from "@/hooks/use-songs"
+import { songActions, useSongs } from "@/hooks/use-songs"
 import { useSongStore } from "@/stores/song-store"
 import { useScheduleStore, scheduleActions, useLiveOnAir } from "@/stores"
 import { ManageHymnalsDialog } from "@/components/panels/manage-hymnals-dialog"
@@ -36,7 +36,6 @@ export function SongsTab() {
   const familySibling = useSongStore((s) => s.familySibling)
   const displayMode = useSongStore((s) => s.displayMode)
   const [query, setQuery] = useState("")
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [manageOpen, setManageOpen] = useState(false)
   // Clicking a stanza only cues it. It turns red once Program shows it and
   // stops being red when the screen is blacked or cleared.
@@ -62,21 +61,13 @@ export function SongsTab() {
     [selectedSong, familySibling],
   )
 
-  const onQueryChange = useCallback(
-    (value: string) => {
-      setQuery(value)
-      if (debounceRef.current) clearTimeout(debounceRef.current)
-      debounceRef.current = setTimeout(() => search(value), 200)
-    },
-    [search],
-  )
-
-  useEffect(
-    () => () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current)
-    },
-    [],
-  )
+  // The wait before searching lives in songActions, not here, so a search
+  // still lands if the desk hides this tab first. The list then matches the
+  // field when the tab shows again.
+  const onQueryChange = (value: string) => {
+    setQuery(value)
+    songActions.searchTyped(value)
+  }
 
   // Uppercase language code for a hymnal slug, such as "TW" or "EN". Unknown
   // slugs get a generic label.
@@ -105,10 +96,8 @@ export function SongsTab() {
           onValueChange={(v) => {
             const next = v === ALL_HYMNALS ? null : v
             useSongStore.getState().setSelectedHymnal(next)
-            // A new scope closes any open song. Cancel the pending debounce and
-            // re-fetch now so a timer from a half-typed query can't race this one.
-            if (debounceRef.current) clearTimeout(debounceRef.current)
-            debounceRef.current = null
+            // A new scope closes any open song and searches now. That drops a
+            // typed search still waiting, so it can't race this one.
             useSongStore.getState().setSelectedSong(null)
             void search(query)
           }}

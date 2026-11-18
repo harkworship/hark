@@ -90,6 +90,17 @@ describe("schedule scroll", () => {
     expect(scrolled).toEqual([])
   })
 
+  it("shows the item that went live just before the piece was hidden", async () => {
+    scrolled.length = 0
+    act(() => useScheduleStore.setState({ liveItem: other }))
+    // Hidden before the frame that scrolls.
+    show(false)
+    await frame()
+    show(true)
+    await frame()
+    expect(scrolled).toEqual([expect.stringContaining("Notices")])
+  })
+
   it("shows the item that went live while the piece was away", async () => {
     scrolled.length = 0
     show(false)

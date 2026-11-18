@@ -11,6 +11,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { desks } from "@/desks/store"
 import { island } from "@/engine/island"
+import { startKeymap } from "@/engine/keymap"
 import { ManageDesksDialog } from "./manage-desks"
 
 declare global {
@@ -211,6 +212,31 @@ describe("ManageDesksDialog", () => {
     expect(once).toContain("Main is already last")
     expect(status()).toContain("Main is already last")
     expect(status()).not.toBe(once)
+  })
+
+  it("keeps ⌥2 from changing desks while a row's ··· menu is open", () => {
+    const stop = startKeymap()
+    try {
+      key(byLabel("More for Sermon"), "Enter")
+      const item = document.querySelector<HTMLElement>('[role="menuitem"]')!
+      // The menu draws outside the dialog, so the dialog is not among its ancestors.
+      expect(item.closest('[role="dialog"]')).toBeNull()
+      act(() => {
+        item.focus()
+        item.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            code: "Digit2",
+            key: "™",
+            altKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      expect(desks.get().activeId).toBe("main")
+    } finally {
+      stop()
+    }
   })
 
   it("closes on Done", () => {

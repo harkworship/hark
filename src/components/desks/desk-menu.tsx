@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { RadioGroup as RadioGroupPrimitive } from "radix-ui"
 import {
   CheckIcon,
@@ -42,12 +42,22 @@ export function DeskButton() {
   const editing = useDesks((s) => s.edit !== null)
   const [dialog, setDialog] = useState<"new" | "manage" | null>(null)
   const key = shortcutFor(all.indexOf(current))
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  // The dialogs open from a menu item that is gone by the time they close, so
+  // focus would land on the page, where Enter takes. Put it on the desk button
+  // instead, unless the next dialog already has it.
+  const backToButton = (e: Event) => {
+    e.preventDefault()
+    const at = document.activeElement
+    if (!at || at === document.body) buttonRef.current?.focus()
+  }
 
   return (
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
+            ref={buttonRef}
             variant="secondary"
             className="max-w-48 min-w-0"
             data-desk-button
@@ -109,11 +119,16 @@ export function DeskButton() {
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <NewDeskDialog open={dialog === "new"} onOpenChange={(o) => setDialog(o ? "new" : null)} />
+      <NewDeskDialog
+        open={dialog === "new"}
+        onOpenChange={(o) => setDialog(o ? "new" : null)}
+        onCloseAutoFocus={backToButton}
+      />
       <ManageDesksDialog
         open={dialog === "manage"}
         onOpenChange={(o) => setDialog(o ? "manage" : null)}
         onNew={() => setDialog("new")}
+        onCloseAutoFocus={backToButton}
       />
     </>
   )
@@ -123,13 +138,15 @@ export function DeskButton() {
 export function NewDeskDialog({
   open,
   onOpenChange,
+  onCloseAutoFocus,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  onCloseAutoFocus?: (e: Event) => void
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-5 sm:max-w-2xl">
+      <DialogContent className="gap-5 sm:max-w-2xl" onCloseAutoFocus={onCloseAutoFocus}>
         {/* Mounted only while open, so each new desk starts with a clean form. */}
         {open && <NewDeskForm onDone={() => onOpenChange(false)} />}
       </DialogContent>

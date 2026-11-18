@@ -22,13 +22,20 @@ import { island } from "./island"
  *
  * Fields, menus, lists, tabs, sliders, dialogs, the editor and the theme
  * designer keep their own keys, except that ⌥1 to ⌥9 still go to a desk from
- * a field or a menu. Space and Enter on a button reached with Tab
- * press the button and never Take. A button that only has focus because it was
+ * a field or a menu while no modal dialog is open. Space and Enter on a button
+ * reached with Tab press the button and never Take. A button that only has focus because it was
  * clicked does not keep the keys, so Space after a click still Takes. Held keys
  * don't repeat Take or Black.
  */
 /** Open dialogs and popovers. */
 const DIALOGS = '[role="dialog"],[role="alertdialog"]'
+
+/**
+ * A modal dialog is open. Only modal ones draw an overlay. Its menus portal
+ * out of it, so a key from one of those has no dialog among its ancestors.
+ */
+const MODAL_OPEN =
+  '[data-slot="dialog-overlay"][data-state="open"],[data-slot="sheet-overlay"][data-state="open"]'
 
 /** Widgets that handle their own keys: menus, lists, tabs, sliders and open dialogs. */
 const OWNS_KEYS =
@@ -70,9 +77,10 @@ function onKeyDown(e: KeyboardEvent): void {
   // Desk keys match on key codes, since ⌥E types ´ and ⌥1 types ¡ on a Mac.
   const alt = e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey
   // ⌥1 to ⌥9 work from a text field too: going to a desk matters more to an
-  // operator than typing ¡ or ™ there. Not from an open dialog.
+  // operator than typing ¡ or ™ there. Not from an open dialog, or while a
+  // modal one is open.
   const digit = alt ? /^Digit([1-9])$/.exec(e.code) : null
-  if (digit && !el?.closest(DIALOGS)) {
+  if (digit && !el?.closest(DIALOGS) && !document.querySelector(MODAL_OPEN)) {
     e.preventDefault()
     if (!e.repeat) desks.switchToIndex(Number(digit[1]) - 1)
     return
