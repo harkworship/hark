@@ -453,7 +453,8 @@ pub async fn start_transcription(
     // Semantic detection worker. ONNX inference runs in spawn_blocking so it
     // doesn't starve the tokio runtime, which also runs the WebSocket readers
     // and event emitters.
-    // Both workers stop at the first queued item after their session ends, so
+    // Both workers stop at the first queued item after their session ends, and
+    // a lookup still running at the stop drops its result (`emit_if_live`), so
     // detections heard before a stop never publish into the next session.
     let sem_app = app.clone();
     let sem_active = stt_active.clone();
@@ -463,8 +464,9 @@ pub async fn start_transcription(
                 break;
             }
             let app_clone = sem_app.clone();
+            let live = sem_active.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                run_semantic_detection(&app_clone, &text);
+                run_semantic_detection(&app_clone, &live, &text);
             })
             .await;
         }
@@ -481,10 +483,11 @@ pub async fn start_transcription(
                 break;
             }
             let app_clone = det_app.clone();
+            let live = det_active.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                let direct_found = run_direct_detection(&app_clone, &transcript);
-                run_song_detection(&app_clone, &transcript);
-                check_reading_mode(&app_clone, &transcript, direct_found);
+                let direct_found = run_direct_detection(&app_clone, &live, &transcript);
+                run_song_detection(&app_clone, &live, &transcript);
+                check_reading_mode(&app_clone, &live, &transcript, direct_found);
             })
             .await;
         }
@@ -675,12 +678,26 @@ pub async fn start_transcription(
     Ok(())
 }
 
+/// Emit a detection result only while its session is still running. Each
+/// session has its own flag, so a lookup that finishes after a stop stays
+/// quiet even when a new session has already started.
+fn emit_if_live<S: serde::Serialize + Clone>(
+    app: &AppHandle,
+    live: &AtomicBool,
+    event: &str,
+    payload: S,
+) {
+    if live.load(Ordering::SeqCst) {
+        let _ = app.emit(event, payload);
+    }
+}
+
 /// Run direct (regex and pattern) detection only. It's fast and skips ONNX.
 /// `DirectDetector` and `DetectionMerger` have their own mutexes, so this never
 /// waits on the semantic worker, and cooldown state carries across calls.
 /// Returns true if any result had confidence of 0.90 or more.
 #[expect(clippy::similar_names, reason = "merger and merged are naturally named")]
-fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
+fn run_direct_detection(app: &AppHandle, live: &AtomicBool, transcript: &str) -> bool {
     use hark_detection::{DirectDetector, DetectionMerger};
 
     let t0 = std::time::Instant::now();
@@ -743,7 +760,7 @@ fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
         for r in &results {
             log::info!("[DET-DIRECT] Found: {} ({:.0}%) (no DB)", r.verse_ref, r.confidence * 100.0);
         }
-        let _ = app.emit("verse_detections", &results);
+        emit_if_live(app, live, "verse_detections", &results);
         return has_high_confidence;
     };
     let ok = DIRECT_LOCK_OK.fetch_add(1, Ordering::Relaxed) + 1;
@@ -760,7 +777,7 @@ fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
         log::info!("[DET-DIRECT] Found: {} ({:.0}%)", r.verse_ref, r.confidence * 100.0);
     }
     drop(app_state);
-    let _ = app.emit("verse_detections", &results);
+    emit_if_live(app, live, "verse_detections", &results);
     log::info!("[DET-DIRECT] Detection took {:?} for {:?}", t0.elapsed(), truncate_safe(transcript, 50));
     has_high_confidence
 }
@@ -778,7 +795,7 @@ fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
 /// `AppState` and then `SongCooldown`, so the blocking lock can't deadlock.
 /// The cooldown guard is taken only while `AppState` is held, and both drop
 /// before the emit.
-fn run_song_detection(app: &AppHandle, transcript: &str) {
+fn run_song_detection(app: &AppHandle, live: &AtomicBool, transcript: &str) {
     use hark_detection::SongSpotter;
 
     let t0 = std::time::Instant::now();
@@ -822,7 +839,7 @@ fn run_song_detection(app: &AppHandle, transcript: &str) {
             ),
         }
     }
-    let _ = app.emit(crate::events::EVENT_SONG_DETECTIONS, &results);
+    emit_if_live(app, live, crate::events::EVENT_SONG_DETECTIONS, &results);
     log::info!("[DET-SONG] took {:?} for {:?}", t0.elapsed(), truncate_safe(transcript, 50));
 }
 
@@ -841,7 +858,7 @@ fn run_song_detection(app: &AppHandle, transcript: &str) {
 /// Locks are taken one at a time and each is dropped before the next
 /// (`AppState`, pipeline, `AppState`, `DirectDetector`, `DetectionMerger`,
 /// `AppState`). They are never nested.
-fn run_semantic_detection(app: &AppHandle, transcript: &str) {
+fn run_semantic_detection(app: &AppHandle, live: &AtomicBool, transcript: &str) {
     use hark_detection::{hybrid, DetectionMerger, DetectionPipeline, DirectDetector};
 
     let t0 = std::time::Instant::now();
@@ -965,7 +982,7 @@ fn run_semantic_detection(app: &AppHandle, transcript: &str) {
             r.verse_ref, r.confidence * 100.0, r.source, r.auto_queued
         );
     }
-    let _ = app.emit("verse_detections", &results);
+    emit_if_live(app, live, "verse_detections", &results);
     log::info!("[DET-SEMANTIC] Total: {:?}", t0.elapsed());
 }
 
@@ -974,7 +991,7 @@ fn run_semantic_detection(app: &AppHandle, transcript: &str) {
 /// restart reading mode. Returns `true` when reading mode handled the
 /// transcript, which skips semantic handling.
 #[expect(clippy::too_many_lines, reason = "sequential state-machine logic is clearer in one flow")]
-fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> bool {
+fn check_reading_mode(app: &AppHandle, live: &AtomicBool, transcript: &str, direct_found: bool) -> bool {
     use hark_detection::ReadingMode;
 
     // When direct detection finds a verse, maybe start or restart reading mode.
@@ -1130,7 +1147,7 @@ fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> 
                         reference: reference.clone(),
                         confidence: 1.0,
                     };
-                    let _ = app.emit("reading_mode_verse", &advance);
+                    emit_if_live(app, live, "reading_mode_verse", &advance);
 
                     return true;
                 }
@@ -1149,7 +1166,7 @@ fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> 
     };
 
     if let Some(advance) = advance {
-        let _ = app.emit("reading_mode_verse", &advance);
+        emit_if_live(app, live, "reading_mode_verse", &advance);
         return true;
     }
 
