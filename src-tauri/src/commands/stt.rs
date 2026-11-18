@@ -468,6 +468,10 @@ pub async fn start_transcription(
     // Task B reads TranscriptEvents, emits them to the frontend and runs detection.
     let evt_active = stt_active.clone();
     let event_app = app.clone();
+    let evt_live = Live {
+        active: stt_active.clone(),
+        session,
+    };
 
     // Semantic detection queue. Sends never block and drop when it's full.
     let (semantic_tx, mut semantic_rx) = tokio::sync::mpsc::channel::<String>(4);
@@ -584,7 +588,7 @@ pub async fn start_transcription(
 
                                 // Check translation commands on partials too. It's cheap string matching,
                                 // and switching feels instant instead of waiting for speech_final.
-                                check_translation_command(&event_app, &transcript);
+                                check_translation_command(&event_app, &evt_live, &transcript);
                                 log::debug!("[EVT] Partial processed in {:?}", t0.elapsed());
                             }
                         }
@@ -626,7 +630,7 @@ pub async fn start_transcription(
                                 );
 
                                 // Translation commands are cheap (<1ms), so check them inline.
-                                check_translation_command(&event_app, &transcript);
+                                check_translation_command(&event_app, &evt_live, &transcript);
 
                                 // Detection runs on the worker pool. The consumer moves straight on to the
                                 // next transcript.
@@ -1239,7 +1243,9 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
 }
 
 /// Handle voice translation commands like "read in NIV" or "switch to ESV".
-fn check_translation_command(app: &AppHandle, transcript: &str) {
+/// The command only counts for the session that heard it (see
+/// [`switch_translation`]), and its event carries that session.
+fn check_translation_command(app: &AppHandle, live: &Live, transcript: &str) {
     #[derive(serde::Serialize, Clone)]
     struct TranslationSwitch {
         abbreviation: String,
@@ -1260,21 +1266,39 @@ fn check_translation_command(app: &AppHandle, transcript: &str) {
             Err(TryLockError::WouldBlock) => return,
         };
 
-        if let Some(ref db) = app_state.bible_db {
-            if let Ok(translations) = db.list_translations() {
-                if let Some(t) = translations.iter().find(|t| t.abbreviation == abbrev) {
-                    app_state.active_translation_id = t.id;
-                    log::info!("[STT] Voice command: switched to {abbrev} (id={})", t.id);
-                    drop(app_state);
-
-                    let _ = app.emit("translation_command", TranslationSwitch {
-                        abbreviation: abbrev,
-                        translation_id: t.id,
-                    });
-                }
-            }
+        let found = app_state
+            .bible_db
+            .as_ref()
+            .and_then(|db| db.list_translations().ok())
+            .and_then(|translations| {
+                translations.into_iter().find(|t| t.abbreviation == abbrev).map(|t| t.id)
+            });
+        let Some(id) = found else { return };
+        if !switch_translation(&mut app_state, live, id) {
+            log::info!("[STT] Voice command for {abbrev} came from a stopped session, ignored");
+            return;
         }
+        log::info!("[STT] Voice command: switched to {abbrev} (id={id})");
+        drop(app_state);
+
+        emit_tagged(app, "translation_command", live.session, TranslationSwitch {
+            abbreviation: abbrev,
+            translation_id: id,
+        });
     }
+}
+
+/// Set the active translation for a voice command, but only if the session
+/// that heard it is still the running one. The check is under the state lock,
+/// which a stop or a new start also takes, so a command from a capture the
+/// operator already stopped, or switched mics away from, changes nothing.
+fn switch_translation(app_state: &mut AppState, live: &Live, id: i64) -> bool {
+    let current =
+        Arc::ptr_eq(&app_state.stt_active, &live.active) && live.active.load(Ordering::SeqCst);
+    if current {
+        app_state.active_translation_id = id;
+    }
+    current
 }
 
 /// Stop the transcription pipeline, both audio capture and the STT provider.
@@ -1372,6 +1396,39 @@ mod tests {
         let cursor = lock_or_recover(&rm);
         assert!(!cursor.is_active());
         assert!(!cursor.has_verses());
+    }
+
+    #[test]
+    fn a_translation_command_switches_while_its_session_runs() {
+        let mut app_state = AppState::new();
+        app_state.stt_active = Arc::new(AtomicBool::new(true));
+        let live = Live { active: app_state.stt_active.clone(), session: 1 };
+
+        assert!(switch_translation(&mut app_state, &live, 3));
+        assert_eq!(app_state.active_translation_id, 3);
+    }
+
+    #[test]
+    fn a_translation_command_from_a_stopped_session_changes_nothing() {
+        let mut app_state = AppState::new();
+        let old = Live { active: Arc::new(AtomicBool::new(true)), session: 1 };
+        app_state.stt_active = old.active.clone();
+        // The operator switched mics: the old capture stopped and a new one started.
+        old.active.store(false, Ordering::SeqCst);
+        app_state.stt_active = Arc::new(AtomicBool::new(true));
+
+        assert!(!switch_translation(&mut app_state, &old, 3));
+        assert_eq!(app_state.active_translation_id, 1);
+    }
+
+    #[test]
+    fn a_translation_command_needs_the_current_session_not_just_a_running_flag() {
+        let mut app_state = AppState::new();
+        app_state.stt_active = Arc::new(AtomicBool::new(true));
+        let other = Live { active: Arc::new(AtomicBool::new(true)), session: 1 };
+
+        assert!(!switch_translation(&mut app_state, &other, 3));
+        assert_eq!(app_state.active_translation_id, 1);
     }
 
     #[test]

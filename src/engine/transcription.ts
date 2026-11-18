@@ -265,8 +265,9 @@ export function startTranscriptionEvents(): () => void {
       })
     }),
 
-    // "read in NIV", "switch to ESV"
-    on<{ abbreviation: string; translation_id: number }>("translation_command", (data) =>
+    // "read in NIV", "switch to ESV". A command from a session already
+    // stopped, by a mic switch say, is dropped.
+    onSession<{ abbreviation: string; translation_id: number }>("translation_command", (data) =>
       useBibleStore.getState().setActiveTranslation(data.translation_id),
     ),
   ])

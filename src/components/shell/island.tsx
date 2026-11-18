@@ -1,26 +1,24 @@
+import type { KeyboardEvent as ReactKeyboardEvent } from "react"
 import { createPortal } from "react-dom"
 import {
   AlertCircleIcon,
   ArrowUpRightIcon,
-  CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ChevronUpIcon,
-  InfoIcon,
-  LoaderIcon,
   MicIcon,
-  XIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { LevelMeter } from "@/components/ui/level-meter"
-import { elapsed, HEARD_MS, island, useIsland, type Notice } from "@/engine/island"
+import { elapsed, HEARD_MS, island, useIsland } from "@/engine/island"
 import { transcription } from "@/engine/transcription"
 import { cn } from "@/lib/utils"
 import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { ScheduleItem } from "@/types"
+import { Notices } from "./notices"
 
 /**
  * The widest the status row gets. The top bar keeps a slot this wide, so its
@@ -34,13 +32,10 @@ const ROW_WIDTH = "w-[min(720px,calc(100vw-480px))]"
  * notices or a problem. It looks the same in Light and Booth.
  *
  * It sits in a portal on the body, not in the top bar, because the dashboard
- * is a fixed box with its own stacking context. From there its notices can
- * rise above the dim of an open dialog, which would otherwise hide them. They
- * stay under the dialog itself: both are z-50 and the island comes first on
- * the body, so where they overlap the dialog wins, and a notice never covers
- * its controls or takes its clicks. The portal node comes before the app
- * root, so the island is first in tab and reading order, as it is first on
- * screen.
+ * is a fixed box with its own stacking context. An open dialog dims it like
+ * the rest of the page, and shows the notices in its own slot instead (see
+ * DialogNotices). The portal node comes before the app root, so the island is
+ * first in tab and reading order, as it is first on screen.
  */
 export function Island() {
   return (
@@ -88,14 +83,13 @@ function IslandBody() {
 
   // The status row stays put. The dark card behind it widens and grows down
   // over the panels when something opens, without moving anything else.
-  // While a dialog is open only the notices show, above its dim and under it.
   return (
     <section
       ref={pauseUnderDialogs}
       aria-label="Status"
       data-slot="island"
       className={cn(
-        "fixed top-1.5 left-1/2 z-40 flex h-13 -translate-x-1/2 justify-center text-text modal-open:z-50",
+        "fixed top-1.5 left-1/2 z-40 flex h-13 -translate-x-1/2 justify-center text-text",
         ROW_WIDTH,
       )}
     >
@@ -118,6 +112,8 @@ function IslandBody() {
           data-open={open ? "" : undefined}
           data-heard={hasHeard && !problemOpen ? "" : undefined}
           className={cn(
+            // Under a dialog the open card hides. Its time is paused there, and
+            // the dialog shows the notices itself.
             "absolute top-0 left-1/2 -z-10 flex h-full w-full min-w-full -translate-x-1/2 flex-col rounded-[26px] border border-card-edge bg-ink shadow-[0_8px_24px_#0000004d] modal-open:invisible",
             // The open card stops short of the top bar's buttons. With their
             // labels hidden, below 1536 px, they take 184 px plus the 16 px gutter.
@@ -195,7 +191,7 @@ function keepFocusHome(home: HTMLElement | null) {
  */
 function StatusRow() {
   return (
-    <div className="grid h-13 max-w-full shrink-0 grid-cols-[minmax(min-content,1fr)_minmax(0,auto)_minmax(min-content,1fr)] items-center gap-3 px-4 modal-open:invisible">
+    <div className="grid h-13 max-w-full shrink-0 grid-cols-[minmax(min-content,1fr)_minmax(0,auto)_minmax(min-content,1fr)] items-center gap-3 px-4">
       <span className="flex min-w-0 items-center justify-end gap-3">
         <Hearing />
       </span>
@@ -249,142 +245,6 @@ function Hearing() {
         </Button>
       )}
     </span>
-  )
-}
-
-const NOTICE_ICON = {
-  info: InfoIcon,
-  success: CheckIcon,
-  warn: AlertCircleIcon,
-  error: AlertCircleIcon,
-  busy: LoaderIcon,
-} satisfies Record<Notice["tone"], unknown>
-
-/** Errors show this many at a time. Older ones wait behind "Dismiss all". */
-const ERRORS_SHOWN = 3
-
-/**
- * A notice's buttons hide while a dialog is open. The dialog keeps keyboard
- * focus inside itself, so Tab could never reach them up here. The notices
- * still show, and their buttons come back when the dialog closes. Inside a
- * full-screen editor's own slot they stay, since that is in the dialog.
- */
-const OUTSIDE_DIALOG = "modal-open:hidden"
-
-/**
- * Errors, then the latest short or busy notice, in full under the row. While
- * a dialog is open they show alone between its dim and the dialog, and a
- * click on them must not count as a click outside the dialog, which would
- * close it. `inDialog` is the copy in a full-screen editor's slot.
- */
-function Notices({ inDialog = false }: { inDialog?: boolean }) {
-  const errors = useIsland((s) => s.errors)
-  const notice = useIsland((s) => s.notice)
-  if (errors.length === 0 && !notice) return null
-  const older = errors.length - ERRORS_SHOWN
-  const buttons = inDialog ? undefined : OUTSIDE_DIALOG
-
-  return (
-    <div
-      onPointerDown={(e) => e.stopPropagation()}
-      className={
-        inDialog
-          ? "rounded-3xl border border-card-edge bg-ink shadow-[0_8px_24px_#0000004d]"
-          : "modal-open:pointer-events-auto modal-open:visible modal-open:-order-1 modal-open:rounded-3xl modal-open:border modal-open:border-card-edge modal-open:bg-ink modal-open:shadow-[0_8px_24px_#0000004d]"
-      }
-    >
-      {errors.slice(0, ERRORS_SHOWN).map((n) => (
-        <NoticeLine key={n.id} notice={n} buttons={buttons} />
-      ))}
-      {older > 0 && (
-        <div className="mx-4 flex items-center gap-3 border-t border-hairline py-2 text-sm text-text-2">
-          {older === 1 ? "1 older error" : `${older} older errors`}
-          <Button
-            variant="secondary"
-            size="sm"
-            className={cn("ml-auto", buttons)}
-            onClick={island.clearErrors}
-          >
-            Dismiss all
-          </Button>
-        </div>
-      )}
-      {notice && <NoticeLine key={notice.id} notice={notice} buttons={buttons} />}
-    </div>
-  )
-}
-
-/**
- * A full-screen editor covers the island, notices and all. This slot shows
- * the same notices inside the editor, under its toolbar, so "Theme saved"
- * is seen where it was pressed. It shows only while there is a notice.
- */
-export function DialogNotices() {
-  const has = useIsland((s) => s.errors.length > 0 || s.notice !== null)
-  if (!has) return null
-  return (
-    <div
-      data-slot="dialog-notices"
-      className="absolute top-16 left-1/2 z-10 w-[min(640px,calc(100%-32px))] -translate-x-1/2 text-text"
-    >
-      <Notices inDialog />
-    </div>
-  )
-}
-
-function NoticeLine({ notice, buttons }: { notice: Notice; buttons?: string }) {
-  const Icon = NOTICE_ICON[notice.tone]
-  const alarm = notice.tone === "warn" || notice.tone === "error"
-
-  return (
-    // The island's live lines read notices out, so this one stays quiet.
-    <div
-      data-slot="notice"
-      className="mx-4 flex items-start gap-3 border-t border-hairline py-3 modal-open:first:border-t-0"
-    >
-      <Icon
-        aria-hidden
-        className={cn(
-          "mt-0.5 size-4 shrink-0",
-          alarm && "text-warning",
-          notice.tone === "busy" && "animate-spin",
-        )}
-      />
-      <div className="min-w-0 flex-1 select-text">
-        <p className={cn("text-sm font-semibold break-words", alarm && "text-warning")}>
-          {notice.title}
-        </p>
-        {notice.detail && (
-          <p className="line-clamp-4 text-sm break-words text-text-2" title={notice.detail}>
-            {notice.detail}
-          </p>
-        )}
-      </div>
-      {notice.action && (
-        <Button
-          variant="secondary"
-          size="sm"
-          className={buttons}
-          onClick={() => {
-            island.clearNotice(notice.id)
-            notice.action?.run()
-          }}
-        >
-          {notice.action.label}
-        </Button>
-      )}
-      {notice.tone !== "busy" && (
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Dismiss"
-          className={buttons}
-          onClick={() => island.clearNotice(notice.id)}
-        >
-          <XIcon />
-        </Button>
-      )}
-    </div>
   )
 }
 
@@ -523,6 +383,16 @@ function ProblemCard() {
   )
 }
 
+/**
+ * A held Enter repeats its keydown, and each one presses the focused button
+ * again. Show keeps focus as the card moves to the next item, so a held Enter
+ * would put that one on air too once its settle time passes. Only the first
+ * keydown of a press counts here.
+ */
+function oncePerPress(e: ReactKeyboardEvent) {
+  if (e.repeat && (e.key === "Enter" || e.code === "Space")) e.preventDefault()
+}
+
 /** A pager button at its end stays focusable, so Enter on it never falls through to Take. */
 const PAGER_END = "aria-disabled:cursor-default aria-disabled:opacity-40"
 
@@ -584,7 +454,7 @@ function HeardCard({ below }: { below: boolean }) {
       <p className="line-clamp-3 self-center text-[15px] leading-snug whitespace-pre-line text-text-2">
         {item.text}
       </p>
-      <div className="col-span-2 mt-3 flex items-center gap-2">
+      <div className="col-span-2 mt-3 flex items-center gap-2" onKeyDown={oncePerPress}>
         <HidesIn key={hidesAt} at={hidesAt} />
         <Button variant="secondary" size="sm" className="ml-auto" onClick={island.dismissHeard}>
           Not now

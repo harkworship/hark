@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { elapsed, HEARD_MS, island, MAX_HEARD, NOT_NOW_MS, SETTLE_MS, type Heard } from "./island"
+import {
+  elapsed,
+  HEARD_MS,
+  island,
+  MAX_HEARD,
+  NOT_NOW_MS,
+  SETTLE_MS,
+  STALE_MS,
+  type Heard,
+} from "./island"
 
 function heard(key: string, seq: number, extra?: Partial<Heard>): Heard {
   return {
@@ -94,6 +103,28 @@ describe("heard queue", () => {
     expect(b.show).toHaveBeenCalledOnce()
   })
 
+  it("waits again when a newer lookup swaps the verse on screen for another translation", () => {
+    const kjv = heard("John 3:16", 1, { tag: "KJV", text: "For God so loved the world" })
+    const niv = heard("John 3:16", 2, { tag: "NIV", text: "For God so loved the world that" })
+    island.hear(kjv)
+    vi.advanceTimersByTime(SETTLE_MS)
+    island.hear(niv)
+    // Same key, new words: a press now was meant for the KJV verse.
+    expect(island.showHeard()).toBe(false)
+    vi.advanceTimersByTime(SETTLE_MS)
+    expect(island.showHeard()).toBe(true)
+    expect(kjv.show).not.toHaveBeenCalled()
+    expect(niv.show).toHaveBeenCalledOnce()
+  })
+
+  it("doesn't wait when the verse on screen is heard again with the same words", () => {
+    const first = heard("John 3:16", 1, { tag: "KJV", text: "For God so loved the world" })
+    island.hear(first)
+    vi.advanceTimersByTime(SETTLE_MS)
+    island.hear(heard("John 3:16", 2, { tag: "KJV", text: "For God so loved the world" }))
+    expect(island.showHeard()).toBe(true)
+  })
+
   it("keeps an item the operator said Not now to off the card for a minute", () => {
     island.hear(heard("John 3:16", 1))
     island.dismissHeard()
@@ -180,6 +211,40 @@ describe("heard queue", () => {
     expect(keys()).toEqual(["Romans 8:28"])
     vi.advanceTimersByTime(1)
     expect(keys()).toEqual([])
+  })
+
+  it("drops items heard over two minutes ago when a long dialog closes", () => {
+    const old = heard("John 3:16", 1)
+    island.hear(old)
+    island.pauseHeard(true)
+    vi.advanceTimersByTime(10 * 60_000)
+    // Heard while the dialog was open, so it is still recent.
+    island.hear(heard("Romans 8:28", 2))
+    island.pauseHeard(false)
+
+    expect(keys()).toEqual(["Romans 8:28"])
+    expect(island.get().said).toBe("Heard Romans 8:28")
+    vi.advanceTimersByTime(SETTLE_MS)
+    island.showHeard()
+    expect(old.show).not.toHaveBeenCalled()
+  })
+
+  it("closes the card when everything on it is over two minutes old", () => {
+    island.hear(heard("John 3:16", 1))
+    island.pauseHeard(true)
+    vi.advanceTimersByTime(STALE_MS + 1)
+    island.pauseHeard(false)
+    expect(keys()).toEqual([])
+    expect(island.get().hidesAt).toBe(0)
+  })
+
+  it("keeps an item heard within two minutes, with its time left, when a dialog closes", () => {
+    island.hear(heard("John 3:16", 1))
+    island.pauseHeard(true)
+    vi.advanceTimersByTime(STALE_MS)
+    island.pauseHeard(false)
+    expect(keys()).toEqual(["John 3:16"])
+    expect(island.get().hidesAt).toBe(Date.now() + HEARD_MS)
   })
 
   it("drops an item that aged out behind the one on screen when Not now picks the next", () => {

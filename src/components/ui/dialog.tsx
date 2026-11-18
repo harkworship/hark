@@ -4,6 +4,7 @@ import { Dialog as DialogPrimitive } from "radix-ui"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
+import { DialogNotices } from "@/components/shell/notices"
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />
@@ -29,15 +30,18 @@ function DialogOverlay({
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        // One below the dialog, so the island's notices show between the dim
-        // and the dialog and never cover it (see Island).
-        "fixed inset-0 isolate z-49 bg-black/55 duration-(--duration-fast) data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 booth:bg-black/60",
+        // The same layer as every dialog, so a dialog opened over another,
+        // or over a full-screen editor, dims what is under it.
+        "fixed inset-0 isolate z-50 bg-black/55 duration-(--duration-fast) data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 booth:bg-black/60",
         className,
       )}
       {...props}
     />
   )
 }
+
+/** The notice slot sits left of the close button, which takes the top 48 px on the right. */
+const CLEAR_OF_CLOSE = "top-2 left-2 w-[min(640px,calc(100%-72px))] translate-x-0"
 
 function DialogContent({
   className,
@@ -59,6 +63,9 @@ function DialogContent({
         {...props}
       >
         {children}
+        {/* After the content, so opening the dialog never focuses a notice's
+            button. It floats over the top edge, clear of the close button. */}
+        <DialogNotices className={showCloseButton ? CLEAR_OF_CLOSE : "top-2"} />
         {showCloseButton && (
           <DialogPrimitive.Close data-slot="dialog-close" asChild>
             <Button variant="ghost" className="absolute top-4 right-4" size="icon-sm">

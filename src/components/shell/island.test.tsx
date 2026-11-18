@@ -89,6 +89,31 @@ function item(key: string, seq: number, extra?: Partial<Heard>): Heard {
   }
 }
 
+/** A layer from a z-N class. */
+const z = (el: Element) => Number(/(?:^|\s)z-(\d+)(?:\s|$)/.exec(el.className)?.[1])
+
+/** Open a shared dialog on the body, as the app's dialogs mount. */
+function openDialog(title = "Settings") {
+  const node = document.body.appendChild(document.createElement("div"))
+  const dialog = createRoot(node)
+  act(() =>
+    dialog.render(
+      <Dialog open>
+        <DialogContent>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{title}</DialogDescription>
+        </DialogContent>
+      </Dialog>,
+    ),
+  )
+  return {
+    close() {
+      act(() => dialog.unmount())
+      node.remove()
+    },
+  }
+}
+
 /** Wait for the island's focus watcher, which runs after the DOM changes. */
 const flush = () => act(() => Promise.resolve())
 
@@ -212,6 +237,55 @@ describe("Island", () => {
     }
   })
 
+  it("puts only the first hit on air while Enter is held on Show", async () => {
+    const stop = startKeymap()
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    try {
+      const first = item("John 3:16", 1)
+      const second = item("Romans 8:28", 2)
+      act(() => {
+        island.hear(first)
+        island.hear(second)
+      })
+      settle()
+      // Tab to Show, as in the app.
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+      const show = button("Show")!
+      show.focus()
+
+      // A native button clicks on each Enter keydown nothing prevented.
+      const enter = (repeat: boolean) => {
+        const e = new KeyboardEvent("keydown", {
+          key: "Enter",
+          repeat,
+          bubbles: true,
+          cancelable: true,
+        })
+        document.activeElement!.dispatchEvent(e)
+        if (!e.defaultPrevented) act(() => (document.activeElement as HTMLElement).click())
+      }
+
+      enter(false)
+      expect(first.show).toHaveBeenCalledOnce()
+      expect(card()?.getAttribute("aria-label")).toBe("Heard Romans 8:28")
+      // Show still has focus, and the key is still down.
+      expect(document.activeElement).toBe(show)
+      for (let i = 0; i < 30; i++) {
+        vi.setSystemTime(Date.now() + 33)
+        enter(true)
+      }
+      await flush()
+      expect(second.show).not.toHaveBeenCalled()
+      expect(take).not.toHaveBeenCalled()
+
+      // A fresh press after the key came up still works.
+      enter(false)
+      expect(second.show).toHaveBeenCalledOnce()
+    } finally {
+      stop()
+    }
+  })
+
   it("shows the heard card under an open mic problem, so its time never runs out unseen", () => {
     act(() => {
       island.setProblem({ title: "Hark can't hear the sermon", detail: "Nothing heard." })
@@ -274,60 +348,63 @@ describe("Island", () => {
     expect(alerts().map((a) => a.textContent)).toEqual(["Could not saveDisk full", "Saved"])
   })
 
-  it("sits on the body before the app, above a dialog's dim, and a click on a notice doesn't close the dialog", () => {
+  it("sits on the body before the app, under a dialog's dim", () => {
     const section = page().querySelector('[data-slot="island"]')!
     const portal = section.parentElement!
     expect(portal.parentElement).toBe(document.body)
     // First in tab and reading order, as it is first on screen.
     expect(portal.compareDocumentPosition(host) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // One way to show notices over a dialog: its own slot. The island stays under the dim.
+    expect(section.className).not.toContain("modal-open:")
+  })
 
-    act(() => island.notify({ tone: "error", title: "Could not save" }))
-    const outside = vi.fn()
-    document.addEventListener("pointerdown", outside)
+  it("shows notices at the top of an open dialog, where Tab reaches them, and reads them out once", () => {
+    act(() => island.notify({ tone: "error", title: "Could not start transcription" }))
+    const dialog = openDialog()
     try {
-      page()
-        .querySelector('[data-slot="notice"]')!
-        .dispatchEvent(new Event("pointerdown", { bubbles: true }))
-      expect(outside).not.toHaveBeenCalled()
+      const content = page().querySelector('[data-slot="dialog-content"]')!
+      const slot = content.querySelector<HTMLElement>('[data-slot="dialog-notices"]')!
+      expect(slot.textContent).toContain("Could not start transcription")
+      expect(slot.hidden).toBe(false)
+      // It floats over the top edge, so it doesn't push the dialog's content down.
+      expect(slot.className).toMatch(/(^|\s)absolute(\s|$)/)
+      expect(slot.className).toMatch(/(^|\s)top-2(\s|$)/)
+      // Its buttons are in the dialog, inside the focus trap.
+      const dismiss = slot.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]')!
+      expect(dismiss.className).not.toContain("hidden")
+      // Only the island's alert line speaks.
+      expect(slot.querySelector("[aria-live],[role=alert],[role=status]")).toBeNull()
+      expect(page().querySelectorAll('[role="alert"]')).toHaveLength(1)
+
+      act(() => dismiss.click())
+      expect(content.querySelector('[data-slot="dialog-notices"]')).toBeNull()
     } finally {
-      document.removeEventListener("pointerdown", outside)
+      dialog.close()
     }
   })
 
-  it("shows notices over a dialog's dim but under the dialog, so they never cover it", () => {
-    for (let n = 1; n <= 4; n++) {
-      act(() => island.notify({ tone: "error", title: `Could not save ${n}` }))
-    }
-    const dialogRoot = document.body.appendChild(document.createElement("div"))
-    const dialog = createRoot(dialogRoot)
-    act(() =>
-      dialog.render(
-        <Dialog open>
-          <DialogContent>
-            <DialogTitle>Start countdown</DialogTitle>
-            <DialogDescription>Put a pre-service countdown on the live output.</DialogDescription>
-          </DialogContent>
-        </Dialog>,
-      ),
-    )
+  it("shows the notices in the top dialog only, and dims a dialog under another", async () => {
+    act(() => island.notify({ tone: "info", title: "Imported" }))
+    const under = openDialog("Manage hymnals")
+    let over: { close(): void } | null = openDialog("Delete hymnal")
     try {
-      const z = (el: Element, prefix = "") =>
-        Number(new RegExp(`(?:^|\\s)${prefix}z-(\\d+)(?:\\s|$)`).exec(el.className)?.[1])
-      const section = page().querySelector('[data-slot="island"]')!
-      const overlay = page().querySelector('[data-slot="dialog-overlay"]')!
-      const content = page().querySelector('[data-slot="dialog-content"]')!
+      await flush()
+      const slots = [...page().querySelectorAll<HTMLElement>('[data-slot="dialog-notices"]')]
+      expect(slots).toHaveLength(2)
+      expect(slots.map((s) => s.hidden)).toEqual([true, false])
+      // The top dialog's dim is on the same layer as the dialog under it and
+      // comes later on the body, so it covers it.
+      const overlays = [...page().querySelectorAll('[data-slot="dialog-overlay"]')]
+      const contents = [...page().querySelectorAll('[data-slot="dialog-content"]')]
+      expect(z(overlays[1]!)).toBeGreaterThanOrEqual(z(contents[0]!))
 
-      // Above the dim, so the notices can be read.
-      expect(z(section, "modal-open:")).toBeGreaterThan(z(overlay))
-      // Not above the dialog. At the same level the later node paints on top,
-      // and the island comes first on the body.
-      expect(z(section, "modal-open:")).toBeLessThanOrEqual(z(content))
-      expect(
-        section.compareDocumentPosition(content) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy()
+      over.close()
+      over = null
+      await flush()
+      expect(slots[0]!.hidden).toBe(false)
     } finally {
-      act(() => dialog.unmount())
-      dialogRoot.remove()
+      over?.close()
+      under.close()
     }
   })
 
@@ -344,11 +421,6 @@ describe("Island", () => {
 
     expect(island.get().heard).toHaveLength(1)
     expect(island.get().hidesAt).toBe(Date.now() + HEARD_MS)
-  })
-
-  it("hides notice buttons while a dialog is open, since its focus trap keeps Tab from them", () => {
-    act(() => island.notify({ tone: "error", title: "Could not save" }))
-    expect(button("Dismiss")!.className).toContain("modal-open:hidden")
   })
 
   it("opens a mic problem with its fix, and hides it down to the status row", () => {

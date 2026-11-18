@@ -922,7 +922,8 @@ const sectionComponents: Record<NavSection, React.FC> = {
   help: HelpSection,
 }
 
-export function SettingsDialog() {
+/** `triggerClassName` styles the gear button, which sits on the top bar. */
+export function SettingsDialog({ triggerClassName }: { triggerClassName?: string }) {
   const open = useSettingsDialogStore((s) => s.isOpen)
   const activeSection = useSettingsDialogStore((s) => s.activeSection)
   const setActiveSection = useSettingsDialogStore((s) => s.setActiveSection)
@@ -943,7 +944,13 @@ export function SettingsDialog() {
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="secondary" size="icon" aria-label="Settings" data-tour="settings">
+        <Button
+          variant="secondary"
+          size="icon"
+          aria-label="Settings"
+          data-tour="settings"
+          className={triggerClassName}
+        >
           <SettingsIcon />
         </Button>
       </DialogTrigger>

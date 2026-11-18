@@ -65,6 +65,47 @@ describe("TopBar", () => {
     expect(useBroadcastStore.getState().programCountdown).not.toBeNull()
   })
 
+  it("stops a countdown held by Blank screen and keeps the screens blank", async () => {
+    act(() =>
+      useBroadcastStore.getState().startCountdown({
+        endsAtEpochMs: Date.now() + 60_000,
+        message: "Starting soon",
+        onZero: "hold",
+      }),
+    )
+    act(() => useBroadcastStore.getState().toggleBlack())
+    const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
+    await act(async () => {
+      more.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      )
+    })
+    const stop = [...document.querySelectorAll('[role="menuitem"]')].find(
+      (el) => el.textContent === "Stop the countdown",
+    ) as HTMLElement | undefined
+    expect(stop).toBeDefined()
+    await act(async () => stop!.click())
+
+    const s = useBroadcastStore.getState()
+    expect(s.programCountdown).toBeNull()
+    expect(s.preBlackCountdown).toBeNull()
+    // Nothing is held now, so B has nothing to bring back.
+    const blank = host.querySelector<HTMLButtonElement>('[aria-keyshortcuts="B"]')!
+    expect(blank.disabled).toBe(true)
+  })
+
+  it("edges the buttons on the canvas with the canvas edge, which is 3:1 on Booth", () => {
+    const onCanvas = [
+      host.querySelector('[aria-keyshortcuts="B"]')!,
+      host.querySelector('[title="Screens"]')!,
+      host.querySelector('[aria-label="Settings"]')!,
+    ]
+    for (const b of onCanvas) {
+      expect(b.className).toContain("border-canvas-edge")
+      expect(b.className).not.toContain("border-control-line")
+    }
+  })
+
   it("hides the button labels below 1536 px, where they would run under the island", () => {
     // 720 px of island leaves each side 376 px at 1536, room for the labelled
     // buttons (about 350 px). Below that they turn into circles of 40 px.

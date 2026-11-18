@@ -22,6 +22,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { toggleMode, useMode } from "@/lib/mode"
+import { cn } from "@/lib/utils"
 import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import markUrl from "@/assets/brand/hark-mark.svg"
 import { Island } from "./island"
@@ -75,14 +76,14 @@ export function TopBar() {
         <BlankButton />
         <Button
           variant="secondary"
-          className={NARROW_CIRCLE}
+          className={cn(ON_CANVAS, NARROW_CIRCLE)}
           title="Screens"
           onClick={() => setScreensOpen(true)}
         >
           <TvIcon />
           <Label>Screens</Label>
         </Button>
-        <SettingsDialog />
+        <SettingsDialog triggerClassName={ON_CANVAS} />
       </div>
 
       <BroadcastSettings open={screensOpen} onOpenChange={setScreensOpen} />
@@ -91,6 +92,12 @@ export function TopBar() {
     </header>
   )
 }
+
+/**
+ * These buttons sit on the canvas, so their edge is drawn to stand out from
+ * it: the usual control edge is under 3:1 on the Booth canvas.
+ */
+const ON_CANVAS = "border-canvas-edge"
 
 /**
  * A button label that gives way to the icon when the window is too narrow for
@@ -113,7 +120,7 @@ function BlankButton() {
   return (
     <Button
       variant="secondary"
-      className={NARROW_CIRCLE}
+      className={cn(ON_CANVAS, NARROW_CIRCLE)}
       aria-pressed={blank}
       aria-keyshortcuts="B"
       title={blank ? "Bring the screens back (B)" : "Blank every screen (B)"}
@@ -129,7 +136,10 @@ function BlankButton() {
 /** Things used once a service: the countdown, the theme designer and the mode. */
 function MoreMenu({ onCountdown }: { onCountdown: () => void }) {
   const mode = useMode()
-  const counting = useBroadcastStore((s) => s.programCountdown !== null)
+  // A countdown held behind Blank screen counts too, so it can be stopped without going back on air.
+  const counting = useBroadcastStore(
+    (s) => s.programCountdown !== null || s.preBlackCountdown !== null,
+  )
 
   return (
     <DropdownMenu>

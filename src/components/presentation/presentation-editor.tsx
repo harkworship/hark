@@ -16,7 +16,7 @@ import { convertFileSrc } from "@tauri-apps/api/core"
 import { notify } from "@/engine/notify"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { DialogNotices } from "@/components/shell/island"
+import { DialogNotices } from "@/components/shell/notices"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { pickThemeBackgroundVideo } from "@/lib/theme-designer-files"
 import { SlideList } from "@/components/presentation/slide-list"
@@ -117,7 +117,7 @@ export function PresentationEditor() {
             onOpenAutoFocus={(e) => e.preventDefault()}
           >
             <DialogPrimitive.Title className="sr-only">Presentation Editor</DialogPrimitive.Title>
-            <DialogNotices />
+            <DialogNotices className="top-16" />
 
             <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-card px-4">
               <Input

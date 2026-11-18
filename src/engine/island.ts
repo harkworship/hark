@@ -82,6 +82,12 @@ export const MAX_HEARD = 5
 /** Show waits this long after the item on screen changes, so a press meant for the old one can't take the new one. */
 export const SETTLE_MS = 400
 
+/**
+ * A dialog left open longer than this leaves the card's items behind the
+ * sermon. When it closes, items heard longer ago than this drop off.
+ */
+export const STALE_MS = 120_000
+
 /** "Not now" keeps an item off the card for this long, even if it is heard again. */
 export const NOT_NOW_MS = 60_000
 
@@ -121,6 +127,8 @@ let shownAt = 0
 const notNow = new Map<string, number>()
 /** When each heard item was last heard, on the card's clock. */
 const heardAt = new Map<string, number>()
+/** When each heard item was last heard, on the wall clock, which a dialog doesn't stop. */
+const heardWall = new Map<string, number>()
 /**
  * The newest batch each key was heard in. Lookups finish out of order, so an
  * older one for the same verse, say in the translation used before a switch,
@@ -143,10 +151,19 @@ function onScreen(s: IslandState): string | undefined {
   return s.heard[s.page]?.key
 }
 
+/**
+ * Whether the card now shows something else. A newer lookup can replace the
+ * item on screen under the same key, say in another translation, and that
+ * counts as a change too.
+ */
+function changed(a: Heard | undefined, b: Heard | undefined): boolean {
+  return a?.key !== b?.key || a?.title !== b?.title || a?.tag !== b?.tag || a?.text !== b?.text
+}
+
 function set(patch: Partial<IslandState>) {
-  const before = onScreen(state)
+  const before = state.heard[state.page]
   state = { ...state, ...patch }
-  if (onScreen(state) !== before) shownAt = Date.now()
+  if (changed(before, state.heard[state.page])) shownAt = Date.now()
   for (const l of listeners) l()
 }
 
@@ -167,7 +184,9 @@ function keepHeard(): number {
 /** Keep only these items, and close the card if none are left. */
 function keepOnly(heard: Heard[], patch: Partial<IslandState>) {
   for (const key of heardAt.keys()) {
-    if (!heard.some((h) => h.key === key)) heardAt.delete(key)
+    if (heard.some((h) => h.key === key)) continue
+    heardAt.delete(key)
+    heardWall.delete(key)
   }
   if (heard.length === 0) {
     clearTimeout(heardTimer)
@@ -278,6 +297,7 @@ export const island = {
     // A late batch older than everything on a full card drops straight off.
     if (!heard.some((h) => h.key === item.key)) return
     heardAt.set(item.key, clock())
+    heardWall.set(item.key, Date.now())
     const page = Math.max(
       0,
       heard.findIndex((h) => h.key === shown),
@@ -379,7 +399,9 @@ export const island = {
 
   /**
    * Stop or restart the heard card's time. While a dialog covers the island
-   * the card can't be seen, so its items must not run out.
+   * the card can't be seen, so its items must not run out. Items heard more
+   * than two minutes ago by the wall clock drop off when it restarts, since
+   * the sermon has moved on.
    */
   pauseHeard(pause: boolean) {
     if (pause === paused) return
@@ -389,9 +411,18 @@ export const island = {
       clearTimeout(heardTimer)
       return
     }
-    pausedFor += Date.now() - pausedSince
+    const now = Date.now()
+    pausedFor += now - pausedSince
     paused = false
-    if (state.heard.length > 0) set({ hidesAt: arm() })
+    if (state.heard.length === 0) return
+    const heard = state.heard.filter((h) => now - (heardWall.get(h.key) ?? now) <= STALE_MS)
+    if (heard.length === state.heard.length) return set({ hidesAt: arm() })
+    if (heard.length === 0) return keepOnly(heard, {})
+    const at = heard.findIndex((h) => h.key === onScreen(state))
+    if (at !== -1) return keepOnly(heard, { page: at, hidesAt: arm() })
+    // The item on screen was stale. Move to the newest of the rest.
+    until = Math.max((heardAt.get(heard[0].key) ?? 0) + HEARD_MS, clock() + MIN_SHOWN_MS)
+    keepOnly(heard, { page: 0, hidesAt: arm(), said: onCard(heard[0], 0, heard.length) })
   },
 
   setProblem(problem: Omit<Problem, "open"> | null) {
@@ -418,6 +449,7 @@ export const island = {
     shownAt = 0
     notNow.clear()
     heardAt.clear()
+    heardWall.clear()
     newestSeq.clear()
     until = 0
     paused = false

@@ -470,8 +470,9 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
     })
     get().syncProgramToOutput()
   },
+  // Stops a held countdown too. The screens stay blank.
   stopCountdown: () => {
-    set({ programCountdown: null })
+    set({ programCountdown: null, preBlackCountdown: null })
     get().syncProgramToOutput()
   },
   toggleBlack: () => {

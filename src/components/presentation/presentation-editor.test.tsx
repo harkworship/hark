@@ -76,8 +76,32 @@ describe("PresentationEditor", () => {
     expect(slot?.textContent).toContain("Theme saved")
     // The editor's focus trap holds the keyboard, so the slot's Dismiss works from there.
     const dismiss = slot?.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]')
-    expect(dismiss?.className).not.toContain("modal-open:hidden")
+    expect(dismiss?.className).not.toContain("hidden")
     act(() => dismiss?.click())
     expect(editor?.querySelector('[data-slot="dialog-notices"]')).toBeNull()
+  })
+
+  it("dims the editor under a dialog opened over it, and shows notices in that dialog", () => {
+    act(() => usePresentationStore.getState().openNew())
+    // The test before saved a theme, which the deck now uses. Start from none.
+    act(() => usePresentationStore.setState({ activeThemeId: null }))
+    act(() => button("Save as theme").click())
+    act(() => island.notify({ tone: "error", title: "Could not save" }))
+
+    const z = (el: Element) => Number(/(?:^|\s)z-(\d+)(?:\s|$)/.exec(el.className)?.[1])
+    const editor = [...document.querySelectorAll('[role="dialog"]')].find((d) =>
+      d.textContent?.includes("Presentation Editor"),
+    )!
+    const naming = document.querySelector('[data-slot="dialog-content"]')!
+    expect(naming.textContent).toContain("Save theme")
+    const dim = document.querySelector('[data-slot="dialog-overlay"]')!
+    // The naming dialog's dim is on the editor's layer and later on the body, so it covers it.
+    expect(z(dim)).toBeGreaterThanOrEqual(z(editor))
+    expect(editor.compareDocumentPosition(dim) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // The notice shows in the dialog on top, not under its dim in the editor.
+    const shown = (d: Element) =>
+      d.querySelector<HTMLElement>('[data-slot="dialog-notices"]')?.hidden === false
+    expect(shown(naming)).toBe(true)
+    expect(shown(editor)).toBe(false)
   })
 })

@@ -5,7 +5,7 @@ import { usePresentationStore } from "@/stores/presentation-store"
 import { Button } from "@/components/ui/button"
 import { SaveIcon, TrashIcon, XIcon } from "lucide-react"
 import { Input } from "@/components/ui/input"
-import { DialogNotices } from "@/components/shell/island"
+import { DialogNotices } from "@/components/shell/notices"
 import { ThemeLibrary } from "@/components/broadcast/theme-library"
 import { DesignCanvas } from "@/components/broadcast/design-canvas"
 import { PropertiesPanel } from "@/components/broadcast/properties-panel"
@@ -61,7 +61,7 @@ export function ThemeDesigner() {
           aria-describedby={undefined}
         >
           <DialogPrimitive.Title className="sr-only">Theme Designer</DialogPrimitive.Title>
-          <DialogNotices />
+          <DialogNotices className="top-16" />
 
           <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-card px-4">
             <span className="text-xl font-semibold text-foreground">Theme Designer</span>

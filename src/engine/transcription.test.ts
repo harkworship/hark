@@ -261,6 +261,26 @@ describe("backend events", () => {
     )
   })
 
+  it("drops a voice translation command from the capture a mic switch stopped", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { settings, transcription, startEvents } = await load()
+    const { useBibleStore } = await import("@/stores/bible-store")
+    startEvents()
+    settings.setState({ audioDeviceId: "usb-1" })
+    await transcription.start()
+    const old = transcription.session()
+
+    settings.getState().setAudioDeviceId("usb-2")
+    await vi.waitFor(() => expect(transcription.session()).not.toBe(old))
+    useBibleStore.setState({ activeTranslationId: 1 })
+
+    // "read in NIV", heard by the old capture and sent as the switch landed.
+    emit("translation_command", { abbreviation: "NIV", translation_id: 3 }, old)
+    expect(useBibleStore.getState().activeTranslationId).toBe(1)
+    emit("translation_command", { abbreviation: "NIV", translation_id: 3 })
+    expect(useBibleStore.getState().activeTranslationId).toBe(3)
+  })
+
   it("moves a start still in flight to a mic picked meanwhile", async () => {
     const starts: Array<() => void> = []
     mockInvoke.mockImplementation((cmd: string) =>
