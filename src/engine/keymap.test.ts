@@ -40,32 +40,61 @@ describe("operator keys", () => {
     expect(take).toHaveBeenCalledTimes(1)
   })
 
-  it("lets a focused button have Space and Enter", () => {
-    const button = document.createElement("button")
-    document.body.appendChild(button)
-    press(button, { code: "Space", key: " " })
-    press(button, { code: "Enter", key: "Enter" })
+  /** What the webview does for Tab: keydown, focus moves, keyup. */
+  function tabTo(el: HTMLElement) {
+    press(document.activeElement ?? document.body, { key: "Tab" })
+    el.focus()
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keyup", { key: "Tab", bubbles: true }))
+  }
+
+  function button(): HTMLButtonElement {
+    const b = document.createElement("button")
+    document.body.appendChild(b)
+    return b
+  }
+
+  it("lets a button Tab moved to have Space and Enter", () => {
+    const b = button()
+    tabTo(b)
+    press(b, { code: "Space", key: " " })
+    press(b, { code: "Enter", key: "Enter" })
     expect(take).not.toHaveBeenCalled()
   })
 
-  it("takes on Space after a click left focus on a button, until Tab moves it", () => {
-    const button = document.createElement("button")
-    document.body.appendChild(button)
-    button.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+  it("takes on Space after a click left focus on a button, until Tab moves it there", () => {
+    const b = button()
+    b.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    b.focus()
     const space = new KeyboardEvent("keydown", {
       code: "Space",
       key: " ",
       bubbles: true,
       cancelable: true,
     })
-    button.dispatchEvent(space)
+    b.dispatchEvent(space)
     expect(take).toHaveBeenCalledTimes(1)
     // The webview would click the button for a Space it was let have.
     expect(space.defaultPrevented).toBe(true)
 
-    press(document.body, { key: "Tab" })
-    press(button, { code: "Space", key: " " })
+    b.blur()
+    tabTo(b)
+    press(b, { code: "Space", key: " " })
     expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("takes on Space when a closing dialog puts focus back on the button that opened it", () => {
+    const trigger = button()
+    trigger.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    trigger.focus()
+    // Inside the dialog the operator tabs between its controls.
+    const inDialog = button()
+    tabTo(inDialog)
+    // The dialog closes and hands focus back to its trigger.
+    inDialog.remove()
+    trigger.focus()
+    press(trigger, { code: "Space", key: " " })
+    press(trigger, { code: "Enter", key: "Enter" })
+    expect(take).toHaveBeenCalledTimes(2)
   })
 
   it("leaves arrows to an open menu", () => {

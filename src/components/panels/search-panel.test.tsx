@@ -75,7 +75,18 @@ describe("Bible panel navigation", () => {
     expect(document.activeElement).toBe(field)
   })
 
-  it("takes focus when the operator navigates", async () => {
+  it("keeps focus in the field when the operator's own navigation lands late", async () => {
+    act(() =>
+      useBibleStore.getState().setPendingNavigation({ bookNumber: 43, chapter: 3, verse: 1 }),
+    )
+    await settle()
+
+    expect(useBibleStore.getState().selectedVerse?.verse).toBe(1)
+    expect(document.activeElement).toBe(field)
+  })
+
+  it("takes focus when the operator navigates from outside a field", async () => {
+    field.blur()
     act(() =>
       useBibleStore.getState().setPendingNavigation({ bookNumber: 43, chapter: 3, verse: 16 }),
     )

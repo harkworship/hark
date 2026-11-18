@@ -27,15 +27,29 @@ const OWNS_KEYS =
 const PRESSABLE =
   'button,a[href],summary,[role="button"],[role="link"],[role="checkbox"],[role="switch"],[role="menuitem"],[role="option"],[role="tab"]'
 
-/** Focus last moved by a click, not by Tab. */
-let byPointer = false
+/**
+ * The element Tab last moved focus to. Only that element keeps Space and
+ * Enter. Focus left on a button by a click, or put back on a trigger when a
+ * dialog closes, goes to Take instead.
+ */
+let tabbedTo: Element | null = null
+let tabPending = false
+
+function onFocusIn(e: FocusEvent): void {
+  tabbedTo = tabPending && e.target instanceof Element ? e.target : null
+  tabPending = false
+}
 
 function onPointerDown(): void {
-  byPointer = true
+  tabPending = false
+}
+
+function onKeyUp(e: KeyboardEvent): void {
+  if (e.key === "Tab") tabPending = false
 }
 
 function onKeyDown(e: KeyboardEvent): void {
-  if (e.key === "Tab") byPointer = false
+  if (e.key === "Tab") tabPending = true
   // A focused widget (a menu trigger, say) already acted on this key.
   if (e.defaultPrevented) return
   const el = e.target instanceof Element ? e.target : null
@@ -50,7 +64,8 @@ function onKeyDown(e: KeyboardEvent): void {
   if (e.code === "Space" || e.key === "Enter") {
     // A button the operator tabbed to gets the key. Take must never fire as a
     // side effect of pressing it.
-    if (!byPointer && el?.closest(PRESSABLE)) return
+    const pressable = el?.closest(PRESSABLE)
+    if (pressable && (pressable === tabbedTo || pressable.contains(tabbedTo))) return
     e.preventDefault()
     if (!e.repeat) scheduleActions.commitLive()
     return
@@ -96,12 +111,17 @@ function onContextMenu(e: MouseEvent): void {
 
 export function startKeymap(): () => void {
   window.addEventListener("pointerdown", onPointerDown, true)
+  window.addEventListener("focusin", onFocusIn, true)
   window.addEventListener("keydown", onKeyDown)
+  window.addEventListener("keyup", onKeyUp)
   window.addEventListener("contextmenu", onContextMenu)
   return () => {
-    byPointer = false
+    tabbedTo = null
+    tabPending = false
     window.removeEventListener("pointerdown", onPointerDown, true)
+    window.removeEventListener("focusin", onFocusIn, true)
     window.removeEventListener("keydown", onKeyDown)
+    window.removeEventListener("keyup", onKeyUp)
     window.removeEventListener("contextmenu", onContextMenu)
   }
 }

@@ -69,6 +69,16 @@ function HighlightedText({ text, query }: { text: string; query: string }) {
 /** Stable empty selection set so an unselected chapter doesn't churn renders. */
 const NO_VERSES = new Set<number>()
 
+function isTextField(el: Element | null): boolean {
+  if (!(el instanceof HTMLElement)) return false
+  return (
+    el.tagName === "INPUT" ||
+    el.tagName === "TEXTAREA" ||
+    el.tagName === "SELECT" ||
+    el.isContentEditable
+  )
+}
+
 export function SearchPanel() {
   const [activeTab, setActiveTab] = useState<SearchTab>("book")
   const [selectedBook, setSelectedBook] = useState<Book | null>(null)
@@ -219,10 +229,11 @@ export function SearchPanel() {
               .getElementById(`verse-${target.id}`)
               ?.scrollIntoView({ behavior: "smooth", block: "center" })
           }
-          // Only the operator's own navigation cues, so only it takes focus.
-          // A detection must not pull focus out of a field being typed in,
-          // or the next Space would Take.
-          if (cue) panelRef.current?.focus()
+          // Only the operator's own navigation takes focus, and never out of a
+          // field being typed in. The quick box navigates while the operator is
+          // still typing, and a slow chapter load would otherwise move focus
+          // mid-word so the next Enter takes the half-typed verse.
+          if (cue && !isTextField(document.activeElement)) panelRef.current?.focus()
         })
         .catch(console.error)
         .finally(() => {
@@ -400,14 +411,6 @@ export function SearchPanel() {
         bookNumber: result.matchedBook.book_number,
         chapter: result.chapter,
         verse: result.verse,
-      })
-      // Navigation focuses the panel. Hand focus back to the box.
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          if (quickInputRef.current && document.activeElement !== quickInputRef.current) {
-            quickInputRef.current.focus()
-          }
-        })
       })
     },
     [books],
