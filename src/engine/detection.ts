@@ -7,6 +7,7 @@ import { useSettingsStore } from "@/stores/settings-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
 import type { DetectionResult, ReadingAdvance, Song, SongDetectionResult, Verse } from "@/types"
 import { all, on } from "./tauri"
+import { transcription } from "./transcription"
 
 /**
  * Counts batches that can stage something as they arrive. Lookups finish out
@@ -55,9 +56,12 @@ function isStageable(d: DetectionResult): boolean {
 /** Handle a detection batch: stage the top direct hit to Preview and auto-queue. */
 export async function handleDetections(detections: DetectionResult[]): Promise<void> {
   const batch = detections.some(isStageable) ? ++heard : heard
+  const session = transcription.session()
   const resolved = await Promise.all(
     detections.map(async (d) => ({ d, verse: await resolveDetectionVerse(d) })),
   )
+  // Heard in a transcription that has since stopped: nothing may stage or queue.
+  if (session !== transcription.session()) return
   const newest = batch === heard
 
   // Stage the top direct hit into Preview (and auto-take if hands-off mode is on).
@@ -68,6 +72,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
       bookNumber: direct.d.book_number,
       chapter: direct.d.chapter,
       verse: direct.d.verse,
+      cue: false,
     })
     const { autoTake, confidenceThreshold } = useSettingsStore.getState()
     // Publish only what the backend marked auto-queueable, as songs do. A
@@ -129,6 +134,7 @@ async function resolveDetectionSong(d: SongDetectionResult): Promise<Song | null
 export async function handleSongDetections(detections: SongDetectionResult[]): Promise<void> {
   if (detections.length === 0) return
   const batch = ++heard
+  const session = transcription.session()
 
   // The backend builds the array, but sort defensively so the top hit is the
   // highest-confidence one and stages into Preview.
@@ -144,6 +150,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
     }),
   )
 
+  if (session !== transcription.session()) return
   const newest = batch === heard
 
   // Stage the top hit into Preview (and auto-take if hands-off mode is on).
@@ -197,6 +204,7 @@ function handleReadingAdvance(advance: ReadingAdvance): void {
     bookNumber: advance.book_number,
     chapter: advance.chapter,
     verse: advance.verse,
+    cue: false,
   })
   if (useSettingsStore.getState().autoTake) scheduleActions.commitLive()
 }

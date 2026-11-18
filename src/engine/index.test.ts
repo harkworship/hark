@@ -15,6 +15,7 @@ vi.mock("./countdown", () => ({ startCountdownWatch: () => () => {} }))
 vi.mock("./program-video", () => ({ startProgramVideo: () => () => {} }))
 vi.mock("./tauri", () => ({
   on: () => () => {},
+  reportListenFailures: (_: unknown, run: () => unknown) => run(),
   all: (fns: (() => void)[]) => () => fns.forEach((f) => f()),
 }))
 vi.mock("@/hooks/use-presentations", () => ({ refreshRenderedDeck: () => {} }))

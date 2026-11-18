@@ -134,13 +134,16 @@ export function SearchPanel() {
       .loadBooks()
       .then(() => {
         const last = useBibleStore.getState().selectedVerse
-        useBibleStore
-          .getState()
-          .setPendingNavigation(
-            last
-              ? { bookNumber: last.book_number, chapter: last.chapter, verse: last.verse }
-              : { bookNumber: 1, chapter: 1, verse: 1 },
-          )
+        useBibleStore.getState().setPendingNavigation(
+          last
+            ? {
+                bookNumber: last.book_number,
+                chapter: last.chapter,
+                verse: last.verse,
+                cue: false,
+              }
+            : { bookNumber: 1, chapter: 1, verse: 1, cue: false },
+        )
       })
       .catch(console.error)
   }, [])
@@ -190,7 +193,7 @@ export function SearchPanel() {
         return
       }
 
-      const { bookNumber, chapter: navChapter, verse: navVerse } = pendingNavigation
+      const { bookNumber, chapter: navChapter, verse: navVerse, cue = true } = pendingNavigation
       const pendingKey = `${bookNumber}:${navChapter}:${navVerse}`
       if (pendingKey === lastHandledKey) return
 
@@ -210,7 +213,8 @@ export function SearchPanel() {
           const target = verses.find((v) => v.verse === navVerse)
           if (target) {
             setSelectedVerseId(target.id)
-            bibleActions.selectVerse(target)
+            if (cue) bibleActions.selectVerse(target)
+            else useBibleStore.getState().selectVerse(target)
             document
               .getElementById(`verse-${target.id}`)
               ?.scrollIntoView({ behavior: "smooth", block: "center" })

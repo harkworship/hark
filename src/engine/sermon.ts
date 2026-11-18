@@ -22,8 +22,8 @@ export function wordCount(text: string): number {
 }
 
 let inFlight = false
-/** True when the sermon toggle started listening, so turning it off stops it again. */
-let startedListening = false
+/** The transcription session the Sermon toggle started, so turning it off stops only that one. */
+let owned: number | null = null
 
 async function summarize(force: boolean): Promise<void> {
   if (inFlight) return
@@ -45,6 +45,9 @@ async function summarize(force: boolean): Promise<void> {
 
   inFlight = true
   store.setStatus("updating")
+  // A reply for a transcription that has since ended belongs to the old sermon.
+  const session = transcription.session()
+  const current = () => session === transcription.session()
   try {
     const result = await invoke<SummaryResult>("summarize_transcript", {
       transcript,
@@ -52,8 +55,10 @@ async function summarize(force: boolean): Promise<void> {
       model: summaryModel,
       apiKey: openrouterApiKey,
     })
+    if (!current()) return
     useSermonSummaryStore.getState().applyResult(result.text, result.paragraphs, words, Date.now())
   } catch (e) {
+    if (!current()) return
     useSermonSummaryStore.getState().setError(String(e))
     notify.error("Sermon summary failed", { detail: String(e) })
   } finally {
@@ -67,21 +72,22 @@ export const sermon = {
   /** One click listens, transcribes and summarizes. */
   toggle(): void {
     const { enabled, setEnabled } = useSermonSummaryStore.getState()
-    const listening = useTranscriptStore.getState().isTranscribing
+    const { isTranscribing, connectionStatus } = useTranscriptStore.getState()
     if (!enabled) {
       setEnabled(true)
-      if (!listening) {
-        startedListening = true
+      // A start already on its way belongs to whoever began it.
+      if (!isTranscribing && connectionStatus !== "connecting") {
         void transcription.start()
+        owned = transcription.session()
       }
       return
     }
     setEnabled(false)
-    // A transcription the operator started by hand keeps running. One Sermon
-    // started is stopped even while it is still connecting, or the late
-    // start would leave the microphone on with Sermon off.
-    if (startedListening) void transcription.stop()
-    startedListening = false
+    // Stop the session Sermon started, even while it is still connecting, or
+    // the late start would leave the microphone on with Sermon off. Once that
+    // session has ended, any transcription running now was started by hand.
+    if (owned !== null && owned === transcription.session()) void transcription.stop()
+    owned = null
   },
 
   /** Put the summary into the schedule as a deck, refreshing it if it is already there. */

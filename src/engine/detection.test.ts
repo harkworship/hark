@@ -3,6 +3,7 @@ import type { DetectionResult, Verse } from "@/types"
 import { useBibleStore } from "@/stores/bible-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { handleDetections } from "./detection"
+import { transcription } from "./transcription"
 
 const pending = new Map<number, (v: Verse | null) => void>()
 
@@ -74,5 +75,23 @@ describe("handleDetections", () => {
     await direct
 
     expect(useBibleStore.getState().pendingNavigation?.verse).toBe(16)
+  })
+
+  it("drops a batch whose transcription stopped while its verse was looked up", async () => {
+    const late = handleDetections([detection(16)])
+    await transcription.stop()
+    pending.get(16)!(verse(16))
+    await late
+
+    expect(useBibleStore.getState().pendingNavigation).toBeNull()
+    expect(useScheduleStore.getState().items).toEqual([])
+  })
+
+  it("moves the Bible panel to a detection without cueing it again", async () => {
+    const batch = handleDetections([detection(16)])
+    pending.get(16)!(verse(16))
+    await batch
+
+    expect(useBibleStore.getState().pendingNavigation).toMatchObject({ verse: 16, cue: false })
   })
 })

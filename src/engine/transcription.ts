@@ -24,6 +24,12 @@ const NOT_RUNNING_ERROR = "Transcription is not running"
 let session = 0
 
 export const transcription = {
+  /**
+   * The current session. Work that waits on the backend checks it afterwards:
+   * if it changed, the transcription that work came from has ended.
+   */
+  session: () => session,
+
   async start(): Promise<void> {
     const transcript = useTranscriptStore.getState()
     // A second click while one start is in flight would race it.

@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event"
 import { followState, hideSelf } from "@/lib/screens"
 import type { BroadcastTheme, CountdownState, VerseRenderData } from "@/types/broadcast"
 import type { MediaItem, Slide, TextElement } from "@/types"
+import { formatRemaining } from "@/lib/countdown"
 import { wrapText } from "@/lib/verse-renderer"
 import { NdiCanvasCapturer } from "@/lib/ndi-capture"
 import { getNdiStatus, NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "@/lib/ndi-status"
@@ -19,13 +20,6 @@ interface LivePayload {
 interface StageCurrent {
   label: string
   text: string
-}
-
-function formatRemaining(ms: number): string {
-  const total = Math.max(0, Math.round(ms / 1000))
-  const m = Math.floor(total / 60)
-  const s = total % 60
-  return `${m}:${String(s).padStart(2, "0")}`
 }
 
 /** Reduce the live payload to what the presenter needs to read. */

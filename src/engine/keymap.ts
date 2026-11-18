@@ -14,8 +14,10 @@ import { useUiStore } from "@/stores/ui-store"
  *   ?              shortcut sheet
  *
  * Fields, menus, lists, tabs, sliders, dialogs, the editor and the theme
- * designer keep their own keys. Space and Enter on a focused button press the
- * button and never Take, and held keys don't repeat Take or Black.
+ * designer keep their own keys. Space and Enter on a button reached with Tab
+ * press the button and never Take. A button that only has focus because it was
+ * clicked does not keep the keys, so Space after a click still Takes. Held keys
+ * don't repeat Take or Black.
  */
 /** Widgets that handle their own keys: menus, lists, tabs, sliders and open dialogs. */
 const OWNS_KEYS =
@@ -25,7 +27,15 @@ const OWNS_KEYS =
 const PRESSABLE =
   'button,a[href],summary,[role="button"],[role="link"],[role="checkbox"],[role="switch"],[role="menuitem"],[role="option"],[role="tab"]'
 
+/** Focus last moved by a click, not by Tab. */
+let byPointer = false
+
+function onPointerDown(): void {
+  byPointer = true
+}
+
 function onKeyDown(e: KeyboardEvent): void {
+  if (e.key === "Tab") byPointer = false
   // A focused widget (a menu trigger, say) already acted on this key.
   if (e.defaultPrevented) return
   const el = e.target instanceof Element ? e.target : null
@@ -38,8 +48,9 @@ function onKeyDown(e: KeyboardEvent): void {
   if (e.metaKey || e.ctrlKey || e.altKey) return
 
   if (e.code === "Space" || e.key === "Enter") {
-    // A focused button gets the key. Take must never fire as a side effect.
-    if (el?.closest(PRESSABLE)) return
+    // A button the operator tabbed to gets the key. Take must never fire as a
+    // side effect of pressing it.
+    if (!byPointer && el?.closest(PRESSABLE)) return
     e.preventDefault()
     if (!e.repeat) scheduleActions.commitLive()
     return
@@ -84,9 +95,12 @@ function onContextMenu(e: MouseEvent): void {
 }
 
 export function startKeymap(): () => void {
+  window.addEventListener("pointerdown", onPointerDown, true)
   window.addEventListener("keydown", onKeyDown)
   window.addEventListener("contextmenu", onContextMenu)
   return () => {
+    byPointer = false
+    window.removeEventListener("pointerdown", onPointerDown, true)
     window.removeEventListener("keydown", onKeyDown)
     window.removeEventListener("contextmenu", onContextMenu)
   }

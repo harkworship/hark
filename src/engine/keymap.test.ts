@@ -48,6 +48,26 @@ describe("operator keys", () => {
     expect(take).not.toHaveBeenCalled()
   })
 
+  it("takes on Space after a click left focus on a button, until Tab moves it", () => {
+    const button = document.createElement("button")
+    document.body.appendChild(button)
+    button.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    const space = new KeyboardEvent("keydown", {
+      code: "Space",
+      key: " ",
+      bubbles: true,
+      cancelable: true,
+    })
+    button.dispatchEvent(space)
+    expect(take).toHaveBeenCalledTimes(1)
+    // The webview would click the button for a Space it was let have.
+    expect(space.defaultPrevented).toBe(true)
+
+    press(document.body, { key: "Tab" })
+    press(button, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
   it("leaves arrows to an open menu", () => {
     const menu = document.createElement("div")
     menu.setAttribute("role", "menu")

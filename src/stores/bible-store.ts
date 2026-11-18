@@ -8,6 +8,12 @@ interface PendingNavigation {
   bookNumber: number
   chapter: number
   verse: number
+  /**
+   * False when the verse is already in Preview, or must not go there. The
+   * panel then only shows it, so a late chapter load cannot cue it again over
+   * something newer.
+   */
+  cue?: boolean
 }
 
 interface BibleState {

@@ -6,7 +6,7 @@ import { startOutputEvents } from "./outputs"
 import { startProgramVideo } from "./program-video"
 import { startRemote } from "./remote"
 import { startSermonLoop } from "./sermon"
-import { all, on } from "./tauri"
+import { all, on, reportListenFailures } from "./tauri"
 import { startTranscriptionEvents } from "./transcription"
 
 export { notify } from "./notify"
@@ -37,15 +37,15 @@ const parts: Record<string, () => () => void> = {
  * Called once from main.tsx after the stores hydrate. React components only
  * read stores and call actions.
  *
- * Parts start one by one, so one that throws is reported through `failed`
- * and the rest still run.
+ * Parts start one by one, so one that throws, or whose backend listener
+ * fails to register, is reported through `failed` and the rest still run.
  */
 export function startEngine(failed: (part: string, error: unknown) => void): () => void {
   if (stop) return stop
   const started: (() => void)[] = []
   for (const [name, start] of Object.entries(parts)) {
     try {
-      started.push(start())
+      started.push(reportListenFailures((e) => failed(name, e), start))
     } catch (e) {
       failed(name, e)
     }
