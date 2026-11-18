@@ -1971,6 +1971,136 @@ dependencies = [
 ]
 
 [[package]]
+name = "hark"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "crossbeam-channel",
+ "dotenvy",
+ "fontdb",
+ "hark-api",
+ "hark-audio",
+ "hark-bible",
+ "hark-broadcast",
+ "hark-detection",
+ "hark-notes",
+ "hark-stt",
+ "log",
+ "quick-xml 0.36.2",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-fs",
+ "tauri-plugin-global-shortcut",
+ "tauri-plugin-log",
+ "tauri-plugin-store",
+ "tokio",
+ "uuid",
+ "zip",
+]
+
+[[package]]
+name = "hark-api"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "log",
+ "rosc",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+ "tower-http",
+]
+
+[[package]]
+name = "hark-audio"
+version = "0.1.0"
+dependencies = [
+ "cpal",
+ "crossbeam-channel",
+ "log",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "hark-bible"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "hark-broadcast"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "libloading 0.8.9",
+ "log",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "hark-detection"
+version = "0.1.0"
+dependencies = [
+ "aho-corasick",
+ "bytemuck",
+ "env_logger",
+ "hark-bible",
+ "log",
+ "lru",
+ "ndarray 0.16.1",
+ "ort",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokenizers",
+]
+
+[[package]]
+name = "hark-notes"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+]
+
+[[package]]
+name = "hark-stt"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "crossbeam-channel",
+ "futures-util",
+ "hark-audio",
+ "log",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-tungstenite",
+ "url",
+ "whisper-rs",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4144,136 +4274,6 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "windows-sys 0.60.2",
-]
-
-[[package]]
-name = "hark"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "crossbeam-channel",
- "dotenvy",
- "fontdb",
- "log",
- "quick-xml 0.36.2",
- "hark-api",
- "hark-audio",
- "hark-bible",
- "hark-broadcast",
- "hark-detection",
- "hark-notes",
- "hark-stt",
- "serde",
- "serde_json",
- "sysinfo",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-fs",
- "tauri-plugin-global-shortcut",
- "tauri-plugin-log",
- "tauri-plugin-store",
- "tokio",
- "uuid",
- "zip",
-]
-
-[[package]]
-name = "hark-api"
-version = "0.1.0"
-dependencies = [
- "axum",
- "log",
- "rosc",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
- "tokio",
- "tower-http",
-]
-
-[[package]]
-name = "hark-audio"
-version = "0.1.0"
-dependencies = [
- "cpal",
- "crossbeam-channel",
- "log",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
-]
-
-[[package]]
-name = "hark-bible"
-version = "0.1.0"
-dependencies = [
- "log",
- "rusqlite",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
-]
-
-[[package]]
-name = "hark-broadcast"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "libloading 0.8.9",
- "log",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
-]
-
-[[package]]
-name = "hark-detection"
-version = "0.1.0"
-dependencies = [
- "aho-corasick",
- "bytemuck",
- "env_logger",
- "log",
- "lru",
- "ndarray 0.16.1",
- "ort",
- "hark-bible",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
- "tokenizers",
-]
-
-[[package]]
-name = "hark-notes"
-version = "0.1.0"
-dependencies = [
- "log",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
- "tokio",
-]
-
-[[package]]
-name = "hark-stt"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "crossbeam-channel",
- "futures-util",
- "log",
- "reqwest 0.12.28",
- "hark-audio",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
- "tokio",
- "tokio-tungstenite",
- "url",
- "whisper-rs",
 ]
 
 [[package]]
