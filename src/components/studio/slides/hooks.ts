@@ -26,6 +26,14 @@ export function useSelected(): SlideElement[] {
   )
 }
 
+/** The type of the first selected element, so a caller re-renders only when that changes. */
+export function useFirstSelectedType(): SlideElement["type"] | null {
+  return usePresentationStore((s) => {
+    const id = s.selectedIds[0]
+    return id ? (editable(s).find((e) => e.id === id)?.type ?? null) : null
+  })
+}
+
 /** The slide being edited. Null in master mode. */
 export function useActiveSlide(): Slide | null {
   return usePresentationStore((s) =>

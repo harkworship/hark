@@ -65,6 +65,20 @@ export function focusCanvas() {
   document.querySelector<HTMLElement>("[data-studio-canvas]")?.focus({ preventScroll: true })
 }
 
+/**
+ * After something that removes the focused control (a delete from a toolbar or
+ * menu), put focus back on the canvas once the old control has gone. The
+ * dialog's focus trap catches a lost focus on the studio itself, so that
+ * counts as lost too.
+ */
+export function refocusIfLost() {
+  requestAnimationFrame(() => {
+    const a = document.activeElement
+    if (!a || a === document.body || !a.isConnected || a.matches("[data-studio-root]"))
+      focusCanvas()
+  })
+}
+
 export function editText(id: string) {
   const el = currentElements().find((e) => e.id === id)
   if (!el || el.type !== "text" || el.locked) return
@@ -141,6 +155,7 @@ export const act = {
     if (gone.size === 0) return
     commit((els) => els.filter((e) => !gone.has(e.id)))
     ps().setSelection([])
+    refocusIfLost()
   },
   group() {
     if (ids().length < 2) return

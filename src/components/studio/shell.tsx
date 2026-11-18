@@ -97,6 +97,8 @@ export function StudioTopBar({
     <Button
       onClick={onDone}
       disabled={!!doneDisabledReason}
+      // The Booth canvas is darker, so a held Done gets a lighter label to stay readable.
+      className="booth:disabled:border-control-line booth:disabled:text-field-edge"
       aria-describedby={doneDisabledReason ? "studio-done-why" : undefined}
     >
       <CheckIcon />
@@ -477,7 +479,7 @@ export const ToolButton = function ToolButton({
   const btn = (
     <button
       type="button"
-      aria-label={children ? undefined : label}
+      aria-label={label}
       aria-pressed={pressed}
       {...props}
       className={cn(

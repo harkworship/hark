@@ -5,8 +5,8 @@ import { usePresentationStore } from "@/stores/presentation-store"
 /**
  * Mount a heavy component the first time `open` turns true, then keep it
  * mounted so closing still animates and reopening is instant. Until then the
- * browser never downloads or parses its code, such as fabric, moveable and
- * selecto.
+ * browser never downloads or parses its code: the Studio, and the theme
+ * designer with fabric and moveable.
  */
 function onFirstOpen(useOpen: () => boolean, load: () => Promise<ComponentType>) {
   const Component = lazy(() => load().then((c) => ({ default: c })))
@@ -23,9 +23,9 @@ function onFirstOpen(useOpen: () => boolean, load: () => Promise<ComponentType>)
   }
 }
 
-export const PresentationEditor = onFirstOpen(
+export const SlidesStudio = onFirstOpen(
   () => usePresentationStore((s) => s.isEditorOpen),
-  () => import("@/components/studio/slides/slides-studio").then((m) => m.PresentationEditor),
+  () => import("@/components/studio/slides/slides-studio").then((m) => m.SlidesStudio),
 )
 
 export const ThemeDesigner = onFirstOpen(

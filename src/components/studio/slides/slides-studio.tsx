@@ -3,7 +3,7 @@
  * bar, the library rail and drawer, the stage with its floating toolbar and
  * page strip, and a side panel for deep settings.
  */
-import { useCallback, useState } from "react"
+import { useCallback, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import {
   ImageIcon,
@@ -23,9 +23,11 @@ import { StudioSidePanel } from "./panels"
 import { StudioLibrary } from "./library"
 import { keepTemplate, leaveTemplate } from "./template-preview"
 import { PageStrip } from "./page-strip"
+import { act, refocusIfLost } from "./actions"
 import { SlideGrid } from "./grid"
 import { DeckPreview } from "./preview"
-import { stepZoom, studioUi, useStudioUi, type LibraryTab } from "./studio-ui"
+import { useFirstSelectedType } from "./hooks"
+import { stepZoom, studioUi, useStudioUi, type LibraryTab, type SidePanel } from "./studio-ui"
 
 const ps = () => usePresentationStore.getState()
 
@@ -81,9 +83,35 @@ function startStudio(): () => void {
   }
 }
 
-/** Keys the whole studio answers, when the canvas or a field hasn't taken them. */
-function onStudioKey(e: KeyboardEvent) {
-  if (e.defaultPrevented || isTextField(e.target)) return
+/**
+ * Esc backs out one step at a time: a template on trial, then a crop, then
+ * the side panel, then the grid. It never closes the studio. Returns false
+ * when there was nothing left to back out of.
+ */
+function backOut(): boolean {
+  const ui = studioUi.get()
+  if (ui.templatePreview) leaveTemplate()
+  else if (ui.crop) act.cancelCrop()
+  else if (ui.panel) studioUi.set({ panel: null })
+  else if (ui.view === "grid") studioUi.set({ view: "canvas" })
+  else return false
+  refocusIfLost()
+  return true
+}
+
+/**
+ * Keys the whole studio answers. This runs after the canvas, grid, strip and
+ * fields have had their turn, so anything they handled has stopped here.
+ */
+function onStudioKey(e: ReactKeyboardEvent<HTMLDivElement>) {
+  // Menus and popovers sit outside the studio in the page; their keys are theirs.
+  if (!e.currentTarget.contains(e.target as Node) || isTextField(e.target)) return
+  // The dialog marks every Esc as handled so it never closes, so Esc skips that check.
+  if (e.key === "Escape") {
+    if (backOut()) e.preventDefault()
+    return
+  }
+  if (e.defaultPrevented) return
   const mod = e.ctrlKey || e.metaKey
   const key = e.key.toLowerCase()
   const ui = studioUi.get()
@@ -103,23 +131,40 @@ function onStudioKey(e: KeyboardEvent) {
   } else if (mod && key === "0") {
     e.preventDefault()
     studioUi.set({ zoom: null })
-  } else if (e.key === "Escape") {
-    // Esc backs out one step at a time and never closes the studio.
-    if (ui.templatePreview) leaveTemplate()
-    else if (ui.crop) studioUi.set({ crop: null })
-    else if (ui.panel) studioUi.set({ panel: null })
-    else if (ui.view === "grid") studioUi.set({ view: "canvas" })
-    else return
-    e.preventDefault()
   }
 }
 
-function useHints(): [string, string][] {
+type Hint = [string, string]
+
+const PANEL_HINTS: Partial<Record<SidePanel, Hint[]>> = {
+  animate: [
+    ["Click", "Choose a preset"],
+    ["Esc", "Close"],
+  ],
+  transition: [
+    ["Click", "Choose a transition"],
+    ["Esc", "Close"],
+  ],
+  filters: [
+    ["Click", "Apply this look"],
+    ["Esc", "Close"],
+  ],
+  position: [
+    ["Shift", "Free resize"],
+    ["Alt", "From centre"],
+    ["Arrow keys", "Nudge 1 px"],
+  ],
+}
+
+/** The hint row under the slide: what the keys and mouse do right now. */
+function useHints(): Hint[] {
   const crop = useStudioUi((s) => !!s.crop)
-  const preview = useStudioUi((s) => s.templatePreview)
+  const preview = useStudioUi((s) => !!s.templatePreview)
   const editing = useStudioUi((s) => !!s.editingTextId)
   const menuOpen = useStudioUi((s) => s.menuOpen)
-  const hasSel = usePresentationStore((s) => s.selectedIds.length > 0)
+  const panel = useStudioUi((s) => s.panel)
+  const picked = usePresentationStore((s) => s.selectedIds.length)
+  const firstType = useFirstSelectedType()
   const slideNo = usePresentationStore(
     (s) => (s.draft?.slides.findIndex((x) => x.id === s.activeSlideId) ?? -1) + 1,
   )
@@ -133,6 +178,7 @@ function useHints(): [string, string][] {
   if (preview)
     return [
       ["Click", `Use on slide ${slideNo}`],
+      ["Shift-click", "Add as new slide"],
       ["Esc", "Go back"],
     ]
   if (editing)
@@ -141,17 +187,33 @@ function useHints(): [string, string][] {
       ["Ctrl I", "Italic"],
       ["Esc", "Stop typing"],
     ]
-  if (hasSel)
+  if (panel && PANEL_HINTS[panel]) return PANEL_HINTS[panel]
+  if (picked > 1)
     return [
+      ["Shift-click", "Add to selection"],
+      [KEY.group, "Group"],
+      ["Esc", "Clear selection"],
+    ]
+  if (picked === 1)
+    return [
+      firstType === "text"
+        ? ["Double-click", "Edit text"]
+        : firstType === "image"
+          ? ["Double-click", "Crop photo"]
+          : [KEY.duplicate, "Duplicate"],
       ["Arrow keys", "Nudge 1 px"],
-      [KEY.duplicate, "Duplicate"],
       ["Right-click", "More options"],
     ]
   return [
-    ["Double-click", "Edit text"],
+    ["Shift-click", "Add to selection"],
     ["Drag", "Select several"],
     ["Right-click", "More options"],
   ]
+}
+
+/** Its own component so a change of hint doesn't re-render the stage. */
+function StageHints() {
+  return <HintRow hints={useHints()} />
 }
 
 /** The bar that replaces the toolbar while a template is on trial. */
@@ -170,10 +232,22 @@ function TemplateBar() {
       <span className="text-[14px] text-text">
         Previewing · <span className="font-semibold">{preview.name}</span>
       </span>
-      <Button className="ml-3" onClick={keepTemplate}>
+      <Button
+        className="ml-3"
+        onClick={() => {
+          keepTemplate()
+          refocusIfLost()
+        }}
+      >
         Use on slide {slideNo}
       </Button>
-      <Button variant="ghost" onClick={leaveTemplate}>
+      <Button
+        variant="ghost"
+        onClick={() => {
+          leaveTemplate()
+          refocusIfLost()
+        }}
+      >
         Go back
       </Button>
     </div>
@@ -187,21 +261,20 @@ function Stage() {
     (s) => s.draft?.slides.findIndex((x) => x.id === s.activeSlideId) ?? -1,
   )
   const previewing = useStudioUi((s) => !!s.templatePreview)
-  const hints = useHints()
   return (
     <main
       aria-label="Slide"
       className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-card bg-surface"
     >
-      <div className="flex h-[72px] shrink-0 items-center justify-center px-4">
+      <div className="grid h-[72px] shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4">
+        <span className="truncate pl-2 text-[13px] text-text-2">
+          {masterMode ? "Master · behind every slide" : `Slide ${index + 1} of ${count}`}
+        </span>
         {previewing ? <TemplateBar /> : <ContextToolbar />}
       </div>
       <SlidesCanvas />
-      <div className="flex h-9 shrink-0 items-center justify-between gap-4 px-6">
-        <HintRow hints={hints} />
-        <span className="shrink-0 text-[13px] text-text-2">
-          {masterMode ? "Master · behind every slide" : `Slide ${index + 1} of ${count}`}
-        </span>
+      <div className="flex h-9 shrink-0 items-center px-6">
+        <StageHints />
       </div>
       <PageStrip />
     </main>
@@ -221,8 +294,8 @@ function statusLine(slides: { hidden?: boolean }[], masterMode: boolean): string
 export function SlidesStudio() {
   const isOpen = usePresentationStore((s) => s.isEditorOpen)
   const title = usePresentationStore((s) => s.draft?.title ?? "")
-  const slides = usePresentationStore((s) => s.draft?.slides)
-  const masterMode = usePresentationStore((s) => s.masterMode)
+  // A string, so edits inside a slide don't re-render the whole studio.
+  const status = usePresentationStore((s) => statusLine(s.draft?.slides ?? [], s.masterMode))
   const canUndo = usePresentationStore((s) => s.past.length > 0)
   const canRedo = usePresentationStore((s) => s.future.length > 0)
   const view = useStudioUi((s) => s.view)
@@ -236,12 +309,7 @@ export function SlidesStudio() {
 
   const contentRef = useCallback((node: HTMLDivElement | null) => {
     if (!node) return
-    const stop = startStudio()
-    node.addEventListener("keydown", onStudioKey)
-    return () => {
-      node.removeEventListener("keydown", onStudioKey)
-      stop()
-    }
+    return startStudio()
   }, [])
 
   const close = () => {
@@ -266,6 +334,7 @@ export function SlidesStudio() {
       <DialogPrimitive.Portal>
         <DialogPrimitive.Content
           ref={contentRef}
+          data-studio-root
           aria-describedby={undefined}
           className="fixed inset-0 z-50 flex flex-col bg-canvas text-text outline-none"
           onOpenAutoFocus={(e) => {
@@ -273,12 +342,13 @@ export function SlidesStudio() {
             studioUi.reset()
           }}
           onEscapeKeyDown={(e) => e.preventDefault()}
+          onKeyDown={onStudioKey}
         >
           <DialogPrimitive.Title className="sr-only">Slides studio</DialogPrimitive.Title>
           <StudioTopBar
             name={title}
             onRename={(name) => ps().setTitle(name)}
-            status={statusLine(slides ?? [], masterMode)}
+            status={status}
             onBack={back}
             canUndo={canUndo}
             canRedo={canRedo}
@@ -315,6 +385,3 @@ export function SlidesStudio() {
     </DialogPrimitive.Root>
   )
 }
-
-/** Kept under the old name so the lazy loader and App need no other change. */
-export { SlidesStudio as PresentationEditor }

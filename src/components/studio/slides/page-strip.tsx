@@ -261,6 +261,7 @@ export function PageStrip() {
   const [drag, setDrag] = useState<string | null>(null)
   const [gap, setGap] = useState<number | null>(null)
   const [edges, setEdges] = useState({ left: false, right: false })
+  const [said, setSaid] = useState("")
 
   // Show the scroll arrows only when there is more to see that way.
   const scrollRef = useCallback((node: HTMLDivElement | null) => {
@@ -297,7 +298,10 @@ export function PageStrip() {
     if (dir) {
       e.preventDefault()
       if (e.altKey) {
-        ps().moveSlides([id], shiftIndex(slides, [id], dir))
+        const to = shiftIndex(slides, [id], dir)
+        ps().moveSlides([id], to)
+        const at = ps().draft?.slides.findIndex((x) => x.id === id) ?? -1
+        setSaid(`Moved to position ${at + 1}`)
         focusSlide(id)
         return
       }
@@ -402,23 +406,20 @@ export function PageStrip() {
         <button
           type="button"
           onClick={() => ps().insertSlide(masterMode ? null : activeSlideId)}
-          className="flex h-[74px] w-[74px] shrink-0 flex-col items-center justify-center gap-1 rounded-[10px] border border-dashed border-hairline text-[12px] text-text-2 outline-none hover:bg-control focus-visible:shadow-focus"
+          className="flex h-[74px] w-[74px] shrink-0 flex-col items-center justify-center gap-1 rounded-[10px] border border-dashed border-control-line text-[12px] text-text-2 outline-none hover:bg-control focus-visible:shadow-focus"
         >
           <PlusIcon className="size-4" aria-hidden />
           Add slide
         </button>
       </Tip>
-      <Tip label="See every slide">
-        <Button
-          variant="secondary"
-          size="icon-sm"
-          aria-label="Grid view"
-          onClick={() => studioUi.set({ view: "grid" })}
-        >
-          <LayoutGridIcon />
-        </Button>
-      </Tip>
+      <Button variant="secondary" size="sm" onClick={() => studioUi.set({ view: "grid" })}>
+        <LayoutGridIcon />
+        Grid view
+      </Button>
       <CanvasZoom />
+      <span className="sr-only" role="status">
+        {said}
+      </span>
     </div>
   )
 }

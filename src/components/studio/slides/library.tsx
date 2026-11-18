@@ -84,11 +84,16 @@ function TemplateTile({ t, master }: { t: SlideTemplate; master: SlideMaster }) 
     [t, master],
   )
   const on = useStudioUi((s) => s.templatePreview?.name === t.name)
+  const addAsSlide = () => {
+    const s = ps()
+    if (!s.draft) return
+    s.insertSlide(s.activeSlideId, templateSlide(t, s.draft.master))
+  }
   return (
     <div className="group relative">
       <button
         type="button"
-        onClick={() => previewTemplate(t)}
+        onClick={(e) => (e.shiftKey ? addAsSlide() : previewTemplate(t))}
         aria-pressed={on}
         aria-label={`Try ${t.name} on this slide`}
         className={cn(
@@ -103,11 +108,7 @@ function TemplateTile({ t, master }: { t: SlideTemplate; master: SlideMaster }) 
         <button
           type="button"
           aria-label={`Add ${t.name} as a new slide`}
-          onClick={() => {
-            const s = ps()
-            if (!s.draft) return
-            s.insertSlide(s.activeSlideId, templateSlide(t, s.draft.master))
-          }}
+          onClick={addAsSlide}
           className="absolute top-1.5 right-1.5 flex size-8 items-center justify-center rounded-full bg-chalk text-ink opacity-0 shadow-lifted outline-none group-hover:opacity-100 focus-visible:opacity-100 focus-visible:shadow-focus"
         >
           <PlusIcon className="size-4" />
@@ -124,7 +125,7 @@ function TemplatesTab() {
   if (masterMode) return <Helper>Templates fill a slide. Leave the master to use them.</Helper>
   return (
     <>
-      <Helper>Click to try one on this slide. The + adds it as a new slide.</Helper>
+      <Helper>Click to try one on this slide. Shift-click or the + adds it as a new slide.</Helper>
       <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-4">
         {TEMPLATES.map((t) => (
           <TemplateTile key={t.id} t={t} master={master} />

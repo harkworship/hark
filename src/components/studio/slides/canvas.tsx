@@ -514,6 +514,8 @@ export function SlidesCanvas() {
     }
     const cmd = canvasCommand(e)
     if (!cmd) return
+    // A template on trial or an open panel goes first; the studio backs out of those.
+    if (cmd.kind === "escape" && (ui.templatePreview || ui.panel)) return
     if (cmd.kind === "cycle") {
       // Tab walks through the items in stacking order. Past either end the
       // selection clears and Tab moves on, so the keyboard can leave the canvas.
@@ -613,9 +615,7 @@ export function SlidesCanvas() {
                         else nodes.current.delete(el.id)
                       }}
                       className={
-                        el.locked
-                          ? undefined
-                          : "hover:[outline:var(--ow)_solid_var(--color-action)]"
+                        el.locked ? undefined : "hover:[outline:var(--ow)_solid_var(--color-chalk)]"
                       }
                       style={{
                         ...wrapperStyle(el),
@@ -624,7 +624,7 @@ export function SlidesCanvas() {
                           el.id === editingTextId || el.id === crop?.id ? "hidden" : undefined,
                         outline:
                           isSel && selected.length > 1
-                            ? "var(--ow) solid var(--color-action)"
+                            ? "var(--ow) solid var(--color-chalk)"
                             : undefined,
                       }}
                     >
@@ -678,7 +678,7 @@ export function SlidesCanvas() {
                 <div ref={guideRef} className="absolute inset-0" />
                 <div
                   ref={marqueeRef}
-                  className="absolute hidden rounded-[2px] border border-action bg-action/10"
+                  className="absolute hidden rounded-[2px] border border-chalk bg-chalk/10 shadow-[0_0_0_1px_var(--color-ink)]"
                 />
                 <div
                   ref={readoutRef}
@@ -774,8 +774,8 @@ function SelectionFrame({
       ref={ref}
       className={
         frame.multi || locked
-          ? "absolute border-2 border-dashed border-action"
-          : "absolute border-2 border-action"
+          ? "absolute border-2 border-dashed border-chalk shadow-[0_0_0_1px_var(--color-ink)]"
+          : "absolute border-2 border-chalk shadow-[0_0_0_1px_var(--color-ink)]"
       }
       style={{
         left: frame.x * k,
@@ -803,7 +803,7 @@ function SelectionFrame({
               key={hd}
               data-studio-handle
               onPointerDown={(e) => onResize(e, hd)}
-              className="pointer-events-auto absolute rounded-full border border-hairline bg-chalk shadow-lifted"
+              className="pointer-events-auto absolute rounded-full border border-ink bg-chalk shadow-lifted"
               style={{
                 left: `calc(${fx * 100}% - ${hw / 2}px)`,
                 top: `calc(${fy * 100}% - ${hh / 2}px)`,
@@ -820,7 +820,7 @@ function SelectionFrame({
           data-studio-handle
           onPointerDown={onRotate}
           title="Rotate"
-          className="pointer-events-auto absolute left-1/2 flex size-7 -translate-x-1/2 cursor-grab items-center justify-center rounded-full border border-hairline bg-chalk text-ink shadow-lifted"
+          className="pointer-events-auto absolute left-1/2 flex size-7 -translate-x-1/2 cursor-grab items-center justify-center rounded-full border border-ink bg-chalk text-ink shadow-lifted"
           style={{ top: `calc(100% + 14px)`, touchAction: "none" }}
         >
           <RotateCwIcon className="size-3.5" aria-hidden />
