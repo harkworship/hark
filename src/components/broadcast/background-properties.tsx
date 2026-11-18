@@ -261,7 +261,6 @@ function ImageSection() {
                 update("background.image.tint", null)
               }
             }}
-           
           />
         </div>
 
@@ -361,7 +360,6 @@ function VideoSection() {
           type="checkbox"
           checked={video.loop}
           onChange={(e) => update("background.video.loop", e.target.checked)}
-         
         />
       </div>
 
@@ -371,7 +369,6 @@ function VideoSection() {
           type="checkbox"
           checked={video.mute}
           onChange={(e) => update("background.video.mute", e.target.checked)}
-         
         />
       </div>
     </div>
@@ -410,7 +407,6 @@ function TextBoxSection() {
               update("textBox.opacity", 0.5)
             }
           }}
-         
         />
       </div>
 

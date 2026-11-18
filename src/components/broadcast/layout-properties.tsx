@@ -194,7 +194,6 @@ export function LayoutProperties() {
           type="checkbox"
           checked={verseNumbers.superscript}
           onChange={(e) => update("verseNumbers.superscript", e.target.checked)}
-         
         />
       </div>
 

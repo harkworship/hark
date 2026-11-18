@@ -284,7 +284,6 @@ function ElementAnimationProps({ el }: { el: SlideElement }) {
                 type="checkbox"
                 checked={a.byParagraph ?? false}
                 onChange={(e) => set({ byParagraph: e.target.checked })}
-               
               />
             </div>
           )}
@@ -835,7 +834,6 @@ function VideoProps({ el }: { el: VideoElement }) {
           type="checkbox"
           checked={el.loop}
           onChange={(e) => store.updateElement(el.id, { loop: e.target.checked })}
-         
         />
       </Field>
       <Field label="Mute">
@@ -843,7 +841,6 @@ function VideoProps({ el }: { el: VideoElement }) {
           type="checkbox"
           checked={el.mute}
           onChange={(e) => store.updateElement(el.id, { mute: e.target.checked })}
-         
         />
       </Field>
       <Button
@@ -1179,7 +1176,6 @@ function BackgroundProps() {
                   type="checkbox"
                   checked={bg.video.loop}
                   onChange={(e) => setBg("video.loop", e.target.checked)}
-                 
                 />
               </Field>
               <Field label="Mute">
@@ -1187,7 +1183,6 @@ function BackgroundProps() {
                   type="checkbox"
                   checked={bg.video.mute}
                   onChange={(e) => setBg("video.mute", e.target.checked)}
-                 
                 />
               </Field>
             </>

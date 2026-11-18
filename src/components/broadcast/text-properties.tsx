@@ -321,7 +321,6 @@ function ReferenceProperties() {
           type="checkbox"
           checked={draftTheme.reference.uppercase}
           onChange={(e) => update("reference.uppercase", e.target.checked)}
-         
         />
       </div>
 
@@ -375,7 +374,6 @@ function VerseProperties() {
                 update("verseText.shadow", null)
               }
             }}
-           
           />
         </div>
 
@@ -484,7 +482,6 @@ function VerseProperties() {
                 update("verseText.outline", null)
               }
             }}
-           
           />
         </div>
 
