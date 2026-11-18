@@ -88,8 +88,8 @@ const TEMPLATES: Record<Template, Layout> = {
   // the summary sits under the screens and the schedule runs down the right.
   // Heard verses still come through the island and search through ⌘K.
   sermon: {
-    transcript: { x: 0, y: 0, w: 3, h: 8 },
-    timer: { x: 0, y: 8, w: 3, h: 4 },
+    transcript: { x: 0, y: 0, w: 3, h: 7 },
+    timer: { x: 0, y: 7, w: 3, h: 5 },
     preview: { x: 3, y: 0, w: 3, h: 5 },
     program: { x: 6, y: 0, w: 3, h: 5 },
     summary: { x: 3, y: 5, w: 6, h: 7 },

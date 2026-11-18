@@ -4,6 +4,7 @@ import { programShows, scheduleActions, useScheduleStore } from "@/stores/schedu
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
 import { island } from "./island"
 import { notify } from "./notify"
 import { sermon, startSermonLoop } from "./sermon"
@@ -34,8 +35,15 @@ vi.mock("@tauri-apps/api/core", () => ({
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))
 
 vi.mock("./notify", () => ({
-  notify: { error: vi.fn(), info: vi.fn(), success: vi.fn(), warn: vi.fn() },
+  notify: { error: vi.fn(), info: vi.fn(), success: vi.fn(), warn: vi.fn(), clear: vi.fn() },
 }))
+
+// Listening again within ten minutes carries on the same sermon. `later()`
+// lets more than that pass, so the next start is a new one.
+const realNow = performance.now.bind(performance)
+let skipped = 0
+vi.spyOn(performance, "now").mockImplementation(() => realNow() + skipped)
+const later = () => void (skipped += RESUME_WITHIN_MS + 1)
 
 beforeEach(() => {
   calls.length = 0
@@ -135,6 +143,7 @@ describe("sermon.refresh", () => {
     useTranscriptStore.setState({ isTranscribing: true, segments: [] })
     useTranscriptStore.getState().addSegment({ text: "first sermon" } as never)
     useTranscriptStore.setState({ isTranscribing: false })
+    later()
     useTranscriptStore.setState({ isTranscribing: true })
     useTranscriptStore.getState().addSegment({ text: "second sermon" } as never)
     const pending = sermon.refresh()
@@ -150,6 +159,7 @@ describe("sermon.refresh", () => {
     const stopLoop = startSermonLoop()
     const pending = sermon.refresh()
     await transcription.stop()
+    later()
     const again = transcription.start()
     finishStart()
     await again
@@ -224,6 +234,7 @@ describe("sermon.exportSummary", () => {
     useTranscriptStore.setState({ isTranscribing: true, segments: [] })
     useTranscriptStore.getState().addSegment({ text: "one two three" } as never)
     useTranscriptStore.setState({ isTranscribing: false })
+    later()
     useTranscriptStore.setState({ isTranscribing: true })
     useTranscriptStore.getState().addSegment({ text: "four five" } as never)
     useSermonSummaryStore.getState().applyResult("a", ["a"], 0, 1)
@@ -322,6 +333,7 @@ describe("offering to save at the end", () => {
     useSermonSummaryStore.getState().applyResult("Old point.", ["Old point."], 3, 1)
     listen(false)
 
+    later()
     segments()
     listen(true)
     useSermonSummaryStore.getState().applyResult("New point.", ["New point."], 0, 2)
@@ -338,6 +350,7 @@ describe("offering to save at the end", () => {
     segments("old sermon")
     const pending = sermon.refresh()
     listen(false)
+    later()
     listen(true)
     finishSummary({ text: "Old point.", paragraphs: ["Old point."] })
     await pending
@@ -359,6 +372,7 @@ describe("offering to save at the end", () => {
     useSermonSummaryStore.getState().applyResult("Early point.", ["Early point."], 2, 1)
     const pending = sermon.refresh()
     listen(false)
+    later()
     listen(true)
     expect(saveOffers()).toHaveLength(0)
 
@@ -377,6 +391,7 @@ describe("offering to save at the end", () => {
     useSermonSummaryStore.getState().applyResult("Old point.", ["Old point."], 0, 1)
     listen(false)
     expect(saveOffers()).toHaveLength(1)
+    later()
     listen(true)
     expect(saveOffers()).toHaveLength(2)
     expect(saveOffers()[1]![1]!.detail).toBe("The summary from before listening started again.")
@@ -388,9 +403,75 @@ describe("offering to save at the end", () => {
     expect(saveOffers()).toHaveLength(3)
     saveDialog.mockResolvedValueOnce("/tmp/new.md")
     await sermon.exportSummary()
+    later()
     listen(true)
     stop()
     expect(saveOffers()).toHaveLength(3)
+  })
+
+  it("offers an ended sermon's final points after a newer sermon has started and stopped", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    // Sermon A stops with a rewrite out.
+    listen(true)
+    segments("sermon a")
+    useSermonSummaryStore.getState().applyResult("A early.", ["A early."], 2, 1)
+    const pending = sermon.refresh()
+    listen(false)
+    // Sermon B starts and stops before A's reply lands.
+    later()
+    listen(true)
+    useSermonSummaryStore.getState().applyResult("B point.", ["B point."], 0, 2)
+    listen(false)
+    finishSummary({ text: "A final.", paragraphs: ["A final."] })
+    await pending
+    stop()
+
+    expect(await saveFromOffer()).toMatch(/\n\nA final\.\n$/)
+  })
+
+  it("carries on the same summary when listening starts again within ten minutes", async () => {
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    listen(true)
+    segments("the first half")
+    useSermonSummaryStore.getState().applyResult("First half.", ["First half."], 3, 1)
+    const generation = useSermonSummaryStore.getState().generation
+    // The connection drops. Its error is up, so no save offer shows.
+    island.notify({ tone: "error", title: "Transcription stopped" })
+    listen(false)
+    expect(saveOffers()).toHaveLength(0)
+
+    listen(true)
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      paragraphs: ["First half."],
+      firstSegment: 0,
+      generation,
+    })
+    segments("the first half", "and the second")
+    useSermonSummaryStore
+      .getState()
+      .applyResult("First half.\n\nSecond half.", ["First half.", "Second half."], 6, 2)
+    island.reset()
+    listen(false)
+    stop()
+
+    expect(saveOffers()).toHaveLength(1)
+    expect(await saveFromOffer()).toMatch(/· 6 words heard\n\nFirst half\.\n\nSecond half\.\n$/)
+  })
+
+  it("takes down the save offer when the same sermon carries on", () => {
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    listen(true)
+    useSermonSummaryStore.getState().applyResult("a", ["a"], 0, 1)
+    listen(false)
+    const id = saveOffers()[0]![1]!.id!
+    vi.mocked(notify.clear).mockClear()
+    listen(true)
+    stop()
+    expect(notify.clear).toHaveBeenCalledWith(id)
   })
 
   it("stays quiet with no points, or after a stop that went wrong", () => {
@@ -452,6 +533,19 @@ describe("sermon.present", () => {
     scheduleActions.commitLive()
     expect(text(useBroadcastStore.getState().programSlide)).toBe("B, reworded")
     expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
+  })
+
+  it("cues the first slide when Program was cleared, not the slide that was on air", () => {
+    useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+    useSermonSummaryStore.getState().reset()
+    useSermonSummaryStore.getState().applyResult("a\n\nb\n\nc", ["a", "b", "c"], 0, 1)
+    sermon.present()
+    scheduleActions.commitLive()
+    scheduleActions.selectSlide(2)
+    useBroadcastStore.getState().clearProgram()
+
+    sermon.present()
+    expect(useScheduleStore.getState().cuedIndex).toBe(0)
   })
 
   it("cues the last slide when the slide on air is no longer in the deck", () => {

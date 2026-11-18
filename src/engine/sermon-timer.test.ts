@@ -60,6 +60,8 @@ describe("sermon timer", () => {
     const [title, options] = info.mock.calls.at(-1)!
     expect(title).toBe("Sermon timer started again")
     expect(options?.detail).toBe("It had 40:00 from before.")
+    // Up for 20 seconds, as long as the summary's save offer.
+    expect(options?.ms).toBe(20_000)
     // Undo gives back the 40 minutes and the count keeps running.
     options!.action!.run()
     expect(isRunning(sermonTimer.get())).toBe(true)

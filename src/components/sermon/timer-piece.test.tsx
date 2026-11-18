@@ -204,6 +204,28 @@ describe("TimerPiece", () => {
     expect(part("digits").textContent).toBe("1:00")
   })
 
+  it("drops the reset's Undo once a new count starts, so it cannot throw that count away", () => {
+    act(() => sermonTimer.start())
+    act(() => vi.advanceTimersByTime(MIN))
+    act(() => button("Pause")!.click())
+    act(() => button("Reset")!.click())
+    expect(island.get().notice?.title).toBe("Sermon timer reset")
+    act(() => button("Start")!.click())
+    expect(island.get().notice).toBeNull()
+    act(() => vi.advanceTimersByTime(MIN + 10))
+    expect(part("digits").textContent).toBe("1:00")
+    expect(button("Pause")).toBeDefined()
+  })
+
+  it("keeps the reset's Undo up as long as the save offer, not the usual few seconds", () => {
+    act(() => sermonTimer.start())
+    act(() => button("Reset")!.click())
+    act(() => vi.advanceTimersByTime(19_000))
+    expect(island.get().notice?.title).toBe("Sermon timer reset")
+    act(() => vi.advanceTimersByTime(1_000))
+    expect(island.get().notice).toBeNull()
+  })
+
   describe("with the keyboard", () => {
     let stopKeys: () => void
     let take: ReturnType<typeof vi.spyOn>
@@ -225,6 +247,37 @@ describe("TimerPiece", () => {
       key(el, { code: "Space", key: " " })
       act(() => el.click())
     }
+
+    const space = () => key(document.activeElement!, { code: "Space", key: " " })
+
+    /** Tab to the target, open it with Space and put the caret in its field. */
+    const openTarget = () => {
+      tabAndPress(button("Target 35 min")!)
+      const field = document.querySelector<HTMLInputElement>("#sermon-target")!
+      act(() => field.focus())
+      return field
+    }
+
+    it("keeps Space off Take after Enter sets a new target", () => {
+      const field = openTarget()
+      field.value = "40"
+      key(field, { key: "Enter" })
+      act(() => field.form!.requestSubmit())
+      act(() => vi.runOnlyPendingTimers())
+      expect(document.activeElement).toBe(button("Target 40 min"))
+      space()
+      expect(take).not.toHaveBeenCalled()
+    })
+
+    it("keeps Space off Take after Escape closes the target", () => {
+      const field = openTarget()
+      act(() => void key(field, { key: "Escape" }))
+      act(() => vi.runOnlyPendingTimers())
+      expect(document.querySelector("#sermon-target")).toBeNull()
+      expect(document.activeElement).toBe(button("Target 35 min"))
+      space()
+      expect(take).not.toHaveBeenCalled()
+    })
 
     it("keeps focus and Space on the timer after Reset and Undo hide themselves", () => {
       act(() => sermonTimer.start())

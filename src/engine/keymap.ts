@@ -25,8 +25,10 @@ import { island } from "./island"
  * Fields, menus, lists, tabs, sliders, dialogs, the editor and the theme
  * designer keep their own keys. Space and Enter on a button reached with Tab
  * press the button and never Take. A button that only has focus because it was
- * clicked does not keep the keys, so Space after a click still Takes. Held keys
- * don't repeat Take or Black.
+ * clicked does not keep the keys, so Space after a click still Takes. When a
+ * control goes away under the operator, keepFocus moves focus to one that
+ * stays, and it keeps the keys if they had them. Held keys don't repeat Take
+ * or Black.
  */
 /** Widgets that handle their own keys: menus, lists, tabs, sliders and open dialogs. */
 const OWNS_KEYS =
@@ -45,20 +47,49 @@ let tabbedTo: Element | null = null
 let tabPending = false
 
 /**
- * The control the operator pressed is going away, such as Reset or an Undo.
- * Put focus on `to`, a control that stays, so it does not drop to the page
- * where Space is Take. If they had tabbed to the control going away, `to`
- * keeps Space and Enter as well.
+ * Where keepFocus put focus for the operator. Like a control Tab moved to, it
+ * keeps Space and Enter, even when it is not a button, such as a heading.
  */
-export function keepFocus(to: HTMLElement): void {
-  const held = tabbedTo !== null && tabbedTo === document.activeElement
+let kept: Element | null = null
+
+function isField(el: Element | null): boolean {
+  const tag = el?.tagName
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    (el instanceof HTMLElement && el.isContentEditable)
+  )
+}
+
+/**
+ * Whether Space and Enter belong to the focused element now: Tab or keepFocus
+ * put it there, or it is a field the operator is typing in. Read it before the
+ * focused control goes away, and hand the answer to keepFocus.
+ */
+export function focusHoldsKeys(): boolean {
+  const active = document.activeElement
+  if (!active || active === document.body) return false
+  return active === tabbedTo || active === kept || isField(active)
+}
+
+/**
+ * The control the operator pressed is going away, such as Reset, an Undo or a
+ * field that closes. Put focus on `to`, which stays, so it does not drop to
+ * the page where Space is Take. If the keys were theirs where focus was, as
+ * after Tab or while typing, `to` keeps Space and Enter as well.
+ */
+export function keepFocus(to: HTMLElement, held = focusHoldsKeys()): void {
   to.focus()
-  if (held) tabbedTo = to
+  if (!held) return
+  tabbedTo = to
+  kept = to
 }
 
 function onFocusIn(e: FocusEvent): void {
   tabbedTo = tabPending && e.target instanceof Element ? e.target : null
   tabPending = false
+  kept = null
 }
 
 function onPointerDown(): void {
@@ -83,9 +114,7 @@ function onKeyDown(e: KeyboardEvent): void {
     search.openFinder()
     return
   }
-  const tag = el?.tagName
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return
-  if (el instanceof HTMLElement && el.isContentEditable) return
+  if (isField(el)) return
   if (el?.closest(OWNS_KEYS)) return
   if (usePresentationStore.getState().isEditorOpen) return
   if (useBroadcastStore.getState().isDesignerOpen) return
@@ -118,6 +147,7 @@ function onKeyDown(e: KeyboardEvent): void {
     // side effect of pressing it.
     const pressable = el?.closest(PRESSABLE)
     if (pressable && (pressable === tabbedTo || pressable.contains(tabbedTo))) return
+    if (el && el === kept) return
     e.preventDefault()
     if (e.repeat) return
     // Shift+Enter with nothing heard does nothing, so a stray press never takes.
@@ -171,6 +201,7 @@ export function startKeymap(): () => void {
   return () => {
     tabbedTo = null
     tabPending = false
+    kept = null
     window.removeEventListener("pointerdown", onPointerDown, true)
     window.removeEventListener("focusin", onFocusIn, true)
     window.removeEventListener("keydown", onKeyDown)

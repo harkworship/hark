@@ -44,6 +44,9 @@ describe("templates", () => {
       "timer",
     ])
     expect(area(layout)).toBe(COLS * ROWS)
+    // At 1024x600 four rows are about 190 px, short of the 230 px the timer
+    // needs, which hid its buttons in the piece's scroll. Five are about 237.
+    expect(layout.timer!.h).toBe(5)
   })
 
   it("hands out a fresh copy each time", () => {

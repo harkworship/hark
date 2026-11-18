@@ -4,11 +4,13 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { elapsed as clockText } from "@/engine/island"
+import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
 import { notify } from "@/engine/notify"
 import {
   focusTimer,
   sermonTimer,
   subscribeSermonClock,
+  UNDO_MS,
   useSermonClock,
 } from "@/engine/sermon-timer"
 import {
@@ -72,16 +74,20 @@ function bindTimer(root: HTMLDivElement | null) {
   }
 }
 
+const RESET_ID = "sermon-timer-reset"
+
 /**
  * Reset can be undone, since a slip mid-sermon would lose the count. Reset
- * and Undo both hide themselves, so focus moves to Start or Pause.
+ * and Undo both hide themselves, so focus moves to Start or Pause. Once a new
+ * count starts, Undo would throw it away, so it goes.
  */
 function resetTimer() {
   const was = sermonTimer.get()
   sermonTimer.reset()
   focusTimer()
   notify.info("Sermon timer reset", {
-    id: "sermon-timer-reset",
+    id: RESET_ID,
+    ms: UNDO_MS,
     action: {
       label: "Undo",
       run: () => {
@@ -89,6 +95,11 @@ function resetTimer() {
         focusTimer()
       },
     },
+  })
+  const off = subscribeSermonClock(() => {
+    if (isFresh(sermonTimer.get())) return
+    off()
+    notify.clear(RESET_ID)
   })
 }
 
@@ -166,9 +177,12 @@ export function TimerPiece() {
 /** The target, set in whole minutes. Presets for the usual lengths, or type one. */
 function TargetPicker({ minutes }: { minutes: number }) {
   const setMinutes = useSettingsStore((s) => s.setSermonTargetMinutes)
-  // Enter closes the popover, so focus goes back to the trigger and the next
-  // Space or Enter does not reach Take.
   const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  // Enter in the field or Escape closes the popover. Focus goes back to the
+  // trigger, and if the keys were the operator's it keeps them, so the next
+  // Space or Enter does not reach Take.
+  const fromKeys = useRef(false)
   // The field keeps its node while the target changes, so it never loses
   // focus to a remount. A preset or a clamped value is written into it.
   const field = useRef<HTMLInputElement>(null)
@@ -182,15 +196,26 @@ function TargetPicker({ minutes }: { minutes: number }) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="outline" size="xs">
+        <Button ref={trigger} variant="outline" size="xs">
           Target {minutes} min
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-64 gap-3">
+      <PopoverContent
+        align="end"
+        className="w-64 gap-3"
+        onEscapeKeyDown={() => (fromKeys.current = focusHoldsKeys())}
+        onCloseAutoFocus={(e) => {
+          if (!fromKeys.current || !trigger.current) return
+          fromKeys.current = false
+          e.preventDefault()
+          keepFocus(trigger.current, true)
+        }}
+      >
         <form
           className="flex flex-col gap-1.5"
           onSubmit={(e) => {
             e.preventDefault()
+            fromKeys.current = focusHoldsKeys()
             commit(new FormData(e.currentTarget).get("minutes") as string)
             setOpen(false)
           }}

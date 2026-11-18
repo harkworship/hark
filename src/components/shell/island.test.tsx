@@ -10,6 +10,10 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { island } from "@/engine/island"
+import { startKeymap } from "@/engine/keymap"
+import { sermonTimer, startSermonTimerLink } from "@/engine/sermon-timer"
+import { scheduleActions } from "@/stores/schedule-store"
+import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { VerseRenderData } from "@/types"
@@ -166,5 +170,73 @@ describe("Island", () => {
     expect(host.textContent).not.toContain("Hark can't hear the sermon")
     act(() => button("Details")!.click())
     expect(host.textContent).toContain("Hark can't hear the sermon")
+  })
+
+  describe("with the keyboard", () => {
+    let stopKeys: () => void
+    let take: ReturnType<typeof vi.spyOn>
+    beforeEach(() => {
+      stopKeys = startKeymap()
+      take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    })
+    afterEach(() => {
+      stopKeys()
+      take.mockRestore()
+    })
+
+    const key = (el: Element, init: KeyboardEventInit) =>
+      el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }))
+    /** Tab to `el` and press Space, as the webview does: keydown, then click. */
+    const tabAndPress = (el: HTMLElement) => {
+      key(document.activeElement ?? document.body, { key: "Tab" })
+      act(() => el.focus())
+      key(el, { code: "Space", key: " " })
+      act(() => el.click())
+    }
+    const space = () => key(document.activeElement ?? document.body, { code: "Space", key: " " })
+
+    it("keeps focus and Space in the island after Undo, with no timer piece to take it", () => {
+      vi.useFakeTimers({ now: 0 })
+      const stopLink = startSermonTimerLink()
+      try {
+        // A paused count from long ago, so Sermon on starts a new one with Undo.
+        sermonTimer.reset()
+        act(() => useSermonSummaryStore.setState({ enabled: true }))
+        vi.advanceTimersByTime(60_000)
+        act(() => useSermonSummaryStore.setState({ enabled: false }))
+        vi.advanceTimersByTime(60 * 60_000)
+        act(() => useSermonSummaryStore.setState({ enabled: true }))
+        expect(island.get().notice?.title).toBe("Sermon timer started again")
+
+        tabAndPress(button("Undo")!)
+        expect(button("Undo")).toBeUndefined()
+        expect(document.activeElement).toBe(host.querySelector("[data-slot=island]"))
+        space()
+        expect(take).not.toHaveBeenCalled()
+      } finally {
+        stopLink()
+        act(() => useSermonSummaryStore.setState({ enabled: false }))
+        vi.useRealTimers()
+      }
+    })
+
+    it("keeps focus and Space in the island after Dismiss", () => {
+      act(() => void island.notify({ tone: "info", title: "Saved" }))
+      tabAndPress(host.querySelector<HTMLElement>("[aria-label=Dismiss]")!)
+      expect(host.textContent).not.toContain("Saved")
+      expect(document.activeElement).toBe(host.querySelector("[data-slot=island]"))
+      space()
+      expect(take).not.toHaveBeenCalled()
+    })
+
+    it("still takes on Space after a notice button was clicked", () => {
+      act(() => void island.notify({ tone: "info", title: "Saved" }))
+      const dismiss = host.querySelector<HTMLElement>("[aria-label=Dismiss]")!
+      dismiss.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+      act(() => dismiss.focus())
+      act(() => dismiss.click())
+      space()
+      expect(take).toHaveBeenCalledTimes(1)
+    })
   })
 })

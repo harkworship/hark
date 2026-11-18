@@ -2,9 +2,10 @@ import { invoke } from "@tauri-apps/api/core"
 import { save } from "@tauri-apps/plugin-dialog"
 import { writeTextFile } from "@tauri-apps/plugin-fs"
 import { formatForPath, SUMMARY_FILTERS, summaryFile, summaryFileName } from "@/lib/sermon-export"
+import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
 import { summaryToPresentation } from "@/lib/summary-presentation"
 import { defaultMaster, usePresentationStore } from "@/stores/presentation-store"
-import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { programShows, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import {
   guidance,
   keepMine,
@@ -12,6 +13,7 @@ import {
   shouldRefresh,
   useSermonSummaryStore,
 } from "@/stores/sermon-summary-store"
+import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -45,10 +47,16 @@ interface Ended {
   /** Final words heard by the stop. */
   words: number
   at: Date
+  /** performance.now() at the stop, to tell a restart of the same sermon from a new one. */
+  stoppedAt: number
   /** Its points, once a new transcription has cleared them from the store. */
   points: (Points & { revision: number }) | null
 }
-let ended: Ended | null = null
+/**
+ * Ended sermons by generation: the one stopped last, until listening starts
+ * again, and any older one whose rewrite is still out, until it comes back.
+ */
+const ended = new Map<number, Ended>()
 
 /** The summary last written to a file: its generation and its points. */
 let saved: { generation: number; text: string } | null = null
@@ -128,10 +136,14 @@ async function summarize(force: boolean): Promise<void> {
  * began meanwhile, the reply still finishes the old sermon's points.
  */
 function settled(generation: number, revision: number, rewrite: string[] | null) {
-  const e = ended
-  if (!e || e.generation !== generation) return
-  if (e.points && rewrite && e.points.revision === revision) {
-    e.points = { ...keepMine(rewrite, e.points), revision }
+  const e = ended.get(generation)
+  if (!e) return
+  if (e.points) {
+    if (rewrite && e.points.revision === revision) {
+      e.points = { ...keepMine(rewrite, e.points), revision }
+    }
+    // A newer sermon has begun, so nothing else will look this one up.
+    ended.delete(generation)
   }
   offer(e)
 }
@@ -198,8 +210,12 @@ export const sermon = {
       .items.find((i) => i.kind === "presentation" && i.presentationId === deck.id)
     if (!item) return
     // With this deck on air, cue the slide on air, so Take keeps the place.
+    // After Clear the deck is still the live item, but nothing of it is on air.
     const { liveItem, liveSlideIndex } = useScheduleStore.getState()
-    const onAir = liveItem?.kind === "presentation" && liveItem.presentationId === deck.id
+    const onAir =
+      liveItem?.kind === "presentation" &&
+      liveItem.presentationId === deck.id &&
+      programShows(useBroadcastStore.getState(), liveItem)
     scheduleActions.selectItem(
       item.id,
       onAir ? Math.min(liveSlideIndex, deck.slides.length - 1) : 0,
@@ -270,16 +286,20 @@ async function exportSummary(from?: Ended): Promise<boolean> {
  */
 function endSermon() {
   const s = useSermonSummaryStore.getState()
-  ended = {
+  const e: Ended = {
     generation: s.generation,
     words: wordsHeard(),
     at: new Date(),
+    stoppedAt: performance.now(),
     points: null,
   }
+  ended.set(e.generation, e)
   // Not gated on the toggle: turning Sermon off is the usual way to end, and
   // it stops listening after the toggle is already off.
-  offer(ended)
+  offer(e)
 }
+
+const offerId = (generation: number) => `sermon-summary-ready-${generation}`
 
 /** Offer to save an ended sermon's points, unless a rewrite of them is still out or they are saved. */
 function offer(e: Ended) {
@@ -288,22 +308,30 @@ function offer(e: Ended) {
   // A problem with the mic or the stop says more than this does.
   if (island.get().notice?.tone === "error") return
   notify.info("Sermon summary is ready", {
-    id: "sermon-summary-ready",
+    id: offerId(e.generation),
     detail: e.points
       ? "The summary from before listening started again."
-      : "Listening again starts a new summary. Save this one first to keep it.",
+      : "Save it to keep it. Listening again after 10 minutes starts a new one.",
     action: { label: "Save", run: () => void exportSummary(e) },
     ms: 20_000,
   })
 }
 
 /**
- * A new sermon is starting. Keep the last one's points for its save offer,
- * and offer again if they are not saved, since the piece no longer shows them.
+ * Listening started. Within ten minutes of the stop it is the same sermon, as
+ * after a dropped connection, a mic change or Sermon off and on, so the
+ * summary carries on. Otherwise a new sermon starts: keep the last one's
+ * points for its save offer, and offer again if they are not saved, since
+ * the piece no longer shows them.
  */
 function beginSermon() {
   const s = useSermonSummaryStore.getState()
-  const e = ended?.generation === s.generation ? ended : null
+  const e = ended.get(s.generation)
+  if (e && performance.now() - e.stoppedAt < RESUME_WITHIN_MS) {
+    ended.delete(e.generation)
+    notify.clear(offerId(e.generation))
+    return
+  }
   if (e) {
     e.points = {
       paragraphs: s.paragraphs,
@@ -311,6 +339,8 @@ function beginSermon() {
       dropped: s.dropped,
       revision: s.revision,
     }
+    // A rewrite still out comes back to it. Otherwise it is done with here.
+    if (inFlight !== e.generation) ended.delete(e.generation)
   }
   // The toggle and the stable deck id survive a reset. This sermon's
   // transcript starts after the segments already heard.

@@ -25,6 +25,8 @@ export const notify = {
   success: (title: string, o?: NotifyOptions) => post("success", title, o),
   warn: (title: string, o?: NotifyOptions) => post("warn", title, o),
   error: (title: string, o?: NotifyOptions) => post("error", title, o),
+  /** Take down the message with this id, if it is still up. */
+  clear: (id: string) => island.clearNotice(id),
   /** A message that stays up until `done` is called. */
   busy(title: string): { done: () => void } {
     const id = island.notify({ tone: "busy", title })

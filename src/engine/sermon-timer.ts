@@ -6,6 +6,7 @@ import {
   isFresh,
   isRunning,
   pause,
+  RESUME_WITHIN_MS,
   type SermonClock,
   start,
   STOPPED,
@@ -64,8 +65,10 @@ export function focusTimer(): void {
   if (run) keepFocus(run)
 }
 
-/** Sermon back on within this long of going off is the same sermon, so the count resumes. */
-export const RESUME_WITHIN_MS = 10 * 60_000
+/** How long the timer's Undo stays up, as long as the summary's save offer. */
+export const UNDO_MS = 20_000
+
+export { RESUME_WITHIN_MS }
 
 /**
  * The Sermon toggle drives the clock. Off pauses it. On starts it: a fresh
@@ -95,6 +98,7 @@ export function startSermonTimerLink(): () => void {
     notify.info("Sermon timer started again", {
       id: "sermon-timer-reset",
       detail: `It had ${clockText(elapsedMs(was, at))} from before.`,
+      ms: UNDO_MS,
       // The new count keeps running, now with the time from before.
       action: {
         label: "Undo",

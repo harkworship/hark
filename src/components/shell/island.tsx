@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button"
 import { LevelMeter } from "@/components/ui/level-meter"
 import { activeDesk, desks, useDesks } from "@/desks/store"
 import { elapsed, HEARD_MS, island, useIsland, type Notice } from "@/engine/island"
+import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
 import { transcription } from "@/engine/transcription"
 import { cn } from "@/lib/utils"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
@@ -39,7 +40,8 @@ export function Island() {
     <section
       aria-label="Status"
       data-slot="island"
-      className="relative isolate z-40 flex h-13 min-w-0 justify-center text-text"
+      tabIndex={-1}
+      className="relative isolate z-40 flex h-13 min-w-0 justify-center text-text outline-none"
     >
       <StatusRow />
       <div
@@ -150,6 +152,18 @@ const NOTICE_ICON = {
   busy: LoaderIcon,
 } satisfies Record<Notice["tone"], unknown>
 
+/**
+ * Run what a notice button does. The button goes with the notice, so unless
+ * the action put focus somewhere else, focus stays in the island rather than
+ * falling to the page, where Space is Take.
+ */
+function leaving(button: HTMLElement, run: () => void) {
+  const held = focusHoldsKeys()
+  run()
+  const home = button.closest<HTMLElement>("[data-slot=island]")
+  if (home && document.activeElement === button) keepFocus(home, held)
+}
+
 /** The newest notice, inline in the status row. */
 function NoticeSlot() {
   const notice = useIsland((s) => s.notice)
@@ -184,10 +198,12 @@ function NoticeSlot() {
         <Button
           variant="secondary"
           size="sm"
-          onClick={() => {
-            island.clearNotice(notice.id)
-            notice.action?.run()
-          }}
+          onClick={(e) =>
+            leaving(e.currentTarget, () => {
+              island.clearNotice(notice.id)
+              notice.action?.run()
+            })
+          }
         >
           {notice.action.label}
         </Button>
@@ -197,7 +213,7 @@ function NoticeSlot() {
           variant="ghost"
           size="icon-xs"
           aria-label="Dismiss"
-          onClick={() => island.clearNotice(notice.id)}
+          onClick={(e) => leaving(e.currentTarget, () => island.clearNotice(notice.id))}
         >
           <XIcon />
         </Button>

@@ -5,7 +5,7 @@ import { MicIcon, MicOffIcon, SparklesIcon, RefreshCwIcon, MonitorUpIcon } from 
 import { cn } from "@/lib/utils"
 import { useTranscriptStore } from "@/stores"
 import { useTranscription } from "@/hooks/use-transcription"
-import { useSermonSummary } from "@/hooks/use-sermon-summary"
+import { useSermonSummary, useWordsHeard } from "@/hooks/use-sermon-summary"
 import { shownLayout, useDesks } from "@/desks/store"
 
 /** "just now" under a minute, then "Xm ago", then "Xh ago". */
@@ -65,6 +65,7 @@ function LivePartialLine() {
 
 export function TranscriptPanel() {
   const sermon = useSermonSummary()
+  const wordsHeard = useWordsHeard()
   // The Sermon summary piece shows the points in full, so this short version
   // only shows on a desk without it.
   const summaryOnDesk = useDesks((s) => shownLayout(s).summary !== undefined)
@@ -154,9 +155,9 @@ export function TranscriptPanel() {
               {sermon.status === "updating"
                 ? "updating…"
                 : sermon.lastUpdatedAt
-                  ? `updated ${formatAgo(sermon.lastUpdatedAt)} · ${sermon.wordsHeard.toLocaleString()} words heard`
-                  : sermon.wordsHeard > 0
-                    ? `${sermon.wordsHeard.toLocaleString()} words heard`
+                  ? `updated ${formatAgo(sermon.lastUpdatedAt)} · ${wordsHeard.toLocaleString()} words heard`
+                  : wordsHeard > 0
+                    ? `${wordsHeard.toLocaleString()} words heard`
                     : isTranscribing
                       ? "listening…"
                       : "not listening"}

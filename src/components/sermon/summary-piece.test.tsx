@@ -11,7 +11,22 @@ const { sermon } = vi.hoisted(() => ({
 }))
 vi.mock("@/engine/sermon", () => ({ sermon, wordCount: (t: string) => t.split(" ").length }))
 
+// Counts the piece's renders. The hook itself runs as it is.
+const { renders } = vi.hoisted(() => ({ renders: { count: 0 } }))
+vi.mock("@/hooks/use-sermon-summary", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/hooks/use-sermon-summary")>()
+  return {
+    ...real,
+    useSermonSummary: () => {
+      renders.count++
+      return real.useSermonSummary()
+    },
+  }
+})
+
 import { island } from "@/engine/island"
+import { startKeymap } from "@/engine/keymap"
+import { scheduleActions } from "@/stores/schedule-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { SummaryPiece } from "./summary-piece"
@@ -126,6 +141,10 @@ describe("SummaryPiece", () => {
     const field = host.querySelector<HTMLTextAreaElement>("textarea")!
     expect(field.value).toBe("Grace, always first.")
     expect(host.textContent).toContain("Hark rewrote this point while you typed.")
+    // The wording a second Save replaces is in sight.
+    expect(host.querySelector("[data-part=replacing]")?.textContent).toBe(
+      "Grace comes first, the preacher says.",
+    )
 
     act(() => button("Save")!.click())
     expect(store().paragraphs).toEqual(["Grace, always first."])
@@ -192,6 +211,36 @@ describe("SummaryPiece", () => {
     expect(document.activeElement).toBe(button("Edit point 3"))
   })
 
+  it("does not save a draft into the summary of a sermon that began after it", () => {
+    land(["Old point."])
+    act(() => button("Edit point 1")!.click())
+    type(host.querySelector("textarea")!, "Old point, my words.")
+    // A new sermon starts and gets its own first point.
+    act(() => store().reset())
+    land(["New point."])
+
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("Old point, my words.")
+    expect(host.textContent).toContain("this is a new summary")
+    expect(button("Save")!.hasAttribute("disabled")).toBe(true)
+    const field = host.querySelector("textarea")!
+    act(() => {
+      field.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }),
+      )
+    })
+    act(() => field.form!.requestSubmit())
+    expect(store().paragraphs).toEqual(["New point."])
+  })
+
+  it("renders the points only when they change, not on every word heard", () => {
+    land(["One.", "Two."])
+    act(() => useTranscriptStore.getState().addSegment({ text: "grace" } as never))
+    const before = renders.count
+    act(() => useTranscriptStore.getState().addSegment({ text: "and peace" } as never))
+    expect(host.textContent).toContain("3 words heard")
+    expect(renders.count).toBe(before)
+  })
+
   it("keeps the editor open when listening starts again and clears the points", () => {
     land(["One."])
     act(() => button("Edit point 1")!.click())
@@ -223,7 +272,7 @@ describe("SummaryPiece", () => {
     land(["One.", "Two."])
     act(() => button("Drop point 2")!.focus())
     act(() => button("Drop point 2")!.click())
-    expect(document.activeElement).toBe(button("Edit point 1"))
+    expect(document.activeElement).toBe(button("Drop point 1"))
 
     act(() => button("Drop point 1")!.click())
     expect(document.activeElement?.textContent).toBe("Sermon summary")
@@ -258,5 +307,92 @@ describe("SummaryPiece", () => {
     for (const label of ["Rewrite now", "Save summary", "Send 3 points to Preview"]) {
       expect(body.contains(button(label)!)).toBe(true)
     }
+  })
+
+  describe("with the keyboard", () => {
+    let stopKeys: () => void
+    let take: ReturnType<typeof vi.spyOn>
+    beforeEach(() => {
+      stopKeys = startKeymap()
+      take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    })
+    afterEach(() => {
+      stopKeys()
+      take.mockRestore()
+    })
+
+    const key = (el: Element, init: KeyboardEventInit) =>
+      el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }))
+    /** Tab to `el` and press Space, as the webview does: keydown, then click. */
+    const tabAndPress = (el: HTMLElement) => {
+      key(document.activeElement ?? document.body, { key: "Tab" })
+      act(() => el.focus())
+      key(el, { code: "Space", key: " " })
+      act(() => el.click())
+    }
+    const press = (init: KeyboardEventInit) => key(document.activeElement ?? document.body, init)
+    const space = () => press({ code: "Space", key: " " })
+
+    it("keeps focus and the keys on Drop after a drop, and on the heading after the last", () => {
+      land(["One.", "Two.", "Three."])
+      tabAndPress(button("Drop point 2")!)
+      expect(points()).toEqual(["One.", "Three."])
+      expect(document.activeElement).toBe(button("Drop point 2"))
+      space()
+      expect(take).not.toHaveBeenCalled()
+
+      // Space presses the focused Drop again: the last row goes, and focus
+      // moves up to the row that is last now.
+      act(() => button("Drop point 2")!.click())
+      expect(document.activeElement).toBe(button("Drop point 1"))
+      press({ code: "Enter", key: "Enter" })
+      expect(take).not.toHaveBeenCalled()
+
+      act(() => button("Drop point 1")!.click())
+      expect(document.activeElement?.textContent).toBe("Sermon summary")
+      space()
+      press({ code: "Enter", key: "Enter" })
+      expect(take).not.toHaveBeenCalled()
+    })
+
+    it("keeps the keys on Edit after Escape or Ctrl+Enter closes the editor", () => {
+      land(["One.", "Two."])
+      tabAndPress(button("Edit point 1")!)
+      const field = host.querySelector("textarea")!
+      expect(document.activeElement).toBe(field)
+      act(() => void key(field, { key: "Escape" }))
+      expect(document.activeElement).toBe(button("Edit point 1"))
+      press({ code: "Enter", key: "Enter" })
+      expect(take).not.toHaveBeenCalled()
+
+      // Enter on the focused Edit opens it again. Save with Ctrl+Enter.
+      act(() => button("Edit point 1")!.click())
+      type(host.querySelector("textarea")!, "One, mine.")
+      act(() => void key(host.querySelector("textarea")!, { key: "Enter", ctrlKey: true }))
+      expect(store().paragraphs[0]).toBe("One, mine.")
+      expect(document.activeElement).toBe(button("Edit point 1"))
+      space()
+      expect(take).not.toHaveBeenCalled()
+    })
+
+    it("keeps focus and the keys in the piece after Turn on Sermon goes", () => {
+      sermon.toggle.mockImplementation(() => useSermonSummaryStore.setState({ enabled: true }))
+      act(() => useSermonSummaryStore.setState({ enabled: false }))
+      tabAndPress(button("Turn on Sermon")!)
+      expect(button("Turn on Sermon")).toBeUndefined()
+      expect(document.activeElement?.textContent).toBe("Sermon summary")
+      space()
+      expect(take).not.toHaveBeenCalled()
+    })
+
+    it("still takes on Space after the operator clicked Drop with the mouse", () => {
+      land(["One.", "Two."])
+      const drop = button("Drop point 2")!
+      drop.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+      act(() => drop.focus())
+      act(() => drop.click())
+      space()
+      expect(take).toHaveBeenCalledTimes(1)
+    })
   })
 })

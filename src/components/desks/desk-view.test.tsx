@@ -79,7 +79,7 @@ describe("DeskView", () => {
     expect(shown("summary")).toBe(true)
     expect(piece("summary").textContent).toBe("summary")
     expect(piece("summary").getAttribute("aria-label")).toBe("Sermon summary")
-    expect(piece("timer").style.gridRow).toBe("9 / span 4")
+    expect(piece("timer").style.gridRow).toBe("8 / span 5")
     act(() => desks.switchTo("main"))
     expect(shown("timer")).toBe(false)
   })
@@ -131,8 +131,8 @@ describe("DeskView", () => {
       act(() => desks.startEdit())
       const status = host.querySelector('[role="status"]')!
       key(byLabel("Move Transcript"), { key: "ArrowLeft", shiftKey: true })
-      expect(desks.get().edit!.draft.transcript).toEqual({ x: 0, y: 0, w: 2, h: 8 })
-      expect(status.textContent).toBe("Transcript: column 1, row 1, 2 wide, 8 high")
+      expect(desks.get().edit!.draft.transcript).toEqual({ x: 0, y: 0, w: 2, h: 7 })
+      expect(status.textContent).toBe("Transcript: column 1, row 1, 2 wide, 7 high")
 
       // One column is free now, so the first step right fits and the second runs into Preview.
       key(byLabel("Move Transcript"), { key: "ArrowRight" })
