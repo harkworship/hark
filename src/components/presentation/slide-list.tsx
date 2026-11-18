@@ -61,7 +61,7 @@ export function SlideList() {
                 "flex cursor-pointer items-start gap-2 rounded-md border p-1 transition-colors",
                 !masterMode && slide.id === activeSlideId
                   ? "border-sel-edge/60 ring-1 ring-sel-edge/40"
-                  : "border-border hover:bg-muted/50",
+                  : "border-border hover:bg-control-hover",
               )}
             >
               <span className="w-4 shrink-0 pt-0.5 text-center text-[0.625rem] text-muted-foreground tabular-nums">

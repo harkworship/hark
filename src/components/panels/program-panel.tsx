@@ -15,10 +15,15 @@ import {
   ChevronRightIcon,
 } from "lucide-react"
 
+// Measured in Chrome: the title, gap and full controls with a 200/300 counter
+// need 376px inside the header's padding, and the container query measures
+// that inner width. Below 25rem (400px) they go compact. Panel headers are
+// 160px wide at a 1024px window, 288 at 1280, 368 at 1440 and 448 at 1600, so
+// only the 1600px window gets the full controls.
 /** In a narrow header a labelled button becomes a 24px circle like the arrows. */
-const COMPACT_BUTTON = "@max-md/panel-header:size-6 @max-md/panel-header:px-0!"
+const COMPACT_BUTTON = "@max-[25rem]/panel-header:size-6 @max-[25rem]/panel-header:px-0!"
 /** The label leaves the layout in a narrow header but still names the button. */
-const COMPACT_LABEL = "@max-md/panel-header:sr-only"
+const COMPACT_LABEL = "@max-[25rem]/panel-header:sr-only"
 
 /**
  * Program shows what is on the live output window. Only `take()` and
@@ -65,14 +70,15 @@ export function ProgramPanel() {
       data-slot="program-panel"
       className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-card-edge bg-card"
     >
-      {/* At the 1024px minimum window Program can be about 160px wide. Below
-          the header's md width the buttons drop their visible labels (the
-          text stays for screen readers) and the build count, and the group
-          wraps under the title if it still does not fit. */}
+      {/* At the 1024px minimum window Program can be 160px wide. Below 25rem
+          the buttons drop their visible labels (the text
+          stays for screen readers) and the build count. The controls wrap
+          under the title, and the step and output groups wrap apart, so a
+          long counter never pushes an arrow out of the header. */}
       <PanelHeader title="Program" className="flex-wrap py-1.5">
-        <div className="flex items-center gap-2 @max-md/panel-header:gap-1">
+        <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 @max-[25rem]/panel-header:gap-x-1">
           {canStep && (
-            <div className="flex items-center gap-0.5">
+            <div data-slot="program-step" className="flex items-center gap-0.5">
               <Button
                 variant="outline"
                 size="icon-xs"
@@ -86,7 +92,7 @@ export function ProgramPanel() {
               <span className="px-0.5 text-[0.625rem] text-muted-foreground tabular-nums">
                 {liveSlideIndex + 1}/{liveSlideCount}
                 {totalBuilds > 0 && (
-                  <span className="@max-md/panel-header:hidden">
+                  <span className="@max-[25rem]/panel-header:hidden">
                     {` · ${programBuildStep}/${totalBuilds}`}
                   </span>
                 )}
@@ -103,31 +109,36 @@ export function ProgramPanel() {
               </Button>
             </div>
           )}
-          <Button
-            variant="outline"
-            size="sm"
-            className={cn("h-7 gap-1.5 text-xs", COMPACT_BUTTON)}
-            disabled={!onAir}
-            title="Black"
-            onClick={() => useBroadcastStore.getState().clearProgram()}
+          <div
+            data-slot="program-output"
+            className="flex items-center gap-2 @max-[25rem]/panel-header:gap-1"
           >
-            <SquareIcon className="size-3" />
-            <span className={COMPACT_LABEL}>Black</span>
-          </Button>
-          <Button
-            variant={outputOpen ? "secondary" : "outline"}
-            size="sm"
-            className={cn("h-7 gap-1.5 text-xs", COMPACT_BUTTON)}
-            title={outputOpen ? "Hide output" : "Show output"}
-            onClick={() => void outputs.toggle("live")}
-          >
-            {outputOpen ? (
-              <MonitorOffIcon className="size-3.5" />
-            ) : (
-              <MonitorIcon className="size-3.5" />
-            )}
-            <span className={COMPACT_LABEL}>{outputOpen ? "Hide output" : "Show output"}</span>
-          </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className={cn("h-7 gap-1.5 text-xs", COMPACT_BUTTON)}
+              disabled={!onAir}
+              title="Black"
+              onClick={() => useBroadcastStore.getState().clearProgram()}
+            >
+              <SquareIcon className="size-3" />
+              <span className={COMPACT_LABEL}>Black</span>
+            </Button>
+            <Button
+              variant={outputOpen ? "secondary" : "outline"}
+              size="sm"
+              className={cn("h-7 gap-1.5 text-xs", COMPACT_BUTTON)}
+              title={outputOpen ? "Hide output" : "Show output"}
+              onClick={() => void outputs.toggle("live")}
+            >
+              {outputOpen ? (
+                <MonitorOffIcon className="size-3.5" />
+              ) : (
+                <MonitorIcon className="size-3.5" />
+              )}
+              <span className={COMPACT_LABEL}>{outputOpen ? "Hide output" : "Show output"}</span>
+            </Button>
+          </div>
         </div>
       </PanelHeader>
 

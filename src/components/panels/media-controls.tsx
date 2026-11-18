@@ -97,7 +97,7 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
             title="Click to seek"
           >
             <div
-              className="absolute inset-y-0 left-0 rounded-full bg-glacier-500"
+              className="absolute inset-y-0 left-0 rounded-full bg-action"
               style={{ width: `${fraction * 100}%` }}
             />
           </div>
@@ -175,7 +175,7 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
                 title="Volume"
                 disabled={media.mute}
                 onChange={(e) => apply({ volume: Number(e.target.value), mute: false })}
-                className="h-1 w-16 cursor-pointer accent-glacier-500 disabled:opacity-40"
+                className="h-1 w-16 cursor-pointer accent-action disabled:opacity-40"
               />
             )}
             <span className="mx-0.5 h-4 w-px bg-border" />
@@ -336,7 +336,7 @@ function TrimControls({
           />
           {playFrac != null && (
             <div
-              className="absolute inset-y-[-2px] w-px bg-glacier-400"
+              className="absolute inset-y-[-2px] w-px bg-action"
               style={{ left: `${playFrac * 100}%` }}
             />
           )}

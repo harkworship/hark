@@ -15,7 +15,14 @@ import { cn } from "@/lib/utils"
 import { visibleHymnals } from "@/lib/hymnal-visibility"
 import { useSongs } from "@/hooks/use-songs"
 import { useSongStore } from "@/stores/song-store"
-import { useScheduleStore, scheduleActions, useLiveOnAir } from "@/stores"
+import {
+  useBroadcastStore,
+  useScheduleStore,
+  scheduleActions,
+  useLiveOnAir,
+  previewHasSlide,
+} from "@/stores"
+import { slidesForItem } from "@/lib/schedule-slides"
 import { ManageHymnalsDialog } from "@/components/panels/manage-hymnals-dialog"
 import { pairSections } from "@/lib/hymn-pairing"
 
@@ -54,6 +61,24 @@ export function SongsTab() {
     (liveItem.displayMode ?? "primary") === shownMode
       ? liveSlideIndex
       : -1
+
+  // "In preview" follows the Preview frame, so Clear preview takes it off.
+  const cuedItem = useScheduleStore((s) => s.cuedItem)
+  const cuedIndex = useScheduleStore((s) => s.cuedIndex)
+  const cuedSlide = useMemo(
+    () =>
+      cuedItem?.kind === "song" &&
+      selectedSong &&
+      cuedItem.songId === selectedSong.id &&
+      (cuedItem.hymnalSlug ?? "sda") === selectedSong.hymnalSlug &&
+      (cuedItem.displayMode ?? "primary") === shownMode
+        ? slidesForItem(cuedItem)[cuedIndex]
+        : undefined,
+    [cuedItem, cuedIndex, selectedSong, shownMode],
+  )
+  const previewSectionIndex = useBroadcastStore((s) => previewHasSlide(s, cuedSlide))
+    ? cuedIndex
+    : -1
 
   // Which sibling stanza goes with each primary stanza. It calls the same
   // function with the same inputs as the projection, so the two always agree.
@@ -250,9 +275,9 @@ export function SongsTab() {
                   "flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors",
                   idx === liveSectionIndex
                     ? "border-live bg-live/10"
-                    : idx === activeSectionIndex
+                    : idx === previewSectionIndex
                       ? "border-sel-edge/50 bg-sel/10"
-                      : "border-border hover:bg-muted/50",
+                      : "border-border hover:bg-control-hover",
                 )}
               >
                 <div className="flex items-center justify-between">
@@ -264,7 +289,7 @@ export function SongsTab() {
                       Live
                     </span>
                   ) : (
-                    idx === activeSectionIndex && (
+                    idx === previewSectionIndex && (
                       <span className="text-[0.625rem] font-semibold tracking-wider text-text-2 uppercase">
                         In preview
                       </span>
@@ -328,7 +353,7 @@ export function SongsTab() {
                     e.dataTransfer.effectAllowed = "copy"
                   }}
                   onClick={() => loadSong(song.hymnalSlug, song.id)}
-                  className="flex items-center gap-3 rounded-lg border border-transparent p-2.5 text-left transition-colors hover:bg-muted/50"
+                  className="flex items-center gap-3 rounded-lg border border-transparent p-2.5 text-left transition-colors hover:bg-control-hover"
                 >
                   <span className="w-8 shrink-0 text-right text-sm font-semibold text-primary tabular-nums">
                     {song.number ?? "-"}

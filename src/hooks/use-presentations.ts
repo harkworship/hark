@@ -4,14 +4,15 @@ import { open } from "@tauri-apps/plugin-dialog"
 import { notify } from "@/engine/notify"
 import { usePresentationStore, defaultMaster } from "@/stores/presentation-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
-import { scheduleActions } from "@/stores/schedule-store"
+import { scheduleActions, programShows, useScheduleStore } from "@/stores/schedule-store"
+import { slidesForItem } from "@/lib/schedule-slides"
 import { SLIDE_W, SLIDE_H } from "@/types/presentation"
 import {
   exportPresentation,
   importHarkpresPaths,
   parseHarkpresBytes,
 } from "@/lib/presentation-files"
-import type { Presentation, Slide } from "@/types"
+import type { Presentation, ScheduleItem, Slide } from "@/types"
 
 /** Shape returned by the Rust `render_pptx` / `rerender_pptx` commands. */
 interface RenderedDeck {
@@ -102,6 +103,27 @@ function announce(decks: Presentation[], note: string) {
  * slides. Both the manual refresh and the file watcher call this. It fails
  * quietly because a save lock clears by the next change.
  */
+function isDeck(item: ScheduleItem | null, deckId: string): boolean {
+  return item?.kind === "presentation" && item.presentationId === deckId
+}
+
+/**
+ * The new render of a slide that a monitor still shows. Slide ids survive
+ * re-renders, so match by id. A schedule item's slides carry its master and
+ * transition, so take them from the item when it holds this deck.
+ */
+function refreshedSlide(
+  old: Slide | null,
+  item: ScheduleItem | null,
+  deck: Presentation,
+): Slide | null {
+  if (!old) return null
+  const slides = isDeck(item, deck.id)
+    ? slidesForItem(item!).flatMap((s) => (s.slide ? [s.slide] : []))
+    : deck.slides
+  return slides.find((s) => s.id === old.id) ?? null
+}
+
 export async function refreshRenderedDeck(id: string): Promise<void> {
   const deck = usePresentationStore.getState().items.find((p) => p.id === id)
   if (!deck || deck.source?.kind !== "pptx") return
@@ -116,14 +138,34 @@ export async function refreshRenderedDeck(id: string): Promise<void> {
     }
     usePresentationStore.getState().upsert(updated)
 
-    // If a slide from this deck is staged or live, re-push the new frame so the
-    // Preview and Program monitors and the projector update along with the
-    // library. Slide ids survive re-renders, so we match by id.
-    const bs = useBroadcastStore.getState()
-    const live = bs.programSlide && updated.slides.find((s) => s.id === bs.programSlide!.id)
-    if (live) bs.setProgram(bs.program, bs.programMedia, live, bs.programKind, bs.programSource)
-    const staged = bs.previewSlide && updated.slides.find((s) => s.id === bs.previewSlide!.id)
-    if (staged) bs.setPreview(bs.preview, bs.previewMedia, staged)
+    // The live and cued items hold their own copy of the deck's slides. Swap
+    // the new ones in, then re-air the live slide from that copy, so the strip,
+    // Program and the next advance all use the new render.
+    const sched = useScheduleStore.getState()
+    const before = useBroadcastStore.getState()
+    const onAir =
+      isDeck(sched.liveItem, id) && programShows(before, sched.liveItem, sched.liveSlideIndex)
+    sched.updatePresentationItem(id, updated.slides, updated.title)
+    const { liveItem, cuedItem } = useScheduleStore.getState()
+    if (onAir) {
+      scheduleActions.selectSlide(Math.min(sched.liveSlideIndex, updated.slides.length - 1))
+    } else {
+      const live = refreshedSlide(before.programSlide, liveItem, updated)
+      if (live) {
+        before.setProgram(
+          before.program,
+          before.programMedia,
+          live,
+          before.programKind,
+          before.programSource,
+        )
+      }
+    }
+    // Black keeps the live slide to restore later. Restore the new render.
+    const blacked = refreshedSlide(before.preBlackSlide, liveItem, updated)
+    if (blacked) useBroadcastStore.setState({ preBlackSlide: blacked })
+    const staged = refreshedSlide(before.previewSlide, cuedItem, updated)
+    if (staged) before.setPreview(before.preview, before.previewMedia, staged, before.previewKind)
 
     notify.success("Slides updated from PowerPoint")
   } catch (err) {

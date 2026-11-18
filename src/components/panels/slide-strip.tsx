@@ -114,7 +114,7 @@ export function SlideStrip() {
                   ? "border-live bg-live/10"
                   : isCursor
                     ? "border-sel-edge/50 bg-sel/10"
-                    : "border-border hover:bg-muted/50",
+                    : "border-border hover:bg-control-hover",
               )}
             >
               <div className="flex items-center justify-between">

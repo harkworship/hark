@@ -12,8 +12,11 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { PreviewPanel } from "./preview-panel"
 
 // jsdom has no container queries, so this checks the classes that make the
-// header compact. The fit at 1024px was measured in Chrome by hand.
-const NARROW = "@max-md/panel-header:"
+// header compact. Measured in Chrome, the title and full controls need 210px
+// inside the header's padding, so they go compact below 16rem (256px). A
+// 1280px window gives a 288px header and keeps the full Take. A 1024px window
+// gives 160px and goes compact.
+const NARROW = "@max-3xs/panel-header:"
 
 describe("preview header", () => {
   let root: Root
@@ -37,6 +40,8 @@ describe("preview header", () => {
 
     // The controls wrap under the title rather than covering it.
     expect(header.className).toContain("flex-wrap")
+    // The header is the container, so a container variant on it never applies.
+    expect(header.className).not.toContain("@max-")
     expect(header.firstElementChild!.className).toContain("whitespace-nowrap")
 
     const take = [...header.querySelectorAll("button")].find((b) =>

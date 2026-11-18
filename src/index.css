@@ -74,14 +74,6 @@
   --color-warning: #ffb020;
   --color-meter-off: #3a3a3a;
 
-  /* Kept for older components that still reference the Glacier scale. */
-  --color-glacier-300: #8be6ff;
-  --color-glacier-400: #5cddff;
-  --color-glacier-500: #38d6ff;
-  --color-glacier-600: #12b4e0;
-  --color-glacier-700: #0a3a4a;
-  --color-glacier-ink: #0b0b0b;
-
   /* shadcn bridge, so dialogs and menus pick up Mono. */
   --color-ring: var(--ring);
   --color-input: var(--input);
@@ -312,6 +304,17 @@
   input[type="checkbox"]:disabled {
     opacity: 0.4;
     cursor: not-allowed;
+  }
+}
+
+/* Contrast Themes (forced colors) drop box shadows, so shadow-focus vanishes
+   and controls with outline-none show no focus at all. Draw a system colour
+   outline instead. It sits outside every layer so it beats the outline-none
+   utility on each control. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 }
 

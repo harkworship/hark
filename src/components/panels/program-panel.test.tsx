@@ -39,8 +39,10 @@ const VERSE: Verse = {
 }
 
 // jsdom has no container queries, so these check the classes that switch the
-// header to compact controls. The layout itself is not measured here.
-const NARROW = "@max-md/panel-header:"
+// header to compact controls. Measured in Chrome, the title and full controls
+// with a 200/300 counter need 376px inside the header's padding, so they go
+// compact below 25rem (400px). The layout itself is not measured here.
+const NARROW = "@max-[25rem]/panel-header:"
 
 describe("program header", () => {
   let root: Root
@@ -93,6 +95,28 @@ describe("program header", () => {
     expectCompactLabels()
     const group = button("Black")!.parentElement!
     expect(group.className).toContain(`${NARROW}gap-1`)
+  })
+
+  it("wraps the step and output controls as separate groups", async () => {
+    // A 300-slide item at slide 200: compact, the controls are 153px wide but
+    // a 1024px window leaves 136px, so one row would clip the left arrow.
+    const slides = Array.from({ length: 300 }, (_, i) => ({
+      position: i,
+      label: `Verse ${i + 1}`,
+      kind: "verse" as const,
+      text: `line ${i}`,
+    }))
+    scheduleActions.cueSong({ ...SONG, sections: slides }, 199)
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+
+    expect(header().textContent).toContain("200/300")
+    const step = button("Previous slide")!.parentElement!
+    const output = button("Black")!.parentElement!
+    expect(step.contains(button("Black")!)).toBe(false)
+    expect(output.contains(button("Previous slide")!)).toBe(false)
+    expect(step.parentElement).toBe(output.parentElement)
+    expect(step.parentElement!.className).toContain("flex-wrap")
   })
 
   it("switches a single-slide item's controls to compact ones in a narrow header", async () => {

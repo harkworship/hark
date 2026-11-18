@@ -106,6 +106,8 @@ const TEXT: [string, string][] = [
   ["color-text", "color-live/10"],
   ["color-text-2", "color-sel/10"],
   ["color-sel-muted", "color-sel"],
+  // A search match is marked with an action wash.
+  ["color-text", "color-action/25"],
   // A row Hark heard holds still. Its label and AI badge sit on the Glacier wash.
   ["color-text", "color-hear/15"],
   ["color-ai-direct", "color-hear/15+color-ai-direct/15"],
@@ -136,7 +138,17 @@ const EDGES: [string, string][] = [
   ["color-scroll-thumb", "popover"],
 ]
 
+/**
+ * Row and tile hovers, as [hover fill, background]. A hover is not required to
+ * reach 3:1, but it has to show. The old muted/50 fill was about 1.07:1.
+ */
+const HOVERS: [string, string][] = [["color-control-hover", "mono-surface-card"]]
+
 describe.each(["light", "booth"] as const)("Mono tokens in %s", (mode) => {
+  it.each(HOVERS)("shows the %s hover on %s at 1.3:1 or more", (fill, back) => {
+    expect(contrast(fill, back, mode)).toBeGreaterThanOrEqual(1.3)
+  })
+
   it.each(TEXT)("puts %s on %s at 4.5:1 or more", (front, back) => {
     expect(contrast(front, back, mode)).toBeGreaterThanOrEqual(4.5)
   })
@@ -163,6 +175,20 @@ describe("Mono focus", () => {
     )
     expect(css).toMatch(
       /:focus-visible \{\s*outline: 2px solid var\(--ring\);\s*outline-offset: 2px;\s*box-shadow: 0 0 0 2px var\(--color-ink\);/,
+    )
+  })
+})
+
+describe("Mono forced colors", () => {
+  it("outlines focus in a system colour, outside the layers so outline-none loses", () => {
+    const at = css.indexOf("@media (forced-colors: active) {")
+    expect(at).toBeGreaterThan(-1)
+    // Unlayered rules beat layered ones, so the rule must not sit in any block.
+    let depth = 0
+    for (const ch of css.slice(0, at)) depth += ch === "{" ? 1 : ch === "}" ? -1 : 0
+    expect(depth).toBe(0)
+    expect(css.slice(at, css.indexOf("\n}", at))).toMatch(
+      /:focus-visible \{\s*outline: 2px solid Highlight;/,
     )
   })
 })
@@ -206,6 +232,16 @@ describe("Mono native chrome", () => {
     }
   })
 
+  it("paints Glacier through the semantic action and hear tokens, not the old scale", () => {
+    expect(blocks.theme).not.toMatch(/--color-glacier-/)
+    const dir = join(here, "..")
+    for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+      if (!/\.tsx?$/.test(file) || file.endsWith("tokens.test.ts")) continue
+      const src = readFileSync(join(dir, file), "utf8")
+      expect(src, file).not.toMatch(/\bglacier-\d|glacier-ink/)
+    }
+  })
+
   it("never edges a control with the --input fill, which is under 3:1 on a card", () => {
     expect(contrast("input", "mono-surface-card", "booth")).toBeLessThan(3)
     const dir = join(here, "../components")
@@ -213,6 +249,18 @@ describe("Mono native chrome", () => {
       if (!file.endsWith(".tsx")) continue
       const src = readFileSync(join(dir, file), "utf8")
       expect(src, file).not.toMatch(/\bborder-input\b/)
+    }
+  })
+})
+
+describe("Mono row hover", () => {
+  it("lights rows with the control hover, not the muted fill that barely shows", () => {
+    expect(contrast("muted/50", "mono-surface-card", "booth")).toBeLessThan(1.1)
+    const dir = join(here, "../components")
+    for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+      if (!file.endsWith(".tsx")) continue
+      const src = readFileSync(join(dir, file), "utf8")
+      expect(src, file).not.toMatch(/hover:bg-muted\b/)
     }
   })
 })

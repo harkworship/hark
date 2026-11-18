@@ -60,7 +60,7 @@ function ThemeCard({
         onSelect()
       }}
       className={cn(
-        "group relative flex w-full flex-col gap-1.5 rounded-lg p-1.5 text-left transition-colors hover:bg-muted/50",
+        "group relative flex w-full flex-col gap-1.5 rounded-lg p-1.5 text-left transition-colors hover:bg-control-hover",
         isSelected && "ring-2 ring-sel-edge",
       )}
     >
@@ -68,7 +68,7 @@ function ThemeCard({
         <CanvasVerse theme={theme} verse={THUMBNAIL_VERSE} className="w-full" />
 
         {isActive && (
-          <Badge className="absolute top-1.5 left-1.5 bg-glacier-500 text-[0.5rem] text-glacier-ink hover:bg-glacier-500">
+          <Badge className="absolute top-1.5 left-1.5 bg-action text-[0.5rem] text-on-action hover:bg-action">
             Active
           </Badge>
         )}

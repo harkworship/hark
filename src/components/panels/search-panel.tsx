@@ -71,7 +71,7 @@ function HighlightedText({ text, query }: { text: string; query: string }) {
         const cleaned = part.toLowerCase().replace(/[^a-z']/g, "")
         if (cleaned.length >= 2 && queryWords.has(cleaned)) {
           return (
-            <mark key={i} className="rounded-[2px] bg-glacier-700/90 px-0.5 text-foreground">
+            <mark key={i} className="rounded-[2px] bg-action/25 px-0.5 text-foreground">
               {part}
             </mark>
           )
@@ -806,7 +806,7 @@ export function SearchPanel() {
                         : verse.id === effectiveSelectedVerseId
                     )
                       ? "border border-sel-edge/50 bg-sel/10"
-                      : "border border-transparent hover:bg-muted/50",
+                      : "border border-transparent hover:bg-control-hover",
                   )}
                 >
                   <span className="w-6 shrink-0 text-right text-sm font-semibold text-text-3">
@@ -854,7 +854,7 @@ export function SearchPanel() {
                               "shrink-0",
                               REVEAL_IN_ROW,
                               verse.id === effectiveSelectedVerseId
-                                ? "hover:bg-glacier-500/20 hover:text-glacier-500"
+                                ? "hover:bg-action/20 hover:text-action"
                                 : "bg-action! text-on-action hover:bg-action-hover!",
                             )}
                             onClick={(e) => {
@@ -941,7 +941,7 @@ export function SearchPanel() {
                   })
                   scheduleActions.commitLive()
                 }}
-                className="group relative flex cursor-pointer flex-col gap-1 rounded-lg p-3 transition-colors hover:bg-muted/50"
+                className="group relative flex cursor-pointer flex-col gap-1 rounded-lg p-3 transition-colors hover:bg-control-hover"
               >
                 <div className="flex shrink-0 flex-row items-start gap-2">
                   <span className="text-xs font-semibold">

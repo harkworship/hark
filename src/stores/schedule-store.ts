@@ -16,7 +16,7 @@ import type {
   Slide,
   ScheduleSlide,
 } from "@/types"
-import type { VerseSegment } from "@/types/broadcast"
+import type { VerseRenderData, VerseSegment } from "@/types/broadcast"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import type { BroadcastTheme } from "@/types/broadcast"
@@ -252,26 +252,24 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
   updatePresentationItem: (presentationId, slides, title) => {
     let found = false
     set((state) => {
-      const idx = state.items.findIndex(
-        (i) => i.kind === "presentation" && i.presentationId === presentationId,
-      )
-      if (idx === -1) return state
-
-      found = true
-      const item = state.items[idx]
-      const items = [...state.items]
-      const updated = { ...item, slides, title }
-      items[idx] = updated
-
-      // Refresh the live/cued references if they point at this same deck so a
-      // live summary picks up the new slides on the next strip rebuild.
+      // The live and cued items can be one-off cues from the library, outside
+      // the schedule. Refresh them by deck too, so the strip and the next
+      // advance use the new slides.
       const sameDeck = (i: ScheduleItem | null) =>
         i?.kind === "presentation" && i.presentationId === presentationId
-      return {
-        items,
-        liveItem: sameDeck(state.liveItem) ? { ...state.liveItem!, slides, title } : state.liveItem,
-        cuedItem: sameDeck(state.cuedItem) ? { ...state.cuedItem!, slides, title } : state.cuedItem,
-      }
+      const liveItem = sameDeck(state.liveItem)
+        ? { ...state.liveItem!, slides, title }
+        : state.liveItem
+      const cuedItem = sameDeck(state.cuedItem)
+        ? { ...state.cuedItem!, slides, title }
+        : state.cuedItem
+
+      const idx = state.items.findIndex(sameDeck)
+      if (idx === -1) return { liveItem, cuedItem }
+      found = true
+      const items = [...state.items]
+      items[idx] = { ...state.items[idx], slides, title } as ScheduleItem
+      return { items, liveItem, cuedItem }
     })
     return found
   },
@@ -470,17 +468,33 @@ const sameSegments = (a: VerseSegment[] | undefined, b: VerseSegment[] | undefin
   (a ?? []).every((x, i) => x.verseNumber === b![i].verseNumber && x.text === b![i].text)
 
 /**
- * Whether Program's frame holds this slide's words, slide and media. A theme
- * change can repaginate a passage after Take, so the same index can name a
- * different page than the one on air.
+ * Whether Program's frame holds this slide's words, slide render and media. A
+ * theme change can repaginate a passage after Take, so the same index can name
+ * a different page than the one on air.
  */
 export function programHasSlide(s: ProgramState, slide: ScheduleSlide | undefined): boolean {
-  if (!slide || !s.program) return false
+  return frameHasSlide(s.program, s.programMedia, s.programSlide, slide)
+}
+
+/** Whether Preview's frame holds this slide. Clear preview empties the frame. */
+export function previewHasSlide(s: ProgramState, slide: ScheduleSlide | undefined): boolean {
+  return frameHasSlide(s.preview, s.previewMedia, s.previewSlide, slide)
+}
+
+function frameHasSlide(
+  verse: VerseRenderData | null,
+  media: MediaItem | null,
+  frameSlide: Slide | null,
+  slide: ScheduleSlide | undefined,
+): boolean {
+  if (!slide || !verse) return false
   return (
-    (s.programSlide?.id ?? null) === (slide.slide?.id ?? null) &&
-    (s.programMedia?.id ?? null) === (slide.media?.id ?? null) &&
-    sameSegments(s.program.segments, slide.render.segments) &&
-    sameSegments(s.program.secondary?.segments, slide.render.secondary?.segments)
+    (frameSlide?.id ?? null) === (slide.slide?.id ?? null) &&
+    // A PowerPoint re-render keeps slide ids and bumps the image URL's version.
+    (frameSlide?.background.image?.src ?? null) === (slide.slide?.background.image?.src ?? null) &&
+    (media?.id ?? null) === (slide.media?.id ?? null) &&
+    sameSegments(verse.segments, slide.render.segments) &&
+    sameSegments(verse.secondary?.segments, slide.render.secondary?.segments)
   )
 }
 

@@ -80,7 +80,7 @@ function ScheduleRow({
             ? "border border-hear/50 bg-hear/15"
             : isActive
               ? "border border-sel-edge/50 bg-sel/10"
-              : "border border-transparent hover:bg-muted/50",
+              : "border border-transparent hover:bg-control-hover",
       )}
     >
       <GripVerticalIcon

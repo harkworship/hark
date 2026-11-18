@@ -51,7 +51,7 @@ function OverlayRow({
       onClick={() => store().setSelectedElement({ overlayId: o.id })}
       className={cn(
         "group flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-xs transition-colors",
-        selected ? "bg-sel/10 ring-1 ring-sel-edge/50" : "hover:bg-muted/60",
+        selected ? "bg-sel/10 ring-1 ring-sel-edge/50" : "hover:bg-control-hover",
       )}
     >
       <OverlayIcon o={o} className="size-3.5 shrink-0 text-muted-foreground" />
@@ -122,7 +122,7 @@ function TextRow({
       onClick={onClick}
       className={cn(
         "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-xs transition-colors",
-        selected ? "bg-sel/10 ring-1 ring-sel-edge/50" : "hover:bg-muted/60",
+        selected ? "bg-sel/10 ring-1 ring-sel-edge/50" : "hover:bg-control-hover",
       )}
     >
       <Icon className="size-3.5 shrink-0 text-muted-foreground" />

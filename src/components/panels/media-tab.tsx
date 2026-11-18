@@ -238,9 +238,9 @@ export function MediaTab() {
       )}
 
       {dragOver && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg border-2 border-dashed border-glacier-500/70 bg-background/80">
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg border-2 border-dashed border-action/70 bg-background/80">
           <div className="flex flex-col items-center gap-2 text-sm text-foreground">
-            <ImagePlusIcon className="size-6 text-glacier-400" />
+            <ImagePlusIcon className="size-6 text-action" />
             Drop images or videos to import
           </div>
         </div>
@@ -515,7 +515,7 @@ function MediaRow({
       onDoubleClick={onTake}
       className={cn(
         "group flex cursor-pointer items-center gap-2.5 rounded-md border p-1.5 transition-colors",
-        isLive ? "border-live bg-live/10" : "border-border hover:bg-muted/50",
+        isLive ? "border-live bg-live/10" : "border-border hover:bg-control-hover",
       )}
     >
       <div

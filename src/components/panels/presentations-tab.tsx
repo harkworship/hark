@@ -133,10 +133,8 @@ export function PresentationsTab() {
       onDrop={onDrop}
     >
       {dragOver && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-md border-2 border-dashed border-glacier-500/60 bg-glacier-500/10">
-          <span className="text-xs font-medium text-glacier-300">
-            Drop .pptx or .harkpres to import
-          </span>
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-md border-2 border-dashed border-action/60 bg-action/10">
+          <span className="text-xs font-medium text-action">Drop .pptx or .harkpres to import</span>
         </div>
       )}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
@@ -516,7 +514,7 @@ function PresentationRow({
       onDragStart={dragStart(presentation)}
       onClick={onPresent}
       onDoubleClick={onTake}
-      className="group flex cursor-pointer items-center gap-2.5 rounded-md border border-border p-1.5 transition-colors hover:bg-muted/50"
+      className="group flex cursor-pointer items-center gap-2.5 rounded-md border border-border p-1.5 transition-colors hover:bg-control-hover"
     >
       <div
         className={cn("shrink-0 overflow-hidden rounded bg-black", big ? "h-14 w-24" : "h-9 w-16")}
