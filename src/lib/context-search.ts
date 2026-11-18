@@ -83,13 +83,16 @@ export async function searchContextWithFuse(
   if (normalized.length < 2) return []
   const ticket = ++newest
   clearTimeout(idle)
-  await load(translationId)
-  const mine = turn.then(() => (ticket === newest ? ask(normalized, limit) : []))
-  turn = mine.catch(() => {})
-  const hits = await mine
-  if (ticket === newest) {
-    clearTimeout(idle)
-    idle = setTimeout(clearContextSearchCache, IDLE_MS)
+  try {
+    await load(translationId)
+    const mine = turn.then(() => (ticket === newest ? ask(normalized, limit) : []))
+    turn = mine.catch(() => {})
+    return await mine
+  } finally {
+    // Also after a failed load, so a worker left from an earlier search still goes.
+    if (ticket === newest) {
+      clearTimeout(idle)
+      idle = setTimeout(clearContextSearchCache, IDLE_MS)
+    }
   }
-  return hits
 }

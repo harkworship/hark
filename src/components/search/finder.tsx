@@ -30,7 +30,7 @@ import {
   songIn,
 } from "@/search/actions"
 import { booksOf, chapterOf, songOf } from "@/search/data"
-import { bookLabel, referenceText } from "@/search/reference"
+import { bookLabel, referenceText, versesBetween } from "@/search/reference"
 import { answerKey, buildRows, countLabel, type Row } from "@/search/rows"
 import { search, useSearch, type Scope } from "@/search/store"
 import { useBibleStore } from "@/stores/bible-store"
@@ -160,11 +160,19 @@ function FinderList({
     document.getElementById(`finder-${rows[i]?.key}`)?.scrollIntoView({ block: "nearest" })
   }
 
-  /** A typed reference needs its chapter fetched before it can go anywhere. */
-  async function referenceVerses(r: Extract<Row, { kind: "reference" }>): Promise<Verse[]> {
+  /**
+   * A typed reference needs its chapter fetched before it can go anywhere.
+   * Returns nothing once `live` says the action went stale, and warns when
+   * the reference is not in the Bible.
+   */
+  async function referenceVerses(
+    r: Extract<Row, { kind: "reference" }>,
+    live: () => boolean,
+  ): Promise<Verse[]> {
     const { book, chapter, startVerse = 1, endVerse = startVerse } = r.ref
     const all = await chapterOf(translationId, book.book_number, chapter)
-    const picked = all.filter((v) => v.verse >= startVerse && v.verse <= endVerse)
+    if (!live()) return []
+    const picked = versesBetween(all, startVerse, endVerse)
     if (picked.length === 0) {
       island.notify({ tone: "warn", title: `${r.label} isn't in ${translation || "this Bible"}` })
     }
@@ -177,22 +185,35 @@ function FinderList({
       const { book, chapter, startVerse, endVerse } = r.ref
       search.openPicker(referenceText(book, chapter, startVerse, endVerse))
     } else if (r.kind === "verse") {
-      search.openPicker(`${bookLabel(r.verse.book_name)} ${r.verse.chapter}:${r.verse.verse}`)
+      const v = r.verse
+      const book = books.find((b) => b.book_number === v.book_number)
+      search.openPicker(
+        book
+          ? referenceText(book, v.chapter, v.verse)
+          : `${bookLabel(v.book_name)} ${v.chapter}:${v.verse}`,
+      )
     } else if (r.kind === "picker") search.openPicker()
   }
 
-  function send(r: Row) {
+  /**
+   * Send the row to Preview and close. A song or a typed reference loads
+   * first, and goes only if `live` still holds once it has loaded.
+   */
+  async function send(r: Row, live = search.begin()) {
     switch (r.kind) {
       case "song":
-        void sendSong(r.hit)
+        if (!(await sendSong(r.hit, undefined, live))) return
         break
       case "verse":
         sendVerses([r.verse])
         break
-      case "reference":
+      case "reference": {
         if (r.ref.startVerse == null) return open(r)
-        void referenceVerses(r).then(sendVerses)
+        const got = await referenceVerses(r, live)
+        if (got.length === 0) return
+        sendVerses(got)
         break
+      }
       case "media":
         sendMedia(r.item)
         break
@@ -205,27 +226,29 @@ function FinderList({
     search.close()
   }
 
-  function add(r: Row) {
-    if (r.kind === "song") void addSong(r.hit, songIn(scheduled, r.hit))
+  async function add(r: Row, live = search.begin()) {
+    if (r.kind === "song") await addSong(r.hit, songIn(scheduled, r.hit), live)
     else if (r.kind === "verse") addVerses([r.verse])
     else if (r.kind === "reference" && r.ref.startVerse != null)
-      void referenceVerses(r).then(addVerses)
+      addVerses(await referenceVerses(r, live))
     else if (r.kind === "media") addMedia(r.item)
     else if (r.kind === "deck") addDeck(r.deck)
   }
 
   /**
    * Enter acts on the top row, so it waits for the songs and verses that
-   * answer the text in the field. Typing on, or closing, drops it.
+   * answer the text in the field. Typing on, closing, or a newer action
+   * drops it.
    */
   async function enter(adding: boolean) {
-    const act = (r: Row) => (adding ? add(r) : send(r))
+    const live = search.begin()
+    const act = (r: Row) => (adding ? add(r, live) : send(r, live))
     if (!loading) return row && act(row)
     const pointed = cursor.key === listKey ? row?.key : undefined
     await search.settle()
     const s = search.get()
     const same = answerKey(s.scope, s.query) === answerKey(scope, query)
-    if (s.open !== "finder" || !same || s.loading) return
+    if (!live() || s.open !== "finder" || !same || s.loading) return
     const fresh = buildRows({
       query: s.query,
       scope,
@@ -317,8 +340,8 @@ function FinderList({
               translation={translation}
               scheduled={scheduled}
               onPoint={() => move(i)}
-              onSend={() => send(r)}
-              onAdd={() => add(r)}
+              onSend={() => void send(r)}
+              onAdd={() => void add(r)}
               onOpen={() => open(r)}
             />
           ))}
@@ -342,7 +365,7 @@ function FinderList({
         <Button variant="secondary" onClick={() => search.close()}>
           Cancel
         </Button>
-        <Button disabled={!row} onClick={() => row && send(row)}>
+        <Button disabled={!row} onClick={() => row && void send(row)}>
           <ArrowUpRightIcon />
           {sendLabel(row)}
           <CornerDownLeftIcon aria-hidden className="size-4" />
@@ -463,6 +486,7 @@ function FinderRow({
           aria-hidden
           className={cn(onSel, "flex items-center gap-1.5")}
           onClick={onAdd}
+          onDoubleClick={(e) => e.stopPropagation()}
         >
           <PlusIcon aria-hidden className="size-4" />
           {again ? "Add again" : "Add"}
@@ -475,6 +499,7 @@ function FinderRow({
           aria-hidden
           className={cn(onSel, "flex items-center gap-1 pr-2")}
           onClick={onOpen}
+          onDoubleClick={(e) => e.stopPropagation()}
         >
           {row.kind === "song" ? "Verses" : "Open"}
           <ChevronRightIcon aria-hidden className="size-4" />
@@ -518,11 +543,11 @@ function SongVerses({ hit, onBack }: { hit: SongHit; onBack: () => void }) {
   const allTicked = ticked.size === sections.length
   const tickAll = () => setTicked(allTicked ? new Set() : new Set(sections.map((_, i) => i)))
   const picked = [...ticked].sort((a, b) => a - b)
-  const send = () => {
+  const send = async () => {
     if (picked.length === 0) return
-    void sendSong(hit, picked)
-    search.close()
+    if (await sendSong(hit, picked, search.begin())) search.close()
   }
+  const add = () => void addSong(hit, again, search.begin())
   const moveTo = (i: number) => {
     setAt(i)
     document.getElementById(`song-part-${i}`)?.scrollIntoView({ block: "nearest" })
@@ -540,7 +565,7 @@ function SongVerses({ hit, onBack }: { hit: SongHit; onBack: () => void }) {
         </h2>
         <span className="min-w-0 truncate text-[13px] text-text-2">{songMeta(hit, again)}</span>
         <span className="flex-1" />
-        <Button variant="ghost" size="sm" onClick={() => void addSong(hit, again)}>
+        <Button variant="ghost" size="sm" onClick={add}>
           <PlusIcon />
           {again ? "Add again" : "Add to schedule"}
         </Button>
@@ -581,7 +606,8 @@ function SongVerses({ hit, onBack }: { hit: SongHit; onBack: () => void }) {
             else if (e.key === "Home") moveTo(0)
             else if (e.key === "End") moveTo(last)
             else if (e.key === " ") toggle(at)
-            else if (e.key === "Enter") send()
+            else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) add()
+            else if (e.key === "Enter") void send()
             else if (e.key === "Backspace" || e.key === "ArrowLeft") onBack()
             else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") tickAll()
             else return
@@ -628,6 +654,7 @@ function SongVerses({ hit, onBack }: { hit: SongHit; onBack: () => void }) {
           items={[
             ["Space", "Tick"],
             ["↑↓", "Move"],
+            [`${MOD}↵`, "Add song"],
             ["⌫", "Back"],
             ["Esc", "Close"],
           ]}
@@ -636,7 +663,7 @@ function SongVerses({ hit, onBack }: { hit: SongHit; onBack: () => void }) {
         <Button variant="secondary" onClick={() => search.close()}>
           Cancel
         </Button>
-        <Button disabled={picked.length === 0} onClick={send}>
+        <Button disabled={picked.length === 0} onClick={() => void send()}>
           <ArrowUpRightIcon />
           {picked.length === 0
             ? "Tick a verse to send"

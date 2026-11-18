@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { Book } from "@/types"
+import type { Book, Verse } from "@/types"
 import {
   bookLabel,
   filterBooks,
@@ -10,6 +10,7 @@ import {
   readReference,
   referenceText,
   verseTextQuery,
+  versesBetween,
 } from "./reference"
 
 const book = (book_number: number, name: string, abbreviation: string, chapters: number): Book => ({
@@ -100,6 +101,33 @@ describe("readReference", () => {
     expect(readReference("jude 1", KJV)).toMatchObject({ chapter: 1, startVerse: undefined })
     expect(readReference("jude 1:24", KJV)).toMatchObject({ chapter: 1, startVerse: 24 })
     expect(readReference("john 3-5", KJV)).toBeNull()
+  })
+
+  it("reads chapter 0 and verse 0 as no place", () => {
+    expect(readReference("john 3:0", BOOKS)).toBeNull()
+    expect(readReference("john 0", BOOKS)).toBeNull()
+    expect(readReference("john 0:5", BOOKS)).toBeNull()
+    expect(readReference("john 3:0-2", BOOKS)).toBeNull()
+  })
+
+  it("needs three letters to read the start of a name as a book", () => {
+    const books = [
+      ...KJV,
+      book(22, "Song of Solomon", "Song", 8),
+      book(23, "Isaiah", "Isa", 66),
+      book(30, "Amos", "Amos", 9),
+      book(39, "Malachi", "Mal", 4),
+      book(45, "Romans", "Rom", 16),
+      book(58, "Hebrews", "Heb", 13),
+    ]
+    for (const words of ["he 3", "so 2", "is 5", "am 3", "ma 5"]) {
+      expect(readReference(words, books)).toBeNull()
+    }
+    expect(readReference("heb 3", books)?.book.name).toBe("Hebrews")
+    // Common two-letter forms are listed, so they still read.
+    expect(readReference("ge 1:1", BOOKS)?.book.name).toBe("Genesis")
+    expect(readReference("ro 8:28", books)?.book.name).toBe("Romans")
+    expect(readReference("mal 3:10", books)?.book.name).toBe("Malachi")
   })
 
   it("takes an en dash and ignores a trailing colon", () => {
@@ -206,6 +234,27 @@ describe("gridMove", () => {
     expect(gridMove(5, SECTIONS, 7, "End")).toBe(13)
     expect(gridMove(5, SECTIONS, 7, "a")).toBeNull()
     expect(gridMove(0, [], 7, "ArrowDown")).toBeNull()
+  })
+})
+
+describe("versesBetween", () => {
+  const verses = [1, 2, 3, 4, 5].map((n) => ({ verse: n }) as Verse)
+  const nums = (vs: Verse[]) => vs.map((v) => v.verse)
+
+  it("takes the verses from one end to the other, either way round", () => {
+    expect(nums(versesBetween(verses, 2, 4))).toEqual([2, 3, 4])
+    expect(nums(versesBetween(verses, 4, 2))).toEqual([2, 3, 4])
+    expect(nums(versesBetween(verses, 5, 5))).toEqual([5])
+  })
+
+  it("takes nothing when an end is not in the chapter", () => {
+    expect(versesBetween(verses, 3, 999)).toEqual([])
+    expect(versesBetween(verses, 0, 2)).toEqual([])
+  })
+
+  it("does not mind a gap inside the range", () => {
+    const gappy = verses.filter((v) => v.verse !== 3)
+    expect(nums(versesBetween(gappy, 1, 5))).toEqual([1, 2, 4, 5])
   })
 })
 

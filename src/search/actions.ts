@@ -58,13 +58,19 @@ async function openForSending(hit: SongSummary) {
 /**
  * Open the song and cue it. `only` sends just those stanzas, by index, as one
  * item. The family sibling is waited for, so a two-language hymn goes out
- * paired.
+ * paired. Nothing happens once `live` says the send went stale while the song
+ * loaded. Resolves true when the song went to Preview.
  */
-export async function sendSong(hit: SongSummary, only?: number[]): Promise<void> {
+export async function sendSong(
+  hit: SongSummary,
+  only?: number[],
+  live: () => boolean = () => true,
+): Promise<boolean> {
   const song = await openForSending(hit)
+  if (!live()) return false
   if (!song || song.sections.length === 0) {
     island.notify({ tone: "error", title: "Couldn't open that song", detail: hit.title })
-    return
+    return false
   }
   const { displayMode, familySibling } = useSongStore.getState()
   const picked = only?.length ? [...only].sort((a, b) => a - b) : undefined
@@ -74,10 +80,16 @@ export async function sendSong(hit: SongSummary, only?: number[]): Promise<void>
     only: picked && picked.length < song.sections.length ? picked : undefined,
   })
   useSongStore.getState().setActiveSectionIndex(picked?.[0] ?? 0)
+  return true
 }
 
-export async function addSong(hit: SongSummary, again = false): Promise<void> {
+export async function addSong(
+  hit: SongSummary,
+  again = false,
+  live: () => boolean = () => true,
+): Promise<void> {
   const song = await openForSending(hit)
+  if (!live()) return
   if (!song) {
     island.notify({ tone: "error", title: "Couldn't open that song", detail: hit.title })
     return

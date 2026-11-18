@@ -188,6 +188,18 @@ fn dedup_count(results: &[Bm25Result]) -> usize {
         .count()
 }
 
+/// Whether an FTS query is worth ordering by BM25. Ranking scores every
+/// match in every translation before the translation filter applies. A lone
+/// word under four letters, such as `"the"*`, matches most of the Bible, so
+/// ranking it costs a lot and tells little. Its hits come in table order.
+fn worth_ranking(fts_query: &str) -> bool {
+    let mut words = fts_query.split_whitespace();
+    match (words.next(), words.next()) {
+        (Some(word), None) => word.trim_matches(|c| c == '"' || c == '*').chars().count() >= 4,
+        _ => true,
+    }
+}
+
 // ── BibleDb methods ─────────────────────────────────────────────────
 
 impl BibleDb {
@@ -202,14 +214,14 @@ impl BibleDb {
         limit: usize,
     ) -> Result<Vec<Verse>, BibleError> {
         let conn = self.conn.lock().map_err(|e| BibleError::Internal(e.to_string()))?;
-        let mut stmt = conn.prepare(
+        let order = if worth_ranking(query) { "ORDER BY fts.rank " } else { "" };
+        let mut stmt = conn.prepare(&format!(
             "SELECT v.id, v.translation_id, v.book_number, v.book_name, v.book_abbreviation, v.chapter, v.verse, v.text \
              FROM verses_fts fts \
              JOIN verses v ON v.rowid = fts.rowid \
              WHERE fts.text MATCH ?1 AND v.translation_id = ?2 \
-             ORDER BY fts.rank \
-             LIMIT ?3",
-        )?;
+             {order}LIMIT ?3"
+        ))?;
         #[expect(
             clippy::cast_possible_wrap,
             reason = "limit is a small page-size value that fits in i64"
@@ -573,6 +585,38 @@ mod tests {
             let hits = db.search_verses("light", 1, 10).unwrap();
             let order: Vec<_> = hits.iter().map(|v| v.verse).collect();
             assert_eq!(order, vec![3, 1]);
+        }
+
+        #[test]
+        fn search_verses_skips_ranking_a_lone_short_word() {
+            assert!(!worth_ranking("\"the\"*"));
+            assert!(!worth_ranking("\"sin\""));
+            assert!(worth_ranking("\"light\"*"));
+            assert!(worth_ranking("\"god\" \"so\"*"));
+            let tmp = TempDb::new("short");
+            let conn = Connection::open(tmp.path()).unwrap();
+            conn.execute_batch(VERSE_DDL).unwrap();
+            seed_verse(&conn, 1, 1, "Genesis", 1, 1, "And the light of the day.");
+            seed_verse(&conn, 2, 1, "Genesis", 1, 3, "Let there be light: and there was light.");
+            seed_verse(&conn, 3, 1, "Genesis", 1, 4, "And God saw the light.");
+            drop(conn);
+            let db = BibleDb::open(tmp.path()).unwrap();
+            // Ranked, verse 3 has "light" twice and comes first.
+            let ranked: Vec<_> = db
+                .search_verses("\"light\"*", 1, 10)
+                .unwrap()
+                .iter()
+                .map(|v| v.verse)
+                .collect();
+            assert_eq!(ranked[0], 3);
+            // A lone short word comes in table order, and still only up to the limit.
+            let short: Vec<_> = db
+                .search_verses("\"and\"*", 1, 2)
+                .unwrap()
+                .iter()
+                .map(|v| v.verse)
+                .collect();
+            assert_eq!(short, vec![1, 3]);
         }
 
         #[test]

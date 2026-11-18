@@ -1,5 +1,5 @@
 import { parseReference, type ParsedReference } from "@/lib/reference-parser"
-import type { Book } from "@/types"
+import type { Book, Verse } from "@/types"
 
 /** Where the Bible picker is, worked out from the text in its field. */
 export type PickerStep =
@@ -25,15 +25,17 @@ function swapNumeral(q: string): string {
 }
 
 /**
- * Short forms people type that are not the start of the book's name, by
- * standard book number. "jo" is read as John, the book people mean far more
- * often than Joshua or Jonah.
+ * Short forms people type, by standard book number. Two letters from the
+ * start of a name, such as "ro", count only when listed here, so words such
+ * as "he" and "so" are not read as books. "jo" is read as John, the book
+ * people mean far more often than Joshua or Jonah.
  */
 const SHORT = new Map(
   `
-  1 gn
+  1 gn ge
+  2 ex
   3 lv
-  4 nm nb
+  4 nm nb nu
   5 dt
   6 jsh
   7 jdg jg jdgs
@@ -44,13 +46,13 @@ const SHORT = new Map(
   12 2kg 2kgs
   18 jb
   19 pss
-  20 prv
-  21 qoh
+  20 prv pr
+  21 qoh ec
   22 sos ss sg cant songofsongs
   24 jr
   25 lm
   26 ezk
-  27 dn
+  27 dn da
   28 hs
   29 jl
   32 jnh
@@ -64,7 +66,10 @@ const SHORT = new Map(
   41 mk mrk
   42 lk
   43 jn jhn jo
-  45 rm
+  44 ac
+  45 rm ro
+  48 ga
+  49 ep
   50 php
   54 1tm
   55 2tm
@@ -97,7 +102,8 @@ function shortForm(typed: string, books: Book[]): Book | undefined {
  * Read a typed reference. Takes ":", "." or a space between chapter and verse,
  * an en dash for a range, ignores a trailing ":" or "-" while the operator is
  * still typing, and takes either numeral style for numbered books. In a book
- * of one chapter, such as Jude, one number is a verse.
+ * of one chapter, such as Jude, one number is a verse. Chapter 0 and verse 0
+ * are no place.
  */
 export function readReference(query: string, books: Book[]): ParsedReference | null {
   const q = query
@@ -109,7 +115,7 @@ export function readReference(query: string, books: Book[]): ParsedReference | n
   if (!q) return null
   const ref =
     parseReference(q, books) ?? parseReference(swapNumeral(q), books) ?? looseReference(q, books)
-  if (ref) return oneChapter(ref)
+  if (ref) return ref.chapter < 1 || ref.startVerse === 0 ? null : oneChapter(ref)
   // "Jude 3-5" is a range of verses.
   const range = q.includes(":") ? null : /^(.*\p{L}.*?)\s*(\d+\s*-\s*\d+)$/u.exec(q)
   const whole = range && readReference(`${range[1]} 1:${range[2]}`, books)
@@ -124,8 +130,9 @@ function oneChapter(ref: ParsedReference): ParsedReference {
 /**
  * A book named by the start of its name, as people type it: "1 cor 13:4",
  * "psalm 23", "rev 21", or by a short form such as "jn 3:16". The first book
- * in Bible order wins a tie. It needs two letters at least, so a word and a
- * number such as "a 1" is not read as Amos.
+ * in Bible order wins a tie. A whole name or a short form needs two letters,
+ * so a word and a number such as "a 1" is not read as Amos. The start of a
+ * name needs three, so "he 3" and "ma 5" stay words.
  */
 function looseReference(q: string, books: Book[]): ParsedReference | null {
   const m = /^(.*?\p{L}.*?)\s*(\d+)\s*(?::\s*(\d+)\s*(?:-\s*(\d+))?)?$/u.exec(q)
@@ -135,7 +142,9 @@ function looseReference(q: string, books: Book[]): ParsedReference | null {
   const book =
     books.find((b) => names(b).some((n) => typed.includes(n))) ??
     shortForm(m[1]!, books) ??
-    books.find((b) => names(b).some((n) => typed.some((t) => n.startsWith(t))))
+    (typed[0]!.length < 3
+      ? undefined
+      : books.find((b) => names(b).some((n) => typed.some((t) => n.startsWith(t)))))
   if (!book) return null
   const chapter = Number(m[2])
   if (m[3] === undefined) return { book, chapter, startVerse: undefined, endVerse: undefined }
@@ -196,6 +205,19 @@ export function referenceText(book: Book, chapter?: number, from?: number, to?: 
   if (from == null) return `${name} ${chapter}`
   if (to == null || to === from) return `${name} ${chapter}:${from}`
   return `${name} ${chapter}:${Math.min(from, to)}-${Math.max(from, to)}`
+}
+
+/**
+ * The verses from `from` to `to` in a chapter. A range with an end outside
+ * the chapter, such as John 3:16-999, picks nothing. A verse the translation
+ * leaves out inside the range is skipped.
+ */
+export function versesBetween(chapter: Verse[], from: number, to: number): Verse[] {
+  const lo = Math.min(from, to)
+  const hi = Math.max(from, to)
+  const last = chapter.reduce((n, v) => Math.max(n, v.verse), 0)
+  if (lo < 1 || hi > last) return []
+  return chapter.filter((v) => v.verse >= lo && v.verse <= hi)
 }
 
 /** "John 3:16–18" for a pick. */

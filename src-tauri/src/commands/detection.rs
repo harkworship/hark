@@ -195,6 +195,7 @@ pub fn semantic_search(
     pipeline_state: State<'_, Mutex<DetectionPipeline>>,
     query: String,
     limit: Option<usize>,
+    translation_id: Option<i64>,
 ) -> Result<Vec<SemanticSearchResult>, String> {
     let k = limit.unwrap_or(10);
 
@@ -209,12 +210,15 @@ pub fn semantic_search(
 
     // Lock AppState only for the DB lookups, which are fast.
     let app_state = lock_or_recover(&state);
+    let translation_id = translation_id.unwrap_or(app_state.active_translation_id);
 
+    // The embeddings cover one translation. Each hit is read again in the
+    // translation asked for, and a verse that translation lacks is dropped.
     let mut results: Vec<SemanticSearchResult> = vector_results
         .into_iter()
         .filter_map(|(verse_id, similarity)| {
             if let Some(ref db) = app_state.bible_db {
-                if let Ok(Some(v)) = db.get_verse_by_id(verse_id) {
+                if let Ok(Some(v)) = db.same_verse_in(verse_id, translation_id) {
                     return Some(SemanticSearchResult {
                         verse_ref: format!("{} {}:{}", v.book_name, v.chapter, v.verse),
                         verse_text: v.text,
@@ -231,7 +235,7 @@ pub fn semantic_search(
         .collect();
 
     // FTS5 BM25 searches every English translation. Hits are shown in the
-    // active translation.
+    // translation asked for.
     if let Some(ref db) = app_state.bible_db {
         let fts_results = db.search_verses_bm25(&query, k).unwrap_or_default();
         let seen: HashSet<(i32, i32, i32)> = results
@@ -247,7 +251,7 @@ pub fn semantic_search(
                     break;
                 }
                 if let Ok(Some(v)) = db.get_verse(
-                    app_state.active_translation_id,
+                    translation_id,
                     fts.book_number,
                     fts.chapter,
                     fts.verse,

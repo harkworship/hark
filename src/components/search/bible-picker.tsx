@@ -22,6 +22,7 @@ import {
   pickerStep,
   rangeLabel,
   referenceText,
+  versesBetween,
   type PickerStep,
 } from "@/search/reference"
 import { search, useSearch } from "@/search/store"
@@ -76,12 +77,22 @@ function PickerHead() {
   )
 }
 
+/** The switch running now. Switches run one after another, so the last one picked wins. */
+let switching: Promise<void> = Promise.resolve()
+
 /**
  * Switch the Bible and keep the place. Another translation may name its books
- * differently, so the field is written again from the book number.
+ * differently, so the field is written again from the book number. The new
+ * Bible and the new field are set together, once the backend has switched.
  */
-async function chooseTranslation(id: number) {
+function chooseTranslation(id: number): Promise<void> {
+  switching = switching.then(() => switchTo(id))
+  return switching
+}
+
+async function switchTo(id: number) {
   const was = useBibleStore.getState().activeTranslationId
+  if (id === was) return
   const typed = search.get().reference
   try {
     await invoke("set_active_translation", { translationId: id })
@@ -110,12 +121,10 @@ function tileOf(verses: Verse[], n: number): number {
   return verses.findIndex((v) => v.verse === n)
 }
 
-/** The verses a step has picked, clipped to the chapter. */
+/** The verses a step has picked. A range that runs past the chapter picks none. */
 function pickedIn(step: PickerStep, verses: Verse[]): Verse[] {
   if (step.kind !== "verses" || step.from == null) return []
-  const lo = Math.min(step.from, step.to ?? step.from)
-  const hi = Math.max(step.from, step.to ?? step.from)
-  return verses.filter((v) => v.verse >= lo && v.verse <= hi)
+  return versesBetween(verses, step.from, step.to ?? step.from)
 }
 
 function PickerBody() {
@@ -199,31 +208,36 @@ function PickerBody() {
 
   /**
    * Enter and the buttons read the live field, not the grid a beat behind, so
-   * "John 3:16" then a quick Enter sends verse 16 and not verse 1.
+   * "John 3:16" then a quick Enter sends verse 16 and not verse 1. The chapter
+   * may still be loading, so the pick returns nothing once `live` says the
+   * window closed, the field changed or a newer action began.
    */
-  async function livePick(): Promise<Verse[]> {
-    const live = pickerStep(reference, books)
-    if (live.kind !== "verses" || live.from == null) return []
-    const all = await chapterOf(liveTranslation, live.book.book_number, live.chapter)
-    const got = pickedIn(live, all)
+  async function livePick(live: () => boolean): Promise<Verse[]> {
+    const at = pickerStep(reference, books)
+    if (at.kind !== "verses" || at.from == null) return []
+    const all = await chapterOf(liveTranslation, at.book.book_number, at.chapter)
+    if (!live()) return []
+    const got = pickedIn(at, all)
     if (got.length === 0) {
+      const to = at.to ?? at.from
       island.notify({
         tone: "warn",
-        title: `${bookLabel(live.book.name)} ${live.chapter}:${live.from} isn't in ${abbreviation || "this Bible"}`,
+        title: `${pickLabel(at.book, at.chapter, Math.min(at.from, to), Math.max(at.from, to))} isn't in ${abbreviation || "this Bible"}`,
       })
     }
     return got
   }
 
   async function send() {
-    const got = await livePick()
+    const live = search.begin()
+    const got = await livePick(live)
     if (got.length === 0) return
     sendVerses(got)
     search.close()
   }
 
   async function add() {
-    addVerses(await livePick())
+    addVerses(await livePick(search.begin()))
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -306,7 +320,11 @@ function PickerBody() {
             placeholder="Type a reference, like John 3:16"
             spellCheck={false}
             onFocus={(e) => e.currentTarget.select()}
-            onChange={(e) => search.setReference(e.target.value)}
+            onChange={(e) => {
+              search.setReference(e.target.value)
+              // Typed text sets both ends of the pick. Shift moves the last one again.
+              setEnd({ key: "", n: 0 })
+            }}
             onKeyDown={onKeyDown}
             className="min-w-0 flex-1 bg-transparent font-display text-[30px] leading-tight font-semibold text-text outline-none placeholder:text-text-3"
           />

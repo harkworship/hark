@@ -4,7 +4,7 @@ const { invoke, fuzzy } = vi.hoisted(() => ({ invoke: vi.fn(), fuzzy: vi.fn() })
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@/lib/context-search", () => ({ searchContextWithFuse: fuzzy }))
 
-import { answer, GRACE_HIT, verse } from "./fixtures"
+import { answer, BOOKS, GRACE_HIT, verse } from "./fixtures"
 import { search, TYPE_MS } from "./store"
 
 const asked = (cmd: string) => invoke.mock.calls.filter(([c]) => c === cmd)
@@ -117,6 +117,41 @@ describe("search store", () => {
     const { useBibleStore } = await import("@/stores/bible-store")
     useBibleStore.setState({ selectedVerse: verse(9, 17, 45) })
     search.openPicker()
-    expect(search.get()).toMatchObject({ open: "picker", reference: "I Samuel 17:45" })
+    await vi.waitFor(() =>
+      expect(search.get()).toMatchObject({ open: "picker", reference: "1 Samuel 17:45" }),
+    )
+  })
+
+  it("opens the picker at the last verse in the names of the Bible now in use", async () => {
+    const { useBibleStore } = await import("@/stores/bible-store")
+    const was = useBibleStore.getState().activeTranslationId
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) =>
+      cmd === "list_books" && args.translationId === 7
+        ? [{ ...BOOKS[3]!, translation_id: 7, name: "Juan", abbreviation: "Jn" }]
+        : answer(cmd, args),
+    )
+    // The verse was picked in the KJV, then the operator moved to translation 7.
+    useBibleStore.setState({ selectedVerse: verse(43, 3, 16), activeTranslationId: 7 })
+    try {
+      search.openPicker()
+      await vi.waitFor(() =>
+        expect(search.get()).toMatchObject({ open: "picker", reference: "Juan 3:16" }),
+      )
+    } finally {
+      useBibleStore.setState({ activeTranslationId: was })
+    }
+  })
+
+  it("asks for meaning hits in the Bible now in use", async () => {
+    const { useBibleStore } = await import("@/stores/bible-store")
+    const was = useBibleStore.getState().activeTranslationId
+    useBibleStore.setState({ activeTranslationId: 7 })
+    try {
+      search.openFinder({ scope: "bible", query: "god so love" })
+      await search.settle()
+      expect(asked("semantic_search")[0]![1]).toMatchObject({ translationId: 7 })
+    } finally {
+      useBibleStore.setState({ activeTranslationId: was })
+    }
   })
 })

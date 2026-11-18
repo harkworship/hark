@@ -3,7 +3,8 @@ import { invoke } from "@tauri-apps/api/core"
 import { useBibleStore } from "@/stores/bible-store"
 import { searchContextWithFuse } from "@/lib/context-search"
 import type { SemanticSearchResult, SongHit, Verse } from "@/types"
-import { verseTextQuery } from "./reference"
+import { booksOf } from "./data"
+import { referenceText, verseTextQuery } from "./reference"
 import { answerKey } from "./rows"
 
 /** What the finder looks through. */
@@ -45,6 +46,12 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let asked = 0
 /** The lookup on its way, for `settle`. */
 let landing: Promise<void> = Promise.resolve()
+/**
+ * Bumped when a window opens or closes, when its text or scope changes, and
+ * when an action starts. An action that waits on a lookup acts only if this
+ * has not moved since it started.
+ */
+let acts = 0
 
 function set(patch: Partial<SearchState>) {
   state = { ...state, ...patch }
@@ -78,11 +85,12 @@ function asVerse(r: SemanticSearchResult, translationId: number): Verse {
   }
 }
 
-/** The vector search, when its model is loaded. */
+/** The vector search, when its model is loaded. Hits come back in the translation asked for. */
 async function byMeaning(q: string, translationId: number): Promise<Verse[]> {
   const hits = await invoke<SemanticSearchResult[]>("semantic_search", {
     query: q,
     limit: 15,
+    translationId,
   }).catch(() => [])
   return hits.map((r) => asVerse(r, translationId))
 }
@@ -156,7 +164,18 @@ async function ask(id: number) {
 export const search = {
   get: () => state,
 
+  /**
+   * Start an action that has to wait, such as a send that loads its chapter
+   * first. The check it returns turns false once the window closes, its text
+   * changes or a newer action starts.
+   */
+  begin(): () => boolean {
+    const mine = ++acts
+    return () => mine === acts
+  },
+
   openFinder(opts: { scope?: Scope; query?: string } = {}) {
+    acts++
     set({
       open: "finder",
       scope: opts.scope ?? "all",
@@ -165,21 +184,35 @@ export const search = {
     void lookUp()
   },
 
-  /** Open the Bible picker at a reference, or at the last verse picked. */
+  /**
+   * Open the Bible picker at a reference, or at the last verse picked. That
+   * verse may come from another translation, so its place is written in the
+   * active translation's book names, once they load.
+   */
   openPicker(reference?: string) {
-    const last = useBibleStore.getState().selectedVerse
-    const at = last ? `${last.book_name} ${last.chapter}:${last.verse}` : ""
-    set({ open: "picker", reference: reference ?? at })
+    const { selectedVerse: last, activeTranslationId } = useBibleStore.getState()
+    const live = search.begin()
+    if (reference != null || !last) {
+      set({ open: "picker", reference: reference ?? "" })
+      return
+    }
+    void booksOf(activeTranslationId).then((books) => {
+      if (!live()) return
+      const book = books.find((b) => b.book_number === last.book_number)
+      set({ open: "picker", reference: book ? referenceText(book, last.chapter, last.verse) : "" })
+    })
   },
 
   close() {
     clearTimeout(timer)
     timer = undefined
     asked++
+    acts++
     set({ open: null, loading: false })
   },
 
   setQuery(query: string) {
+    if (query !== state.query) acts++
     const { scope } = state
     if (answerKey(scope, query) === answerKey(scope, state.query)) {
       set({ query })
@@ -213,11 +246,13 @@ export const search = {
 
   setScope(scope: Scope) {
     if (scope === state.scope) return
+    acts++
     set({ scope })
     void lookUp()
   },
 
   setReference(reference: string) {
+    if (reference !== state.reference) acts++
     set({ reference })
   },
 
@@ -226,6 +261,7 @@ export const search = {
     clearTimeout(timer)
     timer = undefined
     asked++
+    acts++
     state = INITIAL
     for (const l of listeners) l()
   },

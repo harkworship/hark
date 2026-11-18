@@ -98,6 +98,36 @@ describe("searchContextWithFuse", () => {
     expect(invoke).toHaveBeenCalledTimes(2)
   })
 
+  it("still lets the worker go after a translation fails to load", async () => {
+    vi.useFakeTimers()
+    await searchContextWithFuse("shepard", 1)
+    invoke.mockRejectedValueOnce(new Error("no such translation"))
+    await expect(searchContextWithFuse("shepard", 2)).rejects.toThrow("no such translation")
+    vi.advanceTimersByTime(IDLE_MS)
+    expect(FakeWorker.ended).toBe(1)
+  })
+
+  it("finds a verse through two swapped letters in a short word", async () => {
+    expect((await searchContextWithFuse("wrold", 1))[0]?.verse_ref).toBe("John 3:16")
+    expect((await searchContextWithFuse("god so lvoed the wrold", 1))[0]?.verse_ref).toBe(
+      "John 3:16",
+    )
+  })
+
+  it("takes a key pressed twice in a short word", async () => {
+    expect((await searchContextWithFuse("lordd is my shepherd", 1))[0]?.verse_ref).toBe(
+      "Psalms 23:1",
+    )
+  })
+
+  it("does not read a longer short word as a verse word it starts with", async () => {
+    invoke.mockResolvedValue([
+      ...ROWS,
+      row("Psalms", 9, 17, "The wicked shall be turned into hell"),
+    ])
+    expect(await searchContextWithFuse("hello", 1)).toEqual([])
+  })
+
   it("drops matches that share almost nothing with the query", async () => {
     expect(await searchContextWithFuse("zzqx vvkw", 1)).toEqual([])
   })
@@ -113,5 +143,13 @@ describe("near", () => {
     expect(near("shepard", "shepherd", 1)).toBe(false)
     expect(near("hello", "shall", 1)).toBe(false)
     expect(near("begoten", "begotten", 1)).toBe(true)
+  })
+
+  it("counts two letters next to each other swapped as one edit", () => {
+    expect(near("wrold", "world", 1)).toBe(true)
+    expect(near("lvoed", "loved", 1)).toBe(true)
+    expect(near("ab", "ba", 1)).toBe(true)
+    expect(near("abc", "cab", 1)).toBe(false)
+    expect(near("teh lrod", "the lord", 2)).toBe(true)
   })
 })
