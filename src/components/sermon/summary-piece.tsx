@@ -173,7 +173,11 @@ export function SummaryPiece() {
         className="flex h-full flex-col [@container(height<20rem)]:overflow-y-auto"
       >
         <div className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-3 [@container(height<20rem)]:py-2">
-          <h2 ref={heading} tabIndex={-1} className="text-sm font-semibold text-text outline-none">
+          <h2
+            ref={heading}
+            tabIndex={-1}
+            className="rounded-sm text-sm font-semibold text-text outline-none focus-visible:shadow-focus"
+          >
             Sermon summary
           </h2>
           <p className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-text-2">

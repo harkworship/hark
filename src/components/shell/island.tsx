@@ -41,7 +41,7 @@ export function Island() {
       aria-label="Status"
       data-slot="island"
       tabIndex={-1}
-      className="relative isolate z-40 flex h-13 min-w-0 justify-center text-text outline-none"
+      className="relative isolate z-40 flex h-13 min-w-0 justify-center rounded-full text-text outline-none focus-visible:shadow-focus"
     >
       <StatusRow />
       <div
