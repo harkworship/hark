@@ -116,11 +116,13 @@ NDI output needs the NDI 6 SDK. `bun run download:ndi-sdk` fetches it into `sdk/
 ## Working on Hark
 
 ```bash
-bun run typecheck      # tsc -b
+bun run typecheck      # TypeScript 7, the native compiler
 bun run lint
 bun run test           # vitest
 cd src-tauri && cargo clippy --all-targets && cargo test
 ```
+
+TypeScript 7 checks types. TypeScript 6 is installed too, because typescript-eslint does not support 7 yet. Drop it once that changes.
 
 The code is laid out like this:
 
