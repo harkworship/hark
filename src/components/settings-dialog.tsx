@@ -226,7 +226,7 @@ function SpeechSection() {
           className="gap-3"
         >
           <label
-            className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-primary/50 has-data-[state=checked]:bg-primary/5 has-data-[state=checked]:ring-1 has-data-[state=checked]:ring-primary/20 ${
+            className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-sel-edge/50 has-data-[state=checked]:bg-sel/10 ${
               sttProvider !== "deepgram" ? "hover:border-muted-foreground/25" : ""
             }`}
           >
@@ -241,7 +241,7 @@ function SpeechSection() {
           </label>
 
           <label
-            className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-primary/50 has-data-[state=checked]:bg-primary/5 has-data-[state=checked]:ring-1 has-data-[state=checked]:ring-primary/20 ${
+            className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-sel-edge/50 has-data-[state=checked]:bg-sel/10 ${
               sttProvider !== "whisper" ? "hover:border-muted-foreground/25" : ""
             }`}
           >
@@ -320,7 +320,7 @@ function SpeechSection() {
           className="gap-3"
         >
           <label
-            className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-primary/50 has-data-[state=checked]:bg-primary/5 has-data-[state=checked]:ring-1 has-data-[state=checked]:ring-primary/20 ${
+            className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-sel-edge/50 has-data-[state=checked]:bg-sel/10 ${
               aiAcceleration !== "auto" ? "hover:border-muted-foreground/25" : ""
             }`}
           >
@@ -336,7 +336,7 @@ function SpeechSection() {
           </label>
 
           <label
-            className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-primary/50 has-data-[state=checked]:bg-primary/5 has-data-[state=checked]:ring-1 has-data-[state=checked]:ring-primary/20 ${
+            className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-sel-edge/50 has-data-[state=checked]:bg-sel/10 ${
               aiAcceleration !== "cpu" ? "hover:border-muted-foreground/25" : ""
             }`}
           >

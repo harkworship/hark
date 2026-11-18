@@ -71,10 +71,11 @@ function ScheduleRow({
       onDoubleClick={() => scheduleActions.takeItem(item.id)}
       className={cn(
         "group flex h-10 cursor-pointer items-center gap-2 rounded-md px-2 transition-colors",
-        isHighlighted
-          ? "animate-pulse border border-hear/50 bg-hear/15"
-          : isLive
-            ? "border border-live bg-live/10"
+        // Red stays on the row that is on air. Hearing it adds a Glacier ring.
+        isLive
+          ? cn("border border-live bg-live/10", isHighlighted && "ring-2 ring-hear/50")
+          : isHighlighted
+            ? "animate-pulse border border-hear/50 bg-hear/15"
             : isActive
               ? "border border-sel-edge/50 bg-sel/10"
               : "border border-transparent hover:bg-muted/50",

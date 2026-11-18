@@ -268,7 +268,7 @@ export function ThemeLibrary() {
       <div className="flex gap-1.5 px-3 pb-3">
         <Button
           variant="outline"
-          className="flex-1 border-border bg-transparent"
+          className="flex-1"
           onClick={() => {
             void (async () => {
               try {
@@ -288,7 +288,7 @@ export function ThemeLibrary() {
         </Button>
         <Button
           variant="outline"
-          className="flex-1 border-border bg-transparent"
+          className="flex-1"
           onClick={() => {
             void (async () => {
               const id = useBroadcastStore.getState().editingThemeId
