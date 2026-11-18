@@ -34,14 +34,29 @@ const PRESSABLE =
  */
 let tabbedTo: Element | null = null
 let tabPending = false
+/** The window lost focus. Coming back fires focusin on the same element again. */
+let away = false
 
 function onFocusIn(e: FocusEvent): void {
+  if (away) {
+    away = false
+    if (e.target === tabbedTo) return
+  }
   tabbedTo = tabPending && e.target instanceof Element ? e.target : null
+  tabPending = false
+}
+
+function onWindowBlur(e: FocusEvent): void {
+  // Only the window losing focus counts, not an element blurring.
+  if (e.target instanceof Node) return
+  away = true
+  // The Tab keyup may never reach us once the window is gone.
   tabPending = false
 }
 
 function onPointerDown(): void {
   tabPending = false
+  away = false
   // A click on the control Tab already reached moves no focus, so no focusin clears it.
   tabbedTo = null
 }
@@ -51,7 +66,7 @@ function onKeyUp(e: KeyboardEvent): void {
 }
 
 function onKeyDown(e: KeyboardEvent): void {
-  if (e.key === "Tab") tabPending = true
+  if (e.key === "Tab" && !e.altKey && !e.ctrlKey && !e.metaKey) tabPending = true
   // A focused widget (a menu trigger, say) already acted on this key.
   if (e.defaultPrevented) return
   const el = e.target instanceof Element ? e.target : null
@@ -114,14 +129,17 @@ function onContextMenu(e: MouseEvent): void {
 export function startKeymap(): () => void {
   window.addEventListener("pointerdown", onPointerDown, true)
   window.addEventListener("focusin", onFocusIn, true)
+  window.addEventListener("blur", onWindowBlur)
   window.addEventListener("keydown", onKeyDown)
   window.addEventListener("keyup", onKeyUp)
   window.addEventListener("contextmenu", onContextMenu)
   return () => {
     tabbedTo = null
     tabPending = false
+    away = false
     window.removeEventListener("pointerdown", onPointerDown, true)
     window.removeEventListener("focusin", onFocusIn, true)
+    window.removeEventListener("blur", onWindowBlur)
     window.removeEventListener("keydown", onKeyDown)
     window.removeEventListener("keyup", onKeyUp)
     window.removeEventListener("contextmenu", onContextMenu)

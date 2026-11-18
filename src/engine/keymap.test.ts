@@ -92,6 +92,39 @@ describe("operator keys", () => {
     expect(take).toHaveBeenCalledTimes(2)
   })
 
+  it("keeps Space and Enter on the tabbed button after the window comes back", () => {
+    const b = button()
+    tabTo(b)
+    window.dispatchEvent(new FocusEvent("blur"))
+    // Chromium fires focusin on the focused element again when the window returns.
+    b.dispatchEvent(new FocusEvent("focusin", { bubbles: true }))
+    press(b, { code: "Space", key: " " })
+    press(b, { code: "Enter", key: "Enter" })
+    expect(take).not.toHaveBeenCalled()
+  })
+
+  it("forgets a Tab whose keyup was lost when the window went away", () => {
+    const trigger = button()
+    trigger.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    trigger.focus()
+    // Tab goes down, then the window loses focus before focus moves.
+    press(trigger, { key: "Tab" })
+    window.dispatchEvent(new FocusEvent("blur"))
+    // Later a script hands focus back to the trigger.
+    trigger.blur()
+    trigger.focus()
+    press(trigger, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not count Ctrl+Tab as moving focus", () => {
+    const b = button()
+    press(document.body, { key: "Tab", ctrlKey: true })
+    b.focus()
+    press(b, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
   it("takes on Space when a closing dialog puts focus back on the button that opened it", () => {
     const trigger = button()
     trigger.dispatchEvent(new Event("pointerdown", { bubbles: true }))

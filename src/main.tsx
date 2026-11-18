@@ -64,7 +64,11 @@ invoke("stop_transcription")
   )
   .then(() => initBiblePersistence())
   .then(() => initStageSync())
-  .finally(() => {
+  .then(
+    () => null,
+    (e: unknown) => e,
+  )
+  .then((loadError) => {
     // Rendered synchronously, so the toaster is listening before the engine
     // starts and a part that fails to start is reported on screen.
     flushSync(() =>
@@ -80,6 +84,10 @@ invoke("stop_transcription")
         </StrictMode>,
       ),
     )
+    if (loadError) {
+      console.error("[startup] saved data did not load", loadError)
+      notify.error("Some saved data did not load", { detail: String(loadError) })
+    }
     startEngine((part, e) => {
       console.error(`[engine] ${part} did not start`, e)
       notify.error(`Hark's ${part} did not start`, { detail: String(e) })
