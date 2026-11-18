@@ -11,22 +11,20 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { island } from "@/engine/island"
-import { onAirTitle } from "@/engine/screen-watch"
 import { crashDetails } from "@/lib/crash"
 import { cn } from "@/lib/utils"
 import { useOutputStore } from "@/stores/output-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 
 /**
- * Read once when the card shows. The room screens are separate windows that
- * keep what they were sent, so a crash here doesn't change them. A room screen
- * whose display was already lost can't be vouched for.
+ * Read once when the card shows. The room screens are separate windows, so a
+ * crash here doesn't change them. What they show isn't said: Program can hold
+ * an item whose send to the room failed.
  */
 function whatStillRuns() {
   const lost = island.get().screenLost
   return {
     screenOpen: useOutputStore.getState().outputOpen,
-    onAir: onAirTitle(),
     lost: lost?.screen === "live" ? lost.name : null,
     listening: useTranscriptStore.getState().isTranscribing,
   }
@@ -88,9 +86,7 @@ export function CrashCard({
             <Fact icon={MonitorIcon} title="Room screens">
               {still.lost
                 ? `${still.lost} was disconnected before this, so Hark can't tell what the room sees. `
-                : still.onAir
-                  ? `Still showing ${still.onAir}. `
-                  : ""}
+                : ""}
               They run separately, so this did not reach them.
             </Fact>
           )}

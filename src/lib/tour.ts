@@ -1,5 +1,6 @@
 import { create } from "zustand"
 import { island, useIsland } from "@/engine/island"
+import { setup } from "@/lib/first-launch"
 import { MOD } from "@/lib/keys"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 
@@ -125,7 +126,8 @@ export const tour = {
   /**
    * Start from the first step. Refuses while something is on air or the
    * island has a warning, since the operator needs the whole screen then.
-   * Focus goes back to `from`, or to what had it, when the tour ends.
+   * Focus goes back to `from`, or to what had it, when the tour ends. Setup's
+   * mic list closes, so its mic check doesn't keep capturing under the tour.
    */
   start(from?: HTMLElement | null): boolean {
     if (isOnAir(useBroadcastStore.getState()) || urgent()) return false
@@ -144,6 +146,7 @@ export const tour = {
       offAir()
       offIsland()
     }
+    setup.leaveMic()
     useTour.setState({ steps, at: 0 })
     return true
   },

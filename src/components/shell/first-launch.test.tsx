@@ -3,24 +3,37 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { invoke, starts } = vi.hoisted(() => {
-  // What start_transcription answers. Each test can make it fail or wait.
-  const starts = { next: () => Promise.resolve<unknown>(null) }
+const { invoke, starts, handlers, emit } = vi.hoisted(() => {
+  const handlers = new Map<string, (e: { payload: unknown }) => void>()
+  /** A backend event, as the transcription engine hears it. */
+  const emit = (event: string, payload: unknown = null) => handlers.get(event)?.({ payload })
+  // What start_transcription answers. By default the speech service connects
+  // while the command runs, as Whisper does. Each test can make it fail or wait.
+  const starts = {
+    next: (): Promise<unknown> => {
+      emit("stt_connected")
+      return Promise.resolve(null)
+    },
+  }
   const invoke = vi.fn((cmd: string) =>
     cmd === "start_transcription" ? starts.next() : Promise.resolve([]),
   )
-  return { invoke, starts }
+  return { invoke, starts, handlers, emit }
 })
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(() => Promise.resolve(() => {})),
+  listen: vi.fn((event: string, handler: (e: { payload: unknown }) => void) => {
+    handlers.set(event, handler)
+    return Promise.resolve(() => handlers.delete(event))
+  }),
   emit: vi.fn(() => Promise.resolve()),
 }))
 vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 
-import { setup, setupShowing, tourOffer, useSetup } from "@/lib/first-launch"
+import { startTranscriptionEvents } from "@/engine/transcription"
+import { CONNECT_WAIT_MS, setup, setupShowing, tourOffer, useSetup } from "@/lib/first-launch"
 import { tour, useTour } from "@/lib/tour"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -34,6 +47,7 @@ declare global {
 
 let root: Root
 let host: HTMLElement
+let stopEvents: () => void
 
 beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -42,7 +56,11 @@ beforeAll(() => {
 beforeEach(() => {
   setup.reset()
   invoke.mockClear()
-  starts.next = () => Promise.resolve(null)
+  stopEvents = startTranscriptionEvents()
+  starts.next = () => {
+    emit("stt_connected")
+    return Promise.resolve(null)
+  }
   useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
   useSettingsStore.setState({
     setupDone: false,
@@ -66,11 +84,14 @@ afterEach(() => {
   act(() => tour.end())
   act(() => root.unmount())
   host.remove()
+  stopEvents()
+  vi.useRealTimers()
 })
 
 const button = (name: string) =>
   [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === name)
 const setupCard = () => host.querySelector('[data-slot="first-launch"]')
+const setupStatus = () => host.querySelector('[data-slot="setup-error"][role="status"]')
 const offerCard = () => host.querySelector('[data-slot="tour-offer"]')
 const startCalls = () => invoke.mock.calls.filter(([cmd]) => cmd === "start_transcription")
 
@@ -152,9 +173,48 @@ describe("first launch setup", () => {
     expect(useSettingsStore.getState().setupDone).toBe(false)
     expect(setupCard()).not.toBeNull()
     expect(button("Starting…")!.disabled).toBe(true)
+    // The start command returns before Deepgram's socket is open.
     await act(async () => answer(null))
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+    expect(button("Starting…")!.disabled).toBe(true)
+    await act(async () => emit("stt_connected"))
     expect(useSettingsStore.getState().setupDone).toBe(true)
     expect(setupCard()).toBeNull()
+  })
+
+  it("stays open with the reason when speech fails after the start returns", async () => {
+    starts.next = () => Promise.resolve(null)
+    act(() => button("Choose microphone")!.click())
+    act(() => button("Use this mic")!.click())
+    act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
+    await startListening()
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+
+    await act(async () => emit("stt_ended", "Max reconnection attempts reached: HTTP 401"))
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+    expect(useSetup.getState().finished).toBe(false)
+    expect(setupStatus()?.textContent).toContain(
+      "Hark couldn't start listening. Max reconnection attempts reached: HTTP 401",
+    )
+    expect(button("Start listening")!.disabled).toBe(false)
+    expect(offerCard()).toBeNull()
+  })
+
+  it("stops and says so when the speech service never answers", async () => {
+    vi.useFakeTimers()
+    starts.next = () => Promise.resolve(null)
+    act(() => button("Choose microphone")!.click())
+    act(() => button("Use this mic")!.click())
+    act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
+    await startListening()
+    await act(async () => vi.advanceTimersByTimeAsync(CONNECT_WAIT_MS - 1))
+    expect(button("Starting…")).toBeDefined()
+
+    await act(async () => vi.advanceTimersByTimeAsync(1))
+    expect(invoke.mock.calls.some(([cmd]) => cmd === "stop_transcription")).toBe(true)
+    expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+    expect(setupStatus()?.textContent).toContain("The speech service didn't connect.")
   })
 
   it("stays with the reason when Hark can't start listening", async () => {
@@ -166,17 +226,22 @@ describe("first launch setup", () => {
     await startListening()
     expect(useSettingsStore.getState().setupDone).toBe(false)
     expect(useSetup.getState().finished).toBe(false)
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    // A routine failure is said politely. Alerts are for crashes and lost screens.
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(setupStatus()?.textContent).toContain(
       "Speech on this computer isn't included in this copy of Hark.",
     )
     expect(offerCard()).toBeNull()
 
     // Back to a key, which can then start.
-    const keyInstead = [...setupCard()!.querySelectorAll('[role="alert"] button')][0]
+    const keyInstead = [...setupStatus()!.querySelectorAll("button")][0]
     act(() => (keyInstead as HTMLButtonElement).click())
-    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(setupStatus()?.textContent).toBe("")
     expect(button("No key? Try speech on this computer")).toBeDefined()
-    starts.next = () => Promise.resolve(null)
+    starts.next = () => {
+      emit("stt_connected")
+      return Promise.resolve(null)
+    }
     act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
     await startListening()
     expect(useSettingsStore.getState().sttProvider).toBe("deepgram")

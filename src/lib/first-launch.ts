@@ -9,7 +9,7 @@ import { useTranscriptStore } from "@/stores/transcript-store"
  * listening. A fresh install has no mic chosen and no Deepgram key, so it
  * starts with `setupDone` off. Settings hydration turns it on for a copy of
  * Hark that had either before setup existed. Setup is done for good once
- * Start listening has Hark listening.
+ * Start listening has Hark listening and the speech service has connected.
  */
 interface SetupState {
   /** Step 1 is open, with the mic list and the level bar. */
@@ -55,12 +55,34 @@ export function speechReady(deepgramApiKey: string | null, offline: boolean): bo
   return deepgramApiKey !== null || offline
 }
 
+/**
+ * How long Start listening waits for the speech service to connect. Deepgram
+ * tries five times, a second apart, before it gives up on its own.
+ */
+export const CONNECT_WAIT_MS = 20_000
+
+const NO_ANSWER = "The speech service didn't connect. Check the internet connection and try again."
+
 /** The backend's reason for not listening, said for the operator. */
 function startError(error: string | null): string {
   if (error?.includes("Whisper model not found")) {
     return "Speech on this computer isn't included in this copy of Hark. Use a Deepgram key instead."
   }
   return `Hark couldn't start listening. ${error ?? "Try again."}`
+}
+
+/**
+ * Null once the speech service connects, or why it didn't. One that doesn't
+ * answer in time is stopped, so the mic isn't left on behind the card.
+ */
+async function connectedInTime(): Promise<string | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), CONNECT_WAIT_MS)))
+  const answer = await Promise.race([transcription.connected(), late])
+  clearTimeout(timer)
+  if (answer !== "late") return answer
+  await transcription.stop()
+  return NO_ANSWER
 }
 
 export const setup = {
@@ -84,7 +106,7 @@ export const setup = {
     useSetup.setState({ offline: false, error: null })
   },
 
-  /** Close the mic list without choosing, as when the tour starts. */
+  /** Close the mic list without choosing. The tour does this when it starts. */
   leaveMic() {
     useSetup.setState({ choosingMic: false })
   },
@@ -95,7 +117,9 @@ export const setup = {
 
   /**
    * Step 3: speech goes to the service set up in step 2, and Hark starts
-   * listening. Setup is done only once it is listening. If it can't start,
+   * listening. The start command returns before the speech service connects,
+   * so setup waits for the service's own connected event. Setup is done only
+   * then. If it can't start, or the service fails or doesn't answer first,
    * the card stays with the reason.
    */
   async finish() {
@@ -103,8 +127,10 @@ export const setup = {
     const settings = useSettingsStore.getState()
     if (!useSetup.getState().offline && settings.deepgramApiKey) settings.setSttProvider("deepgram")
     useSetup.setState({ starting: true, error: null })
-    const error = await transcription.start()
-    if (useTranscriptStore.getState().isTranscribing) {
+    let error = await transcription.start()
+    if (useTranscriptStore.getState().isTranscribing) error = await connectedInTime()
+    else error ??= "Try again."
+    if (error === null) {
       useSettingsStore.getState().setSetupDone(true)
       useSetup.setState({ starting: false, choosingMic: false, finished: true })
     } else {

@@ -33,14 +33,9 @@ export function FirstLaunch() {
   return <Setup />
 }
 
-/**
- * Starts the tour from a setup button. Taking it counts as the one offer. The
- * mic list closes, so the mic check doesn't run under the tour.
- */
+/** Starts the tour from a setup button. Taking it counts as the one offer. */
 function startTour() {
-  if (!tour.start()) return
-  setup.leaveMic()
-  useSettingsStore.getState().setTourOffered(true)
+  if (tour.start()) useSettingsStore.getState().setTourOffered(true)
 }
 
 function Setup() {
@@ -258,25 +253,31 @@ function ListenStep() {
       locked={!ready}
       last
     >
-      <div className="flex items-center gap-3">
-        <Button disabled={!ready || starting} onClick={() => void setup.finish()}>
-          <MicIcon />
-          {starting ? "Starting…" : "Start listening"}
-        </Button>
-        {!ready && (
-          <span className="text-[13px] text-text-3">Complete steps 1 and 2 to unlock.</span>
-        )}
-      </div>
-      {error && (
-        <p role="alert" className="flex flex-wrap items-center gap-x-2 text-sm text-warning">
-          <span>{error}</span>
-          {offline && (
-            <Button variant="ghost" size="sm" onClick={() => setup.useKey()}>
-              Use a key instead
-            </Button>
+      <div className="flex flex-col">
+        <div className="flex items-center gap-3">
+          <Button disabled={!ready || starting} onClick={() => void setup.finish()}>
+            <MicIcon />
+            {starting ? "Starting…" : "Start listening"}
+          </Button>
+          {!ready && (
+            <span className="text-[13px] text-text-3">Complete steps 1 and 2 to unlock.</span>
           )}
-        </p>
-      )}
+        </div>
+        {/* Polite, and always there, so the reason is read when it appears. The
+            assertive alert is kept for crashes and a lost screen. */}
+        <div role="status" data-slot="setup-error">
+          {error && (
+            <p className="mt-3 flex flex-wrap items-center gap-x-2 text-sm text-warning">
+              <span>{error}</span>
+              {offline && (
+                <Button variant="ghost" size="sm" onClick={() => setup.useKey()}>
+                  Use a key instead
+                </Button>
+              )}
+            </p>
+          )}
+        </div>
+      </div>
     </Step>
   )
 }

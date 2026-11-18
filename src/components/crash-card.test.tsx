@@ -93,8 +93,19 @@ describe("the crash card", () => {
     useBroadcastStore.setState({ program: { reference: "Romans 8:28", segments: [] } })
     root = createRoot(host)
     crash()
-    expect(host.textContent).toContain("Still showing Romans 8:28.")
+    expect(host.textContent).toContain("They run separately, so this did not reach them.")
     expect(host.textContent).toContain("Listening stops when Hark reloads.")
+  })
+
+  it("doesn't say what the room shows, since a send to it can fail", () => {
+    // Program holds Romans 8:28, but its send to the room window may have
+    // failed, so the card can't promise the room shows it.
+    useOutputStore.setState({ outputOpen: true })
+    useBroadcastStore.setState({ program: { reference: "Romans 8:28", segments: [] } })
+    crash()
+    expect(host.textContent).toContain("They run separately, so this did not reach them.")
+    expect(host.textContent).not.toContain("Romans 8:28")
+    expect(host.textContent).not.toContain("Still showing")
   })
 
   it("doesn't vouch for a room screen whose display was lost", () => {

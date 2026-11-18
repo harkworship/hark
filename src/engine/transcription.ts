@@ -28,6 +28,18 @@ let session = 0
 /** The session the mic test started, which only shows words. */
 let testSession: number | null = null
 
+/** Callers of `connected`, each told once the session connects or ends. */
+let waiting: Array<{ id: number; answer: (error: string | null) => void }> = []
+
+/** Tell the current session's waiters it connected (null) or why it ended. */
+function answerWaiting(error: string | null): void {
+  const mine = waiting.filter((w) => w.id === session)
+  waiting = waiting.filter((w) => w.id !== session)
+  for (const w of mine) w.answer(error)
+}
+
+const PROVIDER_CLOSED = "The speech provider closed the connection."
+
 export const transcription = {
   /**
    * The current session. Work that waits on the backend checks it afterwards:
@@ -52,8 +64,22 @@ export const transcription = {
   /** Start listening for Test mic only. See `testOnly`. */
   startTest: (): Promise<string | null> => begin(true),
 
+  /**
+   * Waits for the running session's provider to say it is connected, which
+   * is the backend's stt_connected event. The start command returns before
+   * that, so a Deepgram socket can still fail afterwards. Resolves to null
+   * once connected, or to why the session ended first.
+   */
+  connected(): Promise<string | null> {
+    const t = useTranscriptStore.getState()
+    if (!t.isTranscribing) return Promise.resolve(PROVIDER_CLOSED)
+    if (t.connectionStatus === "connected") return Promise.resolve(null)
+    return new Promise((answer) => waiting.push({ id: session, answer }))
+  },
+
   async stop(): Promise<void> {
     const transcript = useTranscriptStore.getState()
+    answerWaiting("Listening was stopped.")
     session++
     try {
       await invoke("stop_transcription")
@@ -130,19 +156,21 @@ function clock(): string {
 export function startTranscriptionEvents(): () => void {
   const transcript = () => useTranscriptStore.getState()
   return all([
-    on("stt_connected", () => transcript().setConnectionStatus("connected")),
+    on("stt_connected", () => {
+      transcript().setConnectionStatus("connected")
+      answerWaiting(null)
+    }),
     on("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),
     // The provider ended without a stop from here, so nothing is listening now.
     on<string | null>("stt_ended", (error) => {
+      answerWaiting(error ?? PROVIDER_CLOSED)
       session++
       const t = transcript()
       t.setTranscribing(false)
       t.setPartial("")
       t.setConnectionStatus(error ? "error" : "disconnected")
       endMicProblem()
-      notify.error("Transcription stopped", {
-        detail: error ?? "The speech provider closed the connection.",
-      })
+      notify.error("Transcription stopped", { detail: error ?? PROVIDER_CLOSED })
     }),
     on<string>("stt_error", (msg) => {
       transcript().setConnectionStatus("error")
