@@ -116,6 +116,26 @@ describe("handleDetections", () => {
     expect(refs.sort()).toEqual([16, 17])
   })
 
+  it("keeps the newer lookup of a verse when an older one for it finishes last", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    useBibleStore.setState({ activeTranslationId: 1 })
+    const older = handleDetections([detection(16)])
+    const olderLookup = pending.get(16)!
+    // The operator switches translation, and the verse is heard again.
+    useBibleStore.setState({ activeTranslationId: 2 })
+    const newer = handleDetections([detection(16)])
+    pending.get(16)!({ ...verse(16), translation_id: 2, text: "new translation" })
+    await newer
+    olderLookup({ ...verse(16), translation_id: 1, text: "old translation" })
+    await older
+
+    expect(island.get().heard.map((h) => h.text)).toEqual(["new translation"])
+    vi.setSystemTime(Date.now() + SETTLE_MS)
+    expect(island.showHeard()).toBe(true)
+    // The real Take: Program shows the newer translation.
+    expect(useBroadcastStore.getState().program?.segments[0]?.text).toContain("new translation")
+  })
+
   it("does not let a semantic batch cancel a direct hit still being looked up", async () => {
     const direct = handleDetections([detection(16)])
     const semantic = handleDetections([detection(5, "vector")])

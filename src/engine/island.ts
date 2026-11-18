@@ -121,6 +121,12 @@ let shownAt = 0
 const notNow = new Map<string, number>()
 /** When each heard item was last heard, on the card's clock. */
 const heardAt = new Map<string, number>()
+/**
+ * The newest batch each key was heard in. Lookups finish out of order, so an
+ * older one for the same verse, say in the translation used before a switch,
+ * must not replace the newer item, even after that item left the card.
+ */
+const newestSeq = new Map<string, number>()
 /** When the item on screen runs out, on the card's clock. */
 let until = 0
 /** The card's clock stops while a dialog hides the card. */
@@ -249,9 +255,12 @@ export const island = {
    * item already on screen stays there, so a hit that lands just before Show
    * can't swap what goes on air. Only the count goes up, and screen readers
    * hear that it is queued and what Show still takes. The item on screen
-   * still runs out on its own time, then the card moves to the newest.
+   * still runs out on its own time, then the card moves to the newest. A
+   * batch older than one this key was already heard in is dropped.
    */
   hear(item: Heard) {
+    if (item.seq < (newestSeq.get(item.key) ?? -Infinity)) return
+    newestSeq.set(item.key, item.seq)
     const until = notNow.get(item.key)
     if (until !== undefined) {
       if (until > Date.now()) return
@@ -409,6 +418,7 @@ export const island = {
     shownAt = 0
     notNow.clear()
     heardAt.clear()
+    newestSeq.clear()
     until = 0
     paused = false
     pausedSince = 0

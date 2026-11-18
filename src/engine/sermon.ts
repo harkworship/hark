@@ -139,10 +139,13 @@ export const sermon = {
 
 /**
  * The rolling summary loop. The timer only exists while the toggle is on and
- * speech is being transcribed. A new transcription clears the old summary.
+ * speech is being transcribed. A new listening run clears the old summary. A
+ * mic switch restarts the capture but keeps the run, so it is the same sermon.
  */
 export function startSermonLoop(): () => void {
   let timer: ReturnType<typeof setInterval> | undefined
+  /** The listening run the summary belongs to. */
+  let summarized: number | null = null
 
   const sync = () => {
     const want =
@@ -157,7 +160,10 @@ export function startSermonLoop(): () => void {
   const offTranscript = useTranscriptStore.subscribe((s, prev) => {
     if (s.isTranscribing === prev.isTranscribing) return
     // The toggle and the stable deck id survive a reset.
-    if (s.isTranscribing) useSermonSummaryStore.getState().reset()
+    if (s.isTranscribing && transcription.run() !== summarized) {
+      summarized = transcription.run()
+      useSermonSummaryStore.getState().reset()
+    }
     sync()
   })
   const offSermon = useSermonSummaryStore.subscribe((s, prev) => {

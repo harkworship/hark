@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import { notify } from "./notify"
 import { sermon, startSermonLoop } from "./sermon"
 import { startTranscriptionEvents, transcription } from "./transcription"
 
@@ -18,14 +19,32 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }))
 
-vi.mock("@tauri-apps/api/event", () => ({ listen: () => Promise.resolve(() => {}) }))
+const handlers = new Map<string, (e: { payload: unknown }) => void>()
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (event: string, handler: (e: { payload: unknown }) => void) => {
+    handlers.set(event, handler)
+    return Promise.resolve(() => handlers.delete(event))
+  },
+}))
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))
 
 vi.mock("./notify", () => ({ notify: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }))
 
-beforeEach(() => {
+/** Pick another mic and let the switch's start land. */
+async function switchMic(id: string) {
+  useSettingsStore.getState().setAudioDeviceId(id)
+  await tick()
+  finishStart()
+  await tick()
+}
+
+beforeEach(async () => {
+  // Through the engine, so no run from an earlier test still wants the mic.
+  await transcription.stop()
   calls.length = 0
+  vi.mocked(notify.error).mockClear()
   useSermonSummaryStore.setState({ enabled: false })
   useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
 })
@@ -69,6 +88,32 @@ describe("sermon.toggle", () => {
       expect(calls).toEqual(["start_transcription", "stop_transcription", "start_transcription"])
       expect(useTranscriptStore.getState().isTranscribing).toBe(true)
 
+      calls.length = 0
+      sermon.toggle()
+      await tick()
+      expect(calls).toEqual(["stop_transcription"])
+      expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+    } finally {
+      stopEvents()
+    }
+  })
+
+  it("keeps listening and owning it when the old mic's provider ends after a switch", async () => {
+    const stopEvents = startTranscriptionEvents()
+    try {
+      useSettingsStore.setState({ audioDeviceId: "usb-1" })
+      sermon.toggle()
+      finishStart()
+      await tick()
+      const old = transcription.session()
+
+      await switchMic("usb-2")
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+      // The usb-1 provider winding down reports its end after usb-2 started.
+      handlers.get("stt_ended")!({ payload: { session: old, data: "socket closed" } })
+
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+      expect(notify.error).not.toHaveBeenCalled()
       calls.length = 0
       sermon.toggle()
       await tick()
@@ -133,6 +178,32 @@ describe("sermon.refresh", () => {
       paragraphs: ["sermon"],
       status: "idle",
     })
+  })
+
+  it("keeps the summary and a reply still on its way across a mic switch", async () => {
+    const stopEvents = startTranscriptionEvents()
+    const stopLoop = startSermonLoop()
+    try {
+      useSettingsStore.setState({ audioDeviceId: "usb-1" })
+      sermon.toggle()
+      finishStart()
+      await tick()
+      const first = sermon.refresh()
+      finishSummary({ text: "part one", paragraphs: ["part one"] })
+      await first
+      const second = sermon.refresh()
+
+      await switchMic("usb-2")
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+      expect(useSermonSummaryStore.getState().paragraphs).toEqual(["part one"])
+
+      finishSummary({ text: "part two", paragraphs: ["part two"] })
+      await second
+      expect(useSermonSummaryStore.getState().paragraphs).toEqual(["part two"])
+    } finally {
+      stopLoop()
+      stopEvents()
+    }
   })
 
   it("drops a summary that comes back after a new transcription started", async () => {

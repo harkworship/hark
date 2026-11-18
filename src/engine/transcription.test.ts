@@ -27,6 +27,7 @@ async function load() {
     import("@/stores/ui-store"),
     import("./transcription"),
   ])
+  current = mod.transcription.session
   return {
     transcript: transcript.useTranscriptStore,
     settings: settings.useSettingsStore,
@@ -35,6 +36,12 @@ async function load() {
     startEvents: mod.startTranscriptionEvents,
   }
 }
+
+/** Deliver a backend event tagged with a session, the current one by default. */
+function emit(event: string, data: unknown, session?: number) {
+  handlers.get(event)!({ payload: { session: session ?? current(), data } })
+}
+let current = () => 0
 
 beforeEach(() => {
   mockInvoke.mockReset()
@@ -172,7 +179,7 @@ describe("backend events", () => {
   it("stt_error sets the error state and reports it", async () => {
     const { transcript, startEvents } = await load()
     startEvents()
-    handlers.get("stt_error")!({ payload: "WebSocket closed unexpectedly" })
+    emit("stt_error", "WebSocket closed unexpectedly")
 
     expect(transcript.getState().connectionStatus).toBe("error")
     expect(mockError).toHaveBeenCalledWith("Transcription error", {
@@ -185,7 +192,7 @@ describe("backend events", () => {
     startEvents()
     transcript.getState().setTranscribing(true)
     transcript.getState().setPartial("for God so")
-    handlers.get("stt_ended")!({ payload: "socket closed" })
+    emit("stt_ended", "socket closed")
 
     expect(transcript.getState().isTranscribing).toBe(false)
     expect(transcript.getState().currentPartial).toBe("")
@@ -200,7 +207,7 @@ describe("backend events", () => {
     startEvents()
 
     const pending = transcription.start()
-    handlers.get("stt_ended")!({ payload: "socket closed" })
+    emit("stt_ended", "socket closed")
     resolve()
     await pending
 
@@ -211,12 +218,8 @@ describe("backend events", () => {
   it("transcript_final appends a segment and clears the partial", async () => {
     const { transcript, startEvents } = await load()
     startEvents()
-    handlers.get("transcript_partial")!({
-      payload: { text: "in the beg", is_final: false, confidence: 0.5 },
-    })
-    handlers.get("transcript_final")!({
-      payload: { text: "in the beginning", is_final: true, confidence: 0.9 },
-    })
+    emit("transcript_partial", { text: "in the beg", is_final: false, confidence: 0.5 })
+    emit("transcript_final", { text: "in the beginning", is_final: true, confidence: 0.9 })
 
     expect(transcript.getState().segments.map((s) => s.text)).toEqual(["in the beginning"])
     expect(transcript.getState().currentPartial).toBe("")
@@ -228,10 +231,10 @@ describe("backend events", () => {
       const { transcript, startEvents } = await load()
       startEvents()
       transcript.getState().setTranscribing(true)
-      handlers.get("stt_error")!({ payload: "Whisper chunk failed" })
+      emit("stt_error", "Whisper chunk failed")
       expect(transcript.getState().connectionStatus).toBe("error")
 
-      handlers.get(event)!({ payload: { text: "and we know", is_final: true, confidence: 0.9 } })
+      emit(event, { text: "and we know", is_final: true, confidence: 0.9 })
       expect(transcript.getState().connectionStatus).toBe("connected")
     },
   )
@@ -338,6 +341,55 @@ describe("backend events", () => {
     expect(transcription.run()).not.toBe(run)
   })
 
+  it("tries the mic picked during a start when that start fails", async () => {
+    const starts: Array<{ ok: () => void; fail: (e: string) => void }> = []
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "start_transcription"
+        ? new Promise<void>((ok, fail) => starts.push({ ok, fail }))
+        : Promise.resolve(undefined),
+    )
+    const { settings, transcript, transcription, startEvents } = await load()
+    startEvents()
+    settings.setState({ audioDeviceId: "usb-1" })
+
+    const pending = transcription.start()
+    settings.getState().setAudioDeviceId("usb-2")
+    starts.shift()!.fail("Audio device usb-1 not found")
+    await pending
+    await vi.waitFor(() => expect(starts).toHaveLength(1))
+    starts.shift()!.ok()
+    await vi.waitFor(() => expect(transcript.getState().isTranscribing).toBe(true))
+
+    expect(mockInvoke.mock.calls.map(([cmd, args]) => [cmd, args?.deviceId])).toEqual([
+      ["start_transcription", "usb-1"],
+      ["stop_transcription", undefined],
+      ["start_transcription", "usb-2"],
+    ])
+    // The failed mic was already replaced, so there is nothing to report.
+    expect(mockError).not.toHaveBeenCalled()
+  })
+
+  it("stays stopped after a failed start, even when a mic is picked later", async () => {
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "start_transcription"
+        ? Promise.reject("Audio device usb-1 not found")
+        : Promise.resolve(undefined),
+    )
+    const { settings, transcript, transcription, startEvents } = await load()
+    startEvents()
+    settings.setState({ audioDeviceId: "usb-1" })
+    await transcription.start()
+    expect(mockError).toHaveBeenCalledWith("Could not start transcription", {
+      detail: "Audio device usb-1 not found",
+    })
+    mockInvoke.mockClear()
+
+    settings.getState().setAudioDeviceId("usb-2")
+    await Promise.resolve()
+    expect(mockInvoke).not.toHaveBeenCalled()
+    expect(transcript.getState().isTranscribing).toBe(false)
+  })
+
   it("leaves the mic setting alone while not listening", async () => {
     const { settings, startEvents } = await load()
     startEvents()
@@ -351,7 +403,7 @@ describe("backend events", () => {
     const stop = startEvents()
     const handler = handlers.get("stt_connected")!
     stop()
-    handler({ payload: null })
+    handler({ payload: { session: 0, data: null } })
     expect(transcript.getState().connectionStatus).toBe("disconnected")
   })
 })

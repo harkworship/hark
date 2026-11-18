@@ -266,7 +266,8 @@ const ERRORS_SHOWN = 3
 /**
  * A notice's buttons hide while a dialog is open. The dialog keeps keyboard
  * focus inside itself, so Tab could never reach them up here. The notices
- * still show, and their buttons come back when the dialog closes.
+ * still show, and their buttons come back when the dialog closes. Inside a
+ * full-screen editor's own slot they stay, since that is in the dialog.
  */
 const OUTSIDE_DIALOG = "modal-open:hidden"
 
@@ -274,21 +275,26 @@ const OUTSIDE_DIALOG = "modal-open:hidden"
  * Errors, then the latest short or busy notice, in full under the row. While
  * a dialog is open they show alone between its dim and the dialog, and a
  * click on them must not count as a click outside the dialog, which would
- * close it.
+ * close it. `inDialog` is the copy in a full-screen editor's slot.
  */
-function Notices() {
+function Notices({ inDialog = false }: { inDialog?: boolean }) {
   const errors = useIsland((s) => s.errors)
   const notice = useIsland((s) => s.notice)
   if (errors.length === 0 && !notice) return null
   const older = errors.length - ERRORS_SHOWN
+  const buttons = inDialog ? undefined : OUTSIDE_DIALOG
 
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="modal-open:pointer-events-auto modal-open:visible modal-open:-order-1 modal-open:rounded-3xl modal-open:border modal-open:border-card-edge modal-open:bg-ink modal-open:shadow-[0_8px_24px_#0000004d]"
+      className={
+        inDialog
+          ? "rounded-3xl border border-card-edge bg-ink shadow-[0_8px_24px_#0000004d]"
+          : "modal-open:pointer-events-auto modal-open:visible modal-open:-order-1 modal-open:rounded-3xl modal-open:border modal-open:border-card-edge modal-open:bg-ink modal-open:shadow-[0_8px_24px_#0000004d]"
+      }
     >
       {errors.slice(0, ERRORS_SHOWN).map((n) => (
-        <NoticeLine key={n.id} notice={n} />
+        <NoticeLine key={n.id} notice={n} buttons={buttons} />
       ))}
       {older > 0 && (
         <div className="mx-4 flex items-center gap-3 border-t border-hairline py-2 text-sm text-text-2">
@@ -296,19 +302,37 @@ function Notices() {
           <Button
             variant="secondary"
             size="sm"
-            className={cn("ml-auto", OUTSIDE_DIALOG)}
+            className={cn("ml-auto", buttons)}
             onClick={island.clearErrors}
           >
             Dismiss all
           </Button>
         </div>
       )}
-      {notice && <NoticeLine key={notice.id} notice={notice} />}
+      {notice && <NoticeLine key={notice.id} notice={notice} buttons={buttons} />}
     </div>
   )
 }
 
-function NoticeLine({ notice }: { notice: Notice }) {
+/**
+ * A full-screen editor covers the island, notices and all. This slot shows
+ * the same notices inside the editor, under its toolbar, so "Theme saved"
+ * is seen where it was pressed. It shows only while there is a notice.
+ */
+export function DialogNotices() {
+  const has = useIsland((s) => s.errors.length > 0 || s.notice !== null)
+  if (!has) return null
+  return (
+    <div
+      data-slot="dialog-notices"
+      className="absolute top-16 left-1/2 z-10 w-[min(640px,calc(100%-32px))] -translate-x-1/2 text-text"
+    >
+      <Notices inDialog />
+    </div>
+  )
+}
+
+function NoticeLine({ notice, buttons }: { notice: Notice; buttons?: string }) {
   const Icon = NOTICE_ICON[notice.tone]
   const alarm = notice.tone === "warn" || notice.tone === "error"
 
@@ -340,7 +364,7 @@ function NoticeLine({ notice }: { notice: Notice }) {
         <Button
           variant="secondary"
           size="sm"
-          className={OUTSIDE_DIALOG}
+          className={buttons}
           onClick={() => {
             island.clearNotice(notice.id)
             notice.action?.run()
@@ -354,7 +378,7 @@ function NoticeLine({ notice }: { notice: Notice }) {
           variant="ghost"
           size="icon-xs"
           aria-label="Dismiss"
-          className={OUTSIDE_DIALOG}
+          className={buttons}
           onClick={() => island.clearNotice(notice.id)}
         >
           <XIcon />

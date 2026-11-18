@@ -32,11 +32,30 @@ let session = 0
  */
 let run = 0
 
+/**
+ * The run that wants the mic on, or null. A stop or an end moves `run` on, so
+ * it no longer matches. A start that fails clears it, unless a newer mic was
+ * picked while it was starting: then that mic is tried.
+ */
+let wanted: number | null = null
+
 /** The mic the latest start asked for. */
 let device: string | null = null
 
-/** A mic switch is stopping and starting the capture. */
-let switching = false
+/** A start or a mic switch is in flight. */
+let busy = false
+
+/**
+ * Subscribe to a backend event tagged with the session it came from. An event
+ * can still reach the webview after its session stopped, even after the next
+ * one started, as when a mic switch replaces the capture. Any other session
+ * is dropped before it touches a store.
+ */
+export function onSession<T>(event: string, handler: (data: T) => void): () => void {
+  return on<{ session: number; data: T }>(event, (tagged) => {
+    if (tagged.session === session) handler(tagged.data)
+  })
+}
 
 /**
  * Start capture with the current settings. The reply only counts if no stop,
@@ -56,7 +75,7 @@ async function open(): Promise<void> {
       gain: settings.gain,
       provider: settings.sttProvider,
       logTranscripts: settings.saveTranscripts,
-      // Detection events come back tagged with it.
+      // Every event from this session comes back tagged with it.
       session: id,
     })
     if (id === session) {
@@ -67,6 +86,9 @@ async function open(): Promise<void> {
     if (id !== session) return
     const msg = String(e)
     transcript.setConnectionStatus("error")
+    // A newer pick may work where this mic failed, so followMic tries it.
+    if (useSettingsStore.getState().audioDeviceId !== device) return
+    wanted = null
     if (msg.includes(MISSING_DEEPGRAM_KEY_MARKER)) {
       useUiStore.getState().setKeyPrompt("deepgram")
     } else {
@@ -93,28 +115,27 @@ async function close(): Promise<void> {
 }
 
 /**
- * Move a running capture to the mic picked in Settings. A pick made while a
- * start or a switch is still in flight is picked up once it settles, so the
- * capture always ends on the last mic picked.
+ * Move the capture to the mic picked in Settings. A pick made while a start
+ * or a switch is still in flight is picked up once it settles, so the capture
+ * always ends on the last mic picked. That holds when a start fails too: the
+ * run still wants the mic on, so the newer pick is tried.
  */
 async function followMic(): Promise<void> {
-  if (switching) return
+  if (busy) return
   const owner = run
-  const stale = () =>
-    run === owner &&
-    useTranscriptStore.getState().isTranscribing &&
-    useSettingsStore.getState().audioDeviceId !== device
+  const wants = () => run === owner && wanted === owner
+  const stale = () => wants() && useSettingsStore.getState().audioDeviceId !== device
   if (!stale()) return
-  switching = true
+  busy = true
   try {
     while (stale()) {
       await close()
       // The operator stopped listening during the stop.
-      if (run !== owner) return
+      if (!wants()) return
       await open()
     }
   } finally {
-    switching = false
+    busy = false
   }
 }
 
@@ -134,11 +155,16 @@ export const transcription = {
   async start(): Promise<void> {
     const transcript = useTranscriptStore.getState()
     // A second click while one start or a mic switch is in flight would race it.
-    if (switching || transcript.isTranscribing || transcript.connectionStatus === "connecting") {
+    if (busy || transcript.isTranscribing || transcript.connectionStatus === "connecting") {
       return
     }
-    run++
-    await open()
+    wanted = ++run
+    busy = true
+    try {
+      await open()
+    } finally {
+      busy = false
+    }
     // The mic may have changed while this start was in flight.
     void followMic()
   },
@@ -185,10 +211,10 @@ export function startTranscriptionEvents(): () => void {
     useSettingsStore.subscribe((s, prev) => {
       if (s.audioDeviceId !== prev.audioDeviceId) void followMic()
     }),
-    on("stt_connected", () => transcript().setConnectionStatus("connected")),
-    on("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),
+    onSession("stt_connected", () => transcript().setConnectionStatus("connected")),
+    onSession("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),
     // The provider ended without a stop from here, so nothing is listening now.
-    on<string | null>("stt_ended", (error) => {
+    onSession<string | null>("stt_ended", (error) => {
       session++
       run++
       const t = transcript()
@@ -200,14 +226,14 @@ export function startTranscriptionEvents(): () => void {
         detail: error ?? "The speech provider closed the connection.",
       })
     }),
-    on<string>("stt_error", (msg) => {
+    onSession<string>("stt_error", (msg) => {
       transcript().setConnectionStatus("error")
       notify.error("Transcription error", { detail: msg })
     }),
 
     // The Rust fanout watchdog reports when the OS device disappears and comes
     // back. The STT provider stays alive across the gap.
-    on("audio_source_lost", () => {
+    onSession("audio_source_lost", () => {
       useAudioStore.getState().setSourceLost(true)
       island.setProblem({
         title: "Hark can't hear the sermon",
@@ -215,7 +241,7 @@ export function startTranscriptionEvents(): () => void {
         action: { label: "Fix mic", run: () => openSettings("audio") },
       })
     }),
-    on("audio_source_recovered", () => {
+    onSession("audio_source_recovered", () => {
       useAudioStore.getState().setSourceLost(false)
       island.setProblem(null)
       notify.success("Mic is back")
@@ -223,11 +249,11 @@ export function startTranscriptionEvents(): () => void {
 
     on<AudioLevel>("audio_level", (level) => useAudioStore.getState().setLevel(level)),
 
-    on<TranscriptPayload>("transcript_partial", (p) => {
+    onSession<TranscriptPayload>("transcript_partial", (p) => {
       heardWords()
       transcript().setPartial(p.text)
     }),
-    on<TranscriptPayload>("transcript_final", (p) => {
+    onSession<TranscriptPayload>("transcript_final", (p) => {
       heardWords()
       transcript().addSegment({
         id: crypto.randomUUID(),
