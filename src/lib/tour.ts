@@ -66,7 +66,18 @@ export const TOUR_STEPS: TourStep[] = [
     body: `Press ${MOD}K from anywhere to find a verse, song, media or slides.`,
     keep: true,
   },
-  // P6 (Notes and Timer): add their steps here, before Settings, once those pieces land.
+  {
+    id: "summary",
+    target: '[data-piece="summary"]',
+    title: "Sermon summary",
+    body: "With Sermon on, Hark writes the main points as the preacher speaks. Reword or drop a point, save the summary, or send the points to Preview.",
+  },
+  {
+    id: "timer",
+    target: '[data-piece="timer"]',
+    title: "Sermon timer",
+    body: "It counts up from when Sermon is turned on and turns amber as the target you set comes near.",
+  },
   {
     id: "settings",
     target: '[data-tour="settings"]',
