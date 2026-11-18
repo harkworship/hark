@@ -2,7 +2,7 @@ import { scheduleActions } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useUiStore } from "@/stores/ui-store"
-import { dropFocusOffDesk, refocusAfterEdit } from "@/desks/focus"
+import { changeEdit, dropFocusOffDesk } from "@/desks/focus"
 import { activeDesk, desks } from "@/desks/store"
 import { island } from "./island"
 
@@ -97,16 +97,14 @@ function onKeyDown(e: KeyboardEvent): void {
   if (alt && e.code === "KeyE") {
     e.preventDefault()
     if (e.repeat) return
-    desks.toggleEdit()
-    refocusAfterEdit()
+    changeEdit(desks.toggleEdit)
     return
   }
   if (e.metaKey || e.ctrlKey || e.altKey) return
 
   if (e.key === "Escape" && desks.get().edit) {
     e.preventDefault()
-    desks.cancelEdit()
-    refocusAfterEdit()
+    changeEdit(desks.cancelEdit)
     return
   }
 

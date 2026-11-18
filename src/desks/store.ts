@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react"
+import { invoke } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { load, type Store } from "@tauri-apps/plugin-store"
 import { island, type NoticeTone } from "@/engine/island"
@@ -292,6 +293,7 @@ function commitDraft(draft: Layout) {
 const SAVE_DEBOUNCE_MS = 500
 /** The store writes itself to disk this long after a set, without the page. */
 const STORE_AUTOSAVE_MS = 100
+const FILE = "desks.json"
 const KEY = "saved"
 
 interface Saved {
@@ -308,8 +310,17 @@ let pendingSave: Promise<boolean> = Promise.resolve(true)
 /** The last snapshot sent to the store. */
 let written: Saved | null = null
 
+/**
+ * Open desks.json through the store plugin, but only once it parses. The
+ * plugin opens a file it cannot parse as an empty store and writes that store
+ * over the file when Hark quits. check_saved_file rejects such a file and
+ * keeps a copy at desks.json.corrupt, so the store never opens on it.
+ */
 async function getStore(): Promise<Store> {
-  tauriStore ??= await load("desks.json", { autoSave: STORE_AUTOSAVE_MS, defaults: {} })
+  if (!tauriStore) {
+    await invoke("check_saved_file", { name: FILE })
+    tauriStore = await load(FILE, { autoSave: STORE_AUTOSAVE_MS, defaults: {} })
+  }
   return tauriStore
 }
 
@@ -431,6 +442,7 @@ export function hydrateDesks(): Promise<void> {
       }
     } catch (e) {
       console.warn("[desks] could not load, using the first-run desks", e)
+      island.notify({ tone: "warn", title: "Saved desks did not load", detail: String(e) })
     } finally {
       // Count what is on screen as saved, even after a failed or empty load.
       // Only a real change writes, so a close with no change never puts the

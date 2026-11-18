@@ -214,6 +214,35 @@ describe("ManageDesksDialog", () => {
     expect(status()).not.toBe(once)
   })
 
+  it("moves a desk from the ··· menu once the menu has closed", async () => {
+    const status = () => document.querySelector('[role="status"]')!
+    const hiddenWhenMoved: (Element | null)[] = []
+    const reorder = desks.reorder.bind(desks)
+    vi.spyOn(desks, "reorder").mockImplementation((id: string, to: number) => {
+      hiddenWhenMoved.push(status().closest('[aria-hidden="true"]'))
+      return reorder(id, to)
+    })
+    try {
+      const more = byLabel("More for Main")
+      act(() => more.focus())
+      key(more, "Enter")
+      // The open menu hides the rest of the dialog, status line included.
+      expect(status().closest('[aria-hidden="true"]')).not.toBeNull()
+      const down = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        (m) => m.textContent === "Move down",
+      )!
+      act(() => down.click())
+      await act(() => new Promise((r) => setTimeout(r, 20)))
+
+      expect(hiddenWhenMoved).toEqual([null])
+      expect(names()).toEqual(["Worship", "Main", "Sermon"])
+      expect(status().textContent!.trim()).toBe("Main is now 2 of 3")
+      expect(document.activeElement).toBe(byLabel("More for Main"))
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
   it("keeps ⌥2 from changing desks while a row's ··· menu is open", () => {
     const stop = startKeymap()
     try {

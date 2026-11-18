@@ -207,14 +207,31 @@ describe("desk keys", () => {
     expect(desks.get().desks[0]!.pieces.search).toBeDefined()
   })
 
-  it("puts focus on the desk button when Esc leaves edit layout", async () => {
-    const deskButton = document.createElement("button")
+  const button = () => document.body.appendChild(document.createElement("button"))
+
+  it("puts focus on the desk button when Esc removes the button that had it", async () => {
+    const deskButton = button()
     deskButton.dataset.deskButton = ""
-    document.body.appendChild(deskButton)
+    desks.startEdit()
+    const grip = button()
+    grip.focus()
+    press(grip, { key: "Escape", code: "Escape" })
+    // Leaving edit layout unmounts the grips.
+    grip.remove()
+    await new Promise((r) => requestAnimationFrame(r))
+    expect(document.activeElement).toBe(deskButton)
+  })
+
+  it("leaves focus on the page when Esc leaves edit layout from there", async () => {
+    button().dataset.deskButton = ""
     desks.startEdit()
     press(document.body, { key: "Escape", code: "Escape" })
     await new Promise((r) => requestAnimationFrame(r))
-    expect(document.activeElement).toBe(deskButton)
+    expect(document.activeElement).toBe(document.body)
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    press(document.body, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+    take.mockRestore()
   })
 
   it("keeps the edit when Esc closes an open popover first", () => {

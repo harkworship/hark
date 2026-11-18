@@ -41,11 +41,16 @@ function followTranscript(box: HTMLDivElement | null) {
     // After React has painted the new segment.
     frame = requestAnimationFrame(() => {
       box.scrollTop = kept.atEnd ? box.scrollHeight : kept.top
+      kept.top = box.scrollTop
     })
   }
   const onScroll = () => {
+    const nearEnd = box.scrollHeight - box.scrollTop - box.clientHeight <= END_SLACK_PX
+    // Only the operator scrolling up stops the follow. Words can land between
+    // a follow scroll and its event, which leaves even a follow short of the end.
+    if (box.scrollTop < kept.top) kept.atEnd = nearEnd
+    else if (nearEnd) kept.atEnd = true
     kept.top = box.scrollTop
-    kept.atEnd = box.scrollHeight - box.scrollTop - box.clientHeight <= END_SLACK_PX
   }
   place()
   box.addEventListener("scroll", onScroll, { passive: true })

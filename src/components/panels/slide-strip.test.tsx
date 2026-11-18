@@ -79,6 +79,16 @@ describe("slide strip scroll", () => {
     expect(centred).toEqual([])
   })
 
+  it("does not centre when the live slide moves and comes back before the frame", async () => {
+    centred.length = 0
+    act(() => {
+      useScheduleStore.setState({ liveSlideIndex: 2 })
+      useScheduleStore.setState({ liveSlideIndex: 0 })
+    })
+    await frame()
+    expect(centred).toEqual([])
+  })
+
   it("centres a slide that went live while the strip was away", async () => {
     centred.length = 0
     show(false)

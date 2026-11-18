@@ -104,6 +104,20 @@ describe("transcript scroll", () => {
     expect(box().scrollTop).toBe(1000)
   })
 
+  it("keeps following when words land before a follow scroll's event", async () => {
+    await say("one")
+    await frame()
+    expect(box().scrollTop).toBe(1000)
+    // More words land before the follow scroll's event, so the event finds the
+    // box 100 short of the end.
+    Object.defineProperty(box(), "scrollHeight", { configurable: true, value: 1300 })
+    box().dispatchEvent(new Event("scroll"))
+
+    await say("two")
+    await frame()
+    expect(box().scrollTop).toBe(1300)
+  })
+
   it("is where the operator left it when the piece comes back", async () => {
     scrollTo(300)
     const el = box()

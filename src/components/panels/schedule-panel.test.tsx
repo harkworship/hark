@@ -101,6 +101,16 @@ describe("schedule scroll", () => {
     expect(scrolled).toEqual([expect.stringContaining("Notices")])
   })
 
+  it("does not scroll when live goes to another item and back before the frame", async () => {
+    scrolled.length = 0
+    act(() => {
+      useScheduleStore.setState({ liveItem: other })
+      useScheduleStore.setState({ liveItem: item })
+    })
+    await frame()
+    expect(scrolled).toEqual([])
+  })
+
   it("shows the item that went live while the piece was away", async () => {
     scrolled.length = 0
     show(false)

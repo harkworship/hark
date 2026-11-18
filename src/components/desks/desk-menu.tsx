@@ -43,6 +43,10 @@ export function DeskButton() {
   const [dialog, setDialog] = useState<"new" | "manage" | null>(null)
   const key = shortcutFor(all.indexOf(current))
   const buttonRef = useRef<HTMLButtonElement>(null)
+  // While the menu is open the rest of the window is hidden from screen
+  // readers, so what a desk change says would go unheard. The change runs once
+  // the menu has closed and let go of the window.
+  const chosen = useRef<(() => void) | null>(null)
   // The dialogs open from a menu item that is gone by the time they close, so
   // focus would land on the page, where Enter takes. Put it on the desk button
   // instead, unless the next dialog already has it.
@@ -68,13 +72,20 @@ export function DeskButton() {
             <ChevronDownIcon className="size-4! text-text-2 transition-transform in-aria-expanded:rotate-180" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent className="w-72 bg-popover p-1.5">
+        <DropdownMenuContent
+          className="w-72 bg-popover p-1.5"
+          onCloseAutoFocus={() => {
+            const run = chosen.current
+            chosen.current = null
+            run?.()
+          }}
+        >
           <div className="max-h-[min(22rem,50vh)] overflow-y-auto">
             {all.map((desk, i) => (
               <DropdownMenuItem
                 key={desk.id}
                 disabled={editing && desk.id !== current.id}
-                onSelect={() => desks.switchTo(desk.id)}
+                onSelect={() => (chosen.current = () => desks.switchTo(desk.id))}
                 className="gap-3 py-1.5"
               >
                 <DeskThumb layout={desk.pieces} />
@@ -89,7 +100,10 @@ export function DeskButton() {
             ))}
           </div>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={desks.toggleEdit} className="gap-3 py-2">
+          <DropdownMenuItem
+            onSelect={() => (chosen.current = desks.toggleEdit)}
+            className="gap-3 py-2"
+          >
             <span className="grid w-11 place-items-center">
               {editing ? <CheckIcon /> : <GripVerticalIcon />}
             </span>

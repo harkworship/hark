@@ -23,8 +23,9 @@ function followLive(strip: HTMLDivElement | null) {
   const check = (s: { liveItem: ScheduleItem | null; liveSlideIndex: number }) => {
     const now = { item: s.liveItem?.id ?? null, slide: s.liveSlideIndex }
     const seen = centredBy.get(strip)
-    if (seen?.item === now.item && seen.slide === now.slide) return
+    // A queued centring is dropped when the live slide is back where it was.
     cancelAnimationFrame(frame)
+    if (seen?.item === now.item && seen.slide === now.slide) return
     // After React has drawn the tiles. It only counts once centred, so a strip
     // hidden before the frame centres when it shows again.
     frame = requestAnimationFrame(() => {

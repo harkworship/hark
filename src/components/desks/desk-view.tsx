@@ -24,7 +24,7 @@ import {
   sameRect,
   shift,
 } from "@/desks/model"
-import { refocusAfterEdit } from "@/desks/focus"
+import { changeEdit } from "@/desks/focus"
 import { say } from "@/desks/said"
 import { activeDesk, desks, shownLayout, useDesks } from "@/desks/store"
 import { cn } from "@/lib/utils"
@@ -115,11 +115,8 @@ function EmptyDesk({ editing }: { editing: boolean }) {
       ) : (
         <Button
           variant="secondary"
-          onClick={() => {
-            desks.startEdit()
-            // This button goes away, so focus moves to Add piece, where the next step is.
-            refocusAfterEdit("[data-add-piece]")
-          }}
+          // This button goes away, so focus moves to Add piece, where the next step is.
+          onClick={() => changeEdit(desks.startEdit, "[data-add-piece]")}
         >
           Edit layout
         </Button>
@@ -315,11 +312,18 @@ function PieceHandles({
   )
 }
 
-/** Take a piece off and put focus on the next piece's handle, so the keyboard keeps its place. */
+/**
+ * Take a piece off and put focus on the next piece's handle, so the keyboard
+ * keeps its place. With no piece left it goes to Add piece, not the page,
+ * where the next Enter would Take.
+ */
 function removePiece(id: PieceId) {
   desks.removePiece(id)
   requestAnimationFrame(() => {
-    document.querySelector<HTMLElement>("[data-edit-layer] [data-grip]")?.focus()
+    const next =
+      document.querySelector<HTMLElement>("[data-edit-layer] [data-grip]") ??
+      document.querySelector<HTMLElement>("[data-add-piece]")
+    next?.focus()
   })
 }
 

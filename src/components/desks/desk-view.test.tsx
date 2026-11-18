@@ -259,6 +259,82 @@ describe("DeskView", () => {
       expect(document.activeElement).toBe(byLabel("Move Transcript"))
     })
 
+    describe("with the top bar and the operator keys", () => {
+      let bar: Root
+      let stop: () => void
+      let take: ReturnType<typeof vi.spyOn>
+
+      beforeEach(() => {
+        bar = createRoot(document.body.appendChild(document.createElement("div")))
+        act(() => bar.render(<TopBar />))
+        stop = startKeymap()
+        take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      })
+
+      afterEach(() => {
+        stop()
+        act(() => bar.unmount())
+        vi.restoreAllMocks()
+      })
+
+      const frame = () => act(() => new Promise<void>((r) => requestAnimationFrame(() => r())))
+
+      /** What the webview does for Tab: keydown, focus moves, keyup. */
+      function tabTo(el: HTMLElement) {
+        key((document.activeElement as HTMLElement) ?? document.body, { key: "Tab" })
+        el.focus()
+        el.dispatchEvent(new KeyboardEvent("keyup", { key: "Tab", bubbles: true }))
+      }
+
+      /** Enter on a button: the keymap first, then the click the webview makes when it lets it through. */
+      function enter(el: HTMLElement) {
+        const e = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+        act(() => {
+          el.dispatchEvent(e)
+          if (!e.defaultPrevented && el.matches("button")) el.click()
+        })
+      }
+
+      it("puts focus on Add piece when the last piece is removed, so Enter does not Take", async () => {
+        act(() => {
+          desks.create("One", "empty")
+          desks.startEdit()
+          desks.add("heard")
+        })
+        tabTo(byLabel("Remove Heard today"))
+        enter(byLabel("Remove Heard today"))
+        expect(desks.get().edit!.draft.heard).toBeUndefined()
+        await frame()
+
+        expect(document.activeElement).toBe(document.querySelector("[data-add-piece]"))
+        enter(document.activeElement as HTMLElement)
+        expect(take).not.toHaveBeenCalled()
+      })
+
+      it("leaves focus on the page after ⌥E and Esc, so Space still Takes", async () => {
+        document.body.focus()
+        key(document.body, { code: "KeyE", key: "´", altKey: true })
+        await frame()
+        expect(document.activeElement).toBe(document.body)
+        key(document.body, { key: "Escape", code: "Escape" })
+        await frame()
+        expect(document.activeElement).toBe(document.body)
+
+        key(document.body, { code: "Space", key: " " })
+        expect(take).toHaveBeenCalledTimes(1)
+      })
+
+      it("puts focus on the desk button when ⌥E removes the grip that had it", async () => {
+        act(() => desks.startEdit())
+        const grip = byLabel("Move Transcript")
+        grip.focus()
+        key(grip, { code: "KeyE", key: "´", altKey: true })
+        expect(desks.get().edit).toBeNull()
+        await frame()
+        expect(document.activeElement).toBe(document.querySelector("[data-desk-button]"))
+      })
+    })
+
     it("asks before taking On screen off the desk", () => {
       act(() => desks.startEdit())
       act(() => byLabel("Remove On screen").click())

@@ -15,6 +15,7 @@ import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { scheduleActions } from "@/stores/schedule-store"
 import { DeskButton, NewDeskDialog } from "./desk-menu"
+import { Said } from "./said"
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
@@ -188,5 +189,64 @@ describe("desk button dialogs, by keyboard", () => {
     act(() => button("New desk").click())
     await settle()
     expect(document.activeElement).toBe(document.querySelector('input[placeholder="Youth night"]'))
+  })
+})
+
+describe("desk menu changes a screen reader hears", () => {
+  const status = () => document.querySelector('[role="status"]')!
+  // Whether the status line was hidden from readers each time a change ran.
+  let hiddenWhenRun: (Element | null)[]
+
+  beforeEach(() => {
+    hiddenWhenRun = []
+    for (const name of ["switchTo", "toggleEdit"] as const) {
+      const real = desks[name].bind(desks)
+      vi.spyOn(desks, name).mockImplementation((...args: unknown[]) => {
+        hiddenWhenRun.push(status().closest('[aria-hidden="true"]'))
+        return (real as (...a: unknown[]) => void)(...args)
+      })
+    }
+    act(() =>
+      root.render(
+        <>
+          <DeskButton />
+          <Said />
+        </>,
+      ),
+    )
+  })
+
+  afterEach(() => vi.restoreAllMocks())
+
+  async function pick(item: string) {
+    const trigger = document.querySelector<HTMLElement>("[data-desk-button]")!
+    act(() => {
+      trigger.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      )
+    })
+    // The open menu hides the rest of the window, status line included.
+    expect(status().closest('[aria-hidden="true"]')).not.toBeNull()
+    const entry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((m) =>
+      m.textContent!.includes(item),
+    )!
+    act(() => entry.click())
+    await act(() => new Promise((r) => setTimeout(r, 20)))
+  }
+
+  it("switches desk once the menu has closed", async () => {
+    // With a warning standing in the island, the switch is said on the status line.
+    island.notify({ tone: "warn", title: "Mic lost" })
+    await pick("Worship")
+    expect(hiddenWhenRun).toEqual([null])
+    expect(activeDesk(desks.get()).name).toBe("Worship")
+    expect(status().textContent!.trim()).toBe("Worship desk")
+  })
+
+  it("starts editing once the menu has closed", async () => {
+    await pick("Edit layout")
+    expect(hiddenWhenRun).toEqual([null])
+    expect(desks.get().edit).not.toBeNull()
+    expect(status().textContent!.trim()).toMatch(/^Editing Sermon\./)
   })
 })

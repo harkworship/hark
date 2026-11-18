@@ -47,8 +47,10 @@ function followSchedule(box: HTMLDivElement | null) {
     const now = { live: s.liveItem?.id ?? null, heard: s.highlightedId }
     const live = now.live !== seen?.live
     const heard = now.heard !== seen?.heard
-    if (!live && !heard) return
+    // A queued scroll is dropped even when nothing differs from what was
+    // seen, since A to B and back to A before the frame must not show B.
     cancelAnimationFrame(frame)
+    if (!live && !heard) return
     // After React has painted the row. It only counts as seen once scrolled,
     // so a box hidden before the frame scrolls when it shows again.
     frame = requestAnimationFrame(() => {

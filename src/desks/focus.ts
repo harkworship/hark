@@ -1,12 +1,16 @@
 import type { Layout, PieceId } from "./model"
 
 /**
- * Starting or leaving edit layout unmounts the button that did it. When focus
- * was on that button it would drop to the page, so it goes to `target`, or
- * the desk button when that is not there.
+ * Run `change`, which starts or leaves edit layout and so unmounts the
+ * buttons of one mode. When focus was on one of those it would drop to the
+ * page, so it goes to `target`, or the desk button when that is not there.
+ * Focus that was on the page stays there, so Space and Enter still Take.
  */
-export function refocusAfterEdit(target = "[data-desk-button]"): void {
+export function changeEdit(change: () => void, target = "[data-desk-button]"): void {
+  const before = document.activeElement
+  change()
   requestAnimationFrame(() => {
+    if (!before || before === document.body || before.isConnected) return
     const now = document.activeElement
     if (now && now !== document.body && now.isConnected) return
     const el =

@@ -4,6 +4,8 @@ const { saved, save } = vi.hoisted(() => ({
   saved: new Map<string, unknown>(),
   save: vi.fn(() => Promise.resolve()),
 }))
+// desks.json parses, so the check before the store opens passes.
+vi.mock("@tauri-apps/api/core", () => ({ invoke: () => Promise.resolve() }))
 vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() =>
     Promise.resolve({

@@ -28,7 +28,7 @@ import { PresentationsTab } from "@/components/panels/presentations-tab"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useBible, bibleActions } from "@/hooks/use-bible"
 import { songActions } from "@/hooks/use-songs"
-import { useBibleStore, useScheduleStore, scheduleActions } from "@/stores"
+import { useBibleStore, useBroadcastStore, useScheduleStore, scheduleActions } from "@/stores"
 import type { Book, Verse, SemanticSearchResult } from "@/types"
 import type { Landing } from "@/stores/bible-store"
 import { Input } from "@/components/ui/input"
@@ -78,6 +78,33 @@ function isTextField(el: Element | null): boolean {
     el.tagName === "TEXTAREA" ||
     el.tagName === "SELECT" ||
     el.isContentEditable
+  )
+}
+
+/**
+ * Switch the translation from a picker. Radix Select reports "" when Search
+ * comes back to the desk after the translation changed while it was hidden,
+ * so only a translation in the list is taken.
+ */
+async function pickTranslation(value: string) {
+  const id = Number(value)
+  if (!useBibleStore.getState().translations.some((t) => t.id === id)) return
+  try {
+    await invoke("set_active_translation", { translationId: id })
+    useBibleStore.getState().setActiveTranslation(id)
+  } catch (err) {
+    console.error(err)
+  }
+}
+
+/** True while Preview shows this one verse, cued from the Bible. */
+function previewHolds(verse: Verse): boolean {
+  const cued = useScheduleStore.getState().cuedItem
+  return (
+    useBroadcastStore.getState().preview !== null &&
+    cued?.kind === "scripture" &&
+    cued.verses.length === 1 &&
+    cued.verses[0]!.id === verse.id
   )
 }
 
@@ -160,13 +187,16 @@ export function SearchPanel() {
   }, [currentChapter, selectedVerseId, selectedVerse])
 
   // When the chapter reloads, for example after a translation change, re-select by verse number.
+  // This also runs when Search comes back to the desk, after Preview may have
+  // moved on, so it only cues the new wording while Preview still holds the old.
   useEffect(() => {
     if (!selectedVerseId || !selectedVerse || currentChapter.length === 0) return
     const stillExists = currentChapter.some((v) => v.id === selectedVerseId)
     if (!stillExists) {
       const match = currentChapter.find((v) => v.verse === selectedVerse.verse)
       if (match && match.id !== selectedVerse.id) {
-        bibleActions.selectVerse(match)
+        if (previewHolds(selectedVerse)) bibleActions.selectVerse(match)
+        else useBibleStore.getState().selectVerse(match)
       }
     }
   }, [currentChapter, selectedVerseId, selectedVerse])
@@ -386,16 +416,30 @@ export function SearchPanel() {
   // The chapter the list holds, so a return to the desk does not load it again.
   // Cleared when the list closes.
   const quickLoaded = useRef<string | null>(null)
+  // The last chapter asked for, so a return to the desk while it is still
+  // loading waits on the same request instead of sending another.
+  const quickRequest = useRef<{ key: string; verses: Promise<Verse[]> } | null>(null)
   useEffect(() => {
     if ((quickStage !== "chapter" && quickStage !== "verse") || !quickBook || !quickChapter) return
     const key = `${activeTranslationId}:${quickBook}:${quickChapter}`
     if (quickLoaded.current === key) return
+    if (quickRequest.current?.key !== key) {
+      const request = {
+        key,
+        verses: invoke<Verse[]>("get_chapter", {
+          translationId: activeTranslationId,
+          bookNumber: quickBook,
+          chapter: quickChapter,
+        }),
+      }
+      quickRequest.current = request
+      // A failed request is not kept, so the next try asks again.
+      request.verses.catch(() => {
+        if (quickRequest.current === request) quickRequest.current = null
+      })
+    }
     let stale = false
-    invoke<Verse[]>("get_chapter", {
-      translationId: activeTranslationId,
-      bookNumber: quickBook,
-      chapter: quickChapter,
-    })
+    quickRequest.current.verses
       .then((verses) => {
         if (stale) return
         quickLoaded.current = key
@@ -645,18 +689,7 @@ export function SearchPanel() {
               )}
             </div>
 
-            <Select
-              value={String(activeTranslationId)}
-              onValueChange={async (v) => {
-                const id = Number(v)
-                try {
-                  await invoke("set_active_translation", { translationId: id })
-                  useBibleStore.getState().setActiveTranslation(id)
-                } catch (err) {
-                  console.error(err)
-                }
-              }}
-            >
+            <Select value={String(activeTranslationId)} onValueChange={pickTranslation}>
               <SelectTrigger size="sm" className="h-7 w-[72px] shrink-0 text-xs">
                 <SelectValue />
               </SelectTrigger>
@@ -677,18 +710,7 @@ export function SearchPanel() {
               onChange={(e) => handleContextSearch(e.target.value)}
               className="h-7 flex-1 text-xs"
             />
-            <Select
-              value={String(activeTranslationId)}
-              onValueChange={async (v) => {
-                const id = Number(v)
-                try {
-                  await invoke("set_active_translation", { translationId: id })
-                  useBibleStore.getState().setActiveTranslation(id)
-                } catch (err) {
-                  console.error(err)
-                }
-              }}
-            >
+            <Select value={String(activeTranslationId)} onValueChange={pickTranslation}>
               <SelectTrigger size="sm" className="h-7 w-[72px] shrink-0 text-xs">
                 <SelectValue />
               </SelectTrigger>

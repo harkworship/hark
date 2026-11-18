@@ -25,7 +25,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { missingPieces, PIECE_NAME, type PieceId } from "@/desks/model"
-import { refocusAfterEdit } from "@/desks/focus"
+import { changeEdit } from "@/desks/focus"
 import { desks, useDesks } from "@/desks/store"
 import { toggleMode, useMode } from "@/lib/mode"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
@@ -70,13 +70,7 @@ export function TopBar() {
           <>
             <BlankButton />
             <AddPiece />
-            <Button
-              onClick={() => {
-                desks.finishEdit()
-                refocusAfterEdit()
-              }}
-              aria-keyshortcuts="Alt+E"
-            >
+            <Button onClick={() => changeEdit(desks.finishEdit)} aria-keyshortcuts="Alt+E">
               <CheckIcon />
               Done
             </Button>
