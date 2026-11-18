@@ -17,7 +17,7 @@ export function Dashboard() {
         gridTemplateRows: "56px minmax(0, 2fr) 96px minmax(0, 3fr)",
         overflow: "hidden",
       }}
-      className="bg-background"
+      className="bg-canvas"
     >
       <div className="col-span-4">
         <TransportBar />
