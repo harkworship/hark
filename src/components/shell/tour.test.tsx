@@ -116,6 +116,14 @@ describe("the tour", () => {
     expect(TOUR_STEPS.find((s) => s.id === "finder")?.keep).toBe(true)
   })
 
+  it("shows the sermon pieces before Settings when they are on the desk", () => {
+    part('<section data-piece="summary"></section>')
+    part('<section data-piece="timer"></section>')
+    startFrom("Settings")
+    const ids = useTour.getState().steps!.map((s) => s.id)
+    expect(ids.slice(-3)).toEqual(["summary", "timer", "settings"])
+  })
+
   it("is a labelled dialog that announces each step and takes focus", () => {
     startFrom("Settings")
     const dialog = card()!
