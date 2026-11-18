@@ -2,6 +2,8 @@ import { scheduleActions } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useUiStore } from "@/stores/ui-store"
+import { refocusAfterEdit } from "@/desks/focus"
+import { desks } from "@/desks/store"
 import { island } from "./island"
 
 /**
@@ -13,6 +15,9 @@ import { island } from "./island"
  *   Space, Enter   Take: Preview goes to Program
  *   Shift+Enter    show the verse or song on the island's heard card
  *   B              black the output
+ *   ⌥1 to ⌥9       go to a desk
+ *   ⌥E             edit the desk, or save the edit
+ *   Esc            while editing a desk, drop the changes
  *   ?              shortcut sheet
  *
  * Fields, menus, lists, tabs, sliders, dialogs, the editor and the theme
@@ -61,7 +66,29 @@ function onKeyDown(e: KeyboardEvent): void {
   if (el?.closest(OWNS_KEYS)) return
   if (usePresentationStore.getState().isEditorOpen) return
   if (useBroadcastStore.getState().isDesignerOpen) return
+
+  // Desk keys match on key codes, since ⌥E types ´ and ⌥1 types ¡ on a Mac.
+  if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+    const digit = /^Digit([1-9])$/.exec(e.code)
+    if (digit || e.code === "KeyE") {
+      e.preventDefault()
+      if (e.repeat) return
+      if (digit) desks.switchToIndex(Number(digit[1]) - 1)
+      else {
+        desks.toggleEdit()
+        refocusAfterEdit()
+      }
+      return
+    }
+  }
   if (e.metaKey || e.ctrlKey || e.altKey) return
+
+  if (e.key === "Escape" && desks.get().edit) {
+    e.preventDefault()
+    desks.cancelEdit()
+    refocusAfterEdit()
+    return
+  }
 
   if (e.code === "Space" || e.key === "Enter") {
     // A button the operator tabbed to gets the key. Take must never fire as a

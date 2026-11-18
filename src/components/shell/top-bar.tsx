@@ -1,10 +1,12 @@
 import { useState } from "react"
 import {
+  CheckIcon,
   EllipsisIcon,
   MonitorIcon,
   MonitorOffIcon,
   MoonIcon,
   PaletteIcon,
+  PlusIcon,
   SunIcon,
   TimerIcon,
   TimerOffIcon,
@@ -12,6 +14,7 @@ import {
 } from "lucide-react"
 import { BroadcastSettings } from "@/components/broadcast/broadcast-settings"
 import { CountdownDialog } from "@/components/controls/countdown-dialog"
+import { DeskButton } from "@/components/desks/desk-menu"
 import { ThemeDesigner } from "@/components/lazy"
 import { SettingsDialog } from "@/components/settings-dialog"
 import { Button } from "@/components/ui/button"
@@ -21,6 +24,9 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { missingPieces, PIECE_NAME } from "@/desks/model"
+import { refocusAfterEdit } from "@/desks/focus"
+import { desks, useDesks } from "@/desks/store"
 import { toggleMode, useMode } from "@/lib/mode"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import markUrl from "@/assets/brand/hark-mark.svg"
@@ -33,13 +39,15 @@ const today = new Date().toLocaleDateString([], {
 })
 
 /**
- * The top of the main window: the mark, the island in the middle, and the
- * screen controls on the right. The island stays centred because both sides
- * take an equal share of what is left.
+ * The top of the main window: the mark and the desk button, the island in the
+ * middle, and the screen controls on the right. The island stays centred
+ * because both sides take an equal share of what is left. While a desk is
+ * being edited the right side holds Blank screen, Add piece and Done.
  */
 export function TopBar() {
   const [screensOpen, setScreensOpen] = useState(false)
   const [countdownOpen, setCountdownOpen] = useState(false)
+  const editing = useDesks((s) => s.edit !== null)
 
   return (
     <header
@@ -52,23 +60,43 @@ export function TopBar() {
           <p className="font-display text-xl font-semibold text-on-canvas">Hark</p>
           <p className="truncate text-xs font-medium text-on-canvas-muted">{today}</p>
         </div>
+        <DeskButton />
       </div>
 
       <Island />
 
       <div className="flex h-13 min-w-0 items-center justify-end gap-2">
-        <MoreMenu onCountdown={() => setCountdownOpen(true)} />
-        <BlankButton />
-        <Button
-          variant="secondary"
-          className={NARROW_CIRCLE}
-          title="Screens"
-          onClick={() => setScreensOpen(true)}
-        >
-          <TvIcon />
-          <Label>Screens</Label>
-        </Button>
-        <SettingsDialog />
+        {editing ? (
+          <>
+            <BlankButton />
+            <AddPiece />
+            <Button
+              onClick={() => {
+                desks.finishEdit()
+                refocusAfterEdit()
+              }}
+              aria-keyshortcuts="Alt+E"
+            >
+              <CheckIcon />
+              Done
+            </Button>
+          </>
+        ) : (
+          <>
+            <MoreMenu onCountdown={() => setCountdownOpen(true)} />
+            <BlankButton />
+            <Button
+              variant="secondary"
+              className={NARROW_CIRCLE}
+              title="Screens"
+              onClick={() => setScreensOpen(true)}
+            >
+              <TvIcon />
+              <Label>Screens</Label>
+            </Button>
+            <SettingsDialog />
+          </>
+        )}
       </div>
 
       <BroadcastSettings open={screensOpen} onOpenChange={setScreensOpen} />
@@ -109,6 +137,34 @@ function BlankButton() {
       {blank ? <MonitorIcon /> : <MonitorOffIcon />}
       <Label>{blank ? "Show screens" : "Blank screen"}</Label>
     </Button>
+  )
+}
+
+/** The pieces this desk does not have yet. Each goes in the first free spot. */
+function AddPiece() {
+  const draft = useDesks((s) => s.edit?.draft)
+  const ids = draft ? missingPieces(draft) : []
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="secondary" className={NARROW_CIRCLE} title="Add piece">
+          <PlusIcon />
+          <Label>Add piece</Label>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56 bg-popover">
+        {ids.length === 0 ? (
+          <DropdownMenuItem disabled>Every piece is on this desk</DropdownMenuItem>
+        ) : (
+          ids.map((id) => (
+            <DropdownMenuItem key={id} onSelect={() => desks.add(id)}>
+              {PIECE_NAME[id]}
+            </DropdownMenuItem>
+          ))
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 

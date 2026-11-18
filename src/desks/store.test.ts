@@ -1,0 +1,218 @@
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+
+const { saved, save } = vi.hoisted(() => ({
+  saved: new Map<string, unknown>(),
+  save: vi.fn(() => Promise.resolve()),
+}))
+vi.mock("@tauri-apps/plugin-store", () => ({
+  load: vi.fn(() =>
+    Promise.resolve({
+      get: (k: string) => Promise.resolve(saved.get(k)),
+      set: (k: string, v: unknown) => Promise.resolve(void saved.set(k, v)),
+      save,
+    }),
+  ),
+}))
+
+import { island } from "@/engine/island"
+import { templateLayout } from "./model"
+import { activeDesk, cleanDesks, desks, hydrateDesks, shownLayout } from "./store"
+
+const ids = () => desks.get().desks.map((d) => d.id)
+const names = () => desks.get().desks.map((d) => d.name)
+
+describe("loading saved desks", () => {
+  it("opens on the saved desk and drops what it can not trust", async () => {
+    saved.set("desks", [
+      { id: "a", name: "  Youth  ", pieces: { preview: { x: 0, y: 0, w: 4, h: 4 }, nope: {} } },
+      { id: "a", name: "Twin", pieces: {} },
+      { id: 7, name: "Bad id", pieces: {} },
+      { id: "b", name: "", pieces: null },
+    ])
+    saved.set("activeId", "b")
+    await hydrateDesks()
+    const s = desks.get()
+    expect(s.desks).toEqual([
+      { id: "a", name: "Youth", pieces: { preview: { x: 0, y: 0, w: 4, h: 4 } } },
+      { id: "b", name: "Desk", pieces: {} },
+    ])
+    expect(s.activeId).toBe("b")
+  })
+
+  it("falls back to the first-run desks when nothing usable was saved", () => {
+    expect(cleanDesks(undefined)).toBeNull()
+    expect(cleanDesks([{ name: "no id" }])).toBeNull()
+  })
+})
+
+describe("desks", () => {
+  beforeAll(() => {
+    // Keep notices from earlier tests out of the way.
+    island.reset()
+  })
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    desks.reset()
+    island.reset()
+    save.mockClear()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("starts with Main, Worship and Sermon on Main", () => {
+    expect(names()).toEqual(["Main", "Worship", "Sermon"])
+    expect(activeDesk(desks.get()).id).toBe("main")
+  })
+
+  it("switches desks and offers the way back on the island", () => {
+    desks.switchToIndex(2)
+    expect(desks.get().activeId).toBe("sermon")
+    const notice = island.get().notice!
+    expect(notice.title).toBe("Sermon desk")
+    expect(notice.action!.label).toBe("Main ⌥1")
+    notice.action!.run()
+    expect(desks.get().activeId).toBe("main")
+  })
+
+  it("ignores a ⌥ number with no desk behind it", () => {
+    desks.switchToIndex(8)
+    expect(desks.get().activeId).toBe("main")
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("makes a desk from a template, a copy or nothing, and goes to it", () => {
+    const fromTemplate = desks.create("  Youth night  ", "worship")
+    expect(activeDesk(desks.get())).toEqual({
+      id: fromTemplate,
+      name: "Youth night",
+      pieces: templateLayout("worship"),
+    })
+    const copy = desks.create("Copy", "copy")
+    expect(activeDesk(desks.get()).pieces).toEqual(templateLayout("worship"))
+    expect(activeDesk(desks.get()).pieces).not.toBe(
+      desks.get().desks.find((d) => d.id === fromTemplate)!.pieces,
+    )
+    expect(desks.get().activeId).toBe(copy)
+    desks.create("x".repeat(60), "empty")
+    expect(activeDesk(desks.get()).pieces).toEqual({})
+    expect(activeDesk(desks.get()).name).toHaveLength(40)
+  })
+
+  it("renames, but never to nothing", () => {
+    desks.rename("main", "  Sunday  ")
+    desks.rename("worship", "   ")
+    expect(names()).toEqual(["Sunday", "Worship", "Sermon"])
+  })
+
+  it("duplicates right after the source with a name of its own", () => {
+    desks.duplicate("main")
+    desks.duplicate("main")
+    expect(names()).toEqual(["Main", "Main copy 2", "Main copy", "Worship", "Sermon"])
+  })
+
+  it("reorders, which moves the ⌥ keys", () => {
+    desks.reorder("sermon", 0)
+    expect(ids()).toEqual(["sermon", "main", "worship"])
+    desks.reorder("sermon", 99)
+    expect(ids()).toEqual(["main", "worship", "sermon"])
+  })
+
+  it("deletes, moves off a deleted desk and keeps the last one", () => {
+    desks.switchTo("worship")
+    desks.remove("worship")
+    expect(ids()).toEqual(["main", "sermon"])
+    expect(desks.get().activeId).toBe("sermon")
+    desks.remove("sermon")
+    expect(desks.get().activeId).toBe("main")
+    desks.remove("main")
+    expect(ids()).toEqual(["main"])
+  })
+
+  describe("edit layout", () => {
+    beforeEach(() => desks.switchTo("sermon"))
+
+    it("keeps changes in a draft until Done", () => {
+      desks.startEdit()
+      desks.removePiece("heard")
+      expect(shownLayout(desks.get()).heard).toBeUndefined()
+      expect(activeDesk(desks.get()).pieces.heard).toBeDefined()
+      desks.toggleEdit()
+      expect(desks.get().edit).toBeNull()
+      expect(activeDesk(desks.get()).pieces.heard).toBeUndefined()
+    })
+
+    it("throws the draft away on cancel", () => {
+      desks.startEdit()
+      desks.removePiece("heard")
+      desks.cancelEdit()
+      expect(activeDesk(desks.get()).pieces).toEqual(templateLayout("sermon"))
+    })
+
+    it("places a piece only where it fits", () => {
+      desks.startEdit()
+      expect(desks.place("search", { x: 4, y: 0, w: 4, h: 5 })).toBe(false)
+      expect(desks.get().edit!.undo).toHaveLength(0)
+      expect(desks.place("transcript", { x: 0, y: 0, w: 3, h: 12 })).toBe(true)
+      expect(desks.get().edit!.draft.transcript).toEqual({ x: 0, y: 0, w: 3, h: 12 })
+      expect(desks.place("transcript", { x: 0, y: 0, w: 3, h: 12 })).toBe(true)
+      expect(desks.get().edit!.undo).toHaveLength(1)
+    })
+
+    it("adds a piece at a free spot, or says there is no room", () => {
+      desks.startEdit()
+      expect(desks.add("schedule")).toBe(false)
+      expect(island.get().notice).toMatchObject({ tone: "warn", title: "No room for Schedule" })
+      desks.removePiece("heard")
+      expect(desks.add("schedule")).toBe(true)
+      expect(desks.get().edit!.draft.schedule).toEqual({ x: 4, y: 5, w: 4, h: 4 })
+      expect(desks.add("schedule")).toBe(false)
+    })
+
+    it("undoes one step at a time", () => {
+      desks.startEdit()
+      desks.removePiece("heard")
+      desks.add("schedule")
+      desks.undo()
+      expect(desks.get().edit!.draft.schedule).toBeUndefined()
+      expect(desks.get().edit!.draft.heard).toBeUndefined()
+      desks.undo()
+      expect(desks.get().edit!.draft).toEqual(templateLayout("sermon"))
+      desks.undo()
+      expect(desks.get().edit!.undo).toHaveLength(0)
+    })
+
+    it("does not switch or delete the desk being edited", () => {
+      desks.startEdit()
+      desks.switchTo("main")
+      desks.remove("sermon")
+      expect(desks.get().activeId).toBe("sermon")
+      expect(ids()).toContain("sermon")
+    })
+
+    it("does nothing to pieces outside edit mode", () => {
+      desks.cancelEdit()
+      expect(desks.place("search", { x: 0, y: 0, w: 2, h: 2 })).toBe(false)
+      expect(desks.add("schedule")).toBe(false)
+      desks.removePiece("heard")
+      expect(activeDesk(desks.get()).pieces).toEqual(templateLayout("sermon"))
+    })
+  })
+
+  it("saves desks once things settle, and never an open edit", async () => {
+    desks.switchTo("worship")
+    desks.rename("worship", "Songs")
+    expect(save).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(saved.get("activeId")).toBe("worship")
+    expect((saved.get("desks") as { name: string }[])[1]!.name).toBe("Songs")
+
+    desks.startEdit()
+    desks.removePiece("search")
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+})

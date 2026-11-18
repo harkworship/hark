@@ -13,6 +13,7 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { LevelMeter } from "@/components/ui/level-meter"
+import { activeDesk, desks, useDesks } from "@/desks/store"
 import { elapsed, HEARD_MS, island, useIsland, type Notice } from "@/engine/island"
 import { transcription } from "@/engine/transcription"
 import { cn } from "@/lib/utils"
@@ -71,9 +72,11 @@ function StatusRow() {
     <div className="grid h-13 max-w-[min(720px,calc(100vw-480px))] shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4">
       <span className="flex min-w-0 items-center justify-end gap-3">
         <Hearing />
+        <Editing />
       </span>
       <AirPill />
       <span className="flex min-w-0 items-center gap-3">
+        <UndoEdit />
         <ServiceClock />
         <NoticeSlot />
         <ProblemToggle />
@@ -114,6 +117,28 @@ function Hearing() {
         </Button>
       )}
     </span>
+  )
+}
+
+/** Which desk is being edited. Listening, on air and the clock stay put. */
+function Editing() {
+  const name = useDesks((s) => (s.edit ? activeDesk(s).name : null))
+  if (name === null) return null
+  return (
+    <span className="truncate text-sm font-semibold text-action" title={`Editing ${name}`}>
+      Editing {name}
+    </span>
+  )
+}
+
+function UndoEdit() {
+  const editing = useDesks((s) => s.edit !== null)
+  const canUndo = useDesks((s) => (s.edit?.undo.length ?? 0) > 0)
+  if (!editing) return null
+  return (
+    <Button variant="secondary" size="sm" disabled={!canUndo} onClick={desks.undo}>
+      Undo
+    </Button>
   )
 }
 

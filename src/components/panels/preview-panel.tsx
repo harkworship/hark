@@ -1,5 +1,5 @@
 import { PanelHeader } from "@/components/ui/panel-header"
-import { StagePreview } from "@/components/ui/stage-preview"
+import { FIT_STAGE, StagePreview } from "@/components/ui/stage-preview"
 import { Button } from "@/components/ui/button"
 import { SendHorizonalIcon, XIcon } from "lucide-react"
 import { useBroadcastStore, scheduleActions } from "@/stores"
@@ -51,8 +51,10 @@ export function PreviewPanel() {
           <SendHorizonalIcon className="size-3.5" />
         </Button>
       </PanelHeader>
-      <div className="flex min-h-0 flex-1 items-center justify-center p-3">
+      {/* A size container, so the 16:9 stage fits the piece however a desk shapes it. */}
+      <div className="[container-type:size] flex min-h-0 flex-1 items-center justify-center p-3">
         <StagePreview
+          className={FIT_STAGE}
           theme={activeTheme}
           verse={preview}
           media={previewMedia}

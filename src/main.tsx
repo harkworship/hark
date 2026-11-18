@@ -16,6 +16,7 @@ import { hydratePresentations, hydratePresentationThemes } from "@/stores/presen
 import { hydrateNdi } from "@/stores/ndi-store"
 import { hydrateOutput } from "@/stores/output-store"
 import { hydrateSongPrefs } from "@/stores/song-store"
+import { hydrateDesks } from "@/desks/store"
 import { initStageSync } from "@/lib/stage-sync"
 import { startEngine } from "@/engine"
 import { notify } from "@/engine/notify"
@@ -62,6 +63,7 @@ invoke("stop_transcription")
       hydrateNdi(),
       hydrateOutput(),
       hydrateSongPrefs(),
+      hydrateDesks(),
     ]),
   )
   .then(() => initBiblePersistence())

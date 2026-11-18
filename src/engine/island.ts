@@ -36,6 +36,8 @@ export interface Notice {
   title: string
   detail?: string
   action?: { label: string; run: () => void }
+  /** How long it stays up, when not the usual time for its tone. */
+  ms?: number
 }
 
 /** A standing problem that stays until it is fixed, such as a lost mic. */
@@ -155,7 +157,7 @@ export const island = {
   notify(notice: Omit<Notice, "id"> & { id?: string }): string {
     const id = notice.id ?? `notice-${++noticeCount}`
     clearTimeout(noticeTimer)
-    const ms = NOTICE_MS[notice.tone]
+    const ms = notice.ms ?? NOTICE_MS[notice.tone]
     if (ms > 0) noticeTimer = setTimeout(() => island.clearNotice(id), ms)
     set({ notice: { ...notice, id } })
     return id

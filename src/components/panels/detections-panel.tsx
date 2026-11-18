@@ -189,7 +189,7 @@ export function DetectionsPanel() {
       data-slot="detections-panel"
       className="flex h-full flex-col overflow-hidden rounded-lg border border-card-edge bg-card"
     >
-      <PanelHeader title="AI detections">
+      <PanelHeader title="Heard today">
         <button
           onClick={() => {
             detectionActions.clearDetections()

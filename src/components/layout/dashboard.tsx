@@ -1,55 +1,12 @@
+import { DeskView } from "@/components/desks/desk-view"
 import { TopBar } from "@/components/shell/top-bar"
-import { TranscriptPanel } from "@/components/panels/transcript-panel"
-import { PreviewPanel } from "@/components/panels/preview-panel"
-import { ProgramPanel } from "@/components/panels/program-panel"
-import { SchedulePanel } from "@/components/panels/schedule-panel"
-import { SlideStrip } from "@/components/panels/slide-strip"
-import { SearchPanel } from "@/components/panels/search-panel"
-import { DetectionsPanel } from "@/components/panels/detections-panel"
 
+/** The main window: the top bar, which never moves, over the desk you are on. */
 export function Dashboard() {
   return (
-    <div
-      style={{
-        position: "fixed",
-        inset: "0px",
-        display: "grid",
-        gridTemplateRows: "64px minmax(0, 2fr) 96px minmax(0, 3fr)",
-        overflow: "hidden",
-      }}
-      className="bg-canvas"
-    >
-      <div className="col-span-4">
-        <TopBar />
-      </div>
-
-      <div
-        className="col-span-4 min-h-0 *:min-h-0"
-        style={{
-          padding: "12px",
-          display: "grid",
-          gap: "12px",
-          minHeight: 0,
-          overflow: "hidden",
-          gridTemplateColumns: "320px minmax(0, 1fr) minmax(0, 1fr) 320px",
-          gridTemplateRows: "minmax(0, 1fr)",
-        }}
-      >
-        <TranscriptPanel />
-        <PreviewPanel />
-        <ProgramPanel />
-        <SchedulePanel />
-      </div>
-
-      <div className="col-span-4 min-h-0 overflow-hidden px-3 pb-3">
-        <SlideStrip />
-      </div>
-
-      {/* Search and detections use their own grid, separate from the columns above. */}
-      <div className="col-span-4 grid min-h-0 grid-cols-[2fr_1fr] gap-3 px-3 pb-3">
-        <SearchPanel />
-        <DetectionsPanel />
-      </div>
+    <div className="fixed inset-0 grid grid-rows-[64px_minmax(0,1fr)] overflow-hidden bg-canvas">
+      <TopBar />
+      <DeskView />
     </div>
   )
 }

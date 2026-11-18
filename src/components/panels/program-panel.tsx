@@ -1,7 +1,7 @@
 import { outputs } from "@/engine"
 import { PanelHeader } from "@/components/ui/panel-header"
 import { Button } from "@/components/ui/button"
-import { StagePreview } from "@/components/ui/stage-preview"
+import { FIT_STAGE, StagePreview } from "@/components/ui/stage-preview"
 import { useBroadcastStore, useScheduleStore, scheduleActions } from "@/stores"
 import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
@@ -59,7 +59,7 @@ export function ProgramPanel() {
       data-slot="program-panel"
       className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-card-edge bg-card"
     >
-      <PanelHeader title="Program">
+      <PanelHeader title="On screen">
         <div className="flex items-center gap-2">
           {canStep && (
             <div className="flex items-center gap-0.5">
@@ -118,8 +118,10 @@ export function ProgramPanel() {
           {program.reference}
         </div>
       )}
-      <div className="flex min-h-0 flex-1 items-center justify-center p-3">
+      {/* A size container, so the 16:9 stage fits the piece however a desk shapes it. */}
+      <div className="[container-type:size] flex min-h-0 flex-1 items-center justify-center p-3">
         <StagePreview
+          className={FIT_STAGE}
           theme={activeTheme}
           verse={program}
           media={programMedia}

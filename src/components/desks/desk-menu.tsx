@@ -1,0 +1,224 @@
+import { useState } from "react"
+import { RadioGroup as RadioGroupPrimitive } from "radix-ui"
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  GripVerticalIcon,
+  LayoutGridIcon,
+  ListIcon,
+  PlusIcon,
+} from "lucide-react"
+import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { Input } from "@/components/ui/input"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { shortcutFor, TEMPLATE_NAME, templateLayout } from "@/desks/model"
+import { activeDesk, type DeskStart, desks, NAME_MAX, useDesks } from "@/desks/store"
+import { cn } from "@/lib/utils"
+import { DeskKey, DeskThumb } from "./thumb"
+import { ManageDesksDialog } from "./manage-desks"
+
+/**
+ * The desk button after the service name, and its menu: pick a desk, edit
+ * the one you are on, make a new one or manage them all. ⌥1 to ⌥9 switch
+ * without opening it.
+ */
+export function DeskButton() {
+  const all = useDesks((s) => s.desks)
+  const current = useDesks(activeDesk)
+  const editing = useDesks((s) => s.edit !== null)
+  const [dialog, setDialog] = useState<"new" | "manage" | null>(null)
+  const key = shortcutFor(all.indexOf(current))
+
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="secondary"
+            className="max-w-48 min-w-0"
+            data-desk-button
+            aria-label={`Desk: ${current.name}${key ? `, ${key}` : ""}`}
+          >
+            <LayoutGridIcon />
+            <span className="truncate">{current.name}</span>
+            <ChevronDownIcon className="size-4! text-text-2 transition-transform in-aria-expanded:rotate-180" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent className="w-72 bg-popover p-1.5">
+          <div className="max-h-[min(22rem,50vh)] overflow-y-auto">
+            {all.map((desk, i) => (
+              <DropdownMenuItem
+                key={desk.id}
+                disabled={editing && desk.id !== current.id}
+                onSelect={() => desks.switchTo(desk.id)}
+                className="gap-3 py-1.5"
+              >
+                <DeskThumb layout={desk.pieces} />
+                <span className="min-w-0 flex-1 truncate font-semibold">{desk.name}</span>
+                <DeskKey shortcut={shortcutFor(i)} />
+                <CheckIcon
+                  aria-hidden={desk.id !== current.id}
+                  aria-label="Current desk"
+                  className={cn("size-4", desk.id !== current.id && "invisible")}
+                />
+              </DropdownMenuItem>
+            ))}
+          </div>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={desks.toggleEdit} className="gap-3 py-2">
+            <span className="grid w-11 place-items-center">
+              {editing ? <CheckIcon /> : <GripVerticalIcon />}
+            </span>
+            <span className="flex-1 font-semibold">{editing ? "Done editing" : "Edit layout"}</span>
+            <DeskKey shortcut="⌥E" />
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={editing}
+            onSelect={() => setDialog("new")}
+            className="gap-3 py-2"
+          >
+            <span className="grid w-11 place-items-center">
+              <PlusIcon />
+            </span>
+            <span className="font-semibold">New desk…</span>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={editing}
+            onSelect={() => setDialog("manage")}
+            className="gap-3 py-2"
+          >
+            <span className="grid w-11 place-items-center">
+              <ListIcon />
+            </span>
+            <span className="font-semibold">Manage desks…</span>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <NewDeskDialog open={dialog === "new"} onOpenChange={(o) => setDialog(o ? "new" : null)} />
+      <ManageDesksDialog
+        open={dialog === "manage"}
+        onOpenChange={(o) => setDialog(o ? "manage" : null)}
+        onNew={() => setDialog("new")}
+      />
+    </>
+  )
+}
+
+/** Name a desk and pick what it starts from. It gets the next free ⌥ key. */
+export function NewDeskDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="gap-5 sm:max-w-xl">
+        {/* Mounted only while open, so each new desk starts with a clean form. */}
+        {open && <NewDeskForm onDone={() => onOpenChange(false)} />}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function NewDeskForm({ onDone }: { onDone: () => void }) {
+  const count = useDesks((s) => s.desks.length)
+  const current = useDesks(activeDesk)
+  const [name, setName] = useState("")
+  const [start, setStart] = useState<DeskStart>("copy")
+  const key = shortcutFor(count)
+
+  const starts: { value: DeskStart; title: string; detail: string }[] = [
+    { value: "copy", title: "This desk", detail: `Copy of ${current.name}` },
+    { value: "empty", title: "Empty", detail: "No pieces yet" },
+    { value: "worship", title: TEMPLATE_NAME.worship, detail: "Template" },
+    { value: "sermon", title: TEMPLATE_NAME.sermon, detail: "Template" },
+  ]
+
+  return (
+    <form
+      className="grid gap-5"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!name.trim()) return
+        desks.create(name, start)
+        onDone()
+      }}
+    >
+      <DialogHeader>
+        <DialogTitle className="font-display text-2xl font-semibold">New desk</DialogTitle>
+        <DialogDescription className="text-text-2">
+          {key
+            ? `It gets the next free shortcut, ${key}. After nine desks, new ones start without one.`
+            : "It starts without a shortcut. Drag it into the first nine in Manage desks to give it one."}
+        </DialogDescription>
+      </DialogHeader>
+      <label className="grid gap-2 text-sm font-semibold">
+        Name
+        <Input
+          autoFocus
+          required
+          maxLength={NAME_MAX}
+          value={name}
+          placeholder="Youth night"
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
+      <fieldset className="grid gap-2">
+        <legend className="mb-2 text-sm font-semibold">Start from</legend>
+        <RadioGroupPrimitive.Root
+          value={start}
+          onValueChange={(v) => setStart(v as DeskStart)}
+          className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+        >
+          {starts.map((s) => (
+            <RadioGroupPrimitive.Item
+              key={s.value}
+              value={s.value}
+              className="flex cursor-pointer flex-col gap-1 rounded-2xl border border-control-edge bg-control p-2 text-left outline-none hover:bg-control-hover focus-visible:shadow-focus data-[state=checked]:border-sel-edge data-[state=checked]:bg-sel data-[state=checked]:text-sel-text"
+            >
+              <DeskThumb
+                layout={
+                  s.value === "copy"
+                    ? current.pieces
+                    : s.value === "empty"
+                      ? {}
+                      : templateLayout(s.value)
+                }
+                className="mb-1 h-16 w-full"
+              />
+              <span className="text-sm font-semibold">{s.title}</span>
+              <span className="truncate text-[13px] text-text-2 in-data-[state=checked]:text-sel-muted">
+                {s.detail}
+              </span>
+            </RadioGroupPrimitive.Item>
+          ))}
+        </RadioGroupPrimitive.Root>
+      </fieldset>
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={!name.trim()}>
+          Create desk
+        </Button>
+      </DialogFooter>
+    </form>
+  )
+}

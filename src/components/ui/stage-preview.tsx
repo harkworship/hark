@@ -46,6 +46,9 @@ interface StagePreviewProps {
  * `live-output-view` makes. The Program monitor also animates between frames
  * with {@link LayeredTransition}.
  */
+/** Inside a size container: as large as fits at 16:9, whichever side runs out first. */
+export const FIT_STAGE = "w-[min(100cqw,calc(100cqh*16/9))]"
+
 export function StagePreview({
   theme,
   verse,
