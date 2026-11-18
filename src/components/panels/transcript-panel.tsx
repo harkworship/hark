@@ -67,6 +67,8 @@ export function TranscriptPanel() {
   const { segments, isTranscribing, connectionStatus, startTranscription, stopTranscription } =
     useTranscription()
   const hasPartial = useTranscriptStore((s) => s.currentPartial.length > 0)
+  // A start still connecting counts, so the operator can cancel it.
+  const listening = isTranscribing || connectionStatus === "connecting"
 
   return (
     <div
@@ -86,7 +88,7 @@ export function TranscriptPanel() {
             <SparklesIcon className="size-3" />
             Sermon
           </Button>
-          {isTranscribing && (
+          {listening && (
             <span
               className={`mb-1 size-1.5 rounded-full ${
                 connectionStatus === "connected"
@@ -108,7 +110,7 @@ export function TranscriptPanel() {
         <div className="flex flex-col gap-2 p-3">
           <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-linear-to-b from-card to-transparent" />
 
-          {segments.length === 0 && !hasPartial && !isTranscribing && (
+          {segments.length === 0 && !hasPartial && !listening && (
             <p className="text-sm text-muted-foreground">Click "Start transcribing" to begin</p>
           )}
 
@@ -198,7 +200,7 @@ export function TranscriptPanel() {
       )}
 
       <div className="flex gap-2 border-t border-border px-3 py-2">
-        {isTranscribing ? (
+        {listening ? (
           <Button
             variant="ghost"
             size="sm"

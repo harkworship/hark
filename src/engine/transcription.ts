@@ -45,6 +45,8 @@ export const transcription = {
         gain: settings.gain,
         provider: settings.sttProvider,
         logTranscripts: settings.saveTranscripts,
+        // Detection events come back tagged with it.
+        session: id,
       })
       if (id === session) transcript.setTranscribing(true)
     } catch (e) {

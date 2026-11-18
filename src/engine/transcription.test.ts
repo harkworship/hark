@@ -61,6 +61,7 @@ describe("transcription.start", () => {
       gain: 1.5,
       provider: "whisper",
       logTranscripts: false,
+      session: expect.any(Number),
     })
   })
 

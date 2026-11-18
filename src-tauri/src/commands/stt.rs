@@ -114,6 +114,23 @@ impl Drop for Reservation {
     }
 }
 
+/// The session a detection worker runs for: its running flag, and the id the
+/// frontend gave it at start. Every detection event carries that id.
+#[derive(Clone)]
+struct Live {
+    active: Arc<AtomicBool>,
+    session: u64,
+}
+
+/// A detection event's payload with the session it was heard in. An event
+/// can still be on its way to the webview when that session stops, so the
+/// frontend checks the id before it acts.
+#[derive(Clone, serde::Serialize)]
+struct Tagged<T> {
+    session: u64,
+    data: T,
+}
+
 /// Start the audio capture to transcription pipeline.
 ///
 /// 1. Opens the microphone with cpal on its own thread, because
@@ -122,7 +139,14 @@ impl Drop for Reservation {
 /// 3. Sends audio to the level meter, which emits `audio_level`, and to STT.
 /// 4. Emits `transcript_partial` and `transcript_final` for incoming transcripts.
 /// 5. Runs detection on final transcripts and emits `verse_detections`.
+///
+/// `session` is the frontend's id for this start. Detection events carry it,
+/// so one that arrives after a stop is dropped there.
 #[expect(clippy::too_many_lines, reason = "pipeline setup is inherently complex")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is a field the frontend sends with the command"
+)]
 #[tauri::command]
 pub async fn start_transcription(
     app: AppHandle,
@@ -132,6 +156,7 @@ pub async fn start_transcription(
     gain: Option<f32>,
     provider: Option<String>,
     log_transcripts: Option<bool>,
+    session: u64,
 ) -> Result<(), String> {
     // ── 1. Refuse to start twice ────────────────────────────────────────
     let (stt_active, audio_active, use_gpu_pref) = {
@@ -457,14 +482,17 @@ pub async fn start_transcription(
     // a lookup still running at the stop drops its result (`emit_if_live`), so
     // detections heard before a stop never publish into the next session.
     let sem_app = app.clone();
-    let sem_active = stt_active.clone();
+    let sem_live = Live {
+        active: stt_active.clone(),
+        session,
+    };
     tauri::async_runtime::spawn(async move {
         while let Some(text) = semantic_rx.recv().await {
-            if !sem_active.load(Ordering::SeqCst) {
+            if !sem_live.active.load(Ordering::SeqCst) {
                 break;
             }
             let app_clone = sem_app.clone();
-            let live = sem_active.clone();
+            let live = sem_live.clone();
             let _ = tokio::task::spawn_blocking(move || {
                 run_semantic_detection(&app_clone, &live, &text);
             })
@@ -476,14 +504,17 @@ pub async fn start_transcription(
     // It uses spawn_blocking so mutex locks and DB I/O don't starve the tokio
     // runtime.
     let det_app = app.clone();
-    let det_active = stt_active.clone();
+    let det_live = Live {
+        active: stt_active.clone(),
+        session,
+    };
     tauri::async_runtime::spawn(async move {
         while let Some(transcript) = detect_rx.recv().await {
-            if !det_active.load(Ordering::SeqCst) {
+            if !det_live.active.load(Ordering::SeqCst) {
                 break;
             }
             let app_clone = det_app.clone();
-            let live = det_active.clone();
+            let live = det_live.clone();
             let _ = tokio::task::spawn_blocking(move || {
                 let direct_found = run_direct_detection(&app_clone, &live, &transcript);
                 run_song_detection(&app_clone, &live, &transcript);
@@ -678,17 +709,18 @@ pub async fn start_transcription(
     Ok(())
 }
 
-/// Emit a detection result only while its session is still running. Each
-/// session has its own flag, so a lookup that finishes after a stop stays
-/// quiet even when a new session has already started.
-fn emit_if_live<S: serde::Serialize + Clone>(
-    app: &AppHandle,
-    live: &AtomicBool,
-    event: &str,
-    payload: S,
-) {
-    if live.load(Ordering::SeqCst) {
-        let _ = app.emit(event, payload);
+/// Emit a detection result, tagged with its session, only while that session
+/// is still running. Each session has its own flag, so a lookup that finishes
+/// after a stop stays quiet even when a new session has already started.
+fn emit_if_live<S: serde::Serialize + Clone>(app: &AppHandle, live: &Live, event: &str, data: S) {
+    if live.active.load(Ordering::SeqCst) {
+        let _ = app.emit(
+            event,
+            Tagged {
+                session: live.session,
+                data,
+            },
+        );
     }
 }
 
@@ -697,7 +729,7 @@ fn emit_if_live<S: serde::Serialize + Clone>(
 /// waits on the semantic worker, and cooldown state carries across calls.
 /// Returns true if any result had confidence of 0.90 or more.
 #[expect(clippy::similar_names, reason = "merger and merged are naturally named")]
-fn run_direct_detection(app: &AppHandle, live: &AtomicBool, transcript: &str) -> bool {
+fn run_direct_detection(app: &AppHandle, live: &Live, transcript: &str) -> bool {
     use hark_detection::{DirectDetector, DetectionMerger};
 
     let t0 = std::time::Instant::now();
@@ -795,7 +827,7 @@ fn run_direct_detection(app: &AppHandle, live: &AtomicBool, transcript: &str) ->
 /// `AppState` and then `SongCooldown`, so the blocking lock can't deadlock.
 /// The cooldown guard is taken only while `AppState` is held, and both drop
 /// before the emit.
-fn run_song_detection(app: &AppHandle, live: &AtomicBool, transcript: &str) {
+fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
     use hark_detection::SongSpotter;
 
     let t0 = std::time::Instant::now();
@@ -858,7 +890,7 @@ fn run_song_detection(app: &AppHandle, live: &AtomicBool, transcript: &str) {
 /// Locks are taken one at a time and each is dropped before the next
 /// (`AppState`, pipeline, `AppState`, `DirectDetector`, `DetectionMerger`,
 /// `AppState`). They are never nested.
-fn run_semantic_detection(app: &AppHandle, live: &AtomicBool, transcript: &str) {
+fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
     use hark_detection::{hybrid, DetectionMerger, DetectionPipeline, DirectDetector};
 
     let t0 = std::time::Instant::now();
@@ -991,7 +1023,7 @@ fn run_semantic_detection(app: &AppHandle, live: &AtomicBool, transcript: &str) 
 /// restart reading mode. Returns `true` when reading mode handled the
 /// transcript, which skips semantic handling.
 #[expect(clippy::too_many_lines, reason = "sequential state-machine logic is clearer in one flow")]
-fn check_reading_mode(app: &AppHandle, live: &AtomicBool, transcript: &str, direct_found: bool) -> bool {
+fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_found: bool) -> bool {
     use hark_detection::ReadingMode;
 
     // When direct detection finds a verse, maybe start or restart reading mode.
@@ -1246,6 +1278,16 @@ mod tests {
         drop(Reservation::new(&stt, &audio));
         assert!(!stt.load(Ordering::SeqCst));
         assert!(!audio.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn detection_events_carry_their_session() {
+        let json = serde_json::to_value(Tagged {
+            session: 7,
+            data: vec![1, 2],
+        })
+        .unwrap();
+        assert_eq!(json, serde_json::json!({ "session": 7, "data": [1, 2] }));
     }
 
     #[test]

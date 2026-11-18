@@ -45,9 +45,12 @@ async function summarize(force: boolean): Promise<void> {
 
   inFlight = true
   store.setStatus("updating")
-  // A reply for a transcription that has since ended belongs to the old sermon.
-  const session = transcription.session()
-  const current = () => session === transcription.session()
+  // A reply that lands after a new transcription began belongs to the old
+  // sermon. The reset that began it already set the status back to idle, and
+  // inFlight keeps any newer request from starting before this one ends. A
+  // stop alone keeps the reply.
+  const generation = store.generation
+  const current = () => generation === useSermonSummaryStore.getState().generation
   try {
     const result = await invoke<SummaryResult>("summarize_transcript", {
       transcript,

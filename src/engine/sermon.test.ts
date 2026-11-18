@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
-import { sermon } from "./sermon"
+import { sermon, startSermonLoop } from "./sermon"
 import { transcription } from "./transcription"
 
 const calls: string[] = []
@@ -69,15 +69,39 @@ describe("sermon.toggle", () => {
 })
 
 describe("sermon.refresh", () => {
-  it("drops a summary that comes back after its transcription ended", async () => {
+  beforeEach(() => {
     useSettingsStore.setState({ openrouterApiKey: "key" })
     useSermonSummaryStore.getState().reset()
+  })
+
+  it("keeps a summary that comes back after transcription stopped", async () => {
     const pending = sermon.refresh()
     await transcription.stop()
-    finishSummary({ text: "old sermon", paragraphs: ["old sermon"] })
+    finishSummary({ text: "sermon", paragraphs: ["sermon"] })
     await pending
 
-    expect(useSermonSummaryStore.getState().paragraphs).toEqual([])
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      paragraphs: ["sermon"],
+      status: "idle",
+    })
+  })
+
+  it("drops a summary that comes back after a new transcription started", async () => {
+    const stopLoop = startSermonLoop()
+    const pending = sermon.refresh()
+    await transcription.stop()
+    const again = transcription.start()
+    finishStart()
+    await again
+    finishSummary({ text: "old sermon", paragraphs: ["old sermon"] })
+    await pending
+    stopLoop()
+
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      paragraphs: [],
+      lastUpdatedAt: null,
+      status: "idle",
+    })
   })
 })
 

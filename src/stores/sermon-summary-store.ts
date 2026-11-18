@@ -21,6 +21,8 @@ interface SermonSummaryState {
    * re-presenting updates the same schedule item instead of adding another.
    */
   presentationId: string
+  /** Bumped by reset(), so a reply asked for before a new transcription can be told apart. */
+  generation: number
 
   setEnabled: (enabled: boolean) => void
   setStatus: (status: SummaryStatus) => void
@@ -40,6 +42,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set) => ({
   wordCountAtLastRun: 0,
   errorMessage: null,
   presentationId: initialPresentationId,
+  generation: 0,
 
   setEnabled: (enabled) => set({ enabled }),
   setStatus: (status) => set({ status }),
@@ -64,6 +67,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set) => ({
       // Preserve enabled and presentationId
       enabled: state.enabled,
       presentationId: state.presentationId,
+      generation: state.generation + 1,
     })),
 }))
 

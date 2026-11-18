@@ -21,6 +21,20 @@ pub trait CommandSink: Send + Sync {
 /// `Show`, `Hide` and `Confidence` go to `invoke_backend`.
 pub struct CommandDispatcher;
 
+/// A 0 to 1 control value from OSC or HTTP. OSC already clamps in
+/// `coerce_f32_normalized`, but HTTP sends the number as given.
+fn unit(value: f32) -> Result<f32, CommandError> {
+    if value.is_finite() {
+        Ok(value.clamp(0.0, 1.0))
+    } else {
+        Err(CommandError::OutOfRange {
+            value,
+            min: 0.0,
+            max: 1.0,
+        })
+    }
+}
+
 impl CommandDispatcher {
     pub fn dispatch(
         cmd: &RemoteCommand,
@@ -34,7 +48,7 @@ impl CommandDispatcher {
                 sink.emit_event("remote:theme", &payload)
             }
             RemoteCommand::Opacity(val) => {
-                let payload = serde_json::json!({ "value": val }).to_string();
+                let payload = serde_json::json!({ "value": unit(*val)? }).to_string();
                 sink.emit_event("remote:opacity", &payload)
             }
             RemoteCommand::OnAir(active) => {
@@ -44,7 +58,7 @@ impl CommandDispatcher {
             RemoteCommand::Show => sink.invoke_backend("show_broadcast", "{}"),
             RemoteCommand::Hide => sink.invoke_backend("hide_broadcast", "{}"),
             RemoteCommand::Confidence(val) => {
-                let payload = serde_json::json!({ "value": val }).to_string();
+                let payload = serde_json::json!({ "value": unit(*val)? }).to_string();
                 sink.invoke_backend("set_confidence", &payload)
             }
         }
@@ -200,6 +214,25 @@ mod tests {
         let (action, args) = sink.last_backend();
         assert_eq!(action, "set_confidence");
         assert!(args.contains("0.75"));
+    }
+
+    #[test]
+    fn dispatch_confidence_clamps_to_unit_range() {
+        let sink = MockSink::new();
+        CommandDispatcher::dispatch(&RemoteCommand::Confidence(5.0), &sink).unwrap();
+        assert_eq!(sink.last_backend().1, r#"{"value":1.0}"#);
+        CommandDispatcher::dispatch(&RemoteCommand::Confidence(-2.0), &sink).unwrap();
+        assert_eq!(sink.last_backend().1, r#"{"value":0.0}"#);
+    }
+
+    #[test]
+    fn dispatch_rejects_a_non_finite_value() {
+        let sink = MockSink::new();
+        assert!(CommandDispatcher::dispatch(&RemoteCommand::Confidence(f32::NAN), &sink).is_err());
+        assert!(
+            CommandDispatcher::dispatch(&RemoteCommand::Opacity(f32::INFINITY), &sink).is_err()
+        );
+        assert_eq!(sink.backend_count() + sink.event_count(), 0);
     }
 
     // --- Routing exclusivity tests ---

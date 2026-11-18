@@ -5,8 +5,19 @@ import { commands, HIDDEN, type Screen } from "@/lib/screens"
 import { notify } from "./notify"
 import { on } from "./tauri"
 
-function setOpen(screen: Screen, open: boolean) {
+/**
+ * Bumped by every show, hide and screen-hidden event, so a refresh reply that
+ * was asked for before one of them cannot undo it.
+ */
+const changes: Record<Screen, number> = { live: 0, stage: 0 }
+
+function apply(screen: Screen, open: boolean) {
   useOutputStore.setState(screen === "live" ? { outputOpen: open } : { stageOpen: open })
+}
+
+function setOpen(screen: Screen, open: boolean) {
+  changes[screen]++
+  apply(screen, open)
 }
 
 function isOpen(screen: Screen) {
@@ -33,8 +44,11 @@ async function hide(screen: Screen) {
 /** Ask the backend which windows are showing. */
 function refresh() {
   for (const screen of ["live", "stage"] as const) {
+    const asked = changes[screen]
     void invoke<boolean>(commands[screen].isOpen)
-      .then((open) => setOpen(screen, open))
+      .then((open) => {
+        if (asked === changes[screen]) apply(screen, open)
+      })
       .catch(() => {})
   }
 }
@@ -56,6 +70,8 @@ export const outputs = {
 }
 
 export function startOutputEvents(): () => void {
+  // Listen first, so a screen hidden while the first refresh is out is heard.
+  const off = on<Screen>(HIDDEN, (screen) => setOpen(screen, false))
   refresh()
-  return on<Screen>(HIDDEN, (screen) => setOpen(screen, false))
+  return off
 }

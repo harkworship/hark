@@ -219,7 +219,10 @@ export function SearchPanel() {
               .getElementById(`verse-${target.id}`)
               ?.scrollIntoView({ behavior: "smooth", block: "center" })
           }
-          panelRef.current?.focus()
+          // Only the operator's own navigation cues, so only it takes focus.
+          // A detection must not pull focus out of a field being typed in,
+          // or the next Space would Take.
+          if (cue) panelRef.current?.focus()
         })
         .catch(console.error)
         .finally(() => {

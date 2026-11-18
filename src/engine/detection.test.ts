@@ -1,17 +1,27 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { DetectionResult, Verse } from "@/types"
 import { useBibleStore } from "@/stores/bible-store"
+import { useDetectionStore } from "@/stores/detection-store"
 import { useScheduleStore } from "@/stores/schedule-store"
-import { handleDetections } from "./detection"
+import { useTranscriptStore } from "@/stores/transcript-store"
+import { handleDetections, startDetectionEvents } from "./detection"
 import { transcription } from "./transcription"
 
 const pending = new Map<number, (v: Verse | null) => void>()
+const handlers = new Map<string, (e: { payload: unknown }) => void>()
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args: { verse: number }) =>
     cmd === "get_verse"
       ? new Promise((resolve) => pending.set(args.verse, resolve))
       : Promise.resolve(null),
+}))
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (event: string, handler: (e: { payload: unknown }) => void) => {
+    handlers.set(event, handler)
+    return Promise.resolve(() => handlers.delete(event))
+  },
 }))
 
 function detection(verse: number, source: DetectionResult["source"] = "direct"): DetectionResult {
@@ -93,5 +103,43 @@ describe("handleDetections", () => {
     await batch
 
     expect(useBibleStore.getState().pendingNavigation).toMatchObject({ verse: 16, cue: false })
+  })
+})
+
+describe("detection events", () => {
+  beforeEach(() => {
+    useDetectionStore.setState({ detections: [] })
+    useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
+  })
+
+  it("acts on a detection from the running transcription", async () => {
+    const stop = startDetectionEvents()
+    await transcription.start()
+    handlers.get("verse_detections")!({
+      payload: { session: transcription.session(), data: [detection(16)] },
+    })
+    stop()
+
+    expect(useDetectionStore.getState().detections).toHaveLength(1)
+    expect(pending.has(16)).toBe(true)
+  })
+
+  it("drops a detection the webview delivers after transcription stopped", async () => {
+    const stop = startDetectionEvents()
+    await transcription.start()
+    const heardIn = transcription.session()
+    await transcription.stop()
+    handlers.get("verse_detections")!({ payload: { session: heardIn, data: [detection(16)] } })
+    handlers.get("reading_mode_verse")!({
+      payload: {
+        session: heardIn,
+        data: { book_number: 43, book_name: "John", chapter: 3, verse: 17, verse_text: "" },
+      },
+    })
+    stop()
+
+    expect(useDetectionStore.getState().detections).toEqual([])
+    expect(pending.size).toBe(0)
+    expect(useBibleStore.getState().pendingNavigation).toBeNull()
   })
 })
