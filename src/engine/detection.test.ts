@@ -194,6 +194,7 @@ describe("detection events", () => {
   beforeEach(() => {
     useDetectionStore.setState({ detections: [] })
     useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
+    useBibleStore.setState({ selectedVerse: null })
   })
 
   it("acts on a detection from the running transcription", async () => {
@@ -224,6 +225,6 @@ describe("detection events", () => {
 
     expect(useDetectionStore.getState().detections).toEqual([])
     expect(pending.size).toBe(0)
-    expect(useBibleStore.getState().pendingNavigation).toBeNull()
+    expect(useBibleStore.getState().selectedVerse).toBeNull()
   })
 })
