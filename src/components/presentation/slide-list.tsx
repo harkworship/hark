@@ -24,7 +24,7 @@ export function SlideList() {
           className={cn(
             "flex-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors",
             !masterMode
-              ? "border-primary/50 bg-primary/15 text-foreground"
+              ? "border-sel-edge bg-sel text-sel-text"
               : "border-border text-muted-foreground hover:text-foreground",
           )}
         >
@@ -36,7 +36,7 @@ export function SlideList() {
           className={cn(
             "flex-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors",
             masterMode
-              ? "border-primary/50 bg-primary/15 text-foreground"
+              ? "border-sel-edge bg-sel text-sel-text"
               : "border-border text-muted-foreground hover:text-foreground",
           )}
         >
@@ -60,7 +60,7 @@ export function SlideList() {
               className={cn(
                 "flex cursor-pointer items-start gap-2 rounded-md border p-1 transition-colors",
                 !masterMode && slide.id === activeSlideId
-                  ? "border-primary/60 ring-1 ring-primary/40"
+                  ? "border-sel-edge/60 ring-1 ring-sel-edge/40"
                   : "border-border hover:bg-muted/50",
               )}
             >

@@ -17,7 +17,7 @@ const buttonVariants = cva(
         default:
           "bg-action text-on-action hover:bg-action-hover active:bg-action-pressed disabled:border-field-edge disabled:bg-transparent disabled:text-off disabled:opacity-100",
         secondary:
-          "border-control-edge bg-control text-text hover:bg-control-hover active:bg-control-pressed aria-expanded:bg-control-hover",
+          "border-control-line bg-control text-text hover:bg-control-hover active:bg-control-pressed aria-expanded:bg-control-hover",
         live: "bg-live text-on-live hover:bg-live-hover active:bg-live-pressed",
         outline:
           "border-field-edge text-text hover:bg-control-hover active:bg-control-hover aria-expanded:bg-control-hover",
@@ -57,6 +57,7 @@ function Button({
   variant = "default",
   size = "default",
   asChild = false,
+  children,
   ...props
 }: React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
@@ -71,7 +72,20 @@ function Button({
       data-size={size}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
-    />
+    >
+      {asChild || !Array.isArray(children) ? children : wrapText(children)}
+    </Comp>
+  )
+}
+
+/**
+ * CSS skips text nodes, so in "Next <svg>" the icon still matches
+ * svg:first-child and would get leading-icon padding. Wrapping bare text in a
+ * span makes the icon's position visible to the selector.
+ */
+function wrapText(children: React.ReactNode[]) {
+  return React.Children.map(children, (child) =>
+    typeof child === "string" || typeof child === "number" ? <span>{child}</span> : child,
   )
 }
 

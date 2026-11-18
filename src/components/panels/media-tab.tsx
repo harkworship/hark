@@ -151,7 +151,7 @@ export function MediaTab() {
               className={cn(
                 "rounded-md border px-2 py-1 text-[0.6875rem] font-medium transition-colors",
                 filter === f.value
-                  ? "border-glacier-500/50 bg-glacier-500/15 text-foreground"
+                  ? "border-sel-edge bg-sel text-sel-text"
                   : "border-border text-muted-foreground hover:text-foreground",
               )}
             >
@@ -181,7 +181,7 @@ export function MediaTab() {
                 className={cn(
                   "flex size-6 items-center justify-center rounded transition-colors",
                   view === value
-                    ? "bg-glacier-500/20 text-glacier-400"
+                    ? "bg-sel text-sel-text"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -449,14 +449,12 @@ function MediaTile({
       onDoubleClick={onTake}
       className={cn(
         "group relative aspect-video cursor-pointer overflow-hidden rounded-md border bg-black transition-colors",
-        isLive
-          ? "border-glacier-500/60 ring-1 ring-glacier-500/50"
-          : "border-border hover:border-primary/50",
+        isLive ? "border-live/60 ring-1 ring-live/50" : "border-border hover:border-primary/50",
       )}
     >
       <MediaThumb media={media} missing={missing} onMissing={onMissing} />
       {isLive && (
-        <span className="absolute top-1.5 right-1.5 size-2 animate-pulse rounded-full bg-glacier-400" />
+        <span className="absolute top-1.5 right-1.5 size-2 animate-pulse rounded-full bg-live" />
       )}
 
       {dense ? (
@@ -510,7 +508,7 @@ function MediaRow({
       onDoubleClick={onTake}
       className={cn(
         "group flex cursor-pointer items-center gap-2.5 rounded-md border p-1.5 transition-colors",
-        isLive ? "border-glacier-500/60 bg-glacier-500/10" : "border-border hover:bg-muted/50",
+        isLive ? "border-live/60 bg-live/10" : "border-border hover:bg-muted/50",
       )}
     >
       <div
@@ -533,7 +531,7 @@ function MediaRow({
           {media.kind}
         </span>
       </div>
-      {isLive && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-glacier-400" />}
+      {isLive && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-live" />}
       <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100">
         <ActionButtons
           onAdd={onAdd}

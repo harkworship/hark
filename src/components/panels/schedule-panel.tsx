@@ -72,18 +72,18 @@ function ScheduleRow({
       className={cn(
         "group flex h-10 cursor-pointer items-center gap-2 rounded-md px-2 transition-colors",
         isHighlighted
-          ? "animate-pulse border border-warning/40 bg-warning/15"
+          ? "animate-pulse border border-hear/50 bg-hear/15"
           : isLive
-            ? "border border-glacier-500/50 bg-glacier-500/10"
+            ? "border border-live/60 bg-live/10"
             : isActive
-              ? "border border-primary/40 bg-primary/10"
+              ? "border border-sel-edge/50 bg-sel/10"
               : "border border-transparent hover:bg-muted/50",
       )}
     >
       <GripVerticalIcon className="size-3 shrink-0 cursor-grab text-muted-foreground/30 opacity-0 transition-opacity group-hover:opacity-100" />
       <Icon className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="flex-1 truncate text-sm text-foreground">{itemLabel(item)}</span>
-      {isLive && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-glacier-400" />}
+      {isLive && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-live" />}
       {slideCount > 1 && (
         <Badge variant="outline" className="shrink-0 text-[0.5rem]">
           {slideCount}
