@@ -25,27 +25,107 @@ function swapNumeral(q: string): string {
 }
 
 /**
- * Read a typed reference. Takes an en dash for a range, ignores a trailing
- * ":" or "-" while the operator is still typing, and takes either numeral
- * style for numbered books.
+ * Short forms people type that are not the start of the book's name, by
+ * standard book number. "jo" is read as John, the book people mean far more
+ * often than Joshua or Jonah.
+ */
+const SHORT = new Map(
+  `
+  1 gn
+  3 lv
+  4 nm nb
+  5 dt
+  6 jsh
+  7 jdg jg jdgs
+  8 rth
+  9 1sm
+  10 2sm
+  11 1kg 1kgs
+  12 2kg 2kgs
+  18 jb
+  19 pss
+  20 prv
+  21 qoh
+  22 sos ss sg cant songofsongs
+  24 jr
+  25 lm
+  26 ezk
+  27 dn
+  28 hs
+  29 jl
+  32 jnh
+  33 mc
+  35 hb
+  36 zp
+  37 hg
+  38 zc
+  39 ml
+  40 mt
+  41 mk mrk
+  42 lk
+  43 jn jhn jo
+  45 rm
+  50 php
+  54 1tm
+  55 2tm
+  57 phm phlm
+  59 jm
+  60 1pt
+  61 2pt
+  62 1jn 1jhn 1jo
+  63 2jn 2jhn 2jo
+  64 3jn 3jhn 3jo
+  65 jd
+  66 rv`
+    .trim()
+    .split("\n")
+    .flatMap((line) => {
+      const [n, ...forms] = line.trim().split(" ")
+      return forms.map((f) => [f, Number(n)] as const)
+    }),
+)
+
+const squash = (s: string) => s.toLowerCase().replace(/[\s.]/g, "")
+
+/** The book a short form names, if the translation has it. */
+function shortForm(typed: string, books: Book[]): Book | undefined {
+  const n = SHORT.get(squash(typed)) ?? SHORT.get(squash(swapNumeral(typed)))
+  return n == null ? undefined : books.find((b) => b.book_number === n)
+}
+
+/**
+ * Read a typed reference. Takes ":", "." or a space between chapter and verse,
+ * an en dash for a range, ignores a trailing ":" or "-" while the operator is
+ * still typing, and takes either numeral style for numbered books. In a book
+ * of one chapter, such as Jude, one number is a verse.
  */
 export function readReference(query: string, books: Book[]): ParsedReference | null {
   const q = query
     .trim()
     .replace(/–/g, "-")
-    .replace(/[:-]\s*$/, "")
+    .replace(/[:.-]\s*$/, "")
+    .replace(/(\d)\s*\.\s*(?=\d)/g, "$1:")
+    .replace(/(\d)\s+(?=\d+\s*(?:-\s*\d+\s*)?$)/, "$1:")
   if (!q) return null
-  return (
+  const ref =
     parseReference(q, books) ?? parseReference(swapNumeral(q), books) ?? looseReference(q, books)
-  )
+  if (ref) return oneChapter(ref)
+  // "Jude 3-5" is a range of verses.
+  const range = q.includes(":") ? null : /^(.*\p{L}.*?)\s*(\d+\s*-\s*\d+)$/u.exec(q)
+  const whole = range && readReference(`${range[1]} 1:${range[2]}`, books)
+  return whole && whole.book.chapters === 1 ? whole : null
 }
 
-const squash = (s: string) => s.toLowerCase().replace(/[\s.]/g, "")
+function oneChapter(ref: ParsedReference): ParsedReference {
+  if (ref.book.chapters !== 1 || ref.startVerse != null || ref.chapter === 1) return ref
+  return { book: ref.book, chapter: 1, startVerse: ref.chapter, endVerse: ref.chapter }
+}
 
 /**
  * A book named by the start of its name, as people type it: "1 cor 13:4",
- * "psalm 23", "rev 21". The first book in Bible order wins a tie. It needs two
- * letters at least, so a word and a number such as "a 1" is not read as Amos.
+ * "psalm 23", "rev 21", or by a short form such as "jn 3:16". The first book
+ * in Bible order wins a tie. It needs two letters at least, so a word and a
+ * number such as "a 1" is not read as Amos.
  */
 function looseReference(q: string, books: Book[]): ParsedReference | null {
   const m = /^(.*?\p{L}.*?)\s*(\d+)\s*(?::\s*(\d+)\s*(?:-\s*(\d+))?)?$/u.exec(q)
@@ -54,6 +134,7 @@ function looseReference(q: string, books: Book[]): ParsedReference | null {
   const names = (b: Book) => [b.name, bookLabel(b.name), b.abbreviation].map(squash)
   const book =
     books.find((b) => names(b).some((n) => typed.includes(n))) ??
+    shortForm(m[1]!, books) ??
     books.find((b) => names(b).some((n) => typed.some((t) => n.startsWith(t))))
   if (!book) return null
   const chapter = Number(m[2])
@@ -67,13 +148,17 @@ function namesOf(book: Book): string[] {
   return [book.name, book.abbreviation, bookLabel(book.name)].map((n) => n.toLowerCase())
 }
 
-/** Books whose name, or any word of it, starts with the text: "cor" finds both Corinthians. */
+/**
+ * Books whose name, or any word of it, starts with the text: "cor" finds both
+ * Corinthians. A short form such as "jn" finds its book too.
+ */
 export function filterBooks(query: string, books: Book[]): Book[] {
   const q = query.trim().toLowerCase()
   if (!q) return books
   const alt = swapNumeral(query.trim()).toLowerCase()
-  return books.filter((b) =>
-    namesOf(b).some((n) => (" " + n).includes(" " + q) || n.startsWith(alt)),
+  const short = shortForm(q, books)
+  return books.filter(
+    (b) => b === short || namesOf(b).some((n) => (" " + n).includes(" " + q) || n.startsWith(alt)),
   )
 }
 

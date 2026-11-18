@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
+const { invoke, fuzzy } = vi.hoisted(() => ({ invoke: vi.fn(), fuzzy: vi.fn() }))
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
+vi.mock("@/lib/context-search", () => ({ searchContextWithFuse: fuzzy }))
 
 import { answer, GRACE_HIT, verse } from "./fixtures"
 import { search, TYPE_MS } from "./store"
@@ -12,6 +13,8 @@ beforeEach(() => {
   search.reset()
   invoke.mockReset()
   invoke.mockImplementation(answer)
+  fuzzy.mockReset()
+  fuzzy.mockResolvedValue([])
 })
 
 afterEach(() => vi.useRealTimers())
@@ -53,6 +56,46 @@ describe("search store", () => {
     slow([])
     await Promise.resolve()
     expect(search.get().songs).toEqual([GRACE_HIT])
+  })
+
+  it("drops an answer for the old text once the text changes", async () => {
+    let slow!: (v: unknown) => void
+    invoke.mockImplementationOnce(() => new Promise((r) => (slow = r)))
+    search.openFinder({ scope: "songs", query: "amazing" })
+    search.setQuery("235")
+    expect(search.get().loading).toBe(true)
+    slow([GRACE_HIT])
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(search.get().songs).toEqual([])
+    expect(search.get().loading).toBe(true)
+  })
+
+  it("settles at once on the answer for the text in the field", async () => {
+    search.openFinder({ scope: "songs", query: "zzz" })
+    await search.settle()
+    search.setQuery("amazing")
+    expect(search.get().loading).toBe(true)
+    await search.settle()
+    expect(search.get()).toMatchObject({
+      loading: false,
+      songs: [GRACE_HIT],
+      answered: "songs|amazing",
+    })
+  })
+
+  it("tries the fuzzy match only when words and meaning find nothing", async () => {
+    search.openFinder({ scope: "bible", query: "god so love" })
+    await search.settle()
+    expect(search.get().verses).toHaveLength(1)
+    expect(fuzzy).not.toHaveBeenCalled()
+    fuzzy.mockResolvedValue([
+      { ...verse(1, 1, 1), verse_ref: "", verse_text: "shepherd", similarity: 0.6 },
+    ])
+    search.setQuery("lord is my shepard")
+    await search.settle()
+    expect(fuzzy).toHaveBeenCalledWith("lord is my shepard", 1, 15)
+    expect(search.get().verses.map((v) => v.text)).toEqual(["shepherd"])
   })
 
   it("adds verses found by meaning after the word hits in the Bible scope", async () => {

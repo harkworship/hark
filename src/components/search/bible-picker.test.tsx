@@ -10,7 +10,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
-import { answer } from "@/search/fixtures"
+import { answer, BOOKS, verse } from "@/search/fixtures"
 import { search } from "@/search/store"
 import { useBibleStore } from "@/stores/bible-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
@@ -101,8 +101,13 @@ const button = (name: string) =>
 describe("Bible picker", () => {
   it("lists the books by testament with digits for numbered books", async () => {
     await open()
-    const headings = [...document.querySelectorAll("h3")].map((h) => h.textContent)
-    expect(headings).toEqual(["Old Testament", "New Testament"])
+    const groups = [...document.querySelectorAll('#picker-grid [role="group"]')]
+    expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual([
+      "Old Testament",
+      "New Testament",
+    ])
+    const list = document.getElementById("picker-grid")!
+    expect([...list.children].every((c) => c.getAttribute("role") === "group")).toBe(true)
     expect(tiles().map((t) => t.textContent)).toContain("1 Samuel")
     expect(tileText(true)).toEqual(["Genesis"])
   })
@@ -176,5 +181,87 @@ describe("Bible picker", () => {
     await open("John 30")
     expect(document.body.textContent).toContain("John has 21 chapters in KJV")
     expect(button("Send to Preview").disabled).toBe(true)
+  })
+
+  it("moves by tile through a chapter that leaves a verse out", async () => {
+    // Some translations have no John 8:37.
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) =>
+      cmd === "get_chapter" && args.bookNumber === 43 && args.chapter === 8
+        ? [...Array(40).keys()].map((i) => verse(43, 8, i + 1)).filter((v) => v.verse !== 37)
+        : answer(cmd, args),
+    )
+    await open("John 8:36")
+    await press("ArrowRight")
+    expect(field().value).toBe("John 8:38")
+    expect(tileText(true)).toEqual(["38"])
+    const active = field().getAttribute("aria-activedescendant")!
+    expect(document.getElementById(active)?.textContent).toBe("38")
+    await press("End")
+    expect(field().value).toBe("John 8:40")
+    // Typed into the gap, the arrows step onto the tiles either side of it.
+    await type("John 8:37")
+    await press("ArrowLeft")
+    expect(field().value).toBe("John 8:36")
+    await type("John 8:37")
+    await press("ArrowRight")
+    expect(field().value).toBe("John 8:38")
+  })
+
+  it("points at the verse typed, not one picked before", async () => {
+    await open("John 3:16")
+    await press("ArrowRight")
+    expect(field().value).toBe("John 3:17")
+    await type("John 3:18")
+    const active = field().getAttribute("aria-activedescendant")!
+    expect(document.getElementById(active)?.textContent).toBe("18")
+    await press("ArrowRight")
+    expect(field().value).toBe("John 3:19")
+  })
+
+  it("points at no tile when the grid is empty", async () => {
+    await open()
+    await type("zzz")
+    expect(tiles()).toHaveLength(0)
+    expect(field().hasAttribute("aria-activedescendant")).toBe(false)
+    await open("John 30")
+    expect(field().hasAttribute("aria-activedescendant")).toBe(false)
+  })
+
+  it("keeps the place in the book's own name when the translation changes", async () => {
+    useBibleStore.setState({
+      translations: [
+        ...useBibleStore.getState().translations,
+        {
+          id: 2,
+          abbreviation: "SWA",
+          title: "Swahili",
+          language: "sw",
+          is_copyrighted: false,
+          is_downloaded: true,
+        },
+      ],
+    })
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) =>
+      cmd === "list_books" && args.translationId === 2
+        ? BOOKS.map((b) => ({
+            ...b,
+            translation_id: 2,
+            name: b.book_number === 43 ? "Yohana" : b.name,
+          }))
+        : answer(cmd, args),
+    )
+    await open("John 3:16")
+    const swa = [...document.querySelectorAll('[role="radio"]')].find(
+      (b) => b.textContent === "SWA",
+    ) as HTMLElement
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true })
+    swa.dispatchEvent(down)
+    expect(down.defaultPrevented).toBe(true)
+    await act(async () => swa.click())
+    await settle()
+    expect(invoke).toHaveBeenCalledWith("set_active_translation", { translationId: 2 })
+    expect(useBibleStore.getState().activeTranslationId).toBe(2)
+    expect(field().value).toBe("Yohana 3:16")
+    expect(tileText(true)).toEqual(["16"])
   })
 })

@@ -32,6 +32,17 @@ const BOOKS = [
   book(62, "I John", "1Jn", 5),
 ]
 
+/** Names and abbreviations as the KJV in Hark's own database spells them. */
+const KJV = [
+  book(6, "Joshua", "Josh", 24),
+  book(32, "Jonah", "Jonah", 4),
+  book(40, "Matthew", "Matt", 28),
+  book(43, "John", "John", 21),
+  book(62, "I John", "1John", 5),
+  book(64, "III John", "3John", 1),
+  book(65, "Jude", "Jude", 1),
+]
+
 const names = (books: Book[]) => books.map((b) => bookLabel(b.name))
 
 describe("bookLabel", () => {
@@ -60,6 +71,37 @@ describe("readReference", () => {
     expect(readReference("amazing grace 108", BOOKS)).toBeNull()
   })
 
+  it("takes a space or a dot between chapter and verse", () => {
+    const john316 = { book: { book_number: 43 }, chapter: 3, startVerse: 16, endVerse: 16 }
+    expect(readReference("john 3 16", KJV)).toMatchObject(john316)
+    expect(readReference("john 3.16", KJV)).toMatchObject(john316)
+    expect(readReference("John 3 16-18", KJV)).toMatchObject({ startVerse: 16, endVerse: 18 })
+    expect(readReference("1 john 3 16", KJV)).toMatchObject({ book: { book_number: 62 } })
+  })
+
+  it("takes the short forms people type", () => {
+    expect(readReference("jn 3:16", KJV)).toMatchObject({ book: { book_number: 43 } })
+    expect(readReference("mt 5:3", KJV)).toMatchObject({ book: { book_number: 40 } })
+    expect(readReference("3 jn 1:2", KJV)).toMatchObject({
+      book: { book_number: 64 },
+      chapter: 1,
+      startVerse: 2,
+    })
+    expect(readReference("1jn 4:8", KJV)).toMatchObject({ book: { book_number: 62 } })
+    // "jo" is John. Joshua and Jonah still come up by more of their name.
+    expect(readReference("jo 3:16", KJV)).toMatchObject({ book: { book_number: 43 } })
+    expect(readReference("josh 1:9", KJV)).toMatchObject({ book: { book_number: 6 } })
+    expect(readReference("jon 1:17", KJV)).toMatchObject({ book: { book_number: 32 } })
+  })
+
+  it("reads one number as a verse in a book of one chapter", () => {
+    expect(readReference("jude 5", KJV)).toMatchObject({ chapter: 1, startVerse: 5, endVerse: 5 })
+    expect(readReference("jude 3-5", KJV)).toMatchObject({ chapter: 1, startVerse: 3, endVerse: 5 })
+    expect(readReference("jude 1", KJV)).toMatchObject({ chapter: 1, startVerse: undefined })
+    expect(readReference("jude 1:24", KJV)).toMatchObject({ chapter: 1, startVerse: 24 })
+    expect(readReference("john 3-5", KJV)).toBeNull()
+  })
+
   it("takes an en dash and ignores a trailing colon", () => {
     expect(readReference("John 3:16–18", BOOKS)).toMatchObject({ startVerse: 16, endVerse: 18 })
     expect(readReference("John 3:", BOOKS)).toMatchObject({ chapter: 3, startVerse: undefined })
@@ -70,6 +112,10 @@ describe("filterBooks", () => {
   it("matches the start of any word", () => {
     expect(names(filterBooks("cor", BOOKS))).toEqual(["1 Corinthians", "2 Corinthians"])
     expect(names(filterBooks("jo", BOOKS))).toEqual(["Jonah", "John", "1 John"])
+  })
+
+  it("matches a short form", () => {
+    expect(names(filterBooks("jn", KJV))).toEqual(["John"])
   })
 
   it("matches a numbered book typed with a digit", () => {

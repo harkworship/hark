@@ -69,20 +69,45 @@ function PickerHead() {
           value={live}
           options={choices}
           onChange={(id) => void chooseTranslation(id)}
+          keepFocus
         />
       )}
     </div>
   )
 }
 
+/**
+ * Switch the Bible and keep the place. Another translation may name its books
+ * differently, so the field is written again from the book number.
+ */
 async function chooseTranslation(id: number) {
+  const was = useBibleStore.getState().activeTranslationId
+  const typed = search.get().reference
   try {
     await invoke("set_active_translation", { translationId: id })
+    const [before, after] = await Promise.all([booksOf(was), booksOf(id)])
+    const step = pickerStep(typed, before)
+    // Leave the field alone if the operator typed on while the books loaded.
+    if (step.kind !== "books" && search.get().reference === typed) {
+      const book = after.find((b) => b.book_number === step.book.book_number)
+      search.setReference(
+        !book
+          ? ""
+          : step.kind === "chapters"
+            ? referenceText(book)
+            : referenceText(book, step.chapter, step.from, step.to),
+      )
+    }
     useBibleStore.getState().setActiveTranslation(id)
   } catch (err) {
     console.error(err)
     island.notify({ tone: "error", title: "Couldn't switch the Bible", detail: String(err) })
   }
+}
+
+/** Where verse n sits among the tiles, or -1. A translation can leave verses out. */
+function tileOf(verses: Verse[], n: number): number {
+  return verses.findIndex((v) => v.verse === n)
 }
 
 /** The verses a step has picked, clipped to the chapter. */
@@ -122,6 +147,15 @@ function PickerBody() {
         ? `c|${step.book.book_number}`
         : `v|${step.book.book_number}:${step.chapter}`
   const at = cursor.key === stepKey ? cursor.i : 0
+  // In the verses grid, the end of the pick the arrows move: the one moved
+  // last, while it is still an end of the pick in the field.
+  const pickTo = step.kind === "verses" ? (step.to ?? step.from) : undefined
+  const moving =
+    step.kind !== "verses" || step.from == null
+      ? undefined
+      : end.key === stepKey && (end.n === step.from || end.n === pickTo)
+        ? end.n
+        : pickTo
 
   const ot = step.kind === "books" ? step.books.filter((b) => b.testament === "OT") : []
   const nt = step.kind === "books" ? step.books.filter((b) => b.testament === "NT") : []
@@ -150,9 +184,8 @@ function PickerBody() {
   function pickVerse(n: number, extend: boolean) {
     if (step.kind !== "verses") return
     const key = stepKey
-    if (extend && step.from != null) {
+    if (extend && step.from != null && moving != null) {
       const to = step.to ?? step.from
-      const moving = end.key === key && (end.n === step.from || end.n === to) ? end.n : to
       const anchor = moving === to ? step.from : to
       search.setReference(
         referenceText(step.book, step.chapter, Math.min(anchor, n), Math.max(anchor, n)),
@@ -161,7 +194,7 @@ function PickerBody() {
       search.setReference(referenceText(step.book, step.chapter, n))
     }
     setEnd({ key, n })
-    document.getElementById(`pick-${n - 1}`)?.scrollIntoView({ block: "nearest" })
+    document.getElementById(`pick-${tileOf(verses, n)}`)?.scrollIntoView({ block: "nearest" })
   }
 
   /**
@@ -203,7 +236,7 @@ function PickerBody() {
       } else if (pending) {
         return
       } else if (step.kind === "books" && tiles[at]) openBook(tiles[at])
-      else if (step.kind === "chapters") openChapter(step.book, at + 1)
+      else if (step.kind === "chapters" && at < step.book.chapters) openChapter(step.book, at + 1)
       return
     }
     const isMove = e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End"
@@ -222,21 +255,35 @@ function PickerBody() {
       setCursor({ key: stepKey, i: next })
       document.getElementById(`pick-${next}`)?.scrollIntoView({ block: "nearest" })
     } else if (verses.length > 0) {
-      if (step.from == null) return pickVerse(1, false)
-      const to = step.to ?? step.from
-      const moving = end.key === stepKey && (end.n === step.from || end.n === to) ? end.n : to
-      const next = gridMove(moving - 1, [verses.length], NUMBER_COLS, e.key)
-      if (next != null) pickVerse(next + 1, e.shiftKey)
+      if (moving == null) return pickVerse(verses[0]!.verse, false)
+      const i = tileOf(verses, moving)
+      // A verse the chapter lacks sits in a gap. An arrow lands on the tile beside it.
+      const after = verses.findIndex((v) => v.verse > moving)
+      const ahead = after < 0 ? verses.length - 1 : after
+      const behind = Math.max((after < 0 ? verses.length : after) - 1, 0)
+      const forward = e.key === "ArrowRight" || e.key === "ArrowDown"
+      const back = e.key === "ArrowLeft" || e.key === "ArrowUp"
+      const next =
+        i >= 0 || !(forward || back)
+          ? gridMove(i, [verses.length], NUMBER_COLS, e.key)
+          : forward
+            ? ahead
+            : behind
+      if (next != null) pickVerse(verses[next]!.verse, e.shiftKey)
     }
   }
 
   const lastStep = step.kind === "books" ? 0 : step.kind === "chapters" ? 1 : 2
-  const activeTile =
+  // Only a tile that is on screen can be the active one.
+  const activeIndex =
     step.kind === "verses"
-      ? step.from != null
-        ? `pick-${(end.key === stepKey ? end.n : (step.to ?? step.from)) - 1}`
-        : undefined
-      : `pick-${at}`
+      ? moving != null
+        ? tileOf(verses, moving)
+        : -1
+      : at < (step.kind === "books" ? tiles.length : step.book.chapters)
+        ? at
+        : -1
+  const activeTile = activeIndex >= 0 ? `pick-${activeIndex}` : undefined
   const pickName =
     step.kind === "verses" && picked.length > 0
       ? pickLabel(step.book, step.chapter, picked[0]!.verse, picked.at(-1)!.verse)
@@ -367,10 +414,6 @@ const previewDock = "sticky -bottom-4 mt-4 bg-popover pb-4"
 const tileOn = "bg-sel text-sel-text ring-1 ring-sel-edge"
 const tileOff = "bg-control text-text hover:bg-control-hover"
 
-function Heading({ children }: { children: React.ReactNode }) {
-  return <h3 className="pt-1 pb-2 text-[13px] font-semibold text-text-2">{children}</h3>
-}
-
 function BooksGrid({
   ot,
   nt,
@@ -398,8 +441,10 @@ function BooksGrid({
   }
   const section = (title: string, list: Book[], offset: number) =>
     list.length > 0 && (
-      <section aria-label={title}>
-        <Heading>{title}</Heading>
+      <div role="group" aria-label={title}>
+        <p aria-hidden className="pt-1 pb-2 text-[13px] font-semibold text-text-2">
+          {title}
+        </p>
         <div className="grid grid-cols-7 gap-1.5">
           {list.map((b, k) => {
             const i = offset + k
@@ -418,7 +463,7 @@ function BooksGrid({
             )
           })}
         </div>
-      </section>
+      </div>
     )
   return (
     <div id="picker-grid" role="listbox" aria-label="Books" className="flex flex-col gap-4">

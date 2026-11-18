@@ -31,7 +31,7 @@ import {
 } from "@/search/actions"
 import { booksOf, chapterOf, songOf } from "@/search/data"
 import { bookLabel, referenceText } from "@/search/reference"
-import { buildRows, countLabel, type Row } from "@/search/rows"
+import { answerKey, buildRows, countLabel, type Row } from "@/search/rows"
 import { search, useSearch, type Scope } from "@/search/store"
 import { useBibleStore } from "@/stores/bible-store"
 import { useMediaStore } from "@/stores/media-store"
@@ -139,14 +139,15 @@ function FinderList({
   const scope = useSearch((s) => s.scope)
   const songs = useSearch((s) => s.songs)
   const verses = useSearch((s) => s.verses)
+  const answered = useSearch((s) => s.answered)
   const loading = useSearch((s) => s.loading)
   const media = useMediaStore((s) => s.items)
   const decks = usePresentationStore((s) => s.items)
   const scheduled = useScheduleStore((s) => s.items)
 
   const rows = useMemo(
-    () => buildRows({ query, scope, books, songs, verses, media, decks }),
-    [query, scope, books, songs, verses, media, decks],
+    () => buildRows({ query, scope, books, songs, verses, answered, media, decks }),
+    [query, scope, books, songs, verses, answered, media, decks],
   )
   // The cursor belongs to one text and scope. New text starts it at the top.
   const listKey = `${scope}|${query}`
@@ -213,6 +214,32 @@ function FinderList({
     else if (r.kind === "deck") addDeck(r.deck)
   }
 
+  /**
+   * Enter acts on the top row, so it waits for the songs and verses that
+   * answer the text in the field. Typing on, or closing, drops it.
+   */
+  async function enter(adding: boolean) {
+    const act = (r: Row) => (adding ? add(r) : send(r))
+    if (!loading) return row && act(row)
+    const pointed = cursor.key === listKey ? row?.key : undefined
+    await search.settle()
+    const s = search.get()
+    const same = answerKey(s.scope, s.query) === answerKey(scope, query)
+    if (s.open !== "finder" || !same || s.loading) return
+    const fresh = buildRows({
+      query: s.query,
+      scope,
+      books,
+      songs: s.songs,
+      verses: s.verses,
+      answered: s.answered,
+      media: useMediaStore.getState().items,
+      decks: usePresentationStore.getState().items,
+    })
+    const r = fresh.find((f) => f.key === pointed) ?? fresh[0]
+    if (r) act(r)
+  }
+
   const q = query.trim()
   const scopeName = SCOPES.find((s) => s.value === scope)!.label
 
@@ -242,9 +269,7 @@ function FinderList({
                 move(Math.min(Math.max(at + d, 0), rows.length - 1))
               } else if (e.key === "Enter") {
                 e.preventDefault()
-                if (!row) return
-                if (e.metaKey || e.ctrlKey) add(row)
-                else send(row)
+                void enter(e.metaKey || e.ctrlKey)
               } else if (e.key === "Tab" && !e.shiftKey && opens(row)) {
                 e.preventDefault()
                 open(row!)
@@ -259,15 +284,16 @@ function FinderList({
             {q || scope !== "all" ? (loading ? "Searching…" : countLabel(scope, rows)) : ""}
           </span>
         </div>
-        <Choice label="Look in" value={scope} options={SCOPES} onChange={search.setScope} />
+        <Choice
+          label="Look in"
+          value={scope}
+          options={SCOPES}
+          onChange={search.setScope}
+          keepFocus
+        />
       </div>
 
-      <div
-        id="finder-list"
-        role="listbox"
-        aria-label="Results"
-        className="min-h-0 flex-1 overflow-y-auto p-2"
-      >
+      <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {!q && scope === "all" && (
           <p className="px-4 pt-3 pb-2 text-sm text-text-2">
             Type a hymn number or title, a reference like John 3:16, or words from a verse.
@@ -282,19 +308,21 @@ function FinderList({
                 : `No ${scopeName.toLowerCase()} yet.`}
           </p>
         )}
-        {rows.map((r, i) => (
-          <FinderRow
-            key={r.key}
-            row={r}
-            on={i === at}
-            translation={translation}
-            scheduled={scheduled}
-            onPoint={() => move(i)}
-            onSend={() => send(r)}
-            onAdd={() => add(r)}
-            onOpen={() => open(r)}
-          />
-        ))}
+        <div id="finder-list" role="listbox" aria-label="Results">
+          {rows.map((r, i) => (
+            <FinderRow
+              key={r.key}
+              row={r}
+              on={i === at}
+              translation={translation}
+              scheduled={scheduled}
+              onPoint={() => move(i)}
+              onSend={() => send(r)}
+              onAdd={() => add(r)}
+              onOpen={() => open(r)}
+            />
+          ))}
+        </div>
       </div>
 
       <div className="flex items-center gap-3 border-t border-hairline px-6 py-3.5">
@@ -427,10 +455,12 @@ function FinderRow({
           {meta}
         </span>
       </span>
+      {/* Mouse ways to Ctrl+Enter and Tab. Hidden, so the option reads as one name. */}
       {on && canAdd && (
         <button
           type="button"
           tabIndex={-1}
+          aria-hidden
           className={cn(onSel, "flex items-center gap-1.5")}
           onClick={onAdd}
         >
@@ -442,6 +472,7 @@ function FinderRow({
         <button
           type="button"
           tabIndex={-1}
+          aria-hidden
           className={cn(onSel, "flex items-center gap-1 pr-2")}
           onClick={onOpen}
         >

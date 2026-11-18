@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 
-import { clearContextSearchCache, searchContextWithFuse } from "./context-search"
+import { fuzzyHost, near, type FuzzyRequest } from "./context-search-index"
+import { clearContextSearchCache, IDLE_MS, searchContextWithFuse } from "./context-search"
 
 const row = (book_name: string, chapter: number, verse: number, text: string) => ({
   book_number: book_name === "Psalms" ? 19 : 43,
@@ -13,20 +14,55 @@ const row = (book_name: string, chapter: number, verse: number, text: string) =>
   text,
 })
 
+const ROWS = [
+  row("Psalms", 23, 1, "The LORD is my shepherd; I shall not want."),
+  row("Psalms", 23, 2, "He maketh me to lie down in green pastures"),
+  row("John", 3, 16, "For God so loved the world, that he gave his only begotten Son"),
+]
+
+/** Runs the worker's code after the caller moves on, the way a real worker answers. */
+class FakeWorker {
+  static made = 0
+  static ended = 0
+  static loads = 0
+  private host = fuzzyHost()
+  private listeners: ((e: { data: unknown }) => void)[] = []
+  constructor() {
+    FakeWorker.made++
+  }
+  addEventListener(type: string, fn: (e: { data: unknown }) => void) {
+    if (type === "message") this.listeners.push(fn)
+  }
+  postMessage(msg: FuzzyRequest) {
+    if (msg.type === "load") FakeWorker.loads++
+    void Promise.resolve().then(() => {
+      const reply = this.host(msg)
+      if (reply) for (const fn of this.listeners) fn({ data: reply })
+    })
+  }
+  terminate() {
+    FakeWorker.ended++
+  }
+}
+
 beforeEach(() => {
   clearContextSearchCache()
+  FakeWorker.made = FakeWorker.ended = FakeWorker.loads = 0
+  vi.stubGlobal("Worker", FakeWorker)
   invoke.mockReset()
-  invoke.mockResolvedValue([
-    row("Psalms", 23, 1, "The LORD is my shepherd; I shall not want."),
-    row("Psalms", 23, 2, "He maketh me to lie down in green pastures"),
-    row("John", 3, 16, "For God so loved the world, that he gave his only begotten Son"),
-  ])
+  invoke.mockResolvedValue(ROWS)
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
 
 describe("searchContextWithFuse", () => {
-  it("finds a verse through a misspelled word", async () => {
+  it("finds a verse through a misspelled word, in a worker", async () => {
     const hits = await searchContextWithFuse("lord is my shepard", 1)
     expect(hits[0]?.verse_ref).toBe("Psalms 23:1")
+    expect(FakeWorker.made).toBe(1)
   })
 
   it("loads a translation's verses once", async () => {
@@ -36,7 +72,46 @@ describe("searchContextWithFuse", () => {
     expect(invoke).toHaveBeenCalledWith("get_translation_verses_for_search", { translationId: 1 })
   })
 
+  it("shares one download between two first searches at once", async () => {
+    await Promise.all([searchContextWithFuse("shepard", 1), searchContextWithFuse("pastures", 1)])
+    expect(invoke).toHaveBeenCalledTimes(1)
+    expect(FakeWorker.loads).toBe(1)
+  })
+
+  it("answers only the newest of searches that queue up", async () => {
+    const [older, newer] = await Promise.all([
+      searchContextWithFuse("shepard", 1),
+      searchContextWithFuse("begoten son", 1),
+    ])
+    expect(older).toEqual([])
+    expect(newer[0]?.verse_ref).toBe("John 3:16")
+  })
+
+  it("lets the index go once searches stop", async () => {
+    vi.useFakeTimers()
+    await searchContextWithFuse("shepard", 1)
+    vi.advanceTimersByTime(IDLE_MS - 1)
+    expect(FakeWorker.ended).toBe(0)
+    vi.advanceTimersByTime(1)
+    expect(FakeWorker.ended).toBe(1)
+    await searchContextWithFuse("shepard", 1)
+    expect(invoke).toHaveBeenCalledTimes(2)
+  })
+
   it("drops matches that share almost nothing with the query", async () => {
     expect(await searchContextWithFuse("zzqx vvkw", 1)).toEqual([])
+  })
+
+  it("drops a word that is no verse word give or take a typo", async () => {
+    expect(await searchContextWithFuse("hello", 1)).toEqual([])
+  })
+})
+
+describe("near", () => {
+  it("counts single-letter edits up to a limit", () => {
+    expect(near("shepard", "shepherd", 2)).toBe(true)
+    expect(near("shepard", "shepherd", 1)).toBe(false)
+    expect(near("hello", "shall", 1)).toBe(false)
+    expect(near("begoten", "begotten", 1)).toBe(true)
   })
 })

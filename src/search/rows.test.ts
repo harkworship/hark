@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { MediaItem, Presentation } from "@/types"
 import { BOOKS, GRACE_HIT, verse } from "./fixtures"
-import { buildRows, countLabel, type RowSources } from "./rows"
+import { answerKey, buildRows, countLabel, type RowSources } from "./rows"
 
 const media = [
   "Welcome loop",
@@ -22,6 +22,7 @@ function rows(over: Partial<RowSources>) {
     verses: [],
     media,
     decks,
+    answered: answerKey(over.scope ?? "all", over.query ?? ""),
     ...over,
   })
 }
@@ -59,6 +60,19 @@ describe("buildRows", () => {
     })
     expect(kinds(r)).toEqual(["song"])
     expect(kinds(rows({ scope: "bible", query: "john 3" }))).toEqual(["reference", "picker"])
+  })
+
+  it("leaves out songs and verses that answer an older text", () => {
+    const r = rows({
+      query: "235",
+      songs: [GRACE_HIT],
+      verses: [verse(43, 3, 16)],
+      answered: answerKey("all", "amazing"),
+    })
+    expect(kinds(r)).toEqual([])
+    expect(kinds(rows({ query: "235 ", songs: [GRACE_HIT], answered: "all|235" }))).toEqual([
+      "song",
+    ])
   })
 
   it("counts results without the picker line", () => {

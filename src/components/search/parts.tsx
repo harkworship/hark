@@ -19,19 +19,23 @@ export function Hints({ items }: { items: [keys: string, label: string][] }) {
 
 /**
  * A row of pill choices, one picked. Arrow keys move the pick, as in any radio
- * group. The picked pill is solid white, the Mono selection.
+ * group. The picked pill is solid white, the Mono selection. With `keepFocus`,
+ * a click leaves focus where it was, so the operator can carry on typing in
+ * the field above.
  */
 export function Choice<T extends string | number>({
   label,
   value,
   options,
   onChange,
+  keepFocus = false,
   className,
 }: {
   label: string
   value: T
   options: { value: T; label: string }[]
   onChange: (value: T) => void
+  keepFocus?: boolean
   className?: string
 }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -62,6 +66,7 @@ export function Choice<T extends string | number>({
             aria-checked={on}
             tabIndex={on ? 0 : -1}
             data-value={o.value}
+            onMouseDown={keepFocus ? (e) => e.preventDefault() : undefined}
             onClick={() => onChange(o.value)}
             className={cn(
               "h-8 rounded-full px-3.5 text-[13px] font-semibold transition-colors outline-none focus-visible:shadow-focus",

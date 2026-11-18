@@ -18,8 +18,15 @@ export interface RowSources {
   books: Book[]
   songs: SongHit[]
   verses: Verse[]
+  /** The scope and text the songs and verses answer. Results for any other text are left out. */
+  answered: string
   media: MediaItem[]
   decks: Presentation[]
+}
+
+/** Which scope and text a set of song and verse results answers. */
+export function answerKey(scope: Scope, query: string): string {
+  return `${scope}|${query.trim()}`
 }
 
 /** In All, each kind gets a few lines so one kind can't bury the rest. */
@@ -54,16 +61,18 @@ export function buildRows(src: RowSources): Row[] {
   const { scope } = src
   const all = scope === "all"
   const rows: Row[] = []
+  // Until the backend answers the new text, the old answer would put the wrong row on top.
+  const fresh = src.answered === answerKey(scope, q)
 
   if (all || scope === "bible") {
     const ref = q ? readReference(q, src.books) : null
     if (ref) rows.push({ kind: "reference", key: "ref", ref, label: referenceLabel(ref) })
   }
-  if (all || scope === "songs") {
+  if (fresh && (all || scope === "songs")) {
     for (const hit of src.songs)
       rows.push({ kind: "song", key: `s:${hit.hymnalSlug}:${hit.id}`, hit })
   }
-  if (all || scope === "bible") {
+  if (fresh && (all || scope === "bible")) {
     for (const verse of src.verses) {
       const key = `v:${verse.book_number}:${verse.chapter}:${verse.verse}`
       rows.push({ kind: "verse", key, verse })

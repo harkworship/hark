@@ -4,6 +4,7 @@ import { useBibleStore } from "@/stores/bible-store"
 import { searchContextWithFuse } from "@/lib/context-search"
 import type { SemanticSearchResult, SongHit, Verse } from "@/types"
 import { verseTextQuery } from "./reference"
+import { answerKey } from "./rows"
 
 /** What the finder looks through. */
 export type Scope = "all" | "songs" | "bible" | "media" | "slides"
@@ -17,6 +18,8 @@ export interface SearchState {
   reference: string
   songs: SongHit[]
   verses: Verse[]
+  /** The scope and text that `songs` and `verses` answer, as `answerKey` writes it. */
+  answered: string
   /** Song and verse results for the current text are still on the way. */
   loading: boolean
 }
@@ -28,6 +31,7 @@ const INITIAL: SearchState = {
   reference: "",
   songs: [],
   verses: [],
+  answered: answerKey("all", ""),
   loading: false,
 }
 
@@ -37,8 +41,10 @@ export const TYPE_MS = 120
 let state: SearchState = INITIAL
 const listeners = new Set<() => void>()
 let timer: ReturnType<typeof setTimeout> | undefined
-/** Bumped by each lookup, so only the newest one may land. */
+/** Bumped by each lookup and each change of text, so only the newest lookup may land. */
 let asked = 0
+/** The lookup on its way, for `settle`. */
+let landing: Promise<void> = Promise.resolve()
 
 function set(patch: Partial<SearchState>) {
   state = { ...state, ...patch }
@@ -72,15 +78,19 @@ function asVerse(r: SemanticSearchResult, translationId: number): Verse {
   }
 }
 
-/** The vector search when its model is loaded, otherwise a fuzzy match over the verse text. */
+/** The vector search, when its model is loaded. */
 async function byMeaning(q: string, translationId: number): Promise<Verse[]> {
   const hits = await invoke<SemanticSearchResult[]>("semantic_search", {
     query: q,
     limit: 15,
   }).catch(() => [])
-  const found =
-    hits.length > 0 ? hits : await searchContextWithFuse(q, translationId, 15).catch(() => [])
-  return found.map((r) => asVerse(r, translationId))
+  return hits.map((r) => asVerse(r, translationId))
+}
+
+/** A fuzzy match over every verse, for a misspelled line. It is slow, so it runs in a worker. */
+async function byLikeness(q: string, translationId: number): Promise<Verse[]> {
+  const hits = await searchContextWithFuse(q, translationId, 15).catch(() => [])
+  return hits.map((r) => asVerse(r, translationId))
 }
 
 function merge(words: Verse[], meaning: Verse[]): Verse[] {
@@ -88,18 +98,30 @@ function merge(words: Verse[], meaning: Verse[]): Verse[] {
   return [...words, ...meaning.filter((v) => !seen.has(`${v.book_number}:${v.chapter}:${v.verse}`))]
 }
 
-/** Hymns and verse text are looked up in the backend. Media and slides are filtered in place. */
-async function lookUp() {
-  clearTimeout(timer)
-  const id = ++asked
-  const q = state.query.trim()
-  const { scope } = state
+/** What a text in a scope asks the backend for. */
+function plan(query: string, scope: Scope) {
+  const q = query.trim()
   const wantSongs = q !== "" && (scope === "all" || scope === "songs")
   // A reference such as "John 3:16" has a digit. Verse text is looked up for words only.
   const words = /\d/.test(q) ? "" : verseTextQuery(q)
   const wantVerses = q.length >= 3 && words !== "" && (scope === "all" || scope === "bible")
+  return { q, words, wantSongs, wantVerses }
+}
+
+function lookUp(): Promise<void> {
+  clearTimeout(timer)
+  timer = undefined
+  landing = ask(++asked)
+  return landing
+}
+
+/** Hymns and verse text are looked up in the backend. Media and slides are filtered in place. */
+async function ask(id: number) {
+  const { scope } = state
+  const { q, words, wantSongs, wantVerses } = plan(state.query, scope)
+  const answered = answerKey(scope, q)
   if (!wantSongs && !wantVerses) {
-    set({ songs: [], verses: [], loading: false })
+    set({ songs: [], verses: [], answered, loading: false })
     return
   }
   set({ loading: true })
@@ -122,8 +144,13 @@ async function lookUp() {
       : [],
     wantMeaning ? byMeaning(q, translationId) : [],
   ])
-  if (id !== asked || state.open !== "finder") return
-  set({ songs, verses: merge(verses, meaning), loading: false })
+  if (id !== asked) return
+  let extra = meaning
+  if (wantMeaning && verses.length === 0 && meaning.length === 0) {
+    extra = await byLikeness(q, translationId)
+    if (id !== asked) return
+  }
+  set({ songs, verses: merge(verses, extra), answered, loading: false })
 }
 
 export const search = {
@@ -147,14 +174,41 @@ export const search = {
 
   close() {
     clearTimeout(timer)
+    timer = undefined
     asked++
     set({ open: null, loading: false })
   },
 
   setQuery(query: string) {
-    set({ query })
+    const { scope } = state
+    if (answerKey(scope, query) === answerKey(scope, state.query)) {
+      set({ query })
+      return
+    }
     clearTimeout(timer)
+    timer = undefined
+    // Whatever is on its way answers the old text.
+    asked++
+    const { wantSongs, wantVerses } = plan(query, scope)
+    if (!wantSongs && !wantVerses) {
+      set({ query, songs: [], verses: [], answered: answerKey(scope, query), loading: false })
+      return
+    }
+    set({ query, loading: true })
     timer = setTimeout(() => void lookUp(), TYPE_MS)
+  },
+
+  /**
+   * Resolves once the songs and verses answer the text in the field, or the
+   * text moves on. A lookup still waiting for typing to pause runs now.
+   */
+  async settle(): Promise<void> {
+    if (timer !== undefined) void lookUp()
+    while (state.loading) {
+      const waiting = landing
+      await waiting
+      if (waiting === landing) return
+    }
   },
 
   setScope(scope: Scope) {
@@ -170,6 +224,7 @@ export const search = {
   /** Tests only. */
   reset() {
     clearTimeout(timer)
+    timer = undefined
     asked++
     state = INITIAL
     for (const l of listeners) l()

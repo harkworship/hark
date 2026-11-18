@@ -207,6 +207,7 @@ impl BibleDb {
              FROM verses_fts fts \
              JOIN verses v ON v.rowid = fts.rowid \
              WHERE fts.text MATCH ?1 AND v.translation_id = ?2 \
+             ORDER BY fts.rank \
              LIMIT ?3",
         )?;
         #[expect(
@@ -554,6 +555,24 @@ mod tests {
             drop(conn);
             let db = BibleDb::open(tmp.path()).unwrap();
             (db, tmp)
+        }
+
+        #[test]
+        fn search_verses_puts_the_best_match_first() {
+            let tmp = TempDb::new("rank");
+            let conn = Connection::open(tmp.path()).unwrap();
+            conn.execute_batch(VERSE_DDL).unwrap();
+            // The weaker match goes in first, so table order alone would list it first.
+            seed_verse(&conn, 1, 1, "Genesis", 1, 1,
+                "And the earth was without form, and void; and darkness was upon the face \
+                 of the deep, and the light of many days came after.");
+            seed_verse(&conn, 2, 1, "Genesis", 1, 3,
+                "And God said, Let there be light: and there was light.");
+            drop(conn);
+            let db = BibleDb::open(tmp.path()).unwrap();
+            let hits = db.search_verses("light", 1, 10).unwrap();
+            let order: Vec<_> = hits.iter().map(|v| v.verse).collect();
+            assert_eq!(order, vec![3, 1]);
         }
 
         #[test]

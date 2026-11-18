@@ -11,12 +11,12 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { island } from "@/engine/island"
-import { answer, GRACE } from "@/search/fixtures"
+import { answer, GRACE, GRACE_HIT } from "@/search/fixtures"
 import { search, TYPE_MS } from "@/search/store"
 import { useBibleStore } from "@/stores/bible-store"
 import { useMediaStore } from "@/stores/media-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
-import type { MediaItem } from "@/types"
+import type { MediaItem, Song } from "@/types"
 import { Finder } from "./finder"
 
 declare global {
@@ -182,5 +182,66 @@ describe("Finder", () => {
       expect.stringContaining("Offering"),
     ])
     expect(document.body.textContent).toContain("2 items")
+  })
+
+  it("waits for the answer to the text just typed before Enter sends", async () => {
+    const cue = vi.spyOn(scheduleActions, "cueSong").mockImplementation(() => {})
+    const SONG_235: Song = { ...GRACE, id: 235, number: 235, title: "Hymn 235" }
+    let release = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "find_songs" && args.query === "235") {
+        await gate
+        return [{ ...GRACE_HIT, id: 235, number: 235, title: "Hymn 235" }]
+      }
+      if (cmd === "get_song" && args.id === 235) return SONG_235
+      return answer(cmd, args)
+    })
+    await open()
+    await type("amazing")
+    expect(picked()?.textContent).toContain("Amazing Grace")
+    // Type and press Enter before the pause that starts the lookup.
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+    await act(async () => {
+      set.call(field(), "235")
+      field().dispatchEvent(new Event("input", { bubbles: true }))
+      field().dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      )
+    })
+    await settle()
+    expect(cue).not.toHaveBeenCalled()
+    expect(picked()?.textContent ?? "").not.toContain("Amazing Grace")
+    await act(async () => release())
+    await settle()
+    expect(cue).toHaveBeenCalledTimes(1)
+    expect(cue).toHaveBeenCalledWith(expect.objectContaining({ id: 235 }), 0, expect.anything())
+    expect(search.get().open).toBeNull()
+  })
+
+  it("keeps focus in the field when a scope is clicked", async () => {
+    await open()
+    const songs = [...document.querySelectorAll('[role="radio"]')].find(
+      (b) => b.textContent === "Songs",
+    )!
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true })
+    songs.dispatchEvent(down)
+    expect(down.defaultPrevented).toBe(true)
+  })
+
+  it("holds only options in the results list, each read as one name", async () => {
+    await open()
+    await type("amazing")
+    const list = document.getElementById("finder-list")!
+    expect([...list.children].map((c) => c.getAttribute("role"))).toEqual(
+      expect.arrayContaining(["option"]),
+    )
+    expect([...list.children].every((c) => c.getAttribute("role") === "option")).toBe(true)
+    const buttons = [...picked()!.querySelectorAll("button")]
+    expect(buttons.length).toBeGreaterThan(0)
+    expect(buttons.every((b) => b.getAttribute("aria-hidden") === "true")).toBe(true)
+    await type("zzzz")
+    expect(list.querySelector("p")).toBeNull()
+    expect(document.body.textContent).toContain("Nothing in Hark matches")
   })
 })
