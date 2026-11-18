@@ -1,0 +1,132 @@
+import { describe, expect, it } from "vitest"
+import {
+  FULL_CROP,
+  applyCrop,
+  clampRect,
+  cropRect,
+  fitRatio,
+  fullBox,
+  moveRect,
+  resizeRect,
+  startCropBoxes,
+} from "./crop"
+
+const full = { x: 100, y: 100, w: 800, h: 400 }
+
+describe("crop boxes", () => {
+  it("fullBox and cropRect round trip a crop", () => {
+    const crop = { x: 0.25, y: 0.5, w: 0.5, h: 0.25 }
+    const el = { x: 300, y: 300, w: 400, h: 100 }
+    const f = fullBox(el, crop)
+    expect(f).toEqual({ x: 100, y: 100, w: 800, h: 400 })
+    expect(cropRect(f, crop)).toEqual({ x: 200, y: 200, w: 400, h: 100 })
+    expect(fullBox(el, null)).toEqual(el)
+  })
+
+  it("clampRect keeps the rectangle inside and above the minimum", () => {
+    expect(clampRect({ x: -20, y: 390, w: 5, h: 50 }, full)).toEqual({
+      x: 0,
+      y: 350,
+      w: 16,
+      h: 50,
+    })
+    expect(clampRect({ x: 0, y: 0, w: 2000, h: 2000 }, full)).toEqual({
+      x: 0,
+      y: 0,
+      w: 800,
+      h: 400,
+    })
+  })
+
+  it("moveRect slides but never leaves the picture", () => {
+    expect(moveRect({ x: 700, y: 0, w: 100, h: 100 }, 50, -10, full)).toEqual({
+      x: 700,
+      y: 0,
+      w: 100,
+      h: 100,
+    })
+  })
+})
+
+describe("resizeRect", () => {
+  it("free resizing pins edges at the picture border", () => {
+    const r = resizeRect({ x: 100, y: 100, w: 200, h: 100 }, "nw", -500, -500, full, null)
+    expect(r).toEqual({ x: 0, y: 0, w: 300, h: 200 })
+  })
+
+  it("keeps the ratio while dragging a corner", () => {
+    const r = resizeRect({ x: 0, y: 0, w: 160, h: 90 }, "se", 160, 0, full, 16 / 9)
+    expect(r.w).toBeCloseTo(320)
+    expect(r.h).toBeCloseTo(180)
+  })
+
+  it("refuses a ratio drag that would leave the picture", () => {
+    const start = { x: 0, y: 0, w: 160, h: 90 }
+    const r = resizeRect(start, "se", 2000, 0, full, 16 / 9)
+    expect(r.x + r.w).toBeLessThanOrEqual(800.5)
+    expect(r.y + r.h).toBeLessThanOrEqual(400.5)
+  })
+})
+
+describe("fitRatio", () => {
+  it("reshapes to the ratio around the same centre", () => {
+    const r = fitRatio({ x: 200, y: 100, w: 400, h: 200 }, 1, full)
+    expect(r.w).toBeCloseTo(r.h)
+    expect(r.x + r.w / 2).toBeCloseTo(400)
+    expect(r.y + r.h / 2).toBeCloseTo(200)
+  })
+
+  it("never grows past the picture", () => {
+    const r = fitRatio({ x: 0, y: 0, w: 800, h: 400 }, 4 / 5, full)
+    expect(r.h).toBeCloseTo(400)
+    expect(r.w).toBeCloseTo(320)
+    expect(r.x).toBeGreaterThanOrEqual(0)
+  })
+})
+
+describe("applyCrop", () => {
+  it("turns the rectangle into the new box and stores fractions", () => {
+    const { box, crop } = applyCrop(full, { x: 200, y: 100, w: 400, h: 200 })
+    expect(box).toEqual({ x: 300, y: 200, w: 400, h: 200 })
+    expect(crop).toEqual({ x: 0.25, y: 0.25, w: 0.5, h: 0.5 })
+  })
+
+  it("stores the full crop when nothing was cut", () => {
+    expect(applyCrop(full, { x: 0, y: 0, w: 800, h: 400 }).crop).toBe(FULL_CROP)
+  })
+
+  it("keeps a rotated photo still by turning the new centre", () => {
+    const el = { x: 100, y: 100, w: 800, h: 400, rotation: 180 }
+    // Keep the left half. Turned 180°, that half shows on the right of the page.
+    const { box } = applyCrop(full, { x: 0, y: 0, w: 400, h: 400 }, el)
+    expect(box.x).toBeCloseTo(500)
+    expect(box.y).toBeCloseTo(100)
+  })
+})
+
+describe("startCropBoxes", () => {
+  const el = { x: 0, y: 0, w: 400, h: 400 }
+
+  it("starts a contained wide photo as the visible picture", () => {
+    const { full: f, rect } = startCropBoxes({ ...el, fit: "contain", natural: { w: 200, h: 100 } })
+    expect(f).toEqual({ x: 0, y: 100, w: 400, h: 200 })
+    expect(rect).toEqual({ x: 0, y: 0, w: 400, h: 200 })
+  })
+
+  it("starts a covered wide photo with the overflow outside", () => {
+    const { full: f, rect } = startCropBoxes({ ...el, fit: "cover", natural: { w: 200, h: 100 } })
+    expect(f).toEqual({ x: -200, y: 0, w: 800, h: 400 })
+    expect(rect).toEqual({ x: 200, y: 0, w: 400, h: 400 })
+  })
+
+  it("uses the stored crop when there is one", () => {
+    const crop = { x: 0.5, y: 0, w: 0.5, h: 1 }
+    const { full: f, rect } = startCropBoxes({ ...el, fit: "cover", crop })
+    expect(f).toEqual({ x: -400, y: 0, w: 800, h: 400 })
+    expect(rect).toEqual({ x: 400, y: 0, w: 400, h: 400 })
+  })
+
+  it("falls back to the box without a natural size", () => {
+    expect(startCropBoxes({ ...el, fit: "contain" })).toEqual({ full: el, rect: el })
+  })
+})
