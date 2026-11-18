@@ -1,0 +1,74 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(() => Promise.resolve(() => {})),
+  emit: vi.fn(() => Promise.resolve()),
+}))
+
+import { useBroadcastStore } from "@/stores/broadcast-store"
+import { TopBar } from "./top-bar"
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean
+}
+
+let root: Root
+let host: HTMLElement
+
+beforeAll(() => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+})
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date(2026, 10, 18, 23, 59, 30))
+  host = document.body.appendChild(document.createElement("div"))
+  root = createRoot(host)
+  act(() => root.render(<TopBar />))
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  vi.useRealTimers()
+})
+
+const date = (d: Date) =>
+  d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })
+
+describe("TopBar", () => {
+  it("moves the date on past midnight", () => {
+    expect(host.textContent).toContain(date(new Date(2026, 10, 18)))
+    act(() => vi.advanceTimersByTime(60_000))
+    expect(host.textContent).toContain(date(new Date(2026, 10, 19)))
+  })
+
+  it("brings back a countdown held by Blank screen", () => {
+    const blank = () => host.querySelector<HTMLButtonElement>('[aria-keyshortcuts="B"]')!
+    expect(blank().disabled).toBe(true)
+    act(() =>
+      useBroadcastStore.getState().startCountdown({
+        endsAtEpochMs: Date.now() + 60_000,
+        message: "Starting soon",
+        onZero: "hold",
+      }),
+    )
+    act(() => blank().click())
+    expect(useBroadcastStore.getState().programCountdown).toBeNull()
+    expect(blank().disabled).toBe(false)
+    expect(blank().textContent).toBe("Show screens")
+    act(() => blank().click())
+    expect(useBroadcastStore.getState().programCountdown).not.toBeNull()
+  })
+
+  it("hides the button labels below 1536 px, where they would run under the island", () => {
+    // 720 px of island leaves each side 376 px at 1536, room for the labelled
+    // buttons (about 350 px). Below that they turn into circles of 40 px.
+    const label = [...host.querySelectorAll("span")].find((s) => s.textContent === "Screens")!
+    expect(label.className).toContain("max-[1535px]:sr-only")
+  })
+})

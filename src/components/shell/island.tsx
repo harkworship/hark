@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom"
 import {
   AlertCircleIcon,
   ArrowUpRightIcon,
@@ -16,66 +17,153 @@ import { LevelMeter } from "@/components/ui/level-meter"
 import { elapsed, HEARD_MS, island, useIsland, type Notice } from "@/engine/island"
 import { transcription } from "@/engine/transcription"
 import { cn } from "@/lib/utils"
-import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { ScheduleItem } from "@/types"
 
 /**
+ * The widest the status row gets. The top bar keeps a slot this wide, so its
+ * sides never run under the island.
+ */
+const ROW_WIDTH = "w-[min(720px,calc(100vw-480px))]"
+
+/**
  * The island: one dark pill at the top of the window that says what Hark hears
- * and what is on air, and opens downward over the panels for the heard card or
- * a problem. It looks the same in Light and Booth.
+ * and what is on air, and opens downward over the panels for the heard card,
+ * notices or a problem. It looks the same in Light and Booth.
+ *
+ * It sits in a portal on the body, not in the top bar, because the dashboard
+ * is a fixed box with its own stacking context. From there its notices can
+ * rise above an open dialog, which would otherwise cover them.
  */
 export function Island() {
+  return (
+    <>
+      <div aria-hidden className={cn("h-13", ROW_WIDTH)} />
+      {createPortal(<IslandBody />, document.body)}
+    </>
+  )
+}
+
+function IslandBody() {
   const hasHeard = useIsland((s) => s.heard.length > 0)
   const problemOpen = useIsland((s) => s.problem?.open ?? false)
-  const body = problemOpen ? <ProblemCard /> : hasHeard ? <HeardCard /> : null
+  const hasNotice = useIsland((s) => s.errors.length > 0 || s.notice !== null)
+  const said = useIsland((s) => s.said)
+  const alarm = useIsland((s) => s.alarm)
+  const open = hasHeard || problemOpen || hasNotice
 
-  // The status row stays in the flow, so the top bar keeps room for it alone.
-  // The dark card behind it is positioned, and when it opens it widens and
-  // grows down over the panels without moving anything else.
+  // The status row stays put. The dark card behind it widens and grows down
+  // over the panels when something opens, without moving anything else.
+  // While a dialog is open only the notices show, above it.
   return (
     <section
       aria-label="Status"
       data-slot="island"
-      className="relative isolate z-40 flex h-13 min-w-0 justify-center text-text"
+      className={cn(
+        "fixed top-1.5 left-1/2 z-40 flex h-13 -translate-x-1/2 justify-center text-text modal-open:z-60",
+        ROW_WIDTH,
+      )}
     >
-      <StatusRow />
+      {/* Screen readers hear the island through these two lines. They are
+          always there, and the explicit aria-live keeps them readable while a
+          dialog hides the rest of the page from screen readers. */}
+      <p role="status" aria-live="polite" className="sr-only">
+        {said}
+      </p>
+      <p role="alert" aria-live="assertive" className="sr-only">
+        {alarm}
+      </p>
       <div
-        data-open={body ? "" : undefined}
-        data-heard={!problemOpen && hasHeard ? "" : undefined}
-        className={cn(
-          "absolute top-0 left-1/2 -z-10 h-full w-full min-w-full -translate-x-1/2 rounded-[26px] border border-card-edge bg-ink shadow-[0_8px_24px_#0000004d]",
-          "data-open:h-auto data-open:w-[min(640px,calc(100vw-32px))] data-open:rounded-3xl",
-          "data-heard:border-hear data-heard:shadow-hear",
-        )}
+        ref={keepFocusHome}
+        tabIndex={-1}
+        className="relative isolate flex h-13 max-w-full min-w-0 justify-center rounded-[26px]"
       >
-        {body && (
-          <>
-            <div aria-hidden className="h-13" />
-            {body}
-          </>
-        )}
+        <StatusRow />
+        <div
+          data-open={open ? "" : undefined}
+          data-heard={hasHeard && !problemOpen ? "" : undefined}
+          className={cn(
+            "absolute top-0 left-1/2 -z-10 flex h-full w-full min-w-full -translate-x-1/2 flex-col rounded-[26px] border border-card-edge bg-ink shadow-[0_8px_24px_#0000004d] modal-open:invisible",
+            // The open card stops short of the top bar's buttons. With their
+            // labels hidden, below 1536 px, they take 184 px plus the 16 px gutter.
+            "data-open:h-auto data-open:w-[min(640px,calc(100vw-416px))] data-open:rounded-3xl",
+            "data-heard:border-hear data-heard:shadow-hear",
+          )}
+        >
+          {open && (
+            <>
+              <div aria-hidden className="-order-2 h-13 shrink-0" />
+              {problemOpen && <ProblemCard />}
+              {hasHeard && <HeardCard below={problemOpen} />}
+              <Notices />
+            </>
+          )}
+        </div>
       </div>
     </section>
   )
 }
 
 /**
+ * When a part of the island closes while it has keyboard focus (a Hide or
+ * Not now pressed with Enter, a card timing out), focus would fall to the
+ * page, where the next Enter takes Preview live. Keep focus on the island
+ * instead, and let that next Enter or Space do nothing. Focus left by a click
+ * doesn't count, so Space after clicking Not now still takes.
+ */
+function keepFocusHome(home: HTMLElement | null) {
+  if (!home) return
+  let last: Element | null = null
+  const onFocusIn = (e: FocusEvent) => {
+    const el = e.target instanceof Element ? e.target : null
+    last = el?.matches(":focus-visible") ? el : null
+  }
+  const onFocusOut = (e: FocusEvent) => {
+    if (e.relatedTarget) last = null
+    delete home.dataset.swallow
+  }
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.target !== home || !("swallow" in home.dataset)) return
+    if (e.key !== "Enter" && e.code !== "Space") return
+    delete home.dataset.swallow
+    e.preventDefault()
+  }
+  const watch = new MutationObserver(() => {
+    if (!last || last.isConnected) return
+    last = null
+    const lost = document.activeElement === null || document.activeElement === document.body
+    if (!lost) return
+    home.focus()
+    home.dataset.swallow = ""
+  })
+  watch.observe(home, { childList: true, subtree: true })
+  home.addEventListener("focusin", onFocusIn)
+  home.addEventListener("focusout", onFocusOut)
+  home.addEventListener("keydown", onKeyDown)
+  return () => {
+    watch.disconnect()
+    home.removeEventListener("focusin", onFocusIn)
+    home.removeEventListener("focusout", onFocusOut)
+    home.removeEventListener("keydown", onKeyDown)
+  }
+}
+
+/**
  * Both sides of the on-air pill take equal widths, so the pill sits in the
  * same place in every state. The sides can shrink below their content, and
- * the notice and pill labels truncate, so the row never outgrows its cap.
+ * the pill label truncates, so the row never outgrows its slot.
  */
 function StatusRow() {
   return (
-    <div className="grid h-13 max-w-[min(720px,calc(100vw-480px))] shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4">
+    <div className="grid h-13 max-w-full shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4 modal-open:invisible">
       <span className="flex min-w-0 items-center justify-end gap-3">
         <Hearing />
       </span>
       <AirPill />
       <span className="flex min-w-0 items-center gap-3">
         <ServiceClock />
-        <NoticeSlot />
         <ProblemToggle />
       </span>
     </div>
@@ -85,7 +173,7 @@ function StatusRow() {
 /** Mic meter and whether Hark is listening, or the mic problem when there is one. */
 function Hearing() {
   const listening = useTranscriptStore((s) => s.isTranscribing)
-  const connecting = useTranscriptStore((s) => s.connectionStatus === "connecting")
+  const status = useTranscriptStore((s) => s.connectionStatus)
   const problem = useIsland((s) => s.problem)
 
   if (problem) {
@@ -97,9 +185,18 @@ function Hearing() {
     )
   }
 
+  // The speech provider dropped and is retrying. The mic still moves the
+  // meter, so hide it: nothing is being heard.
+  const dropped = listening && (status === "disconnected" || status === "error")
+
   return (
     <span className="flex items-center gap-2.5 border-r border-hairline pr-3">
-      {listening || connecting ? (
+      {dropped ? (
+        <span className="flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap text-warning">
+          <AlertCircleIcon className="size-4" aria-hidden />
+          Reconnecting…
+        </span>
+      ) : listening || status === "connecting" ? (
         <>
           <LevelMeter tone="hear" bars={10} className="items-center" />
           <span className="text-sm font-semibold whitespace-nowrap">
@@ -125,36 +222,69 @@ const NOTICE_ICON = {
   busy: LoaderIcon,
 } satisfies Record<Notice["tone"], unknown>
 
-/** The newest notice, inline in the status row. */
-function NoticeSlot() {
+/** Errors show this many at a time. Older ones wait behind "Dismiss all". */
+const ERRORS_SHOWN = 3
+
+/**
+ * Errors, then the latest short or busy notice, in full under the row. While
+ * a dialog is open they show alone above it, and a click on them must not
+ * count as a click outside the dialog, which would close it.
+ */
+function Notices() {
+  const errors = useIsland((s) => s.errors)
   const notice = useIsland((s) => s.notice)
-  if (!notice) return null
+  if (errors.length === 0 && !notice) return null
+  const older = errors.length - ERRORS_SHOWN
+
+  return (
+    <div
+      onPointerDown={(e) => e.stopPropagation()}
+      className="modal-open:pointer-events-auto modal-open:visible modal-open:-order-1 modal-open:rounded-3xl modal-open:border modal-open:border-card-edge modal-open:bg-ink modal-open:shadow-[0_8px_24px_#0000004d]"
+    >
+      {errors.slice(0, ERRORS_SHOWN).map((n) => (
+        <NoticeLine key={n.id} notice={n} />
+      ))}
+      {older > 0 && (
+        <div className="mx-4 flex items-center gap-3 border-t border-hairline py-2 text-sm text-text-2">
+          {older === 1 ? "1 older error" : `${older} older errors`}
+          <Button variant="secondary" size="sm" className="ml-auto" onClick={island.clearErrors}>
+            Dismiss all
+          </Button>
+        </div>
+      )}
+      {notice && <NoticeLine key={notice.id} notice={notice} />}
+    </div>
+  )
+}
+
+function NoticeLine({ notice }: { notice: Notice }) {
   const Icon = NOTICE_ICON[notice.tone]
   const alarm = notice.tone === "warn" || notice.tone === "error"
 
   return (
-    <span
-      role={alarm ? "alert" : "status"}
-      className="flex min-w-0 items-center gap-2 border-l border-hairline pl-3 first:border-l-0 first:pl-0"
+    // The island's live lines read notices out, so this one stays quiet.
+    <div
+      data-slot="notice"
+      className="mx-4 flex items-start gap-3 border-t border-hairline py-3 modal-open:first:border-t-0"
     >
       <Icon
         aria-hidden
         className={cn(
-          "size-4 shrink-0",
+          "mt-0.5 size-4 shrink-0",
           alarm && "text-warning",
-          notice.tone === "busy" && "animate-spin motion-reduce:animate-none",
+          notice.tone === "busy" && "animate-spin",
         )}
       />
-      <span className="flex min-w-0 flex-col leading-tight">
-        <span className={cn("truncate text-sm font-semibold", alarm && "text-warning")}>
+      <div className="min-w-0 flex-1 select-text">
+        <p className={cn("text-sm font-semibold break-words", alarm && "text-warning")}>
           {notice.title}
-        </span>
+        </p>
         {notice.detail && (
-          <span className="max-w-72 truncate text-xs text-text-3" title={notice.detail}>
+          <p className="line-clamp-4 text-sm break-words text-text-2" title={notice.detail}>
             {notice.detail}
-          </span>
+          </p>
         )}
-      </span>
+      </div>
       {notice.action && (
         <Button
           variant="secondary"
@@ -177,7 +307,7 @@ function NoticeSlot() {
           <XIcon />
         </Button>
       )}
-    </span>
+    </div>
   )
 }
 
@@ -191,13 +321,12 @@ function itemLabel(item: ScheduleItem | null): string {
 
 /** On air with what, off air, or blank with something held to come back. */
 function AirPill() {
-  const air = useBroadcastStore((s) =>
-    isOnAir(s) ? "on" : s.preBlackProgram || s.preBlackMedia || s.preBlackSlide ? "held" : "off",
-  )
+  const air = useBroadcastStore((s) => (isOnAir(s) ? "on" : isHeld(s) ? "held" : "off"))
   const label = useBroadcastStore((s) => {
-    if (s.programCountdown) return "Countdown"
-    const verse = air === "held" ? s.preBlackProgram : s.program
-    const media = air === "held" ? s.preBlackMedia : s.programMedia
+    const held = !isOnAir(s)
+    if (held ? s.preBlackCountdown : s.programCountdown) return "Countdown"
+    const verse = held ? s.preBlackProgram : s.program
+    const media = held ? s.preBlackMedia : s.programMedia
     return verse?.reference ?? media?.name ?? null
   })
   const liveTitle = useScheduleStore((s) => itemLabel(s.liveItem))
@@ -312,7 +441,11 @@ function ProblemCard() {
   )
 }
 
-function HeardCard() {
+/** A pager button at its end stays focusable, so Enter on it never falls through to Take. */
+const PAGER_END = "aria-disabled:cursor-default aria-disabled:opacity-40"
+
+/** `below` puts a rule between it and the problem card above. */
+function HeardCard({ below }: { below: boolean }) {
   const heard = useIsland((s) => s.heard)
   const page = useIsland((s) => s.page)
   const hidesAt = useIsland((s) => s.hidesAt)
@@ -324,20 +457,24 @@ function HeardCard() {
     <div
       role="group"
       aria-label={`${word} ${item.title}`}
-      className="grid grid-cols-[minmax(0,13rem)_minmax(0,1fr)] gap-x-6 px-5 pt-1 pb-4"
+      className={cn(
+        "mx-4 grid grid-cols-[minmax(0,13rem)_minmax(0,1fr)] gap-x-6 px-1 pt-1 pb-4",
+        below && "border-t border-hairline pt-4",
+      )}
     >
       <div className="flex min-w-0 flex-col justify-center gap-1">
         <div className="flex items-center gap-1.5 text-sm font-semibold text-hear">
           {heard.length > 1 ? (
             <>
-              <span aria-live="polite">
+              <span>
                 {word} · {page + 1} of {heard.length}
               </span>
               <Button
                 variant="outline"
                 size="icon-sm"
                 aria-label="Newer"
-                disabled={page === 0}
+                aria-disabled={page === 0}
+                className={PAGER_END}
                 onClick={() => island.turn(-1)}
               >
                 <ChevronLeftIcon />
@@ -346,7 +483,8 @@ function HeardCard() {
                 variant="outline"
                 size="icon-sm"
                 aria-label="Older"
-                disabled={page === heard.length - 1}
+                aria-disabled={page === heard.length - 1}
+                className={PAGER_END}
                 onClick={() => island.turn(1)}
               >
                 <ChevronRightIcon />
@@ -384,9 +522,17 @@ function HeardCard() {
   )
 }
 
-/** A draining bar and a seconds count until the heard card hides. */
+/**
+ * A draining bar and a seconds count until the heard card hides. The bar
+ * keeps running under reduced motion (see index.css), because it carries
+ * information. It starts from the time left, not from full.
+ */
 function HidesIn({ at }: { at: number }) {
-  const bind = (el: HTMLElement | null) => {
+  const bindBar = (el: HTMLElement | null) => {
+    if (!el) return
+    el.style.animation = `hark-countdown ${HEARD_MS}ms linear ${at - HEARD_MS - Date.now()}ms forwards`
+  }
+  const bindCount = (el: HTMLElement | null) => {
     if (!el) return
     const paint = () => {
       el.textContent = `Hides in ${Math.max(0, Math.ceil((at - Date.now()) / 1000))} s`
@@ -399,12 +545,9 @@ function HidesIn({ at }: { at: number }) {
   return (
     <span className="flex items-center gap-2 text-sm whitespace-nowrap text-text-2">
       <span aria-hidden className="h-1 w-10 shrink-0 overflow-hidden rounded-full bg-wash">
-        <span
-          className="block h-full origin-left rounded-full bg-hear motion-reduce:animate-none!"
-          style={{ animation: `hark-countdown ${HEARD_MS}ms linear forwards` }}
-        />
+        <span ref={bindBar} className="block h-full origin-left rounded-full bg-hear" />
       </span>
-      <span ref={bind} className="tabular-nums" />
+      <span ref={bindCount} className="tabular-nums" />
     </span>
   )
 }

@@ -71,6 +71,8 @@ interface BroadcastState {
   preBlackProgram: VerseRenderData | null
   preBlackMedia: MediaItem | null
   preBlackSlide: Slide | null
+  /** A countdown blanked with `B`. It keeps its end time, so it comes back where it would be. */
+  preBlackCountdown: CountdownState | null
   /** Content kind staged / live / blacked, so the output picks the right per-type theme. */
   previewKind: ThemeKind | null
   programKind: ThemeKind | null
@@ -276,6 +278,21 @@ function emitDraftToBroadcast(state: BroadcastState): void {
   }
 }
 
+/** True while the screens are blank with something held for `B` to bring back. */
+export function isHeld(
+  s: Pick<
+    BroadcastState,
+    "preBlackProgram" | "preBlackMedia" | "preBlackSlide" | "preBlackCountdown"
+  >,
+): boolean {
+  return (
+    s.preBlackProgram !== null ||
+    s.preBlackMedia !== null ||
+    s.preBlackSlide !== null ||
+    s.preBlackCountdown !== null
+  )
+}
+
 /** True while anything is on the output: a verse, media, a slide or a countdown. */
 export function isOnAir(
   s: Pick<BroadcastState, "program" | "programMedia" | "programSlide" | "programCountdown">,
@@ -303,6 +320,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   preBlackProgram: null,
   preBlackMedia: null,
   preBlackSlide: null,
+  preBlackCountdown: null,
   previewKind: null,
   programKind: null,
   preBlackKind: null,
@@ -430,6 +448,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       preBlackProgram: null,
       preBlackMedia: null,
       preBlackSlide: null,
+      preBlackCountdown: null,
       preBlackKind: null,
       preBlackBuildStep: 0,
     })
@@ -462,6 +481,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
         preBlackProgram: s.program,
         preBlackMedia: s.programMedia,
         preBlackSlide: s.programSlide,
+        preBlackCountdown: s.programCountdown,
         preBlackKind: s.programKind,
         preBlackBuildStep: s.programBuildStep,
         program: null,
@@ -471,16 +491,18 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
         programCountdown: null,
         programBuildStep: 0,
       })
-    } else if (s.preBlackProgram !== null || s.preBlackMedia !== null || s.preBlackSlide !== null) {
+    } else if (isHeld(s)) {
       set({
         program: s.preBlackProgram,
         programMedia: s.preBlackMedia,
         programSlide: s.preBlackSlide,
+        programCountdown: s.preBlackCountdown,
         programKind: s.preBlackKind,
         programBuildStep: s.preBlackBuildStep,
         preBlackProgram: null,
         preBlackMedia: null,
         preBlackSlide: null,
+        preBlackCountdown: null,
         preBlackKind: null,
         preBlackBuildStep: 0,
       })

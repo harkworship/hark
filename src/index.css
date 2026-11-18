@@ -11,6 +11,8 @@
 
 @custom-variant dark (&:is(.dark *));
 @custom-variant booth (&:is([data-mode="booth"] *));
+/* A dialog or alert dialog is open. Radix puts its content straight on the body. */
+@custom-variant modal-open (&:is(body:has(> [role$="dialog"][data-state="open"]) *));
 
 /*
  * Hark Mono. Values come from the "Mono · Color" variable collection in the

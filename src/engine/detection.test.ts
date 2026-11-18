@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { DetectionResult, SongDetectionResult, Verse } from "@/types"
+import type { DetectionResult, ScheduleItem, SongDetectionResult, Verse } from "@/types"
 import { useBibleStore } from "@/stores/bible-store"
+import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { handleDetections, handleSongDetections, startDetectionEvents } from "./detection"
-import { island } from "./island"
+import { island, SETTLE_MS } from "./island"
 import { transcription } from "./transcription"
 
 const pending = new Map<number, (v: Verse | null) => void>()
@@ -70,9 +71,28 @@ beforeEach(() => {
   useBibleStore.setState({ pendingNavigation: null })
   useScheduleStore.setState({ items: [] })
   useSettingsStore.setState({ autoTake: false })
+  useScheduleStore.setState({ liveItem: null })
+  useBroadcastStore.setState({ program: null, programKind: null, programCountdown: null })
 })
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
+
+const BASE = { source: "manual", confidence: 1, addedAt: 0 } as const
+
+/** Program shows this schedule item. */
+function putOnAir(item: ScheduleItem) {
+  useScheduleStore.setState({ liveItem: item })
+  useBroadcastStore.setState({
+    program: { reference: "", segments: [] },
+    programKind: item.kind === "song" ? "song" : "scripture",
+    programMedia: null,
+    programSlide: null,
+    programCountdown: null,
+  })
+}
 
 const heardTitles = () => island.get().heard.map((h) => h.title)
 
@@ -107,6 +127,7 @@ describe("handleDetections", () => {
   })
 
   it("previews or shows the heard verse only when asked", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
     const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
     const done = handleDetections([detection(16)])
     pending.get(16)!(verse(16))
@@ -114,10 +135,45 @@ describe("handleDetections", () => {
 
     expect(island.get().heard[0]?.text).toBe("verse 16")
     expect(take).not.toHaveBeenCalled()
+    vi.setSystemTime(Date.now() + SETTLE_MS)
     expect(island.showHeard()).toBe(true)
     expect(useBibleStore.getState().pendingNavigation?.verse).toBe(16)
     expect(take).toHaveBeenCalledTimes(1)
     expect(island.get().heard).toEqual([])
+  })
+
+  it("says Maybe from the confidence, not from the backend's cooldown", async () => {
+    // A second clear reference inside the cooldown comes without auto_queued.
+    const sure = handleDetections([{ ...detection(16), auto_queued: false }])
+    pending.get(16)!(verse(16))
+    await sure
+    const unsure = handleDetections([{ ...detection(17), confidence: 0.6, auto_queued: true }])
+    pending.get(17)!(verse(17))
+    await unsure
+
+    const maybe = Object.fromEntries(island.get().heard.map((h) => [h.title, h.maybe]))
+    expect(maybe).toEqual({ "John 3:16": false, "John 3:17": true })
+  })
+
+  it("doesn't offer a verse Program already shows", async () => {
+    putOnAir({
+      ...BASE,
+      id: "s1",
+      kind: "scripture",
+      reference: "John 3:16",
+      verses: [verse(16)],
+    })
+    const done = handleDetections([detection(16)])
+    pending.get(16)!(verse(16))
+    await done
+    expect(island.get().heard).toEqual([])
+
+    // Blanked, it is no longer on air, so it is offered.
+    useBroadcastStore.setState({ program: null })
+    const again = handleDetections([detection(16)])
+    pending.get(16)!(verse(16))
+    await again
+    expect(heardTitles()).toEqual(["John 3:16"])
   })
 
   it("takes a confident hit live in hands-off mode without asking", async () => {
@@ -176,6 +232,31 @@ describe("handleSongDetections", () => {
       text: "Amazing grace\nhow sweet",
       maybe: true,
     })
+  })
+
+  it("says Maybe for an unsure song even when the backend queued it, and not for a sure one it held back", async () => {
+    await handleSongDetections([song({ autoQueued: false, confidence: 0.95 })])
+    expect(island.get().heard[0]?.maybe).toBe(false)
+    island.reset()
+    await handleSongDetections([song({ autoQueued: true, confidence: 0.6 })])
+    expect(island.get().heard[0]?.maybe).toBe(true)
+  })
+
+  it("doesn't offer the song Program already shows", async () => {
+    putOnAir({
+      ...BASE,
+      id: "h1",
+      kind: "song",
+      songId: 250,
+      hymnalSlug: "sda",
+      number: 250,
+      title: "Amazing Grace",
+      sections: [],
+    })
+    await handleSongDetections([song({})])
+    expect(island.get().heard).toEqual([])
+    await handleSongDetections([song({ hymnalSlug: "popular" })])
+    expect(heardTitles()).toEqual(["Hymn 250"])
   })
 
   it("drops a batch whose transcription stopped while its verse was looked up", async () => {

@@ -54,31 +54,48 @@ export interface IslandState {
   page: number
   /** When the heard card hides, in ms since the epoch. 0 when it is hidden. */
   hidesAt: number
+  /** Errors stay until the operator dismisses them. Newest first. */
+  errors: Notice[]
+  /** The latest short notice, or else the newest busy one. */
   notice: Notice | null
   problem: Problem | null
   /** When listening first started, in ms since the epoch. 0 before that. */
   serviceStart: number
+  /** What the island's status line tells screen readers. */
+  said: string
+  /** The latest warning or error, which screen readers hear straight away. */
+  alarm: string
 }
 
 /** The heard card hides this long after the last thing heard or pressed. */
 export const HEARD_MS = 20_000
 
-/** How long each notice stays up. Busy notices stay until they are done. */
-const NOTICE_MS: Record<NoticeTone, number> = {
+/** The heard card offers at most this many items. Older ones drop off. */
+export const MAX_HEARD = 5
+
+/** Show waits this long after the item on screen changes, so a press meant for the old one can't take the new one. */
+export const SETTLE_MS = 400
+
+/** "Not now" keeps an item off the card for this long, even if it is heard again. */
+export const NOT_NOW_MS = 60_000
+
+/** How long short notices stay up. Errors and busy notices stay until they are done. */
+const NOTICE_MS: Record<"info" | "success" | "warn", number> = {
   info: 4000,
   success: 4000,
-  warn: 6000,
-  error: 10_000,
-  busy: 0,
+  warn: 8000,
 }
 
 const EMPTY: IslandState = {
   heard: [],
   page: 0,
   hidesAt: 0,
+  errors: [],
   notice: null,
   problem: null,
   serviceStart: 0,
+  said: "",
+  alarm: "",
 }
 
 let state = EMPTY
@@ -86,9 +103,23 @@ const listeners = new Set<() => void>()
 let heardTimer: ReturnType<typeof setTimeout> | undefined
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 let noticeCount = 0
+/** The short notice on screen. A busy one shows again once it is gone. */
+let timed: Notice | null = null
+/** Busy notices in the order they started. */
+let busy: Notice[] = []
+/** When the heard item on screen last changed. */
+let shownAt = 0
+/** Keys the operator said "Not now" to, with when that wears off. */
+const notNow = new Map<string, number>()
+
+function onScreen(s: IslandState): string | undefined {
+  return s.heard[s.page]?.key
+}
 
 function set(patch: Partial<IslandState>) {
+  const before = onScreen(state)
   state = { ...state, ...patch }
+  if (onScreen(state) !== before) shownAt = Date.now()
   for (const l of listeners) l()
 }
 
@@ -110,27 +141,74 @@ function dropCurrent() {
   set({ heard, page: Math.min(state.page, heard.length - 1), hidesAt: keepHeard() })
 }
 
+function heardWord(item: Heard): string {
+  return item.maybe ? "Maybe" : "Heard"
+}
+
+/** Put the short notice or the newest busy one in the slot. */
+function showNotice(patch: Partial<IslandState> = {}) {
+  set({ ...patch, notice: timed ?? busy.at(-1) ?? null })
+}
+
+/** Take a notice out of every list it is in. */
+function forget(id: string) {
+  if (timed?.id === id) {
+    clearTimeout(noticeTimer)
+    timed = null
+  }
+  busy = busy.filter((n) => n.id !== id)
+  return state.errors.filter((n) => n.id !== id)
+}
+
+function spoken(n: Notice): string {
+  return n.detail ? `${n.title}. ${n.detail}` : n.title
+}
+
 export const island = {
   get: (): IslandState => state,
 
-  /** Something was heard. It goes in the queue by batch, newest first. */
+  /**
+   * Something was heard. It goes in the queue by batch, newest first. The
+   * item already on screen stays there, so a hit that lands just before Show
+   * can't swap what goes on air. Only the count goes up.
+   */
   hear(item: Heard) {
+    const until = notNow.get(item.key)
+    if (until !== undefined) {
+      if (until > Date.now()) return
+      notNow.delete(item.key)
+    }
+    const shown = onScreen(state)
     const rest = state.heard.filter((h) => h.key !== item.key)
     const at = rest.findIndex((h) => h.seq < item.seq)
-    const heard = at === -1 ? [...rest, item] : [...rest.slice(0, at), item, ...rest.slice(at)]
-    set({ heard, page: 0, hidesAt: keepHeard() })
+    let heard = at === -1 ? [...rest, item] : [...rest.slice(0, at), item, ...rest.slice(at)]
+    if (heard.length > MAX_HEARD) {
+      // Drop the oldest, unless it is the one on screen.
+      const drop = heard.at(-1)?.key === shown ? heard.length - 2 : heard.length - 1
+      heard = heard.filter((_, i) => i !== drop)
+    }
+    const page = Math.max(
+      0,
+      heard.findIndex((h) => h.key === shown),
+    )
+    set({ heard, page, hidesAt: keepHeard(), said: `${heardWord(item)} ${item.title}` })
   },
 
   /** Move the pager by one. Pressing it counts as attention, so the card stays. */
   turn(delta: 1 | -1) {
     const page = state.page + delta
-    if (page < 0 || page >= state.heard.length) return
-    set({ page, hidesAt: keepHeard() })
+    const item = state.heard[page]
+    if (!item) return
+    const said = `${heardWord(item)} ${item.title}, ${page + 1} of ${state.heard.length}`
+    set({ page, hidesAt: keepHeard(), said })
   },
 
-  /** "Not now": drop the item on screen. */
+  /** "Not now": drop the item on screen, and don't offer it again for a minute. */
   dismissHeard() {
-    if (state.heard.length > 0) dropCurrent()
+    const key = onScreen(state)
+    if (key === undefined) return
+    notNow.set(key, Date.now() + NOT_NOW_MS)
+    dropCurrent()
   },
 
   /** Preview the item on screen. Returns false when nothing is heard. */
@@ -142,30 +220,52 @@ export const island = {
     return true
   },
 
-  /** Show the item on screen. Returns false when nothing is heard. */
+  /**
+   * Show the item on screen. Returns false when nothing is heard, or when the
+   * item on screen changed too recently for the operator to have seen it.
+   */
   showHeard(): boolean {
     const item = state.heard[state.page]
-    if (!item) return false
+    if (!item || Date.now() - shownAt < SETTLE_MS) return false
     dropCurrent()
     item.show()
     return true
   },
 
-  /** Put up a notice. One with the same id, or any older one, is replaced. */
+  /**
+   * Put up a notice. One with the same id is replaced. Errors pile up until
+   * dismissed, busy notices wait under short ones, and a short notice replaces
+   * the short one before it.
+   */
   notify(notice: Omit<Notice, "id"> & { id?: string }): string {
     const id = notice.id ?? `notice-${++noticeCount}`
-    clearTimeout(noticeTimer)
-    const ms = NOTICE_MS[notice.tone]
-    if (ms > 0) noticeTimer = setTimeout(() => island.clearNotice(id), ms)
-    set({ notice: { ...notice, id } })
+    const next: Notice = { ...notice, id }
+    let errors = forget(id)
+    if (next.tone === "error") {
+      // The same error again, a speech provider retrying say, moves up instead of piling on.
+      errors = errors.filter((n) => n.title !== next.title || n.detail !== next.detail)
+      showNotice({ errors: [next, ...errors], alarm: spoken(next) })
+    } else if (next.tone === "busy") {
+      busy = [...busy, next]
+      showNotice({ errors, said: spoken(next) })
+    } else {
+      clearTimeout(noticeTimer)
+      timed = next
+      noticeTimer = setTimeout(() => island.clearNotice(id), NOTICE_MS[next.tone])
+      const words = next.tone === "warn" ? { alarm: spoken(next) } : { said: spoken(next) }
+      showNotice({ errors, ...words })
+    }
     return id
   },
 
-  /** Take a notice down, unless a newer one has already replaced it. */
+  /** Take a notice down. Ids are unique, so this never clears a newer one. */
   clearNotice(id: string) {
-    if (state.notice?.id !== id) return
-    clearTimeout(noticeTimer)
-    set({ notice: null })
+    showNotice({ errors: forget(id) })
+  },
+
+  /** Dismiss every error at once. */
+  clearErrors() {
+    set({ errors: [] })
   },
 
   setProblem(problem: Omit<Problem, "open"> | null) {
@@ -186,6 +286,10 @@ export const island = {
   reset() {
     clearTimeout(heardTimer)
     clearTimeout(noticeTimer)
+    timed = null
+    busy = []
+    shownAt = 0
+    notNow.clear()
     state = EMPTY
     for (const l of listeners) l()
   },

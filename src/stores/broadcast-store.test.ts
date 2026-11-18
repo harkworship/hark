@@ -124,6 +124,24 @@ describe("broadcast store preview/program", () => {
     expect(useBroadcastStore.getState().programMedia).toEqual(media)
   })
 
+  it("toggleBlack() holds a running countdown and brings it back with its end time", async () => {
+    const { useBroadcastStore, isHeld } = await import("./broadcast-store")
+    const countdown = {
+      endsAtEpochMs: Date.now() + 300_000,
+      message: "Service starts in",
+      onZero: "black" as const,
+    }
+    useBroadcastStore.getState().startCountdown(countdown)
+
+    useBroadcastStore.getState().toggleBlack()
+    expect(useBroadcastStore.getState().programCountdown).toBeNull()
+    expect(isHeld(useBroadcastStore.getState())).toBe(true)
+
+    useBroadcastStore.getState().toggleBlack()
+    expect(useBroadcastStore.getState().programCountdown).toEqual(countdown)
+    expect(isHeld(useBroadcastStore.getState())).toBe(false)
+  })
+
   it("picks the per-type default theme by content kind", async () => {
     const { useBroadcastStore, pickThemeForKind } = await import("./broadcast-store")
     const [scripture, song] = useBroadcastStore.getState().themes

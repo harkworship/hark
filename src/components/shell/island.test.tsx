@@ -9,8 +9,10 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
-import { island } from "@/engine/island"
+import { HEARD_MS, island, SETTLE_MS, type Heard } from "@/engine/island"
+import { startKeymap } from "@/engine/keymap"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { scheduleActions } from "@/stores/schedule-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { VerseRenderData } from "@/types"
 import { Island } from "./island"
@@ -26,7 +28,20 @@ beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
 })
 
+function mount() {
+  host = document.body.appendChild(document.createElement("div"))
+  root = createRoot(host)
+  act(() => root.render(<Island />))
+}
+
+function unmount() {
+  act(() => root.unmount())
+  host.remove()
+}
+
 beforeEach(() => {
+  // Only the clock is faked, so Show can wait out its settle time.
+  vi.useFakeTimers({ toFake: ["Date"] })
   island.reset()
   useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
   useBroadcastStore.setState({
@@ -37,116 +52,240 @@ beforeEach(() => {
     preBlackProgram: null,
     preBlackMedia: null,
     preBlackSlide: null,
+    preBlackCountdown: null,
   })
-  host = document.body.appendChild(document.createElement("div"))
-  root = createRoot(host)
-  act(() => root.render(<Island />))
+  mount()
 })
 
 afterEach(() => {
-  act(() => root.unmount())
-  host.remove()
+  unmount()
   island.reset()
+  vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
+/** The island portals itself onto the body, so look for it there. */
+const page = () => document.body
+const text = () => page().textContent ?? ""
 const verse = (reference: string): VerseRenderData => ({ reference, segments: [] })
 const button = (name: string) =>
-  [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(name))
+  [...page().querySelectorAll("button")].find((b) => b.textContent?.includes(name))
+const card = () => page().querySelector('[role="group"]')
+const settle = () => vi.setSystemTime(Date.now() + SETTLE_MS)
+
+function item(key: string, seq: number, extra?: Partial<Heard>): Heard {
+  return {
+    key,
+    seq,
+    kind: "verse",
+    title: key,
+    text: "",
+    preview: vi.fn(),
+    show: vi.fn(),
+    ...extra,
+  }
+}
+
+/** Wait for the island's focus watcher, which runs after the DOM changes. */
+const flush = () => act(() => Promise.resolve())
 
 describe("Island", () => {
   it("says whether Hark is listening and offers to start", () => {
-    expect(host.textContent).toContain("Listening")
+    expect(text()).toContain("Listening")
     expect(button("Start listening")).toBeUndefined()
     act(() =>
       useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" }),
     )
-    expect(host.textContent).not.toContain("Listening")
+    expect(text()).not.toContain("Listening")
     expect(button("Start listening")).toBeDefined()
   })
 
+  it("says Reconnecting, not Listening, while the speech provider is down", () => {
+    act(() => useTranscriptStore.setState({ connectionStatus: "disconnected" }))
+    expect(text()).toContain("Reconnecting…")
+    expect(text()).not.toContain("Listening")
+    act(() => useTranscriptStore.setState({ connectionStatus: "error" }))
+    expect(text()).toContain("Reconnecting…")
+    act(() => useTranscriptStore.setState({ connectionStatus: "connected" }))
+    expect(text()).toContain("Listening")
+  })
+
   it("names what is on air, and what is held while the screens are blank", () => {
-    expect(host.textContent).toContain("Off air")
+    expect(text()).toContain("Off air")
     act(() => useBroadcastStore.setState({ program: verse("John 3:16") }))
-    expect(host.textContent).toContain("On airJohn 3:16")
+    expect(text()).toContain("On airJohn 3:16")
     act(() => useBroadcastStore.setState({ program: null, preBlackProgram: verse("John 3:16") }))
-    expect(host.textContent).toContain("Screens blank")
-    expect(host.textContent).toMatch(/John 3:16\s+is held/)
+    expect(text()).toContain("Screens blank")
+    expect(text()).toMatch(/John 3:16\s+is held/)
   })
 
   it("opens the heard card and acts on the item on screen", () => {
     const show = vi.fn()
-    const preview = vi.fn()
     act(() => {
-      island.hear({
-        key: "a",
-        seq: 1,
-        kind: "verse",
-        title: "John 3:16",
-        text: "For God so loved",
-        preview: vi.fn(),
-        show: vi.fn(),
-      })
-      island.hear({
-        key: "b",
-        seq: 2,
-        kind: "verse",
-        title: "Romans 8:28",
-        tag: "KJV",
-        text: "All things work together",
-        preview,
-        show,
-      })
+      island.hear(item("a", 1, { title: "John 3:16", text: "For God so loved", tag: "KJV", show }))
+      island.hear(item("b", 2, { title: "Romans 8:28", text: "All things work together" }))
     })
 
-    const card = host.querySelector('[role="group"]')!
-    expect(card.getAttribute("aria-label")).toBe("Heard Romans 8:28")
-    expect(card.textContent).toContain("Heard · 1 of 2")
-    expect(card.textContent).toContain("KJV")
-    expect(card.textContent).toContain("Hides in 20 s")
+    // The newer verse only raises the count. John 3:16 stays on screen.
+    expect(card()!.getAttribute("aria-label")).toBe("Heard John 3:16")
+    expect(card()!.textContent).toContain("Heard · 2 of 2")
+    expect(card()!.textContent).toContain("KJV")
+    expect(card()!.textContent).toContain("Hides in 20 s")
 
+    // A press right after the card changed is ignored.
+    act(() => button("Show")!.click())
+    expect(show).not.toHaveBeenCalled()
+    settle()
     act(() => button("Show")!.click())
     expect(show).toHaveBeenCalledOnce()
-    expect(host.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("Heard John 3:16")
-    expect(host.textContent).toContain("Heard just now")
+    expect(card()?.getAttribute("aria-label")).toBe("Heard Romans 8:28")
+    expect(text()).toContain("Heard just now")
 
     act(() => button("Not now")!.click())
-    expect(host.querySelector('[role="group"]')).toBeNull()
+    expect(card()).toBeNull()
   })
 
   it("pages between heard items and marks unsure ones as Maybe", () => {
-    const item = (key: string, seq: number, maybe: boolean) => ({
-      key,
-      seq,
-      kind: "song" as const,
-      title: key,
-      text: "",
-      maybe,
-      preview: vi.fn(),
-      show: vi.fn(),
-    })
     act(() => {
-      island.hear(item("Hymn 250", 1, false))
-      island.hear(item("Amazing Grace", 2, true))
+      island.hear(item("Hymn 250", 1, { kind: "song" }))
+      island.hear(item("Amazing Grace", 2, { kind: "song", maybe: true }))
     })
-    const label = () => host.querySelector('[role="group"]')?.getAttribute("aria-label")
+    const label = () => card()?.getAttribute("aria-label")
     const pager = (name: string) =>
-      host.querySelector(`[aria-label="${name}"]`) as HTMLButtonElement
+      page().querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!
 
-    expect(label()).toBe("Maybe Amazing Grace")
-    expect(pager("Newer").disabled).toBe(true)
-    act(() => pager("Older").click())
     expect(label()).toBe("Heard Hymn 250")
-    expect(host.textContent).toContain("Heard · 2 of 2")
-    expect(pager("Older").disabled).toBe(true)
+    expect(pager("Older").getAttribute("aria-disabled")).toBe("true")
+    act(() => pager("Newer").click())
+    expect(label()).toBe("Maybe Amazing Grace")
+    expect(text()).toContain("Maybe · 1 of 2")
   })
 
-  it("shows an error notice as an alert until it is dismissed", () => {
+  it("keeps a pager button at its end focusable, so Enter on it can't fall through to Take", () => {
+    act(() => {
+      island.hear(item("John 3:16", 1))
+      island.hear(item("Romans 8:28", 2))
+    })
+    const newer = page().querySelector<HTMLButtonElement>('[aria-label="Newer"]')!
+    newer.focus()
+    act(() => newer.click())
+    expect(newer.getAttribute("aria-disabled")).toBe("true")
+    expect(newer.disabled).toBe(false)
+    expect(document.activeElement).toBe(newer)
+    // Pressing it again at its end does nothing.
+    act(() => newer.click())
+    expect(card()?.getAttribute("aria-label")).toBe("Heard Romans 8:28")
+  })
+
+  it("keeps focus in the island when a card closes under it, and swallows the next Enter", async () => {
+    const stop = startKeymap()
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    try {
+      act(() => island.hear(item("John 3:16", 1)))
+      const notNow = button("Not now")!
+      // Tab sets the keymap's mark before focus moves, as in the app.
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+      notNow.focus()
+      const enter = () =>
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+        )
+
+      // The button gets this Enter. Its card closes and focus would drop to the page.
+      enter()
+      act(() => notNow.click())
+      await flush()
+      expect(card()).toBeNull()
+      const home = document.activeElement as HTMLElement
+      expect(home).not.toBe(document.body)
+      expect(page().querySelector('[data-slot="island"]')!.contains(home)).toBe(true)
+
+      enter()
+      expect(take).not.toHaveBeenCalled()
+      enter()
+      expect(take).toHaveBeenCalledOnce()
+    } finally {
+      stop()
+    }
+  })
+
+  it("shows the heard card under an open mic problem, so its time never runs out unseen", () => {
+    act(() => {
+      island.setProblem({ title: "Hark can't hear the sermon", detail: "Nothing heard." })
+      island.hear(item("John 3:16", 1))
+    })
+    expect(text()).toContain("Hark can't hear the sermon")
+    expect(card()?.getAttribute("aria-label")).toBe("Heard John 3:16")
+  })
+
+  it("tells screen readers what was heard in one status line that is always there", () => {
+    const status = page().querySelector('[data-slot="island"] [role="status"]')!
+    expect(status.textContent).toBe("")
+    act(() => island.hear(item("John 3:16", 1)))
+    expect(page().querySelector('[data-slot="island"] [role="status"]')).toBe(status)
+    expect(status.textContent).toBe("Heard John 3:16")
+  })
+
+  it("reads warnings and errors out once, from a line a dialog doesn't hide", () => {
+    const alert = page().querySelector('[data-slot="island"] [role="alert"]')!
+    // Radix dialogs hide the rest of the page from screen readers, except
+    // elements that carry aria-live themselves.
+    expect(alert.getAttribute("aria-live")).toBe("assertive")
+    expect(page().querySelector('[role="status"]')!.getAttribute("aria-live")).toBe("polite")
     act(() => island.notify({ tone: "error", title: "Could not save", detail: "Disk full" }))
-    const alert = host.querySelector('[role="alert"]')!
-    expect(alert.textContent).toContain("Could not save")
-    expect(alert.textContent).toContain("Disk full")
-    act(() => (host.querySelector('[aria-label="Dismiss"]') as HTMLButtonElement).click())
-    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(alert.textContent).toBe("Could not save. Disk full")
+    expect(page().querySelectorAll('[role="alert"]')).toHaveLength(1)
+  })
+
+  it("drains the countdown bar from the time left, even after the card mounts again", () => {
+    act(() => island.hear(item("John 3:16", 1)))
+    const bar = () => page().querySelector<HTMLElement>('[data-slot="island"] .bg-hear')!
+    expect(bar().style.animation).toContain(`hark-countdown ${HEARD_MS}ms linear 0ms`)
+    expect(bar().className).not.toContain("motion-reduce")
+
+    vi.setSystemTime(Date.now() + 5000)
+    unmount()
+    mount()
+    expect(bar().style.animation).toContain(`hark-countdown ${HEARD_MS}ms linear -5000ms`)
+    expect(text()).toContain("Hides in 15 s")
+  })
+
+  it("shows errors in full until each one is dismissed", () => {
+    const long = "The speech provider closed the connection. ".repeat(4).trim()
+    act(() => {
+      island.notify({ tone: "error", title: "Could not save", detail: "Disk full" })
+      island.notify({ tone: "error", title: "Speech provider down", detail: long })
+      island.notify({ tone: "info", title: "Saved" })
+    })
+    const alerts = () => [...page().querySelectorAll('[data-slot="notice"]')]
+    expect(alerts().map((a) => a.textContent)).toEqual([
+      `Speech provider down${long}`,
+      "Could not saveDisk full",
+      "Saved",
+    ])
+    // Nothing is cut down to fit the row.
+    const cut = [...page().querySelectorAll(".truncate")].map((el) => el.textContent)
+    expect(cut.join()).not.toContain("Speech provider")
+
+    act(() => alerts()[0]!.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]')!.click())
+    expect(alerts().map((a) => a.textContent)).toEqual(["Could not saveDisk full", "Saved"])
+  })
+
+  it("sits on the body, above dialogs, and a click on a notice doesn't close the dialog", () => {
+    const section = page().querySelector('[data-slot="island"]')!
+    expect(section.parentElement).toBe(document.body)
+
+    act(() => island.notify({ tone: "error", title: "Could not save" }))
+    const outside = vi.fn()
+    document.addEventListener("pointerdown", outside)
+    try {
+      page()
+        .querySelector('[data-slot="notice"]')!
+        .dispatchEvent(new Event("pointerdown", { bubbles: true }))
+      expect(outside).not.toHaveBeenCalled()
+    } finally {
+      document.removeEventListener("pointerdown", outside)
+    }
   })
 
   it("opens a mic problem with its fix, and hides it down to the status row", () => {
@@ -158,13 +297,13 @@ describe("Island", () => {
         action: { label: "Fix mic", run: fix },
       }),
     )
-    expect(host.textContent).toContain("Mic disconnected")
+    expect(text()).toContain("Mic disconnected")
     act(() => button("Fix mic")!.click())
     expect(fix).toHaveBeenCalledOnce()
 
     act(() => button("Hide")!.click())
-    expect(host.textContent).not.toContain("Hark can't hear the sermon")
+    expect(text()).not.toContain("Hark can't hear the sermon")
     act(() => button("Details")!.click())
-    expect(host.textContent).toContain("Hark can't hear the sermon")
+    expect(text()).toContain("Hark can't hear the sermon")
   })
 })

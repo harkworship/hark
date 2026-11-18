@@ -9,7 +9,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { scheduleActions } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
-import { island } from "./island"
+import { island, SETTLE_MS } from "./island"
 import { startKeymap } from "./keymap"
 
 function press(target: Element, init: KeyboardEventInit) {
@@ -138,6 +138,7 @@ describe("operator keys", () => {
   })
 
   it("shows the heard item on Shift+Enter and never takes Preview with it", () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
     island.reset()
     press(document.body, { code: "Enter", key: "Enter", shiftKey: true })
     expect(take).not.toHaveBeenCalled()
@@ -152,9 +153,14 @@ describe("operator keys", () => {
       preview: vi.fn(),
       show,
     })
+    // Too soon after it came on screen to be meant for it.
+    press(document.body, { code: "Enter", key: "Enter", shiftKey: true })
+    expect(show).not.toHaveBeenCalled()
+    vi.setSystemTime(Date.now() + SETTLE_MS)
     press(document.body, { code: "Enter", key: "Enter", shiftKey: true })
     expect(show).toHaveBeenCalledTimes(1)
     expect(take).not.toHaveBeenCalled()
     island.reset()
+    vi.useRealTimers()
   })
 })

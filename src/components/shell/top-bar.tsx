@@ -22,15 +22,29 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { toggleMode, useMode } from "@/lib/mode"
-import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import markUrl from "@/assets/brand/hark-mark.svg"
 import { Island } from "./island"
 
-const today = new Date().toLocaleDateString([], {
-  weekday: "short",
-  month: "short",
-  day: "numeric",
-})
+function today(): string {
+  return new Date().toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })
+}
+
+/**
+ * Writes today's date into its node and checks it once a minute, so a window
+ * left open overnight shows the right day. It only touches the node when the
+ * day changes.
+ */
+function bindDate(el: HTMLElement | null) {
+  if (!el) return
+  const paint = () => {
+    const date = today()
+    if (el.textContent !== date) el.textContent = date
+  }
+  paint()
+  const timer = setInterval(paint, 60_000)
+  return () => clearInterval(timer)
+}
 
 /**
  * The top of the main window: the mark, the island in the middle, and the
@@ -50,7 +64,7 @@ export function TopBar() {
         <img src={markUrl} alt="" className="size-8 shrink-0" draggable={false} />
         <div className="min-w-0 leading-tight">
           <p className="font-display text-xl font-semibold text-on-canvas">Hark</p>
-          <p className="truncate text-xs font-medium text-on-canvas-muted">{today}</p>
+          <p ref={bindDate} className="truncate text-xs font-medium text-on-canvas-muted" />
         </div>
       </div>
 
@@ -80,20 +94,20 @@ export function TopBar() {
 
 /**
  * A button label that gives way to the icon when the window is too narrow for
- * the island and both sides. Screen readers still get it.
+ * the island and both sides. The labelled buttons need about 350 px, which
+ * the island's 720 px slot leaves only from 1536 px up. Screen readers still
+ * get the label.
  */
-const NARROW_CIRCLE = "max-[1439px]:size-10 max-[1439px]:p-0"
+const NARROW_CIRCLE = "max-[1535px]:size-10 max-[1535px]:p-0"
 
 function Label({ children }: { children: string }) {
-  return <span className="max-[1439px]:sr-only">{children}</span>
+  return <span className="max-[1535px]:sr-only">{children}</span>
 }
 
 /** Blank every screen, or bring back what was on them (the B key does the same). */
 function BlankButton() {
   const onAir = useBroadcastStore(isOnAir)
-  const held = useBroadcastStore(
-    (s) => s.preBlackProgram !== null || s.preBlackMedia !== null || s.preBlackSlide !== null,
-  )
+  const held = useBroadcastStore(isHeld)
   const blank = !onAir && held
 
   return (

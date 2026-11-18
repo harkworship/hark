@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core"
 import { bibleActions } from "@/hooks/use-bible"
 import { useBibleStore } from "@/stores/bible-store"
+import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
-import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { programShows, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
 import type { DetectionResult, ReadingAdvance, Song, SongDetectionResult, Verse } from "@/types"
@@ -76,6 +77,38 @@ function autoTakes(autoQueued: boolean, confidence: number): boolean {
   return autoTake && autoQueued && confidence >= confidenceThreshold
 }
 
+/**
+ * At or above this confidence the heard card says "Heard", below it "Maybe".
+ * It matches the backend's auto-queue threshold, but `auto_queued` itself
+ * can't be used: the backend also clears it for a second hit inside its
+ * cooldown, and a reference said plainly right after another is not in doubt.
+ */
+const SURE = 0.8
+
+/** The schedule item Program is showing right now, if any. */
+function onAir() {
+  const { liveItem } = useScheduleStore.getState()
+  return programShows(useBroadcastStore.getState(), liveItem) ? liveItem : null
+}
+
+/** Program already shows this verse, so offering it again would be noise. */
+function verseOnAir(d: DetectionResult): boolean {
+  const live = onAir()
+  return (
+    live?.kind === "scripture" &&
+    live.verses.some(
+      (v) => v.book_number === d.book_number && v.chapter === d.chapter && v.verse === d.verse,
+    )
+  )
+}
+
+function songOnAir(d: SongDetectionResult): boolean {
+  const live = onAir()
+  return (
+    live?.kind === "song" && live.songId === d.songId && (live.hymnalSlug ?? "sda") === d.hymnalSlug
+  )
+}
+
 function translationTag(translationId: number): string | undefined {
   return useBibleStore.getState().translations.find((t) => t.id === translationId)?.abbreviation
 }
@@ -101,7 +134,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
     if (newest && autoTakes(d.auto_queued, d.confidence)) {
       stageVerse(d, verse)
       scheduleActions.commitLive()
-    } else {
+    } else if (!verseOnAir(d)) {
       island.hear({
         key: `verse:${d.book_number}:${d.chapter}:${d.verse}`,
         seq: batch,
@@ -109,7 +142,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
         title: d.verse_ref,
         tag: translationTag(verse.translation_id),
         text: verse.text,
-        maybe: !d.auto_queued,
+        maybe: d.confidence < SURE,
         preview: () => stageVerse(d, verse),
         show: () => {
           stageVerse(d, verse)
@@ -211,7 +244,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
     if (newest && autoTakes(top.autoQueued, top.confidence)) {
       scheduleActions.cueSong(topSong, 0)
       scheduleActions.commitLive()
-    } else {
+    } else if (!songOnAir(top)) {
       island.hear({
         key: `song:${top.hymnalSlug}:${top.songId}`,
         seq: batch,
@@ -219,7 +252,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
         title: top.number === null ? topSong.title : `Hymn ${top.number}`,
         tag: top.collection,
         text: songQuote(topSong, top.number === null),
-        maybe: !top.autoQueued,
+        maybe: top.confidence < SURE,
         preview: () => scheduleActions.cueSong(topSong, 0),
         show: () => {
           scheduleActions.cueSong(topSong, 0)
