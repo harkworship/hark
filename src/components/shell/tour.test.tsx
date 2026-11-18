@@ -188,6 +188,24 @@ describe("the tour", () => {
     expect(card()!.contains(document.activeElement)).toBe(true)
   })
 
+  it("focuses Next on a card that can take focus", () => {
+    // A real webview won't focus anything under visibility: hidden, so the card
+    // must not use it while it waits to be measured. jsdom focuses it anyway.
+    const hidden: string[] = []
+    const focus = vi.spyOn(HTMLElement.prototype, "focus")
+    focus.mockImplementation(function (this: HTMLElement) {
+      const card = this.closest("[data-tour-card]")
+      if (card?.classList.contains("invisible")) hidden.push(this.textContent ?? "")
+    })
+    try {
+      startFrom("Settings")
+      key("ArrowRight")
+    } finally {
+      focus.mockRestore()
+    }
+    expect(hidden).toEqual([])
+  })
+
   it("won't start while something is on air", () => {
     useBroadcastStore.setState({ program: verse("John 3:16") })
     const { started } = startFrom("Settings")

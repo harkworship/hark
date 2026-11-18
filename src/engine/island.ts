@@ -199,15 +199,10 @@ export const island = {
       if (was) set({ screenLost: null })
       return
     }
-    // The same loss reported again keeps the operator's choice to hide it.
-    const same = was?.screen === lost.screen && was.name === lost.name
-    set({
-      screenLost: {
-        ...lost,
-        lastSent: same ? was.lastSent : lost.lastSent,
-        open: same ? was.open : true,
-      },
-    })
+    // The watch reports the same loss every few seconds. Leave it as it is, so
+    // nothing re-renders and the operator's choice to hide it stays.
+    if (was?.screen === lost.screen && was.name === lost.name) return
+    set({ screenLost: { ...lost, open: true } })
   },
 
   /** Hide the lost screen's details down to the status row, or open them again. */
