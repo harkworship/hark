@@ -232,7 +232,7 @@ export function SongsTab() {
                 className={cn(
                   "flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors",
                   idx === activeSectionIndex
-                    ? "border-glacier-500/60 bg-glacier-500/10"
+                    ? "border-live/60 bg-live/10"
                     : "border-border hover:bg-muted/50",
                 )}
               >
@@ -241,7 +241,7 @@ export function SongsTab() {
                     {section.label}
                   </span>
                   {idx === activeSectionIndex && (
-                    <span className="text-[0.625rem] font-semibold tracking-wider text-glacier-400 uppercase">
+                    <span className="text-[0.625rem] font-semibold tracking-wider text-live uppercase">
                       Live
                     </span>
                   )}

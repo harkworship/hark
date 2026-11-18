@@ -164,7 +164,7 @@ export function PresentationsTab() {
                 className={cn(
                   "flex size-6 items-center justify-center rounded transition-colors",
                   view === value
-                    ? "bg-glacier-500/20 text-glacier-400"
+                    ? "bg-sel text-sel-text"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >

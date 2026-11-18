@@ -39,7 +39,7 @@ export function SlideStrip() {
         data-slot="slide-strip"
         className="flex h-full items-center gap-3 overflow-x-auto rounded-lg border border-border bg-card px-3"
       >
-        <div className="h-[72px] w-32 shrink-0 overflow-hidden rounded-md border border-glacier-500/60 bg-black ring-1 ring-glacier-500/50">
+        <div className="h-[72px] w-32 shrink-0 overflow-hidden rounded-md border border-live/60 bg-black ring-1 ring-live/50">
           {programMedia.kind === "image" ? (
             <img
               src={programMedia.src}
@@ -64,7 +64,7 @@ export function SlideStrip() {
 
         <div className="flex min-w-0 flex-col gap-1.5">
           <div className="flex items-center gap-1.5">
-            <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-glacier-400" />
+            <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-live" />
             <span className="truncate text-xs font-medium text-foreground">
               {programMedia.name}
             </span>
@@ -103,7 +103,7 @@ export function SlideStrip() {
               className={cn(
                 "flex h-[72px] w-40 shrink-0 flex-col gap-1 rounded-md border p-2 text-left transition-colors",
                 isLive
-                  ? "border-glacier-500/60 bg-glacier-500/10 ring-1 ring-glacier-500/50"
+                  ? "border-live/60 bg-live/10 ring-1 ring-live/50"
                   : "border-border hover:bg-muted/50",
               )}
             >
@@ -111,7 +111,7 @@ export function SlideStrip() {
                 <span className="text-[0.5625rem] font-medium tracking-wider text-muted-foreground uppercase">
                   {slide.label}
                 </span>
-                {isLive && <span className="size-1.5 animate-pulse rounded-full bg-glacier-400" />}
+                {isLive && <span className="size-1.5 animate-pulse rounded-full bg-live" />}
               </div>
               {slide.slide ? (
                 <div className="relative flex-1 overflow-hidden rounded bg-black">

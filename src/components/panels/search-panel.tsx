@@ -528,14 +528,14 @@ export function SearchPanel() {
             className={cn(
               "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
               activeTab === "book"
-                ? "border-glacier-500/50 bg-glacier-500/15"
+                ? "border-sel-edge bg-sel text-sel-text"
                 : "border-border text-muted-foreground hover:text-foreground",
             )}
           >
             <BookOpenIcon
               className={cn(
                 "size-3.5",
-                activeTab === "book" ? "text-glacier-400" : "text-muted-foreground",
+                activeTab === "book" ? "text-sel-text" : "text-muted-foreground",
               )}
             />
             Book search
@@ -548,14 +548,14 @@ export function SearchPanel() {
             className={cn(
               "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
               activeTab === "context"
-                ? "border-glacier-500/50 bg-glacier-500/15"
+                ? "border-sel-edge bg-sel text-sel-text"
                 : "border-border bg-background text-muted-foreground hover:text-foreground",
             )}
           >
             <SparklesIcon
               className={cn(
                 "size-3.5",
-                activeTab === "context" ? "text-glacier-400" : "text-muted-foreground",
+                activeTab === "context" ? "text-sel-text" : "text-muted-foreground",
               )}
             />
             Context search
@@ -565,14 +565,14 @@ export function SearchPanel() {
             className={cn(
               "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
               activeTab === "songs"
-                ? "border-glacier-500/50 bg-glacier-500/15"
+                ? "border-sel-edge bg-sel text-sel-text"
                 : "border-border bg-background text-muted-foreground hover:text-foreground",
             )}
           >
             <MusicIcon
               className={cn(
                 "size-3.5",
-                activeTab === "songs" ? "text-glacier-400" : "text-muted-foreground",
+                activeTab === "songs" ? "text-sel-text" : "text-muted-foreground",
               )}
             />
             Hymns
@@ -582,14 +582,14 @@ export function SearchPanel() {
             className={cn(
               "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
               activeTab === "media"
-                ? "border-glacier-500/50 bg-glacier-500/15"
+                ? "border-sel-edge bg-sel text-sel-text"
                 : "border-border bg-background text-muted-foreground hover:text-foreground",
             )}
           >
             <ImageIcon
               className={cn(
                 "size-3.5",
-                activeTab === "media" ? "text-glacier-400" : "text-muted-foreground",
+                activeTab === "media" ? "text-sel-text" : "text-muted-foreground",
               )}
             />
             Media
@@ -599,14 +599,14 @@ export function SearchPanel() {
             className={cn(
               "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
               activeTab === "presentations"
-                ? "border-glacier-500/50 bg-glacier-500/15"
+                ? "border-sel-edge bg-sel text-sel-text"
                 : "border-border bg-background text-muted-foreground hover:text-foreground",
             )}
           >
             <MonitorPlayIcon
               className={cn(
                 "size-3.5",
-                activeTab === "presentations" ? "text-glacier-400" : "text-muted-foreground",
+                activeTab === "presentations" ? "text-sel-text" : "text-muted-foreground",
               )}
             />
             Slides
@@ -656,7 +656,7 @@ export function SearchPanel() {
                         onClick={() => handleQuickVerseClick(verse)}
                         className="flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground"
                       >
-                        <span className="w-6 shrink-0 text-right font-semibold text-primary">
+                        <span className="w-6 shrink-0 text-right font-semibold text-text-3">
                           {verse.verse}
                         </span>
                         <span className="line-clamp-1 flex-1 text-muted-foreground">
@@ -766,7 +766,7 @@ export function SearchPanel() {
           </div>
 
           {selectedVerses.size > 1 && (
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-glacier-500/30 bg-glacier-500/10 px-3 py-2">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-sel-edge/30 bg-sel/10 px-3 py-2">
               <span className="min-w-0 truncate text-xs font-medium text-foreground">
                 {formatPassageReference(currentChapter.filter((v) => selectedVerses.has(v.verse)))}
                 <span className="ml-1.5 text-muted-foreground">· {selectedVerses.size} verses</span>
@@ -806,11 +806,11 @@ export function SearchPanel() {
                         ? selectedVerses.has(verse.verse)
                         : verse.id === effectiveSelectedVerseId
                     )
-                      ? "border border-glacier-500/50 bg-glacier-500/10"
+                      ? "border border-sel-edge/50 bg-sel/10"
                       : "border border-transparent hover:bg-muted/50",
                   )}
                 >
-                  <span className="w-6 shrink-0 text-right text-sm font-semibold text-primary">
+                  <span className="w-6 shrink-0 text-right text-sm font-semibold text-text-3">
                     {verse.verse}
                   </span>
                   <p className="flex-1 text-sm leading-relaxed text-foreground/80">{verse.text}</p>

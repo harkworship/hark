@@ -2,6 +2,7 @@
 import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import { Button } from "./button"
 import { RadioGroup, RadioGroupItem } from "./radio-group"
 import { Slider } from "./slider"
 import { Switch } from "./switch"
@@ -44,6 +45,32 @@ async function key(el: Element, k: string) {
     await new Promise((r) => setTimeout(r, 0))
   })
 }
+
+describe("Button", () => {
+  // Leading-icon padding keys off svg:first-child, which skips text nodes.
+  const leadingIcon = (el: HTMLElement) => el.querySelector("button > svg:first-child")
+
+  it("treats an icon after the label as trailing", () => {
+    const el = render(
+      <Button>
+        Next
+        <svg />
+      </Button>,
+    )
+    expect(leadingIcon(el)).toBeNull()
+    expect(el.textContent).toBe("Next")
+  })
+
+  it("treats an icon before the label as leading", () => {
+    const el = render(
+      <Button>
+        <svg />
+        Back
+      </Button>,
+    )
+    expect(leadingIcon(el)).not.toBeNull()
+  })
+})
 
 describe("Switch", () => {
   it("turns on and off when clicked and reports each change", () => {

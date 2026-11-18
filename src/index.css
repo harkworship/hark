@@ -61,7 +61,7 @@
   --color-sel-muted: var(--mono-selection-text-muted);
   --color-live: #ff3b30;
   --color-live-hover: #ff6259;
-  --color-live-pressed: #e0281e;
+  --color-live-pressed: #e8392f;
   /* Ink, not white: white on live red is only 3.5:1. */
   --color-on-live: #0b0b0b;
   --color-action: #38d6ff;
@@ -139,6 +139,15 @@
   --shadow-hear: 0 0 18px #38d6ff73;
   /* Mono/Focus: a 2px ink gap, then a 4px chalk ring. */
   --shadow-focus: 0 0 0 2px #0b0b0b, 0 0 0 4px #f5f5f5;
+
+  /* Mono motion, from the Figma "Motion" collection. The durations are plain
+     variables in :root, used as duration-(--duration-fast). */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-enter: cubic-bezier(0, 0, 0, 1);
+  --ease-exit: cubic-bezier(0.3, 0, 1, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --default-transition-duration: 140ms;
+  --default-transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }
 
 /* Light: grey canvas, black cards. */
@@ -185,13 +194,18 @@
   --input: #ffffff1f;
   --ring: #f5f5f5;
   --radius: 0.875rem;
+
+  --duration-instant: 80ms;
+  --duration-fast: 140ms;
+  --duration-base: 220ms;
+  --duration-slow: 360ms;
 }
 
 /* Booth: dark canvas for dim rooms. */
 :root[data-mode="booth"] {
   --mono-canvas: #2a2a2a;
   --mono-text-on-canvas: #f5f5f5;
-  --mono-text-on-canvas-muted: #8c8c8c;
+  --mono-text-on-canvas-muted: #999999;
   --mono-border-card: #ffffff3d;
   --mono-control-dark-border: #ffffff3d;
   --mono-selection-fill: #bdbdbd;
@@ -218,10 +232,33 @@
   html.operator body {
     @apply bg-canvas;
   }
-  /* One focus look everywhere: chalk. Controls draw it as shadow-focus. */
+  /* Stay ink, like the native window, until the app has drawn its cards, so
+     a Light start does not flash grey between two blacks. */
+  html.operator body:has(> #root:empty) {
+    background: var(--color-ink);
+  }
+  /* One focus look everywhere: an ink gap, then a chalk ring, so it shows on
+     the grey canvas and on black cards. Controls draw it as shadow-focus. */
   :focus-visible {
-    outline: 2px solid var(--color-chalk);
+    outline: 2px solid var(--ring);
     outline-offset: 2px;
+    box-shadow: 0 0 0 2px var(--color-ink);
+  }
+  /* Pulses and entrances stop for people who ask for less motion. The
+     countdown bar keeps running, because it carries information. */
+  @media (prefers-reduced-motion: reduce) {
+    .animate-pulse,
+    .animate-ping,
+    .animate-spin,
+    .animate-in,
+    .animate-out {
+      animation: none !important;
+    }
+    *,
+    ::before,
+    ::after {
+      transition-duration: 0s !important;
+    }
   }
   /* Native checkboxes take the Mono look with no JS: a 20px box, Glacier
      with an ink mark when checked or mixed. */
