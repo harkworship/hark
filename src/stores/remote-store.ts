@@ -10,16 +10,20 @@ const LOG_LIMIT = 50
 
 /** The phone (HTTP) and control pad (OSC) servers, as Settings shows them. */
 export interface RemoteServers {
-  /** Both servers are being started or stopped. */
+  /** The phone server is being started or stopped. */
   busy: boolean
   running: boolean
   error: string | null
   httpPort: number | null
-  oscPort: number | null
   /** This computer's address on the network. */
   ip: string | null
   phoneUrl: string | null
   qrSvg: string | null
+  /** The control pad server is being started or stopped. */
+  oscBusy: boolean
+  /** Set while the control pad server runs. */
+  oscPort: number | null
+  oscError: string | null
 }
 
 export const SERVERS_OFF: RemoteServers = {
@@ -27,10 +31,12 @@ export const SERVERS_OFF: RemoteServers = {
   running: false,
   error: null,
   httpPort: null,
-  oscPort: null,
   ip: null,
   phoneUrl: null,
   qrSvg: null,
+  oscBusy: false,
+  oscPort: null,
+  oscError: null,
 }
 
 interface RemoteState {

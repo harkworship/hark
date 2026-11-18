@@ -22,7 +22,10 @@ export function wordCount(text: string): number {
 }
 
 let inFlight = false
-/** The transcription session the Sermon toggle started, so turning it off stops only that one. */
+/**
+ * The transcription the Sermon toggle started, so turning it off stops only
+ * that one, even after a mic change moved it to a new session.
+ */
 let owned: number | null = null
 
 async function summarize(force: boolean): Promise<void> {
@@ -81,7 +84,7 @@ export const sermon = {
       // A start already on its way belongs to whoever began it.
       if (!isTranscribing && connectionStatus !== "connecting") {
         void transcription.start()
-        owned = transcription.session()
+        owned = transcription.origin()
       }
       return
     }
@@ -89,7 +92,8 @@ export const sermon = {
     // Stop the session Sermon started, even while it is still connecting, or
     // the late start would leave the microphone on with Sermon off. Once that
     // session has ended, any transcription running now was started by hand.
-    if (owned !== null && owned === transcription.session()) void transcription.stop()
+    const listening = isTranscribing || connectionStatus === "connecting"
+    if (listening && owned !== null && owned === transcription.origin()) void transcription.stop()
     owned = null
   },
 
@@ -136,7 +140,8 @@ export const sermon = {
 /**
  * The rolling summary loop. The timer only exists while the toggle is on and
  * speech is being transcribed for the service. A new transcription clears the
- * old summary. Test mic in Settings is not the service, so it does neither.
+ * old summary, but listening again after a mic change does not. Test mic in
+ * Settings is not the service, so it does neither.
  */
 export function startSermonLoop(): () => void {
   let timer: ReturnType<typeof setInterval> | undefined
@@ -155,8 +160,10 @@ export function startSermonLoop(): () => void {
 
   const offTranscript = useTranscriptStore.subscribe((s, prev) => {
     if (s.isTranscribing === prev.isTranscribing) return
-    // The toggle and the stable deck id survive a reset.
-    if (s.isTranscribing && !transcription.testOnly()) useSermonSummaryStore.getState().reset()
+    // The toggle and the stable deck id survive a reset. A mic change carries
+    // on the same sermon, so it keeps the summary.
+    if (s.isTranscribing && !transcription.testOnly() && !transcription.resumed())
+      useSermonSummaryStore.getState().reset()
     sync()
   })
   const offSermon = useSermonSummaryStore.subscribe((s, prev) => {

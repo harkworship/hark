@@ -10,6 +10,9 @@ use crate::events::{AudioLevelPayload, EVENT_AUDIO_LEVEL};
 use crate::state::{lock_or_recover, AppState};
 use hark_audio::{AudioConfig, AudioFrame, DeviceInfo};
 
+const EVENT_MIC_CHECK_OPENED: &str = "mic_check_opened";
+const EVENT_MIC_CHECK_ENDED: &str = "mic_check_ended";
+
 /// The running mic check, if there is one.
 static MIC_CHECK: Mutex<MicCheck> = Mutex::new(MicCheck { stop: None });
 
@@ -37,12 +40,15 @@ impl MicCheck {
     }
 }
 
-/// List all available audio input devices.
+/// List all available audio input devices. Asking the OS can take a while,
+/// so it runs off the main thread and the window keeps drawing.
 #[tauri::command]
-pub fn get_audio_devices(
-    _state: State<'_, Mutex<AppState>>,
-) -> Result<Vec<DeviceInfo>, String> {
-    hark_audio::device::enumerate_devices().map_err(|e| e.to_string())
+pub async fn get_audio_devices() -> Result<Vec<DeviceInfo>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        hark_audio::device::enumerate_devices().map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Change the mic boost. A running transcription or mic check picks it up on
@@ -59,14 +65,18 @@ pub fn set_mic_gain(state: State<'_, Mutex<AppState>>, gain: f32) {
 ///
 /// Start and stop are both sync commands, so they run in the order the
 /// window sends them and a stop cannot overtake the start before it. The
-/// device opens on the check's own thread, and a mic that fails to open
-/// leaves the meter flat.
+/// device opens on the check's own thread. `check` is the window's id for
+/// this start: `mic_check_opened` carries it once the mic is open, and
+/// `mic_check_ended` when the mic can't open or goes away, but not when the
+/// check is stopped.
 #[tauri::command]
 pub fn start_mic_check(
     app: AppHandle,
     state: State<'_, Mutex<AppState>>,
     device_id: Option<String>,
+    check: Option<u64>,
 ) -> Result<(), String> {
+    let check = check.unwrap_or(0);
     let (gain, stop) = {
         let app_state = lock_or_recover(&state);
         if app_state.audio_active.load(Ordering::SeqCst) {
@@ -92,9 +102,11 @@ pub fn start_mic_check(
                 Ok(capture) => capture,
                 Err(e) => {
                     log::warn!("Mic check could not open the mic: {e}");
+                    let _ = app.emit(EVENT_MIC_CHECK_ENDED, check);
                     return;
                 }
             };
+            let _ = app.emit(EVENT_MIC_CHECK_OPENED, check);
             let mut count: u64 = 0;
             while !stop.load(Ordering::SeqCst) && !lost.load(Ordering::SeqCst) {
                 match frames_rx.recv_timeout(Duration::from_millis(100)) {
@@ -114,6 +126,9 @@ pub fn start_mic_check(
             }
             capture.stop();
             let _ = app.emit(EVENT_AUDIO_LEVEL, AudioLevelPayload { rms: 0.0, peak: 0.0 });
+            if !stop.load(Ordering::SeqCst) {
+                let _ = app.emit(EVENT_MIC_CHECK_ENDED, check);
+            }
         })
         .map(|_| ())
         .map_err(|e| format!("Could not start the mic check: {e}"))

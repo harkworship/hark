@@ -37,9 +37,12 @@ interface SettingsState {
   /** Opt-in: write each session's final transcript fragments to disk
    *  (App Data/transcripts) as raw material for detection tuning. */
   saveTranscripts: boolean
-  /** Phones and control pads on the network may run Hark (HTTP and OSC).
+  /** Phones on the network with the key may run Hark (HTTP).
    *  Not saved: it starts off each time Hark opens. */
   remoteControl: boolean
+  /** Control pads on the network may run Hark (OSC), with no key.
+   *  Not saved: it starts off each time Hark opens. */
+  oscControl: boolean
   /** App-wide fallback transition for content with no theme/slide of its own (e.g. media). */
   defaultTransition: TransitionSpec
   /** Hymnal slug that spoken hymn NUMBERS resolve against ("hymn 250").
@@ -65,6 +68,7 @@ interface SettingsState {
   setSttProvider: (provider: SttProvider) => void
   setSaveTranscripts: (save: boolean) => void
   setRemoteControl: (on: boolean) => void
+  setOscControl: (on: boolean) => void
   setDefaultTransition: (transition: TransitionSpec) => void
   setNumberHymnal: (slug: string) => void
   setAiAcceleration: (mode: "auto" | "cpu") => void
@@ -85,6 +89,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   sttProvider: "whisper",
   saveTranscripts: false,
   remoteControl: false,
+  oscControl: false,
   defaultTransition: DEFAULT_TRANSITION,
   numberHymnal: "sda",
   aiAcceleration: "auto",
@@ -105,6 +110,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setSttProvider: (sttProvider) => set({ sttProvider }),
   setSaveTranscripts: (saveTranscripts) => set({ saveTranscripts }),
   setRemoteControl: (remoteControl) => set({ remoteControl }),
+  setOscControl: (oscControl) => set({ oscControl }),
   setDefaultTransition: (defaultTransition) => set({ defaultTransition }),
   setNumberHymnal: (numberHymnal) => {
     set({ numberHymnal })

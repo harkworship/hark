@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { useAudioStore } from "@/stores/audio-store"
 import { useBibleStore } from "@/stores/bible-store"
+import { closeMicTest } from "@/stores/mic-test-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -28,6 +29,12 @@ let session = 0
 /** The session the mic test started, which only shows words. */
 let testSession: number | null = null
 
+/** A session that carries on the service after a mic change. */
+let resumedSession: number | null = null
+
+/** The session the service started in, which a mic change carries on. */
+let origin = 0
+
 export const transcription = {
   /**
    * The current session. Work that waits on the backend checks it afterwards:
@@ -43,13 +50,28 @@ export const transcription = {
   testOnly: () => testSession === session,
 
   /**
+   * The current session carries on the service from before a mic change, so
+   * it is the same sermon, not a new one.
+   */
+  resumed: () => resumedSession === session,
+
+  /**
+   * The session the current one started as. A mic change starts a new
+   * session for the same service, which keeps this.
+   */
+  origin: () => origin,
+
+  /**
    * Start listening for the service. While Test mic is listening, its
    * session stops and a full one starts.
    */
-  start: (): Promise<void> => begin(false),
+  start: (): Promise<void> => begin("service"),
 
   /** Start listening for Test mic only. See `testOnly`. */
-  startTest: (): Promise<void> => begin(true),
+  startTest: (): Promise<void> => begin("test"),
+
+  /** Start listening for the service again on a new mic. See `resumed`. */
+  resume: (): Promise<void> => begin("resume"),
 
   async stop(): Promise<void> {
     const transcript = useTranscriptStore.getState()
@@ -69,7 +91,8 @@ export const transcription = {
 }
 
 /** Start a session, for the service or for Test mic. */
-async function begin(test: boolean): Promise<void> {
+async function begin(kind: "service" | "test" | "resume"): Promise<void> {
+  const test = kind === "test"
   const busy = () => {
     const t = useTranscriptStore.getState()
     return t.isTranscribing || t.connectionStatus === "connecting"
@@ -80,9 +103,13 @@ async function begin(test: boolean): Promise<void> {
     await transcription.stop()
     if (busy()) return
   }
+  // The service takes over from Test mic, which closes and takes its words with it.
+  if (kind === "service") closeMicTest()
   const transcript = useTranscriptStore.getState()
   const id = ++session
   testSession = test ? id : null
+  resumedSession = kind === "resume" ? id : null
+  if (kind !== "resume") origin = id
   transcript.setConnectionStatus("connecting")
 
   const settings = useSettingsStore.getState()
@@ -93,6 +120,8 @@ async function begin(test: boolean): Promise<void> {
       gain: settings.gain,
       provider: settings.sttProvider,
       logTranscripts: settings.saveTranscripts && !test,
+      // A test only shows words: no voice commands, detection or reading mode.
+      test,
       // Detection events come back tagged with it.
       session: id,
     })
@@ -132,6 +161,7 @@ export function startTranscriptionEvents(): () => void {
     // The provider ended without a stop from here, so nothing is listening now.
     on<string | null>("stt_ended", (error) => {
       session++
+      closeMicTest()
       const t = transcript()
       t.setTranscribing(false)
       t.setPartial("")
@@ -176,9 +206,13 @@ export function startTranscriptionEvents(): () => void {
       }),
     ),
 
-    // "read in NIV", "switch to ESV"
-    on<{ abbreviation: string; translation_id: number }>("translation_command", (data) =>
-      useBibleStore.getState().setActiveTranslation(data.translation_id),
+    // "read in NIV", "switch to ESV". Tagged like detections, and never from Test mic.
+    on<{ session: number; data: { abbreviation: string; translation_id: number } }>(
+      "translation_command",
+      ({ session: heardIn, data }) => {
+        if (heardIn !== session || transcription.testOnly()) return
+        useBibleStore.getState().setActiveTranslation(data.translation_id)
+      },
     ),
   ])
 }

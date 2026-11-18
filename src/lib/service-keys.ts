@@ -95,6 +95,16 @@ export const serviceKeys = {
     return verdict
   },
 
+  /**
+   * Drop every new key that isn't being checked, as Settings closes. A key
+   * already out for checking is still saved if its service accepts it.
+   */
+  cancelDrafts(): void {
+    for (const service of ["deepgram", "openrouter"] as const) {
+      if (useServiceKeys.getState()[service].status !== "checking") put(service, IDLE)
+    }
+  },
+
   /** Forget the saved key. */
   remove(service: KeyService): void {
     save(service, null)

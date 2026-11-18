@@ -9,7 +9,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Slider } from "@/components/ui/slider"
-import { micTest, switchToDefaultMic, useMicTest } from "@/engine/mic"
+import { micTest, switchToDefaultMic, useMicCheck, useMicTest } from "@/engine/mic"
+import { all } from "@/engine/tauri"
 import { litBars } from "@/lib/level"
 import { cn } from "@/lib/utils"
 import { useAudioStore } from "@/stores/audio-store"
@@ -207,10 +208,10 @@ function bindMeter(el: HTMLDivElement | null) {
   if (!el) return
   const bar = el.querySelector<HTMLElement>("[role=meter]")!
   const spans = Array.from(bar.children).filter((c) => c.tagName === "SPAN") as HTMLElement[]
-  const [yes, no] = el.querySelectorAll<HTMLElement>("[data-hearing-status]")
+  const lines = el.querySelectorAll<HTMLElement>("[data-hearing-status]")
   let shown = -1
   let heardAt = -Infinity
-  let hearing = false
+  let said = ""
   const paint = (rms: number) => {
     const lit = litBars(rms, SEGMENTS)
     if (lit >= HEARD) heardAt = performance.now()
@@ -221,20 +222,23 @@ function bindMeter(el: HTMLDivElement | null) {
   }
   // The status only changes when it flips, so it is announced once per change.
   const status = () => {
-    const now = performance.now() - heardAt < HEARD_FOR_MS
-    if (now === hearing) return
-    hearing = now
-    yes.hidden = !now
-    no.hidden = now
+    const now = useMicCheck.getState().failed
+      ? "failed"
+      : performance.now() - heardAt < HEARD_FOR_MS
+        ? "hearing"
+        : "quiet"
+    if (now === said) return
+    said = now
+    lines.forEach((line) => (line.hidden = line.dataset.hearingStatus !== now))
   }
   paint(useAudioStore.getState().level.rms)
   status()
-  const unsubscribe = useAudioStore.subscribe((s) => paint(s.level.rms))
   const timer = window.setInterval(status, 500)
-  return () => {
-    unsubscribe()
-    window.clearInterval(timer)
-  }
+  return all([
+    useAudioStore.subscribe((s) => paint(s.level.rms)),
+    useMicCheck.subscribe(status),
+    () => window.clearInterval(timer),
+  ])
 }
 
 /** The input level as 48 segments, with the zone speech should reach. */
@@ -244,13 +248,29 @@ function MicMeter() {
       <div className="flex items-center justify-between">
         <span className="text-[13px] font-medium text-text-2">Input level</span>
         <span role="status" className="text-[13px] font-semibold">
-          <span data-hearing-status hidden className="flex items-center gap-1.5 text-action">
+          <span
+            data-hearing-status="hearing"
+            hidden
+            className="flex items-center gap-1.5 text-action"
+          >
             <AudioLinesIcon className="size-4" aria-hidden />
             Hearing you
           </span>
-          <span data-hearing-status className="flex items-center gap-1.5 text-warning">
+          <span
+            data-hearing-status="quiet"
+            hidden
+            className="flex items-center gap-1.5 text-warning"
+          >
             <TriangleAlertIcon className="size-4" aria-hidden />
             Not hearing anything
+          </span>
+          <span
+            data-hearing-status="failed"
+            hidden
+            className="flex items-center gap-1.5 text-warning"
+          >
+            <TriangleAlertIcon className="size-4" aria-hidden />
+            Can't open this mic. Trying again.
           </span>
         </span>
       </div>

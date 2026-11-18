@@ -1,25 +1,19 @@
 import { invoke } from "@tauri-apps/api/core"
 import { create } from "zustand"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
+import { closeMicTest, useMicTest } from "@/stores/mic-test-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
-import { all } from "./tauri"
+import { all, on } from "./tauri"
 import { transcription } from "./transcription"
 
-interface MicTestState {
-  /** The test card is showing the words Hark hears. */
-  open: boolean
-  /** Hark started listening for the test, so ending the test stops it. */
-  ownsListening: boolean
-  /** Transcript segments that came before the test, which it does not show. */
-  from: number
-}
+export { useMicTest }
 
-export const useMicTest = create<MicTestState>(() => ({
-  open: false,
-  ownsListening: false,
-  from: 0,
-}))
+/** The mic check behind the level meter could not open the mic, or lost it. */
+export const useMicCheck = create<{ failed: boolean }>(() => ({ failed: false }))
+
+/** How long the mic check waits before it tries a mic that failed again. */
+const RETRY_MS = 2000
 
 /**
  * Test mic in Settings. When Hark is already listening it only shows the
@@ -35,25 +29,37 @@ export const micTest = {
     useMicTest.setState({ open: true, ownsListening: !listening, from: t.segments.length })
     if (listening) return
     await transcription.startTest()
-    // Starting failed and was reported. There is nothing to test.
-    if (!useTranscriptStore.getState().isTranscribing) useMicTest.setState(closed)
+    // Starting failed and was reported. There is nothing to test. A mic change
+    // may already be restarting it, so not listening right now isn't enough.
+    if (useTranscriptStore.getState().connectionStatus === "error") closeMicTest()
   },
 
   async stop(): Promise<void> {
-    const { open, ownsListening, from } = useMicTest.getState()
+    const { open, ownsListening } = useMicTest.getState()
     if (!open) return
-    useMicTest.setState(closed)
-    if (!ownsListening) return
-    useTranscriptStore.setState((s) => ({
-      segments: s.segments.slice(0, from),
-      currentPartial: "",
-    }))
-    // Listening for the service may have taken over from the test since.
-    if (transcription.testOnly()) await transcription.stop()
+    closeMicTest()
+    // In the middle of a mic change nothing is listening, and the change
+    // sees the test has ended and does not start again.
+    if (ownsListening && transcription.testOnly()) await transcription.stop()
   },
 }
 
-const closed: MicTestState = { open: false, ownsListening: false, from: 0 }
+const listening = () => {
+  const t = useTranscriptStore.getState()
+  return t.isTranscribing || t.connectionStatus === "connecting"
+}
+
+/**
+ * A start was already on its way when the mic changed, so it opens the mic
+ * from before. Listening starts again on the new one once it is running.
+ */
+let staleStart = false
+
+/** A new mic choice, or the default mic going away, while Hark is listening. */
+function micChanged(): void {
+  if (useTranscriptStore.getState().isTranscribing) void restartListening()
+  else if (listening()) staleStart = true
+}
 
 /**
  * Keeps the mic in step with Settings, without React effects:
@@ -66,6 +72,9 @@ const closed: MicTestState = { open: false, ownsListening: false, from: 0 }
 export function startMicWatch(): () => void {
   let checking = false
   let device = useSettingsStore.getState().audioDeviceId
+  // Each check gets a number, so the end of one that was replaced is ignored.
+  let check = 0
+  let retry: ReturnType<typeof setTimeout> | undefined
 
   const wantsCheck = () => {
     const d = useSettingsDialogStore.getState()
@@ -78,18 +87,37 @@ export function startMicWatch(): () => void {
     )
   }
 
-  const startCheck = () =>
-    invoke("start_mic_check", { deviceId: useSettingsStore.getState().audioDeviceId }).catch(
-      // A missing mic shows as a flat meter with "Not hearing anything".
-      () => {},
-    )
+  // The mic would not open or went away. Try again, so a mic plugged back in
+  // shows on the meter without leaving the section.
+  const failed = (id: number) => {
+    if (!checking || id !== check) return
+    useMicCheck.setState({ failed: true })
+    clearTimeout(retry)
+    retry = setTimeout(startCheck, RETRY_MS)
+  }
+
+  const startCheck = () => {
+    clearTimeout(retry)
+    const id = ++check
+    void invoke("start_mic_check", {
+      deviceId: useSettingsStore.getState().audioDeviceId,
+      check: id,
+    }).catch(() => failed(id))
+  }
+
+  const endCheck = () => {
+    clearTimeout(retry)
+    check++
+    useMicCheck.setState({ failed: false })
+    void invoke("stop_mic_check").catch(() => {})
+  }
 
   const sync = () => {
     const want = wantsCheck()
     if (want === checking) return
     checking = want
-    if (want) void startCheck()
-    else void invoke("stop_mic_check").catch(() => {})
+    if (want) startCheck()
+    else endCheck()
   }
 
   const leaveTest = () => {
@@ -101,6 +129,10 @@ export function startMicWatch(): () => void {
   void invoke("set_mic_gain", { gain: useSettingsStore.getState().gain }).catch(() => {})
   sync()
   return all([
+    on<number>("mic_check_ended", failed),
+    on<number>("mic_check_opened", (opened) => {
+      if (checking && opened === check) useMicCheck.setState({ failed: false })
+    }),
     useSettingsDialogStore.subscribe(() => {
       leaveTest()
       sync()
@@ -108,16 +140,23 @@ export function startMicWatch(): () => void {
     useTranscriptStore.subscribe((s, prev) => {
       if (s.isTranscribing !== prev.isTranscribing || s.connectionStatus !== prev.connectionStatus)
         sync()
+      if (s.isTranscribing && !prev.isTranscribing && staleStart) {
+        staleStart = false
+        void restartListening()
+      } else if (!listening()) {
+        staleStart = false
+      }
     }),
     useSettingsStore.subscribe((s, prev) => {
       if (s.gain !== prev.gain) void invoke("set_mic_gain", { gain: s.gain }).catch(() => {})
       if (s.audioDeviceId === device) return
       device = s.audioDeviceId
-      if (checking) void startCheck()
-      else if (useTranscriptStore.getState().isTranscribing) void restartListening()
+      if (checking) startCheck()
+      else micChanged()
     }),
     () => {
-      if (checking) void invoke("stop_mic_check").catch(() => {})
+      staleStart = false
+      if (checking) endCheck()
     },
   ])
 }
@@ -135,7 +174,7 @@ async function restartListening(): Promise<void> {
   await stopping
   if (transcription.session() !== stopped) return
   if (test && !useMicTest.getState().ownsListening) return
-  await (test ? transcription.startTest() : transcription.start())
+  await (test ? transcription.startTest() : transcription.resume())
 }
 
 /**
@@ -146,5 +185,5 @@ async function restartListening(): Promise<void> {
 export function switchToDefaultMic(): void {
   const settings = useSettingsStore.getState()
   if (settings.audioDeviceId !== null) settings.setAudioDeviceId(null)
-  else if (useTranscriptStore.getState().isTranscribing) void restartListening()
+  else micChanged()
 }

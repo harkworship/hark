@@ -10,6 +10,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
+import { useMicCheck } from "@/engine/mic"
 import { SETTINGS_SECTIONS, useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useServiceKeys } from "@/lib/service-keys"
 import { useAudioStore } from "@/stores/audio-store"
@@ -146,18 +147,27 @@ describe("SettingsDialog", () => {
     expect(button("Test mic").disabled).toBe(true)
   })
 
-  it("says whether the mic hears anything in a status region that holds both lines", async () => {
+  it("says whether the mic hears anything in a status region that holds every line", async () => {
     useAudioStore.setState({ level: { rms: 0.2, peak: 0.2 } })
     open("audio")
     await act(async () => {})
     const status = dialog()
       .querySelector<HTMLElement>("[role=meter]")!
       .parentElement!.parentElement!.querySelector<HTMLElement>("[role=status]")!
-    const [yes, no] = status.querySelectorAll<HTMLElement>("[data-hearing-status]")
+    const [yes, no, failed] = status.querySelectorAll<HTMLElement>("[data-hearing-status]")
     expect(yes.textContent).toBe("Hearing you")
     expect(yes.hidden).toBe(false)
     expect(no.textContent).toBe("Not hearing anything")
     expect(no.hidden).toBe(true)
+    expect(failed.hidden).toBe(true)
+
+    // The mic check could not open the mic.
+    act(() => useMicCheck.setState({ failed: true }))
+    expect(failed.textContent).toBe("Can't open this mic. Trying again.")
+    expect(failed.hidden).toBe(false)
+    expect(yes.hidden).toBe(true)
+    act(() => useMicCheck.setState({ failed: false }))
+    expect(failed.hidden).toBe(true)
   })
 
   it("names the threshold and mic boost sliders on their thumbs", async () => {
@@ -203,6 +213,24 @@ describe("SettingsDialog", () => {
     expect(dialog().textContent).toContain("Phone or tablet · port 51234")
     expect(dialog().textContent).toContain("192.168.1.20 · port 51235")
     expect(dialog().textContent).toContain("Turns off when Hark closes.")
+  })
+
+  it("gives control pads their own switch that says they use no key", () => {
+    useSettingsStore.setState({ remoteControl: false, oscControl: false })
+    useRemoteStore.setState({ servers: { ...SERVERS_OFF, ip: "192.168.1.20" } })
+    open("remote")
+    expect(dialog().textContent).toContain(
+      "Control pads use no key. While this is on, anything on this network can send Hark commands, not only your pad.",
+    )
+    expect(dialog().textContent).not.toContain("port")
+    act(() => document.getElementById("osc-control")!.click())
+    expect(useSettingsStore.getState()).toMatchObject({ oscControl: true, remoteControl: false })
+
+    act(() =>
+      useRemoteStore.setState({ servers: { ...SERVERS_OFF, ip: "192.168.1.20", oscPort: 8000 } }),
+    )
+    expect(dialog().textContent).toContain("192.168.1.20 · port 8000")
+    expect(dialog().textContent).toContain("Off. Phones and tablets can't control Hark.")
   })
 
   it("closes and opens Screens on the video feed tab", () => {
@@ -271,9 +299,19 @@ describe("Service keys", () => {
     expect(field().value.endsWith("1234")).toBe(true)
   })
 
-  it("removes the saved key and shows the empty field", () => {
+  it("asks before removing the saved key, then shows the empty field", () => {
     open("api-keys")
     act(() => button("Remove key").click())
+    // One click only asks. Keep key sits where Remove key was and takes focus.
+    expect(useSettingsStore.getState().deepgramApiKey).toBe("dg-saved-key-1234")
+    expect(dialog().textContent).toContain("Remove this key?")
+    expect(document.activeElement).toBe(button("Keep key"))
+    act(() => button("Keep key").click())
+    expect(useSettingsStore.getState().deepgramApiKey).toBe("dg-saved-key-1234")
+    expect(hasButton("Remove key")).toBe(true)
+
+    act(() => button("Remove key").click())
+    act(() => button("Remove").click())
     expect(useSettingsStore.getState().deepgramApiKey).toBeNull()
     expect(field().value).toBe("")
     expect(field().readOnly).toBe(false)
@@ -309,6 +347,30 @@ describe("Service keys", () => {
     // With nothing being edited, Esc closes Settings as usual.
     escape(field())
     expect(useSettingsDialogStore.getState().isOpen).toBe(false)
+  })
+
+  it("drops a half-typed key when Settings closes, wherever focus was", () => {
+    open("api-keys")
+    act(() => button("Replace key").click())
+    type(field(), "half a key")
+    act(() => useSettingsDialogStore.getState().closeSettings())
+    expect(useServiceKeys.getState().deepgram).toEqual({ status: "idle", draft: "" })
+  })
+
+  it("lets a key already being checked finish after Settings closes", async () => {
+    let answer: (verdict: string) => void = () => {}
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "check_service_key"
+        ? new Promise<string>((done) => (answer = done))
+        : Promise.resolve(undefined),
+    )
+    open("api-keys")
+    act(() => button("Replace key").click())
+    type(field(), "dg-new-key-5678")
+    act(() => button("Check key").click())
+    act(() => useSettingsDialogStore.getState().closeSettings())
+    await act(async () => answer("ok"))
+    expect(useSettingsStore.getState().deepgramApiKey).toBe("dg-new-key-5678")
   })
 
   it("ignores a paste on the saved key and checks one pasted into a new key", async () => {

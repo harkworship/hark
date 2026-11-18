@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { isOnAir, pickThemeForKind, useBroadcastStore } from "@/stores/broadcast-store"
-import { SERVERS_OFF, useRemoteStore, type RemoteServers } from "@/stores/remote-store"
+import { useRemoteStore, type RemoteServers } from "@/stores/remote-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { all, on } from "./tauri"
@@ -72,50 +72,74 @@ interface RemoteAddress {
 const setServers = (patch: Partial<RemoteServers>) =>
   useRemoteStore.setState((s) => ({ servers: { ...s.servers, ...patch } }))
 
-/** Stop both servers, treating "not running" as done. */
-const stopBoth = () =>
-  Promise.all([invoke("stop_http").catch(() => {}), invoke("stop_osc").catch(() => {})])
+const PHONE_OFF = { running: false, httpPort: null, phoneUrl: null, qrSvg: null }
+
+const readAddress = async () => setServers(await invoke<RemoteAddress>("get_remote_address"))
 
 /**
- * Start or stop both servers to match the Settings switch. Calls run one
- * after another, so a quick off and on cannot leave a server half started.
- * Both servers are stopped first either way: after the window reloads, the
- * ones from before can still be running.
+ * Server starts and stops run one after another, so a quick off and on
+ * cannot leave a server half started.
  */
 let applying: Promise<void> = Promise.resolve()
-function applyRemoteControl(on: boolean): Promise<void> {
-  applying = applying.then(async () => {
-    setServers({ busy: true })
-    await stopBoth()
-    if (!on) {
-      setServers(SERVERS_OFF)
-      return
-    }
-    try {
-      const httpPort = await invoke<number>("start_http", { port: HTTP_PORT })
-      const oscPort = await invoke<number>("start_osc", { port: OSC_PORT })
-      const address = await invoke<RemoteAddress>("get_remote_address")
-      setServers({ ...address, busy: false, running: true, error: null, httpPort, oscPort })
-    } catch (e) {
-      // Whatever did start must not stay open with the switch off.
-      await stopBoth()
-      setServers({ ...SERVERS_OFF, error: String(e) })
-    }
-  })
+function queue(step: () => Promise<void>): Promise<void> {
+  applying = applying.then(step)
   return applying
+}
+
+/**
+ * Start or stop the phone server to match its switch. The server is stopped
+ * first either way: after the window reloads, the one from before can still
+ * be running. When it can't start, the switch goes back off and the error
+ * stays until the switch is turned on again.
+ */
+function applyHttp(on: boolean): Promise<void> {
+  return queue(async () => {
+    setServers(on ? { busy: true, error: null } : { busy: true })
+    await invoke("stop_http").catch(() => {})
+    setServers(PHONE_OFF)
+    if (on) {
+      try {
+        const httpPort = await invoke<number>("start_http", { port: HTTP_PORT })
+        setServers({ running: true, httpPort })
+        await readAddress()
+      } catch (e) {
+        await invoke("stop_http").catch(() => {})
+        setServers({ ...PHONE_OFF, error: String(e) })
+        useSettingsStore.getState().setRemoteControl(false)
+      }
+    }
+    setServers({ busy: false })
+  })
+}
+
+/** Start or stop the control pad server to match its switch, as `applyHttp` does. */
+function applyOsc(on: boolean): Promise<void> {
+  return queue(async () => {
+    setServers(on ? { oscBusy: true, oscError: null } : { oscBusy: true })
+    await invoke("stop_osc").catch(() => {})
+    setServers({ oscPort: null })
+    if (on) {
+      try {
+        setServers({ oscPort: await invoke<number>("start_osc", { port: OSC_PORT }) })
+        // Pads need the address too. Without one, Settings says to connect.
+        await readAddress().catch(() => {})
+      } catch (e) {
+        setServers({ oscPort: null, oscError: String(e) })
+        useSettingsStore.getState().setOscControl(false)
+      }
+    }
+    setServers({ oscBusy: false })
+  })
 }
 
 /** Read the network address again, in case the computer moved networks. */
 function refreshAddress(): Promise<void> {
-  applying = applying.then(async () => {
-    if (!useRemoteStore.getState().servers.running) return
-    try {
-      setServers(await invoke<RemoteAddress>("get_remote_address"))
-    } catch {
-      // The servers stopped on their own. The next switch change starts over.
-    }
+  return queue(async () => {
+    const { running, oscPort } = useRemoteStore.getState().servers
+    if (!running && oscPort === null) return
+    // On failure the old address stays. The next switch change starts over.
+    await readAddress().catch(() => {})
   })
-  return applying
 }
 
 const viewingRemote = () => {
@@ -126,12 +150,14 @@ const viewingRemote = () => {
 /**
  * Remote commands from the OSC and HTTP servers, and the status the HTTP
  * server reports at /api/v1/status. Status is pushed when it changes instead
- * of on a timer. The servers run while Remote control is on in Settings,
- * which starts off each time Hark opens.
+ * of on a timer. Each server runs while its switch in Settings is on, and
+ * both switches start off each time Hark opens.
  */
 export function startRemote(): () => void {
   // Off at launch stops servers left over from before a window reload.
-  void applyRemoteControl(useSettingsStore.getState().remoteControl)
+  const settings = useSettingsStore.getState()
+  void applyHttp(settings.remoteControl)
+  void applyOsc(settings.oscControl)
   let last = ""
   let queued = false
   // One write at a time, so an older status can never land after a newer one.
@@ -176,7 +202,8 @@ export function startRemote(): () => void {
     useBroadcastStore.subscribe(push),
     useScheduleStore.subscribe(push),
     useSettingsStore.subscribe((s, prev) => {
-      if (s.remoteControl !== prev.remoteControl) void applyRemoteControl(s.remoteControl)
+      if (s.remoteControl !== prev.remoteControl) void applyHttp(s.remoteControl)
+      if (s.oscControl !== prev.oscControl) void applyOsc(s.oscControl)
       push()
     }),
     useSettingsDialogStore.subscribe(() => {
@@ -184,7 +211,10 @@ export function startRemote(): () => void {
       if (now && !viewing) void refreshAddress()
       viewing = now
     }),
-    // Queued behind any start still in flight, so that start cannot leave the servers on.
-    () => void applyRemoteControl(false),
+    // Queued behind any start still in flight, so that start cannot leave a server on.
+    () => {
+      void applyHttp(false)
+      void applyOsc(false)
+    },
   ])
 }

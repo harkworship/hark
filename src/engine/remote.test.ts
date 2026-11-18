@@ -83,17 +83,19 @@ describe("remote status", () => {
   })
 })
 
-describe("remote control switch", () => {
+describe("remote control switches", () => {
   const servers = () => useRemoteStore.getState().servers
+  const settings = () => useSettingsStore.getState()
   const address = {
     ip: "192.168.1.20",
     phoneUrl: "http://192.168.1.20:8080/?key=abc",
     qrSvg: "<svg/>",
   }
   const calls = () => mockInvoke.mock.calls.map(([cmd]) => cmd as string)
+  const order = () => calls().filter((c) => c.startsWith("start_") || c.startsWith("stop_"))
 
   beforeEach(() => {
-    useSettingsStore.setState({ remoteControl: false })
+    useSettingsStore.setState({ remoteControl: false, oscControl: false })
     useRemoteStore.setState({ servers: SERVERS_OFF })
     useSettingsDialogStore.setState({ isOpen: false, activeSection: "audio" })
   })
@@ -108,25 +110,56 @@ describe("remote control switch", () => {
     })
   }
 
-  it("starts both servers and shows the phone address when switched on", async () => {
+  it("starts only the phone server and shows its address when the phone switch goes on", async () => {
     answer()
     const stop = startRemote()
     useSettingsStore.setState({ remoteControl: true })
     await flush()
 
+    expect(calls()).not.toContain("start_osc")
     expect(servers()).toMatchObject({
       running: true,
       busy: false,
       error: null,
       httpPort: 8080,
-      oscPort: 8000,
+      oscPort: null,
       phoneUrl: address.phoneUrl,
     })
 
     useSettingsStore.setState({ remoteControl: false })
     await flush()
-    expect(calls()).toEqual(expect.arrayContaining(["stop_http", "stop_osc"]))
-    expect(servers()).toEqual(SERVERS_OFF)
+    expect(calls()).toContain("stop_http")
+    expect(servers()).toMatchObject({ running: false, httpPort: null, phoneUrl: null })
+    stop()
+  })
+
+  it("starts the control pad server only from its own switch, and leaves the phone key alone", async () => {
+    answer()
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+    const before = order().length
+
+    useSettingsStore.setState({ oscControl: true })
+    await flush()
+    // The phone server keeps running with the same key.
+    expect(order().slice(before)).toEqual(["stop_osc", "start_osc"])
+    expect(servers()).toMatchObject({ running: true, oscPort: 8000, ip: address.ip })
+
+    useSettingsStore.setState({ oscControl: false })
+    await flush()
+    expect(order().slice(before)).toEqual(["stop_osc", "start_osc", "stop_osc"])
+    expect(servers()).toMatchObject({ running: true, oscPort: null })
+    stop()
+  })
+
+  it("gives control pads the address with the phone server off", async () => {
+    answer({ get_remote_address: () => ({ ip: address.ip, phoneUrl: null, qrSvg: null }) })
+    const stop = startRemote()
+    useSettingsStore.setState({ oscControl: true })
+    await flush()
+    expect(calls()).not.toContain("start_http")
+    expect(servers()).toMatchObject({ running: false, oscPort: 8000, ip: address.ip })
     stop()
   })
 
@@ -136,6 +169,7 @@ describe("remote control switch", () => {
     await flush()
     expect(calls()).toEqual(expect.arrayContaining(["stop_http", "stop_osc"]))
     expect(calls()).not.toContain("start_http")
+    expect(calls()).not.toContain("start_osc")
     expect(servers()).toEqual(SERVERS_OFF)
     stop()
   })
@@ -143,13 +177,35 @@ describe("remote control switch", () => {
   it("reports the ports the backend chose when the usual ones are taken", async () => {
     answer({ start_http: () => 51234, start_osc: () => 51235 })
     const stop = startRemote()
-    useSettingsStore.setState({ remoteControl: true })
+    useSettingsStore.setState({ remoteControl: true, oscControl: true })
     await flush()
     expect(servers()).toMatchObject({ running: true, httpPort: 51234, oscPort: 51235 })
     stop()
   })
 
-  it("stops both servers when the address cannot be read after they started", async () => {
+  it("turns the phone switch back off and keeps the error when the server can't start", async () => {
+    answer({
+      start_http: () => {
+        throw "port 8080 is in use"
+      },
+    })
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+
+    expect(settings().remoteControl).toBe(false)
+    expect(servers()).toMatchObject({ running: false, busy: false, error: "port 8080 is in use" })
+
+    // Turning it on again tries again and clears the old error.
+    answer()
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+    expect(settings().remoteControl).toBe(true)
+    expect(servers()).toMatchObject({ running: true, error: null })
+    stop()
+  })
+
+  it("stops the phone server and turns its switch off when the address cannot be read", async () => {
     answer({
       get_remote_address: () => {
         throw "no address"
@@ -159,22 +215,50 @@ describe("remote control switch", () => {
     useSettingsStore.setState({ remoteControl: true })
     await flush()
 
-    const order = calls().filter((c) => c.startsWith("start_") || c.startsWith("stop_"))
-    expect(order.slice(-4)).toEqual(["start_http", "start_osc", "stop_http", "stop_osc"])
-    expect(servers()).toEqual({ ...SERVERS_OFF, error: "no address" })
+    expect(order().slice(-3)).toEqual(["start_http", "stop_http", "stop_http"])
+    expect(settings().remoteControl).toBe(false)
+    expect(servers()).toMatchObject({ running: false, httpPort: null, error: "no address" })
+    stop()
+  })
+
+  it("turns the control pad switch back off and keeps the error when it can't start", async () => {
+    answer({
+      start_osc: () => {
+        throw "port 8000 is in use"
+      },
+    })
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true, oscControl: true })
+    await flush()
+
+    expect(settings().oscControl).toBe(false)
+    expect(servers()).toMatchObject({
+      oscBusy: false,
+      oscPort: null,
+      oscError: "port 8000 is in use",
+    })
+    // The phone server is not touched.
+    expect(settings().remoteControl).toBe(true)
+    expect(servers()).toMatchObject({ running: true, error: null })
     stop()
   })
 
   it("stops the servers when the engine stops while they are still starting", async () => {
     answer()
     const stop = startRemote()
-    useSettingsStore.setState({ remoteControl: true })
+    useSettingsStore.setState({ remoteControl: true, oscControl: true })
     stop()
     await flush()
 
-    const order = calls().filter((c) => c.startsWith("start_") || c.startsWith("stop_"))
-    expect(order.slice(-4)).toEqual(["start_http", "start_osc", "stop_http", "stop_osc"])
-    expect(servers()).toEqual(SERVERS_OFF)
+    expect(order().slice(-6)).toEqual([
+      "stop_http",
+      "start_http",
+      "stop_osc",
+      "start_osc",
+      "stop_http",
+      "stop_osc",
+    ])
+    expect(servers()).toEqual({ ...SERVERS_OFF, ip: address.ip })
   })
 
   it("reads the address again when Settings opens Remote control", async () => {
@@ -210,21 +294,6 @@ describe("remote control switch", () => {
     stop()
   })
 
-  it("stops the HTTP server again when the OSC server cannot start", async () => {
-    answer({
-      start_osc: () => {
-        throw "port 8000 is in use"
-      },
-    })
-    const stop = startRemote()
-    useSettingsStore.setState({ remoteControl: true })
-    await flush()
-
-    expect(calls()).toContain("stop_http")
-    expect(servers()).toEqual({ ...SERVERS_OFF, error: "port 8000 is in use" })
-    stop()
-  })
-
   it("runs a quick off and on in order", async () => {
     answer()
     const stop = startRemote()
@@ -234,24 +303,18 @@ describe("remote control switch", () => {
     await flush()
     await flush()
 
-    const order = calls().filter((c) => c.startsWith("start_") || c.startsWith("stop_"))
-    expect(order).toEqual([
-      // Launch, with the switch off.
+    expect(order()).toEqual([
+      // Launch, with both switches off.
       "stop_http",
       "stop_osc",
       // On.
       "stop_http",
-      "stop_osc",
       "start_http",
-      "start_osc",
       // Off.
       "stop_http",
-      "stop_osc",
       // On again.
       "stop_http",
-      "stop_osc",
       "start_http",
-      "start_osc",
     ])
     expect(servers().running).toBe(true)
     stop()

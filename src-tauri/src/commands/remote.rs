@@ -153,6 +153,9 @@ pub struct HttpRuntime {
     /// starts, so a phone from an earlier run has to scan the code again.
     key: Option<String>,
     status: SharedStatus,
+    /// A start is under way. Claimed together with the running check, so two
+    /// starts can't both get past it while the first is still binding.
+    starting: bool,
 }
 
 impl HttpRuntime {
@@ -162,7 +165,18 @@ impl HttpRuntime {
             bound_port: None,
             key: None,
             status: new_shared_status(),
+            starting: false,
         }
+    }
+
+    /// Claim the server for one start. Fails while it runs or another start
+    /// is out. The caller clears `starting` when its start ends either way.
+    fn reserve(&mut self) -> Result<SharedStatus, String> {
+        if self.handle.is_some() || self.starting {
+            return Err("HTTP API server is already running".into());
+        }
+        self.starting = true;
+        Ok(self.shared_status())
     }
 
     pub fn shared_status(&self) -> SharedStatus {
@@ -194,14 +208,7 @@ pub async fn start_http(
     state: State<'_, Mutex<HttpRuntime>>,
     port: Option<u16>,
 ) -> Result<u16, String> {
-    let (status, already_running) = {
-        let runtime = state.lock().map_err(|e| e.to_string())?;
-        (runtime.shared_status(), runtime.handle.is_some())
-    };
-
-    if already_running {
-        return Err("HTTP API server is already running".into());
-    }
+    let status = state.lock().map_err(|e| e.to_string())?.reserve()?;
 
     let key = new_key();
     let config = HttpConfig {
@@ -211,25 +218,27 @@ pub async fn start_http(
     };
 
     let sink = Arc::new(TauriSink { app });
-    let result = match start_http_server(config.clone(), sink.clone(), status.clone()).await {
-        Ok(result) => result,
+    let started = match start_http_server(config.clone(), sink.clone(), status.clone()).await {
+        Ok(result) => Ok(result),
         Err(e) if config.port != 0 => {
             log::warn!("{e}. Trying a free port instead.");
             start_http_server(HttpConfig { port: 0, ..config }, sink, status)
                 .await
-                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())
         }
-        Err(e) => return Err(e.to_string()),
+        Err(e) => Err(e.to_string()),
     };
 
-    let bound_port = result.bound_port;
-
-    {
+    let bound_port = {
         let mut runtime = state.lock().map_err(|e| e.to_string())?;
+        runtime.starting = false;
+        let result = started?;
+        let bound_port = result.bound_port;
         runtime.handle = Some(result.handle);
         runtime.bound_port = Some(bound_port);
         runtime.key = Some(key);
-    }
+        bound_port
+    };
 
     log::info!("HTTP API server started on port {bound_port}");
     Ok(bound_port)
@@ -311,19 +320,20 @@ pub struct RemoteAddress {
     pub qr_svg: Option<String>,
 }
 
-/// Find the local network address and build the phone link, with the running
-/// HTTP server's port and key, and its QR code.
+/// Find the local network address and, while the HTTP server runs, build the
+/// phone link with its port and key, and its QR code. Control pads need only
+/// the address, so it comes back with the phone server off too.
 #[tauri::command]
 pub fn get_remote_address(state: State<'_, Mutex<HttpRuntime>>) -> Result<RemoteAddress, String> {
-    let (port, key) = {
+    let server = {
         let runtime = state.lock().map_err(|e| e.to_string())?;
-        match (runtime.bound_port, runtime.key.clone()) {
-            (Some(port), Some(key)) => (port, key),
-            _ => return Err("HTTP API server is not running".into()),
-        }
+        runtime.bound_port.zip(runtime.key.clone())
     };
     let ip = local_ip();
-    let phone_url = ip.as_deref().map(|ip| phone_url(ip, port, &key));
+    let phone_url = ip
+        .as_deref()
+        .zip(server)
+        .map(|(ip, (port, key))| phone_url(ip, port, &key));
     let qr_svg = phone_url.as_deref().and_then(qr_svg);
     Ok(RemoteAddress { ip, phone_url, qr_svg })
 }
@@ -352,6 +362,21 @@ fn qr_svg(url: &str) -> Option<String> {
             .light_color(svg::Color("#ffffff"))
             .build(),
     )
+}
+
+#[cfg(test)]
+mod start_tests {
+    use super::HttpRuntime;
+
+    #[test]
+    fn a_second_start_cannot_pass_while_the_first_is_binding() {
+        let mut runtime = HttpRuntime::new();
+        assert!(runtime.reserve().is_ok());
+        assert!(runtime.reserve().is_err());
+        // The first start failed, so the next one may go.
+        runtime.starting = false;
+        assert!(runtime.reserve().is_ok());
+    }
 }
 
 #[cfg(test)]

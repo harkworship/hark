@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { DetectionResult, ReadingAdvance, SongDetectionResult, Verse } from "@/types"
 import { useBibleStore } from "@/stores/bible-store"
+import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -212,20 +213,118 @@ describe("reading mode in hands-off mode", () => {
     confidence: 0.9,
   })
 
-  it("takes two quick verses live only once, inside the cooldown", () => {
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+  beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }))
+  afterEach(() => {
+    vi.clearAllTimers()
+    vi.useRealTimers()
+  })
+
+  /** Move the clock on, running any timers that come due. */
+  const wait = (ms: number) => {
+    now += ms
+    vi.advanceTimersByTime(ms)
+  }
+
+  /** The verse in Preview each time something was taken live. */
+  function takes() {
+    const live: Array<number | undefined> = []
+    vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {
+      live.push(useBibleStore.getState().selectedVerse?.verse)
+    })
+    return live
+  }
+
+  it("takes a verse read inside the cooldown live when the cooldown ends", () => {
+    const live = takes()
     useSettingsStore.setState({ autoTake: true })
     handleReadingAdvance(advance(16))
-    now += 500
+    wait(500)
     handleReadingAdvance(advance(17))
 
-    expect(take).toHaveBeenCalledTimes(1)
-    // The panel still follows the reading.
+    expect(live).toEqual([16])
+    // The panel follows the reading at once.
     expect(useBibleStore.getState().selectedVerse?.verse).toBe(17)
 
-    now += 2500
+    wait(1999)
+    expect(live).toEqual([16])
+    wait(1)
+    expect(live).toEqual([16, 17])
+  })
+
+  it("takes only the newest of several verses read inside the cooldown", () => {
+    const live = takes()
+    useSettingsStore.setState({ autoTake: true })
+    handleReadingAdvance(advance(16))
+    wait(500)
+    handleReadingAdvance(advance(17))
+    wait(500)
     handleReadingAdvance(advance(18))
-    expect(take).toHaveBeenCalledTimes(2)
+    wait(5000)
+
+    expect(live).toEqual([16, 18])
+  })
+
+  it("drops the waiting verse when a newer hit is heard", async () => {
+    const live = takes()
+    useSettingsStore.setState({ autoTake: true })
+    handleReadingAdvance(advance(16))
+    wait(500)
+    handleReadingAdvance(advance(17))
+    const done = handleDetections([detection(20)])
+    pending.get(20)!(verse(20))
+    await done
+    wait(5000)
+
+    expect(live).toEqual([16])
+    expect(heardTitles()).toEqual(["John 3:20"])
+  })
+
+  it("drops the waiting verse when the operator takes something live by hand", () => {
+    const live = takes()
+    useSettingsStore.setState({ autoTake: true })
+    handleReadingAdvance(advance(16))
+    wait(500)
+    handleReadingAdvance(advance(17))
+    useBroadcastStore.setState({ program: { reference: "Psalm 23:1", segments: [] } })
+    wait(5000)
+
+    expect(live).toEqual([16])
+  })
+
+  it("drops the waiting verse when the operator changes Preview", () => {
+    const live = takes()
+    useSettingsStore.setState({ autoTake: true })
+    handleReadingAdvance(advance(16))
+    wait(500)
+    handleReadingAdvance(advance(17))
+    useBibleStore.getState().selectVerse(verse(40))
+    wait(5000)
+
+    expect(live).toEqual([16])
+  })
+
+  it("drops the waiting verse when listening stops", async () => {
+    const live = takes()
+    useSettingsStore.setState({ autoTake: true })
+    handleReadingAdvance(advance(16))
+    wait(500)
+    handleReadingAdvance(advance(17))
+    await transcription.stop()
+    wait(5000)
+
+    expect(live).toEqual([16])
+  })
+
+  it("drops the waiting verse when hands-off mode is turned off", () => {
+    const live = takes()
+    useSettingsStore.setState({ autoTake: true })
+    handleReadingAdvance(advance(16))
+    wait(500)
+    handleReadingAdvance(advance(17))
+    useSettingsStore.setState({ autoTake: false })
+    wait(5000)
+
+    expect(live).toEqual([16])
   })
 
   it("starts the cooldown for a direct hit that comes right after", async () => {

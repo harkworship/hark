@@ -142,6 +142,9 @@ struct Tagged<T> {
 ///
 /// `session` is the frontend's id for this start. Detection events carry it,
 /// so one that arrives after a stop is dropped there.
+///
+/// `test` is set for Test mic in Settings, which only shows the words: no
+/// voice commands, verse detection or reading mode.
 #[expect(clippy::too_many_lines, reason = "pipeline setup is inherently complex")]
 #[expect(
     clippy::too_many_arguments,
@@ -157,7 +160,9 @@ pub async fn start_transcription(
     provider: Option<String>,
     log_transcripts: Option<bool>,
     session: u64,
+    test: Option<bool>,
 ) -> Result<(), String> {
+    let acts = acts_on_speech(test);
     // ── 1. Refuse to start twice ────────────────────────────────────────
     let (stt_active, audio_active, use_gpu_pref, mic_gain) = {
         let mut app_state = lock_or_recover(&state);
@@ -581,7 +586,9 @@ pub async fn start_transcription(
 
                                 // Check translation commands on partials too. It's cheap string matching,
                                 // and switching feels instant instead of waiting for speech_final.
-                                check_translation_command(&event_app, &transcript);
+                                if acts {
+                                    check_translation_command(&event_app, &transcript, session);
+                                }
                                 log::debug!("[EVT] Partial processed in {:?}", t0.elapsed());
                             }
                         }
@@ -620,8 +627,14 @@ pub async fn start_transcription(
                                     },
                                 );
 
+                                // A test only shows the words. With nothing sent on, the
+                                // sentence buffer stays empty and the flush tick sends nothing.
+                                if !acts {
+                                    continue;
+                                }
+
                                 // Translation commands are cheap (<1ms), so check them inline.
-                                check_translation_command(&event_app, &transcript);
+                                check_translation_command(&event_app, &transcript, session);
 
                                 // Detection runs on the worker pool. The consumer moves straight on to the
                                 // next transcript.
@@ -713,6 +726,12 @@ pub async fn start_transcription(
     });
 
     Ok(())
+}
+
+/// Whether a session acts on what it hears. A Test mic run doesn't. Older
+/// frontends send no flag, and their sessions are all real.
+fn acts_on_speech(test: Option<bool>) -> bool {
+    !test.unwrap_or(false)
 }
 
 /// Emit a detection result, tagged with its session, only while that session
@@ -1212,7 +1231,9 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
 }
 
 /// Handle voice translation commands like "read in NIV" or "switch to ESV".
-fn check_translation_command(app: &AppHandle, transcript: &str) {
+/// The event carries the session, so one still on its way after a stop is
+/// dropped by the frontend.
+fn check_translation_command(app: &AppHandle, transcript: &str, session: u64) {
     #[derive(serde::Serialize, Clone)]
     struct TranslationSwitch {
         abbreviation: String,
@@ -1240,10 +1261,16 @@ fn check_translation_command(app: &AppHandle, transcript: &str) {
                     log::info!("[STT] Voice command: switched to {abbrev} (id={})", t.id);
                     drop(app_state);
 
-                    let _ = app.emit("translation_command", TranslationSwitch {
-                        abbreviation: abbrev,
-                        translation_id: t.id,
-                    });
+                    let _ = app.emit(
+                        "translation_command",
+                        Tagged {
+                            session,
+                            data: TranslationSwitch {
+                                abbreviation: abbrev,
+                                translation_id: t.id,
+                            },
+                        },
+                    );
                 }
             }
         }
@@ -1294,6 +1321,13 @@ mod tests {
         })
         .unwrap();
         assert_eq!(json, serde_json::json!({ "session": 7, "data": [1, 2] }));
+    }
+
+    #[test]
+    fn a_mic_test_does_not_act_on_what_it_hears() {
+        assert!(!acts_on_speech(Some(true)));
+        assert!(acts_on_speech(Some(false)));
+        assert!(acts_on_speech(None));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { bibleActions } from "@/hooks/use-bible"
 import { useBibleStore } from "@/stores/bible-store"
+import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -260,15 +261,27 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   }
 }
 
+/** What the room's screens show, to tell whether anything was taken live since. */
+function onScreen() {
+  const b = useBroadcastStore.getState()
+  return [b.program, b.programMedia, b.programSlide, b.programCountdown] as const
+}
+
+/** A verse reading mode moved to inside the cooldown, waiting to go live. */
+let waiting: ReturnType<typeof setTimeout> | undefined
+
 /**
  * Reading mode moved to a new verse: follow it in the Bible panel. Never
  * queues. Hands-off mode takes it live under the same cooldown as any other
- * hit, so a quick run of verses does not flicker the screen.
+ * hit, so a quick run of verses does not flicker the screen. A verse read
+ * inside the cooldown goes live when it ends, unless something newer was
+ * heard, Preview or Live changed by hand, or listening stopped.
  */
 export function handleReadingAdvance(advance: ReadingAdvance): void {
   if (advance.book_number <= 0 || transcription.testOnly()) return
-  heard++
-  bibleActions.selectVerse({
+  clearTimeout(waiting)
+  const seq = ++heard
+  const verse: Verse = {
     id: 0,
     translation_id: useBibleStore.getState().activeTranslationId,
     book_number: advance.book_number,
@@ -277,8 +290,29 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
     chapter: advance.chapter,
     verse: advance.verse,
     text: advance.verse_text,
-  })
-  if (autoTakes(true)) scheduleActions.commitLive()
+  }
+  bibleActions.selectVerse(verse)
+  if (autoTakes(true)) {
+    scheduleActions.commitLive()
+    return
+  }
+  const { autoTake, cooldownMs } = useSettingsStore.getState()
+  if (!autoTake) return
+  const session = transcription.session()
+  const screen = onScreen()
+  waiting = setTimeout(
+    () => {
+      const unchanged =
+        seq === heard &&
+        session === transcription.session() &&
+        useBibleStore.getState().selectedVerse === verse &&
+        onScreen().every((v, i) => v === screen[i])
+      if (!unchanged || !useSettingsStore.getState().autoTake) return
+      lastAutoTake = Date.now()
+      scheduleActions.commitLive()
+    },
+    Math.max(0, lastAutoTake + cooldownMs - Date.now()),
+  )
 }
 
 /**

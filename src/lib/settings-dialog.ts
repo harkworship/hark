@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { create } from "zustand"
 import { useAudioStore } from "@/stores/audio-store"
+import { serviceKeys } from "./service-keys"
 import type { DeviceInfo } from "@/types"
 
 /** The Settings sections, in the order the nav lists them. */
@@ -32,7 +33,11 @@ export const useSettingsDialogStore = create<SettingsDialogState>((set) => ({
     set((state) => ({ isOpen: true, activeSection: section ?? state.activeSection }))
     void refreshDevices()
   },
-  closeSettings: () => set({ isOpen: false }),
+  closeSettings: () => {
+    set({ isOpen: false })
+    // A half-typed key would still be there, unexplained, the next time Settings opens.
+    serviceKeys.cancelDrafts()
+  },
   setActiveSection: (activeSection) => {
     set({ activeSection })
     if (activeSection === "audio") void refreshDevices()

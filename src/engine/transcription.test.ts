@@ -62,7 +62,18 @@ describe("transcription.start", () => {
       provider: "whisper",
       logTranscripts: false,
       session: expect.any(Number),
+      test: false,
     })
+  })
+
+  it("tells the backend a mic test is only a test", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription } = await load()
+    await transcription.startTest()
+    expect(mockInvoke).toHaveBeenCalledWith(
+      "start_transcription",
+      expect.objectContaining({ test: true }),
+    )
   })
 
   it("forwards the Deepgram key when Deepgram is the provider", async () => {
@@ -220,6 +231,30 @@ describe("backend events", () => {
 
     expect(transcript.getState().segments.map((s) => s.text)).toEqual(["in the beginning"])
     expect(transcript.getState().currentPartial).toBe("")
+  })
+
+  it("follows a voice Bible command only from the session it was heard in, never in a mic test", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription, startEvents } = await load()
+    const { useBibleStore } = await import("@/stores/bible-store")
+    const setActiveTranslation = vi.fn()
+    useBibleStore.setState({ setActiveTranslation })
+    startEvents()
+    const say = (session: number) =>
+      handlers.get("translation_command")!({
+        payload: { session, data: { abbreviation: "WEB", translation_id: 2 } },
+      })
+
+    await transcription.start()
+    const service = transcription.session()
+    say(service)
+    expect(setActiveTranslation).toHaveBeenCalledWith(2)
+
+    await transcription.stop()
+    say(service)
+    await transcription.startTest()
+    say(transcription.session())
+    expect(setActiveTranslation).toHaveBeenCalledTimes(1)
   })
 
   it("stops delivering once disposed, even before listen resolves", async () => {

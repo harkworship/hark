@@ -27,13 +27,10 @@ export function RemoteSection() {
       <Card>
         <SwitchRow
           id="remote-control"
-          title="Allow remote control"
+          title="Allow phones and tablets"
           detail={
             <>
-              <p>
-                Phones and tablets that scan the code, and control pads on this Wi-Fi, can run Hark
-                while this is on.
-              </p>
+              <p>Phones and tablets that scan the code can run Hark while this is on.</p>
               <p>They can change verses, themes and what's on the room's screens.</p>
               <p>Turns off when Hark closes.</p>
             </>
@@ -52,25 +49,32 @@ export function RemoteSection() {
           ) : servers.running ? (
             <span className="text-action">On. Scan the code below to connect a phone.</span>
           ) : (
-            <span className="text-text-2">Off. No device can control Hark.</span>
+            <span className="text-text-2">Off. Phones and tablets can't control Hark.</span>
           )}
         </p>
       </Card>
-      {servers.running && <Addresses />}
+      {servers.running && <PhoneAddress />}
+      <ControlPads />
       <Commands />
     </>
   )
 }
 
-function Addresses() {
-  const { ip, phoneUrl, qrSvg, httpPort, oscPort } = useRemoteStore((s) => s.servers)
-  if (!ip || !phoneUrl) {
+function NoNetwork() {
+  return (
+    <p className="flex items-start gap-2 text-sm text-warning">
+      <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
+      This computer isn't on a network, so devices can't reach it. Connect to the Wi-Fi.
+    </p>
+  )
+}
+
+function PhoneAddress() {
+  const { phoneUrl, qrSvg, httpPort } = useRemoteStore((s) => s.servers)
+  if (!phoneUrl) {
     return (
       <Card>
-        <p className="flex items-start gap-2 text-sm text-warning">
-          <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
-          This computer isn't on a network, so devices can't reach it. Connect to the Wi-Fi.
-        </p>
+        <NoNetwork />
       </Card>
     )
   }
@@ -91,28 +95,82 @@ function Addresses() {
           <p className="truncate text-lg font-semibold text-text tabular-nums">{phoneUrl}</p>
           <p className="text-[13px] text-text-2">
             Scan with the phone's camera. The address carries a key, so only phones that scan the
-            code or use this whole address can control the screens. The key changes each time remote
-            control turns on.
+            code or use this whole address can control the screens. The key changes each time this
+            turns on.
           </p>
         </div>
         <CopyButton text={phoneUrl} label="Copy address" />
       </div>
-      <Rule />
-      <div className="flex items-center gap-5">
-        {qrSvg && (
-          <div className="flex w-28 shrink-0" aria-hidden>
-            <LayoutGridIcon className="size-8 text-text-3" />
-          </div>
+    </Card>
+  )
+}
+
+/** OSC has no key, so it gets its own switch and says so. */
+function ControlPads() {
+  const on = useSettingsStore((s) => s.oscControl)
+  const setOn = useSettingsStore((s) => s.setOscControl)
+  const { ip, oscBusy, oscPort, oscError } = useRemoteStore((s) => s.servers)
+
+  return (
+    <Card>
+      <SwitchRow
+        id="osc-control"
+        title="Allow control pads (OSC)"
+        detail={
+          <>
+            <p
+              className={cn(
+                "flex items-start gap-2 font-medium",
+                on ? "text-warning" : "text-text-2",
+              )}
+            >
+              <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
+              Control pads use no key. While this is on, anything on this network can send Hark
+              commands, not only your pad.
+            </p>
+            <p>For Stream Deck, TouchOSC and similar pads. Turns off when Hark closes.</p>
+          </>
+        }
+      >
+        <Switch id="osc-control" checked={on} onCheckedChange={setOn} />
+      </SwitchRow>
+      <p role="status" className="text-[13px] font-medium">
+        {oscError ? (
+          <span className="flex items-start gap-2 text-warning">
+            <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
+            Hark couldn't open control pads: {oscError}
+          </span>
+        ) : oscBusy ? (
+          <span className="text-text-2">{on ? "Turning on…" : "Turning off…"}</span>
+        ) : oscPort !== null ? (
+          <span className="text-action">On. Point your pad at the address below.</span>
+        ) : (
+          <span className="text-text-2">Off. Control pads can't reach Hark.</span>
         )}
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <p className="text-[13px] font-medium text-text-2">Control pad (OSC)</p>
-          <p className="text-lg font-semibold text-text tabular-nums">
-            {ip} · port {oscPort}
-          </p>
-          <p className="text-[13px] text-text-2">For Stream Deck, TouchOSC and similar pads.</p>
-        </div>
-        <CopyButton text={`${ip}:${oscPort}`} label="Copy address and port" variant="outline" />
-      </div>
+      </p>
+      {oscPort !== null && (
+        <>
+          <Rule />
+          {ip ? (
+            <div className="flex items-center gap-5">
+              <LayoutGridIcon className="size-8 shrink-0 text-text-3" aria-hidden />
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <p className="text-[13px] font-medium text-text-2">Control pad (OSC)</p>
+                <p className="text-lg font-semibold text-text tabular-nums">
+                  {ip} · port {oscPort}
+                </p>
+              </div>
+              <CopyButton
+                text={`${ip}:${oscPort}`}
+                label="Copy address and port"
+                variant="outline"
+              />
+            </div>
+          ) : (
+            <NoNetwork />
+          )}
+        </>
+      )}
     </Card>
   )
 }
