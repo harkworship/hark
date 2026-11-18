@@ -24,6 +24,7 @@ import {
   sameRect,
   shift,
 } from "@/desks/model"
+import { refocusAfterEdit } from "@/desks/focus"
 import { say } from "@/desks/said"
 import { activeDesk, desks, shownLayout, useDesks } from "@/desks/store"
 import { cn } from "@/lib/utils"
@@ -112,7 +113,14 @@ function EmptyDesk({ editing }: { editing: boolean }) {
       {editing ? (
         <p className="text-sm text-on-canvas-muted">Use Add piece at the top to start.</p>
       ) : (
-        <Button variant="secondary" onClick={desks.startEdit}>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            desks.startEdit()
+            // This button goes away, so focus moves to Add piece, where the next step is.
+            refocusAfterEdit("[data-add-piece]")
+          }}
+        >
           Edit layout
         </Button>
       )}

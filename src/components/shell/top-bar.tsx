@@ -152,7 +152,7 @@ function AddPiece() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="secondary" className={NARROW_CIRCLE} title="Add piece">
+        <Button variant="secondary" className={NARROW_CIRCLE} title="Add piece" data-add-piece>
           <PlusIcon />
           <Label>Add piece</Label>
         </Button>

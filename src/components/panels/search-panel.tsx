@@ -330,8 +330,14 @@ export function SearchPanel() {
     useBibleStore.getState().setSemanticResults(fuseResults)
   }, [])
 
+  // The last query and translation searched. A hidden piece stays mounted and
+  // its effects run again when it comes back, so this keeps a return to the
+  // desk from searching again for the same thing. Typing clears it.
+  const lastContextSearch = useRef<string | null>(null)
+
   const handleContextSearch = useCallback((query: string) => {
     setContextQuery(query)
+    lastContextSearch.current = null
     if (query.length < 5) {
       contextSearchRequestIdRef.current += 1
       useBibleStore.getState().setSemanticResults([])
@@ -341,7 +347,10 @@ export function SearchPanel() {
   // One debounced search per settled query, tab or translation.
   useEffect(() => {
     if (activeTab !== "context" || contextQuery.length < 5) return
+    const key = `${activeTranslationId}:${contextQuery}`
+    if (lastContextSearch.current === key) return
     const timer = setTimeout(() => {
+      lastContextSearch.current = key
       runContextSearch(contextQuery, activeTranslationId).catch(console.error)
     }, 280)
     return () => clearTimeout(timer)
@@ -374,8 +383,13 @@ export function SearchPanel() {
   const quickBook = autocompleteResult.matchedBook?.book_number
   const quickChapter = autocompleteResult.chapter
   const quickStage = autocompleteResult.stage
+  // The chapter the list holds, so a return to the desk does not load it again.
+  // Cleared when the list closes.
+  const quickLoaded = useRef<string | null>(null)
   useEffect(() => {
     if ((quickStage !== "chapter" && quickStage !== "verse") || !quickBook || !quickChapter) return
+    const key = `${activeTranslationId}:${quickBook}:${quickChapter}`
+    if (quickLoaded.current === key) return
     let stale = false
     invoke<Verse[]>("get_chapter", {
       translationId: activeTranslationId,
@@ -384,6 +398,7 @@ export function SearchPanel() {
     })
       .then((verses) => {
         if (stale) return
+        quickLoaded.current = key
         setQuickVersesList(verses)
         setShowQuickVerses(true)
       })
@@ -444,6 +459,7 @@ export function SearchPanel() {
         }
         setQuickInput("")
         setShowQuickVerses(false)
+        quickLoaded.current = null
         return
       }
 
@@ -451,6 +467,7 @@ export function SearchPanel() {
         e.preventDefault()
         setQuickInput("")
         setShowQuickVerses(false)
+        quickLoaded.current = null
         return
       }
     },
@@ -465,6 +482,7 @@ export function SearchPanel() {
     })
     setQuickInput("")
     setShowQuickVerses(false)
+    quickLoaded.current = null
   }, [])
 
   return (

@@ -427,12 +427,15 @@ export function hydrateDesks(): Promise<void> {
         const id = raw.activeId
         const activeId = saved.some((d) => d.id === id) ? (id as string) : saved[0]!.id
         state = { ...state, desks: saved, activeId }
-        written = snapshot()
         for (const l of listeners) l()
       }
     } catch (e) {
       console.warn("[desks] could not load, using the first-run desks", e)
     } finally {
+      // Count what is on screen as saved, even after a failed or empty load.
+      // Only a real change writes, so a close with no change never puts the
+      // first-run desks over a file that could not be read.
+      written = snapshot()
       hydrated = true
     }
   })()

@@ -17,9 +17,12 @@ function Counter({ label }: { label: string }) {
   const [n, setN] = useState(0)
   renders.set(label, (renders.get(label) ?? 0) + 1)
   return (
-    <button type="button" onClick={() => setN(n + 1)}>
-      {label} {n}
-    </button>
+    <>
+      <button type="button" onClick={() => setN(n + 1)}>
+        {label} {n}
+      </button>
+      <input aria-label={`${label} field`} />
+    </>
   )
 }
 function Plain({ label }: { label: string }) {
@@ -46,8 +49,12 @@ vi.mock("@/components/panels/transcript-panel", () => ({
   TranscriptPanel: () => <Counter label="transcript" />,
 }))
 
+import { TopBar } from "@/components/shell/top-bar"
 import { desks } from "@/desks/store"
 import { island } from "@/engine/island"
+import { startKeymap } from "@/engine/keymap"
+import { scheduleActions } from "@/stores/schedule-store"
+import { useBroadcastStore } from "@/stores/broadcast-store"
 import { DeskView } from "./desk-view"
 
 declare global {
@@ -136,6 +143,50 @@ describe("DeskView", () => {
     act(() => edit.click())
     expect(desks.get().edit).not.toBeNull()
     expect(host.textContent).toContain("Use Add piece at the top to start.")
+  })
+
+  it("moves focus to Add piece when Edit layout on an empty desk goes away", async () => {
+    const bar = createRoot(document.body.appendChild(document.createElement("div")))
+    act(() => bar.render(<TopBar />))
+    act(() => {
+      desks.create("Blank", "empty")
+    })
+    const edit = [...host.querySelectorAll("button")].find((b) => b.textContent === "Edit layout")!
+    edit.focus()
+    act(() => edit.click())
+    await new Promise((r) => requestAnimationFrame(r))
+    expect(document.activeElement).toBe(document.querySelector('button[title="Add piece"]'))
+    act(() => bar.unmount())
+  })
+
+  it("takes focus out of a field when ⌥N moves to a desk without its piece", () => {
+    const stop = startKeymap()
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const toggleBlack = useBroadcastStore.getState().toggleBlack
+    const black = vi.fn<() => void>()
+    useBroadcastStore.setState({ toggleBlack: black })
+    try {
+      const field = byLabel("transcript field") as HTMLInputElement
+      field.focus()
+      // Sermon keeps the transcript, so the field keeps focus.
+      key(field, { code: "Digit3", key: "£", altKey: true })
+      expect(document.activeElement).toBe(field)
+
+      // Worship has no transcript.
+      key(field, { code: "Digit2", key: "™", altKey: true })
+      expect(desks.get().activeId).toBe("worship")
+      expect(shown("transcript")).toBe(false)
+      expect(document.activeElement).not.toBe(field)
+
+      key(document.activeElement as HTMLElement, { code: "Space", key: " " })
+      expect(take).toHaveBeenCalledTimes(1)
+      key(document.activeElement as HTMLElement, { code: "KeyB", key: "b" })
+      expect(black).toHaveBeenCalledTimes(1)
+    } finally {
+      stop()
+      useBroadcastStore.setState({ toggleBlack })
+      vi.restoreAllMocks()
+    }
   })
 
   describe("edit layout", () => {

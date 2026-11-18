@@ -43,12 +43,15 @@ function hymn(id: number, title: string) {
 
 /** A chapter load held until the test lets it go, keyed by book number. */
 const held = new Map<number, Promise<void>>()
+/** Every backend command, in order. */
+const calls = vi.hoisted(() => [] as string[])
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (
     cmd: string,
     args?: { bookNumber: number; chapter: number; translationId: number; query: string },
   ) => {
+    calls.push(cmd === "get_chapter" ? `get_chapter ${args!.bookNumber}:${args!.chapter}` : cmd)
     if (cmd === "list_translations") return [translation(1, "KJV"), translation(2, "ESV")]
     if (cmd === "list_books") return BOOKS
     if (cmd === "get_chapter") {
@@ -119,6 +122,7 @@ beforeEach(() => {
   useScheduleStore.setState({ cuedItem: null, cuedIndex: 0 })
   useSongStore.setState({ results: [], selectedSong: null, selectedHymnal: "sda" })
   held.clear()
+  calls.length = 0
   host = document.body.appendChild(document.createElement("div"))
   root = createRoot(host)
 })
@@ -145,6 +149,15 @@ async function open() {
 function goPlain() {
   act(() => {
     desks.create("Plain", "empty")
+  })
+}
+
+/** Type into a React field. */
+function type(field: HTMLInputElement, value: string) {
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+  act(() => {
+    set.call(field, value)
+    field.dispatchEvent(new Event("input", { bubbles: true }))
   })
 }
 
@@ -315,6 +328,58 @@ describe("Search off the desk", () => {
     expect(field.value).toBe("amazing")
     expect(host.textContent).toContain("Amazing Grace")
     expect(host.textContent).not.toContain("Browse hymn")
+  })
+
+  it("does not search again when it comes back to the same context search", async () => {
+    await open()
+    act(() => tab("Context search").click())
+    const field = host.querySelector<HTMLInputElement>('input[placeholder="Search verse text..."]')!
+    const searches = () => calls.filter((c) => c === "semantic_search").length
+    const wait = () => act(() => new Promise<void>((r) => setTimeout(r, 300)))
+    type(field, "love one another")
+    await wait()
+    expect(searches()).toBe(1)
+
+    goPlain()
+    await settle()
+    act(() => desks.switchTo("main"))
+    await wait()
+    expect(searches()).toBe(1)
+
+    // A short query clears the results, so the same query typed again searches again.
+    type(field, "love")
+    type(field, "love one another")
+    await wait()
+    expect(searches()).toBe(2)
+  })
+
+  it("does not load the quick box chapter again when it comes back", async () => {
+    await open()
+    const quick = host.querySelector<HTMLInputElement>('input[placeholder^="Type: J"]')!
+    // The quick list under the box, not the Book search verses.
+    const listed = () => host.querySelectorAll(".top-full button").length
+    // "John 3" also points the Bible at John 3:1, which loads the chapter once more.
+    const johnLoads = () => calls.filter((c) => c === "get_chapter 43:3").length
+    type(quick, "John 3")
+    await settle()
+    expect(listed()).toBe(20)
+    const loads = johnLoads()
+
+    goPlain()
+    await settle()
+    act(() => desks.switchTo("main"))
+    await settle()
+    expect(johnLoads()).toBe(loads)
+    expect(listed()).toBe(20)
+
+    // Esc closes the list, and typing the same chapter again opens it again.
+    act(() => {
+      quick.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+    })
+    expect(listed()).toBe(0)
+    type(quick, "John 3")
+    await settle()
+    expect(listed()).toBe(20)
   })
 
   it("browses again when the Hymns tab opens with an empty field", async () => {

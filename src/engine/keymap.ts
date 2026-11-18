@@ -2,8 +2,8 @@ import { scheduleActions } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useUiStore } from "@/stores/ui-store"
-import { refocusAfterEdit } from "@/desks/focus"
-import { desks } from "@/desks/store"
+import { dropFocusOffDesk, refocusAfterEdit } from "@/desks/focus"
+import { activeDesk, desks } from "@/desks/store"
 import { island } from "./island"
 
 /**
@@ -78,11 +78,14 @@ function onKeyDown(e: KeyboardEvent): void {
   const alt = e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey
   // ⌥1 to ⌥9 work from a text field too: going to a desk matters more to an
   // operator than typing ¡ or ™ there. Not from an open dialog, or while a
-  // modal one is open.
+  // modal one is open. A field whose piece is not on the new desk loses focus,
+  // so Space and B reach Take and Black.
   const digit = alt ? /^Digit([1-9])$/.exec(e.code) : null
   if (digit && !el?.closest(DIALOGS) && !document.querySelector(MODAL_OPEN)) {
     e.preventDefault()
-    if (!e.repeat) desks.switchToIndex(Number(digit[1]) - 1)
+    if (e.repeat) return
+    desks.switchToIndex(Number(digit[1]) - 1)
+    dropFocusOffDesk(activeDesk(desks.get()).pieces)
     return
   }
 
