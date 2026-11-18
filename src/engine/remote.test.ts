@@ -88,7 +88,7 @@ describe("remote control switches", () => {
   const settings = () => useSettingsStore.getState()
   const address = {
     ip: "192.168.1.20",
-    phoneUrl: "http://192.168.1.20:8080/?key=abc",
+    phoneUrl: "http://192.168.1.20:8080/#key=abc",
     qrSvg: "<svg/>",
   }
   const calls = () => mockInvoke.mock.calls.map(([cmd]) => cmd as string)

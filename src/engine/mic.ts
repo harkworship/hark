@@ -24,9 +24,9 @@ const RETRY_MS = 2000
  */
 export const micTest = {
   async start(): Promise<void> {
-    const t = useTranscriptStore.getState()
-    const listening = t.isTranscribing || t.connectionStatus === "connecting"
-    useMicTest.setState({ open: true, ownsListening: !listening, from: t.segments.length })
+    const listening = transcription.listening()
+    const from = useTranscriptStore.getState().segments.length
+    useMicTest.setState({ open: true, ownsListening: !listening, from })
     if (listening) return
     await transcription.startTest()
     // Starting failed and was reported. There is nothing to test. A mic change
@@ -44,11 +44,6 @@ export const micTest = {
   },
 }
 
-const listening = () => {
-  const t = useTranscriptStore.getState()
-  return t.isTranscribing || t.connectionStatus === "connecting"
-}
-
 /**
  * A start was already on its way when the mic changed, so it opens the mic
  * from before. Listening starts again on the new one once it is running.
@@ -58,7 +53,7 @@ let staleStart = false
 /** A new mic choice, or the default mic going away, while Hark is listening. */
 function micChanged(): void {
   if (useTranscriptStore.getState().isTranscribing) void restartListening()
-  else if (listening()) staleStart = true
+  else if (transcription.starting()) staleStart = true
 }
 
 /**
@@ -78,13 +73,7 @@ export function startMicWatch(): () => void {
 
   const wantsCheck = () => {
     const d = useSettingsDialogStore.getState()
-    const t = useTranscriptStore.getState()
-    return (
-      d.isOpen &&
-      d.activeSection === "audio" &&
-      !t.isTranscribing &&
-      t.connectionStatus !== "connecting"
-    )
+    return d.isOpen && d.activeSection === "audio" && !transcription.listening()
   }
 
   // The mic would not open or went away. Try again, so a mic plugged back in
@@ -140,10 +129,20 @@ export function startMicWatch(): () => void {
     useTranscriptStore.subscribe((s, prev) => {
       if (s.isTranscribing !== prev.isTranscribing || s.connectionStatus !== prev.connectionStatus)
         sync()
-      if (s.isTranscribing && !prev.isTranscribing && staleStart) {
+      if (s.isTranscribing && !prev.isTranscribing) {
+        // The start opened the mic chosen when it began. Start again on the
+        // one chosen since. Wait until every subscriber has seen this start,
+        // so the sermon loop sees the kind of session that began.
+        const moved =
+          staleStart || transcription.device() !== useSettingsStore.getState().audioDeviceId
+        const started = transcription.session()
         staleStart = false
-        void restartListening()
-      } else if (!listening()) {
+        if (moved) {
+          queueMicrotask(() => {
+            if (transcription.session() === started) void restartListening()
+          })
+        }
+      } else if (!s.isTranscribing && !transcription.starting()) {
         staleStart = false
       }
     }),

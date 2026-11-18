@@ -19,7 +19,11 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { useSettingsDialogStore, type SettingsSection } from "@/lib/settings-dialog"
+import {
+  restoreSettingsFocus,
+  useSettingsDialogStore,
+  type SettingsSection,
+} from "@/lib/settings-dialog"
 import { anyRejected, serviceKeys, useServiceKeys, type KeyService } from "@/lib/service-keys"
 import { cn } from "@/lib/utils"
 import { BibleSection } from "./bible-section"
@@ -64,6 +68,10 @@ export function SettingsDialog() {
     >
       <DialogContent
         showCloseButton={false}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault()
+          restoreSettingsFocus()
+        }}
         onEscapeKeyDown={(e) => {
           // Radix sees Esc before the key field does. In a key being edited,
           // Esc drops the edit and leaves Settings open.

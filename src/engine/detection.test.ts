@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { DetectionResult, ReadingAdvance, SongDetectionResult, Verse } from "@/types"
+import type { DetectionResult, ReadingAdvance, Song, SongDetectionResult, Verse } from "@/types"
 import { useBibleStore } from "@/stores/bible-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
@@ -301,6 +301,54 @@ describe("reading mode in hands-off mode", () => {
     wait(5000)
 
     expect(live).toEqual([16])
+  })
+
+  describe("with the real take", () => {
+    const hymn: Song = {
+      id: 1,
+      number: 1,
+      title: "Praise to the Lord",
+      collection: "SDA Hymnal",
+      hymnalSlug: "sda",
+      sections: [{ position: 0, label: "Verse 1", kind: "verse", text: "Praise to the Lord" }],
+    }
+    const onAir = () => useBroadcastStore.getState().program?.reference.replace(/ \(.*\)$/, "")
+
+    beforeEach(() => {
+      useScheduleStore.setState({ cuedItem: null, cuedIndex: 0, liveItem: null })
+      useBroadcastStore.setState({ preview: null, previewMedia: null, previewSlide: null })
+      useBroadcastStore.getState().clearProgram()
+      useSettingsStore.setState({ autoTake: true })
+      handleReadingAdvance(advance(16))
+      wait(500)
+      handleReadingAdvance(advance(17))
+    })
+
+    it("airs the held verse when nothing else was cued", () => {
+      expect(onAir()).toBe("John 3:16")
+      wait(5000)
+      expect(onAir()).toBe("John 3:17")
+    })
+
+    it("does not air a schedule item the operator cued while the verse waited", () => {
+      useScheduleStore.getState().addSong(hymn)
+      scheduleActions.selectItem(useScheduleStore.getState().items[0].id)
+      wait(5000)
+      expect(onAir()).toBe("John 3:16")
+      expect(useScheduleStore.getState().cuedItem?.kind).toBe("song")
+    })
+
+    it("does not air a song the operator cued while the verse waited", () => {
+      scheduleActions.cueSong(hymn, 0)
+      wait(5000)
+      expect(onAir()).toBe("John 3:16")
+    })
+
+    it("does not air Preview after the operator cleared it", () => {
+      useBroadcastStore.getState().setPreview(null)
+      wait(5000)
+      expect(onAir()).toBe("John 3:16")
+    })
   })
 
   it("drops the waiting verse when listening stops", async () => {

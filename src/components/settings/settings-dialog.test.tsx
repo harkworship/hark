@@ -11,7 +11,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { useMicCheck } from "@/engine/mic"
-import { SETTINGS_SECTIONS, useSettingsDialogStore } from "@/lib/settings-dialog"
+import { openSettings, SETTINGS_SECTIONS, useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useServiceKeys } from "@/lib/service-keys"
 import { useAudioStore } from "@/stores/audio-store"
 import { useBibleStore } from "@/stores/bible-store"
@@ -44,8 +44,8 @@ beforeEach(() => {
       Promise.resolve(cmd === "get_audio_devices" ? useAudioStore.getState().devices : undefined),
     )
   useServiceKeys.setState({
-    deepgram: { status: "idle", draft: "" },
-    openrouter: { status: "idle", draft: "" },
+    deepgram: { status: "idle", draft: "", request: 0 },
+    openrouter: { status: "idle", draft: "", request: 0 },
   })
   useSettingsStore.setState({ deepgramApiKey: "dg-saved-key-1234", openrouterApiKey: null })
   useAudioStore.setState({ sourceLost: false, devices: [], level: { rms: 0, peak: 0 } })
@@ -122,6 +122,25 @@ const NAV = [
 ]
 
 describe("SettingsDialog", () => {
+  it("puts focus back on what opened it when Esc closes it", async () => {
+    const opener = document.createElement("button")
+    opener.addEventListener("click", () => openSettings("help"))
+    document.body.appendChild(opener)
+    opener.focus()
+    act(() => opener.click())
+    expect(dialog().contains(document.activeElement)).toBe(true)
+
+    act(() => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      )
+    })
+    await act(() => new Promise((r) => setTimeout(r, 0)))
+    expect(useSettingsDialogStore.getState().isOpen).toBe(false)
+    expect(document.activeElement).toBe(opener)
+    opener.remove()
+  })
+
   it("lists every section in the nav", () => {
     open("audio")
     const names = [...dialog().querySelectorAll("nav button")].map((b) => b.textContent)
@@ -204,13 +223,14 @@ describe("SettingsDialog", () => {
         httpPort: 51234,
         oscPort: 51235,
         ip: "192.168.1.20",
-        phoneUrl: "http://192.168.1.20:51234/?key=abc",
+        phoneUrl: "http://192.168.1.20:51234/#key=abc",
         qrSvg: "<svg/>",
       },
     })
     open("remote")
-    expect(dialog().textContent).toContain("http://192.168.1.20:51234/?key=abc")
+    expect(dialog().textContent).toContain("http://192.168.1.20:51234/#key=abc")
     expect(dialog().textContent).toContain("Phone or tablet · port 51234")
+    expect(dialog().textContent).toContain("use it only on a network you trust")
     expect(dialog().textContent).toContain("192.168.1.20 · port 51235")
     expect(dialog().textContent).toContain("Turns off when Hark closes.")
   })
@@ -285,7 +305,7 @@ describe("Service keys", () => {
     )
 
   it("marks Service keys when a new key was rejected and offers to paste another", () => {
-    useServiceKeys.setState({ deepgram: { status: "rejected", draft: "bad" } })
+    useServiceKeys.setState({ deepgram: { status: "rejected", draft: "bad", request: 0 } })
     open("api-keys")
     const marker = [...dialog().querySelectorAll("nav .sr-only")].map((e) => e.textContent)
     expect(marker).toEqual([", a new key was rejected"])
@@ -354,7 +374,7 @@ describe("Service keys", () => {
     act(() => button("Replace key").click())
     type(field(), "half a key")
     act(() => useSettingsDialogStore.getState().closeSettings())
-    expect(useServiceKeys.getState().deepgram).toEqual({ status: "idle", draft: "" })
+    expect(useServiceKeys.getState().deepgram).toMatchObject({ status: "idle", draft: "" })
   })
 
   it("lets a key already being checked finish after Settings closes", async () => {
@@ -387,19 +407,19 @@ describe("Service keys", () => {
 
   it("drops a clipboard read that finishes after Keep current key", async () => {
     const reads = slowClipboard()
-    useServiceKeys.setState({ deepgram: { status: "rejected", draft: "bad" } })
+    useServiceKeys.setState({ deepgram: { status: "rejected", draft: "bad", request: 0 } })
     open("api-keys")
     act(() => button("Paste new key").click())
     act(() => button("Keep current key").click())
     await act(async () => reads[0]("dg-late-0000"))
-    expect(useServiceKeys.getState().deepgram).toEqual({ status: "idle", draft: "" })
+    expect(useServiceKeys.getState().deepgram).toMatchObject({ status: "idle", draft: "" })
     expect(checks()).toEqual([])
   })
 
   it("uses only the latest of two clipboard reads", async () => {
     const reads = slowClipboard()
     verdict("rejected")
-    useServiceKeys.setState({ deepgram: { status: "rejected", draft: "bad" } })
+    useServiceKeys.setState({ deepgram: { status: "rejected", draft: "bad", request: 0 } })
     open("api-keys")
     act(() => button("Paste new key").click())
     act(() => button("Paste new key").click())

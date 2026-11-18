@@ -267,6 +267,17 @@ function onScreen() {
   return [b.program, b.programMedia, b.programSlide, b.programCountdown] as const
 }
 
+/**
+ * What Preview holds: the cued item and the layers it put there. Every cue
+ * makes a new item and every Preview write replaces these objects, so a
+ * match means nothing was cued or staged since.
+ */
+function inPreview() {
+  const b = useBroadcastStore.getState()
+  const { cuedItem, cuedIndex } = useScheduleStore.getState()
+  return [cuedItem, cuedIndex, b.preview, b.previewMedia, b.previewSlide] as const
+}
+
 /** A verse reading mode moved to inside the cooldown, waiting to go live. */
 let waiting: ReturnType<typeof setTimeout> | undefined
 
@@ -275,7 +286,8 @@ let waiting: ReturnType<typeof setTimeout> | undefined
  * queues. Hands-off mode takes it live under the same cooldown as any other
  * hit, so a quick run of verses does not flicker the screen. A verse read
  * inside the cooldown goes live when it ends, unless something newer was
- * heard, Preview or Live changed by hand, or listening stopped.
+ * heard, anything else was cued into Preview, Live changed by hand, or
+ * listening stopped.
  */
 export function handleReadingAdvance(advance: ReadingAdvance): void {
   if (advance.book_number <= 0 || transcription.testOnly()) return
@@ -300,12 +312,14 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
   if (!autoTake) return
   const session = transcription.session()
   const screen = onScreen()
+  const staged = inPreview()
   waiting = setTimeout(
     () => {
       const unchanged =
         seq === heard &&
         session === transcription.session() &&
         useBibleStore.getState().selectedVerse === verse &&
+        inPreview().every((v, i) => v === staged[i]) &&
         onScreen().every((v, i) => v === screen[i])
       if (!unchanged || !useSettingsStore.getState().autoTake) return
       lastAutoTake = Date.now()

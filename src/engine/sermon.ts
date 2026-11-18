@@ -78,11 +78,11 @@ export const sermon = {
   /** One click listens, transcribes and summarizes. */
   toggle(): void {
     const { enabled, setEnabled } = useSermonSummaryStore.getState()
-    const { isTranscribing, connectionStatus } = useTranscriptStore.getState()
+    const listening = transcription.listening()
     if (!enabled) {
       setEnabled(true)
       // A start already on its way belongs to whoever began it.
-      if (!isTranscribing && connectionStatus !== "connecting") {
+      if (!listening) {
         void transcription.start()
         owned = transcription.origin()
       }
@@ -92,7 +92,6 @@ export const sermon = {
     // Stop the session Sermon started, even while it is still connecting, or
     // the late start would leave the microphone on with Sermon off. Once that
     // session has ended, any transcription running now was started by hand.
-    const listening = isTranscribing || connectionStatus === "connecting"
     if (listening && owned !== null && owned === transcription.origin()) void transcription.stop()
     owned = null
   },

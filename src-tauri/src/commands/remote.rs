@@ -153,9 +153,12 @@ pub struct HttpRuntime {
     /// starts, so a phone from an earlier run has to scan the code again.
     key: Option<String>,
     status: SharedStatus,
-    /// A start is under way. Claimed together with the running check, so two
-    /// starts can't both get past it while the first is still binding.
-    starting: bool,
+    /// The start under way, by number. Claimed together with the running
+    /// check, so two starts can't both get past it while the first is still
+    /// binding. A stop clears it, which cancels that start.
+    starting: Option<u64>,
+    /// How many starts there have been, to number them.
+    starts: u64,
 }
 
 impl HttpRuntime {
@@ -165,18 +168,36 @@ impl HttpRuntime {
             bound_port: None,
             key: None,
             status: new_shared_status(),
-            starting: false,
+            starting: None,
+            starts: 0,
         }
     }
 
-    /// Claim the server for one start. Fails while it runs or another start
-    /// is out. The caller clears `starting` when its start ends either way.
-    fn reserve(&mut self) -> Result<SharedStatus, String> {
-        if self.handle.is_some() || self.starting {
+    /// Claim the server for one start and return its number. Fails while it
+    /// runs or another start is out. The start ends with `finish`.
+    fn reserve(&mut self) -> Result<(u64, SharedStatus), String> {
+        if self.handle.is_some() || self.starting.is_some() {
             return Err("HTTP API server is already running".into());
         }
-        self.starting = true;
-        Ok(self.shared_status())
+        self.starts += 1;
+        self.starting = Some(self.starts);
+        Ok((self.starts, self.shared_status()))
+    }
+
+    /// The bind for start `start` finished. Returns true when the server
+    /// should run. False means a stop came while it was binding, or a newer
+    /// start has the claim, so the caller stops the server it got.
+    fn finish(&mut self, start: u64) -> bool {
+        if self.starting != Some(start) {
+            return false;
+        }
+        self.starting = None;
+        true
+    }
+
+    /// Cancel a start that is still binding. Returns true if there was one.
+    fn cancel(&mut self) -> bool {
+        self.starting.take().is_some()
     }
 
     pub fn shared_status(&self) -> SharedStatus {
@@ -208,7 +229,7 @@ pub async fn start_http(
     state: State<'_, Mutex<HttpRuntime>>,
     port: Option<u16>,
 ) -> Result<u16, String> {
-    let status = state.lock().map_err(|e| e.to_string())?.reserve()?;
+    let (start, status) = state.lock().map_err(|e| e.to_string())?.reserve()?;
 
     let key = new_key();
     let config = HttpConfig {
@@ -231,8 +252,15 @@ pub async fn start_http(
 
     let bound_port = {
         let mut runtime = state.lock().map_err(|e| e.to_string())?;
-        runtime.starting = false;
-        let result = started?;
+        let wanted = runtime.finish(start);
+        let mut result = started?;
+        if !wanted {
+            // Stopped while binding, maybe from a webview that reloaded since.
+            // The switch is off, so this server must not run.
+            result.handle.stop();
+            log::info!("HTTP API server stopped before it finished starting");
+            return Err("HTTP API server was stopped while starting".into());
+        }
         let bound_port = result.bound_port;
         runtime.handle = Some(result.handle);
         runtime.bound_port = Some(bound_port);
@@ -257,6 +285,8 @@ pub async fn stop_http(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), Strin
             log::info!("HTTP API server stopped");
             Ok(())
         }
+        // The start still binding sees this when it finishes and drops its server.
+        None if runtime.cancel() => Ok(()),
         None => Err("HTTP API server is not running".into()),
     }
 }
@@ -338,9 +368,11 @@ pub fn get_remote_address(state: State<'_, Mutex<HttpRuntime>>) -> Result<Remote
     Ok(RemoteAddress { ip, phone_url, qr_svg })
 }
 
-/// The phone page link. The page reads the key from it and sends it back.
+/// The phone page link. The key goes after the `#`, so loading the page does
+/// not send it. The page moves it into the tab's storage, takes it out of
+/// the address and sends it back only in the `X-Hark-Key` header.
 fn phone_url(ip: &str, port: u16, key: &str) -> String {
-    format!("http://{ip}:{port}/?key={key}")
+    format!("http://{ip}:{port}/#key={key}")
 }
 
 /// The address the OS would send from to reach another network. Connecting a
@@ -371,11 +403,29 @@ mod start_tests {
     #[test]
     fn a_second_start_cannot_pass_while_the_first_is_binding() {
         let mut runtime = HttpRuntime::new();
-        assert!(runtime.reserve().is_ok());
+        let (first, _) = runtime.reserve().unwrap();
         assert!(runtime.reserve().is_err());
         // The first start failed, so the next one may go.
-        runtime.starting = false;
+        assert!(runtime.finish(first));
         assert!(runtime.reserve().is_ok());
+    }
+
+    #[test]
+    fn a_stop_while_binding_drops_the_server_that_start_gets() {
+        let mut runtime = HttpRuntime::new();
+        let (first, _) = runtime.reserve().unwrap();
+        assert!(runtime.cancel());
+        // The switch can turn on again before the first bind ends.
+        let (second, _) = runtime.reserve().unwrap();
+        assert!(!runtime.finish(first), "a cancelled start must not install its server");
+        assert!(runtime.reserve().is_err(), "the second start still holds the claim");
+        assert!(runtime.finish(second));
+    }
+
+    #[test]
+    fn a_stop_with_nothing_starting_cancels_nothing() {
+        let mut runtime = HttpRuntime::new();
+        assert!(!runtime.cancel());
     }
 }
 
@@ -387,7 +437,7 @@ mod address_tests {
     fn phone_link_carries_the_key() {
         assert_eq!(
             phone_url("192.168.1.42", 8080, "abc123"),
-            "http://192.168.1.42:8080/?key=abc123"
+            "http://192.168.1.42:8080/#key=abc123"
         );
     }
 

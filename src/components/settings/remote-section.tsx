@@ -96,7 +96,7 @@ function PhoneAddress() {
           <p className="text-[13px] text-text-2">
             Scan with the phone's camera. The address carries a key, so only phones that scan the
             code or use this whole address can control the screens. The key changes each time this
-            turns on.
+            turns on. The connection is not encrypted, so use it only on a network you trust.
           </p>
         </div>
         <CopyButton text={phoneUrl} label="Copy address" />

@@ -35,6 +35,24 @@ let resumedSession: number | null = null
 /** The session the service started in, which a mic change carries on. */
 let origin = 0
 
+/** The session whose start is waiting on the backend. */
+let pending: number | null = null
+
+/** The mic the current session asked the backend to open. */
+let device: string | null = null
+
+/**
+ * Test mic's listening ended and nothing has started since. Words the
+ * backend heard before it stopped can still arrive. They belong to the test,
+ * so they are dropped and never reach the service transcript.
+ */
+let testEnded = false
+
+/** The current session is a test and is ending now. */
+function endingTest(): void {
+  if (transcription.testOnly()) testEnded = true
+}
+
 export const transcription = {
   /**
    * The current session. Work that waits on the backend checks it afterwards:
@@ -61,6 +79,18 @@ export const transcription = {
    */
   origin: () => origin,
 
+  /** The current session's start is still waiting on the backend. */
+  starting: () => pending === session,
+
+  /**
+   * Listening, or a start is on its way. The provider can report it is
+   * connected before the start returns, so this does not go by that status.
+   */
+  listening: () => useTranscriptStore.getState().isTranscribing || pending === session,
+
+  /** The mic the current session opened, or is opening. Null is the system default. */
+  device: () => device,
+
   /**
    * Start listening for the service. While Test mic is listening, its
    * session stops and a full one starts.
@@ -75,6 +105,7 @@ export const transcription = {
 
   async stop(): Promise<void> {
     const transcript = useTranscriptStore.getState()
+    endingTest()
     session++
     try {
       await invoke("stop_transcription")
@@ -93,15 +124,11 @@ export const transcription = {
 /** Start a session, for the service or for Test mic. */
 async function begin(kind: "service" | "test" | "resume"): Promise<void> {
   const test = kind === "test"
-  const busy = () => {
-    const t = useTranscriptStore.getState()
-    return t.isTranscribing || t.connectionStatus === "connecting"
-  }
-  if (busy()) {
+  if (transcription.listening()) {
     // A second click while one start is in flight would race it.
     if (test || !transcription.testOnly()) return
     await transcription.stop()
-    if (busy()) return
+    if (transcription.listening()) return
   }
   // The service takes over from Test mic, which closes and takes its words with it.
   if (kind === "service") closeMicTest()
@@ -110,9 +137,11 @@ async function begin(kind: "service" | "test" | "resume"): Promise<void> {
   testSession = test ? id : null
   resumedSession = kind === "resume" ? id : null
   if (kind !== "resume") origin = id
+  pending = id
   transcript.setConnectionStatus("connecting")
 
   const settings = useSettingsStore.getState()
+  device = settings.audioDeviceId
   try {
     await invoke("start_transcription", {
       apiKey: settings.sttProvider === "deepgram" ? (settings.deepgramApiKey ?? "") : "",
@@ -125,13 +154,18 @@ async function begin(kind: "service" | "test" | "resume"): Promise<void> {
       // Detection events come back tagged with it.
       session: id,
     })
+    if (pending === id) pending = null
     if (id === session) {
+      testEnded = false
       transcript.setTranscribing(true)
       if (!test) island.startService()
     }
   } catch (e) {
+    if (pending === id) pending = null
     if (id !== session) return
     const msg = String(e)
+    // Nothing is listening, so a test opened while this start was on its way has nothing to show.
+    closeMicTest()
     transcript.setConnectionStatus("error")
     if (msg.includes(MISSING_DEEPGRAM_KEY_MARKER)) {
       useUiStore.getState().setKeyPrompt("deepgram")
@@ -160,6 +194,7 @@ export function startTranscriptionEvents(): () => void {
     on("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),
     // The provider ended without a stop from here, so nothing is listening now.
     on<string | null>("stt_ended", (error) => {
+      endingTest()
       session++
       closeMicTest()
       const t = transcript()
@@ -194,8 +229,12 @@ export function startTranscriptionEvents(): () => void {
 
     on<AudioLevel>("audio_level", (level) => useAudioStore.getState().setLevel(level)),
 
-    on<TranscriptPayload>("transcript_partial", (p) => transcript().setPartial(p.text)),
-    on<TranscriptPayload>("transcript_final", (p) =>
+    // Words carry no session yet. Any that come after a test ended are the test's.
+    on<TranscriptPayload>("transcript_partial", (p) => {
+      if (!testEnded) transcript().setPartial(p.text)
+    }),
+    on<TranscriptPayload>("transcript_final", (p) => {
+      if (testEnded) return
       transcript().addSegment({
         id: crypto.randomUUID(),
         text: p.text,
@@ -203,8 +242,8 @@ export function startTranscriptionEvents(): () => void {
         confidence: p.confidence,
         words: [],
         timestamp: Date.now(),
-      }),
-    ),
+      })
+    }),
 
     // "read in NIV", "switch to ESV". Tagged like detections, and never from Test mic.
     on<{ session: number; data: { abbreviation: string; translation_id: number } }>(

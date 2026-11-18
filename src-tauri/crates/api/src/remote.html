@@ -42,8 +42,23 @@
   const air = document.getElementById("air")
   const verse = document.getElementById("verse")
   const msg = document.getElementById("msg")
-  // The link in Hark's QR code carries a key. Hark only takes commands that send it.
-  const key = new URLSearchParams(location.search).get("key") || ""
+  // The link in Hark's QR code carries a key after the #, which the browser
+  // never sends to the server. Hark only takes requests that send it in the
+  // X-Hark-Key header. The page keeps it for this tab and takes it out of the
+  // address, so it is not left in history or in a link shared from here.
+  const linked = new URLSearchParams(location.hash.slice(1)).get("key")
+  if (linked) {
+    try {
+      sessionStorage.setItem("hark-key", linked)
+    } catch {}
+    history.replaceState(null, "", location.pathname)
+  }
+  let key = linked || ""
+  if (!key) {
+    try {
+      key = sessionStorage.getItem("hark-key") || ""
+    } catch {}
+  }
   const headers = { "X-Hark-Key": key }
   const rescan = "Scan the code in Hark's Settings again."
   function locked() {

@@ -14,8 +14,8 @@ import { startTranscriptionEvents, transcription } from "./transcription"
 
 const calls: Array<[string, Record<string, unknown> | undefined]> = []
 const handlers = new Map<string, (e: { payload: unknown }) => void>()
-/** Commands that wait until the test lets them finish. */
-const held = new Map<string, () => void>()
+/** Commands that wait until the test lets them finish, or fail with the error given. */
+const held = new Map<string, (error?: string) => void>()
 /** Commands that fail with this error. */
 const failing = new Map<string, string>()
 
@@ -23,7 +23,11 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: Record<string, unknown>) => {
     calls.push([cmd, args])
     if (failing.has(cmd)) return Promise.reject(failing.get(cmd))
-    if (held.has(cmd)) return new Promise<void>((r) => held.set(cmd, r))
+    if (held.has(cmd)) {
+      return new Promise<void>((resolve, reject) =>
+        held.set(cmd, (error) => (error === undefined ? resolve() : reject(error))),
+      )
+    }
     return Promise.resolve(null)
   },
 }))
@@ -42,14 +46,19 @@ const sent = (cmd: string) => calls.filter(([c]) => c === cmd)
 const words = () => useTranscriptStore.getState().segments.map((s) => s.text)
 const mics = () => sent("start_transcription").map(([, args]) => args?.deviceId)
 
-/** Hold the next start_transcription. Calling the result lets it finish. */
-function holdStart(): () => void {
+/** Hold the next start_transcription. Calling the result lets it finish, or fail with an error. */
+function holdStart(): (error?: string) => void {
   held.set("start_transcription", () => {})
-  return () => {
+  return (error) => {
     const release = held.get("start_transcription")!
     held.delete("start_transcription")
-    release()
+    release(error)
   }
+}
+
+/** The backend sends words heard. They carry no session. */
+function hear(text: string) {
+  handlers.get("transcript_final")!({ payload: { text, is_final: true, confidence: 1 } })
 }
 
 function emit(event: string, data: unknown) {
@@ -195,6 +204,51 @@ describe("Test mic", () => {
     expect(words()).toEqual(["before", "in the beginning"])
   })
 
+  it("drops words that arrive while it stops, and after", async () => {
+    cleanups.push(startTranscriptionEvents())
+    useTranscriptStore.setState({ segments: [segment("before")] })
+    await micTest.start()
+    hear("testing one two")
+    expect(words()).toEqual(["before", "testing one two"])
+
+    held.set("stop_transcription", () => {})
+    const stopping = micTest.stop()
+    hear("late from the test")
+    held.get("stop_transcription")!()
+    await stopping
+    hear("later still")
+    expect(words()).toEqual(["before"])
+
+    // The service that starts next keeps what it hears.
+    await transcription.start()
+    hear("in the beginning")
+    expect(words()).toEqual(["before", "in the beginning"])
+  })
+
+  it("drops words from the test that arrive while the service takes over", async () => {
+    cleanups.push(startTranscriptionEvents())
+    await micTest.start()
+    const release = holdStart()
+    const starting = transcription.start()
+    await tick()
+    hear("late from the test")
+    release()
+    await starting
+    hear("in the beginning")
+    expect(words()).toEqual(["in the beginning"])
+  })
+
+  it("closes when the service start it opened during fails", async () => {
+    const release = holdStart()
+    const starting = transcription.start()
+    await micTest.start()
+    expect(useMicTest.getState()).toMatchObject({ open: true, ownsListening: false })
+
+    release("no mic")
+    await starting
+    expect(useMicTest.getState().open).toBe(false)
+  })
+
   it("closes when listening for it can't start", async () => {
     failing.set("start_transcription", "no mic")
     await micTest.start()
@@ -265,8 +319,40 @@ describe("mic watch", () => {
     expect(useTranscriptStore.getState().isTranscribing).toBe(true)
   })
 
+  it("moves the service to a mic chosen after the provider connected but before the start returned", async () => {
+    useSettingsDialogStore.setState({ isOpen: false })
+    cleanups.push(startTranscriptionEvents(), startMicWatch())
+    const release = holdStart()
+    const starting = transcription.start()
+    handlers.get("stt_connected")!({ payload: null })
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    release()
+    await starting
+    await tick()
+
+    expect(mics()).toEqual(["mic-1", "mic-2"])
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+  })
+
+  it("starts again for Use System default pressed after the provider connected", async () => {
+    useSettingsDialogStore.setState({ isOpen: false })
+    useSettingsStore.setState({ audioDeviceId: null })
+    cleanups.push(startTranscriptionEvents(), startMicWatch())
+    const release = holdStart()
+    const starting = transcription.start()
+    handlers.get("stt_connected")!({ payload: null })
+    switchToDefaultMic()
+    release()
+    await starting
+    await tick()
+
+    expect(mics()).toEqual([null, null])
+  })
+
   it("moves the test to a mic chosen while it was still starting, still as a test", async () => {
-    cleanups.push(startMicWatch())
+    useSermonSummaryStore.setState({ enabled: true, summaryText: "the sermon so far" })
+    // The app starts the mic watch before the sermon loop.
+    cleanups.push(startMicWatch(), startSermonLoop())
     const release = holdStart()
     const starting = micTest.start()
     useSettingsStore.setState({ audioDeviceId: "mic-2" })
@@ -277,6 +363,8 @@ describe("mic watch", () => {
     expect(mics()).toEqual(["mic-1", "mic-2"])
     expect(transcription.testOnly()).toBe(true)
     expect(useMicTest.getState().open).toBe(true)
+    // A test is not a new service, so the summary stays.
+    expect(useSermonSummaryStore.getState().summaryText).toBe("the sermon so far")
   })
 
   it("starts again for Use System default pressed while listening was still starting", async () => {

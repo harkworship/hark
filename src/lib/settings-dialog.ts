@@ -26,10 +26,27 @@ interface SettingsDialogState {
   setActiveSection: (section: SettingsSection) => void
 }
 
-export const useSettingsDialogStore = create<SettingsDialogState>((set) => ({
+/**
+ * What had focus when Settings opened. Settings has no trigger of its own:
+ * the top bar, the island and other dialogs open it. Focus goes back here
+ * when it closes.
+ */
+let opener: HTMLElement | null = null
+
+/** Put focus back where it was when Settings opened, if that is still on the page. */
+export function restoreSettingsFocus(): void {
+  if (opener?.isConnected) opener.focus()
+  opener = null
+}
+
+export const useSettingsDialogStore = create<SettingsDialogState>((set, get) => ({
   isOpen: false,
   activeSection: "audio",
   openSettings: (section) => {
+    if (!get().isOpen) {
+      const focused = document.activeElement
+      opener = focused instanceof HTMLElement ? focused : null
+    }
     set((state) => ({ isOpen: true, activeSection: section ?? state.activeSection }))
     void refreshDevices()
   },
