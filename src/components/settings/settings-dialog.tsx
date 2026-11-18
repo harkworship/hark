@@ -1,0 +1,147 @@
+import type { ComponentType } from "react"
+import {
+  BookOpenIcon,
+  InfoIcon,
+  KeyRoundIcon,
+  ListIcon,
+  MicIcon,
+  MonitorIcon,
+  SmartphoneIcon,
+  SparklesIcon,
+  XIcon,
+  type LucideIcon,
+} from "lucide-react"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { useSettingsDialogStore, type SettingsSection } from "@/lib/settings-dialog"
+import { anyRejected, useServiceKeys } from "@/lib/service-keys"
+import { cn } from "@/lib/utils"
+import { BibleSection } from "./bible-section"
+import { DetectionSection } from "./detection-section"
+import { HelpSection } from "./help-section"
+import { KeysSection } from "./keys-section"
+import { MicrophoneSection } from "./microphone-section"
+import { RemoteSection } from "./remote-section"
+import { SpeechSection } from "./speech-section"
+import { VideoSection } from "./video-section"
+
+const SECTIONS: Record<SettingsSection, { name: string; icon: LucideIcon; body: ComponentType }> = {
+  audio: { name: "Microphone", icon: MicIcon, body: MicrophoneSection },
+  speech: { name: "Speech to text", icon: ListIcon, body: SpeechSection },
+  bible: { name: "Bible version", icon: BookOpenIcon, body: BibleSection },
+  detection: { name: "Verse detection", icon: SparklesIcon, body: DetectionSection },
+  remote: { name: "Remote control", icon: SmartphoneIcon, body: RemoteSection },
+  ndi: { name: "Video feed", icon: MonitorIcon, body: VideoSection },
+  "api-keys": { name: "Service keys", icon: KeyRoundIcon, body: KeysSection },
+  help: { name: "Help", icon: InfoIcon, body: HelpSection },
+}
+
+const ORDER = Object.keys(SECTIONS) as SettingsSection[]
+
+/**
+ * Settings: a list of sections on the left and the chosen one on the right.
+ * Every change saves as it is made, except service keys, which save once the
+ * service accepts them.
+ */
+export function SettingsDialog() {
+  const open = useSettingsDialogStore((s) => s.isOpen)
+  const active = useSettingsDialogStore((s) => s.activeSection)
+  const Body = SECTIONS[active].body
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) useSettingsDialogStore.getState().closeSettings()
+      }}
+    >
+      <DialogContent
+        showCloseButton={false}
+        className="grid h-[min(680px,calc(100vh-2rem))] w-[960px] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden bg-ink p-0 sm:max-w-[min(960px,calc(100%-2rem))]"
+      >
+        <header className="flex h-16 items-center justify-between border-b border-hairline pr-3 pl-6">
+          <DialogTitle className="font-display text-2xl font-semibold text-text">
+            Settings
+          </DialogTitle>
+          <DialogDescription className="sr-only">
+            Microphone, speech, Bible, detection, remote control, video feed, keys and help.
+          </DialogDescription>
+          <DialogClose asChild>
+            <Button variant="outline" size="icon" aria-label="Close">
+              <XIcon />
+            </Button>
+          </DialogClose>
+        </header>
+
+        <div className="grid min-h-0 grid-cols-[232px_minmax(0,1fr)]">
+          <Nav active={active} />
+          <div
+            role="tabpanel"
+            aria-label={SECTIONS[active].name}
+            className="flex min-h-0 flex-col gap-5 overflow-y-auto px-7 pt-6 pb-8"
+          >
+            <Body />
+          </div>
+        </div>
+
+        <footer className="flex h-16 items-center justify-between gap-4 border-t border-hairline pr-3 pl-6 text-[13px] text-text-2">
+          <p>
+            {active === "api-keys"
+              ? "Keys save once Hark has checked them. Everything else saves as you change it."
+              : "Changes save as you make them"}
+            <span aria-hidden> · </span>
+            <kbd className="font-sans font-semibold text-text">Esc</kbd> Close
+          </p>
+          <DialogClose asChild>
+            <Button variant="outline">Done</Button>
+          </DialogClose>
+        </footer>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function Nav({ active }: { active: SettingsSection }) {
+  const rejected = useServiceKeys(anyRejected)
+  const choose = useSettingsDialogStore((s) => s.setActiveSection)
+
+  return (
+    <nav aria-label="Settings sections" className="border-r border-hairline p-3">
+      <ul className="flex flex-col gap-0.5">
+        {ORDER.map((id) => {
+          const { name, icon: Icon } = SECTIONS[id]
+          const current = id === active
+          const warn = id === "api-keys" && rejected
+          return (
+            <li key={id}>
+              <button
+                type="button"
+                aria-current={current ? "page" : undefined}
+                onClick={() => choose(id)}
+                className={cn(
+                  "flex h-10 w-full cursor-pointer items-center gap-3 rounded-full px-3 text-left text-sm font-medium text-text transition-colors duration-(--duration-fast) outline-none focus-visible:shadow-focus",
+                  current ? "bg-chalk font-semibold text-ink" : "hover:bg-control-hover",
+                )}
+              >
+                <Icon className="size-[18px] shrink-0" aria-hidden />
+                <span className="flex-1">{name}</span>
+                {warn && (
+                  <span
+                    className="size-3 rounded-full bg-warning ring-2 ring-ink/80"
+                    aria-label="A new key was rejected"
+                  />
+                )}
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </nav>
+  )
+}

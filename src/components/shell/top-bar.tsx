@@ -7,6 +7,7 @@ import {
   MoonIcon,
   PaletteIcon,
   PlusIcon,
+  SettingsIcon,
   SunIcon,
   TimerIcon,
   TimerOffIcon,
@@ -16,7 +17,7 @@ import { BroadcastSettings } from "@/components/broadcast/broadcast-settings"
 import { CountdownDialog } from "@/components/controls/countdown-dialog"
 import { DeskButton } from "@/components/desks/desk-menu"
 import { ThemeDesigner } from "@/components/lazy"
-import { SettingsDialog } from "@/components/settings-dialog"
+import { SettingsDialog } from "@/components/settings/settings-dialog"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -28,7 +29,9 @@ import { missingPieces, PIECE_NAME } from "@/desks/model"
 import { refocusAfterEdit } from "@/desks/focus"
 import { desks, useDesks } from "@/desks/store"
 import { toggleMode, useMode } from "@/lib/mode"
+import { openSettings } from "@/lib/settings-dialog"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { useUiStore } from "@/stores/ui-store"
 import markUrl from "@/assets/brand/hark-mark.svg"
 import { Island } from "./island"
 
@@ -45,7 +48,7 @@ const today = new Date().toLocaleDateString([], {
  * being edited the right side holds Blank screen, Add piece and Done.
  */
 export function TopBar() {
-  const [screensOpen, setScreensOpen] = useState(false)
+  const screens = useUiStore((s) => s.screens)
   const [countdownOpen, setCountdownOpen] = useState(false)
   const editing = useDesks((s) => s.edit !== null)
 
@@ -89,17 +92,33 @@ export function TopBar() {
               variant="secondary"
               className={NARROW_CIRCLE}
               title="Screens"
-              onClick={() => setScreensOpen(true)}
+              onClick={() => useUiStore.getState().openScreens()}
             >
               <TvIcon />
               <Label>Screens</Label>
             </Button>
-            <SettingsDialog />
+            <Button
+              variant="secondary"
+              size="icon"
+              aria-label="Settings"
+              title="Settings"
+              data-tour="settings"
+              onClick={() => openSettings()}
+            >
+              <SettingsIcon />
+            </Button>
           </>
         )}
       </div>
 
-      <BroadcastSettings open={screensOpen} onOpenChange={setScreensOpen} />
+      <BroadcastSettings
+        open={screens !== null}
+        tab={screens ?? undefined}
+        onOpenChange={(open) => {
+          if (!open) useUiStore.getState().closeScreens()
+        }}
+      />
+      <SettingsDialog />
       <CountdownDialog open={countdownOpen} onOpenChange={setCountdownOpen} />
       <ThemeDesigner />
     </header>

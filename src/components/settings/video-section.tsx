@@ -1,0 +1,157 @@
+import { CastIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { useSettingsDialogStore } from "@/lib/settings-dialog"
+import { useNdiStore } from "@/stores/ndi-store"
+import { useUiStore } from "@/stores/ui-store"
+import type { NdiAlphaMode, NdiFrameRate, NdiResolution } from "@/types/ndi"
+import { cn } from "@/lib/utils"
+import { Card, CardHead, FieldLabel, SectionHead } from "./parts"
+
+const SIZES: [NdiResolution, string][] = [
+  ["r720p", "HD (720p)"],
+  ["r1080p", "Full HD (1080p)"],
+  ["r4k", "4K (2160p)"],
+]
+
+const RATES: [NdiFrameRate, string][] = [
+  ["fps24", "24 frames per second"],
+  ["fps30", "30 frames per second"],
+  ["fps60", "60 frames per second"],
+]
+
+const BACKGROUNDS: [NdiAlphaMode, string][] = [
+  ["straightAlpha", "See-through"],
+  ["premultipliedAlpha", "See-through (premultiplied)"],
+  ["noneOpaque", "Solid"],
+]
+
+/** The main picture as an NDI source. The feed itself starts and stops in Screens. */
+export function VideoSection() {
+  const feed = useNdiStore((s) => s.audience)
+  const setOutput = useNdiStore((s) => s.setOutput)
+  const locked = feed.enabled
+
+  return (
+    <>
+      <SectionHead
+        title="Video feed"
+        intro="Send Hark's picture to other video software on your network."
+      />
+      <Card>
+        <div className="flex flex-col gap-1">
+          <p className="flex items-center gap-2.5 text-sm font-semibold text-text">
+            <span
+              aria-hidden
+              className={cn("size-2 rounded-full", locked ? "bg-action" : "bg-text-3")}
+            />
+            {locked ? "Video feed is on" : "Video feed is off"}
+          </p>
+          <p className="text-[13px] text-text-2">
+            {locked
+              ? `OBS and vMix can add the NDI source "${feed.sourceName}".`
+              : `When on, add the NDI source "${feed.sourceName}" in OBS or vMix.`}
+          </p>
+        </div>
+      </Card>
+      <Card>
+        <CardHead title="Picture" />
+        <div className="grid grid-cols-3 gap-4">
+          <Field id="feed-size" label="Picture size">
+            <Choice
+              id="feed-size"
+              value={feed.resolution}
+              options={SIZES}
+              disabled={locked}
+              onChange={(resolution) => setOutput("audience", { resolution })}
+            />
+          </Field>
+          <Field id="feed-rate" label="Frame rate">
+            <Choice
+              id="feed-rate"
+              value={feed.frameRate}
+              options={RATES}
+              disabled={locked}
+              onChange={(frameRate) => setOutput("audience", { frameRate })}
+            />
+          </Field>
+          <Field id="feed-background" label="Background">
+            <Choice
+              id="feed-background"
+              value={feed.alphaMode}
+              options={BACKGROUNDS}
+              disabled={locked}
+              onChange={(alphaMode) => setOutput("audience", { alphaMode })}
+            />
+          </Field>
+        </div>
+        <p className="text-[13px] text-text-2">
+          See-through places verses over camera video in OBS or vMix.
+        </p>
+        {locked && (
+          <p className="text-[13px] text-text-2">
+            These settings lock while the feed is on. To change them, turn the feed off in Screens.
+          </p>
+        )}
+        <div className="flex items-center gap-4">
+          <Button
+            onClick={() => {
+              useSettingsDialogStore.getState().closeSettings()
+              useUiStore.getState().openScreens("ndi")
+            }}
+          >
+            <CastIcon />
+            Open Screens
+          </Button>
+          <span className="text-[13px] text-text-2">
+            {locked ? "Turn the feed off or on in Screens." : "Next, turn the feed on in Screens."}
+          </span>
+        </div>
+      </Card>
+    </>
+  )
+}
+
+function Field({ id, label, children }: { id: string; label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      {children}
+    </div>
+  )
+}
+
+function Choice<T extends string>({
+  id,
+  value,
+  options,
+  disabled,
+  onChange,
+}: {
+  id: string
+  value: T
+  options: [T, string][]
+  disabled: boolean
+  onChange: (value: T) => void
+}) {
+  return (
+    <Select value={value} onValueChange={(v) => onChange(v as T)} disabled={disabled}>
+      <SelectTrigger id={id} className="w-full">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent position="popper">
+        {options.map(([v, label]) => (
+          <SelectItem key={v} value={v}>
+            {label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}

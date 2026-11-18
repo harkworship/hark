@@ -63,6 +63,11 @@ pub fn run() {
             commands::detection::set_ai_acceleration,
             commands::song_detection::set_number_hymnal,
             commands::audio::get_audio_devices,
+            commands::audio::set_mic_gain,
+            commands::audio::start_mic_check,
+            commands::audio::stop_mic_check,
+            commands::keys::check_service_key,
+            commands::keys::open_key_page,
             commands::stt::start_transcription,
             commands::stt::stop_transcription,
             commands::notes::summarize_transcript,
@@ -100,6 +105,7 @@ pub fn run() {
             commands::remote::stop_http,
             commands::remote::get_http_status,
             commands::remote::update_remote_status,
+            commands::remote::get_remote_address,
         ])
         .setup(|app| {
             use tauri::Manager;

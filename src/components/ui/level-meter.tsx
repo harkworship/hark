@@ -1,5 +1,6 @@
 import type { ComponentProps } from "react"
 import { useAudioStore } from "@/stores/audio-store"
+import { litBars } from "@/lib/level"
 import { cn } from "@/lib/utils"
 
 const LIT = [
@@ -10,11 +11,6 @@ const LIT = [
   "data-lit:bg-confidence-mid",
   "data-lit:bg-confidence-low",
 ] as const
-
-/** RMS of 0.25 fills the meter. The curve lifts quiet speech. */
-function litBars(rms: number, bars: number): number {
-  return Math.round(Math.pow(Math.min(rms / 0.25, 1), 0.4) * bars)
-}
 
 /** Bar heights in px for the island's meter, drawn as a short waveform. */
 const WAVE = [5, 8, 6, 11, 9, 13, 8, 10, 6, 4]

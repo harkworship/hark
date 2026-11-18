@@ -1,0 +1,359 @@
+import { useState } from "react"
+import { AudioLinesIcon, InfoIcon, MicIcon, TriangleAlertIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { Slider } from "@/components/ui/slider"
+import { micTest, switchToDefaultMic, useMicTest } from "@/engine/mic"
+import { litBars } from "@/lib/level"
+import { cn } from "@/lib/utils"
+import { useAudioStore } from "@/stores/audio-store"
+import { useSettingsStore } from "@/stores/settings-store"
+import { useTranscriptStore } from "@/stores/transcript-store"
+import type { DeviceInfo } from "@/types"
+import { Card, FieldLabel, Rule, SectionHead } from "./parts"
+
+export function MicrophoneSection() {
+  const lost = useAudioStore((s) => s.sourceLost)
+  return (
+    <>
+      <SectionHead
+        title="Microphone"
+        intro="Pick the mic Hark listens to, then check that it hears the room."
+      />
+      {lost ? <FixMic /> : <MicCard />}
+    </>
+  )
+}
+
+function MicCard() {
+  const [trouble, setTrouble] = useState(false)
+  return (
+    <Card>
+      <div className="flex flex-col gap-2">
+        <FieldLabel htmlFor="mic-device">Hark listens to</FieldLabel>
+        <DeviceSelect id="mic-device" />
+      </div>
+      <MicMeter />
+      <div className="-mt-2 flex flex-col">
+        <button
+          type="button"
+          aria-expanded={trouble}
+          onClick={() => setTrouble(!trouble)}
+          className="h-9 w-fit cursor-pointer rounded-sm text-[13px] text-text-3 underline underline-offset-3 outline-none hover:text-text-2 focus-visible:shadow-focus"
+        >
+          Having trouble?
+        </button>
+        {trouble && (
+          <p className="-ml-1 flex items-start gap-2 text-[13px] text-text-2">
+            <InfoIcon className="mt-px size-4 shrink-0" aria-hidden />
+            Check that the mic is on, unmuted and the one in the room. If the meter barely moves,
+            slide Mic boost toward Louder.
+          </p>
+        )}
+      </div>
+      <Rule />
+      <MicBoost />
+      <Rule />
+      <MicTest />
+    </Card>
+  )
+}
+
+/** Shown while the mic Hark was using has gone away. */
+function FixMic() {
+  const fallback = systemDefault(useAudioStore((s) => s.devices))
+
+  return (
+    <>
+      <p
+        role="alert"
+        className="flex items-center gap-2.5 rounded-tile bg-warning/12 px-4 py-3 text-sm font-semibold text-text"
+      >
+        <TriangleAlertIcon className="size-5 shrink-0 text-warning" aria-hidden />
+        Mic disconnected. Hark can't hear the sermon.
+      </p>
+      <Card>
+        <ol className="flex flex-col">
+          <Step n={1} title="Check the mic's power and cable" />
+          <Step n={2} title="Choose a working mic">
+            <DeviceSelect id="fix-mic-device" aria-label="Mic" />
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <Button size="sm" onClick={switchToDefaultMic}>
+                Use System default
+              </Button>
+              {fallback && (
+                <span className="text-[13px] text-text-2">
+                  Picks {fallback}, this computer's default.
+                </span>
+              )}
+            </div>
+            <MicMeter />
+            <p className="text-[13px] text-text-2">Speak and check the meter moves.</p>
+          </Step>
+          <Step n={3} title="Test the mic" last>
+            <div className="flex items-center gap-3">
+              <Button size="sm" disabled>
+                <MicIcon />
+                Test mic
+              </Button>
+              <span className="text-[13px] text-text-3">
+                Available once a working mic is chosen.
+              </span>
+            </div>
+          </Step>
+        </ol>
+      </Card>
+      <p className="text-[13px] text-text-2">
+        Verse detection starts again by itself as soon as Hark hears the mic.
+      </p>
+    </>
+  )
+}
+
+function Step({
+  n,
+  title,
+  last = false,
+  children,
+}: {
+  n: number
+  title: string
+  last?: boolean
+  children?: React.ReactNode
+}) {
+  return (
+    <li className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-3">
+      <div className="flex flex-col items-center">
+        <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-control text-[13px] font-semibold text-text ring-1 ring-control-line">
+          {n}
+        </span>
+        {!last && <span className="w-px flex-1 bg-hairline" aria-hidden />}
+      </div>
+      <div className={cn("flex flex-col gap-3", !last && "pb-5")}>
+        <p className="flex min-h-7 items-center text-sm font-semibold text-text">{title}</p>
+        {children}
+      </div>
+    </li>
+  )
+}
+
+const DEFAULT = "__default__"
+
+/** The name of the computer's default mic, unless it is only called "default". */
+function systemDefault(devices: DeviceInfo[]): string | undefined {
+  const name = devices.find((d) => d.is_default)?.name
+  return name && name.toLowerCase() !== "default" ? name : undefined
+}
+
+/** The mic choice. A saved mic that is no longer plugged in shows as not found. */
+function DeviceSelect(props: { id: string; "aria-label"?: string }) {
+  const devices = useAudioStore((s) => s.devices)
+  const lost = useAudioStore((s) => s.sourceLost)
+  const deviceId = useSettingsStore((s) => s.audioDeviceId)
+  const setDeviceId = useSettingsStore((s) => s.setAudioDeviceId)
+  const fallback = systemDefault(devices)
+  const missing =
+    deviceId !== null && (devices.length > 0 || lost) && !devices.some((d) => d.id === deviceId)
+
+  return (
+    <Select
+      value={deviceId ?? DEFAULT}
+      onValueChange={(v) => setDeviceId(v === DEFAULT ? null : v)}
+    >
+      <SelectTrigger {...props} aria-invalid={missing || lost || undefined} className="w-full">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent position="popper">
+        <SelectItem value={DEFAULT}>System default{fallback ? ` (${fallback})` : ""}</SelectItem>
+        {devices.map((d) => (
+          <SelectItem key={d.id} value={d.id}>
+            {d.name}
+          </SelectItem>
+        ))}
+        {missing && (
+          <SelectItem value={deviceId} disabled>
+            {deviceId} · not found
+          </SelectItem>
+        )}
+      </SelectContent>
+    </Select>
+  )
+}
+
+const SEGMENTS = 48
+/** The last segments mean the mic is too loud. */
+const LOUD_FROM = 42
+/** Lit segments that count as hearing something. */
+const HEARD = 3
+/** How long after the last sound the meter still says it hears you. */
+const HEARD_FOR_MS = 1500
+
+/**
+ * The input level as 48 segments, with the zone speech should reach. Levels
+ * arrive many times a second, so the meter subscribes to the store itself and
+ * flips attributes instead of re-rendering.
+ */
+function MicMeter() {
+  const bind = (el: HTMLDivElement | null) => {
+    if (!el) return
+    const bar = el.querySelector<HTMLElement>("[role=meter]")!
+    const spans = Array.from(bar.children).filter((c) => c.tagName === "SPAN") as HTMLElement[]
+    let shown = -1
+    let heardAt = -Infinity
+    const paint = (rms: number) => {
+      const lit = litBars(rms, SEGMENTS)
+      if (lit >= HEARD) heardAt = performance.now()
+      if (lit === shown) return
+      shown = lit
+      bar.setAttribute("aria-valuenow", String(Math.round((lit / SEGMENTS) * 100)))
+      spans.forEach((s, i) => s.toggleAttribute("data-lit", i < lit))
+    }
+    const hearing = () =>
+      el.toggleAttribute("data-hearing", performance.now() - heardAt < HEARD_FOR_MS)
+    paint(useAudioStore.getState().level.rms)
+    hearing()
+    const unsubscribe = useAudioStore.subscribe((s) => paint(s.level.rms))
+    const timer = window.setInterval(hearing, 500)
+    return () => {
+      unsubscribe()
+      window.clearInterval(timer)
+    }
+  }
+
+  return (
+    <div ref={bind} className="group/meter flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <span className="text-[13px] font-medium text-text-2">Input level</span>
+        <span className="flex items-center gap-1.5 text-[13px] font-semibold">
+          <span className="hidden items-center gap-1.5 text-action group-data-hearing/meter:flex">
+            <AudioLinesIcon className="size-4" aria-hidden />
+            Hearing you
+          </span>
+          <span className="flex items-center gap-1.5 text-warning group-data-hearing/meter:hidden">
+            <TriangleAlertIcon className="size-4" aria-hidden />
+            Not hearing anything
+          </span>
+        </span>
+      </div>
+      <div
+        role="meter"
+        aria-label="Input level"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={0}
+        className="relative flex h-5 gap-[3px]"
+      >
+        {Array.from({ length: SEGMENTS }, (_, i) => (
+          <span
+            key={i}
+            className={cn(
+              "flex-1 rounded-[3px] transition-[background-color] duration-(--duration-instant)",
+              i < LOUD_FROM
+                ? "bg-meter-off data-lit:bg-action"
+                : "bg-warning/30 data-lit:bg-warning",
+            )}
+          />
+        ))}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -inset-y-1 left-[35.5%] w-[33.5%] rounded-[4px] border border-dashed border-text-3"
+        />
+      </div>
+      <div className="relative flex justify-between text-[13px] text-text-2">
+        <span>Too quiet</span>
+        <span className="absolute left-[52%] -translate-x-1/2">Speech should land here</span>
+        <span>Too loud</span>
+      </div>
+    </div>
+  )
+}
+
+function MicBoost() {
+  const gain = useSettingsStore((s) => s.gain)
+  const setGain = useSettingsStore((s) => s.setGain)
+  // Gain runs 0 to 2 with 1 leaving the mic as it is. It shows as 0 to 100%.
+  const percent = Math.round((gain / 2) * 100)
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center justify-between text-[13px]">
+        <FieldLabel id="mic-boost-label">Mic boost</FieldLabel>
+        <span className="font-medium text-text tabular-nums">{percent}%</span>
+      </div>
+      <div className="relative">
+        <span
+          aria-hidden
+          className="absolute top-1/2 left-1/2 h-7 w-px -translate-y-1/2 bg-text-3"
+        />
+        <Slider
+          aria-labelledby="mic-boost-label"
+          min={0}
+          max={100}
+          step={1}
+          value={[percent]}
+          onValueChange={([v]) => setGain((v / 100) * 2)}
+        />
+      </div>
+      <div className="flex justify-between text-[13px] text-text-2">
+        <span>Quieter</span>
+        <span>Normal</span>
+        <span>Louder</span>
+      </div>
+      <p className="text-[13px] text-text-2">
+        The middle mark leaves the mic as it is. Slide toward Louder if the meter barely moves.
+      </p>
+    </div>
+  )
+}
+
+function MicTest() {
+  const open = useMicTest((s) => s.open)
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-col gap-0.5">
+          <p className="text-sm font-semibold text-text">Test the mic</p>
+          <p className="text-[13px] text-text-2">
+            Say a sentence out loud. Hark shows the words it heard.
+          </p>
+        </div>
+        {open ? (
+          <Button variant="outline" onClick={() => void micTest.stop()}>
+            Stop test
+          </Button>
+        ) : (
+          <Button onClick={() => void micTest.start()}>
+            <MicIcon />
+            Test mic
+          </Button>
+        )}
+      </div>
+      {open && <HeardWords />}
+    </div>
+  )
+}
+
+/** The words Hark heard since the test began. */
+function HeardWords() {
+  const from = useMicTest((s) => s.from)
+  const words = useTranscriptStore((s) =>
+    [...s.segments.slice(from).map((seg) => seg.text), s.currentPartial].join(" ").trim(),
+  )
+  return (
+    <p
+      aria-live="polite"
+      className={cn(
+        "min-h-12 rounded-tile bg-inset px-4 py-3 text-sm",
+        words ? "text-text" : "text-text-3",
+      )}
+    >
+      {words || "Listening. Say a sentence."}
+    </p>
+  )
+}

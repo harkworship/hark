@@ -55,8 +55,18 @@ describe("settings store", () => {
     expect(state.sttProvider).toBe("whisper")
     expect(state.deepgramApiKey).toBe("dg-key")
     // Defaults remain for keys with null
-    expect(state.autoMode).toBe(false)
+    expect(state.addHeardToSchedule).toBe(true)
     expect(state.confidenceThreshold).toBe(0.8)
+  })
+
+  it("ignores the old autoMode key, so heard verses still join the schedule", async () => {
+    mockGet.mockImplementation(async (key: string) => (key === "autoMode" ? false : null))
+
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+
+    expect(useSettingsStore.getState().addHeardToSchedule).toBe(true)
+    expect(mockGet).not.toHaveBeenCalledWith("autoMode")
   })
 
   it("hydrate with no persisted values falls back to defaults", async () => {
@@ -69,7 +79,7 @@ describe("settings store", () => {
 
     expect(after.gain).toBe(before.gain)
     expect(after.sttProvider).toBe(before.sttProvider)
-    expect(after.autoMode).toBe(before.autoMode)
+    expect(after.addHeardToSchedule).toBe(before.addHeardToSchedule)
   })
 
   it("a setter call after hydration writes the full snapshot to disk", async () => {
@@ -144,7 +154,7 @@ describe("settings store", () => {
     const { hydrateSettings, useSettingsStore } = await import("./settings-store")
     await hydrateSettings()
 
-    useSettingsStore.getState().setAutoMode(true)
+    useSettingsStore.getState().setAddHeardToSchedule(false)
     await flushSave()
 
     expect(warnSpy).toHaveBeenCalledWith("[settings] Failed to persist settings")

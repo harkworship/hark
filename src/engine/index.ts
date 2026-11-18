@@ -2,6 +2,7 @@ import { refreshRenderedDeck } from "@/hooks/use-presentations"
 import { startCountdownWatch } from "./countdown"
 import { startDetectionEvents } from "./detection"
 import { startKeymap } from "./keymap"
+import { startMicWatch } from "./mic"
 import { startOutputEvents } from "./outputs"
 import { startProgramVideo } from "./program-video"
 import { startRemote } from "./remote"
@@ -19,6 +20,7 @@ let stop: (() => void) | null = null
 /** Each engine part, by the name used when it fails to start. */
 const parts: Record<string, () => () => void> = {
   transcription: startTranscriptionEvents,
+  mic: startMicWatch,
   detection: startDetectionEvents,
   sermon: startSermonLoop,
   keys: startKeymap,

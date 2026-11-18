@@ -69,8 +69,18 @@ beforeEach(() => {
   island.reset()
   useBibleStore.setState({ selectedVerse: null })
   useScheduleStore.setState({ items: [] })
-  useSettingsStore.setState({ autoTake: false })
+  useSettingsStore.setState({
+    autoTake: false,
+    addHeardToSchedule: true,
+    confidenceThreshold: 0.8,
+    cooldownMs: 2500,
+  })
+  // Hands-off mode remembers its last take, so each test starts well after it.
+  now += 60_000
+  vi.spyOn(Date, "now").mockImplementation(() => now)
 })
+
+let now = 1_000_000
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -141,6 +151,48 @@ describe("handleDetections", () => {
 
     expect(take).not.toHaveBeenCalled()
     expect(heardTitles()).toEqual(["John 3:16"])
+  })
+})
+
+describe("detection settings", () => {
+  const scheduled = () =>
+    useScheduleStore
+      .getState()
+      .items.flatMap((i) => (i.kind === "scripture" ? [i.verses[0]?.verse] : []))
+
+  async function hear(d: DetectionResult) {
+    const done = handleDetections([d])
+    pending.get(d.verse)!(verse(d.verse))
+    await done
+  }
+
+  it("keeps heard verses out of the schedule when Settings says so", async () => {
+    useSettingsStore.setState({ addHeardToSchedule: false })
+    await hear(detection(16))
+    expect(heardTitles()).toEqual(["John 3:16"])
+    expect(scheduled()).toEqual([])
+  })
+
+  it("calls a hit below the threshold Maybe and leaves it out of the schedule", async () => {
+    useSettingsStore.setState({ confidenceThreshold: 0.97 })
+    await hear(detection(16))
+    expect(island.get().heard[0]?.maybe).toBe(true)
+    expect(scheduled()).toEqual([])
+  })
+
+  it("waits out the cooldown before taking another hit live", async () => {
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    useSettingsStore.setState({ autoTake: true })
+    await hear(detection(16))
+    now += 1000
+    await hear(detection(17))
+
+    expect(take).toHaveBeenCalledTimes(1)
+    expect(heardTitles()).toEqual(["John 3:17"])
+
+    now += 2500
+    await hear(detection(18))
+    expect(take).toHaveBeenCalledTimes(2)
   })
 })
 

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { startRemote } from "./remote"
 
 const mockInvoke = vi.fn()
@@ -67,6 +69,97 @@ describe("remote status", () => {
     await flush()
     expect(sent()).toHaveLength(2)
     expect(lastStatus()).toMatchObject({ liveVerse: "John 3:18" })
+    stop()
+  })
+})
+
+describe("remote control switch", () => {
+  const servers = () => useRemoteStore.getState().servers
+  const address = { ip: "192.168.1.20", phoneUrl: "http://192.168.1.20:8080", qrSvg: "<svg/>" }
+  const calls = () => mockInvoke.mock.calls.map(([cmd]) => cmd as string)
+
+  beforeEach(() => {
+    useSettingsStore.setState({ remoteControl: false })
+    useRemoteStore.setState({ servers: SERVERS_OFF })
+  })
+
+  function answer(overrides: Record<string, () => unknown> = {}) {
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd in overrides) return Promise.resolve().then(overrides[cmd])
+      if (cmd === "start_http") return Promise.resolve(8080)
+      if (cmd === "start_osc") return Promise.resolve(8000)
+      if (cmd === "get_remote_address") return Promise.resolve(address)
+      return Promise.resolve(undefined)
+    })
+  }
+
+  it("starts both servers and shows the phone address when switched on", async () => {
+    answer()
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+
+    expect(servers()).toMatchObject({
+      running: true,
+      busy: false,
+      error: null,
+      httpPort: 8080,
+      oscPort: 8000,
+      phoneUrl: address.phoneUrl,
+    })
+
+    useSettingsStore.setState({ remoteControl: false })
+    await flush()
+    expect(calls()).toEqual(expect.arrayContaining(["stop_http", "stop_osc"]))
+    expect(servers()).toEqual(SERVERS_OFF)
+    stop()
+  })
+
+  it("starts the servers on launch when the switch was left on", async () => {
+    answer()
+    useSettingsStore.setState({ remoteControl: true })
+    const stop = startRemote()
+    await flush()
+    expect(servers().running).toBe(true)
+    stop()
+    await flush()
+    expect(servers().running).toBe(false)
+  })
+
+  it("stops the HTTP server again when the OSC server cannot start", async () => {
+    answer({
+      start_osc: () => {
+        throw "port 8000 is in use"
+      },
+    })
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+
+    expect(calls()).toContain("stop_http")
+    expect(servers()).toEqual({ ...SERVERS_OFF, error: "port 8000 is in use" })
+    stop()
+  })
+
+  it("runs a quick off and on in order", async () => {
+    answer()
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true })
+    useSettingsStore.setState({ remoteControl: false })
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+    await flush()
+
+    const order = calls().filter((c) => c.startsWith("start_") || c.startsWith("stop_"))
+    expect(order).toEqual([
+      "start_http",
+      "start_osc",
+      "stop_http",
+      "stop_osc",
+      "start_http",
+      "start_osc",
+    ])
+    expect(servers().running).toBe(true)
     stop()
   })
 })

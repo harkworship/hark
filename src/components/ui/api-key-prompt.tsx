@@ -15,7 +15,7 @@ interface ApiKeyPromptProps {
   onOpenChange: (open: boolean) => void
   service: string
   description?: string
-  /** Settings section the "Open settings" button opens. Defaults to "speech". */
+  /** Settings section the "Open settings" button opens. Defaults to "api-keys". */
   settingsSection?: SettingsSection
 }
 
@@ -24,7 +24,7 @@ export function ApiKeyPrompt({
   onOpenChange,
   service,
   description,
-  settingsSection = "speech",
+  settingsSection = "api-keys",
 }: ApiKeyPromptProps) {
   const serviceLabel =
     service === "Deepgram" ? (

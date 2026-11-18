@@ -1,5 +1,4 @@
 import { Suspense, use, useDeferredValue, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
 import {
   ArrowUpRightIcon,
   ChevronLeftIcon,
@@ -11,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { island } from "@/engine/island"
+import { chooseTranslation } from "@/engine/translation"
 import { MOD } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 import { addVerses, sendVerses } from "@/search/actions"
@@ -73,16 +73,6 @@ function PickerHead() {
       )}
     </div>
   )
-}
-
-async function chooseTranslation(id: number) {
-  try {
-    await invoke("set_active_translation", { translationId: id })
-    useBibleStore.getState().setActiveTranslation(id)
-  } catch (err) {
-    console.error(err)
-    island.notify({ tone: "error", title: "Couldn't switch the Bible", detail: String(err) })
-  }
 }
 
 /** The verses a step has picked, clipped to the chapter. */

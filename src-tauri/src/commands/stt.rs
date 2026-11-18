@@ -159,10 +159,16 @@ pub async fn start_transcription(
     session: u64,
 ) -> Result<(), String> {
     // ── 1. Refuse to start twice ────────────────────────────────────────
-    let (stt_active, audio_active, use_gpu_pref) = {
+    let (stt_active, audio_active, use_gpu_pref, mic_gain) = {
         let mut app_state = lock_or_recover(&state);
         if app_state.stt_active.load(Ordering::Relaxed) {
             return Err("Transcription is already running".into());
+        }
+        // The settings mic check holds the same device. Transcription takes over
+        // and sends the level meter its own readings.
+        crate::commands::audio::end_mic_check();
+        if let Some(gain) = gain {
+            app_state.mic_gain.set(gain);
         }
         // Each session gets its own flags, so tasks still winding down from
         // the last session cannot stop this one. They start out true, which
@@ -177,6 +183,7 @@ pub async fn start_transcription(
             // cfg!(feature = "vulkan"), so this preference alone doesn't decide the
             // inference device.
             app_state.ai_acceleration == "auto",
+            app_state.mic_gain.clone(),
         )
     };
 
@@ -303,7 +310,6 @@ pub async fn start_transcription(
     // and dropped on the same thread. This thread starts capture, reads
     // AudioFrames, emits audio_level events, and forwards samples to the STT
     // provider over crossbeam.
-    let gain_val = gain.unwrap_or(1.0).clamp(0.0, 2.0);
     let fan_active = stt_active.clone();
     let fan_app = app.clone();
 
@@ -327,7 +333,7 @@ pub async fn start_transcription(
                 let config = AudioConfig {
                     device_id: device_id.clone(),
                     sample_rate: 16_000,
-                    gain: gain_val,
+                    gain: mic_gain.clone(),
                 };
 
                 let (audio_tx, audio_rx) = crossbeam_channel::bounded::<AudioFrame>(64);

@@ -1,0 +1,279 @@
+import { useState } from "react"
+import { invoke } from "@tauri-apps/api/core"
+import { CheckIcon, EyeIcon, EyeOffIcon, LoaderCircleIcon, TriangleAlertIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { keyTail, serviceKeys, useServiceKeys, type KeyService } from "@/lib/service-keys"
+import { cn } from "@/lib/utils"
+import { useSettingsStore } from "@/stores/settings-store"
+import { Card, CardHead, FieldLabel, SectionHead } from "./parts"
+
+const MODELS: [string, string][] = [
+  ["anthropic/claude-haiku-4.5", "Quick · Claude Haiku 4.5"],
+  ["anthropic/claude-sonnet-4.5", "Careful · Claude Sonnet 4.5"],
+  ["openai/gpt-5-mini", "Quick · GPT-5 mini"],
+]
+
+const NAME: Record<KeyService, string> = { deepgram: "Deepgram", openrouter: "OpenRouter" }
+
+/** Dots for all but the last four characters, so two keys can be told apart. */
+const mask = (key: string) =>
+  `${"•".repeat(Math.max(4, Math.min(24, key.length - 4)))} ${keyTail(key)}`
+
+export function KeysSection() {
+  return (
+    <>
+      <SectionHead
+        title="Service keys"
+        intro="Keys let Hark use online services. Treat them like passwords and keep them private."
+      />
+      <Card>
+        <KeyHead service="deepgram" />
+        <KeyField service="deepgram" />
+        <NoKeyYet service="deepgram" />
+      </Card>
+      <Card>
+        <CardHead
+          title="Sermon summaries (optional)"
+          detail="Uses OpenRouter to write a short summary of the sermon as it goes."
+        />
+        <div className="grid grid-cols-[minmax(0,1fr)_240px] items-start gap-4">
+          <KeyField service="openrouter" />
+          <SummaryModel />
+        </div>
+        <NoKeyYet service="openrouter" />
+      </Card>
+    </>
+  )
+}
+
+function KeyHead({ service }: { service: KeyService }) {
+  const saved = useSaved(service) !== null
+  return (
+    <CardHead
+      title={NAME[service]}
+      detail="Turns the sermon into words when Speech to text is set to Online."
+      aside={saved && <Connected />}
+    />
+  )
+}
+
+function Connected() {
+  return (
+    <span className="flex shrink-0 items-center gap-1.5 text-[13px] text-text-2">
+      <CheckIcon className="size-4" aria-hidden />
+      Connected
+    </span>
+  )
+}
+
+const useSaved = (service: KeyService) =>
+  useSettingsStore((s) => (service === "deepgram" ? s.deepgramApiKey : s.openrouterApiKey))
+
+/**
+ * One key: the saved key masked, or a field for a new one. A new key is saved
+ * only once its service accepts it, and until then the saved key stays in use.
+ */
+function KeyField({ service }: { service: KeyService }) {
+  const saved = useSaved(service)
+  const { status, draft } = useServiceKeys((s) => s[service])
+  const [shown, setShown] = useState(false)
+  const id = `${service}-key`
+  const entering = status !== "idle" || saved === null
+  const checking = status === "checking"
+  const label = saved && entering ? `New ${NAME[service]} key` : `${NAME[service]} key`
+
+  // The field shows the saved key until a new one is being entered.
+  const value = entering ? draft : saved
+  const masked = !shown && value ? mask(value) : value
+
+  const check = () => void serviceKeys.check(service)
+  const pasteNew = async () => {
+    // Reading the clipboard can be refused. Then the field waits for Ctrl+V.
+    const text = await navigator.clipboard.readText().catch(() => "")
+    serviceKeys.edit(service, text.trim())
+    document.getElementById(id)?.focus()
+    if (text.trim()) void serviceKeys.check(service, text)
+  }
+
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <div className="flex items-center gap-2">
+        <Input
+          id={id}
+          // Shown masked as text, so the field never offers to remember it.
+          type="text"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="Paste your key here"
+          readOnly={!entering || checking}
+          aria-invalid={status === "rejected" || undefined}
+          aria-describedby={`${id}-status`}
+          value={entering && shown ? draft : (masked ?? "")}
+          onFocus={() => {
+            if (entering && !shown) setShown(true)
+          }}
+          onBlur={() => setShown(false)}
+          onChange={(e) => serviceKeys.type(service, e.target.value)}
+          onPaste={(e) => {
+            const text = e.clipboardData.getData("text").trim()
+            if (!text) return
+            e.preventDefault()
+            void serviceKeys.check(service, text)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") check()
+            if (e.key === "Escape" && status !== "idle" && saved) {
+              e.preventDefault()
+              serviceKeys.cancel(service)
+            }
+          }}
+          className={cn("flex-1 font-mono", checking && "opacity-60")}
+        />
+        {value && !checking && (
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label={shown ? "Hide key" : "Show key"}
+            aria-pressed={shown}
+            onClick={() => setShown(!shown)}
+          >
+            {shown ? <EyeOffIcon /> : <EyeIcon />}
+          </Button>
+        )}
+        {!entering ? (
+          <Button variant="outline" onClick={() => serviceKeys.edit(service)}>
+            Replace key
+          </Button>
+        ) : status === "rejected" ? (
+          <Button onClick={() => void pasteNew()}>Paste new key</Button>
+        ) : (
+          <Button disabled={checking || !draft.trim()} onClick={check}>
+            Check key
+          </Button>
+        )}
+      </div>
+      <KeyStatusLine service={service} id={`${id}-status`} />
+    </div>
+  )
+}
+
+function KeyStatusLine({ service, id }: { service: KeyService; id: string }) {
+  const saved = useSaved(service)
+  const status = useServiceKeys((s) => s[service].status)
+  const current = saved ? `Current key ••••${keyTail(saved)}` : null
+
+  const line = (() => {
+    switch (status) {
+      case "checking":
+        return (
+          <span className="flex items-center gap-2">
+            <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
+            Checking the new key.
+            {current && ` ${current} is still in use.`}
+          </span>
+        )
+      case "rejected":
+        return (
+          <span className="flex items-start gap-2">
+            <TriangleAlertIcon className="mt-px size-4 shrink-0 text-warning" aria-hidden />
+            <span className="flex flex-col">
+              <span className="text-text">
+                {saved
+                  ? "New key rejected. Your current key is still connected."
+                  : `${NAME[service]} rejected this key.`}
+              </span>
+              <span>Copy the key again, then press Paste new key.</span>
+            </span>
+          </span>
+        )
+      case "unreachable":
+        return (
+          <span className="flex items-start gap-2">
+            <TriangleAlertIcon className="mt-px size-4 shrink-0 text-warning" aria-hidden />
+            Hark couldn't reach {NAME[service]} to check the key. Check the internet, then press
+            Check key.
+          </span>
+        )
+      case "editing":
+        return saved ? `${current} stays in use until the new key passes.` : null
+      case "idle":
+        return saved ? "Hark is using this key." : null
+    }
+  })()
+
+  return (
+    <div className="flex min-h-5 items-start justify-between gap-4">
+      <p id={id} role="status" className="text-[13px] text-text-2">
+        {line}
+      </p>
+      {saved && status !== "idle" && status !== "checking" && (
+        <Button variant="outline" size="sm" onClick={() => serviceKeys.cancel(service)}>
+          Keep current key
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function SummaryModel() {
+  const hasKey = useSettingsStore((s) => s.openrouterApiKey !== null)
+  const model = useSettingsStore((s) => s.summaryModel)
+  const setModel = useSettingsStore((s) => s.setSummaryModel)
+  const known = MODELS.some(([id]) => id === model)
+
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <FieldLabel htmlFor="summary-model">Summary model</FieldLabel>
+      <Select value={model} onValueChange={setModel} disabled={!hasKey}>
+        <SelectTrigger id="summary-model" className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent position="popper">
+          {MODELS.map(([id, label]) => (
+            <SelectItem key={id} value={id}>
+              {label}
+            </SelectItem>
+          ))}
+          {!known && <SelectItem value={model}>{model}</SelectItem>}
+        </SelectContent>
+      </Select>
+      {!hasKey && <p className="text-[13px] text-text-2">Choose a model once a key is in.</p>}
+    </div>
+  )
+}
+
+const GET_ONE: Record<KeyService, { site: string; after: string }> = {
+  deepgram: { site: "console.deepgram.com", after: ", under API Keys." },
+  openrouter: {
+    site: "openrouter.ai",
+    after: ", under Keys. Summaries stay off until a key is in.",
+  },
+}
+
+function NoKeyYet({ service }: { service: KeyService }) {
+  const saved = useSaved(service)
+  if (saved) return null
+  const { site, after } = GET_ONE[service]
+  return (
+    <p className="text-[13px] text-text-2">
+      <span className="font-semibold text-text">No key yet?</span> Get one at{" "}
+      <button
+        type="button"
+        onClick={() => void invoke("open_key_page", { service })}
+        className="cursor-pointer rounded-sm font-semibold text-action outline-none hover:underline focus-visible:shadow-focus"
+      >
+        {site}
+      </button>
+      {after}
+    </p>
+  )
+}

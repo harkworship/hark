@@ -114,6 +114,7 @@ where
     });
 
     let app = Router::new()
+        .route("/", get(remote_page_handler))
         .route("/api/v1/health", get(health_handler))
         .route("/api/v1/status", get(status_handler::<S>))
         .route("/api/v1/control", post(control_handler::<S>))
@@ -161,6 +162,12 @@ struct HealthResponse {
     status: &'static str,
     service: &'static str,
     version: &'static str,
+}
+
+/// The phone remote: a single page with Previous, Next, Blank screen and Show
+/// that calls `/api/v1/control`. The settings QR code points here.
+async fn remote_page_handler() -> impl IntoResponse {
+    axum::response::Html(include_str!("remote.html"))
 }
 
 async fn health_handler() -> impl IntoResponse {
@@ -313,6 +320,23 @@ mod tests {
         assert!(resp.contains("200 OK"), "Expected 200, got: {resp}");
         assert!(resp.contains("\"status\":\"ok\""));
         assert!(resp.contains("\"service\":\"hark\""));
+
+        let mut handle = result.handle;
+        handle.stop();
+    }
+
+    #[tokio::test]
+    async fn root_serves_the_phone_remote() {
+        let config = HttpConfig { port: 0, host: "127.0.0.1".into() };
+        let result = start_http_server(config, Arc::new(MockSink::new()), new_shared_status())
+            .await
+            .expect("should bind");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let resp = raw_http_request(result.bound_port, "GET", "/", None).await;
+        assert!(resp.contains("200 OK"), "Expected 200, got: {resp}");
+        assert!(resp.contains("text/html"));
+        assert!(resp.contains("/api/v1/control"));
 
         let mut handle = result.handle;
         handle.stop();

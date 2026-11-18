@@ -21,13 +21,16 @@ pub struct AppState {
     pub number_hymnal: String,
     pub audio_active: Arc<AtomicBool>,
     pub stt_active: Arc<AtomicBool>,
+    /// Mic boost. Capture reads it on every callback, so `set_mic_gain` applies
+    /// to a running transcription or mic check without restarting it.
+    pub mic_gain: hark_audio::Gain,
     #[expect(dead_code, reason = "reserved for future Deepgram key injection")]
     pub deepgram_api_key: Option<String>,
     /// AI inference device preference. "auto" tries the GPU and falls back to
     /// the CPU, and "cpu" uses only the CPU. It mirrors the frontend setting.
     /// The embedder also reads the persisted store at boot, before hydration.
     pub ai_acceleration: String,
-    /// Active embedder device, set once at boot. Either "CPU" or "GPU (DirectML)".
+    /// Active embedder device, set once at boot. Either "CPU" or "GPU (`DirectML`)".
     pub embedder_device: String,
     /// Active Whisper device, set for each transcription session. One of
     /// "CPU", "GPU (Vulkan)" or "n/a (cloud)".
@@ -42,6 +45,7 @@ impl AppState {
             number_hymnal: "sda".to_string(),
             audio_active: Arc::new(AtomicBool::new(false)),
             stt_active: Arc::new(AtomicBool::new(false)),
+            mic_gain: hark_audio::Gain::default(),
             deepgram_api_key: None,
             ai_acceleration: "auto".to_string(),
             embedder_device: "CPU".to_string(),

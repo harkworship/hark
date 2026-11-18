@@ -1,3 +1,6 @@
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -9,11 +12,45 @@ pub struct DeviceInfo {
     pub is_default: bool,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct AudioConfig {
     pub device_id: Option<String>,
     pub sample_rate: u32,
-    pub gain: f32,
+    pub gain: Gain,
+}
+
+/// Mic boost shared between the settings and a running capture. Changing it
+/// takes effect on the next audio callback, so a capture never restarts for it.
+/// 1.0 leaves the signal as it is. Values are clamped to 0.0..=2.0.
+#[derive(Debug, Clone)]
+pub struct Gain(Arc<AtomicU32>);
+
+impl Gain {
+    pub fn new(value: f32) -> Self {
+        Self(Arc::new(AtomicU32::new(Self::clamp(value).to_bits())))
+    }
+
+    pub fn get(&self) -> f32 {
+        f32::from_bits(self.0.load(Ordering::Relaxed))
+    }
+
+    pub fn set(&self, value: f32) {
+        self.0.store(Self::clamp(value).to_bits(), Ordering::Relaxed);
+    }
+
+    fn clamp(value: f32) -> f32 {
+        if value.is_finite() {
+            value.clamp(0.0, 2.0)
+        } else {
+            1.0
+        }
+    }
+}
+
+impl Default for Gain {
+    fn default() -> Self {
+        Self::new(1.0)
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -26,4 +63,21 @@ pub struct AudioFrame {
 pub struct AudioLevel {
     pub rms: f32,
     pub peak: f32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Gain;
+
+    #[test]
+    fn gain_is_shared_between_clones_and_clamped() {
+        let gain = Gain::new(1.0);
+        let capture_side = gain.clone();
+        gain.set(1.5);
+        assert!((capture_side.get() - 1.5).abs() < f32::EPSILON);
+        gain.set(9.0);
+        assert!((capture_side.get() - 2.0).abs() < f32::EPSILON);
+        gain.set(f32::NAN);
+        assert!((capture_side.get() - 1.0).abs() < f32::EPSILON);
+    }
 }

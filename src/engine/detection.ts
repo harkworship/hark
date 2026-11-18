@@ -56,14 +56,32 @@ function isStageable(d: DetectionResult): boolean {
 }
 
 /**
- * Hands-off mode takes a hit live on its own. Only what the backend marked
- * auto-queueable qualifies, so a lowered threshold slider cannot let a
- * suggestion publish itself.
+ * Hark is sure of a hit when the backend marked it auto-queueable and its
+ * confidence clears the threshold set in Settings. Anything else is a "Maybe".
+ * Only sure hits join the schedule or go live on their own, so a lowered
+ * threshold cannot let a suggestion publish itself.
  */
-function autoTakes(autoQueued: boolean, confidence: number): boolean {
-  const { autoTake, confidenceThreshold } = useSettingsStore.getState()
-  return autoTake && autoQueued && confidence >= confidenceThreshold
+function isSure(autoQueued: boolean, confidence: number): boolean {
+  return autoQueued && confidence >= useSettingsStore.getState().confidenceThreshold
 }
+
+/** When hands-off mode last took something live. */
+let lastAutoTake = Number.NEGATIVE_INFINITY
+
+/**
+ * Hands-off mode takes a sure hit live on its own, but no sooner than the
+ * cooldown after the last one, so the screen does not flicker. A hit inside
+ * the cooldown waits on the heard card instead.
+ */
+function autoTakes(sure: boolean): boolean {
+  const { autoTake, cooldownMs } = useSettingsStore.getState()
+  if (!autoTake || !sure || Date.now() - lastAutoTake < cooldownMs) return false
+  lastAutoTake = Date.now()
+  return true
+}
+
+/** Settings "Add heard verses to the schedule". */
+const addsToSchedule = () => useSettingsStore.getState().addHeardToSchedule
 
 function translationTag(translationId: number): string | undefined {
   return useBibleStore.getState().translations.find((t) => t.id === translationId)?.abbreviation
@@ -72,7 +90,7 @@ function translationTag(translationId: number): string | undefined {
 /**
  * Handle a detection batch. The top direct hit goes to the island's heard
  * card, where the operator previews or shows it, unless hands-off mode takes
- * it live. Confident hits are added to the schedule either way.
+ * it live. Sure hits are added to the schedule when Settings allows it.
  */
 export async function handleDetections(detections: DetectionResult[]): Promise<void> {
   const batch = detections.some(isStageable) ? ++heard : heard
@@ -87,7 +105,8 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   const direct = resolved.find(({ d }) => isStageable(d))
   if (direct) {
     const { d, verse } = direct
-    if (newest && autoTakes(d.auto_queued, d.confidence)) {
+    const sure = isSure(d.auto_queued, d.confidence)
+    if (newest && autoTakes(sure)) {
       bibleActions.selectVerse(verse)
       scheduleActions.commitLive()
     } else {
@@ -98,7 +117,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
         title: d.verse_ref,
         tag: translationTag(verse.translation_id),
         text: verse.text,
-        maybe: !d.auto_queued,
+        maybe: !sure,
         preview: () => bibleActions.selectVerse(verse),
         show: () => {
           bibleActions.selectVerse(verse)
@@ -108,7 +127,8 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
     }
   }
 
-  // Auto-add high-confidence detections to the schedule (with resolved text).
+  // Add sure detections to the schedule, with their resolved text.
+  if (!addsToSchedule()) return
   for (const { d, verse } of resolved) {
     const schedule = useScheduleStore.getState()
     if (
@@ -118,7 +138,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
     ) {
       continue
     }
-    if (!d.auto_queued) continue
+    if (!isSure(d.auto_queued, d.confidence)) continue
 
     // Chapter-only: match by book+chapter (any verse) to avoid re-adding
     // "Mark 1:1" when "Mark 1:2" already exists from a refinement cycle.
@@ -169,7 +189,8 @@ function songQuote(song: Song, named: boolean): string {
 
 /**
  * Handle a song-detection batch. The top hit goes to the heard card, or live
- * in hands-off mode, and confident hits are added to the schedule.
+ * in hands-off mode, and sure hits are added to the schedule when Settings
+ * allows it.
  */
 export async function handleSongDetections(detections: SongDetectionResult[]): Promise<void> {
   if (detections.length === 0) return
@@ -197,7 +218,8 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   const top = sorted[0]
   const topSong = resolved.get(`${top.hymnalSlug}:${top.songId}`)
   if (topSong) {
-    if (newest && autoTakes(top.autoQueued, top.confidence)) {
+    const sure = isSure(top.autoQueued, top.confidence)
+    if (newest && autoTakes(sure)) {
       scheduleActions.cueSong(topSong, 0)
       scheduleActions.commitLive()
     } else {
@@ -208,7 +230,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
         title: top.number === null ? topSong.title : `Hymn ${top.number}`,
         tag: top.collection,
         text: songQuote(topSong, top.number === null),
-        maybe: !top.autoQueued,
+        maybe: !sure,
         preview: () => scheduleActions.cueSong(topSong, 0),
         show: () => {
           scheduleActions.cueSong(topSong, 0)
@@ -218,9 +240,10 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
     }
   }
 
-  // Auto-add high-confidence detections to the schedule (with resolved stanzas).
+  // Add sure detections to the schedule, with their resolved stanzas.
+  if (!addsToSchedule()) return
   for (const d of sorted) {
-    if (!d.autoQueued) continue
+    if (!isSure(d.autoQueued, d.confidence)) continue
     const song = resolved.get(`${d.hymnalSlug}:${d.songId}`)
     if (!song) continue
 

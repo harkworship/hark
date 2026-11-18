@@ -12,7 +12,10 @@ interface SettingsState {
   claudeApiKey: string | null
   audioDeviceId: string | null
   gain: number
-  autoMode: boolean
+  /** Sure verses and songs Hark hears join the schedule. Replaces the old
+   *  `autoMode` key, which nothing read, so its saved `false` cannot turn
+   *  this off for people who never chose that. */
+  addHeardToSchedule: boolean
   /** When on, high-confidence direct detections go to Live on their own. */
   autoTake: boolean
   confidenceThreshold: number
@@ -21,6 +24,8 @@ interface SettingsState {
   /** Opt-in: write each session's final transcript fragments to disk
    *  (App Data/transcripts) as raw material for detection tuning. */
   saveTranscripts: boolean
+  /** Phones and control pads on the network may run Hark (HTTP and OSC). */
+  remoteControl: boolean
   /** App-wide fallback transition for content with no theme/slide of its own (e.g. media). */
   defaultTransition: TransitionSpec
   /** Hymnal slug that spoken hymn NUMBERS resolve against ("hymn 250").
@@ -39,12 +44,13 @@ interface SettingsState {
   setClaudeApiKey: (key: string | null) => void
   setAudioDeviceId: (id: string | null) => void
   setGain: (gain: number) => void
-  setAutoMode: (auto: boolean) => void
+  setAddHeardToSchedule: (add: boolean) => void
   setAutoTake: (auto: boolean) => void
   setConfidenceThreshold: (threshold: number) => void
   setCooldownMs: (ms: number) => void
   setSttProvider: (provider: SttProvider) => void
   setSaveTranscripts: (save: boolean) => void
+  setRemoteControl: (on: boolean) => void
   setDefaultTransition: (transition: TransitionSpec) => void
   setNumberHymnal: (slug: string) => void
   setAiAcceleration: (mode: "auto" | "cpu") => void
@@ -58,12 +64,13 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   claudeApiKey: null,
   audioDeviceId: null,
   gain: 1.0,
-  autoMode: false,
+  addHeardToSchedule: true,
   autoTake: false,
   confidenceThreshold: 0.8,
   cooldownMs: 2500,
   sttProvider: "whisper",
   saveTranscripts: false,
+  remoteControl: false,
   defaultTransition: DEFAULT_TRANSITION,
   numberHymnal: "sda",
   aiAcceleration: "auto",
@@ -75,12 +82,13 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setClaudeApiKey: (claudeApiKey) => set({ claudeApiKey }),
   setAudioDeviceId: (audioDeviceId) => set({ audioDeviceId }),
   setGain: (gain) => set({ gain }),
-  setAutoMode: (autoMode) => set({ autoMode }),
+  setAddHeardToSchedule: (addHeardToSchedule) => set({ addHeardToSchedule }),
   setAutoTake: (autoTake) => set({ autoTake }),
   setConfidenceThreshold: (confidenceThreshold) => set({ confidenceThreshold }),
   setCooldownMs: (cooldownMs) => set({ cooldownMs }),
   setSttProvider: (sttProvider) => set({ sttProvider }),
   setSaveTranscripts: (saveTranscripts) => set({ saveTranscripts }),
+  setRemoteControl: (remoteControl) => set({ remoteControl }),
   setDefaultTransition: (defaultTransition) => set({ defaultTransition }),
   setNumberHymnal: (numberHymnal) => {
     set({ numberHymnal })
@@ -100,12 +108,13 @@ const PERSISTED_KEYS = [
   "claudeApiKey",
   "audioDeviceId",
   "gain",
-  "autoMode",
+  "addHeardToSchedule",
   "autoTake",
   "confidenceThreshold",
   "cooldownMs",
   "sttProvider",
   "saveTranscripts",
+  "remoteControl",
   "defaultTransition",
   "numberHymnal",
   "aiAcceleration",

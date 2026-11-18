@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { isOnAir, pickThemeForKind, useBroadcastStore } from "@/stores/broadcast-store"
-import { useRemoteStore } from "@/stores/remote-store"
+import { SERVERS_OFF, useRemoteStore, type RemoteServers } from "@/stores/remote-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { all, on } from "./tauri"
@@ -54,12 +54,59 @@ function snapshot() {
   }
 }
 
+const HTTP_PORT = 8080
+const OSC_PORT = 8000
+
+interface RemoteAddress {
+  ip: string | null
+  phoneUrl: string | null
+  qrSvg: string | null
+}
+
+const setServers = (patch: Partial<RemoteServers>) =>
+  useRemoteStore.setState((s) => ({ servers: { ...s.servers, ...patch } }))
+
+/** Stop a server, treating "not running" as done. */
+const stop = (cmd: "stop_http" | "stop_osc") => invoke(cmd).catch(() => {})
+
+/**
+ * Start or stop both servers to match the Settings switch. Calls run one
+ * after another, so a quick off and on cannot leave a server half started.
+ */
+let applying: Promise<void> = Promise.resolve()
+function applyRemoteControl(on: boolean): Promise<void> {
+  applying = applying.then(async () => {
+    setServers({ busy: true })
+    if (!on) {
+      await Promise.all([stop("stop_http"), stop("stop_osc")])
+      setServers(SERVERS_OFF)
+      return
+    }
+    try {
+      const httpPort = await invoke<number>("start_http", { port: HTTP_PORT })
+      let oscPort: number
+      try {
+        oscPort = await invoke<number>("start_osc", { port: OSC_PORT })
+      } catch (e) {
+        await stop("stop_http")
+        throw e
+      }
+      const address = await invoke<RemoteAddress>("get_remote_address", { httpPort })
+      setServers({ ...address, busy: false, running: true, error: null, httpPort, oscPort })
+    } catch (e) {
+      setServers({ ...SERVERS_OFF, error: String(e) })
+    }
+  })
+  return applying
+}
+
 /**
  * Remote commands from the OSC and HTTP servers, and the status the HTTP
  * server reports at /api/v1/status. Status is pushed when it changes instead
- * of on a timer. The servers only run once turned on in settings.
+ * of on a timer. The servers run while Remote control is on in Settings.
  */
 export function startRemote(): () => void {
+  if (useSettingsStore.getState().remoteControl) void applyRemoteControl(true)
   let last = ""
   let queued = false
   // One write at a time, so an older status can never land after a newer one.
@@ -102,6 +149,12 @@ export function startRemote(): () => void {
     ...listeners,
     useBroadcastStore.subscribe(push),
     useScheduleStore.subscribe(push),
-    useSettingsStore.subscribe(push),
+    useSettingsStore.subscribe((s, prev) => {
+      if (s.remoteControl !== prev.remoteControl) void applyRemoteControl(s.remoteControl)
+      push()
+    }),
+    () => {
+      if (useRemoteStore.getState().servers.running) void applyRemoteControl(false)
+    },
   ])
 }

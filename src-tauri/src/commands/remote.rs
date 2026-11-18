@@ -264,3 +264,57 @@ pub struct HttpStatus {
     pub running: bool,
     pub port: Option<u16>,
 }
+
+/// Where phones and control pads on this network reach Hark.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteAddress {
+    /// This computer's address on the local network, if it has one.
+    pub ip: Option<String>,
+    /// The phone remote page, served by the HTTP server.
+    pub phone_url: Option<String>,
+    /// A QR code for `phone_url` as an SVG document.
+    pub qr_svg: Option<String>,
+}
+
+/// Find the local network address and build the phone link and its QR code.
+#[tauri::command]
+pub fn get_remote_address(http_port: u16) -> RemoteAddress {
+    let ip = local_ip();
+    let phone_url = ip.as_ref().map(|ip| format!("http://{ip}:{http_port}"));
+    let qr_svg = phone_url.as_deref().and_then(qr_svg);
+    RemoteAddress { ip, phone_url, qr_svg }
+}
+
+/// The address the OS would send from to reach another network. Connecting a
+/// UDP socket only picks a route. No packet leaves the computer.
+fn local_ip() -> Option<String> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:80").ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_loopback() && !ip.is_unspecified()).then(|| ip.to_string())
+}
+
+fn qr_svg(url: &str) -> Option<String> {
+    use qrcode::render::svg;
+    let code = qrcode::QrCode::new(url.as_bytes()).ok()?;
+    Some(
+        code.render::<svg::Color<'_>>()
+            .quiet_zone(false)
+            .dark_color(svg::Color("#000000"))
+            .light_color(svg::Color("#ffffff"))
+            .build(),
+    )
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::qr_svg;
+
+    #[test]
+    fn qr_code_is_an_svg() {
+        let svg = qr_svg("http://192.168.1.42:8080").expect("short urls always encode");
+        assert!(svg.starts_with("<?xml") || svg.starts_with("<svg"));
+        assert!(svg.contains("#000000"));
+    }
+}

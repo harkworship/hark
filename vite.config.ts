@@ -1,11 +1,20 @@
+import { readFileSync } from "fs"
 import path from "path"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { configDefaults, defineConfig } from "vitest/config"
 
+/** The app version lives in the Tauri config, which the installer reads too. */
+const { version } = JSON.parse(
+  readFileSync(path.resolve(__dirname, "src-tauri/tauri.conf.json"), "utf8"),
+) as { version: string }
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  define: {
+    __HARK_VERSION__: JSON.stringify(version),
+  },
   server: {
     port: 3000,
     strictPort: true,
