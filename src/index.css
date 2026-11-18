@@ -1,169 +1,274 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/geist";
-@import "@fontsource-variable/source-serif-4";
-@import "@fontsource/geist-mono";
 @import "@fontsource-variable/inter";
+@import "@fontsource-variable/source-serif-4";
+@import "@fontsource/barlow-condensed/500.css";
+@import "@fontsource/barlow-condensed/600.css";
+/* Geist stays loaded because built-in output themes use it. */
+@import "@fontsource-variable/geist";
+@import "@fontsource/geist-mono";
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant booth (&:is([data-mode="booth"] *));
 
+/*
+ * Hark Mono. Values come from the "Mono · Color" variable collection in the
+ * Hark Figma file (Light and Booth modes). Cards are black in both modes; only
+ * the canvas, selection and card edges change.
+ *
+ * Colour jobs:
+ *   live (red)      on air only
+ *   action (Glacier) primary buttons, toggles, sliders, and "Hark heard this"
+ *   selection (white) selected rows, segments, nav items
+ *   warning (amber)  errors and warnings
+ */
 @theme inline {
-  --font-heading: var(--font-sans);
-  --font-sans: "Inter Variable", sans-serif;
-  --font-serif: "Source Serif 4 Variable", Georgia, serif;
-  --font-mono: "Geist Mono", ui-monospace, monospace;
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
-  --color-ring: var(--ring);
-  --color-input: var(--input);
-  --color-border: var(--border);
-  --color-destructive: var(--destructive);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-accent: var(--accent);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-muted: var(--muted);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-secondary: var(--secondary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-primary: var(--primary);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-popover: var(--popover);
-  --color-card-foreground: var(--card-foreground);
-  --color-card: var(--card);
-  --color-foreground: var(--foreground);
-  --color-background: var(--background);
-  --color-ai-direct: var(--ai-direct);
-  --color-ai-semantic: var(--ai-semantic);
-  --color-ai-cloud: var(--ai-cloud);
-  --color-confidence-high: var(--confidence-high);
-  --color-confidence-mid: var(--confidence-mid);
-  --color-confidence-low: var(--confidence-low);
-  --color-live-pulse: var(--live-pulse);
-  --color-surface-elevated: var(--surface-elevated);
-  --color-surface-sunken: var(--surface-sunken);
-  /* Glacier: the one accent. It means live (on air, detected, selected). */
-  --color-glacier-300: #8be6ff;
-  --color-glacier-400: #5cddff;
-  --color-glacier-500: #38d6ff;
-  --color-glacier-600: #12b4e0;
-  --color-glacier-700: #0a3a4a;
-  --color-glacier-ink: #0b0b0b;
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+    --font-sans: 'Inter Variable', 'Inter', system-ui, sans-serif;
+    --font-heading: 'Barlow Condensed', 'Inter Variable', sans-serif;
+    --font-display: 'Barlow Condensed', 'Inter Variable', sans-serif;
+    --font-serif: 'Source Serif 4 Variable', Georgia, serif;
+    --font-mono: 'Geist Mono', ui-monospace, monospace;
+
+    --color-canvas: var(--mono-canvas);
+    --color-on-canvas: var(--mono-text-on-canvas);
+    --color-on-canvas-muted: var(--mono-text-on-canvas-muted);
+    --color-surface: var(--mono-surface-card);
+    --color-inset: var(--mono-surface-inset);
+    --color-raised: var(--mono-surface-raised);
+    --color-card-edge: var(--mono-border-card);
+    --color-hairline: var(--mono-border-hairline);
+    --color-control: var(--mono-control-dark);
+    --color-control-hover: var(--mono-control-dark-hover);
+    --color-control-pressed: #141414;
+    --color-control-edge: var(--mono-control-dark-border);
+    --color-ghost: var(--mono-control-ghost);
+    --color-chalk: var(--mono-control-white);
+    --color-wash: #ffffff1f;
+    --color-field-edge: #a3a3a3;
+    --color-off: #6e6e6e;
+    --color-ink: #0b0b0b;
+    --color-text: var(--mono-text-primary);
+    --color-text-2: var(--mono-text-secondary);
+    --color-text-3: var(--mono-text-tertiary);
+    --color-text-dim: var(--mono-text-dim);
+    --color-sel: var(--mono-selection-fill);
+    --color-sel-edge: var(--mono-selection-stroke);
+    --color-sel-text: var(--mono-selection-text);
+    --color-sel-muted: var(--mono-selection-text-muted);
+    --color-live: #ff3b30;
+    --color-live-hover: #ff6259;
+    --color-live-pressed: #e0281e;
+    --color-on-live: #ffffff;
+    --color-action: #38d6ff;
+    --color-action-hover: #5cddff;
+    --color-action-pressed: #12b4e0;
+    --color-on-action: #0b0b0b;
+    --color-hear: #38d6ff;
+    --color-hear-glow: #38d6ff73;
+    --color-warning: #ffb020;
+    --color-meter-off: #3a3a3a;
+
+    /* Kept for older components that still reference the Glacier scale. */
+    --color-glacier-300: #8be6ff;
+    --color-glacier-400: #5cddff;
+    --color-glacier-500: #38d6ff;
+    --color-glacier-600: #12b4e0;
+    --color-glacier-700: #0a3a4a;
+    --color-glacier-ink: #0b0b0b;
+
+    /* shadcn bridge, so dialogs and menus pick up Mono. */
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --color-sidebar-ring: var(--ring);
+    --color-sidebar-border: var(--border);
+    --color-sidebar-accent-foreground: var(--accent-foreground);
+    --color-sidebar-accent: var(--accent);
+    --color-sidebar-primary-foreground: var(--primary-foreground);
+    --color-sidebar-primary: var(--primary);
+    --color-sidebar-foreground: var(--foreground);
+    --color-sidebar: var(--card);
+    --color-ai-direct: var(--mono-text-secondary);
+    --color-ai-semantic: var(--mono-text-secondary);
+    --color-ai-cloud: var(--mono-text-secondary);
+    --color-confidence-high: #38d6ff;
+    --color-confidence-mid: #8c8c8c;
+    --color-confidence-low: #ffb020;
+    --color-live-pulse: #ff3b30;
+    --color-surface-elevated: var(--mono-surface-raised);
+    --color-surface-sunken: var(--mono-surface-inset);
+    --color-chart-1: #38d6ff;
+    --color-chart-2: #8c8c8c;
+    --color-chart-3: #5a5a5a;
+    --color-chart-4: #3a3a3a;
+    --color-chart-5: #1c1c1c;
+
+    --radius-sm: 10px;
+    --radius-md: 14px;
+    --radius-lg: 18px;
+    --radius-xl: 22px;
+    --radius-2xl: 26px;
+    --radius-3xl: 30px;
+    --radius-4xl: 34px;
+    --radius-card: 30px;
+    --radius-tile: 22px;
+    --radius-chip: 14px;
+
+    --shadow-card: 0 2px 4px #0000000f, 0 18px 40px -14px #0000002e;
+    --shadow-lifted: 0 4px 8px #00000014, 0 28px 56px -16px #00000047;
+    --shadow-hear: 0 0 18px #38d6ff73;
+    /* Mono/Focus: a 2px ink gap, then a 4px chalk ring. */
+    --shadow-focus: 0 0 0 2px #0b0b0b, 0 0 0 4px #f5f5f5;
 }
 
+/* Light: grey canvas, black cards. */
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.141 0.005 285.823);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.141 0.005 285.823);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.141 0.005 285.823);
-  --primary: #12b4e0;
-  --primary-foreground: #0b0b0b;
-  --secondary: oklch(0.967 0.001 286.375);
-  --secondary-foreground: oklch(0.21 0.006 285.885);
-  --muted: oklch(0.967 0.001 286.375);
-  --muted-foreground: oklch(0.552 0.016 285.938);
-  --accent: oklch(0.967 0.001 286.375);
-  --accent-foreground: oklch(0.21 0.006 285.885);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.92 0.004 286.32);
-  --input: oklch(0.92 0.004 286.32);
-  --ring: oklch(0.705 0.015 286.067);
-  --chart-1: #8be6ff;
-  --chart-2: #5cddff;
-  --chart-3: #38d6ff;
-  --chart-4: #12b4e0;
-  --chart-5: #0a3a4a;
-  --radius: 0.875rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.141 0.005 285.823);
-  --sidebar-primary: #12b4e0;
-  --sidebar-primary-foreground: #0b0b0b;
-  --sidebar-accent: oklch(0.967 0.001 286.375);
-  --sidebar-accent-foreground: oklch(0.21 0.006 285.885);
-  --sidebar-border: oklch(0.92 0.004 286.32);
-  --sidebar-ring: oklch(0.705 0.015 286.067);
-  --ai-direct: oklch(72.3% 0.219 149.579);
-  --ai-semantic: oklch(76.9% 0.188 70.08);
-  --ai-cloud: oklch(62.3% 0.214 259.815);
-  --confidence-high: oklch(72.3% 0.219 149.579);
-  --confidence-mid: oklch(76.9% 0.188 70.08);
-  --confidence-low: oklch(63.7% 0.237 25.331);
-  --live-pulse: #12b4e0;
-  --surface-elevated: oklch(0.96 0 0);
-  --surface-sunken: oklch(0.92 0 0);
+    --mono-canvas: #e7e7e7;
+    --mono-text-on-canvas: #0b0b0b;
+    --mono-text-on-canvas-muted: #5a5a5a;
+    --mono-surface-card: #0b0b0b;
+    --mono-surface-inset: #ffffff14;
+    --mono-surface-raised: #161616;
+    --mono-border-card: #ffffff0a;
+    --mono-border-hairline: #ffffff14;
+    --mono-control-dark: #1c1c1c;
+    --mono-control-dark-hover: #2a2a2a;
+    --mono-control-dark-border: #ffffff14;
+    --mono-control-ghost: #ffffff3d;
+    --mono-control-white: #ededed;
+    --mono-text-primary: #f5f5f5;
+    --mono-text-secondary: #e7e7e7;
+    --mono-text-tertiary: #bdbdbd;
+    --mono-text-dim: #8c8c8c;
+    --mono-selection-fill: #ededed;
+    --mono-selection-stroke: #ededed;
+    --mono-selection-text: #0b0b0b;
+    --mono-selection-text-muted: #3a3a3a;
+    --mono-mark-shade: #00000080;
+
+    --background: #0b0b0b;
+    --foreground: #f5f5f5;
+    --card: #0b0b0b;
+    --card-foreground: #f5f5f5;
+    --popover: #141414;
+    --popover-foreground: #f5f5f5;
+    --primary: #38d6ff;
+    --primary-foreground: #0b0b0b;
+    --secondary: #1c1c1c;
+    --secondary-foreground: #f5f5f5;
+    --muted: #1c1c1c;
+    --muted-foreground: #bdbdbd;
+    --accent: #262626;
+    --accent-foreground: #f5f5f5;
+    /* Hark never uses red for errors or deletes. Red means on air. */
+    --destructive: #ffb020;
+    --border: #ffffff14;
+    --input: #ffffff1f;
+    --ring: #38d6ff;
+    --radius: 0.875rem;
 }
 
-.dark {
-  --background: oklch(0.141 0.005 285.823);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.21 0.006 285.885);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.21 0.006 285.885);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: #38d6ff;
-  --primary-foreground: #0b0b0b;
-  --secondary: oklch(0.274 0.006 286.033);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.274 0.006 286.033);
-  --muted-foreground: oklch(0.705 0.015 286.067);
-  --accent: oklch(0.274 0.006 286.033);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.552 0.016 285.938);
-  --chart-1: #8be6ff;
-  --chart-2: #5cddff;
-  --chart-3: #38d6ff;
-  --chart-4: #12b4e0;
-  --chart-5: #0a3a4a;
-  --sidebar: oklch(0.21 0.006 285.885);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: #38d6ff;
-  --sidebar-primary-foreground: #0b0b0b;
-  --sidebar-accent: oklch(0.274 0.006 286.033);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.552 0.016 285.938);
-  --ai-direct: oklch(72.3% 0.219 149.579);
-  --ai-semantic: oklch(76.9% 0.188 70.08);
-  --ai-cloud: oklch(62.3% 0.214 259.815);
-  --confidence-high: oklch(72.3% 0.219 149.579);
-  --confidence-mid: oklch(76.9% 0.188 70.08);
-  --confidence-low: oklch(63.7% 0.237 25.331);
-  --live-pulse: #38d6ff;
-  --surface-elevated: oklch(0.22 0 0);
-  --surface-sunken: oklch(0.12 0 0);
+/* Booth: dark canvas for dim rooms. */
+:root[data-mode="booth"] {
+    --mono-canvas: #2a2a2a;
+    --mono-text-on-canvas: #f5f5f5;
+    --mono-text-on-canvas-muted: #8c8c8c;
+    --mono-border-card: #ffffff3d;
+    --mono-control-dark-border: #ffffff3d;
+    --mono-selection-fill: #bdbdbd;
+    --mono-selection-stroke: #ededed;
+    --mono-mark-shade: #00000000;
 }
 
 @layer base {
-  * {
-    @apply border-border outline-ring/50;
-  }
-  body {
-    @apply bg-background text-foreground;
-  }
-  html {
-    @apply font-sans;
-  }
+    * {
+        @apply border-border outline-ring/50;
+    }
+    html {
+        @apply font-sans;
+        letter-spacing: -0.01em;
+    }
+    body {
+        @apply bg-canvas text-on-canvas antialiased;
+    }
+    :focus-visible {
+        outline: 2px solid var(--color-action);
+        outline-offset: 2px;
+    }
+    /* Native checkboxes take the Mono look with no JS: a 20px box, Glacier
+       with an ink mark when checked or mixed. */
+    input[type="checkbox"] {
+        appearance: none;
+        display: inline-grid;
+        place-content: center;
+        flex-shrink: 0;
+        width: 20px;
+        height: 20px;
+        margin: 0;
+        border-radius: 6px;
+        border: 1.5px solid var(--color-wash);
+        background: var(--color-control);
+        cursor: pointer;
+    }
+    input[type="checkbox"]:hover {
+        background: var(--color-inset);
+    }
+    input[type="checkbox"]:checked,
+    input[type="checkbox"]:indeterminate {
+        border: 0;
+        background: var(--color-action) center / 16px no-repeat;
+    }
+    input[type="checkbox"]:checked {
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b0b0b' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+    }
+    input[type="checkbox"]:indeterminate {
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b0b0b' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E");
+    }
+    input[type="checkbox"]:checked:hover,
+    input[type="checkbox"]:indeterminate:hover {
+        background-color: var(--color-action-hover);
+    }
+    input[type="checkbox"]:focus-visible {
+        outline: none;
+        box-shadow: var(--shadow-focus);
+    }
+    input[type="checkbox"]:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+}
+
+@utility font-display {
+    font-family: var(--font-display);
+    letter-spacing: 0;
+}
+
+@utility tabular {
+    font-variant-numeric: tabular-nums;
+}
+
+@utility scrollbar-quiet {
+    scrollbar-width: thin;
+    scrollbar-color: #ffffff29 transparent;
+}
+
+@keyframes hark-countdown {
+    from { transform: scaleX(1); }
+    to { transform: scaleX(0); }
 }

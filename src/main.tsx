@@ -6,7 +6,6 @@ import { invoke } from "@tauri-apps/api/core"
 import "./index.css"
 import App from "./App"
 import { ErrorBoundary } from "@/components/error-boundary"
-import { ThemeProvider } from "@/components/theme-provider"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { hydrateSettings } from "@/stores/settings-store"
 import { hydrateBibleStore, initBiblePersistence } from "@/stores/bible-store"
@@ -20,6 +19,9 @@ import { hydrateSongPrefs } from "@/stores/song-store"
 import { initStageSync } from "@/lib/stage-sync"
 import { startEngine } from "@/engine"
 import { notify } from "@/engine/notify"
+import { applyMode } from "@/lib/mode"
+
+applyMode()
 
 // Dev builds expose key stores on window for automated drives over CDP. The
 // stores are module-scoped, so headless tests can't reach them through the DOM.
@@ -71,11 +73,9 @@ invoke("stop_transcription")
       root.render(
         <StrictMode>
           <ErrorBoundary>
-            <ThemeProvider defaultTheme="dark">
-              <TooltipProvider>
-                <App />
-              </TooltipProvider>
-            </ThemeProvider>
+            <TooltipProvider>
+              <App />
+            </TooltipProvider>
           </ErrorBoundary>
         </StrictMode>,
       ),

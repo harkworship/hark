@@ -321,7 +321,7 @@ function ReferenceProperties() {
           type="checkbox"
           checked={draftTheme.reference.uppercase}
           onChange={(e) => update("reference.uppercase", e.target.checked)}
-          className="h-4 w-4 rounded border-input accent-primary"
+         
         />
       </div>
 
@@ -375,7 +375,7 @@ function VerseProperties() {
                 update("verseText.shadow", null)
               }
             }}
-            className="h-4 w-4 rounded border-input accent-primary"
+           
           />
         </div>
 
@@ -484,7 +484,7 @@ function VerseProperties() {
                 update("verseText.outline", null)
               }
             }}
-            className="h-4 w-4 rounded border-input accent-primary"
+           
           />
         </div>
 
