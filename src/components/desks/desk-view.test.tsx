@@ -25,7 +25,7 @@ vi.mock("@/components/panels/detections-panel", () => ({
 vi.mock("@/components/panels/preview-panel", () => ({ PreviewPanel: () => <p>preview</p> }))
 vi.mock("@/components/panels/program-panel", () => ({ ProgramPanel: () => <p>program</p> }))
 vi.mock("@/components/panels/schedule-panel", () => ({ SchedulePanel: () => <p>schedule</p> }))
-vi.mock("@/components/panels/search-panel", () => ({ SearchPanel: () => <p>search</p> }))
+vi.mock("@/components/search/search-piece", () => ({ SearchPiece: () => <p>search</p> }))
 vi.mock("@/components/panels/slide-strip", () => ({ SlideStrip: () => <p>slides</p> }))
 vi.mock("@/components/panels/transcript-panel", () => ({
   TranscriptPanel: () => <Counter label="transcript" />,

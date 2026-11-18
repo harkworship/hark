@@ -1,0 +1,653 @@
+import { Suspense, use, useDeferredValue, useState } from "react"
+import { invoke } from "@tauri-apps/api/core"
+import {
+  ArrowUpRightIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CornerDownLeftIcon,
+  PlusIcon,
+  SearchIcon,
+} from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { island } from "@/engine/island"
+import { MOD } from "@/lib/keys"
+import { cn } from "@/lib/utils"
+import { addVerses, sendVerses } from "@/search/actions"
+import { booksOf, chapterOf } from "@/search/data"
+import {
+  bookLabel,
+  gridMove,
+  pickLabel,
+  pickerStep,
+  rangeLabel,
+  referenceText,
+  type PickerStep,
+} from "@/search/reference"
+import { search, useSearch } from "@/search/store"
+import { useBibleStore } from "@/stores/bible-store"
+import type { Book, Verse } from "@/types"
+import { Choice, Hints } from "./parts"
+
+const BOOK_COLS = 7
+const NUMBER_COLS = 15
+
+/** Book, chapter and verses, picked from grids or typed as a reference. */
+export function BiblePicker() {
+  const open = useSearch((s) => s.open === "picker")
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && search.close()}>
+      <DialogContent
+        showCloseButton={false}
+        aria-describedby={undefined}
+        className="top-[7vh] flex max-h-[86vh] translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-[1040px]"
+      >
+        {/* The title stays up while the books load, so the dialog is always named. */}
+        <PickerHead />
+        <Suspense fallback={<div className="h-[580px]" />}>
+          <PickerBody />
+        </Suspense>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function PickerHead() {
+  const translations = useBibleStore((s) => s.translations)
+  const live = useBibleStore((s) => s.activeTranslationId)
+  const choices = translations
+    .filter((t) => t.is_downloaded || t.id === live)
+    .map((t) => ({ value: t.id, label: t.abbreviation }))
+  return (
+    <div className="flex items-center gap-4 border-b border-hairline px-5 py-3">
+      <DialogTitle className="font-display text-[22px] leading-tight font-semibold">
+        Bible
+      </DialogTitle>
+      {choices.length > 0 && (
+        <Choice
+          label="Translation"
+          value={live}
+          options={choices}
+          onChange={(id) => void chooseTranslation(id)}
+        />
+      )}
+    </div>
+  )
+}
+
+async function chooseTranslation(id: number) {
+  try {
+    await invoke("set_active_translation", { translationId: id })
+    useBibleStore.getState().setActiveTranslation(id)
+  } catch (err) {
+    console.error(err)
+    island.notify({ tone: "error", title: "Couldn't switch the Bible", detail: String(err) })
+  }
+}
+
+/** The verses a step has picked, clipped to the chapter. */
+function pickedIn(step: PickerStep, verses: Verse[]): Verse[] {
+  if (step.kind !== "verses" || step.from == null) return []
+  const lo = Math.min(step.from, step.to ?? step.from)
+  const hi = Math.max(step.from, step.to ?? step.from)
+  return verses.filter((v) => v.verse >= lo && v.verse <= hi)
+}
+
+function PickerBody() {
+  const translations = useBibleStore((s) => s.translations)
+  const liveTranslation = useBibleStore((s) => s.activeTranslationId)
+  const reference = useSearch((s) => s.reference)
+  // The field shows each key at once. The grids follow a beat behind, keeping
+  // the last grid up while a new chapter loads instead of blanking.
+  const shown = useDeferredValue(reference)
+  const translationId = useDeferredValue(liveTranslation)
+  const pending = shown !== reference || translationId !== liveTranslation
+
+  const books = use(booksOf(translationId))
+  const step = pickerStep(shown, books)
+  const verses =
+    step.kind === "verses" ? use(chapterOf(translationId, step.book.book_number, step.chapter)) : []
+  const picked = pickedIn(step, verses)
+  const abbreviation = translations.find((t) => t.id === translationId)?.abbreviation ?? ""
+
+  // The grid cursor belongs to one step. A new step starts it at the top.
+  const [cursor, setCursor] = useState({ key: "", i: 0 })
+  // In the verses grid, the end of the pick that Shift moves.
+  const [end, setEnd] = useState({ key: "", n: 0 })
+
+  const stepKey =
+    step.kind === "books"
+      ? `b|${shown.trim().toLowerCase()}`
+      : step.kind === "chapters"
+        ? `c|${step.book.book_number}`
+        : `v|${step.book.book_number}:${step.chapter}`
+  const at = cursor.key === stepKey ? cursor.i : 0
+
+  const ot = step.kind === "books" ? step.books.filter((b) => b.testament === "OT") : []
+  const nt = step.kind === "books" ? step.books.filter((b) => b.testament === "NT") : []
+  const tiles = [...ot, ...nt]
+
+  function goTo(text: string, next?: { key: string; i: number }) {
+    search.setReference(text)
+    if (next) setCursor(next)
+  }
+
+  function openBook(book: Book) {
+    goTo(referenceText(book))
+  }
+  function openChapter(book: Book, chapter: number) {
+    goTo(referenceText(book, chapter))
+  }
+  function backToBooks(book: Book) {
+    const i = books.findIndex((b) => b.book_number === book.book_number)
+    goTo("", { key: "b|", i: Math.max(i, 0) })
+  }
+  function backToChapters(book: Book, chapter: number) {
+    goTo(referenceText(book), { key: `c|${book.book_number}`, i: chapter - 1 })
+  }
+
+  /** Pick verse n alone, or stretch the pick to it with Shift. */
+  function pickVerse(n: number, extend: boolean) {
+    if (step.kind !== "verses") return
+    const key = stepKey
+    if (extend && step.from != null) {
+      const to = step.to ?? step.from
+      const moving = end.key === key && (end.n === step.from || end.n === to) ? end.n : to
+      const anchor = moving === to ? step.from : to
+      search.setReference(
+        referenceText(step.book, step.chapter, Math.min(anchor, n), Math.max(anchor, n)),
+      )
+    } else {
+      search.setReference(referenceText(step.book, step.chapter, n))
+    }
+    setEnd({ key, n })
+    document.getElementById(`pick-${n - 1}`)?.scrollIntoView({ block: "nearest" })
+  }
+
+  /**
+   * Enter and the buttons read the live field, not the grid a beat behind, so
+   * "John 3:16" then a quick Enter sends verse 16 and not verse 1.
+   */
+  async function livePick(): Promise<Verse[]> {
+    const live = pickerStep(reference, books)
+    if (live.kind !== "verses" || live.from == null) return []
+    const all = await chapterOf(liveTranslation, live.book.book_number, live.chapter)
+    const got = pickedIn(live, all)
+    if (got.length === 0) {
+      island.notify({
+        tone: "warn",
+        title: `${bookLabel(live.book.name)} ${live.chapter}:${live.from} isn't in ${abbreviation || "this Bible"}`,
+      })
+    }
+    return got
+  }
+
+  async function send() {
+    const got = await livePick()
+    if (got.length === 0) return
+    sendVerses(got)
+    search.close()
+  }
+
+  async function add() {
+    addVerses(await livePick())
+  }
+
+  function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    const live = pickerStep(reference, books)
+    if (e.key === "Enter") {
+      e.preventDefault()
+      if (live.kind === "verses" && live.from != null) {
+        if (e.metaKey || e.ctrlKey) void add()
+        else void send()
+      } else if (pending) {
+        return
+      } else if (step.kind === "books" && tiles[at]) openBook(tiles[at])
+      else if (step.kind === "chapters") openChapter(step.book, at + 1)
+      return
+    }
+    const isMove = e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End"
+    if (!isMove) return
+    // Home and End keep their text meaning while the field has words in it.
+    if ((e.key === "Home" || e.key === "End") && step.kind === "books" && shown.trim()) return
+    e.preventDefault()
+    // The grid is a beat behind the field. Moving it now would undo the typing.
+    if (pending) return
+    if (step.kind === "books" || step.kind === "chapters") {
+      const next =
+        step.kind === "books"
+          ? gridMove(at, [ot.length, nt.length], BOOK_COLS, e.key)
+          : gridMove(at, [step.book.chapters], NUMBER_COLS, e.key)
+      if (next == null) return
+      setCursor({ key: stepKey, i: next })
+      document.getElementById(`pick-${next}`)?.scrollIntoView({ block: "nearest" })
+    } else if (verses.length > 0) {
+      if (step.from == null) return pickVerse(1, false)
+      const to = step.to ?? step.from
+      const moving = end.key === stepKey && (end.n === step.from || end.n === to) ? end.n : to
+      const next = gridMove(moving - 1, [verses.length], NUMBER_COLS, e.key)
+      if (next != null) pickVerse(next + 1, e.shiftKey)
+    }
+  }
+
+  const lastStep = step.kind === "books" ? 0 : step.kind === "chapters" ? 1 : 2
+  const activeTile =
+    step.kind === "verses"
+      ? step.from != null
+        ? `pick-${(end.key === stepKey ? end.n : (step.to ?? step.from)) - 1}`
+        : undefined
+      : `pick-${at}`
+  const pickName =
+    step.kind === "verses" && picked.length > 0
+      ? pickLabel(step.book, step.chapter, picked[0]!.verse, picked.at(-1)!.verse)
+      : null
+
+  return (
+    <>
+      <div className="border-b border-hairline px-5 py-3.5">
+        <div className="flex items-center gap-3">
+          <SearchIcon aria-hidden className="size-5 shrink-0 text-text-2" />
+          <input
+            autoFocus
+            role="combobox"
+            aria-label="Reference"
+            aria-expanded
+            aria-controls="picker-grid"
+            aria-activedescendant={activeTile}
+            aria-autocomplete="list"
+            value={reference}
+            placeholder="Type a reference, like John 3:16"
+            spellCheck={false}
+            onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => search.setReference(e.target.value)}
+            onKeyDown={onKeyDown}
+            className="min-w-0 flex-1 bg-transparent font-display text-[30px] leading-tight font-semibold text-text outline-none placeholder:text-text-3"
+          />
+          <ol
+            aria-label="Step"
+            className="flex shrink-0 items-center gap-1 text-[13px] text-text-3"
+          >
+            {["Book", "Chapter", "Verse"].map((name, i) => (
+              <li key={name} className="flex items-center gap-1">
+                {i > 0 && <ChevronRightIcon aria-hidden className="size-3.5" />}
+                <span
+                  aria-current={i === lastStep ? "step" : undefined}
+                  className={cn(
+                    i === lastStep ? "font-semibold text-text" : i < lastStep && "text-text-2",
+                  )}
+                >
+                  {name}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </div>
+
+      <div
+        className={cn(
+          "flex h-[min(520px,56vh)] flex-col overflow-y-auto px-6 py-4 transition-opacity",
+          // Scroll the cursor clear of the docked preview.
+          step.kind !== "books" && "scroll-pb-64",
+          pending && "opacity-70 delay-150",
+        )}
+      >
+        {step.kind === "books" && (
+          <BooksGrid
+            ot={ot}
+            nt={nt}
+            at={at}
+            empty={books.length === 0 ? "none" : tiles.length === 0 ? shown.trim() : null}
+            onOpen={openBook}
+          />
+        )}
+        {step.kind === "chapters" && (
+          <ChaptersGrid
+            book={step.book}
+            at={at}
+            translationId={translationId}
+            abbreviation={abbreviation}
+            onBack={() => backToBooks(step.book)}
+            onOpen={(c) => openChapter(step.book, c)}
+          />
+        )}
+        {step.kind === "verses" && (
+          <VersesGrid
+            step={step}
+            verses={verses}
+            picked={picked}
+            pickName={pickName}
+            abbreviation={abbreviation}
+            onBack={() => backToChapters(step.book, step.chapter)}
+            onPick={pickVerse}
+          />
+        )}
+      </div>
+
+      <div className="flex items-center gap-3 border-t border-hairline px-6 py-3.5">
+        <Hints
+          items={
+            step.kind === "verses"
+              ? [
+                  ["←→↑↓", "Move"],
+                  ["⇧", "Extend"],
+                  [`${MOD}↵`, "Add"],
+                  ["Esc", "Close"],
+                ]
+              : [
+                  ["←→↑↓", "Move"],
+                  ["↵", "Open"],
+                  ["Esc", "Close"],
+                ]
+          }
+        />
+        <span className="flex-1" />
+        {!pickName && <span className="text-[13px] text-text-2">Pick a verse to send</span>}
+        <Button variant="secondary" onClick={() => search.close()}>
+          Cancel
+        </Button>
+        <Button variant="secondary" disabled={!pickName} onClick={() => void add()}>
+          <PlusIcon />
+          Add to schedule
+        </Button>
+        <Button disabled={!pickName} onClick={() => void send()}>
+          <ArrowUpRightIcon />
+          {pickName ? `Send ${pickName} to Preview` : "Send to Preview"}
+          <CornerDownLeftIcon aria-hidden className="size-4" />
+        </Button>
+      </div>
+    </>
+  )
+}
+
+const tile =
+  "grid cursor-default place-items-center rounded-[10px] text-[15px] font-semibold tabular-nums outline-none select-none"
+/** Keeps the preview in view under a long grid, such as Psalms. */
+const previewDock = "sticky -bottom-4 mt-4 bg-popover pb-4"
+const tileOn = "bg-sel text-sel-text ring-1 ring-sel-edge"
+const tileOff = "bg-control text-text hover:bg-control-hover"
+
+function Heading({ children }: { children: React.ReactNode }) {
+  return <h3 className="pt-1 pb-2 text-[13px] font-semibold text-text-2">{children}</h3>
+}
+
+function BooksGrid({
+  ot,
+  nt,
+  at,
+  empty,
+  onOpen,
+}: {
+  ot: Book[]
+  nt: Book[]
+  at: number
+  empty: string | null
+  onOpen: (book: Book) => void
+}) {
+  if (empty === "none") {
+    return (
+      <p className="m-auto text-sm text-text-2">No Bible is installed yet. Add one in Settings.</p>
+    )
+  }
+  if (empty != null) {
+    return (
+      <p className="m-auto text-sm text-text-2">
+        No book starts with “{empty}”. Type a book, like John, or a reference, like John 3:16.
+      </p>
+    )
+  }
+  const section = (title: string, list: Book[], offset: number) =>
+    list.length > 0 && (
+      <section aria-label={title}>
+        <Heading>{title}</Heading>
+        <div className="grid grid-cols-7 gap-1.5">
+          {list.map((b, k) => {
+            const i = offset + k
+            return (
+              <div
+                key={b.book_number}
+                id={`pick-${i}`}
+                role="option"
+                aria-selected={i === at}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onOpen(b)}
+                className={cn(tile, "h-10 truncate px-2 font-normal", i === at ? tileOn : tileOff)}
+              >
+                {bookLabel(b.name)}
+              </div>
+            )
+          })}
+        </div>
+      </section>
+    )
+  return (
+    <div id="picker-grid" role="listbox" aria-label="Books" className="flex flex-col gap-4">
+      {section("Old Testament", ot, 0)}
+      {section("New Testament", nt, ot.length)}
+    </div>
+  )
+}
+
+function StepHead({
+  back,
+  onBack,
+  title,
+  meta,
+  children,
+}: {
+  back: string
+  onBack: () => void
+  title: string
+  meta: string
+  children?: React.ReactNode
+}) {
+  return (
+    <div className="flex items-center gap-3 pb-3">
+      <Button
+        variant="secondary"
+        size="sm"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={onBack}
+      >
+        <ChevronLeftIcon />
+        {back}
+      </Button>
+      <h3 className="font-display text-[24px] leading-tight font-semibold">{title}</h3>
+      <span className="text-[13px] text-text-2">{meta}</span>
+      {children}
+    </div>
+  )
+}
+
+function ChaptersGrid({
+  book,
+  at,
+  translationId,
+  abbreviation,
+  onBack,
+  onOpen,
+}: {
+  book: Book
+  at: number
+  translationId: number
+  abbreviation: string
+  onBack: () => void
+  onOpen: (chapter: number) => void
+}) {
+  return (
+    <>
+      <StepHead
+        back="Books"
+        onBack={onBack}
+        title={bookLabel(book.name)}
+        meta={`${book.chapters} ${book.chapters === 1 ? "chapter" : "chapters"}`}
+      />
+      <div
+        id="picker-grid"
+        role="listbox"
+        aria-label="Chapters"
+        className="grid grid-cols-15 gap-1.5"
+      >
+        {Array.from({ length: book.chapters }, (_, i) => (
+          <div
+            key={i}
+            id={`pick-${i}`}
+            role="option"
+            aria-selected={i === at}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onOpen(i + 1)}
+            className={cn(tile, "h-12", i === at ? tileOn : tileOff)}
+          >
+            {i + 1}
+          </div>
+        ))}
+      </div>
+      <div className={previewDock}>
+        <Suspense fallback={<div className="h-32 rounded-card bg-inset" />}>
+          <ChapterPreview
+            book={book}
+            chapter={at + 1}
+            translationId={translationId}
+            abbreviation={abbreviation}
+          />
+        </Suspense>
+      </div>
+    </>
+  )
+}
+
+/** The chapter under the cursor, so the operator can check it before opening. */
+function ChapterPreview({
+  book,
+  chapter: wanted,
+  translationId,
+  abbreviation,
+}: {
+  book: Book
+  chapter: number
+  translationId: number
+  abbreviation: string
+}) {
+  // Arrowing along the row keeps the last chapter up until the next one loads.
+  const chapter = useDeferredValue(wanted)
+  const verses = use(chapterOf(translationId, book.book_number, chapter))
+  return (
+    <article aria-label="Chapter preview" className="rounded-card bg-inset px-5 py-4">
+      <p className="pb-2 text-[13px] text-text-2">
+        <span className="font-display text-[22px] font-semibold text-text">
+          {bookLabel(book.name)} {chapter}
+        </span>{" "}
+        {abbreviation} · {verses.length} verses
+      </p>
+      <div className="flex flex-col gap-1 text-[15px] leading-relaxed text-text-2">
+        {verses.slice(0, 4).map((v) => (
+          <p key={v.verse} className="truncate">
+            <span className="pr-1.5 tabular-nums">{v.verse}</span>
+            {v.text}
+          </p>
+        ))}
+      </div>
+    </article>
+  )
+}
+
+function VersesGrid({
+  step,
+  verses,
+  picked,
+  pickName,
+  abbreviation,
+  onBack,
+  onPick,
+}: {
+  step: Extract<PickerStep, { kind: "verses" }>
+  verses: Verse[]
+  picked: Verse[]
+  pickName: string | null
+  abbreviation: string
+  onBack: () => void
+  onPick: (n: number, extend: boolean) => void
+}) {
+  const name = `${bookLabel(step.book.name)} ${step.chapter}`
+  if (verses.length === 0) {
+    return (
+      <>
+        <StepHead back="Chapters" onBack={onBack} title={name} meta="" />
+        <p className="m-auto text-sm text-text-2">
+          {bookLabel(step.book.name)} has {step.book.chapters}{" "}
+          {step.book.chapters === 1 ? "chapter" : "chapters"} in {abbreviation || "this Bible"}.
+        </p>
+      </>
+    )
+  }
+  const lo = picked[0]?.verse
+  const hi = picked.at(-1)?.verse
+  const inPick = (n: number) => lo != null && hi != null && n >= lo && n <= hi
+  const next = hi != null ? verses.find((v) => v.verse === hi + 1) : undefined
+  const shown = picked.length > 0 ? picked : verses.slice(0, 3)
+
+  return (
+    <>
+      <StepHead back="Chapters" onBack={onBack} title={name} meta={`${verses.length} verses`}>
+        {lo != null && hi != null && (
+          <span className="rounded-full bg-sel px-3 py-1 text-[13px] font-semibold text-sel-text">
+            {rangeLabel(lo, hi)}
+          </span>
+        )}
+      </StepHead>
+      <div
+        id="picker-grid"
+        role="listbox"
+        aria-label="Verses"
+        aria-multiselectable
+        className="grid grid-cols-15 gap-1.5"
+      >
+        {verses.map((v, i) => (
+          <div
+            key={v.verse}
+            id={`pick-${i}`}
+            role="option"
+            aria-selected={inPick(v.verse)}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => onPick(v.verse, e.shiftKey)}
+            className={cn(tile, "h-12", inPick(v.verse) ? tileOn : tileOff)}
+          >
+            {v.verse}
+          </div>
+        ))}
+      </div>
+      <div className={previewDock}>
+        <article
+          aria-label="Verse preview"
+          className="max-h-56 overflow-y-auto rounded-card bg-inset px-5 py-4"
+        >
+          <p className="pb-2 text-[13px] text-text-2">
+            <span className="font-display text-[22px] font-semibold text-text">
+              {pickName ?? name}
+            </span>{" "}
+            {abbreviation}
+          </p>
+          <div
+            className={cn(
+              "flex flex-col gap-2 text-[16px] leading-relaxed",
+              picked.length > 0 ? "text-text" : "text-text-2",
+            )}
+          >
+            {shown.map((v) => (
+              <p key={v.verse}>
+                <span className="pr-1.5 tabular-nums">{v.verse}</span>
+                {v.text}
+              </p>
+            ))}
+            {next && (
+              <p className="text-text-3">
+                <span className="pr-1.5 tabular-nums">{next.verse}</span>
+                {next.text}
+              </p>
+            )}
+          </div>
+        </article>
+      </div>
+    </>
+  )
+}

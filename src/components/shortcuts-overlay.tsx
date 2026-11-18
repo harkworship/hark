@@ -5,6 +5,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog"
+import { MOD } from "@/lib/keys"
 import { useUiStore } from "@/stores"
 
 const SHORTCUTS: [string, string][] = [
@@ -19,6 +20,7 @@ const SHORTCUTS: [string, string][] = [
   ["⌥1 to ⌥9", "Go to a desk"],
   ["⌥E", "Edit the desk, or save the edit"],
   ["Esc", "While editing a desk, drop the changes"],
+  [`${MOD}K`, "Find a song, a verse, media or slides"],
   ["?", "Show this help"],
 ]
 

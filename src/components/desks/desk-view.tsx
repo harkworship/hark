@@ -4,8 +4,8 @@ import { DetectionsPanel } from "@/components/panels/detections-panel"
 import { PreviewPanel } from "@/components/panels/preview-panel"
 import { ProgramPanel } from "@/components/panels/program-panel"
 import { SchedulePanel } from "@/components/panels/schedule-panel"
-import { SearchPanel } from "@/components/panels/search-panel"
 import { SlideStrip } from "@/components/panels/slide-strip"
+import { SearchPiece } from "@/components/search/search-piece"
 import { TranscriptPanel } from "@/components/panels/transcript-panel"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -31,7 +31,7 @@ const CONTENT: Record<PieceId, ComponentType> = {
   transcript: TranscriptPanel,
   preview: PreviewPanel,
   program: ProgramPanel,
-  search: SearchPanel,
+  search: SearchPiece,
   slides: SlideStrip,
   heard: DetectionsPanel,
 }

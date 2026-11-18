@@ -22,7 +22,7 @@ pub use models::*;
 pub use error::*;
 pub use db::*;
 pub use search::{Bm25Result, FtsTier, TieredBm25Result, significant_word_count};
-pub use songs::{FirstLine, Song, SongSection, SongSummary};
+pub use songs::{FirstLine, Song, SongPreview, SongSection, SongSummary};
 pub use hymnals::{HymnalInfo, NewHymnal, NewSong, NewSongSection};
 
 /// Test fixture helpers, available with the `testing` feature. Integration

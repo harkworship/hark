@@ -333,10 +333,12 @@ impl BibleDb {
         let conn = self.conn.lock().map_err(|e| BibleError::Internal(e.to_string()))?;
         let pattern = format!("{query}%");
         let mut stmt = conn.prepare(
-            "SELECT id, translation_id, book_number, name, abbreviation, testament \
-             FROM books \
-             WHERE name LIKE ?1 OR abbreviation LIKE ?1 \
-             ORDER BY book_number",
+            "SELECT b.id, b.translation_id, b.book_number, b.name, b.abbreviation, b.testament, \
+                    (SELECT COALESCE(MAX(v.chapter), 0) FROM verses v \
+                     WHERE v.translation_id = b.translation_id AND v.book_number = b.book_number) \
+             FROM books b \
+             WHERE b.name LIKE ?1 OR b.abbreviation LIKE ?1 \
+             ORDER BY b.book_number",
         )?;
         let rows = stmt.query_map(rusqlite::params![pattern], |row: &rusqlite::Row| {
             Ok(Book {
@@ -346,6 +348,7 @@ impl BibleDb {
                 name: row.get(3)?,
                 abbreviation: row.get(4)?,
                 testament: row.get(5)?,
+                chapters: row.get(6)?,
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)

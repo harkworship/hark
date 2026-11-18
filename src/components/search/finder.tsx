@@ -1,0 +1,646 @@
+import { Suspense, use, useMemo, useState } from "react"
+import {
+  ArrowUpRightIcon,
+  BookOpenIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CornerDownLeftIcon,
+  FilmIcon,
+  ImageIcon,
+  MusicIcon,
+  PlusIcon,
+  PresentationIcon,
+  SearchIcon,
+  TextQuoteIcon,
+} from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { island } from "@/engine/island"
+import { MOD } from "@/lib/keys"
+import { cn } from "@/lib/utils"
+import {
+  addDeck,
+  addMedia,
+  addSong,
+  addVerses,
+  sendDeck,
+  sendMedia,
+  sendSong,
+  sendVerses,
+  songIn,
+} from "@/search/actions"
+import { booksOf, chapterOf, songOf } from "@/search/data"
+import { bookLabel, referenceText } from "@/search/reference"
+import { buildRows, countLabel, type Row } from "@/search/rows"
+import { search, useSearch, type Scope } from "@/search/store"
+import { useBibleStore } from "@/stores/bible-store"
+import { useMediaStore } from "@/stores/media-store"
+import { usePresentationStore } from "@/stores/presentation-store"
+import { useScheduleStore } from "@/stores/schedule-store"
+import type { ScheduleItem, SongHit, Verse } from "@/types"
+import { Choice, Hints } from "./parts"
+
+const SCOPES: { value: Scope; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "songs", label: "Songs" },
+  { value: "bible", label: "Bible" },
+  { value: "media", label: "Media" },
+  { value: "slides", label: "Slides" },
+]
+
+/** Spotlight for everything the operator can put on screen. ⌘K opens it. */
+export function Finder() {
+  const open = useSearch((s) => s.open === "finder")
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && search.close()}>
+      <DialogContent
+        showCloseButton={false}
+        aria-describedby={undefined}
+        // Pinned near the top, so the box doesn't jump as results come and go.
+        className="top-[9vh] flex max-h-[82vh] translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-[920px]"
+      >
+        <DialogTitle className="sr-only">Find</DialogTitle>
+        <Suspense fallback={<div className="h-40" />}>
+          <FinderBody />
+        </Suspense>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function FinderBody() {
+  const [cursor, setCursor] = useState({ key: "", i: 0 })
+  const [detail, setDetail] = useState<SongHit | null>(null)
+  if (detail) {
+    return (
+      <Suspense fallback={<div className="h-80" />}>
+        <SongVerses hit={detail} onBack={() => setDetail(null)} />
+      </Suspense>
+    )
+  }
+  return <FinderList cursor={cursor} setCursor={setCursor} onVerses={setDetail} />
+}
+
+function songMeta(hit: SongHit, inSchedule: boolean): string {
+  return [
+    hit.number != null && `No. ${hit.number}`,
+    hit.collection,
+    `${hit.sections} ${hit.sections === 1 ? "verse" : "verses"}`,
+    inSchedule && "In schedule",
+  ]
+    .filter(Boolean)
+    .join(" · ")
+}
+
+function verseTitle(v: Verse): string {
+  return `${bookLabel(v.book_name)} ${v.chapter}:${v.verse}`
+}
+
+/** What Enter does to the row, said on the send button. */
+function sendLabel(row: Row | undefined): string {
+  switch (row?.kind) {
+    case "song":
+      return "Send song to Preview"
+    case "verse":
+      return `Send ${verseTitle(row.verse)} to Preview`
+    case "reference":
+      return row.ref.startVerse == null ? `Open ${row.label}` : `Send ${row.label} to Preview`
+    case "media":
+      return `Send ${row.item.kind} to Preview`
+    case "deck":
+      return "Send slides to Preview"
+    case "picker":
+      return "Open the Bible"
+    default:
+      return "Send to Preview"
+  }
+}
+
+/** Rows that Tab opens: a song's verses, or a place in the Bible picker. */
+function opens(row: Row | undefined): boolean {
+  return row?.kind === "song" || row?.kind === "reference" || row?.kind === "verse"
+}
+
+function FinderList({
+  cursor,
+  setCursor,
+  onVerses,
+}: {
+  cursor: { key: string; i: number }
+  setCursor: (c: { key: string; i: number }) => void
+  onVerses: (hit: SongHit) => void
+}) {
+  const translationId = useBibleStore((s) => s.activeTranslationId)
+  const translation = useBibleStore(
+    (s) => s.translations.find((t) => t.id === s.activeTranslationId)?.abbreviation ?? "",
+  )
+  const books = use(booksOf(translationId))
+  const query = useSearch((s) => s.query)
+  const scope = useSearch((s) => s.scope)
+  const songs = useSearch((s) => s.songs)
+  const verses = useSearch((s) => s.verses)
+  const loading = useSearch((s) => s.loading)
+  const media = useMediaStore((s) => s.items)
+  const decks = usePresentationStore((s) => s.items)
+  const scheduled = useScheduleStore((s) => s.items)
+
+  const rows = useMemo(
+    () => buildRows({ query, scope, books, songs, verses, media, decks }),
+    [query, scope, books, songs, verses, media, decks],
+  )
+  // The cursor belongs to one text and scope. New text starts it at the top.
+  const listKey = `${scope}|${query}`
+  const at =
+    rows.length === 0 ? -1 : cursor.key === listKey ? Math.min(cursor.i, rows.length - 1) : 0
+  const row = rows[at]
+
+  function move(i: number) {
+    setCursor({ key: listKey, i })
+    document.getElementById(`finder-${rows[i]?.key}`)?.scrollIntoView({ block: "nearest" })
+  }
+
+  /** A typed reference needs its chapter fetched before it can go anywhere. */
+  async function referenceVerses(r: Extract<Row, { kind: "reference" }>): Promise<Verse[]> {
+    const { book, chapter, startVerse = 1, endVerse = startVerse } = r.ref
+    const all = await chapterOf(translationId, book.book_number, chapter)
+    const picked = all.filter((v) => v.verse >= startVerse && v.verse <= endVerse)
+    if (picked.length === 0) {
+      island.notify({ tone: "warn", title: `${r.label} isn't in ${translation || "this Bible"}` })
+    }
+    return picked
+  }
+
+  function open(r: Row) {
+    if (r.kind === "song") onVerses(r.hit)
+    else if (r.kind === "reference") {
+      const { book, chapter, startVerse, endVerse } = r.ref
+      search.openPicker(referenceText(book, chapter, startVerse, endVerse))
+    } else if (r.kind === "verse") {
+      search.openPicker(`${bookLabel(r.verse.book_name)} ${r.verse.chapter}:${r.verse.verse}`)
+    } else if (r.kind === "picker") search.openPicker()
+  }
+
+  function send(r: Row) {
+    switch (r.kind) {
+      case "song":
+        void sendSong(r.hit)
+        break
+      case "verse":
+        sendVerses([r.verse])
+        break
+      case "reference":
+        if (r.ref.startVerse == null) return open(r)
+        void referenceVerses(r).then(sendVerses)
+        break
+      case "media":
+        sendMedia(r.item)
+        break
+      case "deck":
+        sendDeck(r.deck)
+        break
+      case "picker":
+        return open(r)
+    }
+    search.close()
+  }
+
+  function add(r: Row) {
+    if (r.kind === "song") void addSong(r.hit, songIn(scheduled, r.hit))
+    else if (r.kind === "verse") addVerses([r.verse])
+    else if (r.kind === "reference" && r.ref.startVerse != null)
+      void referenceVerses(r).then(addVerses)
+    else if (r.kind === "media") addMedia(r.item)
+    else if (r.kind === "deck") addDeck(r.deck)
+  }
+
+  const q = query.trim()
+  const scopeName = SCOPES.find((s) => s.value === scope)!.label
+
+  return (
+    <>
+      <div className="flex flex-col gap-4 border-b border-hairline px-6 pt-5 pb-4">
+        <div className="flex items-center gap-3">
+          <SearchIcon aria-hidden className="size-6 shrink-0 text-text-2" />
+          <input
+            autoFocus
+            role="combobox"
+            aria-label="Find a song, a verse, media or slides"
+            aria-expanded
+            aria-controls="finder-list"
+            aria-activedescendant={row ? `finder-${row.key}` : undefined}
+            aria-autocomplete="list"
+            value={query}
+            placeholder="Find a hymn, a verse, media or slides"
+            spellCheck={false}
+            onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => search.setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault()
+                if (rows.length === 0) return
+                const d = e.key === "ArrowDown" ? 1 : -1
+                move(Math.min(Math.max(at + d, 0), rows.length - 1))
+              } else if (e.key === "Enter") {
+                e.preventDefault()
+                if (!row) return
+                if (e.metaKey || e.ctrlKey) add(row)
+                else send(row)
+              } else if (e.key === "Tab" && !e.shiftKey && opens(row)) {
+                e.preventDefault()
+                open(row!)
+              } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+                e.preventDefault()
+                search.setScope("all")
+              }
+            }}
+            className="min-w-0 flex-1 bg-transparent font-display text-[32px] leading-tight font-semibold text-text outline-none placeholder:text-text-3"
+          />
+          <span aria-live="polite" className="shrink-0 text-[13px] text-text-2">
+            {q || scope !== "all" ? (loading ? "Searching…" : countLabel(scope, rows)) : ""}
+          </span>
+        </div>
+        <Choice label="Look in" value={scope} options={SCOPES} onChange={search.setScope} />
+      </div>
+
+      <div
+        id="finder-list"
+        role="listbox"
+        aria-label="Results"
+        className="min-h-0 flex-1 overflow-y-auto p-2"
+      >
+        {!q && scope === "all" && (
+          <p className="px-4 pt-3 pb-2 text-sm text-text-2">
+            Type a hymn number or title, a reference like John 3:16, or words from a verse.
+          </p>
+        )}
+        {rows.length === 0 && !loading && (
+          <p className="px-4 py-6 text-center text-sm text-text-2">
+            {q
+              ? `Nothing in ${scope === "all" ? "Hark" : scopeName} matches “${q}”.`
+              : scope === "songs"
+                ? "Type a hymn number, a title or a line."
+                : `No ${scopeName.toLowerCase()} yet.`}
+          </p>
+        )}
+        {rows.map((r, i) => (
+          <FinderRow
+            key={r.key}
+            row={r}
+            on={i === at}
+            translation={translation}
+            scheduled={scheduled}
+            onPoint={() => move(i)}
+            onSend={() => send(r)}
+            onAdd={() => add(r)}
+            onOpen={() => open(r)}
+          />
+        ))}
+      </div>
+
+      <div className="flex items-center gap-3 border-t border-hairline px-6 py-3.5">
+        <Hints
+          items={[
+            ["↑↓", "Move"],
+            ...(row?.kind === "song" ? [["Tab", "Verses"] as [string, string]] : []),
+            ...(row?.kind === "reference" || row?.kind === "verse"
+              ? [["Tab", "Open in the Bible"] as [string, string]]
+              : []),
+            [`${MOD}↵`, "Add"],
+            [`${MOD}K`, "All"],
+            ["Esc", "Close"],
+          ]}
+        />
+        <span className="flex-1" />
+        <Button variant="secondary" onClick={() => search.close()}>
+          Cancel
+        </Button>
+        <Button disabled={!row} onClick={() => row && send(row)}>
+          <ArrowUpRightIcon />
+          {sendLabel(row)}
+          <CornerDownLeftIcon aria-hidden className="size-4" />
+        </Button>
+      </div>
+    </>
+  )
+}
+
+function RowIcon({ row }: { row: Row }) {
+  const Icon =
+    row.kind === "song"
+      ? MusicIcon
+      : row.kind === "verse"
+        ? TextQuoteIcon
+        : row.kind === "media"
+          ? row.item.kind === "video"
+            ? FilmIcon
+            : ImageIcon
+          : row.kind === "deck"
+            ? PresentationIcon
+            : BookOpenIcon
+  return <Icon aria-hidden className="size-5" />
+}
+
+/** A pill on the white picked row. It takes the dark selection colors. */
+const onSel =
+  "h-8 rounded-full border border-sel-text/25 px-3 text-[13px] font-semibold text-sel-text hover:bg-sel-text/8"
+
+function FinderRow({
+  row,
+  on,
+  translation,
+  scheduled,
+  onPoint,
+  onSend,
+  onAdd,
+  onOpen,
+}: {
+  row: Row
+  on: boolean
+  translation: string
+  scheduled: ScheduleItem[]
+  onPoint: () => void
+  onSend: () => void
+  onAdd: () => void
+  onOpen: () => void
+}) {
+  let title: string
+  let meta: string
+  let again = false
+  switch (row.kind) {
+    case "song":
+      again = songIn(scheduled, row.hit)
+      title = row.hit.title
+      meta = songMeta(row.hit, again)
+      break
+    case "verse":
+      title = verseTitle(row.verse)
+      meta = row.verse.text
+      break
+    case "reference":
+      title = row.label
+      meta =
+        row.ref.startVerse == null
+          ? `Bible · ${translation} · Pick the verses next`
+          : `Bible · ${translation}`
+      break
+    case "picker":
+      title = "Open the Bible"
+      meta = "Pick a book, a chapter and verses"
+      break
+    case "media":
+      title = row.item.name
+      meta = row.item.kind === "video" ? "Video" : "Image"
+      break
+    case "deck":
+      title = row.deck.title
+      meta = `Slides · ${row.deck.slides.length} ${row.deck.slides.length === 1 ? "slide" : "slides"}`
+      break
+  }
+
+  const canAdd = row.kind !== "picker" && !(row.kind === "reference" && row.ref.startVerse == null)
+  return (
+    <div
+      id={`finder-${row.key}`}
+      role="option"
+      aria-selected={on}
+      title={row.kind === "song" ? (row.hit.firstLine ?? undefined) : undefined}
+      // Keep focus in the field, so typing carries on.
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onPoint}
+      onDoubleClick={onSend}
+      className={cn(
+        "flex min-h-15 cursor-default items-center gap-3.5 rounded-2xl px-3 py-2",
+        on ? "bg-sel text-sel-text ring-1 ring-sel-edge" : "hover:bg-control",
+      )}
+    >
+      <span
+        className={cn(
+          "grid size-10 shrink-0 place-items-center rounded-xl",
+          on ? "bg-sel-edge text-sel-text" : "bg-control text-text-2",
+        )}
+      >
+        <RowIcon row={row} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[15px] font-semibold">{title}</span>
+        <span className={cn("block truncate text-[13px]", on ? "text-sel-muted" : "text-text-2")}>
+          {meta}
+        </span>
+      </span>
+      {on && canAdd && (
+        <button
+          type="button"
+          tabIndex={-1}
+          className={cn(onSel, "flex items-center gap-1.5")}
+          onClick={onAdd}
+        >
+          <PlusIcon aria-hidden className="size-4" />
+          {again ? "Add again" : "Add"}
+        </button>
+      )}
+      {on && opens(row) && (
+        <button
+          type="button"
+          tabIndex={-1}
+          className={cn(onSel, "flex items-center gap-1 pr-2")}
+          onClick={onOpen}
+        >
+          {row.kind === "song" ? "Verses" : "Open"}
+          <ChevronRightIcon aria-hidden className="size-4" />
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** React only autofocuses form controls. Stable, so it runs once on mount. */
+const focusOnMount = (el: HTMLElement | null) => el?.focus()
+
+/** A song's verses, to send one or several together. */
+function SongVerses({ hit, onBack }: { hit: SongHit; onBack: () => void }) {
+  const song = use(songOf(hit.hymnalSlug, hit.id))
+  const scheduled = useScheduleStore((s) => s.items)
+  const [ticked, setTicked] = useState<ReadonlySet<number>>(() => new Set([0]))
+  const [at, setAt] = useState(0)
+  const sections = song?.sections ?? []
+  const again = songIn(scheduled, hit)
+
+  if (!song || sections.length === 0) {
+    return (
+      <div className="flex flex-col items-start gap-4 p-6">
+        <Button variant="secondary" onClick={onBack} autoFocus>
+          <ChevronLeftIcon />
+          Songs
+        </Button>
+        <p className="text-sm text-text-2">This song has no verses to show.</p>
+      </div>
+    )
+  }
+
+  const toggle = (i: number) =>
+    setTicked((prev) => {
+      const next = new Set(prev)
+      if (next.has(i)) next.delete(i)
+      else next.add(i)
+      return next
+    })
+  const allTicked = ticked.size === sections.length
+  const tickAll = () => setTicked(allTicked ? new Set() : new Set(sections.map((_, i) => i)))
+  const picked = [...ticked].sort((a, b) => a - b)
+  const send = () => {
+    if (picked.length === 0) return
+    void sendSong(hit, picked)
+    search.close()
+  }
+  const moveTo = (i: number) => {
+    setAt(i)
+    document.getElementById(`song-part-${i}`)?.scrollIntoView({ block: "nearest" })
+  }
+
+  return (
+    <>
+      <div className="flex items-center gap-4 border-b border-hairline px-4 py-4">
+        <Button variant="secondary" onClick={onBack}>
+          <ChevronLeftIcon />
+          Songs
+        </Button>
+        <h2 className="truncate font-display text-[28px] leading-tight font-semibold">
+          {song.title}
+        </h2>
+        <span className="min-w-0 truncate text-[13px] text-text-2">{songMeta(hit, again)}</span>
+        <span className="flex-1" />
+        <Button variant="ghost" size="sm" onClick={() => void addSong(hit, again)}>
+          <PlusIcon />
+          {again ? "Add again" : "Add to schedule"}
+        </Button>
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
+        <p className="px-3 pt-2 pb-1 text-[13px] text-text-2">
+          <span className="font-semibold text-text">Verses</span> Tick more than one to send them
+          together
+        </p>
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={allTicked ? true : ticked.size > 0 ? "mixed" : false}
+          onClick={tickAll}
+          className="flex min-h-14 items-center gap-4 rounded-2xl px-3 text-left outline-none hover:bg-control focus-visible:shadow-focus"
+        >
+          <Tick state={allTicked ? "on" : ticked.size > 0 ? "some" : "off"} />
+          <span>
+            <span className="block text-[15px] font-semibold">Select all</span>
+            <span className="block text-[13px] text-text-2">
+              {ticked.size} of {sections.length} ticked
+            </span>
+          </span>
+        </button>
+        <div
+          role="listbox"
+          aria-label="Verses"
+          aria-multiselectable
+          aria-activedescendant={`song-part-${at}`}
+          tabIndex={0}
+          ref={focusOnMount}
+          className="flex flex-col gap-1 outline-none"
+          onKeyDown={(e) => {
+            const last = sections.length - 1
+            if (e.key === "ArrowDown") moveTo(Math.min(at + 1, last))
+            else if (e.key === "ArrowUp") moveTo(Math.max(at - 1, 0))
+            else if (e.key === "Home") moveTo(0)
+            else if (e.key === "End") moveTo(last)
+            else if (e.key === " ") toggle(at)
+            else if (e.key === "Enter") send()
+            else if (e.key === "Backspace" || e.key === "ArrowLeft") onBack()
+            else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") tickAll()
+            else return
+            e.preventDefault()
+          }}
+        >
+          {sections.map((s, i) => {
+            const on = ticked.has(i)
+            return (
+              <div
+                key={s.position}
+                id={`song-part-${i}`}
+                role="option"
+                aria-selected={on}
+                onClick={() => {
+                  setAt(i)
+                  toggle(i)
+                }}
+                className={cn(
+                  "flex min-h-15 cursor-default items-center gap-4 rounded-2xl px-3 py-2",
+                  i === at ? "bg-sel text-sel-text ring-1 ring-sel-edge" : "hover:bg-control",
+                )}
+              >
+                <Tick state={on ? "on" : "off"} onSel={i === at} />
+                <span className="min-w-0">
+                  <span className="block text-[15px] font-semibold">{s.label}</span>
+                  <span
+                    className={cn(
+                      "block truncate text-[13px]",
+                      i === at ? "text-sel-muted" : "text-text-2",
+                    )}
+                  >
+                    {s.text.split("\n")[0]}
+                  </span>
+                </span>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-3 border-t border-hairline px-6 py-3.5">
+        <Hints
+          items={[
+            ["Space", "Tick"],
+            ["↑↓", "Move"],
+            ["⌫", "Back"],
+            ["Esc", "Close"],
+          ]}
+        />
+        <span className="flex-1" />
+        <Button variant="secondary" onClick={() => search.close()}>
+          Cancel
+        </Button>
+        <Button disabled={picked.length === 0} onClick={send}>
+          <ArrowUpRightIcon />
+          {picked.length === 0
+            ? "Tick a verse to send"
+            : picked.length === 1
+              ? `Send ${sections[picked[0]!]!.label} to Preview`
+              : `Send ${picked.length} verses to Preview`}
+          <CornerDownLeftIcon aria-hidden className="size-4" />
+        </Button>
+      </div>
+    </>
+  )
+}
+
+/** A checkbox square. On the white cursor row it takes the dark selection colors. */
+function Tick({ state, onSel = false }: { state: "on" | "off" | "some"; onSel?: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "grid size-[22px] shrink-0 place-items-center rounded-[6px] border-2",
+        state === "off"
+          ? onSel
+            ? "border-sel-text/50"
+            : "border-text-2"
+          : onSel
+            ? "border-sel-text bg-sel-text text-sel"
+            : "border-text bg-text text-ink",
+      )}
+    >
+      {state === "on" && (
+        <svg viewBox="0 0 12 12" className="size-3">
+          <path d="M2.5 6.2 5 8.5l4.5-5" fill="none" stroke="currentColor" strokeWidth="2" />
+        </svg>
+      )}
+      {state === "some" && <span className="h-0.5 w-2.5 rounded-full bg-current" />}
+    </span>
+  )
+}

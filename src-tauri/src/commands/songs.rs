@@ -14,6 +14,8 @@ use std::sync::Mutex;
 use tauri::State;
 
 use crate::state::AppState;
+use serde::Serialize;
+
 use hark_bible::{HymnalInfo, Song, SongSummary};
 
 /// List all hymnal collections from both the bundled and user databases.
@@ -101,4 +103,55 @@ pub fn search_songs(
         .as_ref()
         .ok_or_else(|| "Bible database not loaded".to_string())?;
     db.search_songs(&query, hymnal.as_deref(), limit).map_err(|e| e.to_string())
+}
+
+/// A song search result with what the finder shows under the title.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SongHit {
+    #[serde(flatten)]
+    pub summary: SongSummary,
+    /// The first line of the first section, if the song has any.
+    pub first_line: Option<String>,
+    /// How many sections (slides) the song has.
+    pub sections: i64,
+}
+
+/// Search songs like [`search_songs`], adding each hit's first line and section count.
+#[tauri::command]
+pub fn find_songs(
+    state: State<'_, Mutex<AppState>>,
+    query: String,
+    hymnal: Option<String>,
+    limit: usize,
+) -> Result<Vec<SongHit>, String> {
+    let app_state = state.lock().map_err(|e| e.to_string())?;
+    let db = app_state
+        .bible_db
+        .as_ref()
+        .ok_or_else(|| "Bible database not loaded".to_string())?;
+    let found = db
+        .search_songs(&query, hymnal.as_deref(), limit)
+        .map_err(|e| e.to_string())?;
+    let keys: Vec<(String, i64)> = found
+        .iter()
+        .map(|s| (s.hymnal_slug.clone(), s.id))
+        .collect();
+    let mut previews: std::collections::HashMap<(String, i64), (String, i64)> = db
+        .song_previews(&keys)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|p| (p.key, (p.first_line, p.sections)))
+        .collect();
+    Ok(found
+        .into_iter()
+        .map(|summary| {
+            let preview = previews.remove(&(summary.hymnal_slug.clone(), summary.id));
+            SongHit {
+                first_line: preview.as_ref().map(|p| p.0.clone()),
+                sections: preview.map_or(0, |p| p.1),
+                summary,
+            }
+        })
+        .collect())
 }

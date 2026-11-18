@@ -17,6 +17,7 @@ import { hydrateNdi } from "@/stores/ndi-store"
 import { hydrateOutput } from "@/stores/output-store"
 import { hydrateSongPrefs } from "@/stores/song-store"
 import { hydrateDesks } from "@/desks/store"
+import { bibleActions } from "@/hooks/use-bible"
 import { initStageSync } from "@/lib/stage-sync"
 import { startEngine } from "@/engine"
 import { notify } from "@/engine/notify"
@@ -82,6 +83,8 @@ invoke("stop_transcription")
         </StrictMode>,
       ),
     )
+    // The finder and the Bible picker name translations by abbreviation.
+    bibleActions.loadTranslations().catch(console.error)
     startEngine((part, e) => {
       console.error(`[engine] ${part} did not start`, e)
       notify.error(`Hark's ${part} did not start`, { detail: String(e) })

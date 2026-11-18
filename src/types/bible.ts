@@ -14,6 +14,8 @@ export interface Book {
   name: string
   abbreviation: string
   testament: "OT" | "NT"
+  /** How many chapters this translation has for the book. */
+  chapters: number
 }
 
 export interface Verse {

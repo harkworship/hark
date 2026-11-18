@@ -67,7 +67,7 @@ function verse(n: number): Verse {
 beforeEach(() => {
   pending.clear()
   island.reset()
-  useBibleStore.setState({ pendingNavigation: null })
+  useBibleStore.setState({ selectedVerse: null })
   useScheduleStore.setState({ items: [] })
   useSettingsStore.setState({ autoTake: false })
 })
@@ -87,7 +87,7 @@ describe("handleDetections", () => {
 
     expect(heardTitles()).toEqual(["John 3:17", "John 3:16"])
     // Nothing reaches Preview until the operator asks for it.
-    expect(useBibleStore.getState().pendingNavigation).toBeNull()
+    expect(useBibleStore.getState().selectedVerse).toBeNull()
     // Both are still queued in the schedule.
     const refs = useScheduleStore
       .getState()
@@ -115,7 +115,7 @@ describe("handleDetections", () => {
     expect(island.get().heard[0]?.text).toBe("verse 16")
     expect(take).not.toHaveBeenCalled()
     expect(island.showHeard()).toBe(true)
-    expect(useBibleStore.getState().pendingNavigation?.verse).toBe(16)
+    expect(useBibleStore.getState().selectedVerse?.verse).toBe(16)
     expect(take).toHaveBeenCalledTimes(1)
     expect(island.get().heard).toEqual([])
   })
@@ -128,7 +128,7 @@ describe("handleDetections", () => {
     await done
 
     expect(take).toHaveBeenCalledTimes(1)
-    expect(useBibleStore.getState().pendingNavigation?.verse).toBe(16)
+    expect(useBibleStore.getState().selectedVerse?.verse).toBe(16)
     expect(island.get().heard).toEqual([])
   })
 
@@ -185,17 +185,8 @@ describe("handleSongDetections", () => {
     await late
 
     expect(island.get().heard).toEqual([])
-    expect(useBibleStore.getState().pendingNavigation).toBeNull()
+    expect(useBibleStore.getState().selectedVerse).toBeNull()
     expect(useScheduleStore.getState().items).toEqual([])
-  })
-
-  it("moves the Bible panel to a previewed detection without cueing it again", async () => {
-    const batch = handleDetections([detection(16)])
-    pending.get(16)!(verse(16))
-    await batch
-    island.get().heard[0]!.preview()
-
-    expect(useBibleStore.getState().pendingNavigation).toMatchObject({ verse: 16, cue: false })
   })
 })
 

@@ -8,6 +8,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { desks } from "@/desks/store"
+import { search } from "@/search/store"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { island } from "./island"
@@ -231,5 +232,27 @@ describe("desk keys", () => {
     document.body.appendChild(input)
     press(input, { code: "Digit2", key: "™", altKey: true })
     expect(desks.get().activeId).toBe("main")
+  })
+
+  it("opens the finder on the command key and K, even from a text field", () => {
+    search.reset()
+    const input = document.createElement("input")
+    document.body.appendChild(input)
+    press(input, { code: "KeyK", key: "k", ctrlKey: true })
+    expect(search.get().open).toBe("finder")
+    search.reset()
+    press(document.body, { code: "KeyK", key: "k", metaKey: true })
+    expect(search.get().open).toBe("finder")
+  })
+
+  it("leaves the command key and K to an open dialog", () => {
+    search.reset()
+    const dialog = document.createElement("div")
+    dialog.setAttribute("role", "dialog")
+    const input = document.createElement("input")
+    dialog.appendChild(input)
+    document.body.appendChild(dialog)
+    press(input, { code: "KeyK", key: "k", ctrlKey: true })
+    expect(search.get().open).toBeNull()
   })
 })

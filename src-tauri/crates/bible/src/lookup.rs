@@ -179,10 +179,12 @@ impl BibleDb {
     pub fn list_books(&self, translation_id: i64) -> Result<Vec<Book>, BibleError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, translation_id, book_number, name, abbreviation, testament \
-             FROM books \
-             WHERE translation_id = ?1 \
-             ORDER BY book_number",
+            "SELECT b.id, b.translation_id, b.book_number, b.name, b.abbreviation, b.testament, \
+                    (SELECT COALESCE(MAX(v.chapter), 0) FROM verses v \
+                     WHERE v.translation_id = b.translation_id AND v.book_number = b.book_number) \
+             FROM books b \
+             WHERE b.translation_id = ?1 \
+             ORDER BY b.book_number",
         )?;
         let rows = stmt.query_map(rusqlite::params![translation_id], |row: &rusqlite::Row| {
             Ok(Book {
@@ -192,8 +194,59 @@ impl BibleDb {
                 name: row.get(3)?,
                 abbreviation: row.get(4)?,
                 testament: row.get(5)?,
+                chapters: row.get(6)?,
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::db::BibleDb;
+    use rusqlite::Connection;
+
+    /// A Bible DB from the real schema with Genesis to chapter 2 and John to
+    /// chapter 3. Exodus has no verses yet.
+    fn bible(tag: &str) -> (BibleDb, std::path::PathBuf) {
+        let mut path = std::env::temp_dir();
+        path.push(format!("hark-lookup-{tag}-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(include_str!("../../../../data/schema.sql")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO translations (id, abbreviation, title, language, license) \
+                 VALUES (1, 'KJV', 'King James', 'en', 'PD'); \
+             INSERT INTO books (id, translation_id, book_number, name, abbreviation, testament) VALUES \
+                 (1, 1, 1, 'Genesis', 'Gen', 'OT'), (2, 1, 2, 'Exodus', 'Exo', 'OT'), \
+                 (43, 1, 43, 'John', 'Joh', 'NT'); \
+             INSERT INTO verses (translation_id, book_id, book_number, book_name, book_abbreviation, chapter, verse, text) VALUES \
+                 (1, 43, 43, 'John', 'Joh', 3, 16, 'For God so loved the world'), \
+                 (1, 1, 1, 'Genesis', 'Gen', 2, 1, 'Thus the heavens'), \
+                 (1, 1, 1, 'Genesis', 'Gen', 1, 1, 'In the beginning');",
+        )
+        .unwrap();
+        drop(conn);
+        (BibleDb::open(&path).unwrap(), path)
+    }
+
+    #[test]
+    fn list_books_counts_chapters() {
+        let (db, path) = bible("books");
+        let books = db.list_books(1).unwrap();
+        let counts: Vec<_> = books.iter().map(|b| (b.name.as_str(), b.chapters)).collect();
+        assert_eq!(counts, [("Genesis", 2), ("Exodus", 0), ("John", 3)]);
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn search_verses_load_in_bible_order() {
+        let (db, path) = bible("verses");
+        let verses = db.load_translation_verses_for_search(1).unwrap();
+        let refs: Vec<_> = verses.iter().map(|v| (v.book_number, v.chapter, v.verse)).collect();
+        assert_eq!(refs, [(1, 1, 1), (1, 2, 1), (43, 3, 16)]);
+        drop(db);
+        let _ = std::fs::remove_file(path);
     }
 }

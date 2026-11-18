@@ -55,17 +55,6 @@ function isStageable(d: DetectionResult): boolean {
   return d.source === "direct" && !d.is_chapter_only && d.book_number > 0
 }
 
-/** Put a detected verse in Preview and point the Bible panel at it. */
-function stageVerse(d: DetectionResult, verse: Verse): void {
-  bibleActions.selectVerse(verse)
-  useBibleStore.getState().setPendingNavigation({
-    bookNumber: d.book_number,
-    chapter: d.chapter,
-    verse: d.verse,
-    cue: false,
-  })
-}
-
 /**
  * Hands-off mode takes a hit live on its own. Only what the backend marked
  * auto-queueable qualifies, so a lowered threshold slider cannot let a
@@ -99,7 +88,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   if (direct) {
     const { d, verse } = direct
     if (newest && autoTakes(d.auto_queued, d.confidence)) {
-      stageVerse(d, verse)
+      bibleActions.selectVerse(verse)
       scheduleActions.commitLive()
     } else {
       island.hear({
@@ -110,9 +99,9 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
         tag: translationTag(verse.translation_id),
         text: verse.text,
         maybe: !d.auto_queued,
-        preview: () => stageVerse(d, verse),
+        preview: () => bibleActions.selectVerse(verse),
         show: () => {
-          stageVerse(d, verse)
+          bibleActions.selectVerse(verse)
           scheduleActions.commitLive()
         },
       })
@@ -261,12 +250,6 @@ function handleReadingAdvance(advance: ReadingAdvance): void {
     chapter: advance.chapter,
     verse: advance.verse,
     text: advance.verse_text,
-  })
-  useBibleStore.getState().setPendingNavigation({
-    bookNumber: advance.book_number,
-    chapter: advance.chapter,
-    verse: advance.verse,
-    cue: false,
   })
   if (useSettingsStore.getState().autoTake) scheduleActions.commitLive()
 }

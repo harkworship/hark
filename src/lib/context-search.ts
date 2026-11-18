@@ -13,7 +13,10 @@ type VerseSearchRow = {
 type ContextSearchDoc = SemanticSearchResult
 
 const DEFAULT_LIMIT = 15
-const MIN_SIMILARITY = 0.55
+// Fuse scores a misspelled word harshly: "lord is my shepard" against Psalm
+// 23:1 comes out near 0.5. Results sit under the word matches, so a loose
+// cutoff costs little.
+const MIN_SIMILARITY = 0.3
 
 const fuseByTranslation = new Map<number, Fuse<ContextSearchDoc>>()
 

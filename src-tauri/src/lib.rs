@@ -47,6 +47,7 @@ pub fn run() {
             commands::songs::get_song,
             commands::songs::get_family_sibling,
             commands::songs::search_songs,
+            commands::songs::find_songs,
             commands::hymnal_import::import_openlyrics,
             commands::hymnal_import::import_openlyrics_bytes,
             commands::hymnal_import::import_hark_hymnal,

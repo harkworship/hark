@@ -1,0 +1,180 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
+vi.mock("@tauri-apps/api/core", () => ({ invoke }))
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(() => Promise.resolve(() => {})),
+  emit: vi.fn(() => Promise.resolve()),
+}))
+
+import { answer } from "@/search/fixtures"
+import { search } from "@/search/store"
+import { useBibleStore } from "@/stores/bible-store"
+import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { BiblePicker } from "./bible-picker"
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean
+}
+
+let root: Root
+let host: HTMLElement
+
+beforeAll(() => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  Element.prototype.scrollIntoView = () => {}
+})
+
+beforeEach(async () => {
+  search.reset()
+  invoke.mockReset()
+  invoke.mockImplementation(answer)
+  useBibleStore.setState({
+    activeTranslationId: 1,
+    selectedVerse: null,
+    translations: [
+      {
+        id: 1,
+        abbreviation: "KJV",
+        title: "King James",
+        language: "en",
+        is_copyrighted: false,
+        is_downloaded: true,
+      },
+    ],
+  })
+  useScheduleStore.setState({ items: [] })
+  host = document.createElement("div")
+  document.body.appendChild(host)
+  root = createRoot(host)
+  act(() => root.render(<BiblePicker />))
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  vi.restoreAllMocks()
+})
+
+/** Let the lookups settle and React show what they found. */
+async function settle() {
+  for (let i = 0; i < 3; i++) await act(async () => {})
+}
+
+async function open(reference = "") {
+  await act(async () => search.openPicker(reference))
+  await settle()
+}
+
+const field = () => document.querySelector<HTMLInputElement>('[aria-label="Reference"]')!
+const tiles = () => [...document.querySelectorAll('#picker-grid [role="option"]')]
+const tileText = (on: boolean) =>
+  tiles()
+    .filter((t) => t.getAttribute("aria-selected") === String(on))
+    .map((t) => t.textContent)
+
+async function type(text: string) {
+  const input = field()
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+  await act(async () => {
+    set.call(input, text)
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  await settle()
+}
+
+async function press(key: string, init: KeyboardEventInit = {}) {
+  await act(async () => {
+    field().dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }),
+    )
+  })
+  await settle()
+}
+
+const button = (name: string) =>
+  [...document.querySelectorAll("button")].find((b) => b.textContent?.includes(name))!
+
+describe("Bible picker", () => {
+  it("lists the books by testament with digits for numbered books", async () => {
+    await open()
+    const headings = [...document.querySelectorAll("h3")].map((h) => h.textContent)
+    expect(headings).toEqual(["Old Testament", "New Testament"])
+    expect(tiles().map((t) => t.textContent)).toContain("1 Samuel")
+    expect(tileText(true)).toEqual(["Genesis"])
+  })
+
+  it("narrows the books as a name is typed and opens one on Enter", async () => {
+    await open()
+    await type("cor")
+    expect(tiles().map((t) => t.textContent)).toEqual(["1 Corinthians", "2 Corinthians"])
+    await press("ArrowRight")
+    await press("Enter")
+    expect(field().value).toBe("2 Corinthians ")
+    expect(document.body.textContent).toContain("13 chapters")
+  })
+
+  it("previews the chapter under the cursor", async () => {
+    await open("John ")
+    await press("ArrowRight")
+    await press("ArrowRight")
+    expect(tileText(true)).toEqual(["3"])
+    const preview = document.querySelector('[aria-label="Chapter preview"]')!
+    expect(preview.textContent).toContain("John 3")
+    expect(preview.textContent).toContain("36 verses")
+  })
+
+  it("sends a typed reference on Enter", async () => {
+    const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
+    await open()
+    await type("John 3:16")
+    expect(tileText(true)).toEqual(["16"])
+    expect(button("Send John 3:16 to Preview")).toBeDefined()
+    await press("Enter")
+    expect(cue).toHaveBeenCalledWith(expect.objectContaining({ verse: 16 }), "John 3:16")
+    expect(search.get().open).toBeNull()
+  })
+
+  it("stretches the pick with Shift and sends it as one passage", async () => {
+    const cue = vi.spyOn(scheduleActions, "cuePassage").mockImplementation(() => {})
+    await open("John 3:16")
+    await press("ArrowRight", { shiftKey: true })
+    await press("ArrowRight", { shiftKey: true })
+    expect(field().value).toBe("John 3:16-18")
+    expect(tileText(true)).toEqual(["16", "17", "18"])
+    expect(document.body.textContent).toContain("Verses 16–18")
+    // Shift back the other way shrinks from the end that moved.
+    await press("ArrowLeft", { shiftKey: true })
+    expect(field().value).toBe("John 3:16-17")
+    await press("Enter")
+    expect(cue).toHaveBeenCalledWith(
+      [expect.objectContaining({ verse: 16 }), expect.objectContaining({ verse: 17 })],
+      "John 3:16–17",
+    )
+  })
+
+  it("adds the pick to the schedule and stays open", async () => {
+    await open("Genesis 1:1-2")
+    await act(async () => button("Add to schedule").click())
+    await settle()
+    expect(useScheduleStore.getState().items).toHaveLength(1)
+    expect(search.get().open).toBe("picker")
+  })
+
+  it("goes back to the chapters with the cursor on the chapter it came from", async () => {
+    await open("John 3:16")
+    await act(async () => button("Chapters").click())
+    await settle()
+    expect(field().value).toBe("John ")
+    expect(tileText(true)).toEqual(["3"])
+  })
+
+  it("says so when the chapter is past the end of the book", async () => {
+    await open("John 30")
+    expect(document.body.textContent).toContain("John has 21 chapters in KJV")
+    expect(button("Send to Preview").disabled).toBe(true)
+  })
+})

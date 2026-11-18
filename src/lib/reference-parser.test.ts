@@ -17,7 +17,15 @@ function v(verse: number, over: Partial<Verse> = {}): Verse {
 }
 
 const BOOKS: Book[] = [
-  { id: 43, translation_id: 1, book_number: 43, name: "John", abbreviation: "Jn", testament: "NT" },
+  {
+    id: 43,
+    translation_id: 1,
+    book_number: 43,
+    name: "John",
+    abbreviation: "Jn",
+    testament: "NT",
+    chapters: 21,
+  },
   {
     id: 1,
     translation_id: 1,
@@ -25,6 +33,7 @@ const BOOKS: Book[] = [
     name: "Genesis",
     abbreviation: "Gen",
     testament: "OT",
+    chapters: 50,
   },
   {
     id: 62,
@@ -33,6 +42,7 @@ const BOOKS: Book[] = [
     name: "1 John",
     abbreviation: "1Jn",
     testament: "NT",
+    chapters: 5,
   },
   {
     id: 19,
@@ -41,6 +51,7 @@ const BOOKS: Book[] = [
     name: "Psalms",
     abbreviation: "Ps",
     testament: "OT",
+    chapters: 150,
   },
 ]
 

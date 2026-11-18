@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { useBibleStore } from "@/stores"
 import { scheduleActions } from "@/stores/schedule-store"
-import type { Translation, Book, Verse, CrossReference } from "@/types"
+import type { Translation, Verse, CrossReference } from "@/types"
 import type { SemanticSearchResult } from "@/types/detection"
 
 // Plain functions over getState(), so components can call them without
@@ -11,13 +11,6 @@ async function loadTranslations() {
   const translations = await invoke<Translation[]>("list_translations")
   useBibleStore.getState().setTranslations(translations)
   return translations
-}
-
-async function loadBooks(translationId?: number) {
-  const id = translationId ?? useBibleStore.getState().activeTranslationId
-  const books = await invoke<Book[]>("list_books", { translationId: id })
-  useBibleStore.getState().setBooks(books)
-  return books
 }
 
 const chapterRequests = new Map<string, Promise<Verse[]>>()
@@ -111,14 +104,11 @@ async function loadCrossReferences(bookNumber: number, chapter: number, verse: n
 // Stable references that never change between renders
 export const bibleActions = {
   loadTranslations,
-  loadBooks,
   loadChapter,
   fetchVerse,
   searchVerses,
   semanticSearch,
   loadCrossReferences,
-  navigateToVerse: (bookNumber: number, chapter: number, verse: number) =>
-    useBibleStore.getState().setPendingNavigation({ bookNumber, chapter, verse }),
   selectVerse: (verse: Verse | null) => {
     useBibleStore.getState().selectVerse(verse)
     // Selecting a verse by click, arrow keys, detection or queue cues it into
@@ -127,28 +117,4 @@ export const bibleActions = {
       scheduleActions.cueVerse(verse, `${verse.book_name} ${verse.chapter}:${verse.verse}`)
     }
   },
-}
-
-// For components that need reactive store data
-export function useBible() {
-  const translations = useBibleStore((s) => s.translations)
-  const activeTranslationId = useBibleStore((s) => s.activeTranslationId)
-  const books = useBibleStore((s) => s.books)
-  const currentChapter = useBibleStore((s) => s.currentChapter)
-  const searchResults = useBibleStore((s) => s.searchResults)
-  const semanticResults = useBibleStore((s) => s.semanticResults)
-  const selectedVerse = useBibleStore((s) => s.selectedVerse)
-  const crossReferences = useBibleStore((s) => s.crossReferences)
-
-  return {
-    translations,
-    activeTranslationId,
-    books,
-    currentChapter,
-    searchResults,
-    semanticResults,
-    selectedVerse,
-    crossReferences,
-    ...bibleActions,
-  }
 }
