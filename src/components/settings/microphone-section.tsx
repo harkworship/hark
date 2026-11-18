@@ -191,51 +191,64 @@ const SEGMENTS = 48
 const LOUD_FROM = 42
 /** Lit segments that count as hearing something. */
 const HEARD = 3
-/** How long after the last sound the meter still says it hears you. */
-const HEARD_FOR_MS = 1500
+/**
+ * How long after the last sound the meter still says it hears you. Long enough
+ * that a pause between sentences doesn't flip the status, which screen readers
+ * announce.
+ */
+const HEARD_FOR_MS = 3000
 
 /**
- * The input level as 48 segments, with the zone speech should reach. Levels
- * arrive many times a second, so the meter subscribes to the store itself and
- * flips attributes instead of re-rendering.
+ * Watches the level for one meter. Levels arrive many times a second, so the
+ * meter subscribes to the store itself and flips attributes instead of
+ * re-rendering. It lives outside the component so React binds it only once.
  */
-function MicMeter() {
-  const bind = (el: HTMLDivElement | null) => {
-    if (!el) return
-    const bar = el.querySelector<HTMLElement>("[role=meter]")!
-    const spans = Array.from(bar.children).filter((c) => c.tagName === "SPAN") as HTMLElement[]
-    let shown = -1
-    let heardAt = -Infinity
-    const paint = (rms: number) => {
-      const lit = litBars(rms, SEGMENTS)
-      if (lit >= HEARD) heardAt = performance.now()
-      if (lit === shown) return
-      shown = lit
-      bar.setAttribute("aria-valuenow", String(Math.round((lit / SEGMENTS) * 100)))
-      spans.forEach((s, i) => s.toggleAttribute("data-lit", i < lit))
-    }
-    const hearing = () =>
-      el.toggleAttribute("data-hearing", performance.now() - heardAt < HEARD_FOR_MS)
-    paint(useAudioStore.getState().level.rms)
-    hearing()
-    const unsubscribe = useAudioStore.subscribe((s) => paint(s.level.rms))
-    const timer = window.setInterval(hearing, 500)
-    return () => {
-      unsubscribe()
-      window.clearInterval(timer)
-    }
+function bindMeter(el: HTMLDivElement | null) {
+  if (!el) return
+  const bar = el.querySelector<HTMLElement>("[role=meter]")!
+  const spans = Array.from(bar.children).filter((c) => c.tagName === "SPAN") as HTMLElement[]
+  const [yes, no] = el.querySelectorAll<HTMLElement>("[data-hearing-status]")
+  let shown = -1
+  let heardAt = -Infinity
+  let hearing = false
+  const paint = (rms: number) => {
+    const lit = litBars(rms, SEGMENTS)
+    if (lit >= HEARD) heardAt = performance.now()
+    if (lit === shown) return
+    shown = lit
+    bar.setAttribute("aria-valuenow", String(Math.round((lit / SEGMENTS) * 100)))
+    spans.forEach((s, i) => s.toggleAttribute("data-lit", i < lit))
   }
+  // The status only changes when it flips, so it is announced once per change.
+  const status = () => {
+    const now = performance.now() - heardAt < HEARD_FOR_MS
+    if (now === hearing) return
+    hearing = now
+    yes.hidden = !now
+    no.hidden = now
+  }
+  paint(useAudioStore.getState().level.rms)
+  status()
+  const unsubscribe = useAudioStore.subscribe((s) => paint(s.level.rms))
+  const timer = window.setInterval(status, 500)
+  return () => {
+    unsubscribe()
+    window.clearInterval(timer)
+  }
+}
 
+/** The input level as 48 segments, with the zone speech should reach. */
+function MicMeter() {
   return (
-    <div ref={bind} className="group/meter flex flex-col gap-2">
+    <div ref={bindMeter} className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
         <span className="text-[13px] font-medium text-text-2">Input level</span>
-        <span className="flex items-center gap-1.5 text-[13px] font-semibold">
-          <span className="hidden items-center gap-1.5 text-action group-data-hearing/meter:flex">
+        <span role="status" className="text-[13px] font-semibold">
+          <span data-hearing-status hidden className="flex items-center gap-1.5 text-action">
             <AudioLinesIcon className="size-4" aria-hidden />
             Hearing you
           </span>
-          <span className="flex items-center gap-1.5 text-warning group-data-hearing/meter:hidden">
+          <span data-hearing-status className="flex items-center gap-1.5 text-warning">
             <TriangleAlertIcon className="size-4" aria-hidden />
             Not hearing anything
           </span>

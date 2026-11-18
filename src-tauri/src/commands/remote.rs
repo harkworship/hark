@@ -71,7 +71,8 @@ impl Default for OscRuntime {
     }
 }
 
-/// Start the OSC listener on the given port.
+/// Start the OSC listener on the given port, or on a free port the OS picks
+/// when that one is taken. Returns the port it listens on.
 #[tauri::command]
 pub async fn start_osc(
     app: AppHandle,
@@ -90,7 +91,14 @@ pub async fn start_osc(
     };
 
     let sink = Arc::new(TauriSink { app });
-    let result = start_osc_listener(config, sink).map_err(|e| e.to_string())?;
+    let result = match start_osc_listener(config.clone(), sink.clone()) {
+        Ok(result) => result,
+        Err(e) if config.port != 0 => {
+            log::warn!("{e}. Trying a free port instead.");
+            start_osc_listener(OscConfig { port: 0, ..config }, sink).map_err(|e| e.to_string())?
+        }
+        Err(e) => return Err(e.to_string()),
+    };
 
     let bound_port = result.bound_port;
     runtime.handle = Some(result.handle);
@@ -141,6 +149,9 @@ pub struct OscStatus {
 pub struct HttpRuntime {
     handle: Option<HttpHandle>,
     bound_port: Option<u16>,
+    /// The key phones send to control Hark. A new one each time the server
+    /// starts, so a phone from an earlier run has to scan the code again.
+    key: Option<String>,
     status: SharedStatus,
 }
 
@@ -149,6 +160,7 @@ impl HttpRuntime {
         Self {
             handle: None,
             bound_port: None,
+            key: None,
             status: new_shared_status(),
         }
     }
@@ -164,7 +176,18 @@ impl Default for HttpRuntime {
     }
 }
 
-/// Start the HTTP API server on the given port.
+/// A fresh random key: two v4 UUIDs, 244 random bits, as 64 hex characters.
+fn new_key() -> String {
+    format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
+}
+
+/// Start the HTTP API server on the given port, or on a free port the OS
+/// picks when that one is taken. Each start makes a new key, which the phone
+/// link carries. Returns the port it listens on.
 #[tauri::command]
 pub async fn start_http(
     app: AppHandle,
@@ -180,15 +203,24 @@ pub async fn start_http(
         return Err("HTTP API server is already running".into());
     }
 
+    let key = new_key();
     let config = HttpConfig {
         port: port.unwrap_or(8080),
         host: "0.0.0.0".into(),
+        key: key.clone(),
     };
 
     let sink = Arc::new(TauriSink { app });
-    let result = start_http_server(config, sink, status)
-        .await
-        .map_err(|e| e.to_string())?;
+    let result = match start_http_server(config.clone(), sink.clone(), status.clone()).await {
+        Ok(result) => result,
+        Err(e) if config.port != 0 => {
+            log::warn!("{e}. Trying a free port instead.");
+            start_http_server(HttpConfig { port: 0, ..config }, sink, status)
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        Err(e) => return Err(e.to_string()),
+    };
 
     let bound_port = result.bound_port;
 
@@ -196,6 +228,7 @@ pub async fn start_http(
         let mut runtime = state.lock().map_err(|e| e.to_string())?;
         runtime.handle = Some(result.handle);
         runtime.bound_port = Some(bound_port);
+        runtime.key = Some(key);
     }
 
     log::info!("HTTP API server started on port {bound_port}");
@@ -211,6 +244,7 @@ pub async fn stop_http(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), Strin
         Some(mut handle) => {
             handle.stop();
             runtime.bound_port = None;
+            runtime.key = None;
             log::info!("HTTP API server stopped");
             Ok(())
         }
@@ -271,19 +305,32 @@ pub struct HttpStatus {
 pub struct RemoteAddress {
     /// This computer's address on the local network, if it has one.
     pub ip: Option<String>,
-    /// The phone remote page, served by the HTTP server.
+    /// The phone remote page, served by the HTTP server, with the key in it.
     pub phone_url: Option<String>,
     /// A QR code for `phone_url` as an SVG document.
     pub qr_svg: Option<String>,
 }
 
-/// Find the local network address and build the phone link and its QR code.
+/// Find the local network address and build the phone link, with the running
+/// HTTP server's port and key, and its QR code.
 #[tauri::command]
-pub fn get_remote_address(http_port: u16) -> RemoteAddress {
+pub fn get_remote_address(state: State<'_, Mutex<HttpRuntime>>) -> Result<RemoteAddress, String> {
+    let (port, key) = {
+        let runtime = state.lock().map_err(|e| e.to_string())?;
+        match (runtime.bound_port, runtime.key.clone()) {
+            (Some(port), Some(key)) => (port, key),
+            _ => return Err("HTTP API server is not running".into()),
+        }
+    };
     let ip = local_ip();
-    let phone_url = ip.as_ref().map(|ip| format!("http://{ip}:{http_port}"));
+    let phone_url = ip.as_deref().map(|ip| phone_url(ip, port, &key));
     let qr_svg = phone_url.as_deref().and_then(qr_svg);
-    RemoteAddress { ip, phone_url, qr_svg }
+    Ok(RemoteAddress { ip, phone_url, qr_svg })
+}
+
+/// The phone page link. The page reads the key from it and sends it back.
+fn phone_url(ip: &str, port: u16, key: &str) -> String {
+    format!("http://{ip}:{port}/?key={key}")
 }
 
 /// The address the OS would send from to reach another network. Connecting a
@@ -309,7 +356,29 @@ fn qr_svg(url: &str) -> Option<String> {
 
 #[cfg(test)]
 mod address_tests {
-    use super::qr_svg;
+    use super::{new_key, phone_url, qr_svg};
+
+    #[test]
+    fn phone_link_carries_the_key() {
+        assert_eq!(
+            phone_url("192.168.1.42", 8080, "abc123"),
+            "http://192.168.1.42:8080/?key=abc123"
+        );
+    }
+
+    #[test]
+    fn each_key_is_new_and_long_enough() {
+        let (a, b) = (new_key(), new_key());
+        assert_ne!(a, b);
+        assert_eq!(a.len(), 64);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn qr_code_holds_a_link_with_a_key() {
+        let url = phone_url("192.168.1.42", 8080, &new_key());
+        assert!(qr_svg(&url).is_some());
+    }
 
     #[test]
     fn qr_code_is_an_svg() {

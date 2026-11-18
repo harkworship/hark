@@ -42,9 +42,20 @@
   const air = document.getElementById("air")
   const verse = document.getElementById("verse")
   const msg = document.getElementById("msg")
+  // The link in Hark's QR code carries a key. Hark only takes commands that send it.
+  const key = new URLSearchParams(location.search).get("key") || ""
+  const headers = { "X-Hark-Key": key }
+  const rescan = "Scan the code in Hark's Settings again."
+  function locked() {
+    air.textContent = "Not connected"
+    air.className = ""
+    msg.textContent = rescan
+  }
   async function status() {
     try {
-      const s = await (await fetch("/api/v1/status")).json()
+      const r = await fetch("/api/v1/status", { headers })
+      if (r.status === 401) return locked()
+      const s = await r.json()
       air.textContent = s.on_air ? "On air" : "Off air"
       air.className = s.on_air ? "on" : ""
       verse.textContent = s.live_verse || "Nothing yet"
@@ -60,9 +71,10 @@
       try {
         const r = await fetch("/api/v1/control", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { ...headers, "Content-Type": "application/json" },
           body: JSON.stringify({ command: b.dataset.c }),
         })
+        if (r.status === 401) return locked()
         msg.textContent = r.ok ? "" : "Hark could not do that."
       } catch {
         msg.textContent = "Hark is not answering."

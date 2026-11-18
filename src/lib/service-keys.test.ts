@@ -48,6 +48,14 @@ describe("serviceKeys.check", () => {
     expect(useSettingsStore.getState().deepgramApiKey).toBe("old-key")
   })
 
+  it("keeps the saved key when the service answers with an error", async () => {
+    mockInvoke.mockResolvedValue("error")
+    expect(await serviceKeys.check("deepgram", "new-key")).toBe("error")
+    expect(useSettingsStore.getState().deepgramApiKey).toBe("old-key")
+    expect(entry()).toEqual({ status: "error", draft: "new-key" })
+    expect(anyRejected(useServiceKeys.getState())).toBe(false)
+  })
+
   it("ignores an answer for a key that was changed during the check", async () => {
     let reply: (v: string) => void = () => {}
     mockInvoke.mockImplementation(() => new Promise((r) => (reply = r)))

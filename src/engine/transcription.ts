@@ -25,6 +25,9 @@ const NOT_RUNNING_ERROR = "Transcription is not running"
  */
 let session = 0
 
+/** The session the mic test started, which only shows words. */
+let testSession: number | null = null
+
 export const transcription = {
   /**
    * The current session. Work that waits on the backend checks it afterwards:
@@ -32,39 +35,21 @@ export const transcription = {
    */
   session: () => session,
 
-  async start(): Promise<void> {
-    const transcript = useTranscriptStore.getState()
-    // A second click while one start is in flight would race it.
-    if (transcript.isTranscribing || transcript.connectionStatus === "connecting") return
-    const id = ++session
-    transcript.setConnectionStatus("connecting")
+  /**
+   * The current session was started by Test mic in Settings. It shows the
+   * words and nothing else: no detections, no service clock, no saved
+   * transcript and no sermon summary.
+   */
+  testOnly: () => testSession === session,
 
-    const settings = useSettingsStore.getState()
-    try {
-      await invoke("start_transcription", {
-        apiKey: settings.sttProvider === "deepgram" ? (settings.deepgramApiKey ?? "") : "",
-        deviceId: settings.audioDeviceId,
-        gain: settings.gain,
-        provider: settings.sttProvider,
-        logTranscripts: settings.saveTranscripts,
-        // Detection events come back tagged with it.
-        session: id,
-      })
-      if (id === session) {
-        transcript.setTranscribing(true)
-        island.startService()
-      }
-    } catch (e) {
-      if (id !== session) return
-      const msg = String(e)
-      transcript.setConnectionStatus("error")
-      if (msg.includes(MISSING_DEEPGRAM_KEY_MARKER)) {
-        useUiStore.getState().setKeyPrompt("deepgram")
-      } else {
-        notify.error("Could not start transcription", { detail: msg })
-      }
-    }
-  },
+  /**
+   * Start listening for the service. While Test mic is listening, its
+   * session stops and a full one starts.
+   */
+  start: (): Promise<void> => begin(false),
+
+  /** Start listening for Test mic only. See `testOnly`. */
+  startTest: (): Promise<void> => begin(true),
 
   async stop(): Promise<void> {
     const transcript = useTranscriptStore.getState()
@@ -81,6 +66,50 @@ export const transcription = {
     transcript.setConnectionStatus("disconnected")
     endMicProblem()
   },
+}
+
+/** Start a session, for the service or for Test mic. */
+async function begin(test: boolean): Promise<void> {
+  const busy = () => {
+    const t = useTranscriptStore.getState()
+    return t.isTranscribing || t.connectionStatus === "connecting"
+  }
+  if (busy()) {
+    // A second click while one start is in flight would race it.
+    if (test || !transcription.testOnly()) return
+    await transcription.stop()
+    if (busy()) return
+  }
+  const transcript = useTranscriptStore.getState()
+  const id = ++session
+  testSession = test ? id : null
+  transcript.setConnectionStatus("connecting")
+
+  const settings = useSettingsStore.getState()
+  try {
+    await invoke("start_transcription", {
+      apiKey: settings.sttProvider === "deepgram" ? (settings.deepgramApiKey ?? "") : "",
+      deviceId: settings.audioDeviceId,
+      gain: settings.gain,
+      provider: settings.sttProvider,
+      logTranscripts: settings.saveTranscripts && !test,
+      // Detection events come back tagged with it.
+      session: id,
+    })
+    if (id === session) {
+      transcript.setTranscribing(true)
+      if (!test) island.startService()
+    }
+  } catch (e) {
+    if (id !== session) return
+    const msg = String(e)
+    transcript.setConnectionStatus("error")
+    if (msg.includes(MISSING_DEEPGRAM_KEY_MARKER)) {
+      useUiStore.getState().setKeyPrompt("deepgram")
+    } else {
+      notify.error("Could not start transcription", { detail: msg })
+    }
+  }
 }
 
 /** Nothing is listening any more, so a lost mic is no longer a problem. */

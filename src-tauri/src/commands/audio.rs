@@ -10,8 +10,32 @@ use crate::events::{AudioLevelPayload, EVENT_AUDIO_LEVEL};
 use crate::state::{lock_or_recover, AppState};
 use hark_audio::{AudioConfig, AudioFrame, DeviceInfo};
 
-/// Stop flag of the running mic check, if there is one.
-static MIC_CHECK: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+/// The running mic check, if there is one.
+static MIC_CHECK: Mutex<MicCheck> = Mutex::new(MicCheck { stop: None });
+
+/// Holds the stop flag of the one mic check that may run. Starting a check
+/// and stopping the one before happen together under its lock, so two checks
+/// started at once cannot both stop the old one and then both keep running.
+struct MicCheck {
+    stop: Option<Arc<AtomicBool>>,
+}
+
+impl MicCheck {
+    /// Stop the running check, if any, and claim the slot for a new one.
+    fn begin(&mut self) -> Arc<AtomicBool> {
+        self.end();
+        let stop = Arc::new(AtomicBool::new(false));
+        self.stop = Some(stop.clone());
+        stop
+    }
+
+    /// Stop the running check, if any.
+    fn end(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            stop.store(true, Ordering::SeqCst);
+        }
+    }
+}
 
 /// List all available audio input devices.
 #[tauri::command]
@@ -32,40 +56,42 @@ pub fn set_mic_gain(state: State<'_, Mutex<AppState>>, gain: f32) {
 /// listening. It emits `audio_level` like transcription does and nothing else.
 /// While transcription runs this does nothing, because transcription already
 /// sends levels from the same device.
+///
+/// Start and stop are both sync commands, so they run in the order the
+/// window sends them and a stop cannot overtake the start before it. The
+/// device opens on the check's own thread, and a mic that fails to open
+/// leaves the meter flat.
 #[tauri::command]
-pub async fn start_mic_check(
+pub fn start_mic_check(
     app: AppHandle,
     state: State<'_, Mutex<AppState>>,
     device_id: Option<String>,
 ) -> Result<(), String> {
-    let gain = {
+    let (gain, stop) = {
         let app_state = lock_or_recover(&state);
         if app_state.audio_active.load(Ordering::SeqCst) {
             return Ok(());
         }
-        app_state.mic_gain.clone()
+        // Claimed under the app state lock, which transcription also holds
+        // when it ends the check, so the two cannot cross.
+        let stop = lock_or_recover(&MIC_CHECK).begin();
+        (app_state.mic_gain.clone(), stop)
     };
-    end_mic_check();
-
-    let stop = Arc::new(AtomicBool::new(false));
-    *lock_or_recover(&MIC_CHECK) = Some(stop.clone());
 
     // `AudioCapture` is not Send, so the capture lives and dies on this thread.
-    // It reports whether the device opened before it starts pumping levels.
-    let (opened_tx, opened_rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
     std::thread::Builder::new()
         .name("mic-check".into())
         .spawn(move || {
+            if stop.load(Ordering::SeqCst) {
+                return;
+            }
             let (frames_tx, frames_rx) = crossbeam_channel::bounded::<AudioFrame>(16);
             let config = AudioConfig { device_id, sample_rate: 16_000, gain };
             let lost = Arc::new(AtomicBool::new(false));
             let capture = match hark_audio::capture::start(config, frames_tx, lost.clone()) {
-                Ok(capture) => {
-                    let _ = opened_tx.send(Ok(()));
-                    capture
-                }
+                Ok(capture) => capture,
                 Err(e) => {
-                    let _ = opened_tx.send(Err(e.to_string()));
+                    log::warn!("Mic check could not open the mic: {e}");
                     return;
                 }
             };
@@ -89,11 +115,8 @@ pub async fn start_mic_check(
             capture.stop();
             let _ = app.emit(EVENT_AUDIO_LEVEL, AudioLevelPayload { rms: 0.0, peak: 0.0 });
         })
-        .map_err(|e| format!("Could not start the mic check: {e}"))?;
-
-    opened_rx
-        .await
-        .map_err(|_| "The mic check stopped before the mic opened".to_string())?
+        .map(|_| ())
+        .map_err(|e| format!("Could not start the mic check: {e}"))
 }
 
 /// Close the mic the settings opened. Does nothing when no check is running.
@@ -104,7 +127,30 @@ pub fn stop_mic_check() {
 
 /// Signal the running mic check, if any, to close the mic.
 pub fn end_mic_check() {
-    if let Some(stop) = lock_or_recover(&MIC_CHECK).take() {
-        stop.store(true, Ordering::SeqCst);
+    lock_or_recover(&MIC_CHECK).end();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MicCheck;
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn a_new_check_stops_the_one_before() {
+        let mut checks = MicCheck { stop: None };
+        let first = checks.begin();
+        let second = checks.begin();
+        assert!(first.load(Ordering::SeqCst));
+        assert!(!second.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn end_stops_the_newest_check_and_then_does_nothing() {
+        let mut checks = MicCheck { stop: None };
+        let check = checks.begin();
+        checks.end();
+        assert!(check.load(Ordering::SeqCst));
+        assert!(checks.stop.is_none());
+        checks.end();
     }
 }

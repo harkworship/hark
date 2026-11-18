@@ -161,6 +161,42 @@ describe("settings store", () => {
     warnSpy.mockRestore()
   })
 
+  it("keeps the confidence threshold between 0.80 and 1", async () => {
+    mockGet.mockResolvedValue(null)
+    const { useSettingsStore } = await import("./settings-store")
+    const { setConfidenceThreshold } = useSettingsStore.getState()
+    const threshold = () => useSettingsStore.getState().confidenceThreshold
+
+    setConfidenceThreshold(0.5)
+    expect(threshold()).toBe(0.8)
+    setConfidenceThreshold(1.4)
+    expect(threshold()).toBe(1)
+    setConfidenceThreshold(0.92)
+    expect(threshold()).toBe(0.92)
+    setConfidenceThreshold(Number.NaN)
+    expect(threshold()).toBe(0.92)
+  })
+
+  it("raises a saved threshold of 0.5 to 0.80 on hydrate", async () => {
+    mockGet.mockImplementation(async (key: string) => (key === "confidenceThreshold" ? 0.5 : null))
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    expect(useSettingsStore.getState().confidenceThreshold).toBe(0.8)
+  })
+
+  it("starts with Remote control off even when an older version saved it on", async () => {
+    mockGet.mockImplementation(async (key: string) => (key === "remoteControl" ? true : null))
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    expect(useSettingsStore.getState().remoteControl).toBe(false)
+    expect(mockGet).not.toHaveBeenCalledWith("remoteControl")
+
+    useSettingsStore.getState().setRemoteControl(true)
+    useSettingsStore.getState().setGain(1.2)
+    await flushSave()
+    expect(mockSet).not.toHaveBeenCalledWith("remoteControl", expect.anything())
+  })
+
   it("aiAcceleration defaults to 'auto'", async () => {
     mockGet.mockResolvedValue(null)
     const { useSettingsStore } = await import("./settings-store")

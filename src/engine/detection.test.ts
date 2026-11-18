@@ -1,11 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { DetectionResult, SongDetectionResult, Verse } from "@/types"
+import type { DetectionResult, ReadingAdvance, SongDetectionResult, Verse } from "@/types"
 import { useBibleStore } from "@/stores/bible-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
-import { handleDetections, handleSongDetections, startDetectionEvents } from "./detection"
+import {
+  handleDetections,
+  handleReadingAdvance,
+  handleSongDetections,
+  startDetectionEvents,
+} from "./detection"
 import { island } from "./island"
 import { transcription } from "./transcription"
 
@@ -193,6 +198,54 @@ describe("detection settings", () => {
     now += 2500
     await hear(detection(18))
     expect(take).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe("reading mode in hands-off mode", () => {
+  const advance = (n: number): ReadingAdvance => ({
+    book_number: 43,
+    book_name: "John",
+    chapter: 3,
+    verse: n,
+    verse_text: `verse ${n}`,
+    reference: `John 3:${n}`,
+    confidence: 0.9,
+  })
+
+  it("takes two quick verses live only once, inside the cooldown", () => {
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    useSettingsStore.setState({ autoTake: true })
+    handleReadingAdvance(advance(16))
+    now += 500
+    handleReadingAdvance(advance(17))
+
+    expect(take).toHaveBeenCalledTimes(1)
+    // The panel still follows the reading.
+    expect(useBibleStore.getState().selectedVerse?.verse).toBe(17)
+
+    now += 2500
+    handleReadingAdvance(advance(18))
+    expect(take).toHaveBeenCalledTimes(2)
+  })
+
+  it("starts the cooldown for a direct hit that comes right after", async () => {
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    useSettingsStore.setState({ autoTake: true })
+    handleReadingAdvance(advance(16))
+    now += 1000
+    const done = handleDetections([detection(20)])
+    pending.get(20)!(verse(20))
+    await done
+
+    expect(take).toHaveBeenCalledTimes(1)
+    expect(heardTitles()).toEqual(["John 3:20"])
+  })
+
+  it("leaves Live alone when hands-off mode is off", () => {
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    handleReadingAdvance(advance(16))
+    expect(take).not.toHaveBeenCalled()
+    expect(useBibleStore.getState().selectedVerse?.verse).toBe(16)
   })
 })
 

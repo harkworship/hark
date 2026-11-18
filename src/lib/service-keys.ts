@@ -5,13 +5,23 @@ import { useSettingsStore } from "@/stores/settings-store"
 export type KeyService = "deepgram" | "openrouter"
 
 /**
+ * What the service said about a key, from `check_service_key`.
+ * - `ok`: the service took the key.
+ * - `rejected`: the service turned the key down.
+ * - `unreachable`: no answer came back at all.
+ * - `error`: the service answered with an error (busy, down, rate limited),
+ *   so the key was not checked.
+ */
+export type KeyCheck = "ok" | "rejected" | "unreachable" | "error"
+
+/**
  * - `idle`: no new key is being entered.
  * - `editing`: the field is open for a new key.
  * - `checking`: Hark is asking the service about the new key.
- * - `rejected`: the service turned the new key down.
- * - `unreachable`: Hark could not reach the service, so nothing was saved.
+ * - `rejected`, `unreachable`, `error`: the check's answer, see `KeyCheck`.
+ *   Nothing was saved.
  */
-export type KeyStatus = "idle" | "editing" | "checking" | "rejected" | "unreachable"
+export type KeyStatus = "idle" | "editing" | "checking" | Exclude<KeyCheck, "ok">
 
 interface Entry {
   status: KeyStatus
@@ -64,9 +74,9 @@ export const serviceKeys = {
     const key = (raw ?? useServiceKeys.getState()[service].draft).trim()
     if (!key) return useServiceKeys.getState()[service].status
     put(service, { status: "checking", draft: key })
-    let verdict: "ok" | "rejected" | "unreachable"
+    let verdict: KeyCheck
     try {
-      verdict = await invoke<"ok" | "rejected" | "unreachable">("check_service_key", {
+      verdict = await invoke<KeyCheck>("check_service_key", {
         service,
         key,
       })

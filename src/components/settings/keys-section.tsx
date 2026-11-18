@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState, type ReactNode } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { CheckIcon, EyeIcon, EyeOffIcon, LoaderCircleIcon, TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -80,28 +80,42 @@ const useSaved = (service: KeyService) =>
 /**
  * One key: the saved key masked, or a field for a new one. A new key is saved
  * only once its service accepts it, and until then the saved key stays in use.
+ * The key stays hidden until the operator presses Show key, and hides again
+ * whenever the field switches between the saved key and a new one.
  */
 function KeyField({ service }: { service: KeyService }) {
   const saved = useSaved(service)
   const { status, draft } = useServiceKeys((s) => s[service])
-  const [shown, setShown] = useState(false)
-  const id = `${service}-key`
   const entering = status !== "idle" || saved === null
   const checking = status === "checking"
+  const id = `${service}-key`
   const label = saved && entering ? `New ${NAME[service]} key` : `${NAME[service]} key`
 
-  // The field shows the saved key until a new one is being entered.
-  const value = entering ? draft : saved
-  const masked = !shown && value ? mask(value) : value
+  const [shown, setShown] = useState(false)
+  // Accepting, cancelling or removing a key hides it again.
+  const mode = entering ? "new" : saved
+  const [shownFor, setShownFor] = useState(mode)
+  if (shownFor !== mode) {
+    setShownFor(mode)
+    setShown(false)
+  }
+
+  // Each paste from the clipboard gets a number, so only the latest one counts.
+  const lastPaste = useRef(0)
+  const pasteNew = async () => {
+    const paste = ++lastPaste.current
+    const before = useServiceKeys.getState()[service]
+    // Reading the clipboard can be refused. Then the field waits for Ctrl+V.
+    const text = (await navigator.clipboard.readText().catch(() => "")).trim()
+    // Keep current key, typing or another paste while the clipboard was read wins.
+    if (paste !== lastPaste.current || useServiceKeys.getState()[service] !== before) return
+    serviceKeys.edit(service, text)
+    document.getElementById(id)?.focus()
+    if (text) void serviceKeys.check(service, text)
+  }
 
   const check = () => void serviceKeys.check(service)
-  const pasteNew = async () => {
-    // Reading the clipboard can be refused. Then the field waits for Ctrl+V.
-    const text = await navigator.clipboard.readText().catch(() => "")
-    serviceKeys.edit(service, text.trim())
-    document.getElementById(id)?.focus()
-    if (text.trim()) void serviceKeys.check(service, text)
-  }
+  const value = entering ? draft : (saved ?? "")
 
   return (
     <div className="flex min-w-0 flex-col gap-2">
@@ -109,32 +123,27 @@ function KeyField({ service }: { service: KeyService }) {
       <div className="flex items-center gap-2">
         <Input
           id={id}
-          // Shown masked as text, so the field never offers to remember it.
-          type="text"
+          data-key-service={service}
+          // A new key is a password field. The saved key shows as dots and its
+          // last four characters, so two keys can be told apart.
+          type={entering && !shown ? "password" : "text"}
           autoComplete="off"
           spellCheck={false}
           placeholder="Paste your key here"
           readOnly={!entering || checking}
           aria-invalid={status === "rejected" || undefined}
           aria-describedby={`${id}-status`}
-          value={entering && shown ? draft : (masked ?? "")}
-          onFocus={() => {
-            if (entering && !shown) setShown(true)
-          }}
-          onBlur={() => setShown(false)}
+          value={entering || shown ? value : mask(value)}
           onChange={(e) => serviceKeys.type(service, e.target.value)}
           onPaste={(e) => {
+            if (!entering || checking) return
             const text = e.clipboardData.getData("text").trim()
             if (!text) return
             e.preventDefault()
             void serviceKeys.check(service, text)
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter") check()
-            if (e.key === "Escape" && status !== "idle" && saved) {
-              e.preventDefault()
-              serviceKeys.cancel(service)
-            }
+            if (e.key === "Enter" && entering) check()
           }}
           className={cn("flex-1 font-mono", checking && "opacity-60")}
         />
@@ -150,9 +159,14 @@ function KeyField({ service }: { service: KeyService }) {
           </Button>
         )}
         {!entering ? (
-          <Button variant="outline" onClick={() => serviceKeys.edit(service)}>
-            Replace key
-          </Button>
+          <>
+            <Button variant="outline" onClick={() => serviceKeys.edit(service)}>
+              Replace key
+            </Button>
+            <Button variant="outline" onClick={() => serviceKeys.remove(service)}>
+              Remove key
+            </Button>
+          </>
         ) : status === "rejected" ? (
           <Button onClick={() => void pasteNew()}>Paste new key</Button>
         ) : (
@@ -196,12 +210,13 @@ function KeyStatusLine({ service, id }: { service: KeyService; id: string }) {
           </span>
         )
       case "unreachable":
+        return <Warning>Couldn't reach {NAME[service]}. Check the internet connection.</Warning>
+      case "error":
         return (
-          <span className="flex items-start gap-2">
-            <TriangleAlertIcon className="mt-px size-4 shrink-0 text-warning" aria-hidden />
-            Hark couldn't reach {NAME[service]} to check the key. Check the internet, then press
-            Check key.
-          </span>
+          <Warning>
+            {NAME[service]} answered with an error, so the key wasn't checked. Try again in a
+            minute.
+          </Warning>
         )
       case "editing":
         return saved ? `${current} stays in use until the new key passes.` : null
@@ -221,6 +236,15 @@ function KeyStatusLine({ service, id }: { service: KeyService; id: string }) {
         </Button>
       )}
     </div>
+  )
+}
+
+function Warning({ children }: { children: ReactNode }) {
+  return (
+    <span className="flex items-start gap-2">
+      <TriangleAlertIcon className="mt-px size-4 shrink-0 text-warning" aria-hidden />
+      <span>{children}</span>
+    </span>
   )
 }
 

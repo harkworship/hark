@@ -11,7 +11,7 @@ export function HelpSection() {
       <Card>
         <CardHead
           title="Keyboard shortcuts"
-          detail="Press ? anywhere to see these. Double-click a Preview item to show it on screen."
+          detail="Close Settings and press ? when you're not typing to see these. Double-click a Preview item to show it on screen."
         />
         <dl className="grid grid-cols-2 gap-x-8 gap-y-3">
           {SHORTCUTS.map(({ label, keys, also }) => (

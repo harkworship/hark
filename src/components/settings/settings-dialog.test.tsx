@@ -16,6 +16,7 @@ import { useAudioStore } from "@/stores/audio-store"
 import { useBibleStore } from "@/stores/bible-store"
 import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
 import { SettingsDialog } from "./settings-dialog"
 
@@ -46,7 +47,8 @@ beforeEach(() => {
     openrouter: { status: "idle", draft: "" },
   })
   useSettingsStore.setState({ deepgramApiKey: "dg-saved-key-1234", openrouterApiKey: null })
-  useAudioStore.setState({ sourceLost: false, devices: [] })
+  useAudioStore.setState({ sourceLost: false, devices: [], level: { rms: 0, peak: 0 } })
+  useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
   useRemoteStore.setState({ servers: SERVERS_OFF })
   useBibleStore.setState({
     activeTranslationId: 1,
@@ -85,7 +87,10 @@ const open = (section: (typeof SETTINGS_SECTIONS)[number]) =>
   act(() => useSettingsDialogStore.getState().openSettings(section))
 
 const dialog = () => document.querySelector<HTMLElement>("[role=dialog]")!
-const heading = () => dialog().querySelector("[role=tabpanel] h2, [role=tabpanel] h3")?.textContent
+const region = () => dialog().querySelector<HTMLElement>("section[aria-labelledby]")!
+const nameOf = (el: Element) =>
+  el.getAttribute("aria-label") ??
+  document.getElementById(el.getAttribute("aria-labelledby") ?? "")?.textContent?.trim()
 
 function button(name: string): HTMLButtonElement {
   const found = [...dialog().querySelectorAll("button")].find(
@@ -95,25 +100,38 @@ function button(name: string): HTMLButtonElement {
   return found
 }
 
+const hasButton = (name: string) => {
+  try {
+    button(name)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const NAV = [
+  "Microphone",
+  "Speech to text",
+  "Bible version",
+  "Verse detection",
+  "Remote control",
+  "Video feed",
+  "Service keys",
+  "Help",
+]
+
 describe("SettingsDialog", () => {
-  it("shows every section from the nav", () => {
+  it("lists every section in the nav", () => {
     open("audio")
     const names = [...dialog().querySelectorAll("nav button")].map((b) => b.textContent)
-    expect(names).toEqual([
-      "Microphone",
-      "Speech to text",
-      "Bible version",
-      "Verse detection",
-      "Remote control",
-      "Video feed",
-      "Service keys",
-      "Help",
-    ])
-    for (const name of names) {
-      act(() => button(name!).click())
-      expect(dialog().querySelector("[role=tabpanel]")?.getAttribute("aria-label")).toBe(name)
-      expect(heading()).toBe(name)
-    }
+    expect(names).toEqual(NAV)
+  })
+
+  it.each(NAV)("opens %s from the nav as a region named by its heading", (name) => {
+    open(name === "Microphone" ? "help" : "audio")
+    act(() => button(name).click())
+    expect(nameOf(region())).toBe(name)
+    expect(region().querySelector("h2")?.textContent).toBe(name)
   })
 
   it("walks through fixing a mic that went away", async () => {
@@ -128,19 +146,38 @@ describe("SettingsDialog", () => {
     expect(button("Test mic").disabled).toBe(true)
   })
 
-  it("marks Service keys when a new key was rejected and offers to paste another", () => {
-    useServiceKeys.setState({ deepgram: { status: "rejected", draft: "bad" } })
-    open("api-keys")
-    expect(dialog().querySelector('[aria-label="A new key was rejected"]')).not.toBeNull()
-    expect(dialog().textContent).toContain("New key rejected. Your current key is still connected.")
-    expect(button("Paste new key")).toBeTruthy()
+  it("says whether the mic hears anything in a status region that holds both lines", async () => {
+    useAudioStore.setState({ level: { rms: 0.2, peak: 0.2 } })
+    open("audio")
+    await act(async () => {})
+    const status = dialog()
+      .querySelector<HTMLElement>("[role=meter]")!
+      .parentElement!.parentElement!.querySelector<HTMLElement>("[role=status]")!
+    const [yes, no] = status.querySelectorAll<HTMLElement>("[data-hearing-status]")
+    expect(yes.textContent).toBe("Hearing you")
+    expect(yes.hidden).toBe(false)
+    expect(no.textContent).toBe("Not hearing anything")
+    expect(no.hidden).toBe(true)
   })
 
-  it("never shows a saved key in full", () => {
-    open("api-keys")
-    const field = dialog().querySelector<HTMLInputElement>("#deepgram-key")
-    expect(field?.value).not.toContain("dg-saved")
-    expect(field?.value.endsWith("1234")).toBe(true)
+  it("names the threshold and mic boost sliders on their thumbs", async () => {
+    open("detection")
+    const [threshold] = dialog().querySelectorAll("[role=slider]")
+    expect(nameOf(threshold)).toBe("How sure Hark must be that it heard a verse")
+    expect(threshold.getAttribute("aria-valuemin")).toBe("80")
+    expect(threshold.getAttribute("aria-valuemax")).toBe("100")
+    open("audio")
+    await act(async () => {})
+    const [boost] = dialog().querySelectorAll("[role=slider]")
+    expect(nameOf(boost)).toBe("Mic boost")
+  })
+
+  it("says the speech choices wait for the next start only while Hark is listening", () => {
+    open("speech")
+    const note = "Applies the next time Hark starts listening."
+    expect(dialog().textContent).not.toContain(note)
+    act(() => useTranscriptStore.setState({ isTranscribing: true }))
+    expect(dialog().textContent?.split(note).length).toBe(3)
   })
 
   it("switches the Bible in use", async () => {
@@ -149,21 +186,23 @@ describe("SettingsDialog", () => {
     expect(invoke).toHaveBeenCalledWith("set_active_translation", { translationId: 2 })
   })
 
-  it("shows the phone address once remote control is running", () => {
+  it("shows the phone address and the ports the servers got", () => {
     useRemoteStore.setState({
       servers: {
         ...SERVERS_OFF,
         running: true,
-        httpPort: 8080,
-        oscPort: 8000,
+        httpPort: 51234,
+        oscPort: 51235,
         ip: "192.168.1.20",
-        phoneUrl: "http://192.168.1.20:8080",
+        phoneUrl: "http://192.168.1.20:51234/?key=abc",
         qrSvg: "<svg/>",
       },
     })
     open("remote")
-    expect(dialog().textContent).toContain("http://192.168.1.20:8080")
-    expect(dialog().textContent).toContain("192.168.1.20 · port 8000")
+    expect(dialog().textContent).toContain("http://192.168.1.20:51234/?key=abc")
+    expect(dialog().textContent).toContain("Phone or tablet · port 51234")
+    expect(dialog().textContent).toContain("192.168.1.20 · port 51235")
+    expect(dialog().textContent).toContain("Turns off when Hark closes.")
   })
 
   it("closes and opens Screens on the video feed tab", () => {
@@ -172,5 +211,157 @@ describe("SettingsDialog", () => {
     expect(useSettingsDialogStore.getState().isOpen).toBe(false)
     expect(useUiStore.getState().screens).toBe("ndi")
     act(() => useUiStore.getState().closeScreens())
+  })
+})
+
+describe("Service keys", () => {
+  const field = () => dialog().querySelector<HTMLInputElement>("#deepgram-key")!
+  const checks = () => invoke.mock.calls.filter(([cmd]) => cmd === "check_service_key")
+
+  /** Types into a React-controlled input. */
+  function type(input: HTMLInputElement, text: string) {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+    act(() => {
+      set.call(input, text)
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+  }
+
+  function paste(input: HTMLInputElement, text: string) {
+    const event = new Event("paste", { bubbles: true, cancelable: true })
+    Object.defineProperty(event, "clipboardData", { value: { getData: () => text } })
+    act(() => input.dispatchEvent(event))
+  }
+
+  function escape(target: HTMLElement) {
+    act(() =>
+      target.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      ),
+    )
+  }
+
+  /** A clipboard whose reads finish when the test says so. */
+  function slowClipboard() {
+    const reads: ((text: string) => void)[] = []
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { readText: () => new Promise<string>((done) => reads.push(done)) },
+    })
+    return reads
+  }
+
+  const verdict = (answer: string) =>
+    invoke.mockImplementation((cmd: string) =>
+      Promise.resolve(cmd === "check_service_key" ? answer : undefined),
+    )
+
+  it("marks Service keys when a new key was rejected and offers to paste another", () => {
+    useServiceKeys.setState({ deepgram: { status: "rejected", draft: "bad" } })
+    open("api-keys")
+    const marker = [...dialog().querySelectorAll("nav .sr-only")].map((e) => e.textContent)
+    expect(marker).toEqual([", a new key was rejected"])
+    expect(dialog().textContent).toContain("New key rejected. Your current key is still connected.")
+    expect(button("Paste new key")).toBeTruthy()
+  })
+
+  it("never shows a saved key in full", () => {
+    open("api-keys")
+    expect(field().value).not.toContain("dg-saved")
+    expect(field().value.endsWith("1234")).toBe(true)
+  })
+
+  it("removes the saved key and shows the empty field", () => {
+    open("api-keys")
+    act(() => button("Remove key").click())
+    expect(useSettingsStore.getState().deepgramApiKey).toBeNull()
+    expect(field().value).toBe("")
+    expect(field().readOnly).toBe(false)
+    expect(dialog().textContent).toContain("No key yet?")
+    expect(hasButton("Replace key")).toBe(false)
+  })
+
+  it("keeps a new key masked when the field is focused, and masks it again once accepted", async () => {
+    verdict("ok")
+    open("api-keys")
+    act(() => button("Replace key").click())
+    act(() => field().focus())
+    type(field(), "dg-new-key-5678")
+    expect(field().type).toBe("password")
+    act(() => button("Show key").click())
+    expect(field().type).toBe("text")
+    expect(field().value).toBe("dg-new-key-5678")
+    await act(async () => button("Check key").click())
+    expect(useSettingsStore.getState().deepgramApiKey).toBe("dg-new-key-5678")
+    expect(field().value).not.toContain("dg-new")
+    expect(field().value.endsWith("5678")).toBe(true)
+    expect(button("Show key").getAttribute("aria-pressed")).toBe("false")
+  })
+
+  it("cancels the edit on Esc in the key field and leaves Settings open", () => {
+    open("api-keys")
+    act(() => button("Replace key").click())
+    type(field(), "half a key")
+    escape(field())
+    expect(useSettingsDialogStore.getState().isOpen).toBe(true)
+    expect(useServiceKeys.getState().deepgram.status).toBe("idle")
+    expect(field().value.endsWith("1234")).toBe(true)
+    // With nothing being edited, Esc closes Settings as usual.
+    escape(field())
+    expect(useSettingsDialogStore.getState().isOpen).toBe(false)
+  })
+
+  it("ignores a paste on the saved key and checks one pasted into a new key", async () => {
+    verdict("rejected")
+    open("api-keys")
+    paste(field(), "dg-pasted-9999")
+    expect(checks()).toEqual([])
+    act(() => button("Replace key").click())
+    await act(async () => paste(field(), "dg-pasted-9999"))
+    expect(checks()).toEqual([
+      ["check_service_key", { service: "deepgram", key: "dg-pasted-9999" }],
+    ])
+  })
+
+  it("drops a clipboard read that finishes after Keep current key", async () => {
+    const reads = slowClipboard()
+    useServiceKeys.setState({ deepgram: { status: "rejected", draft: "bad" } })
+    open("api-keys")
+    act(() => button("Paste new key").click())
+    act(() => button("Keep current key").click())
+    await act(async () => reads[0]("dg-late-0000"))
+    expect(useServiceKeys.getState().deepgram).toEqual({ status: "idle", draft: "" })
+    expect(checks()).toEqual([])
+  })
+
+  it("uses only the latest of two clipboard reads", async () => {
+    const reads = slowClipboard()
+    verdict("rejected")
+    useServiceKeys.setState({ deepgram: { status: "rejected", draft: "bad" } })
+    open("api-keys")
+    act(() => button("Paste new key").click())
+    act(() => button("Paste new key").click())
+    await act(async () => reads[1]("dg-second-2222"))
+    await act(async () => reads[0]("dg-first-1111"))
+    expect(checks()).toEqual([
+      ["check_service_key", { service: "deepgram", key: "dg-second-2222" }],
+    ])
+  })
+
+  it("explains a service error apart from no answer", async () => {
+    open("api-keys")
+    act(() => button("Replace key").click())
+    type(field(), "dg-new-key-5678")
+    verdict("error")
+    await act(async () => button("Check key").click())
+    expect(dialog().textContent).toContain(
+      "Deepgram answered with an error, so the key wasn't checked. Try again in a minute.",
+    )
+    expect(useSettingsStore.getState().deepgramApiKey).toBe("dg-saved-key-1234")
+    invoke.mockImplementation(() => Promise.reject(new Error("offline")))
+    await act(async () => button("Check key").click())
+    expect(dialog().textContent).toContain(
+      "Couldn't reach Deepgram. Check the internet connection.",
+    )
   })
 })

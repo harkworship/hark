@@ -135,14 +135,17 @@ export const sermon = {
 
 /**
  * The rolling summary loop. The timer only exists while the toggle is on and
- * speech is being transcribed. A new transcription clears the old summary.
+ * speech is being transcribed for the service. A new transcription clears the
+ * old summary. Test mic in Settings is not the service, so it does neither.
  */
 export function startSermonLoop(): () => void {
   let timer: ReturnType<typeof setInterval> | undefined
 
   const sync = () => {
     const want =
-      useSermonSummaryStore.getState().enabled && useTranscriptStore.getState().isTranscribing
+      useSermonSummaryStore.getState().enabled &&
+      useTranscriptStore.getState().isTranscribing &&
+      !transcription.testOnly()
     if (want && !timer) timer = setInterval(() => void summarize(false), POLL_INTERVAL_MS)
     if (!want && timer) {
       clearInterval(timer)
@@ -153,7 +156,7 @@ export function startSermonLoop(): () => void {
   const offTranscript = useTranscriptStore.subscribe((s, prev) => {
     if (s.isTranscribing === prev.isTranscribing) return
     // The toggle and the stable deck id survive a reset.
-    if (s.isTranscribing) useSermonSummaryStore.getState().reset()
+    if (s.isTranscribing && !transcription.testOnly()) useSermonSummaryStore.getState().reset()
     sync()
   })
   const offSermon = useSermonSummaryStore.subscribe((s, prev) => {

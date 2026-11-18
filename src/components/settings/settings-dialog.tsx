@@ -20,12 +20,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { useSettingsDialogStore, type SettingsSection } from "@/lib/settings-dialog"
-import { anyRejected, useServiceKeys } from "@/lib/service-keys"
+import { anyRejected, serviceKeys, useServiceKeys, type KeyService } from "@/lib/service-keys"
 import { cn } from "@/lib/utils"
 import { BibleSection } from "./bible-section"
 import { DetectionSection } from "./detection-section"
 import { HelpSection } from "./help-section"
 import { KeysSection } from "./keys-section"
+import { SECTION_TITLE } from "./parts"
 import { MicrophoneSection } from "./microphone-section"
 import { RemoteSection } from "./remote-section"
 import { SpeechSection } from "./speech-section"
@@ -63,6 +64,15 @@ export function SettingsDialog() {
     >
       <DialogContent
         showCloseButton={false}
+        onEscapeKeyDown={(e) => {
+          // Radix sees Esc before the key field does. In a key being edited,
+          // Esc drops the edit and leaves Settings open.
+          const target = e.target instanceof Element ? e.target : null
+          const service = target?.closest("[data-key-service]")?.getAttribute("data-key-service")
+          if (!service || useServiceKeys.getState()[service as KeyService].status === "idle") return
+          e.preventDefault()
+          serviceKeys.cancel(service as KeyService)
+        }}
         className="grid h-[min(680px,calc(100vh-2rem))] w-[960px] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden bg-ink p-0 sm:max-w-[min(960px,calc(100%-2rem))]"
       >
         <header className="flex h-16 items-center justify-between border-b border-hairline pr-3 pl-6">
@@ -81,13 +91,12 @@ export function SettingsDialog() {
 
         <div className="grid min-h-0 grid-cols-[232px_minmax(0,1fr)]">
           <Nav active={active} />
-          <div
-            role="tabpanel"
-            aria-label={SECTIONS[active].name}
+          <section
+            aria-labelledby={SECTION_TITLE}
             className="flex min-h-0 flex-col gap-5 overflow-y-auto px-7 pt-6 pb-8"
           >
             <Body />
-          </div>
+          </section>
         </div>
 
         <footer className="flex h-16 items-center justify-between gap-4 border-t border-hairline pr-3 pl-6 text-[13px] text-text-2">
@@ -132,10 +141,13 @@ function Nav({ active }: { active: SettingsSection }) {
                 <Icon className="size-[18px] shrink-0" aria-hidden />
                 <span className="flex-1">{name}</span>
                 {warn && (
-                  <span
-                    className="size-3 rounded-full bg-warning ring-2 ring-ink/80"
-                    aria-label="A new key was rejected"
-                  />
+                  <>
+                    <span
+                      aria-hidden
+                      className="size-3 rounded-full bg-warning ring-2 ring-ink/80"
+                    />
+                    <span className="sr-only">, a new key was rejected</span>
+                  </>
                 )}
               </button>
             </li>

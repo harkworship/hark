@@ -24,7 +24,9 @@ export const useMicTest = create<MicTestState>(() => ({
 /**
  * Test mic in Settings. When Hark is already listening it only shows the
  * words. Otherwise it starts listening for the test and stops again when the
- * test ends or Settings leaves the Microphone section.
+ * test ends or Settings leaves the Microphone section. Listening for the test
+ * only shows words: nothing heard is acted on, and the words are dropped when
+ * the test ends.
  */
 export const micTest = {
   async start(): Promise<void> {
@@ -32,16 +34,22 @@ export const micTest = {
     const listening = t.isTranscribing || t.connectionStatus === "connecting"
     useMicTest.setState({ open: true, ownsListening: !listening, from: t.segments.length })
     if (listening) return
-    await transcription.start()
+    await transcription.startTest()
     // Starting failed and was reported. There is nothing to test.
     if (!useTranscriptStore.getState().isTranscribing) useMicTest.setState(closed)
   },
 
   async stop(): Promise<void> {
-    const { open, ownsListening } = useMicTest.getState()
+    const { open, ownsListening, from } = useMicTest.getState()
     if (!open) return
     useMicTest.setState(closed)
-    if (ownsListening) await transcription.stop()
+    if (!ownsListening) return
+    useTranscriptStore.setState((s) => ({
+      segments: s.segments.slice(0, from),
+      currentPartial: "",
+    }))
+    // Listening for the service may have taken over from the test since.
+    if (transcription.testOnly()) await transcription.stop()
   },
 }
 
@@ -89,6 +97,8 @@ export function startMicWatch(): () => void {
     if (!d.isOpen || d.activeSection !== "audio") void micTest.stop()
   }
 
+  // The backend starts with its own boost, so it gets the saved one now.
+  void invoke("set_mic_gain", { gain: useSettingsStore.getState().gain }).catch(() => {})
   sync()
   return all([
     useSettingsDialogStore.subscribe(() => {
@@ -112,10 +122,20 @@ export function startMicWatch(): () => void {
   ])
 }
 
-/** Listen again so the new mic choice takes effect. */
+/**
+ * Listen again so the new mic choice takes effect, for the service or for the
+ * test, whichever was listening. Listening that ends while the old session
+ * stops stays ended: a stop, a start or a newer restart in that time changes
+ * the session, and closing Settings ends the test.
+ */
 async function restartListening(): Promise<void> {
-  await transcription.stop()
-  await transcription.start()
+  const test = transcription.testOnly()
+  const stopping = transcription.stop()
+  const stopped = transcription.session()
+  await stopping
+  if (transcription.session() !== stopped) return
+  if (test && !useMicTest.getState().ownsListening) return
+  await (test ? transcription.startTest() : transcription.start())
 }
 
 /**

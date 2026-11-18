@@ -5,7 +5,8 @@ import { cn } from "@/lib/utils"
 
 /**
  * Mono slider (Figma 77:3336): 4px track, Glacier fill and a 20px thumb whose
- * hit area reaches 28px.
+ * hit area reaches 28px. Its label goes on each thumb, which is what screen
+ * readers announce as the slider.
  */
 function Slider({
   className,
@@ -13,6 +14,8 @@ function Slider({
   value,
   min = 0,
   max = 100,
+  "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy,
   ...props
 }: React.ComponentProps<typeof SliderPrimitive.Root>) {
   const thumbs = Array.isArray(value)
@@ -47,6 +50,8 @@ function Slider({
         <SliderPrimitive.Thumb
           data-slot="slider-thumb"
           key={index}
+          aria-label={ariaLabel}
+          aria-labelledby={ariaLabelledBy}
           className="relative block size-5 shrink-0 cursor-grab rounded-full bg-action transition-colors outline-none group-hover/slider:bg-action-hover after:absolute after:-inset-1 after:rounded-full focus-visible:shadow-focus active:cursor-grabbing disabled:pointer-events-none"
         />
       ))}

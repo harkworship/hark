@@ -30,8 +30,12 @@ export function RemoteSection() {
           title="Allow remote control"
           detail={
             <>
-              <p>Phones, tablets and control pads on this Wi-Fi can run Hark while this is on.</p>
+              <p>
+                Phones and tablets that scan the code, and control pads on this Wi-Fi, can run Hark
+                while this is on.
+              </p>
               <p>They can change verses, themes and what's on the room's screens.</p>
+              <p>Turns off when Hark closes.</p>
             </>
           }
         >
@@ -46,7 +50,7 @@ export function RemoteSection() {
           ) : servers.busy ? (
             <span className="text-text-2">{on ? "Turning on…" : "Turning off…"}</span>
           ) : servers.running ? (
-            <span className="text-action">On. Devices on this Wi-Fi can connect.</span>
+            <span className="text-action">On. Scan the code below to connect a phone.</span>
           ) : (
             <span className="text-text-2">Off. No device can control Hark.</span>
           )}
@@ -59,7 +63,7 @@ export function RemoteSection() {
 }
 
 function Addresses() {
-  const { ip, phoneUrl, qrSvg, oscPort } = useRemoteStore((s) => s.servers)
+  const { ip, phoneUrl, qrSvg, httpPort, oscPort } = useRemoteStore((s) => s.servers)
   if (!ip || !phoneUrl) {
     return (
       <Card>
@@ -81,10 +85,14 @@ function Addresses() {
           />
         )}
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <p className="text-[13px] font-medium text-text-2">Phone or tablet</p>
+          <p className="text-[13px] font-medium text-text-2">
+            Phone or tablet <span aria-hidden>·</span> port {httpPort}
+          </p>
           <p className="truncate text-lg font-semibold text-text tabular-nums">{phoneUrl}</p>
           <p className="text-[13px] text-text-2">
-            Scan with the phone's camera or type it into a browser.
+            Scan with the phone's camera. The address carries a key, so only phones that scan the
+            code or use this whole address can control the screens. The key changes each time remote
+            control turns on.
           </p>
         </div>
         <CopyButton text={phoneUrl} label="Copy address" />

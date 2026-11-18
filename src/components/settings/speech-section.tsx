@@ -4,6 +4,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Switch } from "@/components/ui/switch"
 import { openSettings } from "@/lib/settings-dialog"
 import { useSettingsStore } from "@/stores/settings-store"
+import { useTranscriptStore } from "@/stores/transcript-store"
 import { cn } from "@/lib/utils"
 import { Card, SectionHead, SwitchRow } from "./parts"
 
@@ -16,6 +17,10 @@ export function SpeechSection() {
   const hasKey = useSettingsStore((s) => s.deepgramApiKey !== null)
   const keep = useSettingsStore((s) => s.saveTranscripts)
   const setKeep = useSettingsStore((s) => s.setSaveTranscripts)
+  // Hark reads both choices when it starts listening, so a change waits for the next start.
+  const listening = useTranscriptStore(
+    (s) => s.isTranscribing || s.connectionStatus === "connecting",
+  )
 
   return (
     <>
@@ -53,6 +58,7 @@ export function SpeechSection() {
           aside="No key needed"
         />
       </RadioGroup>
+      {listening && <NextTime />}
       {provider === "whisper" && (
         <Card>
           <SpeedOptions />
@@ -66,8 +72,15 @@ export function SpeechSection() {
         >
           <Switch id="keep-transcripts" checked={keep} onCheckedChange={setKeep} />
         </SwitchRow>
+        {listening && <NextTime />}
       </Card>
     </>
+  )
+}
+
+function NextTime() {
+  return (
+    <p className="-mt-2 text-[13px] text-text-2">Applies the next time Hark starts listening.</p>
   )
 }
 

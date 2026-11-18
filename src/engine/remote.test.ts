@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -10,8 +11,13 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => mockInvoke(...args),
 }))
 
+const handlers = new Map<string, (e: { payload: unknown }) => void>()
+
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: () => Promise.resolve(() => {}),
+  listen: (event: string, handler: (e: { payload: unknown }) => void) => {
+    handlers.set(event, handler)
+    return Promise.resolve(() => handlers.delete(event))
+  },
 }))
 
 const flush = () => new Promise<void>((r) => setTimeout(r, 0))
@@ -52,7 +58,11 @@ describe("remote status", () => {
   it("sends one status at a time and skips to the newest", async () => {
     useBroadcastStore.setState({ program: null, programCountdown: null })
     let release: () => void = () => {}
-    mockInvoke.mockImplementation(() => new Promise<void>((r) => (release = r)))
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "update_remote_status"
+        ? new Promise<void>((r) => (release = r))
+        : Promise.resolve(undefined),
+    )
     const stop = startRemote()
     await flush()
     const sent = () => mockInvoke.mock.calls.filter(([cmd]) => cmd === "update_remote_status")
@@ -75,12 +85,17 @@ describe("remote status", () => {
 
 describe("remote control switch", () => {
   const servers = () => useRemoteStore.getState().servers
-  const address = { ip: "192.168.1.20", phoneUrl: "http://192.168.1.20:8080", qrSvg: "<svg/>" }
+  const address = {
+    ip: "192.168.1.20",
+    phoneUrl: "http://192.168.1.20:8080/?key=abc",
+    qrSvg: "<svg/>",
+  }
   const calls = () => mockInvoke.mock.calls.map(([cmd]) => cmd as string)
 
   beforeEach(() => {
     useSettingsStore.setState({ remoteControl: false })
     useRemoteStore.setState({ servers: SERVERS_OFF })
+    useSettingsDialogStore.setState({ isOpen: false, activeSection: "audio" })
   })
 
   function answer(overrides: Record<string, () => unknown> = {}) {
@@ -115,15 +130,84 @@ describe("remote control switch", () => {
     stop()
   })
 
-  it("starts the servers on launch when the switch was left on", async () => {
+  it("starts with the servers off and stops any left from before a reload", async () => {
     answer()
-    useSettingsStore.setState({ remoteControl: true })
     const stop = startRemote()
     await flush()
-    expect(servers().running).toBe(true)
+    expect(calls()).toEqual(expect.arrayContaining(["stop_http", "stop_osc"]))
+    expect(calls()).not.toContain("start_http")
+    expect(servers()).toEqual(SERVERS_OFF)
+    stop()
+  })
+
+  it("reports the ports the backend chose when the usual ones are taken", async () => {
+    answer({ start_http: () => 51234, start_osc: () => 51235 })
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+    expect(servers()).toMatchObject({ running: true, httpPort: 51234, oscPort: 51235 })
+    stop()
+  })
+
+  it("stops both servers when the address cannot be read after they started", async () => {
+    answer({
+      get_remote_address: () => {
+        throw "no address"
+      },
+    })
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+
+    const order = calls().filter((c) => c.startsWith("start_") || c.startsWith("stop_"))
+    expect(order.slice(-4)).toEqual(["start_http", "start_osc", "stop_http", "stop_osc"])
+    expect(servers()).toEqual({ ...SERVERS_OFF, error: "no address" })
+    stop()
+  })
+
+  it("stops the servers when the engine stops while they are still starting", async () => {
+    answer()
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true })
     stop()
     await flush()
-    expect(servers().running).toBe(false)
+
+    const order = calls().filter((c) => c.startsWith("start_") || c.startsWith("stop_"))
+    expect(order.slice(-4)).toEqual(["start_http", "start_osc", "stop_http", "stop_osc"])
+    expect(servers()).toEqual(SERVERS_OFF)
+  })
+
+  it("reads the address again when Settings opens Remote control", async () => {
+    answer()
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+    const reads = () => calls().filter((c) => c === "get_remote_address").length
+    expect(reads()).toBe(1)
+
+    useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
+    await flush()
+    expect(reads()).toBe(2)
+    // Staying on the section does not read it again.
+    useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
+    await flush()
+    expect(reads()).toBe(2)
+    stop()
+  })
+
+  it("keeps a remote confidence between 0.80 and 1 and ignores one that is not finite", () => {
+    answer()
+    const stop = startRemote()
+    useSettingsStore.setState({ confidenceThreshold: 0.9 })
+    const send = (raw: string) => handlers.get("remote:confidence")!({ payload: raw })
+
+    send('{"value":0.3}')
+    expect(useSettingsStore.getState().confidenceThreshold).toBe(0.8)
+    send('{"value":1e999}')
+    expect(useSettingsStore.getState().confidenceThreshold).toBe(0.8)
+    send('{"value":0.95}')
+    expect(useSettingsStore.getState().confidenceThreshold).toBe(0.95)
+    stop()
   })
 
   it("stops the HTTP server again when the OSC server cannot start", async () => {
@@ -152,8 +236,18 @@ describe("remote control switch", () => {
 
     const order = calls().filter((c) => c.startsWith("start_") || c.startsWith("stop_"))
     expect(order).toEqual([
+      // Launch, with the switch off.
+      "stop_http",
+      "stop_osc",
+      // On.
+      "stop_http",
+      "stop_osc",
       "start_http",
       "start_osc",
+      // Off.
+      "stop_http",
+      "stop_osc",
+      // On again.
       "stop_http",
       "stop_osc",
       "start_http",

@@ -260,9 +260,13 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   }
 }
 
-/** Reading mode moved to a new verse: follow it in the Bible panel. Never queues. */
-function handleReadingAdvance(advance: ReadingAdvance): void {
-  if (advance.book_number <= 0) return
+/**
+ * Reading mode moved to a new verse: follow it in the Bible panel. Never
+ * queues. Hands-off mode takes it live under the same cooldown as any other
+ * hit, so a quick run of verses does not flicker the screen.
+ */
+export function handleReadingAdvance(advance: ReadingAdvance): void {
+  if (advance.book_number <= 0 || transcription.testOnly()) return
   heard++
   bibleActions.selectVerse({
     id: 0,
@@ -274,18 +278,19 @@ function handleReadingAdvance(advance: ReadingAdvance): void {
     verse: advance.verse,
     text: advance.verse_text,
   })
-  if (useSettingsStore.getState().autoTake) scheduleActions.commitLive()
+  if (autoTakes(true)) scheduleActions.commitLive()
 }
 
 /**
  * Listen for a detection from the running transcription. The backend tags
  * each one with the session it was heard in, and an event can still reach
  * the webview after that session stopped, so any other session is dropped
- * before it touches a store.
+ * before it touches a store. So is everything heard during Test mic, which
+ * only shows words.
  */
 function onDetection<T>(event: string, handler: (data: T) => void): () => void {
   return on<{ session: number; data: T }>(event, ({ session, data }) => {
-    if (session === transcription.session()) handler(data)
+    if (session === transcription.session() && !transcription.testOnly()) handler(data)
   })
 }
 

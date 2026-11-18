@@ -5,9 +5,11 @@ import { cn } from "@/lib/utils"
 import { useSettingsStore } from "@/stores/settings-store"
 import { Card, FieldLabel, SectionHead, SwitchRow } from "./parts"
 
-/** The slider's range. Below 35% Hark would show almost anything it half heard. */
-const LOWEST = 35
-const RECOMMENDED = 80
+/**
+ * A verse read out scores 90% or more, and Hark only acts on what reaches 80%,
+ * so the slider starts at 80, which is also the recommended setting.
+ */
+const LOWEST = 80
 
 export function DetectionSection() {
   const add = useSettingsStore((s) => s.addHeardToSchedule)
@@ -66,8 +68,6 @@ function Threshold() {
   const threshold = useSettingsStore((s) => s.confidenceThreshold)
   const setThreshold = useSettingsStore((s) => s.setConfidenceThreshold)
   const percent = Math.round(threshold * 100)
-  // Where the recommended mark sits along the track.
-  const mark = ((RECOMMENDED - LOWEST) / (100 - LOWEST)) * 100
 
   return (
     <div className="flex flex-col gap-3">
@@ -77,30 +77,20 @@ function Threshold() {
         </FieldLabel>
         <span className="font-medium text-text tabular-nums">{percent}%</span>
       </div>
-      <div className="relative">
-        <span
-          aria-hidden
-          className="absolute top-1/2 h-7 w-px -translate-y-1/2 bg-text-3"
-          style={{ left: `${mark}%` }}
-        />
-        <Slider
-          aria-labelledby="threshold-label"
-          min={LOWEST}
-          max={100}
-          step={1}
-          value={[percent]}
-          onValueChange={([v]) => setThreshold(v / 100)}
-        />
-      </div>
-      <div className="relative flex justify-between text-[13px] text-text-2">
-        <span>More verses</span>
-        <span className="absolute -translate-x-1/2" style={{ left: `${mark}%` }}>
-          Recommended
-        </span>
+      <Slider
+        aria-labelledby="threshold-label"
+        min={LOWEST}
+        max={100}
+        step={1}
+        value={[percent]}
+        onValueChange={([v]) => setThreshold(v / 100)}
+      />
+      <div className="flex justify-between text-[13px] text-text-2">
+        <span>Recommended</span>
         <span>Fewer, surer</span>
       </div>
       <p className="text-[13px] text-text-2">
-        Lower it if Hark misses verses. Raise it if Hark hears verses that weren't read.
+        Raise it if Hark adds or shows verses that weren't read.
       </p>
     </div>
   )

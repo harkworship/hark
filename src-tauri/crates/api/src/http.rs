@@ -2,25 +2,32 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::{
-    extract::State as AxumState,
-    http::StatusCode,
-    response::IntoResponse,
+    extract::{Request, State as AxumState},
+    http::{HeaderMap, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
-use tower_http::cors::CorsLayer;
 
 use crate::command::RemoteCommand;
 use crate::dispatch::{CommandDispatcher, CommandSink};
 use crate::error::CommandError;
+
+/// The header that carries the key on `/api/v1/status` and `/api/v1/control`.
+const KEY_HEADER: &str = "x-hark-key";
 
 /// Configuration for the HTTP API server.
 #[derive(Debug, Clone)]
 pub struct HttpConfig {
     pub port: u16,
     pub host: String,
+    /// The secret a caller sends in `X-Hark-Key` to read the status or send
+    /// commands. The phone page and the health check need no key. An empty
+    /// key lets nobody in.
+    pub key: String,
 }
 
 impl Default for HttpConfig {
@@ -28,6 +35,7 @@ impl Default for HttpConfig {
         Self {
             port: 8080,
             host: "0.0.0.0".into(),
+            key: String::new(),
         }
     }
 }
@@ -90,6 +98,8 @@ pub fn new_shared_status() -> SharedStatus {
 /// Start the HTTP API server.
 ///
 /// Binds to `config.host:config.port` and serves the `/api/v1/` endpoints.
+/// Status and control need `config.key`. No CORS headers are sent, so pages
+/// on other sites cannot call it from a browser.
 /// Run it on the Tokio runtime that Tauri manages, for example with
 /// `tauri::async_runtime::spawn`.
 ///
@@ -113,12 +123,16 @@ where
         status,
     });
 
+    let key: Arc<str> = config.key.into();
+    let guarded = Router::new()
+        .route("/api/v1/status", get(status_handler::<S>))
+        .route("/api/v1/control", post(control_handler::<S>))
+        .route_layer(middleware::from_fn_with_state(key, require_key));
+
     let app = Router::new()
         .route("/", get(remote_page_handler))
         .route("/api/v1/health", get(health_handler))
-        .route("/api/v1/status", get(status_handler::<S>))
-        .route("/api/v1/control", post(control_handler::<S>))
-        .layer(CorsLayer::permissive())
+        .merge(guarded)
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(bind_addr).await.map_err(|e| {
@@ -156,6 +170,38 @@ where
 }
 
 // --- Route handlers ---
+
+/// Let a request through only when it carries the server's key.
+async fn require_key(
+    AxumState(key): AxumState<Arc<str>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if key_matches(request.headers(), &key) {
+        next.run(request).await
+    } else {
+        StatusCode::UNAUTHORIZED.into_response()
+    }
+}
+
+fn key_matches(headers: &HeaderMap, key: &str) -> bool {
+    headers
+        .get(KEY_HEADER)
+        .is_some_and(|given| same_secret(given.as_bytes(), key.as_bytes()))
+}
+
+/// Compare two secrets in time that does not depend on where they differ.
+/// An empty secret never matches.
+fn same_secret(given: &[u8], key: &[u8]) -> bool {
+    if key.is_empty() || given.len() != key.len() {
+        return false;
+    }
+    given
+        .iter()
+        .zip(key)
+        .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+        == 0
+}
 
 #[derive(Serialize)]
 struct HealthResponse {
@@ -253,14 +299,21 @@ mod tests {
         }
     }
 
+    const KEY: &str = "0123456789abcdef0123456789abcdef";
+
+    fn local_config(port: u16) -> HttpConfig {
+        HttpConfig {
+            port,
+            host: "127.0.0.1".into(),
+            key: KEY.into(),
+        }
+    }
+
     #[tokio::test]
     async fn http_server_binds_and_stops() {
         let sink = Arc::new(MockSink::new());
         let status = new_shared_status();
-        let config = HttpConfig {
-            port: 0,
-            host: "127.0.0.1".into(),
-        };
+        let config = local_config(0);
 
         let mut result = start_http_server(config, sink, status)
             .await
@@ -274,22 +327,36 @@ mod tests {
         assert!(!result.handle.is_active());
     }
 
-    /// Send a raw HTTP request and return the response as a string.
+    /// Send a raw HTTP request with the right key and return the response as a string.
     async fn raw_http_request(port: u16, method: &str, path: &str, body: Option<&str>) -> String {
+        request_with_key(port, method, path, body, Some(KEY)).await
+    }
+
+    /// Send a raw HTTP request, with `key` in `X-Hark-Key` when given.
+    async fn request_with_key(
+        port: u16,
+        method: &str,
+        path: &str,
+        body: Option<&str>,
+        key: Option<&str>,
+    ) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let mut stream = tokio::net::TcpStream::connect(format!("127.0.0.1:{port}"))
             .await
             .expect("connect");
 
+        let key_line = key
+            .map(|k| format!("X-Hark-Key: {k}\r\n"))
+            .unwrap_or_default();
         let body_str = body.unwrap_or("");
         let request = if body.is_some() {
             format!(
-                "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body_str}",
+                "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{key_line}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body_str}",
                 body_str.len()
             )
         } else {
-            format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n")
+            format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{key_line}Connection: close\r\n\r\n")
         };
 
         stream.write_all(request.as_bytes()).await.expect("write");
@@ -303,10 +370,7 @@ mod tests {
     async fn health_endpoint_returns_ok() {
         let sink = Arc::new(MockSink::new());
         let status = new_shared_status();
-        let config = HttpConfig {
-            port: 0,
-            host: "127.0.0.1".into(),
-        };
+        let config = local_config(0);
 
         let result = start_http_server(config, sink, status)
             .await
@@ -327,7 +391,7 @@ mod tests {
 
     #[tokio::test]
     async fn root_serves_the_phone_remote() {
-        let config = HttpConfig { port: 0, host: "127.0.0.1".into() };
+        let config = local_config(0);
         let result = start_http_server(config, Arc::new(MockSink::new()), new_shared_status())
             .await
             .expect("should bind");
@@ -354,10 +418,7 @@ mod tests {
             s.confidence_threshold = 0.75;
         }
 
-        let config = HttpConfig {
-            port: 0,
-            host: "127.0.0.1".into(),
-        };
+        let config = local_config(0);
 
         let result = start_http_server(config, sink, status)
             .await
@@ -379,10 +440,7 @@ mod tests {
     async fn control_endpoint_dispatches_command() {
         let sink = Arc::new(MockSink::new());
         let status = new_shared_status();
-        let config = HttpConfig {
-            port: 0,
-            host: "127.0.0.1".into(),
-        };
+        let config = local_config(0);
 
         let result = start_http_server(config, sink.clone(), status)
             .await
@@ -405,6 +463,88 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn control_needs_the_key() {
+        let sink = Arc::new(MockSink::new());
+        let result = start_http_server(local_config(0), sink.clone(), new_shared_status())
+            .await
+            .expect("should bind");
+        let port = result.bound_port;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let body = Some(r#"{"command":"next"}"#);
+        let missing = request_with_key(port, "POST", "/api/v1/control", body, None).await;
+        assert!(missing.contains("401"), "Expected 401, got: {missing}");
+        let wrong = "f".repeat(KEY.len());
+        let wrong = request_with_key(port, "POST", "/api/v1/control", body, Some(&wrong)).await;
+        assert!(wrong.contains("401"), "Expected 401, got: {wrong}");
+        assert_eq!(
+            sink.command_count(),
+            0,
+            "No command may get through without the key"
+        );
+
+        let right = request_with_key(port, "POST", "/api/v1/control", body, Some(KEY)).await;
+        assert!(right.contains("200 OK"), "Expected 200, got: {right}");
+        assert_eq!(sink.command_count(), 1);
+
+        let mut handle = result.handle;
+        handle.stop();
+    }
+
+    #[tokio::test]
+    async fn status_needs_the_key_and_health_does_not() {
+        let result = start_http_server(
+            local_config(0),
+            Arc::new(MockSink::new()),
+            new_shared_status(),
+        )
+        .await
+        .expect("should bind");
+        let port = result.bound_port;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let status = request_with_key(port, "GET", "/api/v1/status", None, None).await;
+        assert!(status.contains("401"), "Expected 401, got: {status}");
+        let health = request_with_key(port, "GET", "/api/v1/health", None, None).await;
+        assert!(health.contains("200 OK"), "Expected 200, got: {health}");
+        let page = request_with_key(port, "GET", "/", None, None).await;
+        assert!(page.contains("200 OK"), "Expected 200, got: {page}");
+
+        let mut handle = result.handle;
+        handle.stop();
+    }
+
+    #[tokio::test]
+    async fn sends_no_cors_headers() {
+        let result = start_http_server(
+            local_config(0),
+            Arc::new(MockSink::new()),
+            new_shared_status(),
+        )
+        .await
+        .expect("should bind");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let resp = raw_http_request(result.bound_port, "GET", "/api/v1/status", None).await;
+        assert!(resp.contains("200 OK"), "Expected 200, got: {resp}");
+        assert!(!resp
+            .to_ascii_lowercase()
+            .contains("access-control-allow-origin"));
+
+        let mut handle = result.handle;
+        handle.stop();
+    }
+
+    #[test]
+    fn an_empty_key_lets_nobody_in() {
+        assert!(!same_secret(b"", b""));
+        assert!(!same_secret(b"abc", b""));
+        assert!(!same_secret(b"abd", b"abc"));
+        assert!(!same_secret(b"ab", b"abc"));
+        assert!(same_secret(b"abc", b"abc"));
+    }
+
+    #[tokio::test]
     async fn port_conflict_returns_error() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -413,10 +553,7 @@ mod tests {
 
         let sink = Arc::new(MockSink::new());
         let status = new_shared_status();
-        let config = HttpConfig {
-            port,
-            host: "127.0.0.1".into(),
-        };
+        let config = local_config(port);
 
         let result = start_http_server(config, sink, status).await;
         assert!(result.is_err());
