@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { useBroadcastStore } from "@/stores"
 import { useOutputStore } from "@/stores/output-store"
-import { commands, HIDDEN, type Screen } from "@/lib/screens"
+import { commands, HIDDEN, type Placement, type Screen } from "@/lib/screens"
 import { notify } from "./notify"
 import { on } from "./tauri"
 
@@ -25,15 +25,17 @@ function isOpen(screen: Screen) {
   return screen === "live" ? s.outputOpen : s.stageOpen
 }
 
-async function show(screen: Screen) {
+/** Show a screen window on its chosen display. Resolves to where it went. */
+async function show(screen: Screen): Promise<Placement | null> {
   const s = useOutputStore.getState()
-  await invoke(commands[screen].show, {
+  const placed = await invoke<Placement | null>(commands[screen].show, {
     monitorIndex: screen === "live" ? s.monitorIndex : s.stageMonitorIndex,
   })
   // The window pulls state when it loads. Push once more so it is in sync
   // the moment it appears.
   if (screen === "live") useBroadcastStore.getState().syncProgramToOutput()
   setOpen(screen, true)
+  return placed ?? null
 }
 
 async function hide(screen: Screen) {
@@ -58,7 +60,7 @@ export const outputs = {
   hide,
   refresh,
   toggle: (screen: Screen) =>
-    (isOpen(screen) ? hide(screen) : show(screen)).catch((e: unknown) => {
+    (isOpen(screen) ? hide(screen) : show(screen).then(() => {})).catch((e: unknown) => {
       notify.error(
         screen === "live" ? "Could not change the output" : "Could not change the stage display",
         {

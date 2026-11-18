@@ -13,6 +13,23 @@ export const commands = {
   },
 } as const
 
+/** A display, in the parts Hark reads from `availableMonitors`. */
+export interface Display {
+  name: string | null
+  position: { x: number; y: number }
+  size: { width: number; height: number }
+}
+
+/** Where the backend put a screen window it showed. */
+export interface Placement {
+  /** The chosen display existed. When false, the window went to another one. */
+  chosen: boolean
+  /** The display the window was put on. */
+  display: Display | null
+  /** The display the window reports it is on, read back after the move. */
+  on: Display | null
+}
+
 /** Sent by the backend after a screen window has really been hidden. */
 export const HIDDEN = "screen-hidden"
 

@@ -14,17 +14,19 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
-const display = (name: string, x: number) => ({
-  name,
-  position: { x, y: 0 },
-  size: { width: 1920, height: 1080 },
-  scaleFactor: 1,
+const { display, monitors } = vi.hoisted(() => {
+  const display = (name: string, x: number) => ({
+    name,
+    position: { x, y: 0 },
+    size: { width: 1920, height: 1080 },
+    scaleFactor: 1,
+  })
+  // The projector at index 1 was unplugged, so the TV moved up into its place.
+  const monitors = { list: [display("Built-in Display", 0), display("Samsung TV", 3840)] }
+  return { display, monitors }
 })
 vi.mock("@tauri-apps/api/window", () => ({
-  // The projector at index 1 was unplugged, so the TV moved up into its place.
-  availableMonitors: vi.fn(() =>
-    Promise.resolve([display("Built-in Display", 0), display("Samsung TV", 3840)]),
-  ),
+  availableMonitors: vi.fn(() => Promise.resolve(monitors.list)),
   primaryMonitor: vi.fn(() => Promise.resolve(null)),
 }))
 
@@ -41,6 +43,9 @@ let host: HTMLElement
 
 beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  Element.prototype.scrollIntoView = () => {}
+  Element.prototype.hasPointerCapture = () => false
+  Element.prototype.releasePointerCapture = () => {}
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}
@@ -49,6 +54,7 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
+  monitors.list = [display("Built-in Display", 0), display("Samsung TV", 3840)]
   useOutputStore.setState({ monitorIndex: 1, outputOpen: true })
   host = document.body.appendChild(document.createElement("div"))
   root = createRoot(host)
@@ -81,5 +87,57 @@ describe("the Screens dialog", () => {
   it("shows the chosen display while nothing is lost", async () => {
     await openScreens()
     expect(roomPicker().textContent).toContain("Samsung TV")
+  })
+})
+
+describe("picking in the Screens dialog", () => {
+  /** Open the room picker and choose the option with this name. */
+  async function choose(name: string) {
+    const trigger = roomPicker()
+    await act(async () => {
+      trigger.focus()
+      trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    })
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) =>
+      o.textContent?.includes(name),
+    )!
+    await act(async () => option.click())
+    await act(async () => {})
+  }
+
+  it("refuses a display that left while the menu was open, not the one in its old place", async () => {
+    const LAPTOP = display("Built-in Display", 0)
+    const PROJECTOR = display("Epson Projector", 1920)
+    const TV = display("Samsung TV", 3840)
+    monitors.list = [LAPTOP, PROJECTOR, TV]
+    useOutputStore.setState({ monitorIndex: 0, outputOpen: false })
+    await openScreens()
+
+    // The projector is unplugged while the menu shows it at index 1, where
+    // the TV is now.
+    monitors.list = [LAPTOP, TV]
+    await choose("Epson Projector")
+    expect(useOutputStore.getState().monitorIndex).toBe(0)
+
+    // The menu is read again, so the gone display isn't offered.
+    await act(async () => {
+      roomPicker().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    })
+    const names = [...document.querySelectorAll('[role="option"]')].map((o) => o.textContent)
+    expect(names.some((n) => n?.includes("Samsung TV"))).toBe(true)
+    expect(names.some((n) => n?.includes("Epson Projector"))).toBe(false)
+  })
+
+  it("moves to the picked display wherever it is in the list now", async () => {
+    const LAPTOP = display("Built-in Display", 0)
+    const PROJECTOR = display("Epson Projector", 1920)
+    const TV = display("Samsung TV", 3840)
+    monitors.list = [LAPTOP, PROJECTOR, TV]
+    useOutputStore.setState({ monitorIndex: 0, outputOpen: false })
+    await openScreens()
+
+    monitors.list = [LAPTOP, TV]
+    await choose("Samsung TV")
+    expect(useOutputStore.getState().monitorIndex).toBe(1)
   })
 })

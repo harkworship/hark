@@ -17,8 +17,9 @@
 
 use std::sync::Mutex;
 
+use serde::Serialize;
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, Monitor};
 
 /// Tauri window label for the operator window (tauri.conf.json).
 const MAIN_LABEL: &str = "main";
@@ -100,6 +101,56 @@ pub fn get_stage_data(
     Ok(s.payload.clone())
 }
 
+/// A display, in the shape the frontend's `availableMonitors` gives.
+#[derive(Serialize, Clone, PartialEq, Eq, Debug)]
+pub struct Display {
+    name: Option<String>,
+    position: Point,
+    size: Extent,
+}
+
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+struct Extent {
+    width: u32,
+    height: u32,
+}
+
+impl From<&Monitor> for Display {
+    fn from(m: &Monitor) -> Self {
+        Self {
+            name: m.name().cloned(),
+            position: Point {
+                x: m.position().x,
+                y: m.position().y,
+            },
+            size: Extent {
+                width: m.size().width,
+                height: m.size().height,
+            },
+        }
+    }
+}
+
+/// Where a shown screen window went, so the frontend can check it before it
+/// says a screen is back.
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Placement {
+    /// The requested display existed. When false, the window went to the
+    /// primary or first display instead.
+    chosen: bool,
+    /// The display the window was put on.
+    display: Option<Display>,
+    /// The display the window reports it is on after the move, read back.
+    on: Option<Display>,
+}
+
 /// Show a fullscreen window from `tauri.conf.json` on the chosen monitor.
 ///
 /// The windows are declared hidden and borderless in tauri.conf.json, so Tauri
@@ -112,32 +163,48 @@ pub fn get_stage_data(
 /// one, using physical geometry. It stays a borderless window instead of
 /// exclusive fullscreen because Windows minimizes exclusive fullscreen windows
 /// when they lose focus.
+///
+/// A failed move or resize is an error. The returned [`Placement`] says which
+/// display was used and which one the window reports after the move.
 fn show_fullscreen_window(
     app: &AppHandle,
     label: &str,
     monitor_index: Option<usize>,
-) -> Result<(), String> {
+) -> Result<Placement, String> {
     let win = app
         .get_webview_window(label)
         .ok_or_else(|| format!("'{label}' window not found"))?;
 
     let monitors = app.available_monitors().unwrap_or_default();
-    let monitor = monitor_index
-        .and_then(|i| monitors.get(i).cloned())
+    let requested = monitor_index.and_then(|i| monitors.get(i).cloned());
+    let chosen = requested.is_some();
+    let monitor = requested
         .or_else(|| app.primary_monitor().ok().flatten())
         .or_else(|| monitors.first().cloned());
     if let Some(m) = &monitor {
         let pos = m.position();
         let size = m.size();
-        let _ = win.set_position(tauri::PhysicalPosition { x: pos.x, y: pos.y });
-        let _ = win.set_size(tauri::PhysicalSize {
+        win.set_position(tauri::PhysicalPosition { x: pos.x, y: pos.y })
+            .map_err(|e| format!("Couldn't move the window: {e}"))?;
+        win.set_size(tauri::PhysicalSize {
             width: size.width,
             height: size.height,
-        });
+        })
+        .map_err(|e| format!("Couldn't size the window: {e}"))?;
     }
 
     let _ = win.unminimize();
     win.show().map_err(|e| e.to_string())?;
+    let placement = Placement {
+        chosen,
+        display: monitor.as_ref().map(Display::from),
+        on: win
+            .current_monitor()
+            .ok()
+            .flatten()
+            .as_ref()
+            .map(Display::from),
+    };
     // Operator keys live in the main window. A screen on its own display
     // hands focus straight back; one covering the operator's display keeps
     // it, so Esc can hide it.
@@ -155,13 +222,13 @@ fn show_fullscreen_window(
     } else if let Some(main) = main {
         let _ = main.set_focus();
     }
-    Ok(())
+    Ok(placement)
 }
 
 /// Show the fullscreen live output window. It goes on the primary monitor
 /// unless `monitor_index` picks another display.
 #[tauri::command]
-pub fn show_live_output(app: AppHandle, monitor_index: Option<usize>) -> Result<(), String> {
+pub fn show_live_output(app: AppHandle, monitor_index: Option<usize>) -> Result<Placement, String> {
     show_fullscreen_window(&app, LIVE_LABEL, monitor_index)
 }
 
@@ -223,7 +290,10 @@ pub fn live_output_is_open(app: AppHandle) -> bool {
 
 /// Show the stage display window, the confidence monitor.
 #[tauri::command]
-pub fn show_stage_display(app: AppHandle, monitor_index: Option<usize>) -> Result<(), String> {
+pub fn show_stage_display(
+    app: AppHandle,
+    monitor_index: Option<usize>,
+) -> Result<Placement, String> {
     show_fullscreen_window(&app, STAGE_LABEL, monitor_index)
 }
 

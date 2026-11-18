@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react"
 import { outputs } from "@/engine"
 import { useIsland } from "@/engine/island"
-import { chooseScreen } from "@/engine/screen-watch"
+import { displayKey, pickScreen } from "@/engine/screen-watch"
 import { availableMonitors, type Monitor } from "@tauri-apps/api/window"
 import {
   Dialog,
@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import type { Screen } from "@/lib/screens"
 import { cn } from "@/lib/utils"
 import { useBroadcastStore } from "@/stores"
 import { useOutputStore } from "@/stores/output-store"
@@ -87,6 +88,18 @@ export function BroadcastSettings({
     void fetchMonitors()
     outputs.refresh()
   }, [open, fetchMonitors])
+
+  /** The picker's value: the chosen display's key, or none while it is lost. */
+  const keyAt = (index: number, lostName: string | null) => {
+    const m = monitors[index]
+    return lostName || !m ? "" : displayKey(m)
+  }
+  // The pick is by display, not by place in the list, which can change while
+  // the menu is open. A refused pick gets a fresh list to choose from.
+  const pick = (screen: Screen, key: string) =>
+    void pickScreen(screen, key).then((used) => {
+      if (!used) void fetchMonitors()
+    })
 
   const toggleOutput = () => void outputs.toggle("live")
   const toggleStage = () => void outputs.toggle("stage")
@@ -195,8 +208,8 @@ export function BroadcastSettings({
                 </Button>
               </div>
               <Select
-                value={liveLost ? "" : String(monitorIndex)}
-                onValueChange={(v) => chooseScreen("live", Number(v))}
+                value={keyAt(monitorIndex, liveLost)}
+                onValueChange={(key) => pick("live", key)}
                 disabled={monitors.length === 0}
               >
                 <SelectTrigger className="w-full" disabled={monitors.length === 0}>
@@ -212,7 +225,7 @@ export function BroadcastSettings({
                 </SelectTrigger>
                 <SelectContent>
                   {monitors.map((m, i) => (
-                    <SelectItem key={i} value={String(i)}>
+                    <SelectItem key={i} value={displayKey(m)}>
                       {m.name ?? `Display ${i + 1}`} ({m.size.width}&times;
                       {m.size.height})
                     </SelectItem>
@@ -252,8 +265,8 @@ export function BroadcastSettings({
               <div className="space-y-1.5">
                 <label className="text-xs text-muted-foreground">Stage monitor</label>
                 <Select
-                  value={stageLost ? "" : String(stageMonitorIndex)}
-                  onValueChange={(v) => chooseScreen("stage", Number(v))}
+                  value={keyAt(stageMonitorIndex, stageLost)}
+                  onValueChange={(key) => pick("stage", key)}
                   disabled={monitors.length === 0}
                 >
                   <SelectTrigger className="w-full" disabled={monitors.length === 0}>
@@ -269,7 +282,7 @@ export function BroadcastSettings({
                   </SelectTrigger>
                   <SelectContent>
                     {monitors.map((m, i) => (
-                      <SelectItem key={i} value={String(i)}>
+                      <SelectItem key={i} value={displayKey(m)}>
                         {m.name ?? `Display ${i + 1}`} ({m.size.width}&times;
                         {m.size.height})
                       </SelectItem>
