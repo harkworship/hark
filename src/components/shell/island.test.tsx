@@ -113,6 +113,33 @@ describe("Island", () => {
     expect(host.querySelector('[role="group"]')).toBeNull()
   })
 
+  it("pages between heard items and marks unsure ones as Maybe", () => {
+    const item = (key: string, seq: number, maybe: boolean) => ({
+      key,
+      seq,
+      kind: "song" as const,
+      title: key,
+      text: "",
+      maybe,
+      preview: vi.fn(),
+      show: vi.fn(),
+    })
+    act(() => {
+      island.hear(item("Hymn 250", 1, false))
+      island.hear(item("Amazing Grace", 2, true))
+    })
+    const label = () => host.querySelector('[role="group"]')?.getAttribute("aria-label")
+    const pager = (name: string) =>
+      host.querySelector(`[aria-label="${name}"]`) as HTMLButtonElement
+
+    expect(label()).toBe("Maybe Amazing Grace")
+    expect(pager("Newer").disabled).toBe(true)
+    act(() => pager("Older").click())
+    expect(label()).toBe("Heard Hymn 250")
+    expect(host.textContent).toContain("Heard · 2 of 2")
+    expect(pager("Older").disabled).toBe(true)
+  })
+
   it("shows an error notice as an alert until it is dismissed", () => {
     act(() => island.notify({ tone: "error", title: "Could not save", detail: "Disk full" }))
     const alert = host.querySelector('[role="alert"]')!
