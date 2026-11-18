@@ -14,7 +14,7 @@ import {
   AlertTriangleIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { cn } from "@/lib/utils"
+import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import { useMedia } from "@/hooks/use-media"
 import { useScheduleStore, scheduleActions } from "@/stores"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -465,7 +465,7 @@ function MediaTile({
       )}
 
       {dense ? (
-        <div className="absolute right-1 bottom-1 flex gap-0.5 opacity-0 group-hover:opacity-100">
+        <div className={cn("absolute right-1 bottom-1 flex gap-0.5", REVEAL_IN_ROW)}>
           <ActionButtons
             onAdd={onAdd}
             onRemove={onRemove}
@@ -485,7 +485,7 @@ function MediaTile({
             onAdd={onAdd}
             onRename={() => setEditing(true)}
             onRemove={onRemove}
-            className="text-white/80 opacity-0 group-hover:opacity-100 hover:bg-white/20 hover:text-white"
+            className={cn("text-white/80 hover:bg-white/20 hover:text-white", REVEAL_IN_ROW)}
           />
         </div>
       )}
@@ -539,7 +539,7 @@ function MediaRow({
         </span>
       </div>
       {isLive && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-live" />}
-      <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100">
+      <div className={cn("flex shrink-0 items-center gap-0.5", REVEAL_IN_ROW)}>
         <ActionButtons
           onAdd={onAdd}
           onRename={() => setEditing(true)}

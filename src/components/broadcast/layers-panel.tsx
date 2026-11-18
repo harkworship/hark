@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useBroadcastStore, selectedOverlayId } from "@/stores/broadcast-store"
 import type { ThemeOverlay } from "@/types/broadcast"
-import { cn } from "@/lib/utils"
+import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 
 function OverlayIcon({ o, className }: { o: ThemeOverlay; className?: string }) {
   if (o.type === "image") return <ImageIcon className={className} />
@@ -59,7 +59,7 @@ function OverlayRow({
       <div
         className={cn(
           "flex items-center gap-0.5 transition-opacity",
-          selected ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+          selected ? "opacity-100" : REVEAL_IN_ROW,
         )}
       >
         <Button

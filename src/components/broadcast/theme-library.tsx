@@ -26,7 +26,7 @@ import {
   EditIcon,
   Trash2Icon,
 } from "lucide-react"
-import { cn } from "@/lib/utils"
+import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import { importTheme, exportTheme } from "@/lib/theme-designer-files"
 import type { BroadcastTheme, VerseRenderData } from "@/types"
 
@@ -128,7 +128,7 @@ function ThemeCard({
             <Button
               variant="ghost"
               size="icon-xs"
-              className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
+              className={cn("shrink-0 data-[state=open]:opacity-100", REVEAL_IN_ROW)}
               onClick={(e) => e.stopPropagation()}
             >
               <MoreHorizontalIcon className="size-3" />

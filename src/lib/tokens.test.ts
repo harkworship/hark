@@ -63,10 +63,13 @@ function luminance([r, g, b]: RGB): number {
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
 }
 
-/** Contrast of a token on another, in one mode. A see-through back sits on the card. */
+/**
+ * Contrast of a token on another, in one mode. A see-through back sits on the
+ * card. "a+b" stacks wash b on wash a.
+ */
 function contrast(front: string, back: string, mode: Mode): number {
   const card = over(paint("mono-surface-card", mode), [0, 0, 0])
-  const bg = over(paint(back, mode), card)
+  const bg = back.split("+").reduce((under, layer) => over(paint(layer, mode), under), card)
   const a = luminance(over(paint(front, mode), bg))
   const b = luminance(bg)
   const [hi, lo] = a > b ? [a, b] : [b, a]
@@ -103,6 +106,9 @@ const TEXT: [string, string][] = [
   ["color-text", "color-live/10"],
   ["color-text-2", "color-sel/10"],
   ["color-sel-muted", "color-sel"],
+  // A row Hark heard holds still. Its label and AI badge sit on the Glacier wash.
+  ["color-text", "color-hear/15"],
+  ["color-ai-direct", "color-hear/15+color-ai-direct/15"],
   // The shadcn names the older screens still use.
   ["foreground", "card"],
   ["foreground", "popover"],
@@ -171,6 +177,16 @@ describe("Mono native chrome", () => {
     const src = readFileSync(join(here, "../components/ui/scroll-area.tsx"), "utf8")
     expect(src).toMatch(/ScrollAreaThumb[\s\S]*bg-scroll-thumb/)
     expect(src).not.toMatch(/ScrollAreaThumb[\s\S]*bg-border/)
+
+    // Every scroll area, the Theme Library's too, goes through that one thumb.
+    const dir = join(here, "../components")
+    for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+      if (!file.endsWith(".tsx") || file.endsWith("scroll-area.tsx")) continue
+      const src = readFileSync(join(dir, file), "utf8")
+      expect(src, file).not.toMatch(/ScrollArea as ScrollAreaPrimitive|ScrollAreaThumb|<ScrollBar/)
+      if (src.includes("<ScrollArea"))
+        expect(src, file).toContain('from "@/components/ui/scroll-area"')
+    }
   })
 
   it("keeps the bridge colours equal to the Mono action and warning", () => {
@@ -197,6 +213,22 @@ describe("Mono native chrome", () => {
       if (!file.endsWith(".tsx")) continue
       const src = readFileSync(join(dir, file), "utf8")
       expect(src, file).not.toMatch(/\bborder-input\b/)
+    }
+  })
+})
+
+describe("Mono row actions", () => {
+  it("shows hidden row actions on keyboard focus, not on hover alone", () => {
+    const utils = readFileSync(join(here, "utils.ts"), "utf8")
+    expect(utils).toMatch(/REVEAL_IN_ROW =\s*"[^"]*group-focus-within:opacity-100/)
+
+    const dir = join(here, "../components")
+    for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+      if (!file.endsWith(".tsx")) continue
+      const src = readFileSync(join(dir, file), "utf8")
+      for (const [cls] of src.matchAll(/"[^"]*group-hover:opacity-100[^"]*"/g)) {
+        expect(cls, file).toContain("group-focus-within:opacity-100")
+      }
     }
   })
 })

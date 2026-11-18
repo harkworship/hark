@@ -50,4 +50,37 @@ describe("schedule row", () => {
     expect(row.className).toContain("ring-hear/50")
     expect(row.className).not.toContain("bg-hear")
   })
+
+  it("shows the Remove button when it has keyboard focus", async () => {
+    await act(async () => root.render(<SchedulePanel />))
+    const row = document.querySelector('[data-schedule-idx="0"]')!
+    const remove = row.querySelector<HTMLButtonElement>('button[aria-label="Remove Welcome"]')!
+    expect(row.className).toMatch(/\bgroup\b/)
+    // Hover alone would leave it invisible to a keyboard user who tabs to it.
+    expect(remove.className).toContain("group-focus-within:opacity-100")
+    expect(remove.className).toContain("focus-visible:shadow-focus")
+  })
+
+  it("pulses a dot, not the label, when Hark hears a row that is not on air", async () => {
+    const heard = {
+      id: "i2",
+      kind: "media",
+      source: "ai-direct",
+      media: { ...media, id: "m2", name: "Offering" },
+    } as unknown as ScheduleItem
+    useScheduleStore.setState({ items: [item, heard], highlightedId: "i2" })
+    await act(async () => root.render(<SchedulePanel />))
+
+    const row = document.querySelector('[data-schedule-idx="1"]')!
+    expect(row.className).toContain("border-hear/50")
+    const label = [...row.querySelectorAll("span")].find((s) => s.textContent === "Offering")!
+    const badge = [...row.querySelectorAll("*")].find((s) => s.textContent === "AI")!
+    // Nothing that holds the label or the badge may fade.
+    for (const el of [label, badge]) {
+      for (let n: Element | null = el; n && n !== document.body; n = n.parentElement) {
+        expect(n.className, n.tagName).not.toMatch(/animate-/)
+      }
+    }
+    expect(row.querySelector('[data-slot="heard-dot"]')!.className).toContain("animate-pulse")
+  })
 })

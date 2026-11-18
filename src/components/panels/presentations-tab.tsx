@@ -17,7 +17,7 @@ import {
   ListIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { cn } from "@/lib/utils"
+import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { flattenForDisplay } from "@/lib/flatten-slide"
 import { usePresentations } from "@/hooks/use-presentations"
@@ -344,7 +344,7 @@ function Actions({
           <Button
             variant="ghost"
             size="icon-xs"
-            className="size-5 shrink-0 opacity-0 group-hover:opacity-100"
+            className={cn("size-5 shrink-0", REVEAL_IN_ROW)}
             title="Edit in PowerPoint"
             onClick={(e) => {
               e.stopPropagation()
@@ -356,7 +356,7 @@ function Actions({
           <Button
             variant="ghost"
             size="icon-xs"
-            className="size-5 shrink-0 opacity-0 group-hover:opacity-100"
+            className={cn("size-5 shrink-0", REVEAL_IN_ROW)}
             title="Refresh slides from PowerPoint"
             onClick={(e) => {
               e.stopPropagation()
@@ -370,7 +370,7 @@ function Actions({
         <Button
           variant="ghost"
           size="icon-xs"
-          className="size-5 shrink-0 opacity-0 group-hover:opacity-100"
+          className={cn("size-5 shrink-0", REVEAL_IN_ROW)}
           title="Edit"
           onClick={(e) => {
             e.stopPropagation()
@@ -383,7 +383,7 @@ function Actions({
       <Button
         variant="ghost"
         size="icon-xs"
-        className="size-5 shrink-0 opacity-0 group-hover:opacity-100"
+        className={cn("size-5 shrink-0", REVEAL_IN_ROW)}
         title="Add to schedule"
         onClick={(e) => {
           e.stopPropagation()
@@ -396,7 +396,7 @@ function Actions({
         <Button
           variant="ghost"
           size="icon-xs"
-          className="size-5 shrink-0 opacity-0 group-hover:opacity-100"
+          className={cn("size-5 shrink-0", REVEAL_IN_ROW)}
           title="Rename"
           onClick={(e) => {
             e.stopPropagation()
@@ -410,7 +410,7 @@ function Actions({
         <Button
           variant="ghost"
           size="icon-xs"
-          className="size-5 shrink-0 opacity-0 group-hover:opacity-100"
+          className={cn("size-5 shrink-0", REVEAL_IN_ROW)}
           title="Export as .harkpres"
           onClick={(e) => {
             e.stopPropagation()
@@ -423,7 +423,7 @@ function Actions({
       <Button
         variant="ghost"
         size="icon-xs"
-        className="size-5 shrink-0 opacity-0 group-hover:opacity-100 hover:text-warning"
+        className={cn("size-5 shrink-0 hover:text-warning", REVEAL_IN_ROW)}
         title="Remove from library"
         onClick={(e) => {
           e.stopPropagation()
