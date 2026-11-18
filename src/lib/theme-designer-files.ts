@@ -2,6 +2,7 @@ import { open, save } from "@tauri-apps/plugin-dialog"
 import { readFile, writeTextFile } from "@tauri-apps/plugin-fs"
 import { invoke } from "@tauri-apps/api/core"
 import type { BroadcastTheme, ImportedMediaFile } from "@/types"
+import { normalizeTheme } from "./theme-normalize"
 
 const VIDEO_EXTS = ["mp4", "webm", "mov", "mkv", "m4v"]
 
@@ -91,11 +92,11 @@ export async function importTheme(): Promise<BroadcastTheme | null> {
     throw new Error("Invalid theme file: missing required fields")
   }
 
-  return {
+  return normalizeTheme({
     ...parsed,
     id: crypto.randomUUID(),
     builtin: false,
     createdAt: Date.now(),
     updatedAt: Date.now(),
-  }
+  })
 }

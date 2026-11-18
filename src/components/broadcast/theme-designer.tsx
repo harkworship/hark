@@ -1,4 +1,3 @@
-import { useEffect } from "react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import { useBroadcastStore } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
@@ -11,6 +10,7 @@ import { PropertiesPanel } from "@/components/broadcast/properties-panel"
 import { LayersPanel } from "@/components/broadcast/layers-panel"
 import { PresentationThemeDesigner } from "@/components/presentation/presentation-theme-designer"
 import { cn } from "@/lib/utils"
+import { ThemeStudio } from "@/components/studio/theme/theme-studio"
 
 const TABS = [
   { id: "scripture", label: "Scripture" },
@@ -21,15 +21,7 @@ const TABS = [
 export function ThemeDesigner() {
   const isDesignerOpen = useBroadcastStore((s) => s.isDesignerOpen)
   const draftTheme = useBroadcastStore((s) => s.draftTheme)
-  const themes = useBroadcastStore((s) => s.themes)
   const designerTab = useBroadcastStore((s) => s.designerTab)
-
-  // On open, start editing the first theme if nothing is being edited.
-  useEffect(() => {
-    if (isDesignerOpen && !draftTheme && themes.length > 0) {
-      useBroadcastStore.getState().startEditing(themes[0].id)
-    }
-  }, [isDesignerOpen, draftTheme, themes])
 
   const handleDiscard = () => {
     useBroadcastStore.getState().discardDraft()
@@ -49,6 +41,10 @@ export function ThemeDesigner() {
   const handleClose = () => {
     handleOpenChange(false)
   }
+
+  // The store starts editing the tab's default theme as the designer opens.
+  // Scripture themes have the Studio. Song and Presentation keep their designers.
+  if (designerTab === "scripture") return <ThemeStudio />
 
   return (
     <DialogPrimitive.Root open={isDesignerOpen} onOpenChange={handleOpenChange}>
@@ -119,7 +115,7 @@ export function ThemeDesigner() {
             </Button>
           </div>
 
-          {/* Scripture and Song share the canvas designer. Presentation has its own. */}
+          {/* Song uses the canvas designer. Presentation has its own. */}
           {designerTab === "presentation" ? (
             <PresentationThemeDesigner />
           ) : (

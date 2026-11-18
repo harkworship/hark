@@ -8,6 +8,29 @@ import type {
   ThemeImageOverlay,
 } from "@/types/broadcast"
 import type { SlideGradient } from "@/types/presentation"
+import { adjustOf, drawAdjustFills, imageFilter } from "./background-adjust"
+import {
+  drawBlockPlate,
+  drawLinePlate,
+  drawStyledText,
+  referenceStyleOf,
+  verseStyleOf,
+} from "./text-effects"
+
+/** True when the operator hid this layer in the Theme Studio. */
+export function isLayerHidden(theme: BroadcastTheme, id: string): boolean {
+  return theme.layers?.[id]?.hidden === true
+}
+
+/** The canvas font for a text role at a given size. */
+function fontOf(
+  style: { fontWeight: number; fontFamily: string; fontStyle?: string },
+  size: number,
+  fallback: "serif" | "sans-serif",
+): string {
+  const italic = style.fontStyle === "italic" ? "italic " : ""
+  return `${italic}${style.fontWeight} ${size}px "${style.fontFamily}", ${fallback}`
+}
 
 export interface VerseLayoutRect {
   x: number
@@ -96,6 +119,13 @@ function alignX(textAlign: "left" | "center" | "right", rectX: number, rectWidth
     case "right":
       return rectX + rectWidth
   }
+}
+
+/** The left edge of a line of `width` drawn at `x` with this alignment. */
+function lineLeft(align: "left" | "center" | "right", x: number, width: number): number {
+  if (align === "center") return x - width / 2
+  if (align === "right") return x - width
+  return x
 }
 
 function alignY(
@@ -388,6 +418,10 @@ function drawOverlayImage(
     ctx.rect(o.x, o.y, o.w, o.h)
     ctx.clip()
   }
+  if (o.flip) {
+    ctx.translate(o.x * 2 + o.w, 0)
+    ctx.scale(-1, 1)
+  }
   ctx.drawImage(img, dx, dy, dw, dh)
   ctx.restore()
 }
@@ -399,9 +433,12 @@ function drawOverlays(
   layer: "behind" | "front",
   imageCache?: Map<string, HTMLImageElement>,
   baseOpacity = 1,
+  layers?: BroadcastTheme["layers"],
 ): void {
   if (!overlays || overlays.length === 0) return
-  const items = overlays.filter((o) => o.layer === layer).sort((a, b) => a.zIndex - b.zIndex)
+  const items = overlays
+    .filter((o) => o.layer === layer && !layers?.[o.id]?.hidden)
+    .sort((a, b) => a.zIndex - b.zIndex)
   for (const o of items) {
     ctx.save()
     ctx.globalAlpha = baseOpacity * o.opacity
@@ -443,9 +480,15 @@ function drawBackground(
   ctx: CanvasRenderingContext2D,
   theme: BroadcastTheme,
   imageCache?: Map<string, HTMLImageElement>,
+  scale = 1,
 ): void {
   const { width, height } = theme.resolution
   const bg = theme.background
+  if (isLayerHidden(theme, "background")) {
+    ctx.clearRect(0, 0, width, height)
+    return
+  }
+  const adjust = adjustOf(theme)
 
   switch (bg.type) {
     case "solid":
@@ -504,11 +547,8 @@ function drawBackground(
 
       ctx.save()
 
-      if (bg.image.blur > 0) {
-        ctx.filter = `blur(${bg.image.blur}px) brightness(${bg.image.brightness / 100})`
-      } else if (bg.image.brightness !== 100) {
-        ctx.filter = `brightness(${bg.image.brightness / 100})`
-      }
+      const filter = imageFilter(bg.image.blur, bg.image.brightness, adjust, scale)
+      if (filter) ctx.filter = filter
 
       let drawX = 0
       let drawY = 0
@@ -552,14 +592,19 @@ function drawBackground(
         ctx.fillStyle = bg.image.tint
         ctx.fillRect(0, 0, width, height)
       }
+      drawAdjustFills(ctx, adjust, width, height)
       break
     }
 
     case "transparent":
+      ctx.clearRect(0, 0, width, height)
+      break
     case "video":
       // Video plays in a DOM <video> sibling behind the canvas (see
-      // ThemeVideoBackground). Clear so it shows through.
+      // ThemeVideoBackground). Clear so it shows through. Darken, vignette
+      // and warmth draw over it here; its filters are set on the element.
       ctx.clearRect(0, 0, width, height)
+      drawAdjustFills(ctx, adjust, width, height)
       break
   }
 }
@@ -586,7 +631,7 @@ function drawReference(
   if (reveal !== undefined) {
     ctx.globalAlpha = ctx.globalAlpha * Math.min(1, Math.max(0, reveal * 2 - 1))
   }
-  ctx.font = `${ref.fontWeight} ${ref.fontSize}px "${ref.fontFamily}", sans-serif`
+  ctx.font = fontOf(ref, ref.fontSize, "sans-serif")
   ctx.fillStyle = ref.color
   ctx.textBaseline = "top"
 
@@ -601,8 +646,21 @@ function drawReference(
   const canvasAlign = refAlign === "justify" ? "left" : refAlign
   ctx.textAlign = canvasAlign
   const x = alignX(canvasAlign, textRectX, textRectWidth)
-  ctx.fillText(transformed, x, y)
   const drawnWidth = Math.min(textRectWidth, Math.max(1, ctx.measureText(transformed).width))
+  const style = referenceStyleOf(theme, 1)
+  if (style.plate) {
+    const left = lineLeft(canvasAlign, x, drawnWidth)
+    if (style.plate.kind === "line")
+      drawLinePlate(ctx, style.plate.color, left, y, drawnWidth, ref.fontSize)
+    else
+      drawBlockPlate(
+        ctx,
+        style.plate.color,
+        { x: left, y, width: drawnWidth, height: ref.fontSize * 1.18 },
+        ref.fontSize,
+      )
+  }
+  drawStyledText(ctx, transformed, x, y, style)
   drawTextDecorationLine(
     ctx,
     refDecoration,
@@ -656,7 +714,7 @@ function drawVerseText(
     const lineHeightPx = fontSize * vt.lineHeight
 
     ctx.save()
-    ctx.font = `${vt.fontWeight} ${fontSize}px "${vt.fontFamily}", serif`
+    ctx.font = fontOf(vt, fontSize, "serif")
     ctx.fillStyle = vt.color
     ctx.textBaseline = "top"
     ctx.textAlign = verseAlign === "justify" ? "left" : verseAlign
@@ -675,28 +733,31 @@ function drawVerseText(
     let currentY = blockStartY
     const x = alignX(verseAlign === "justify" ? "left" : verseAlign, blockX, blockWidth)
 
-    const drawStyledLine = (line: string, drawX: number, drawY: number) => {
-      if (vt.shadow) {
-        ctx.save()
-        ctx.shadowColor = vt.shadow.color
-        ctx.shadowBlur = vt.shadow.blur
-        ctx.shadowOffsetX = vt.shadow.x
-        ctx.shadowOffsetY = vt.shadow.y
-        ctx.fillText(line, drawX, drawY)
-        ctx.restore()
+    const style = verseStyleOf(theme, 1)
+    const drawStyledLine = (line: string, drawX: number, drawY: number) =>
+      drawStyledText(ctx, line, drawX, drawY, style)
+    const lineWidthOf = (index: number, line: string) =>
+      verseAlign === "justify" && index < wrappedLines.length - 1 && /\s+/.test(line)
+        ? blockWidth
+        : Math.min(blockWidth, Math.max(1, ctx.measureText(line).width))
+    const plateAlign = verseAlign === "justify" ? "left" : verseAlign
+    if (style.plate?.kind === "block" && wrappedLines.length > 0) {
+      // One rounded plate around every line in the block.
+      let left = Infinity
+      let right = -Infinity
+      for (const [index, line] of wrappedLines.entries()) {
+        const w = lineWidthOf(index, line)
+        const l = lineLeft(plateAlign, x, w)
+        left = Math.min(left, l)
+        right = Math.max(right, l + w)
       }
-
-      if (vt.outline) {
-        ctx.save()
-        ctx.strokeStyle = vt.outline.color
-        ctx.lineWidth = vt.outline.width
-        ctx.strokeText(line, drawX, drawY)
-        ctx.restore()
-      }
-
-      if (!vt.shadow) {
-        ctx.fillText(line, drawX, drawY)
-      }
+      const height = (wrappedLines.length - 1) * lineHeightPx + fontSize * 1.18
+      drawBlockPlate(
+        ctx,
+        style.plate.color,
+        { x: left, y: blockStartY, width: right - left, height },
+        fontSize,
+      )
     }
 
     for (const [index, line] of wrappedLines.entries()) {
@@ -706,6 +767,10 @@ function drawVerseText(
       if (lineAlpha <= 0) break
       ctx.save()
       ctx.globalAlpha = ctx.globalAlpha * lineAlpha
+      if (style.plate?.kind === "line") {
+        const w = lineWidthOf(index, line)
+        drawLinePlate(ctx, style.plate.color, lineLeft(plateAlign, x, w), currentY, w, fontSize)
+      }
       const isJustifiedLine =
         verseAlign === "justify" && index < wrappedLines.length - 1 && /\s+/.test(line)
       if (isJustifiedLine) {
@@ -857,6 +922,13 @@ function buildScaledTheme(theme: BroadcastTheme, scale: number): BroadcastTheme 
       padding: theme.textBox.padding * scale,
     },
     overlays: theme.overlays?.map((o) => scaleOverlay(o, scale)),
+    textEffect: theme.textEffect
+      ? {
+          ...theme.textEffect,
+          softness: theme.textEffect.softness * scale,
+          distance: theme.textEffect.distance * scale,
+        }
+      : theme.textEffect,
   }
 }
 
@@ -958,7 +1030,7 @@ function measureBlockHeight(
   const verseAlign = resolveHorizontalAlign(vt.horizontalAlign, theme.layout.textAlign, true)
   const lineHeightPx = fontSize * vt.lineHeight
   ctx.save()
-  ctx.font = `${vt.fontWeight} ${fontSize}px "${vt.fontFamily}", serif`
+  ctx.font = fontOf(vt, fontSize, "serif")
   if (vt.letterSpacing > 0) {
     try {
       ctx.letterSpacing = `${vt.letterSpacing}px`
@@ -1140,7 +1212,7 @@ export function computeVerseLayoutMetrics(
     resolveTextTransform(scaledTheme.reference.textTransform),
   )
   ctx.save()
-  ctx.font = `${scaledTheme.reference.fontWeight} ${scaledTheme.reference.fontSize}px "${scaledTheme.reference.fontFamily}", sans-serif`
+  ctx.font = fontOf(scaledTheme.reference, scaledTheme.reference.fontSize, "sans-serif")
   const referenceWidth = Math.max(1, Math.min(textRectW, ctx.measureText(refText).width))
   ctx.restore()
 
@@ -1253,11 +1325,11 @@ function renderVerseImpl(
   const drawFg = layer !== "background"
 
   // Draw background
-  if (drawBg) drawBackground(ctx, scaledTheme, options?.imageCache)
+  if (drawBg) drawBackground(ctx, scaledTheme, options?.imageCache, options?.scale ?? 1)
 
   // Draw the text box if enabled. Its backdrop belongs to the foreground layer
   // with the text, so it stays with the verse during transitions and bg motion.
-  if (drawFg && scaledTheme.textBox.enabled) {
+  if (drawFg && scaledTheme.textBox.enabled && !isLayerHidden(scaledTheme, "shade")) {
     ctx.save()
     ctx.globalAlpha = (options?.opacity ?? 1) * scaledTheme.textBox.opacity
     ctx.fillStyle = scaledTheme.textBox.color
@@ -1275,12 +1347,19 @@ function renderVerseImpl(
 
   // Behind overlays (decorative shapes/images under the verse text).
   if (drawBg)
-    drawOverlays(ctx, scaledTheme.overlays, "behind", options?.imageCache, options?.opacity ?? 1)
+    drawOverlays(
+      ctx,
+      scaledTheme.overlays,
+      "behind",
+      options?.imageCache,
+      options?.opacity ?? 1,
+      scaledTheme.layers,
+    )
 
   if (drawFg && verse) {
     const referenceRect = metrics.referenceRect
     const verseRect = metrics.verseRect
-    if (verseRect) {
+    if (verseRect && !isLayerHidden(scaledTheme, "verse")) {
       const maxAvailableVerseHeight = calculateMaxAvailableVerseHeight(
         scaledTheme,
         metrics.textRect,
@@ -1306,7 +1385,7 @@ function renderVerseImpl(
         options?.reveal?.progress,
       )
     }
-    if (referenceRect) {
+    if (referenceRect && !isLayerHidden(scaledTheme, "reference")) {
       drawReference(
         ctx,
         scaledTheme,
@@ -1321,7 +1400,14 @@ function renderVerseImpl(
 
   // Front overlays (logos / watermarks) on top of the text.
   if (drawFg)
-    drawOverlays(ctx, scaledTheme.overlays, "front", options?.imageCache, options?.opacity ?? 1)
+    drawOverlays(
+      ctx,
+      scaledTheme.overlays,
+      "front",
+      options?.imageCache,
+      options?.opacity ?? 1,
+      scaledTheme.layers,
+    )
 
   ctx.restore()
   return metrics

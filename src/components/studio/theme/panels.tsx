@@ -1,0 +1,374 @@
+/** The side panels: Fonts, Effects and Adjust photo. */
+import { useState } from "react"
+import { SearchIcon } from "lucide-react"
+import type { TextEffectKind, ThemeTextEffect } from "@/types/broadcast"
+import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
+import { useBroadcastStore } from "@/stores"
+import { useBrandStore } from "@/stores/brand-store"
+import { useFonts } from "@/hooks/use-fonts"
+import { NO_ADJUST } from "@/lib/background-adjust"
+import {
+  EFFECT_CONTROLS,
+  EFFECT_KINDS,
+  EFFECT_LABELS,
+  effectKindOf,
+  makeEffect,
+} from "@/lib/text-effects"
+import { Chip, Helper, Section, SidePanel } from "../shell"
+import { SliderRow, SwitchRow } from "../fields"
+import { Swatch } from "../colour-picker"
+import { themeUi, useThemeUi } from "./studio-ui"
+import { BUNDLED_FONTS, fontKind, type FontInfo } from "./fonts"
+import { EffectThumb } from "./thumb"
+import { edit, setAdjust, setRole, step, type TextRole } from "./actions"
+
+const close = () => themeUi.set({ panel: null })
+
+/** The text role the panel works on: the picked one, or the verse. */
+function useRole(): TextRole {
+  return useThemeUi((s) => (s.sel === "reference" ? "reference" : "verse"))
+}
+
+function RoleSwitch({ role }: { role: TextRole }) {
+  return (
+    <div className="mb-3 flex gap-2" role="group" aria-label="Text role">
+      <Chip on={role === "verse"} onClick={() => themeUi.set({ sel: "verse" })}>
+        Verse text
+      </Chip>
+      <Chip on={role === "reference"} onClick={() => themeUi.set({ sel: "reference" })}>
+        Reference
+      </Chip>
+    </div>
+  )
+}
+
+// Fonts
+
+type FontFilter = "all" | "serif" | "sans"
+
+function FontRow({ family, on, onPick }: { family: string; on: boolean; onPick: () => void }) {
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={on}
+      onClick={onPick}
+      className={cn(
+        "flex h-11 w-full items-center rounded-[12px] px-3 text-left text-[17px] text-text outline-none hover:bg-control-hover focus-visible:shadow-focus",
+        on && "bg-chalk text-ink hover:bg-chalk",
+      )}
+      style={{ fontFamily: `"${family}"` }}
+    >
+      <span className="truncate">{family}</span>
+    </button>
+  )
+}
+
+/** The most system fonts listed before a search narrows them. */
+const SYSTEM_LIMIT = 150
+
+function FontsPanel() {
+  const role = useRole()
+  const current = useBroadcastStore((s) =>
+    role === "verse" ? s.draftTheme?.verseText.fontFamily : s.draftTheme?.reference.fontFamily,
+  )
+  const recent = useThemeUi((s) => s.recentFonts)
+  const brand = useBrandStore((s) => s.fonts)
+  const listed = useFonts()
+  const [query, setQuery] = useState("")
+  const [filter, setFilter] = useState<FontFilter>("all")
+  const bundledNames = BUNDLED_FONTS.map((f) => f.family)
+  // Curated entries with CSS fallbacks can't be drawn by the canvas, so only bare families count.
+  const system: FontInfo[] = listed
+    .filter((f) => !f.includes(",") && !bundledNames.includes(f))
+    .map((family) => ({ family, kind: fontKind(family) }))
+  const q = query.trim().toLowerCase()
+  const keep = (f: FontInfo) =>
+    (!q || f.family.toLowerCase().includes(q)) && (filter === "all" || f.kind === filter)
+  const pick = (family: string) => {
+    setRole(role, { fontFamily: family })
+    const prev = themeUi.get().recentFonts.filter((f) => f !== family)
+    themeUi.set({ recentFonts: [family, ...prev].slice(0, 5) })
+  }
+  const brandFonts = [brand.verse, brand.reference].filter(
+    (f, i, all): f is string => !!f && all.indexOf(f) === i,
+  )
+  const sections: { title: string; fonts: FontInfo[]; action?: React.ReactNode }[] = [
+    {
+      title: "Brand fonts",
+      fonts: brandFonts.map((family) => ({ family, kind: fontKind(family) })).filter(keep),
+      action: (
+        <Button variant="link" size="sm" onClick={() => themeUi.openTab("brand")}>
+          Edit
+        </Button>
+      ),
+    },
+    {
+      title: "Recently used",
+      fonts: recent.map((family) => ({ family, kind: fontKind(family) })).filter(keep),
+    },
+    { title: "In Hark", fonts: BUNDLED_FONTS.filter(keep) },
+    { title: "On this computer", fonts: system.filter(keep) },
+  ]
+  const total = sections.reduce((n, s) => n + s.fonts.length, 0)
+  return (
+    <SidePanel title="Fonts" onClose={close}>
+      <RoleSwitch role={role} />
+      <label className="flex h-10 items-center gap-2 rounded-full bg-inset px-3 focus-within:shadow-focus">
+        <SearchIcon className="size-4 text-text-3" aria-hidden />
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => e.stopPropagation()}
+          placeholder="Search fonts"
+          aria-label="Search fonts"
+          className="min-w-0 flex-1 bg-transparent text-[14px] text-text outline-none placeholder:text-text-3"
+        />
+      </label>
+      <div className="mt-3 flex gap-2" role="group" aria-label="Font kind">
+        {(
+          [
+            ["all", "All"],
+            ["serif", "Serif"],
+            ["sans", "Sans serif"],
+          ] as const
+        ).map(([id, label]) => (
+          <Chip key={id} on={filter === id} onClick={() => setFilter(id)}>
+            {label}
+          </Chip>
+        ))}
+      </div>
+      <div role="listbox" aria-label="Fonts">
+        {sections
+          .filter((s) => s.fonts.length > 0)
+          .map((s) => (
+            <Section key={s.title} title={s.title} action={s.action}>
+              {s.fonts
+                .slice(0, s.title === "On this computer" ? SYSTEM_LIMIT : undefined)
+                .map((f) => (
+                  <FontRow
+                    key={s.title + f.family}
+                    family={f.family}
+                    on={f.family === current}
+                    onPick={() => pick(f.family)}
+                  />
+                ))}
+              {s.title === "On this computer" && s.fonts.length > SYSTEM_LIMIT && (
+                <Helper>Search to find the other {s.fonts.length - SYSTEM_LIMIT} fonts.</Helper>
+              )}
+            </Section>
+          ))}
+      </div>
+      {total === 0 && <Helper>No font matches “{query}”.</Helper>}
+    </SidePanel>
+  )
+}
+
+// Effects
+
+const SHADOW_COLOURS: { name: string; hex: string }[] = [
+  { name: "Black", hex: "#000000" },
+  { name: "Charcoal", hex: "#2b2b2b" },
+  { name: "Grey", hex: "#808080" },
+  { name: "White", hex: "#ffffff" },
+]
+
+function setEffect(patch: Partial<ThemeTextEffect>, record = true) {
+  edit((t) => {
+    const fx = t.textEffect ?? makeEffect(effectKindOf(t))
+    return { ...t, textEffect: { ...fx, ...patch } }
+  }, record)
+}
+
+function EffectsPanel() {
+  const theme = useBroadcastStore((s) => s.draftTheme)
+  if (!theme) return null
+  const kind = effectKindOf(theme)
+  const fx = theme.textEffect ?? makeEffect(kind)
+  const controls = EFFECT_CONTROLS[kind]
+  const pick = (k: TextEffectKind) => {
+    if (k === kind && theme.textEffect) return
+    edit((t) => ({ ...t, textEffect: makeEffect(k, t.textEffect) }))
+  }
+  return (
+    <SidePanel title="Effects" onClose={close}>
+      <div className="grid grid-cols-3 gap-3" role="group" aria-label="Text effect">
+        {EFFECT_KINDS.map((k) => (
+          <button
+            key={k}
+            type="button"
+            aria-pressed={k === kind}
+            onClick={() => pick(k)}
+            className="group flex flex-col items-center gap-1.5 rounded-tile outline-none focus-visible:shadow-focus"
+          >
+            <span
+              className={cn(
+                "overflow-hidden rounded-[16px] ring-offset-2 ring-offset-surface group-hover:ring-1 group-hover:ring-text-3",
+                k === kind && "ring-2 ring-chalk group-hover:ring-2 group-hover:ring-chalk",
+              )}
+            >
+              <EffectThumb
+                effect={k === kind ? fx : makeEffect(k)}
+                size={84}
+                font={theme.verseText.fontFamily}
+                colour="#ffffff"
+              />
+            </span>
+            <span
+              className={cn("text-[13px] text-text-2", k === kind && "font-semibold text-text")}
+            >
+              {EFFECT_LABELS[k]}
+            </span>
+          </button>
+        ))}
+      </div>
+      {kind !== "none" && (
+        <Section title={EFFECT_LABELS[kind]}>
+          {controls.intensity && (
+            <SliderRow
+              label="Intensity"
+              value={fx.intensity}
+              min={0}
+              max={100}
+              unit="%"
+              onStart={step}
+              onChange={(intensity) => setEffect({ intensity }, false)}
+            />
+          )}
+          {controls.softness && (
+            <SliderRow
+              label={controls.softness}
+              value={fx.softness}
+              min={0}
+              max={controls.softness === "Thickness" ? 20 : 60}
+              unit=" px"
+              onStart={step}
+              onChange={(softness) => setEffect({ softness }, false)}
+            />
+          )}
+          {controls.distance && (
+            <SliderRow
+              label="Distance"
+              value={fx.distance}
+              min={0}
+              max={40}
+              unit=" px"
+              onStart={step}
+              onChange={(distance) => setEffect({ distance }, false)}
+            />
+          )}
+          {controls.color && (
+            <div className="mt-4">
+              <p className="mb-2 text-[14px] text-text-2">
+                {kind === "highlight" || kind === "box"
+                  ? "Plate colour"
+                  : `${EFFECT_LABELS[kind]} colour`}
+              </p>
+              <div className="flex gap-3">
+                {SHADOW_COLOURS.map((c) => (
+                  <Swatch
+                    key={c.hex}
+                    colour={c.hex}
+                    label={c.name}
+                    on={fx.color.toLowerCase() === c.hex}
+                    onPick={() => setEffect({ color: c.hex })}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+        </Section>
+      )}
+      {kind !== "none" && (
+        <Section title="Reference">
+          <SwitchRow
+            label="Apply to reference too"
+            checked={fx.reference}
+            onChange={(reference) => setEffect({ reference })}
+            helper="Same effect, a little lighter."
+          />
+        </Section>
+      )}
+    </SidePanel>
+  )
+}
+
+// Adjust photo
+
+function AdjustPanel() {
+  const adjust = useBroadcastStore((s) => s.draftTheme?.background.adjust) ?? NO_ADJUST
+  const type = useBroadcastStore((s) => s.draftTheme?.background.type)
+  const compare = useThemeUi((s) => s.compare)
+  const picture = type === "image" || type === "video"
+  const row = (
+    key: keyof typeof NO_ADJUST,
+    label: string,
+    range: [number, number],
+    centre?: number,
+  ) => (
+    <SliderRow
+      key={key}
+      label={label}
+      value={adjust[key]}
+      min={range[0]}
+      max={range[1]}
+      unit={centre === undefined ? "%" : ""}
+      centre={centre}
+      onStart={step}
+      onChange={(v) => setAdjust({ [key]: v }, false)}
+    />
+  )
+  return (
+    <SidePanel title="Adjust photo" onClose={close}>
+      {!picture ? (
+        <Helper>Add a photo or video to the background to adjust it.</Helper>
+      ) : (
+        <>
+          <p className="text-[14px] text-text-2">
+            Soften and darken the photo so the words stay easy to read.
+          </p>
+          <Section title="Keep words readable">
+            {row("blur", "Blur", [0, 100])}
+            {row("darken", "Darken", [0, 90])}
+            {row("vignette", "Vignette", [0, 100])}
+          </Section>
+          <Section
+            title="Photo"
+            action={
+              <Button
+                variant="link"
+                size="sm"
+                onClick={() =>
+                  edit((t) => ({ ...t, background: { ...t.background, adjust: null } }))
+                }
+              >
+                Reset photo
+              </Button>
+            }
+          >
+            {row("brightness", "Brightness", [-100, 100], 0)}
+            {row("contrast", "Contrast", [-100, 100], 0)}
+            {row("warmth", "Warmth", [-100, 100], 0)}
+          </Section>
+          {type === "image" && (
+            <SwitchRow
+              label="Compare before and after"
+              checked={compare}
+              onChange={(v) => themeUi.set({ compare: v })}
+              helper="Drag the line on the slide to move the split."
+            />
+          )}
+        </>
+      )}
+    </SidePanel>
+  )
+}
+
+export function ThemeSidePanel() {
+  const panel = useThemeUi((s) => s.panel)
+  if (panel === "fonts") return <FontsPanel />
+  if (panel === "effects") return <EffectsPanel />
+  if (panel === "adjust") return <AdjustPanel />
+  return null
+}

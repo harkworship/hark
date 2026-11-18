@@ -1,0 +1,218 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from "vitest"
+import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
+import { BUILTIN_THEMES } from "./builtin-themes"
+import {
+  colourLuminance,
+  contrastRatio,
+  luminance,
+  measureReadability,
+  parseColour,
+  pixelsContrast,
+  READABLE_RATIO,
+  verdict,
+} from "./readability"
+import { adjustOf, imageFilter, isAdjusted, NO_ADJUST, videoFilter } from "./background-adjust"
+import {
+  effectKindOf,
+  effectStyle,
+  makeEffect,
+  referenceEffect,
+  verseStyleOf,
+  withAlpha,
+} from "./text-effects"
+import { normalizeTheme } from "./theme-normalize"
+
+const base = BUILTIN_THEMES[0]
+const verse: VerseRenderData = {
+  reference: "John 3:16",
+  segments: [{ verseNumber: 16, text: "For God so loved the world." }],
+}
+
+function withBg(colour: string, text: string): BroadcastTheme {
+  return {
+    ...base,
+    background: { ...base.background, type: "solid", color: colour, image: null, gradient: null },
+    textBox: { ...base.textBox, enabled: false },
+    verseText: { ...base.verseText, color: text },
+    reference: { ...base.reference, color: text },
+    overlays: [],
+  }
+}
+
+describe("readability maths", () => {
+  it("matches the WCAG luminance and contrast figures", () => {
+    expect(luminance(0, 0, 0)).toBe(0)
+    expect(luminance(255, 255, 255)).toBeCloseTo(1, 5)
+    expect(contrastRatio(1, 0)).toBeCloseTo(21, 5)
+    expect(contrastRatio(0, 1)).toBeCloseTo(21, 5)
+    // #767676 on white is the classic 4.54:1 pass.
+    expect(contrastRatio(colourLuminance("#767676"), 1)).toBeCloseTo(4.54, 1)
+  })
+
+  it("reads hex and rgb colours", () => {
+    expect(parseColour("#fff")).toEqual([255, 255, 255])
+    expect(parseColour("#102030")).toEqual([16, 32, 48])
+    expect(parseColour("rgb(1, 2, 3)")).toEqual([1, 2, 3])
+  })
+
+  it("takes the worst tenth of the pixels, and reads see-through as black", () => {
+    // Ninety white pixels and ten black ones, under white text.
+    const px: number[] = []
+    for (let i = 0; i < 90; i++) px.push(255, 255, 255, 255)
+    for (let i = 0; i < 10; i++) px.push(0, 0, 0, 255)
+    expect(pixelsContrast(px, 1)).toBeCloseTo(1, 5)
+    // A fully see-through pixel counts as black behind white text.
+    expect(pixelsContrast([255, 255, 255, 0], 1)).toBeCloseTo(21, 5)
+    expect(pixelsContrast([], 1)).toBe(21)
+  })
+
+  it("passes at 4.5:1 and rounds the ratio", () => {
+    expect(verdict(READABLE_RATIO)).toEqual({ ratio: 4.5, ok: true })
+    expect(verdict(4.49)).toEqual({ ratio: 4.5, ok: false })
+    expect(verdict(12.345).ratio).toBe(12.3)
+  })
+})
+
+describe("measureReadability", () => {
+  it("passes white words on a dark background", () => {
+    const r = measureReadability(withBg("#101010", "#ffffff"), verse)
+    expect(r?.ok).toBe(true)
+    expect(r!.ratio).toBeGreaterThan(15)
+  })
+
+  it("fails white words on a light background", () => {
+    const r = measureReadability(withBg("#f4efe2", "#ffffff"), verse)
+    expect(r?.ok).toBe(false)
+    expect(r!.ratio).toBeLessThan(1.5)
+  })
+
+  it("counts a shade behind the words", () => {
+    const shaded = withBg("#f4efe2", "#ffffff")
+    shaded.textBox = { ...shaded.textBox, enabled: true, color: "#000000", opacity: 0.85 }
+    expect(measureReadability(shaded, verse)?.ok).toBe(true)
+  })
+
+  it("ignores a hidden reference", () => {
+    const t = withBg("#101010", "#ffffff")
+    t.reference = { ...t.reference, color: "#151515" }
+    expect(measureReadability(t, verse)?.ok).toBe(false)
+    t.layers = { reference: { hidden: true } }
+    expect(measureReadability(t, verse)?.ok).toBe(true)
+  })
+})
+
+describe("background adjust", () => {
+  const photo: BroadcastTheme = {
+    ...base,
+    background: {
+      ...base.background,
+      type: "image",
+      image: { url: "data:x", fit: "cover", blur: 0, brightness: 100, tint: null },
+      adjust: { ...NO_ADJUST, blur: 50, brightness: 20, contrast: -20, darken: 30 },
+    },
+  }
+
+  it("only applies to photos and videos", () => {
+    expect(adjustOf(photo)?.darken).toBe(30)
+    expect(adjustOf({ ...photo, background: { ...photo.background, type: "solid" } })).toBeNull()
+    expect(isAdjusted(NO_ADJUST)).toBe(false)
+    expect(isAdjusted(null)).toBe(false)
+    expect(isAdjusted({ ...NO_ADJUST, warmth: 5 })).toBe(true)
+  })
+
+  it("builds the same blur for the canvas and the video", () => {
+    const a = adjustOf(photo)
+    expect(imageFilter(0, 100, a, 1)).toBe("blur(15px) brightness(1.1) contrast(0.9)")
+    // Half the size, half the blur.
+    expect(imageFilter(0, 100, a, 0.5)).toBe("blur(7.5px) brightness(1.1) contrast(0.9)")
+    // 15 px of 1920 is 0.78125 % of the width.
+    expect(videoFilter(a)).toMatch(/^blur\(0\.78\d*cqw\) brightness\(1\.1\) contrast\(0\.9\)$/)
+    expect(imageFilter(0, 100, NO_ADJUST, 1)).toBeNull()
+    expect(videoFilter(null)).toBeUndefined()
+  })
+
+  it("keeps an old theme's blur and brightness", () => {
+    expect(imageFilter(4, 80, null, 1)).toBe("blur(4px) brightness(0.8)")
+  })
+})
+
+describe("text effects", () => {
+  it("scales with the render size", () => {
+    const fx = makeEffect("shadow")
+    const big = effectStyle(fx, "#fff", 1)
+    const small = effectStyle(fx, "#fff", 0.5)
+    expect(small.shadow!.blur).toBe(big.shadow!.blur / 2)
+    expect(small.shadow!.x).toBe(big.shadow!.x / 2)
+    expect(big.shadow!.color).toBe("rgba(0,0,0,0.4)")
+  })
+
+  it("draws hollow letters in the text colour, without a fill", () => {
+    const s = effectStyle(makeEffect("hollow"), "#abcdef")
+    expect(s.fill).toBe(false)
+    expect(s.stroke?.color).toBe("#abcdef")
+  })
+
+  it("puts plates behind Box and Highlight", () => {
+    expect(effectStyle(makeEffect("box"), "#fff").plate?.kind).toBe("block")
+    expect(effectStyle(makeEffect("highlight"), "#fff").plate?.kind).toBe("line")
+  })
+
+  it("makes the reference a little lighter, only when asked", () => {
+    expect(referenceEffect(makeEffect("glow"))).toBeNull()
+    const fx = { ...makeEffect("glow"), reference: true }
+    expect(referenceEffect(fx)!.intensity).toBeCloseTo(fx.intensity * 0.7)
+  })
+
+  it("keeps an old theme's shadow and outline", () => {
+    const old = { ...base, textEffect: undefined }
+    expect(effectKindOf({ ...old, verseText: { ...old.verseText, outline: null } })).toBe(
+      old.verseText.shadow ? "shadow" : "none",
+    )
+    const outlined = {
+      ...old,
+      verseText: { ...old.verseText, outline: { color: "#000000", width: 2 } },
+    }
+    expect(effectKindOf(outlined)).toBe("outline")
+    expect(verseStyleOf(outlined, 1).stroke).not.toBeNull()
+  })
+
+  it("passes colours it can't read through", () => {
+    expect(withAlpha("#fff", 0.5)).toBe("rgba(255,255,255,0.5)")
+    expect(withAlpha("red", 0.5)).toBe("red")
+  })
+})
+
+describe("old theme files", () => {
+  // A theme saved before the Theme Studio, as it sits in the store file.
+  const OLD = JSON.parse(
+    JSON.stringify({ ...base, id: "old", builtin: false, textEffect: undefined }),
+  ) as BroadcastTheme
+  delete (OLD as Partial<BroadcastTheme>).layers
+  delete (OLD.background as Partial<BroadcastTheme["background"]>).adjust
+
+  it("loads unchanged in look", () => {
+    const t = normalizeTheme(OLD)
+    expect(t.background.adjust).toBeNull()
+    expect(t.layers).toBeUndefined()
+    expect("textEffect" in t).toBe(false)
+    expect(t.verseText.fontFamily).toBe(OLD.verseText.fontFamily)
+    expect(t.verseText.shadow).toEqual(OLD.verseText.shadow)
+    expect(effectKindOf(t)).toBe(effectKindOf(OLD))
+  })
+
+  it("drops values the Studio can't use", () => {
+    const broken = {
+      ...OLD,
+      textEffect: { kind: "sparkle", intensity: 50 },
+      layers: { verse: "yes", logo: { hidden: 1, locked: true } },
+      background: { ...OLD.background, adjust: { darken: 500, blur: "lots" } },
+      verseText: { ...OLD.verseText, fontStyle: "oblique" },
+    } as unknown as BroadcastTheme
+    const t = normalizeTheme(broken)
+    expect(t.textEffect).toBeNull()
+    expect(t.layers).toEqual({ logo: { hidden: false, locked: true } })
+    expect(t.background.adjust).toEqual({ ...NO_ADJUST, darken: 100 })
+    expect(t.verseText.fontStyle).toBeUndefined()
+  })
+})

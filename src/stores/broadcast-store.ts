@@ -16,6 +16,7 @@ import { setNestedValue } from "@/lib/nested"
 import { normalizeLegacyTransition, resolveTransition } from "@/lib/transition"
 import { nextBuildStep } from "@/lib/element-builds"
 import { slideFrameKeys } from "@/lib/slide-frame"
+import { normalizeTheme } from "@/lib/theme-normalize"
 import { useSettingsStore } from "@/stores/settings-store"
 import { BLACK_TRANSITION, DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
@@ -144,6 +145,8 @@ interface BroadcastState {
   stopEditing: () => void
   updateDraft: (updates: Partial<BroadcastTheme>) => void
   updateDraftNested: (path: string, value: unknown) => void
+  /** Put back a whole draft exactly as it was, for undo and redo. */
+  replaceDraft: (theme: BroadcastTheme) => void
   // Overlay (shape/image) ops on the draft theme.
   addOverlay: (kind: "rect" | "ellipse" | "line" | "image", src?: string) => void
   updateOverlay: (
@@ -506,10 +509,19 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   // Designer
   setDesignerOpen: (isDesignerOpen) => {
     if (!isDesignerOpen) {
+      const wasLive = !!get().draftTheme
       set({ isDesignerOpen, editingThemeId: null, draftTheme: null, selectedElement: null })
-    } else {
-      set({ isDesignerOpen })
+      // An unsaved draft may have been on the output. Put the saved theme back.
+      if (wasLive) get().syncProgramToOutput()
+      return
     }
+    set({ isDesignerOpen })
+    // Open on the default theme for the tab, unless a theme is already being edited.
+    const s = get()
+    if (s.draftTheme) return
+    const id = s.designerTab === "song" ? s.songThemeId : s.scriptureThemeId
+    const theme = s.themes.find((t) => t.id === id) ?? s.themes[0]
+    if (theme) get().startEditing(theme.id)
   },
   startEditing: (themeId) => {
     const theme = get().themes.find((t) => t.id === themeId)
@@ -531,6 +543,11 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
     set((s) => ({
       draftTheme: s.draftTheme ? { ...s.draftTheme, ...updates, updatedAt: Date.now() } : null,
     }))
+    emitDraftToBroadcast(get())
+  },
+  replaceDraft: (theme) => {
+    if (!get().draftTheme) return
+    set({ draftTheme: theme })
     emitDraftToBroadcast(get())
   },
   updateDraftNested: (path, value) => {
@@ -648,12 +665,15 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   saveDraft: () => {
     const { draftTheme } = get()
     if (!draftTheme) return
-    // If editing a builtin, save as a new custom theme
+    // If editing a builtin, save as a new custom theme. A name the operator
+    // typed is kept. The builtin's own name gets "(Custom)" so the two differ.
     if (draftTheme.builtin) {
+      const original = get().themes.find((t) => t.id === draftTheme.id)
+      const renamed = !!original && original.name !== draftTheme.name
       const customTheme = {
         ...draftTheme,
         id: crypto.randomUUID(),
-        name: `${draftTheme.name} (Custom)`,
+        name: renamed ? draftTheme.name : `${draftTheme.name} (Custom)`,
         builtin: false,
         createdAt: Date.now(),
         updatedAt: Date.now(),
@@ -707,10 +727,9 @@ export function hydrateBroadcastThemes(): Promise<void> {
       if (customThemes && Array.isArray(customThemes) && customThemes.length > 0) {
         // Older saves stored the transition as `{type:"scale", duration}`.
         // Coerce it into the current TransitionSpec shape.
-        const migrated = customThemes.map((t) => ({
-          ...t,
-          transition: normalizeLegacyTransition(t.transition),
-        }))
+        const migrated = customThemes.map((t) =>
+          normalizeTheme({ ...t, transition: normalizeLegacyTransition(t.transition) }),
+        )
         patch.themes = [...BUILTIN_THEMES, ...migrated]
       }
       if (scriptureId ?? legacyId) patch.scriptureThemeId = (scriptureId ?? legacyId)!

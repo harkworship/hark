@@ -43,6 +43,10 @@ export interface ThemeImageOverlay extends ThemeOverlayBase {
   /** Embedded base64 data URL (portable, like background images). */
   src: string
   fit: "cover" | "contain" | "stretch"
+  /** Marks the church logo the Theme Studio places and the brand kit fills. */
+  role?: "logo"
+  /** Mirror the image left to right. */
+  flip?: boolean
 }
 
 export type ThemeOverlay = ThemeShapeOverlay | ThemeImageOverlay
@@ -81,6 +85,56 @@ export interface RenderOptions {
    */
   reveal?: { progress: number }
 }
+
+/**
+ * One text effect on the verse, and on the reference when `reference` is on.
+ * The output draws every kind listed here on its canvas. Sizes are in the
+ * 1920 x 1080 design space and scale with the theme.
+ */
+export type TextEffectKind =
+  | "none"
+  | "shadow"
+  | "lift"
+  | "outline"
+  | "hollow"
+  | "glow"
+  | "highlight"
+  | "box"
+  | "echo"
+
+export interface ThemeTextEffect {
+  kind: TextEffectKind
+  color: string
+  /** 0 to 100. How strong the shadow, glow or plate is. */
+  intensity: number
+  /** Blur in px. For outline and hollow it is the stroke thickness. */
+  softness: number
+  /** Offset in px for shadow, lift and echo. */
+  distance: number
+  /** Also draw it on the reference, a little lighter. */
+  reference: boolean
+}
+
+/**
+ * Photo and video adjustments. Each is 0 to 100, except brightness, contrast
+ * and warmth, which run from -100 to 100 around 0.
+ */
+export interface ThemeBackgroundAdjust {
+  blur: number
+  darken: number
+  vignette: number
+  brightness: number
+  contrast: number
+  warmth: number
+}
+
+/** Eye and lock for one layer. Keys are verse, reference, shade, background or an overlay id. */
+export interface ThemeLayerState {
+  hidden?: boolean
+  locked?: boolean
+}
+
+export type TextFontStyle = "normal" | "italic"
 
 export type TextHorizontalAlign = "left" | "center" | "right" | "justify"
 export type TextVerticalAlign = "top" | "middle" | "bottom"
@@ -140,6 +194,8 @@ export interface BroadcastTheme {
     } | null
     /** Continuous background motion (Ken Burns / drift) on the live output. */
     motion?: BackgroundMotion | null
+    /** Photo or video adjustments. Only applies to image and video backgrounds. */
+    adjust?: ThemeBackgroundAdjust | null
   }
   textBox: {
     enabled: boolean
@@ -152,6 +208,7 @@ export interface BroadcastTheme {
     fontFamily: string
     fontSize: number
     fontWeight: number
+    fontStyle?: TextFontStyle
     color: string
     horizontalAlign?: TextHorizontalAlign
     verticalAlign?: TextVerticalAlign
@@ -172,6 +229,7 @@ export interface BroadcastTheme {
     fontFamily: string
     fontSize: number
     fontWeight: number
+    fontStyle?: TextFontStyle
     color: string
     horizontalAlign?: TextHorizontalAlign
     verticalAlign?: TextVerticalAlign
@@ -212,4 +270,11 @@ export interface BroadcastTheme {
   }
   /** Shapes and images drawn behind or in front of the verse text. */
   overlays?: ThemeOverlay[]
+  /**
+   * The text effect from the Theme Studio. When absent, the older
+   * `verseText.shadow` and `verseText.outline` draw as before.
+   */
+  textEffect?: ThemeTextEffect | null
+  /** Hidden and locked layers. */
+  layers?: Record<string, ThemeLayerState>
 }

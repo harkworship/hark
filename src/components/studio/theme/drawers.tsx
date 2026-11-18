@@ -1,0 +1,868 @@
+/** The library drawers: Looks, Text, Background, Brand and Layers. */
+import { useMemo, useState } from "react"
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  CheckIcon,
+  EyeIcon,
+  EyeOffIcon,
+  FilmIcon,
+  ImagePlusIcon,
+  LockIcon,
+  LockOpenIcon,
+  PlusIcon,
+  SearchIcon,
+  SlidersHorizontalIcon,
+  Trash2Icon,
+  UndoIcon,
+  UploadIcon,
+  WandSparklesIcon,
+  XIcon,
+} from "lucide-react"
+import type { BroadcastTheme } from "@/types/broadcast"
+import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
+import { useBroadcastStore } from "@/stores"
+import { isKitEmpty, useBrandStore } from "@/stores/brand-store"
+import { pickThemeBackgroundImage, pickThemeBackgroundVideo } from "@/lib/theme-designer-files"
+import { Chip, Helper, Section, StudioDrawer, StudioMenu, StudioPopover, Tip } from "../shell"
+import { SliderRow, SwitchRow } from "../fields"
+import { ColourPicker } from "../colour-picker"
+import { DEFAULT_SWATCHES } from "../colour"
+import { themeUi, useThemeUi, type ThemeTab } from "./studio-ui"
+import { matchingLook, ownLooks, STOCK_LOOKS, type Look, type LookFeel } from "./looks"
+import { BUNDLED_FONTS, FONT_PAIRS, familyName } from "./fonts"
+import { SAMPLES } from "./samples"
+import { ThemeThumb } from "./thumb"
+import {
+  applyBrandKit,
+  colourEdit,
+  pickPhoto,
+  setPhoto,
+  themeColours,
+  draft,
+  edit,
+  logoOf,
+  placeLogo,
+  removeOverlay,
+  setBackground,
+  setLayer,
+  setReference,
+  step,
+  tryLook,
+  undo,
+  updateOverlay,
+} from "./actions"
+
+const TITLES: Record<ThemeTab, string> = {
+  looks: "Looks",
+  text: "Text",
+  background: "Background",
+  brand: "Brand",
+  layers: "Layers",
+}
+
+const menuOpen = (o: boolean) => themeUi.set({ menuOpen: o })
+
+// Looks
+
+const LOOK_CHIPS: { id: LookFeel | "all"; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "calm", label: "Calm" },
+  { id: "bold", label: "Bold" },
+  { id: "classic", label: "Classic" },
+]
+
+function LookTile({ look, on, trying }: { look: Look; on: boolean; trying: boolean }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on || trying}
+      aria-label={`${look.name}, ${look.feel}`}
+      onClick={() => {
+        if (on && !themeUi.get().trial) return
+        tryLook(look)
+      }}
+      className="group flex flex-col gap-1.5 rounded-tile text-left outline-none focus-visible:shadow-focus"
+    >
+      <span
+        className={cn(
+          "relative block overflow-hidden rounded-[14px] ring-offset-2 ring-offset-surface group-hover:ring-1 group-hover:ring-text-3",
+          (on || trying) && "ring-2 ring-chalk group-hover:ring-2 group-hover:ring-chalk",
+        )}
+      >
+        <ThemeThumb theme={look.source} verse={SAMPLES[0].verse} width={136} />
+        {(on || trying) && (
+          <span className="absolute top-1.5 right-1.5 flex size-6 items-center justify-center rounded-full bg-chalk text-ink">
+            <CheckIcon className="size-4" aria-hidden />
+          </span>
+        )}
+      </span>
+      <span className="text-[14px] leading-5 font-semibold text-text">{look.name}</span>
+      <span className="-mt-1.5 text-[13px] leading-5 text-text-2">{look.feel}</span>
+    </button>
+  )
+}
+
+function LooksDrawer() {
+  const themes = useBroadcastStore((s) => s.themes)
+  const editingId = useBroadcastStore((s) => s.editingThemeId)
+  const trialId = useThemeUi((s) => s.trial?.id ?? null)
+  const [query, setQuery] = useState("")
+  const [chip, setChip] = useState<LookFeel | "all">("all")
+  const own = useMemo(() => ownLooks(themes, editingId), [themes, editingId])
+  const all = useMemo(() => [...own, ...STOCK_LOOKS], [own])
+  const current = useBroadcastStore((s) => (s.draftTheme ? matchingLook(s.draftTheme, all) : null))
+  const q = query.trim().toLowerCase()
+  const keep = (l: Look) =>
+    (!q || `${l.name} ${l.feel}`.toLowerCase().includes(q)) &&
+    (chip === "all" || l.tags.includes(chip))
+  const groups = [
+    { title: "Your themes", looks: own.filter(keep) },
+    { title: "All looks", looks: STOCK_LOOKS.filter(keep) },
+  ]
+  return (
+    <>
+      <label className="flex h-10 items-center gap-2 rounded-full bg-inset px-3 focus-within:shadow-focus">
+        <SearchIcon className="size-4 text-text-3" aria-hidden />
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => e.stopPropagation()}
+          placeholder="Search looks"
+          aria-label="Search looks"
+          className="min-w-0 flex-1 bg-transparent text-[14px] text-text outline-none placeholder:text-text-3"
+        />
+      </label>
+      <div className="mt-3 flex gap-2" role="group" aria-label="Feel">
+        {LOOK_CHIPS.map((c) => (
+          <Chip key={c.id} on={chip === c.id} onClick={() => setChip(c.id)}>
+            {c.label}
+          </Chip>
+        ))}
+      </div>
+      {groups
+        .filter((g) => g.looks.length > 0)
+        .map((g) => (
+          <Section key={g.title} title={g.title}>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-4">
+              {g.looks.map((l) => (
+                <LookTile key={l.id} look={l} on={l.id === current} trying={l.id === trialId} />
+              ))}
+            </div>
+          </Section>
+        ))}
+      {groups.every((g) => g.looks.length === 0) && <Helper>No look matches.</Helper>}
+    </>
+  )
+}
+
+// Text
+
+function RoleRow({
+  role,
+  title,
+  style,
+  children,
+}: {
+  role: "verse" | "reference"
+  title: string
+  style: { fontFamily: string; fontSize: number }
+  children?: React.ReactNode
+}) {
+  const on = useThemeUi((s) => s.sel === role)
+  return (
+    <div className={cn("rounded-[16px] bg-control p-1", on && "ring-2 ring-chalk")}>
+      <button
+        type="button"
+        aria-pressed={on}
+        onClick={() => themeUi.set({ sel: role })}
+        className="flex w-full flex-col items-start rounded-[12px] px-3 py-2 text-left outline-none hover:bg-control-hover focus-visible:shadow-focus"
+      >
+        <span className="text-[14px] font-semibold text-text">{title}</span>
+        <span className="text-[13px] text-text-2" style={{ fontFamily: `"${style.fontFamily}"` }}>
+          {familyName(style.fontFamily)} · {style.fontSize} pt
+        </span>
+      </button>
+      {children}
+    </div>
+  )
+}
+
+/** The reference is "Smaller" at this share of the verse size. */
+const SMALLER = 0.6
+
+function TextDrawer() {
+  const verse = useBroadcastStore((s) => s.draftTheme?.verseText)
+  const reference = useBroadcastStore((s) => s.draftTheme?.reference)
+  const numbers = useBroadcastStore((s) => s.draftTheme?.verseNumbers.visible ?? true)
+  const hasLogo = useBroadcastStore((s) => !!logoOf(s.draftTheme))
+  if (!verse || !reference) return null
+  const same = reference.fontSize === verse.fontSize
+  return (
+    <>
+      <Section title="Scripture text">
+        <div className="flex flex-col gap-2">
+          <RoleRow role="verse" title="Verse text" style={verse} />
+          <RoleRow role="reference" title="Reference" style={reference}>
+            <div className="flex items-center gap-2 px-3 pt-1 pb-2" role="group" aria-label="Size">
+              <span className="mr-auto text-[13px] text-text-2">Size</span>
+              <Chip
+                on={same}
+                onClick={() => setReference({ fontSize: verse.fontSize })}
+                className="h-8"
+              >
+                Same as verse
+              </Chip>
+              <Chip
+                on={!same}
+                onClick={() =>
+                  setReference({ fontSize: Math.max(12, Math.round(verse.fontSize * SMALLER)) })
+                }
+                className="h-8"
+              >
+                Smaller
+              </Chip>
+            </div>
+          </RoleRow>
+        </div>
+        <SwitchRow
+          label="Verse numbers"
+          checked={numbers}
+          onChange={(visible) =>
+            edit((t) => ({ ...t, verseNumbers: { ...t.verseNumbers, visible } }))
+          }
+        />
+        <Button
+          variant="outline"
+          className="mt-4 w-full"
+          onClick={async () => {
+            const src = await pickThemeBackgroundImage()
+            if (src) {
+              placeLogo(src)
+              themeUi.set({ sel: "logo" })
+            }
+          }}
+        >
+          <ImagePlusIcon />
+          {hasLogo ? "Replace the logo" : "Add the logo"}
+        </Button>
+      </Section>
+      <Section title="Font combinations">
+        <div className="grid grid-cols-2 gap-3">
+          {FONT_PAIRS.map((p) => {
+            const on = verse.fontFamily === p.verse && reference.fontFamily === p.reference
+            return (
+              <button
+                key={p.name}
+                type="button"
+                aria-pressed={on}
+                aria-label={`${p.name}: ${p.verse} with ${p.reference}`}
+                onClick={() =>
+                  edit((t) => ({
+                    ...t,
+                    verseText: { ...t.verseText, fontFamily: p.verse },
+                    reference: { ...t.reference, fontFamily: p.reference },
+                  }))
+                }
+                className={cn(
+                  "flex h-24 flex-col justify-center rounded-[16px] bg-control px-3 text-left outline-none hover:bg-control-hover focus-visible:shadow-focus",
+                  on && "ring-2 ring-chalk",
+                )}
+              >
+                <span
+                  className="text-[26px] leading-8 text-text"
+                  style={{ fontFamily: `"${p.verse}"` }}
+                >
+                  {p.name}
+                </span>
+                <span
+                  className="text-[13px] text-text-2"
+                  style={{ fontFamily: `"${p.reference}"` }}
+                >
+                  John 3:16
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      </Section>
+    </>
+  )
+}
+
+// Background
+
+const GRADIENTS: {
+  name: string
+  type: "linear" | "radial"
+  angle: number
+  stops: [string, string]
+}[] = [
+  { name: "Midnight", type: "radial", angle: 0, stops: ["#1a1a3e", "#0a0a1a"] },
+  { name: "Ember", type: "linear", angle: 180, stops: ["#3a1c12", "#0d0806"] },
+  { name: "Deep sea", type: "linear", angle: 160, stops: ["#0f3d3e", "#05121a"] },
+  { name: "Dawn", type: "linear", angle: 180, stops: ["#f6efdf", "#e2c9a6"] },
+  { name: "Plum", type: "radial", angle: 0, stops: ["#3b2257", "#0e0716"] },
+  { name: "Slate", type: "linear", angle: 180, stops: ["#2b3440", "#0c0f13"] },
+]
+
+function cssGradient(g: (typeof GRADIENTS)[number]): string {
+  return g.type === "radial"
+    ? `radial-gradient(circle, ${g.stops[0]}, ${g.stops[1]})`
+    : `linear-gradient(${g.angle}deg, ${g.stops[0]}, ${g.stops[1]})`
+}
+
+function setVideo(path: string) {
+  edit((t) => ({
+    ...t,
+    background: {
+      ...t.background,
+      type: "video",
+      video: { path, fit: "cover", loop: true, mute: true },
+    },
+  }))
+}
+
+function BackgroundDrawer() {
+  const bg = useBroadcastStore((s) => s.draftTheme?.background)
+  const uploads = useThemeUi((s) => s.uploads)
+  const brandColours = useBrandStore((s) => s.colours)
+  if (!bg) return null
+  const picture = bg.type === "image" || bg.type === "video"
+  // The photo already on the theme counts as an upload, so it can be put back.
+  const photos = [
+    ...(bg.image?.url ? [{ kind: "image" as const, src: bg.image.url }] : []),
+    ...(bg.video?.path ? [{ kind: "video" as const, src: bg.video.path }] : []),
+    ...uploads,
+  ].filter((u, i, all) => all.findIndex((x) => x.src === u.src) === i)
+  const colours = [...brandColours, ...DEFAULT_SWATCHES.slice(0, 18)].filter(
+    (c, i, all) => all.indexOf(c) === i,
+  )
+  return (
+    <>
+      <Section title="Your photos and videos">
+        <div className="grid grid-cols-2 gap-2">
+          <Button
+            variant="outline"
+            onClick={async () => {
+              const src = await pickPhoto()
+              if (src) setPhoto(src)
+            }}
+          >
+            <UploadIcon />
+            Photo
+          </Button>
+          <Button
+            variant="outline"
+            onClick={async () => {
+              const path = await pickThemeBackgroundVideo()
+              if (!path) return
+              const { uploads: list } = themeUi.get()
+              themeUi.set({
+                uploads: [{ kind: "video" as const, src: path }, ...list].slice(0, 24),
+              })
+              setVideo(path)
+            }}
+          >
+            <FilmIcon />
+            Video
+          </Button>
+        </div>
+        {photos.length > 0 && (
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            {photos.map((u) => {
+              const on =
+                (u.kind === "image" && bg.type === "image" && bg.image?.url === u.src) ||
+                (u.kind === "video" && bg.type === "video" && bg.video?.path === u.src)
+              const name = u.kind === "video" ? (u.src.split(/[\\/]/).pop() ?? "Video") : "Photo"
+              return (
+                <button
+                  key={u.src.slice(0, 64) + u.src.length}
+                  type="button"
+                  aria-pressed={on}
+                  aria-label={u.kind === "video" ? `Video ${name}` : "Uploaded photo"}
+                  onClick={() => (u.kind === "image" ? setPhoto(u.src) : setVideo(u.src))}
+                  className={cn(
+                    "flex aspect-video items-center justify-center overflow-hidden rounded-[12px] bg-control outline-none hover:ring-1 hover:ring-text-3 focus-visible:shadow-focus",
+                    on && "ring-2 ring-chalk hover:ring-2 hover:ring-chalk",
+                  )}
+                >
+                  {u.kind === "image" ? (
+                    <img src={u.src} alt="" className="size-full object-cover" />
+                  ) : (
+                    <span className="flex flex-col items-center gap-1 px-2 text-[13px] text-text-2">
+                      <FilmIcon className="size-5" aria-hidden />
+                      <span className="max-w-full truncate">{name}</span>
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        )}
+        {picture && (
+          <Button
+            variant="secondary"
+            className="mt-3 w-full"
+            onClick={() => themeUi.set({ sel: "background", panel: "adjust" })}
+          >
+            <SlidersHorizontalIcon />
+            Adjust photo
+          </Button>
+        )}
+      </Section>
+      <Section title="Colours">
+        <div className="grid grid-cols-6 gap-2">
+          {colours.map((c) => (
+            <button
+              key={c}
+              type="button"
+              aria-label={`Colour ${c}`}
+              aria-pressed={bg.type === "solid" && bg.color.toLowerCase() === c}
+              onClick={() => setBackground({ type: "solid", color: c })}
+              className={cn(
+                "size-9 rounded-full border border-control-line outline-none focus-visible:shadow-focus",
+                bg.type === "solid" &&
+                  bg.color.toLowerCase() === c &&
+                  "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
+              )}
+              style={{ background: c }}
+            />
+          ))}
+          <StudioPopover
+            label="More colours"
+            className="w-80"
+            onOpenChange={menuOpen}
+            trigger={
+              <button
+                type="button"
+                aria-label="More colours"
+                className="flex size-9 items-center justify-center rounded-full border border-field-edge text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
+              >
+                <PlusIcon className="size-4" />
+              </button>
+            }
+          >
+            <ColourPicker
+              value={bg.type === "solid" ? bg.color : "#000000"}
+              onChange={colourEdit((color) => setBackground({ type: "solid", color }, false))}
+              documentColours={themeColours(draft())}
+            />
+          </StudioPopover>
+        </div>
+      </Section>
+      <Section title="Gradients">
+        <div className="grid grid-cols-3 gap-2">
+          {GRADIENTS.map((g) => {
+            const on =
+              bg.type === "gradient" &&
+              bg.gradient?.stops[0]?.color === g.stops[0] &&
+              bg.gradient?.stops[1]?.color === g.stops[1]
+            return (
+              <button
+                key={g.name}
+                type="button"
+                aria-label={`Gradient ${g.name}`}
+                aria-pressed={on}
+                onClick={() =>
+                  setBackground({
+                    type: "gradient",
+                    color: g.stops[1],
+                    gradient: {
+                      type: g.type,
+                      angle: g.angle,
+                      stops: [
+                        { color: g.stops[0], position: 0 },
+                        { color: g.stops[1], position: 100 },
+                      ],
+                    },
+                  })
+                }
+                className={cn(
+                  "flex aspect-video items-end rounded-[12px] border border-control-line p-1.5 outline-none focus-visible:shadow-focus",
+                  on && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
+                )}
+                style={{ background: cssGradient(g) }}
+              >
+                <span className="rounded-chip bg-ink/70 px-1.5 text-[13px] text-text">
+                  {g.name}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      </Section>
+      <Section title="Over the camera">
+        <Button
+          variant="outline"
+          aria-pressed={bg.type === "transparent"}
+          className={cn("w-full", bg.type === "transparent" && "ring-2 ring-chalk")}
+          onClick={() => setBackground({ type: "transparent" })}
+        >
+          No background
+        </Button>
+        <Helper>Leaves the screen see-through so the words sit over the camera.</Helper>
+      </Section>
+    </>
+  )
+}
+
+// Brand
+
+function BrandFontMenu({ role, value }: { role: "verse" | "reference"; value: string | null }) {
+  const label = role === "verse" ? "Verse font" : "Reference font"
+  return (
+    <StudioMenu
+      onOpenChange={menuOpen}
+      title={label}
+      trigger={
+        <button
+          type="button"
+          aria-label={`${label}: ${value ?? "Not set"}`}
+          className="flex h-11 w-full items-center justify-between rounded-[12px] bg-control px-3 text-left text-[14px] text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
+        >
+          <span className="text-text-2">{label}</span>
+          <span style={value ? { fontFamily: `"${value}"` } : undefined}>{value ?? "Not set"}</span>
+        </button>
+      }
+      spec={() => {
+        const t = draft()
+        const fonts = useBrandStore.getState().fonts
+        const set = (f: string | null) => useBrandStore.getState().setFonts({ ...fonts, [role]: f })
+        const themeFont = role === "verse" ? t?.verseText.fontFamily : t?.reference.fontFamily
+        return [
+          ...BUNDLED_FONTS.map((f) => ({
+            label: f.family,
+            checked: f.family === value,
+            onSelect: () => set(f.family),
+          })),
+          ...(themeFont && !BUNDLED_FONTS.some((f) => f.family === themeFont)
+            ? [{ label: `${themeFont} (this theme)`, onSelect: () => set(themeFont) }]
+            : []),
+          "separator" as const,
+          { label: "Not set", checked: value === null, onSelect: () => set(null) },
+        ]
+      }}
+    />
+  )
+}
+
+function BrandDrawer() {
+  const logo = useBrandStore((s) => s.logo)
+  const colours = useBrandStore((s) => s.colours)
+  const fonts = useBrandStore((s) => s.fonts)
+  const applied = useThemeUi((s) => s.brandApplied)
+  const empty = isKitEmpty({ logo, colours, fonts })
+  const [adding, setAdding] = useState("#d9b38c")
+  return (
+    <>
+      <Section
+        title="Logo"
+        action={
+          <Button
+            variant="link"
+            size="sm"
+            onClick={async () => {
+              const src = await pickThemeBackgroundImage()
+              if (src) useBrandStore.getState().setLogo(src)
+            }}
+          >
+            Upload
+          </Button>
+        }
+      >
+        {logo ? (
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              aria-label="Put the logo on this theme"
+              onClick={() => {
+                placeLogo(logo)
+                themeUi.set({ sel: "logo" })
+              }}
+              className="flex size-20 items-center justify-center rounded-[12px] bg-control p-2 outline-none hover:ring-1 hover:ring-text-3 focus-visible:shadow-focus"
+            >
+              <img src={logo} alt="" className="max-h-full max-w-full object-contain" />
+            </button>
+            <div className="flex flex-col items-start gap-1">
+              <span className="text-[13px] text-text-2">Click to put it on this theme.</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => useBrandStore.getState().setLogo(null)}
+              >
+                <Trash2Icon />
+                Remove from kit
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Helper>Upload the church logo once and use it on any theme.</Helper>
+        )}
+      </Section>
+      <Section title="Church colours">
+        <div className="flex flex-wrap gap-2">
+          {colours.map((c) => (
+            <span key={c} className="group relative">
+              <span
+                className="block size-9 rounded-full border border-control-line"
+                style={{ background: c }}
+                aria-hidden
+              />
+              <Tip label={`Remove ${c}`}>
+                <button
+                  type="button"
+                  aria-label={`Remove ${c}`}
+                  onClick={() => useBrandStore.getState().removeColour(c)}
+                  className="absolute -top-1 -right-1 flex size-5 items-center justify-center rounded-full bg-chalk text-ink outline-none focus-visible:shadow-focus"
+                >
+                  <XIcon className="size-3" />
+                </button>
+              </Tip>
+            </span>
+          ))}
+          <StudioPopover
+            label="Add a church colour"
+            className="w-80"
+            onOpenChange={menuOpen}
+            trigger={
+              <button
+                type="button"
+                aria-label="Add a church colour"
+                className="flex size-9 items-center justify-center rounded-full border border-field-edge text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
+              >
+                <PlusIcon className="size-4" />
+              </button>
+            }
+          >
+            <ColourPicker
+              value={adding}
+              onChange={(hex) => setAdding(hex)}
+              documentColours={themeColours(draft())}
+            />
+            <Button
+              className="mt-3 w-full"
+              onClick={() => useBrandStore.getState().addColour(adding)}
+            >
+              Add {adding}
+            </Button>
+          </StudioPopover>
+        </div>
+      </Section>
+      <Section title="Fonts">
+        <div className="flex flex-col gap-2">
+          <BrandFontMenu role="verse" value={fonts.verse} />
+          <BrandFontMenu role="reference" value={fonts.reference} />
+        </div>
+      </Section>
+      <div className="mt-6">
+        {applied ? (
+          <div className="flex items-center justify-between gap-2 rounded-[16px] bg-control px-3 py-2">
+            <span className="text-[14px] text-text">Brand kit applied.</span>
+            <Button variant="secondary" size="sm" onClick={undo}>
+              <UndoIcon />
+              Undo
+            </Button>
+          </div>
+        ) : (
+          <Button
+            variant="outline"
+            className="w-full"
+            disabled={empty}
+            onClick={() => applyBrandKit()}
+          >
+            <WandSparklesIcon />
+            Apply brand kit to this theme
+          </Button>
+        )}
+        <Helper>
+          {empty
+            ? "Add a logo, a colour or a font first."
+            : "Sets the fonts, the reference colour and the logo in one go. Undo puts it back."}
+        </Helper>
+      </div>
+    </>
+  )
+}
+
+// Layers
+
+interface LayerRow {
+  id: string
+  /** The key in theme.layers. */
+  layer: string
+  sel: string
+  name: string
+  fixed?: boolean
+}
+
+function layerRows(t: BroadcastTheme): LayerRow[] {
+  const logo = logoOf(t)
+  const logoRow: LayerRow[] = logo
+    ? [{ id: "logo", layer: logo.id, sel: "logo", name: "Logo" }]
+    : []
+  const words: LayerRow[] = [
+    { id: "reference", layer: "reference", sel: "reference", name: "Reference", fixed: true },
+    { id: "verse", layer: "verse", sel: "verse", name: "Verse text", fixed: true },
+  ]
+  const under: LayerRow[] = [
+    { id: "shade", layer: "shade", sel: "shade", name: "Shade" },
+    { id: "background", layer: "background", sel: "background", name: "Background" },
+  ]
+  // A logo behind the words still sits over the shade, as the output draws it.
+  return logo?.layer === "behind"
+    ? [...words, ...logoRow, ...under]
+    : [...logoRow, ...words, ...under]
+}
+
+function LayersDrawer() {
+  const theme = useBroadcastStore((s) => s.draftTheme)
+  const sel = useThemeUi((s) => s.sel)
+  if (!theme) return null
+  const rows = layerRows(theme)
+  const logo = logoOf(theme)
+  const hidden = rows.filter((r) => theme.layers?.[r.layer]?.hidden)
+  return (
+    <>
+      <p className="text-[13px] text-text-2">
+        Top sits in front. The logo can go in front of the words or behind them.
+      </p>
+      <ul className="mt-3 flex flex-col gap-1.5" aria-label="Layers">
+        {rows.map((r, i) => {
+          const state = theme.layers?.[r.layer] ?? {}
+          const on = sel === r.sel
+          return (
+            <li
+              key={r.id}
+              className={cn(
+                "flex h-14 items-center gap-1 rounded-[14px] bg-control pr-1 pl-1",
+                on && "ring-2 ring-chalk",
+                state.hidden && "opacity-60",
+              )}
+            >
+              <button
+                type="button"
+                aria-pressed={on}
+                onClick={() => themeUi.set({ sel: r.sel })}
+                className="flex h-12 min-w-0 flex-1 items-center rounded-[12px] px-3 text-left text-[14px] text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
+              >
+                <span className="truncate">{r.name}</span>
+                {state.locked && (
+                  <LockIcon className="ml-2 size-3.5 text-text-3" aria-label="Locked" />
+                )}
+              </button>
+              {r.id === "logo" && logo && (
+                <Tip label={i === 0 ? "Move behind the words" : "Move in front of the words"}>
+                  <button
+                    type="button"
+                    aria-label={i === 0 ? "Move behind the words" : "Move in front of the words"}
+                    onClick={() =>
+                      updateOverlay(logo.id, { layer: logo.layer === "front" ? "behind" : "front" })
+                    }
+                    className="flex size-9 items-center justify-center rounded-full text-text-2 outline-none hover:bg-control-hover focus-visible:shadow-focus"
+                  >
+                    {i === 0 ? (
+                      <ArrowDownIcon className="size-4" />
+                    ) : (
+                      <ArrowUpIcon className="size-4" />
+                    )}
+                  </button>
+                </Tip>
+              )}
+              <Tip label={state.hidden ? `Show ${r.name}` : `Hide ${r.name}`}>
+                <button
+                  type="button"
+                  aria-label={state.hidden ? `Show ${r.name}` : `Hide ${r.name}`}
+                  onClick={() => setLayer(r.layer, { hidden: !state.hidden })}
+                  className="flex size-9 items-center justify-center rounded-full text-text-2 outline-none hover:bg-control-hover focus-visible:shadow-focus"
+                >
+                  {state.hidden ? (
+                    <EyeOffIcon className="size-4" />
+                  ) : (
+                    <EyeIcon className="size-4" />
+                  )}
+                </button>
+              </Tip>
+              <Tip label={state.locked ? `Unlock ${r.name}` : `Lock ${r.name}`}>
+                <button
+                  type="button"
+                  aria-label={state.locked ? `Unlock ${r.name}` : `Lock ${r.name}`}
+                  aria-pressed={!!state.locked}
+                  onClick={() => setLayer(r.layer, { locked: !state.locked })}
+                  className="flex size-9 items-center justify-center rounded-full text-text-2 outline-none hover:bg-control-hover focus-visible:shadow-focus"
+                >
+                  {state.locked ? (
+                    <LockIcon className="size-4" />
+                  ) : (
+                    <LockOpenIcon className="size-4" />
+                  )}
+                </button>
+              </Tip>
+              {r.id === "logo" && logo && (
+                <Tip label="Remove logo">
+                  <button
+                    type="button"
+                    aria-label="Remove logo"
+                    onClick={() => removeOverlay(logo.id)}
+                    className="flex size-9 items-center justify-center rounded-full text-text-2 outline-none hover:bg-control-hover focus-visible:shadow-focus"
+                  >
+                    <Trash2Icon className="size-4" />
+                  </button>
+                </Tip>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      <div className="mt-4 rounded-[14px] border border-hairline px-3 py-2.5">
+        <p className="text-[14px] font-semibold text-text">Verse text and Reference fill in live</p>
+        <p className="text-[13px] text-text-2">
+          Hark fills these as it hears. They can be hidden, not removed.
+        </p>
+      </div>
+      {logo && (
+        <SliderRow
+          label="Logo see-through"
+          value={Math.round((1 - logo.opacity) * 100)}
+          min={0}
+          max={90}
+          unit="%"
+          onStart={step}
+          onChange={(v) => updateOverlay(logo.id, { opacity: 1 - v / 100 }, false)}
+        />
+      )}
+      {hidden.length > 0 && (
+        <Section title="Hidden layers">
+          <div className="flex flex-wrap gap-2">
+            {hidden.map((r) => (
+              <Button
+                key={r.id}
+                variant="secondary"
+                size="sm"
+                onClick={() => setLayer(r.layer, { hidden: false })}
+              >
+                <EyeIcon />
+                Show {r.name}
+              </Button>
+            ))}
+          </div>
+          <Helper>Hidden layers stay off the screen.</Helper>
+        </Section>
+      )}
+    </>
+  )
+}
+
+export function ThemeDrawer() {
+  const tab = useThemeUi((s) => s.tab)
+  return (
+    <StudioDrawer title={TITLES[tab]} onCollapse={() => themeUi.set({ drawerOpen: false })}>
+      {tab === "looks" && <LooksDrawer />}
+      {tab === "text" && <TextDrawer />}
+      {tab === "background" && <BackgroundDrawer />}
+      {tab === "brand" && <BrandDrawer />}
+      {tab === "layers" && <LayersDrawer />}
+    </StudioDrawer>
+  )
+}
