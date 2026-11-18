@@ -1,5 +1,15 @@
 import { useSyncExternalStore } from "react"
-import { isFresh, pause, type SermonClock, start, STOPPED } from "@/lib/sermon-timer"
+import { elapsed as clockText } from "@/engine/island"
+import { notify } from "@/engine/notify"
+import {
+  elapsedMs,
+  isFresh,
+  isRunning,
+  pause,
+  type SermonClock,
+  start,
+  STOPPED,
+} from "@/lib/sermon-timer"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 
 /**
@@ -36,13 +46,38 @@ export const sermonTimer = {
   restore: (c: SermonClock) => set(c),
 }
 
+/** Sermon back on within this long of going off is the same sermon, so the count resumes. */
+export const RESUME_WITHIN_MS = 10 * 60_000
+
 /**
- * Turning Sermon on is when the sermon starts, so it starts a fresh timer. A
- * timer already counting or paused is left alone, and turning Sermon off does
- * not stop it, since the operator may only be pausing the summary.
+ * The Sermon toggle drives the clock. Off pauses it. On starts it: a fresh
+ * clock starts, and a clock paused by Sermon going off resumes if Sermon is
+ * back within ten minutes. After a longer gap, such as a sound check before
+ * the service or a second service, it starts a new count, with Undo. A clock
+ * the operator started by hand keeps running.
  */
 export function startSermonTimerLink(): () => void {
+  let offAt: number | null = null
   return useSermonSummaryStore.subscribe((s, prev) => {
-    if (s.enabled && !prev.enabled && isFresh(clock)) sermonTimer.start()
+    if (s.enabled === prev.enabled) return
+    const now = Date.now()
+    if (!s.enabled) {
+      offAt = now
+      sermonTimer.pause()
+      return
+    }
+    const resume = offAt !== null && now - offAt < RESUME_WITHIN_MS
+    offAt = null
+    if (isFresh(clock) || isRunning(clock) || resume) {
+      sermonTimer.start()
+      return
+    }
+    const was = clock
+    set(start(STOPPED, now))
+    notify.info("Sermon timer started again", {
+      id: "sermon-timer-reset",
+      detail: `It had ${clockText(elapsedMs(was, now))} from before.`,
+      action: { label: "Undo", run: () => sermonTimer.restore(was) },
+    })
   })
 }

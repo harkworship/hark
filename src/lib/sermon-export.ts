@@ -17,6 +17,15 @@ export function formatForPath(path: string): SummaryFormat {
   return /\.txt$/i.test(path) ? "text" : "markdown"
 }
 
+/**
+ * The path to write. The save dialog does not say which type was picked, and
+ * some systems leave the extension off, so a name without .md or .txt gets
+ * .md and is written as Markdown. The name then always matches the contents.
+ */
+export function pathWithExtension(path: string): string {
+  return /\.(md|txt)$/i.test(path) ? path : `${path}.md`
+}
+
 /** "Sermon summary 2026-11-18", from the local date. */
 export function summaryFileName(date: Date): string {
   const y = date.getFullYear()

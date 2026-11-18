@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { elapsedMs, isRunning } from "@/lib/sermon-timer"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
+import { notify } from "./notify"
 import { sermonTimer, startSermonTimerLink, subscribeSermonClock } from "./sermon-timer"
 
 const MIN = 60_000
@@ -28,16 +29,48 @@ describe("sermon timer", () => {
     expect(time()).toBe(3 * MIN)
   })
 
-  it("keeps counting when Sermon goes off, and leaves a paused timer alone when it comes back", () => {
+  it("pauses when Sermon goes off and resumes when it is back within ten minutes", () => {
     useSermonSummaryStore.setState({ enabled: true })
     vi.advanceTimersByTime(MIN)
     useSermonSummaryStore.setState({ enabled: false })
-    expect(isRunning(sermonTimer.get())).toBe(true)
-
-    sermonTimer.pause()
-    useSermonSummaryStore.setState({ enabled: true })
     expect(isRunning(sermonTimer.get())).toBe(false)
+    vi.advanceTimersByTime(9 * MIN)
     expect(time()).toBe(MIN)
+
+    useSermonSummaryStore.setState({ enabled: true })
+    expect(isRunning(sermonTimer.get())).toBe(true)
+    vi.advanceTimersByTime(MIN)
+    expect(time()).toBe(2 * MIN)
+  })
+
+  it("starts a new count after a long gap, such as a second service, with Undo", () => {
+    const info = vi.spyOn(notify, "info")
+    useSermonSummaryStore.setState({ enabled: true })
+    vi.advanceTimersByTime(40 * MIN)
+    useSermonSummaryStore.setState({ enabled: false })
+    vi.advanceTimersByTime(60 * MIN)
+
+    useSermonSummaryStore.setState({ enabled: true })
+    expect(isRunning(sermonTimer.get())).toBe(true)
+    expect(time()).toBe(0)
+    vi.advanceTimersByTime(MIN)
+    expect(time()).toBe(MIN)
+
+    const [title, options] = info.mock.calls.at(-1)!
+    expect(title).toBe("Sermon timer started again")
+    expect(options?.detail).toBe("It had 40:00 from before.")
+    options!.action!.run()
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(40 * MIN)
+    info.mockRestore()
+  })
+
+  it("leaves a clock the operator started by hand running", () => {
+    sermonTimer.start()
+    vi.advanceTimersByTime(30 * MIN)
+    useSermonSummaryStore.setState({ enabled: true })
+    expect(time()).toBe(30 * MIN)
+    expect(isRunning(sermonTimer.get())).toBe(true)
   })
 
   it("pauses, resumes and resets", () => {

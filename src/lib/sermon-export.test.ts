@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { formatForPath, summaryFile, summaryFileName } from "./sermon-export"
+import { formatForPath, pathWithExtension, summaryFile, summaryFileName } from "./sermon-export"
 
 const input = {
   paragraphs: ["  Grace comes first. ", "", "Then we answer it."],
@@ -44,6 +44,13 @@ describe("summary file", () => {
     expect(formatForPath("C:\\Notes\\SUMMARY.TXT")).toBe("text")
     expect(formatForPath("/home/a/Sermon summary.md")).toBe("markdown")
     expect(formatForPath("/home/a/no extension")).toBe("markdown")
+  })
+
+  it("adds .md to a name without .md or .txt, so the name matches the contents", () => {
+    expect(pathWithExtension("/home/a/Sermon summary")).toBe("/home/a/Sermon summary.md")
+    expect(pathWithExtension("/home/a/Sermon 2.0")).toBe("/home/a/Sermon 2.0.md")
+    expect(pathWithExtension("/home/a/notes.txt")).toBe("/home/a/notes.txt")
+    expect(pathWithExtension("C:\\Notes\\SUMMARY.MD")).toBe("C:\\Notes\\SUMMARY.MD")
   })
 
   it("names the file for the local date", () => {

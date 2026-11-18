@@ -128,6 +128,31 @@ describe("TimerPiece", () => {
     expect(host.textContent).toContain("of 10:00")
   })
 
+  it("fills the bar with the transform alone", () => {
+    // Tailwind's scale-x-* sets the CSS scale property, which multiplies with
+    // the transform, so a scale class would hold the bar at zero for good.
+    expect(part("bar").className).not.toMatch(/(^|\s)scale-/)
+    act(() => sermonTimer.start())
+    act(() => vi.advanceTimersByTime(7 * MIN + 10))
+    const scale = Number(part("bar").style.transform.match(/scaleX\(([\d.]+)\)/)![1])
+    expect(scale).toBeCloseTo(0.2, 3)
+  })
+
+  it("closes the target on Enter and gives focus back to its button", () => {
+    const trigger = button("Target 35 min")!
+    act(() => trigger.focus())
+    act(() => trigger.click())
+    const field = document.querySelector<HTMLInputElement>("#sermon-target")!
+    act(() => field.focus())
+    field.value = "40"
+    act(() => field.form!.requestSubmit())
+    act(() => vi.runOnlyPendingTimers())
+
+    expect(useSettingsStore.getState().sermonTargetMinutes).toBe(40)
+    expect(document.querySelector("#sermon-target")).toBeNull()
+    expect(document.activeElement).toBe(button("Target 40 min"))
+  })
+
   it("resets with a way to undo it", () => {
     act(() => sermonTimer.start())
     act(() => vi.advanceTimersByTime(MIN))

@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { PauseIcon, PlayIcon, RotateCcwIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -49,7 +50,7 @@ function bindTimer(root: HTMLDivElement | null) {
     root.dataset.phase = phase
     // Say it once when the phase moves on, not when the piece first shows.
     if (last !== undefined && phase !== last)
-      announce.textContent = phaseAnnouncement(phase, target)
+      announce.textContent = phaseAnnouncement(phase, target, time)
     last = phase
     // A few ms past the second, so the next paint lands after it flips.
     if (isRunning(clock)) timer = setTimeout(paint, msToNextChange(time) + 5)
@@ -111,9 +112,11 @@ export function TimerPiece() {
       </div>
 
       <div className="h-1.5 shrink-0 overflow-hidden rounded-full bg-inset">
+        {/* No scale class here: Tailwind's scale-x-* sets the CSS scale
+            property, which multiplies with the transform the paint sets. */}
         <div
           data-part="bar"
-          className="h-full origin-left scale-x-0 rounded-full bg-text group-data-[phase=near]/timer:bg-warning group-data-[phase=over]/timer:bg-warning"
+          className="h-full origin-left rounded-full bg-text group-data-[phase=near]/timer:bg-warning group-data-[phase=over]/timer:bg-warning"
         />
       </div>
 
@@ -149,11 +152,14 @@ export function TimerPiece() {
 /** The target, set in whole minutes. Presets for the usual lengths, or type one. */
 function TargetPicker({ minutes }: { minutes: number }) {
   const setMinutes = useSettingsStore((s) => s.setSermonTargetMinutes)
+  // Enter closes the popover, so focus goes back to the trigger and the next
+  // Space or Enter does not reach Take.
+  const [open, setOpen] = useState(false)
   const commit = (value: string) => {
     if (value.trim() !== "") setMinutes(clampSermonMinutes(Number(value)))
   }
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="outline" size="xs">
           Target {minutes} min
@@ -165,6 +171,7 @@ function TargetPicker({ minutes }: { minutes: number }) {
           onSubmit={(e) => {
             e.preventDefault()
             commit(new FormData(e.currentTarget).get("minutes") as string)
+            setOpen(false)
           }}
         >
           <label htmlFor="sermon-target" className="text-xs font-semibold text-text-2">

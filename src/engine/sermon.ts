@@ -1,7 +1,13 @@
 import { invoke } from "@tauri-apps/api/core"
 import { save } from "@tauri-apps/plugin-dialog"
 import { writeTextFile } from "@tauri-apps/plugin-fs"
-import { formatForPath, SUMMARY_FILTERS, summaryFile, summaryFileName } from "@/lib/sermon-export"
+import {
+  formatForPath,
+  pathWithExtension,
+  SUMMARY_FILTERS,
+  summaryFile,
+  summaryFileName,
+} from "@/lib/sermon-export"
 import { summaryToPresentation } from "@/lib/summary-presentation"
 import { defaultMaster, usePresentationStore } from "@/stores/presentation-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
@@ -171,12 +177,13 @@ async function exportSummary(): Promise<boolean> {
   }
   const now = new Date()
   try {
-    const path = await save({
+    const picked = await save({
       title: "Save sermon summary",
       defaultPath: `${summaryFileName(now)}.md`,
       filters: SUMMARY_FILTERS,
     })
-    if (!path) return false
+    if (!picked) return false
+    const path = pathWithExtension(picked)
     const text = summaryFile({
       paragraphs,
       dateLabel: now.toLocaleDateString(undefined, { dateStyle: "full" }),

@@ -142,6 +142,59 @@ describe("SummaryPiece", () => {
     expect(points()).toEqual(["One.", "Two."])
   })
 
+  it("keeps the editor open when a rewrite takes its point away, and adds the words on Save", () => {
+    land(["One.", "Two.", "Three."])
+    act(() => button("Edit point 3")!.click())
+    type(host.querySelector("textarea")!, "Three, in my words.")
+    land(["One.", "Two."])
+
+    const field = host.querySelector<HTMLTextAreaElement>("textarea")!
+    expect(field.value).toBe("Three, in my words.")
+    expect(host.textContent).toContain("this point is gone")
+    expect(button("Cancel")).toBeDefined()
+
+    act(() => button("Save")!.click())
+    expect(store().paragraphs).toEqual(["One.", "Two.", "Three, in my words."])
+    expect(document.activeElement).toBe(button("Edit point 3"))
+  })
+
+  it("keeps the editor open when listening starts again and clears the points", () => {
+    land(["One."])
+    act(() => button("Edit point 1")!.click())
+    type(host.querySelector("textarea")!, "Mine.")
+    act(() => store().reset())
+
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("Mine.")
+    act(() => button("Cancel")!.click())
+    expect(host.querySelector("textarea")).toBeNull()
+    expect(document.activeElement?.textContent).toBe("Sermon summary")
+  })
+
+  it("puts focus back on the point after Save or Escape, never on the page", () => {
+    land(["One.", "Two."])
+    act(() => button("Edit point 2")!.click())
+    type(host.querySelector("textarea")!, "Two, reworded.")
+    act(() => button("Save")!.click())
+    expect(document.activeElement).toBe(button("Edit point 2"))
+
+    act(() => button("Edit point 1")!.click())
+    const field = host.querySelector<HTMLTextAreaElement>("textarea")!
+    act(() => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+    })
+    expect(document.activeElement).toBe(button("Edit point 1"))
+  })
+
+  it("moves focus to a neighbour after a drop, or to the heading when none are left", () => {
+    land(["One.", "Two."])
+    act(() => button("Drop point 2")!.focus())
+    act(() => button("Drop point 2")!.click())
+    expect(document.activeElement).toBe(button("Edit point 1"))
+
+    act(() => button("Drop point 1")!.click())
+    expect(document.activeElement?.textContent).toBe("Sermon summary")
+  })
+
   it("shows a failed rewrite in amber with a way to try again", () => {
     land(["One."])
     act(() => store().setError("timeout"))
