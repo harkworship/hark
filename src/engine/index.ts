@@ -8,6 +8,7 @@ import { startOutputEvents } from "./outputs"
 import { startProgramVideo } from "./program-video"
 import { startRemote } from "./remote"
 import { startSermonLoop } from "./sermon"
+import { startSongs } from "./songs"
 import { all, on, reportListenFailures } from "./tauri"
 import { startTranscriptionEvents } from "./transcription"
 
@@ -21,6 +22,7 @@ let stop: (() => void) | null = null
 /** Each engine part, by the name used when it fails to start. */
 const parts: Record<string, () => () => void> = {
   bible: startBible,
+  songs: startSongs,
   desks: startDeskSaving,
   transcription: startTranscriptionEvents,
   detection: startDetectionEvents,
@@ -36,7 +38,7 @@ const parts: Record<string, () => () => void> = {
 
 /**
  * Everything the main window does outside of rendering: the Bible lists
- * and verse navigation, backend events, detection policy, the sermon loop,
+ * and verse navigation, the hymnal list, backend events, detection policy, the sermon loop,
  * operator keys, remote control, countdown expiry and the live video's end
  * behavior.
  * Called once from main.tsx after the stores hydrate. React components only

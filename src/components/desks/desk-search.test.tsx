@@ -12,11 +12,11 @@ function book(n: number, name: string): Book {
 }
 const BOOKS = [book(1, "Genesis"), book(43, "John")]
 
-function verses(b: number, c: number): Verse[] {
+function verses(b: number, c: number, t = 1): Verse[] {
   const name = BOOKS.find((x) => x.book_number === b)!.name
   return Array.from({ length: 20 }, (_, i) => ({
     id: b * 10_000 + c * 100 + i + 1,
-    translation_id: 1,
+    translation_id: t,
     book_number: b,
     book_name: name,
     book_abbreviation: name,
@@ -37,13 +37,31 @@ function translation(id: number, abbreviation: string): Translation {
   }
 }
 
+function hymn(id: number, title: string) {
+  return { id, number: id, title, collection: "SDA Hymnal", hymnalSlug: "sda" }
+}
+
+/** A chapter load held until the test lets it go, keyed by book number. */
+const held = new Map<number, Promise<void>>()
+
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string, args?: { bookNumber: number; chapter: number }) => {
-    if (cmd === "list_translations")
-      return Promise.resolve([translation(1, "KJV"), translation(2, "ESV")])
-    if (cmd === "list_books") return Promise.resolve(BOOKS)
-    if (cmd === "get_chapter") return Promise.resolve(verses(args!.bookNumber, args!.chapter))
-    return Promise.resolve(null)
+  invoke: async (
+    cmd: string,
+    args?: { bookNumber: number; chapter: number; translationId: number; query: string },
+  ) => {
+    if (cmd === "list_translations") return [translation(1, "KJV"), translation(2, "ESV")]
+    if (cmd === "list_books") return BOOKS
+    if (cmd === "get_chapter") {
+      await held.get(args!.bookNumber)
+      return verses(args!.bookNumber, args!.chapter, args!.translationId)
+    }
+    if (cmd === "list_hymnals") {
+      const sda = { slug: "sda", name: "SDA Hymnal", language: "en", family: null }
+      return [{ ...sda, builtin: true, sortOrder: 0, songCount: 2 }]
+    }
+    if (cmd === "list_songs") return [hymn(1, "Browse hymn"), hymn(2, "Amazing Grace")]
+    if (cmd === "search_songs") return args!.query === "amazing" ? [hymn(2, "Amazing Grace")] : []
+    return null
   },
 }))
 vi.mock("@tauri-apps/api/event", () => ({
@@ -61,11 +79,13 @@ vi.mock("@/components/panels/transcript-panel", () => ({
 
 import { desks } from "@/desks/store"
 import { startBible } from "@/engine/bible"
+import { startSongs } from "@/engine/songs"
 import { island } from "@/engine/island"
 import { bibleActions } from "@/hooks/use-bible"
 import { currentTranslationAbbrev } from "@/hooks/use-broadcast"
 import { useBibleStore } from "@/stores/bible-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { useSongStore } from "@/stores/song-store"
 import { DeskView } from "./desk-view"
 
 declare global {
@@ -97,6 +117,8 @@ beforeEach(() => {
     landed: null,
   })
   useScheduleStore.setState({ cuedItem: null, cuedIndex: 0 })
+  useSongStore.setState({ results: [], selectedSong: null, selectedHymnal: "sda" })
+  held.clear()
   host = document.body.appendChild(document.createElement("div"))
   root = createRoot(host)
 })
@@ -107,10 +129,15 @@ afterEach(() => {
   document.body.innerHTML = ""
 })
 
-/** Render the desk and start the engine part, the order main.tsx uses. */
+/** Render the desk and start the engine parts, the order main.tsx uses. */
 async function open() {
   act(() => root.render(<DeskView />))
-  stop = startBible()
+  const bible = startBible()
+  const songs = startSongs()
+  stop = () => {
+    bible()
+    songs()
+  }
   await settle()
 }
 
@@ -189,5 +216,68 @@ describe("Search off the desk", () => {
     await settle()
     expect(host.querySelector("#verse-430316")).not.toBeNull()
     expect(useScheduleStore.getState().cuedItem).toBeNull()
+  })
+
+  it("lands a navigation made while away even when Search comes back before it loads", async () => {
+    await open()
+    goPlain()
+
+    let release = () => {}
+    held.set(43, new Promise<void>((r) => (release = r)))
+    act(() => bibleActions.navigateToVerse(43, 3, 16))
+    await settle()
+    // Search returns while John 3 is still loading.
+    act(() => desks.switchTo("main"))
+    await settle()
+    release()
+    await settle()
+
+    expect(useBibleStore.getState().currentChapter[0]).toMatchObject({ book_number: 43 })
+    expect(useBibleStore.getState().selectedVerse?.id).toBe(430316)
+    expect(host.querySelector("#verse-430316")).not.toBeNull()
+  })
+
+  it("shows a new translation while Search is away", async () => {
+    await open()
+    goPlain()
+    act(() => useBibleStore.getState().setActiveTranslation(2))
+    await settle()
+    expect(useBibleStore.getState().currentChapter[0]).toMatchObject({
+      book_number: 1,
+      translation_id: 2,
+    })
+  })
+
+  it("keeps the hymn search and its results when Search comes back", async () => {
+    await open()
+    act(() => tab("Hymns").click())
+    await settle()
+    expect(host.textContent).toContain("Browse hymn")
+
+    const field = host.querySelector<HTMLInputElement>('input[placeholder^="Search hymns"]')!
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+    act(() => {
+      set.call(field, "amazing")
+      field.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    await act(() => new Promise<void>((r) => setTimeout(r, 250)))
+    expect(host.textContent).not.toContain("Browse hymn")
+
+    goPlain()
+    await settle()
+    act(() => desks.switchTo("main"))
+    await settle()
+
+    expect(field.value).toBe("amazing")
+    expect(host.textContent).toContain("Amazing Grace")
+    expect(host.textContent).not.toContain("Browse hymn")
+  })
+
+  it("browses again when the Hymns tab opens with an empty field", async () => {
+    await open()
+    act(() => useSongStore.getState().setResults([hymn(2, "Amazing Grace")]))
+    act(() => tab("Hymns").click())
+    await settle()
+    expect(host.textContent).toContain("Browse hymn")
   })
 })

@@ -191,7 +191,9 @@ function EditLayer({ layout }: { layout: Layout }) {
       ? shift(r, d[0], d[1], { right: true, bottom: true })
       : shift(r, d[0], d[1])
     if (sameRect(to, r)) {
-      say(`${PIECE_NAME[id]} is at the edge`)
+      // Shift with left or up pulls the far edge in, which only the minimum size stops.
+      const shrinking = e.shiftKey && (d[0] < 0 || d[1] < 0)
+      say(`${PIECE_NAME[id]} ${shrinking ? "is as small as it goes" : "is at the edge"}`)
       return
     }
     say(

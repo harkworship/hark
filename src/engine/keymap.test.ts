@@ -13,8 +13,10 @@ import { useBroadcastStore } from "@/stores/broadcast-store"
 import { island } from "./island"
 import { startKeymap } from "./keymap"
 
-function press(target: Element, init: KeyboardEventInit) {
-  target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }))
+function press(target: Element, init: KeyboardEventInit): KeyboardEvent {
+  const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })
+  target.dispatchEvent(e)
+  return e
 }
 
 describe("operator keys", () => {
@@ -226,9 +228,22 @@ describe("desk keys", () => {
     expect(desks.get().edit).not.toBeNull()
   })
 
-  it("does not switch desks from a text field", () => {
+  // A choice: going to a desk wins over typing ¡ or ™ with ⌥ in a field.
+  it("switches desks from a text field, and the field gets no character", () => {
     const input = document.createElement("input")
     document.body.appendChild(input)
+    const e = press(input, { code: "Digit2", key: "™", altKey: true })
+    expect(desks.get().activeId).toBe("worship")
+    expect(e.defaultPrevented).toBe(true)
+    // ⌥E still types in a field, since it starts accents such as é on a Mac.
+    press(input, { code: "KeyE", key: "´", altKey: true })
+    expect(desks.get().edit).toBeNull()
+  })
+
+  it("does not switch desks from an open dialog", () => {
+    const dialog = document.body.appendChild(document.createElement("div"))
+    dialog.setAttribute("role", "dialog")
+    const input = dialog.appendChild(document.createElement("input"))
     press(input, { code: "Digit2", key: "™", altKey: true })
     expect(desks.get().activeId).toBe("main")
   })

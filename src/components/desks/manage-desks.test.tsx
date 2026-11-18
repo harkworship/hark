@@ -135,6 +135,49 @@ describe("ManageDesksDialog", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
+  describe("puts focus back on the row's ··· button", () => {
+    const frame = () => act(() => new Promise((r) => requestAnimationFrame(r)))
+
+    it("after a rename is saved with Enter", async () => {
+      const input = startRename("Worship")
+      type(input, "Songs")
+      key(input, "Enter")
+      await frame()
+      expect(document.activeElement).toBe(byLabel("More for Songs"))
+    })
+
+    it("after a rename is cancelled with Esc", async () => {
+      const input = startRename("Worship")
+      key(input, "Escape")
+      await frame()
+      expect(document.activeElement).toBe(byLabel("More for Worship"))
+    })
+
+    function askDelete() {
+      key(byLabel("More for Sermon"), "Enter")
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        (m) => m.textContent === "Delete…",
+      )!
+      act(() => item.click())
+    }
+
+    it("after Keep in the delete question", async () => {
+      askDelete()
+      act(() => button("Keep").click())
+      await frame()
+      expect(document.activeElement).toBe(byLabel("More for Sermon"))
+    })
+
+    it("after Esc in the delete question", async () => {
+      askDelete()
+      key(button("Keep"), "Escape")
+      await frame()
+      expect(document.querySelector('[role="alert"]')).toBeNull()
+      expect(document.activeElement).toBe(byLabel("More for Sermon"))
+      expect(onOpenChange).not.toHaveBeenCalled()
+    })
+  })
+
   it("moves a desk with the arrow keys on its grip", () => {
     key(byLabel("Move Sermon"), "ArrowUp")
     expect(names()).toEqual(["Main", "Sermon", "Worship"])

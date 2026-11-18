@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import {
   CheckIcon,
   EllipsisIcon,
@@ -24,7 +24,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { missingPieces, PIECE_NAME } from "@/desks/model"
+import { missingPieces, PIECE_NAME, type PieceId } from "@/desks/model"
 import { refocusAfterEdit } from "@/desks/focus"
 import { desks, useDesks } from "@/desks/store"
 import { toggleMode, useMode } from "@/lib/mode"
@@ -144,6 +144,10 @@ function BlankButton() {
 function AddPiece() {
   const draft = useDesks((s) => s.edit?.draft)
   const ids = draft ? missingPieces(draft) : []
+  // While the menu is open the rest of the window is hidden from screen
+  // readers, so "added" would go unheard. The piece goes in once the menu has
+  // closed and let go of the window.
+  const chosen = useRef<PieceId | null>(null)
 
   return (
     <DropdownMenu>
@@ -153,12 +157,20 @@ function AddPiece() {
           <Label>Add piece</Label>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56 bg-popover">
+      <DropdownMenuContent
+        align="end"
+        className="w-56 bg-popover"
+        onCloseAutoFocus={() => {
+          const id = chosen.current
+          chosen.current = null
+          if (id) desks.add(id)
+        }}
+      >
         {ids.length === 0 ? (
           <DropdownMenuItem disabled>Every piece is on this desk</DropdownMenuItem>
         ) : (
           ids.map((id) => (
-            <DropdownMenuItem key={id} onSelect={() => desks.add(id)}>
+            <DropdownMenuItem key={id} onSelect={() => (chosen.current = id)}>
               {PIECE_NAME[id]}
             </DropdownMenuItem>
           ))

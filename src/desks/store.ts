@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { load, type Store } from "@tauri-apps/plugin-store"
-import { island } from "@/engine/island"
+import { island, type NoticeTone } from "@/engine/island"
 import {
   cleanLayout,
   copyLayout,
@@ -104,6 +104,9 @@ function copyName(name: string): string {
   }
 }
 
+const SWITCH_NOTICE = "desk-switch"
+const STANDING_TONES = new Set<NoticeTone>(["warn", "error", "busy"])
+
 export const desks = {
   get: (): DesksState => state,
 
@@ -114,9 +117,15 @@ export const desks = {
     const to = state.desks.find((d) => d.id === id)
     if (!to) return
     set({ activeId: id })
+    // A warning, an error or a running job stays up. The switch is still said.
+    const standing = island.get().notice
+    if (standing && standing.id !== SWITCH_NOTICE && STANDING_TONES.has(standing.tone)) {
+      say(`${to.name} desk`)
+      return
+    }
     const back = shortcutFor(state.desks.indexOf(from))
     island.notify({
-      id: "desk-switch",
+      id: SWITCH_NOTICE,
       tone: "info",
       title: `${to.name} desk`,
       ms: 2000,
@@ -276,19 +285,41 @@ function commitDraft(draft: Layout) {
   set({ edit: { ...edit, draft, undo: [...edit.undo, edit.draft] } })
 }
 
-// Saved through tauri-plugin-store in desks.json, the same way as the schedule.
-// Only the desks and which one is up are saved. An open edit is not.
+// Saved through tauri-plugin-store in desks.json. Only the desks and which one
+// is up are saved, together under one key, so a save is one snapshot. An open
+// edit is not saved.
 
 const SAVE_DEBOUNCE_MS = 500
+/** The store writes itself to disk this long after a set, without the page. */
+const STORE_AUTOSAVE_MS = 100
+const KEY = "saved"
+
+interface Saved {
+  desks: Desk[]
+  activeId: string
+}
+
 let tauriStore: Store | null = null
 let hydration: Promise<void> | null = null
 let hydrated = false
 let saveTimer: ReturnType<typeof setTimeout> | undefined
-let pendingSave: Promise<void> = Promise.resolve()
+/** The save in flight. Saves run one at a time. False when the last one failed. */
+let pendingSave: Promise<boolean> = Promise.resolve(true)
+/** The last snapshot sent to the store. */
+let written: Saved | null = null
 
 async function getStore(): Promise<Store> {
-  tauriStore ??= await load("desks.json", { autoSave: false, defaults: {} })
+  tauriStore ??= await load("desks.json", { autoSave: STORE_AUTOSAVE_MS, defaults: {} })
   return tauriStore
+}
+
+function snapshot(): Saved {
+  return { desks: state.desks, activeId: state.activeId }
+}
+
+/** True when the store already has what is on screen. Desks are never changed in place. */
+function upToDate(): boolean {
+  return written !== null && written.desks === state.desks && written.activeId === state.activeId
 }
 
 function scheduleSave() {
@@ -300,14 +331,37 @@ function scheduleSave() {
   }, SAVE_DEBOUNCE_MS)
 }
 
-/** Save a change still waiting on the timer now. Resolves once every save so far is done. */
-export function flushDesks(): Promise<void> {
-  if (saveTimer !== undefined) {
+/**
+ * Save now, and keep saving until the store has the latest desks. A change
+ * made while a save is in flight is saved before this resolves. Stops early
+ * if a save fails.
+ */
+export async function flushDesks(): Promise<void> {
+  do {
     clearTimeout(saveTimer)
     saveTimer = undefined
     pendingSave = pendingSave.then(persist)
+    if (!(await pendingSave)) return
+  } while (saveTimer !== undefined || !upToDate())
+}
+
+/**
+ * Hand the latest desks to the store at once, with no await, so the call
+ * leaves before the page goes. The store saves itself to disk after it, so
+ * the write does not need the page to stay.
+ */
+function sendNow() {
+  clearTimeout(saveTimer)
+  saveTimer = undefined
+  if (!hydrated || upToDate()) return
+  if (!tauriStore) {
+    void flushDesks()
+    return
   }
-  return pendingSave
+  const snap = snapshot()
+  written = snap
+  tauriStore.set(KEY, snap).catch((e: unknown) => console.warn("[desks] could not save", e))
+  tauriStore.save().catch((e: unknown) => console.warn("[desks] could not save", e))
 }
 
 /** The longest a close waits on the save, so a stuck disk never holds the window open. */
@@ -315,12 +369,11 @@ const CLOSE_WAIT_MS = 2000
 
 /**
  * Save the last change before the window goes. Closing the main window waits
- * for the save. A reload can not wait, so it starts the save and lets it run.
+ * for the save. A reload can not wait, so it hands the store the desks at once.
  */
 export function startDeskSaving(): () => void {
   let live = true
-  const onUnload = () => void flushDesks()
-  window.addEventListener("beforeunload", onUnload)
+  window.addEventListener("beforeunload", sendNow)
   const off = getCurrentWindow().onCloseRequested(async () => {
     if (!live) return
     await Promise.race([flushDesks(), new Promise((r) => setTimeout(r, CLOSE_WAIT_MS))])
@@ -328,20 +381,25 @@ export function startDeskSaving(): () => void {
   off.catch((e: unknown) => console.warn("[desks] could not watch the window close", e))
   return () => {
     live = false
-    window.removeEventListener("beforeunload", onUnload)
+    window.removeEventListener("beforeunload", sendNow)
     void off.then((unlisten) => unlisten()).catch(() => {})
   }
 }
 
-async function persist(): Promise<void> {
+/** Write one snapshot. Returns false when the save failed. */
+async function persist(): Promise<boolean> {
+  if (upToDate()) return true
+  const snap = snapshot()
   try {
     const store = await getStore()
-    await store.set("desks", state.desks)
-    await store.set("activeId", state.activeId)
+    await store.set(KEY, snap)
     await store.save()
+    written = snap
+    return true
   } catch (e) {
     console.warn("[desks] could not save", e)
     island.notify({ tone: "warn", title: "Desks were not saved", detail: String(e) })
+    return false
   }
 }
 
@@ -363,11 +421,13 @@ export function hydrateDesks(): Promise<void> {
   hydration ??= (async () => {
     try {
       const store = await getStore()
-      const saved = cleanDesks(await store.get("desks"))
+      const raw = (await store.get<Partial<Record<keyof Saved, unknown>>>(KEY)) ?? {}
+      const saved = cleanDesks(raw.desks)
       if (saved) {
-        const id = await store.get("activeId")
+        const id = raw.activeId
         const activeId = saved.some((d) => d.id === id) ? (id as string) : saved[0]!.id
         state = { ...state, desks: saved, activeId }
+        written = snapshot()
         for (const l of listeners) l()
       }
     } catch (e) {

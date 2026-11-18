@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { saved, save, close } = vi.hoisted(() => ({
+const { saved, save, load, close } = vi.hoisted(() => ({
   saved: new Map<string, unknown>(),
   save: vi.fn(() => Promise.resolve()),
+  load: vi.fn(),
   close: { handler: null as null | (() => Promise<void>) },
 }))
 vi.mock("@tauri-apps/plugin-store", () => ({
-  load: vi.fn(() =>
+  load: load.mockImplementation(() =>
     Promise.resolve({
       get: (k: string) => Promise.resolve(saved.get(k)),
       set: (k: string, v: unknown) => Promise.resolve(void saved.set(k, v)),
@@ -28,7 +29,12 @@ vi.mock("@tauri-apps/api/window", () => ({
 
 import { desks, hydrateDesks, startDeskSaving } from "./store"
 
-const savedNames = () => (saved.get("desks") as { name: string }[]).map((d) => d.name)
+interface Saved {
+  desks: { name: string }[]
+  activeId: string
+}
+const one = () => saved.get("saved") as Saved
+const savedNames = () => one().desks.map((d) => d.name)
 
 describe("saving desks as the window goes", () => {
   let stop: () => void
@@ -61,12 +67,38 @@ describe("saving desks as the window goes", () => {
     expect(save).toHaveBeenCalledTimes(1)
   })
 
-  it("starts the save on a reload", async () => {
+  it("hands the store the desks on a reload before the page can go", () => {
     desks.switchTo("sermon")
+    desks.rename("sermon", "Talk")
     window.dispatchEvent(new Event("beforeunload"))
-    await vi.advanceTimersByTimeAsync(0)
+    // No await: the calls left inside the event, as one snapshot.
+    expect(one().activeId).toBe("sermon")
+    expect(savedNames()).toEqual(["Main", "Worship", "Talk"])
     expect(save).toHaveBeenCalledTimes(1)
-    expect(saved.get("activeId")).toBe("sermon")
+    // The store saves itself after a set, so the write does not need the page.
+    expect(load).toHaveBeenCalledWith("desks.json", expect.objectContaining({ autoSave: 100 }))
+  })
+
+  it("saves a change made during a slow close save before the window closes", async () => {
+    let finish = () => {}
+    save.mockImplementationOnce(() => new Promise<void>((r) => (finish = r)))
+    desks.rename("main", "Front")
+    await vi.advanceTimersByTimeAsync(500)
+    expect(save).toHaveBeenCalledTimes(1)
+
+    let closed = false
+    void close.handler!().then(() => (closed = true))
+    await vi.advanceTimersByTimeAsync(0)
+    // The operator renames again while the first save is still on disk.
+    desks.rename("worship", "Songs")
+    finish()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(closed).toBe(true)
+    expect(savedNames()).toEqual(["Front", "Songs", "Sermon"])
+    expect(save).toHaveBeenCalledTimes(2)
+    // Nothing is left on the timer.
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(save).toHaveBeenCalledTimes(2)
   })
 
   it("stops watching when the engine stops", async () => {

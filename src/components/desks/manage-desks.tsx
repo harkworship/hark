@@ -94,11 +94,14 @@ export function ManageDesksDialog({
       <DialogContent
         className="gap-5 sm:max-w-xl"
         // Esc first backs out of a rename or a delete question, then closes.
+        // Focus goes back to that row's ··· button.
         onEscapeKeyDown={(e) => {
-          if (renaming || confirming) {
+          const id = renaming ?? confirming
+          if (id) {
             e.preventDefault()
             setRenaming(null)
             setConfirming(null)
+            focusMore(listRef.current, id)
           }
         }}
       >
@@ -158,6 +161,15 @@ export function ManageDesksDialog({
   )
 }
 
+/** Focus a row's ··· button once the row has drawn again. */
+function focusMore(list: HTMLElement | null, id: string) {
+  requestAnimationFrame(() => {
+    for (const row of list?.querySelectorAll<HTMLElement>("[data-desk-row]") ?? []) {
+      if (row.dataset.deskRow === id) row.querySelector<HTMLElement>("[data-more]")?.focus()
+    }
+  })
+}
+
 /** Which row the drop line sits above, counting the dragged row as gone. */
 function dropIndex(all: Desk[], drag: { id: string; to: number }): number {
   const from = all.findIndex((d) => d.id === drag.id)
@@ -195,7 +207,7 @@ function DeskRow({
   const [fromMenu, setFromMenu] = useState(false)
 
   return (
-    <li ref={rowRef} data-desk-row className="relative">
+    <li ref={rowRef} data-desk-row={desk.id} className="relative">
       {dropBefore && (
         <span aria-hidden className="absolute inset-x-0 -top-1.5 h-0.5 rounded-full bg-action" />
       )}
@@ -215,7 +227,10 @@ function DeskRow({
             const d = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0
             if (!d) return
             e.preventDefault()
+            const grip = e.currentTarget
             desks.reorder(desk.id, index + d)
+            // The row may have moved, which can drop focus. Keep it on the grip.
+            requestAnimationFrame(() => grip.focus())
           }}
           className="grid h-10 w-7 cursor-grab touch-none place-items-center rounded-full text-text-2 outline-none focus-visible:shadow-focus active:cursor-grabbing"
         >
@@ -229,7 +244,15 @@ function DeskRow({
               <span className="font-semibold">Delete {desk.name}?</span>{" "}
               <span className="text-text-2">Its layout is gone for good.</span>
             </p>
-            <Button size="sm" variant="outline" autoFocus onClick={() => onConfirm(false)}>
+            <Button
+              size="sm"
+              variant="outline"
+              autoFocus
+              onClick={() => {
+                onConfirm(false)
+                focusMore(rowRef.current?.parentElement ?? null, desk.id)
+              }}
+            >
               Keep
             </Button>
             <Button
@@ -254,7 +277,15 @@ function DeskRow({
         ) : (
           <>
             {renaming ? (
-              <RenameField desk={desk} autoFocus={!fromMenu} onDone={() => onRename(false)} />
+              <RenameField
+                desk={desk}
+                autoFocus={!fromMenu}
+                onDone={(how) => {
+                  onRename(false)
+                  // Leaving the field by a click lets focus go where the click went.
+                  if (how === "enter") focusMore(rowRef.current?.parentElement ?? null, desk.id)
+                }}
+              />
             ) : (
               <span
                 className="min-w-0 flex-1 truncate text-sm font-semibold"
@@ -266,7 +297,12 @@ function DeskRow({
             <DeskKey shortcut={shortcutFor(index)} />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="icon-sm" aria-label={`More for ${desk.name}`}>
+                <Button
+                  data-more
+                  variant="outline"
+                  size="icon-sm"
+                  aria-label={`More for ${desk.name}`}
+                >
                   <EllipsisIcon />
                 </Button>
               </DropdownMenuTrigger>
@@ -329,15 +365,16 @@ function RenameField({
 }: {
   desk: Desk
   autoFocus: boolean
-  onDone: () => void
+  onDone: (how: "enter" | "blur") => void
 }) {
   const [name, setName] = useState(desk.name)
-  // Esc unmounts the field, which can fire a blur. That blur must not save.
-  const cancelled = useRef(false)
-  const save = () => {
-    if (cancelled.current) return
+  // Esc or Enter unmounts the field, which can fire a blur. That blur must not save again.
+  const done = useRef(false)
+  const save = (how: "enter" | "blur") => {
+    if (done.current) return
+    done.current = true
     desks.rename(desk.id, name)
-    onDone()
+    onDone(how)
   }
   return (
     <Input
@@ -347,12 +384,12 @@ function RenameField({
       value={name}
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => setName(e.target.value)}
-      onBlur={save}
+      onBlur={() => save("blur")}
       onKeyDown={(e) => {
-        if (e.key === "Escape") cancelled.current = true
+        if (e.key === "Escape") done.current = true
         if (e.key === "Enter") {
           e.preventDefault()
-          save()
+          save("enter")
         }
       }}
       className="h-9 flex-1"

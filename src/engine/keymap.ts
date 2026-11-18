@@ -21,11 +21,15 @@ import { island } from "./island"
  *   ?              shortcut sheet
  *
  * Fields, menus, lists, tabs, sliders, dialogs, the editor and the theme
- * designer keep their own keys. Space and Enter on a button reached with Tab
+ * designer keep their own keys, except that ⌥1 to ⌥9 still go to a desk from
+ * a field or a menu. Space and Enter on a button reached with Tab
  * press the button and never Take. A button that only has focus because it was
  * clicked does not keep the keys, so Space after a click still Takes. Held keys
  * don't repeat Take or Black.
  */
+/** Open dialogs and popovers. */
+const DIALOGS = '[role="dialog"],[role="alertdialog"]'
+
 /** Widgets that handle their own keys: menus, lists, tabs, sliders and open dialogs. */
 const OWNS_KEYS =
   '[role="dialog"],[role="alertdialog"],[role="menu"],[role="menubar"],[role="listbox"],[role="tablist"],[role="slider"],[role="radiogroup"],[role="combobox"],[role="grid"],[role="tree"]'
@@ -60,26 +64,31 @@ function onKeyDown(e: KeyboardEvent): void {
   // A focused widget (a menu trigger, say) already acted on this key.
   if (e.defaultPrevented) return
   const el = e.target instanceof Element ? e.target : null
-  const tag = el?.tagName
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return
-  if (el instanceof HTMLElement && el.isContentEditable) return
-  if (el?.closest(OWNS_KEYS)) return
   if (usePresentationStore.getState().isEditorOpen) return
   if (useBroadcastStore.getState().isDesignerOpen) return
 
   // Desk keys match on key codes, since ⌥E types ´ and ⌥1 types ¡ on a Mac.
-  if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
-    const digit = /^Digit([1-9])$/.exec(e.code)
-    if (digit || e.code === "KeyE") {
-      e.preventDefault()
-      if (e.repeat) return
-      if (digit) desks.switchToIndex(Number(digit[1]) - 1)
-      else {
-        desks.toggleEdit()
-        refocusAfterEdit()
-      }
-      return
-    }
+  const alt = e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey
+  // ⌥1 to ⌥9 work from a text field too: going to a desk matters more to an
+  // operator than typing ¡ or ™ there. Not from an open dialog.
+  const digit = alt ? /^Digit([1-9])$/.exec(e.code) : null
+  if (digit && !el?.closest(DIALOGS)) {
+    e.preventDefault()
+    if (!e.repeat) desks.switchToIndex(Number(digit[1]) - 1)
+    return
+  }
+
+  const tag = el?.tagName
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return
+  if (el instanceof HTMLElement && el.isContentEditable) return
+  if (el?.closest(OWNS_KEYS)) return
+
+  if (alt && e.code === "KeyE") {
+    e.preventDefault()
+    if (e.repeat) return
+    desks.toggleEdit()
+    refocusAfterEdit()
+    return
   }
   if (e.metaKey || e.ctrlKey || e.altKey) return
 

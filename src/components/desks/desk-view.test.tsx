@@ -170,6 +170,13 @@ describe("DeskView", () => {
       key(byLabel("Move Transcript"), { key: "ArrowLeft" })
       key(byLabel("Move Transcript"), { key: "ArrowLeft" })
       expect(said()).toBe("Transcript is at the edge")
+
+      // Shrinking stops at two wide, which is the minimum, not an edge.
+      key(byLabel("Move Transcript"), { key: "ArrowLeft", shiftKey: true })
+      expect(desks.get().edit!.draft.transcript!.w).toBe(2)
+      key(byLabel("Move Transcript"), { key: "ArrowLeft", shiftKey: true })
+      expect(desks.get().edit!.draft.transcript!.w).toBe(2)
+      expect(said()).toBe("Transcript is as small as it goes")
     })
 
     it("says what each edit step did", () => {

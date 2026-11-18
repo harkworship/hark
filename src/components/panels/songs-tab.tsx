@@ -25,11 +25,12 @@ const ALL_HYMNALS = "__all"
 /**
  * Hymn library tab. Search by number or title, open a hymn, then click a stanza
  * to send it to the live output. It owns its search input and list, so the
- * search panel only has to mount it.
+ * search panel only has to mount it. The engine loads the hymnals and the
+ * first list (src/engine/songs.ts), and opening the tab browses again, so
+ * coming back to the desk keeps what was typed and what it found.
  */
 export function SongsTab() {
-  const { results, selectedSong, activeSectionIndex, loadHymnals, search, loadSong, present } =
-    useSongs()
+  const { results, selectedSong, activeSectionIndex, search, loadSong, present } = useSongs()
   const hymnals = useSongStore((s) => s.hymnals)
   const selectedHymnal = useSongStore((s) => s.selectedHymnal)
   const familySibling = useSongStore((s) => s.familySibling)
@@ -60,14 +61,6 @@ export function SongsTab() {
         : null,
     [selectedSong, familySibling],
   )
-
-  // On first open, load the hymnal list, which also fixes up the selection, then browse.
-  useEffect(() => {
-    void (async () => {
-      await loadHymnals()
-      await search("")
-    })()
-  }, [loadHymnals, search])
 
   const onQueryChange = useCallback(
     (value: string) => {

@@ -8,6 +8,7 @@ vi.mock("./transcription", () => ({
 }))
 vi.mock("@/desks/store", () => ({ startDeskSaving: () => () => {} }))
 vi.mock("./bible", () => ({ startBible: () => () => {} }))
+vi.mock("./songs", () => ({ startSongs: () => () => {} }))
 vi.mock("./detection", () => ({ startDetectionEvents: () => detectionOff }))
 vi.mock("./sermon", () => ({ sermon: {}, startSermonLoop: () => () => {} }))
 vi.mock("./keymap", () => ({ startKeymap: () => () => {} }))

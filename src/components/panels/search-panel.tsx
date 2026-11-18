@@ -27,6 +27,7 @@ import { MediaTab } from "@/components/panels/media-tab"
 import { PresentationsTab } from "@/components/panels/presentations-tab"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useBible, bibleActions } from "@/hooks/use-bible"
+import { songActions } from "@/hooks/use-songs"
 import { useBibleStore, useScheduleStore, scheduleActions } from "@/stores"
 import type { Book, Verse, SemanticSearchResult } from "@/types"
 import type { Landing } from "@/stores/bible-store"
@@ -136,11 +137,20 @@ export function SearchPanel() {
     [chapterKey],
   )
 
-  useEffect(() => {
-    if (selectedBookNumber && chapter >= 1) {
-      bibleActions.loadChapter(selectedBookNumber, chapter).catch(console.error)
-    }
-  }, [selectedBookNumber, chapter, activeTranslationId])
+  // Chapters load when the operator turns one here, or when a navigation
+  // lands (src/engine/bible.ts, which also reloads on a translation change).
+  // Never on a return to the desk, which would load the chapter this panel
+  // last showed over a navigation still in flight.
+  const turnChapter = useCallback(
+    (delta: 1 | -1) => {
+      const next = chapter + delta
+      if (!selectedBookNumber || next < 1) return
+      setChapter(next)
+      setSelectedVerseId(null)
+      bibleActions.loadChapter(selectedBookNumber, next).catch(console.error)
+    },
+    [chapter, selectedBookNumber],
+  )
 
   const effectiveSelectedVerseId = useMemo(() => {
     if (!selectedVerseId || currentChapter.length === 0) return null
@@ -256,14 +266,10 @@ export function SearchPanel() {
     (e: React.KeyboardEvent) => {
       if (e.key === "ArrowLeft") {
         e.preventDefault()
-        if (chapter > 1) {
-          setChapter((c) => c - 1)
-          setSelectedVerseId(null)
-        }
+        turnChapter(-1)
       } else if (e.key === "ArrowRight") {
         e.preventDefault()
-        setChapter((c) => c + 1)
-        setSelectedVerseId(null)
+        turnChapter(1)
       } else if (e.key === "ArrowDown") {
         e.preventDefault()
         if (currentChapter.length === 0) return
@@ -296,7 +302,7 @@ export function SearchPanel() {
         }
       }
     },
-    [chapter, currentChapter, effectiveSelectedVerseId],
+    [turnChapter, currentChapter, effectiveSelectedVerseId],
   )
 
   // Context search uses the hybrid backend of vectors plus FTS5 BM25. It falls
@@ -509,7 +515,11 @@ export function SearchPanel() {
             Context search
           </button>
           <button
-            onClick={() => setActiveTab("songs")}
+            onClick={() => {
+              // The Hymns tab opens with an empty field, so show the browse list.
+              if (activeTab !== "songs") void songActions.search("")
+              setActiveTab("songs")
+            }}
             className={cn(
               "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
               activeTab === "songs"
@@ -689,24 +699,12 @@ export function SearchPanel() {
                 <Button
                   variant="ghost"
                   size="icon-xs"
-                  onClick={() => {
-                    if (chapter > 1) {
-                      setChapter((c) => c - 1)
-                      setSelectedVerseId(null)
-                    }
-                  }}
+                  onClick={() => turnChapter(-1)}
                   disabled={chapter <= 1}
                 >
                   <ArrowLeftIcon className="size-3" />
                 </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  onClick={() => {
-                    setChapter((c) => c + 1)
-                    setSelectedVerseId(null)
-                  }}
-                >
+                <Button variant="ghost" size="icon-xs" onClick={() => turnChapter(1)}>
                   <ArrowRightIcon className="size-3" />
                 </Button>
               </div>

@@ -217,9 +217,13 @@ export function cleanLayout(raw: unknown): Layout {
   if (!raw || typeof raw !== "object") return out
   const src = raw as Record<string, unknown>
   for (const id of PIECES) {
-    const r = src[id] as Partial<Rect> | undefined
+    const r = src[id] as Record<keyof Rect, unknown> | undefined
     if (!r || typeof r !== "object") continue
-    const rect = { x: Number(r.x), y: Number(r.y), w: Number(r.w), h: Number(r.h) }
+    // Check the types before using them. Coercing a hand-made object can throw.
+    const { x, y, w, h } = r
+    if (typeof x !== "number" || typeof y !== "number") continue
+    if (typeof w !== "number" || typeof h !== "number") continue
+    const rect = { x, y, w, h }
     if (fits(out, id, rect)) out[id] = rect
   }
   return out

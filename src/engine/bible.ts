@@ -44,7 +44,18 @@ export function startBible(): () => void {
       })
   }
 
-  const off = useBibleStore.subscribe(go)
+  // A new translation reloads the chapter on screen in it, whether or not
+  // Search is on the desk.
+  function retranslate(s: BibleState) {
+    const head = s.currentChapter[0]
+    if (!head || head.translation_id === s.activeTranslationId) return
+    bibleActions.loadChapter(head.book_number, head.chapter).catch(console.error)
+  }
+
+  const off = useBibleStore.subscribe((s, prev) => {
+    if (s.activeTranslationId !== prev.activeTranslationId) retranslate(s)
+    go(s)
+  })
 
   bibleActions.loadTranslations().catch(console.error)
   bibleActions

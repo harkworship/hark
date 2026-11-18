@@ -23,13 +23,24 @@ const names = () => desks.get().desks.map((d) => d.name)
 
 describe("loading saved desks", () => {
   it("opens on the saved desk and drops what it can not trust", async () => {
-    saved.set("desks", [
-      { id: "a", name: "  Youth  ", pieces: { preview: { x: 0, y: 0, w: 4, h: 4 }, nope: {} } },
-      { id: "a", name: "Twin", pieces: {} },
-      { id: 7, name: "Bad id", pieces: {} },
-      { id: "b", name: "", pieces: null },
-    ])
-    saved.set("activeId", "b")
+    saved.set("saved", {
+      desks: [
+        {
+          id: "a",
+          name: "  Youth  ",
+          pieces: {
+            preview: { x: 0, y: 0, w: 4, h: 4 },
+            nope: {},
+            // Coercing this would throw. Only this piece is dropped.
+            program: { x: { toString: null }, y: 0, w: 4, h: 4 },
+          },
+        },
+        { id: "a", name: "Twin", pieces: {} },
+        { id: 7, name: "Bad id", pieces: {} },
+        { id: "b", name: "", pieces: null },
+      ],
+      activeId: "b",
+    })
     await hydrateDesks()
     const s = desks.get()
     expect(s.desks).toEqual([
@@ -75,6 +86,21 @@ describe("desks", () => {
     expect(notice.action!.label).toBe(`Main ${shortcutFor(0)}`)
     notice.action!.run()
     expect(desks.get().activeId).toBe("main")
+  })
+
+  it("leaves a warning, an error or a busy notice up when switching", () => {
+    for (const tone of ["warn", "error", "busy"] as const) {
+      desks.reset()
+      island.reset()
+      island.notify({ id: "disk", tone, title: "Disk is full" })
+      desks.switchTo("sermon")
+      expect(desks.get().activeId).toBe("sermon")
+      expect(island.get().notice).toMatchObject({ id: "disk", title: "Disk is full" })
+    }
+    // An info notice is fine to replace.
+    island.notify({ tone: "info", title: "Saved" })
+    desks.switchTo("main")
+    expect(island.get().notice!.title).toBe("Main desk")
   })
 
   it("ignores a ⌥ number with no desk behind it", () => {
@@ -207,8 +233,9 @@ describe("desks", () => {
     expect(save).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(500)
     expect(save).toHaveBeenCalledTimes(1)
-    expect(saved.get("activeId")).toBe("worship")
-    expect((saved.get("desks") as { name: string }[])[1]!.name).toBe("Songs")
+    const one = saved.get("saved") as { desks: { name: string }[]; activeId: string }
+    expect(one.activeId).toBe("worship")
+    expect(one.desks[1]!.name).toBe("Songs")
 
     desks.startEdit()
     desks.removePiece("search")
