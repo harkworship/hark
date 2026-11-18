@@ -61,7 +61,7 @@ function ThemeCard({
       }}
       className={cn(
         "group relative flex w-full flex-col gap-1.5 rounded-lg p-1.5 text-left transition-colors hover:bg-muted/50",
-        isSelected && "ring-2 ring-primary",
+        isSelected && "ring-2 ring-sel-edge",
       )}
     >
       <div className="relative aspect-video w-full overflow-hidden rounded-lg">

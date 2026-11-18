@@ -26,7 +26,7 @@ export function PreviewPanel() {
   return (
     <div
       data-slot="preview-panel"
-      className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-card"
+      className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-card-edge bg-card"
     >
       <PanelHeader title="Preview">
         <Button

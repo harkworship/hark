@@ -156,7 +156,14 @@ export function MediaTab() {
               )}
             >
               {f.label}
-              <span className="ml-1 text-muted-foreground tabular-nums">{counts[f.value]}</span>
+              <span
+                className={cn(
+                  "ml-1 tabular-nums",
+                  filter === f.value ? "text-sel-muted" : "text-muted-foreground",
+                )}
+              >
+                {counts[f.value]}
+              </span>
             </button>
           ))}
         </div>
@@ -166,7 +173,7 @@ export function MediaTab() {
             value={sort}
             onChange={(e) => setSort(e.target.value as MediaSort)}
             title="Sort"
-            className="h-7 rounded-md border border-border bg-background px-1.5 text-[0.6875rem] text-foreground"
+            className="h-7 rounded-md border border-control-line bg-control px-1.5 text-[0.6875rem] text-foreground hover:border-field-edge"
           >
             <option value="newest">Newest</option>
             <option value="name">Name</option>
@@ -449,7 +456,7 @@ function MediaTile({
       onDoubleClick={onTake}
       className={cn(
         "group relative aspect-video cursor-pointer overflow-hidden rounded-md border bg-black transition-colors",
-        isLive ? "border-live/60 ring-1 ring-live/50" : "border-border hover:border-primary/50",
+        isLive ? "border-live" : "border-border hover:border-primary/50",
       )}
     >
       <MediaThumb media={media} missing={missing} onMissing={onMissing} />
@@ -508,7 +515,7 @@ function MediaRow({
       onDoubleClick={onTake}
       className={cn(
         "group flex cursor-pointer items-center gap-2.5 rounded-md border p-1.5 transition-colors",
-        isLive ? "border-live/60 bg-live/10" : "border-border hover:bg-muted/50",
+        isLive ? "border-live bg-live/10" : "border-border hover:bg-muted/50",
       )}
     >
       <div

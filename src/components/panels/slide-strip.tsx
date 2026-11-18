@@ -1,6 +1,6 @@
 import { useMemo, useRef, useEffect } from "react"
 import { FilmIcon } from "lucide-react"
-import { useScheduleStore, scheduleActions } from "@/stores"
+import { useScheduleStore, scheduleActions, useLiveOnAir } from "@/stores"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { MediaControls } from "@/components/panels/media-controls"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
@@ -18,6 +18,7 @@ export function SlideStrip() {
   const liveItem = useScheduleStore((s) => s.liveItem)
   const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
   const programMedia = useBroadcastStore((s) => s.programMedia)
+  const onAir = useLiveOnAir()
   // Scripture passages reflow against the active scripture theme.
   const scriptureTheme = useBroadcastStore((s) => s.themes.find((t) => t.id === s.scriptureThemeId))
 
@@ -37,9 +38,9 @@ export function SlideStrip() {
     return (
       <div
         data-slot="slide-strip"
-        className="flex h-full items-center gap-3 overflow-x-auto rounded-lg border border-border bg-card px-3"
+        className="flex h-full items-center gap-3 overflow-x-auto rounded-lg border border-card-edge bg-card px-3"
       >
-        <div className="h-[72px] w-32 shrink-0 overflow-hidden rounded-md border border-live/60 bg-black ring-1 ring-live/50">
+        <div className="h-[72px] w-32 shrink-0 overflow-hidden rounded-md border border-live bg-black">
           {programMedia.kind === "image" ? (
             <img
               src={programMedia.src}
@@ -85,7 +86,7 @@ export function SlideStrip() {
   return (
     <div
       data-slot="slide-strip"
-      className="flex h-full items-center gap-2 overflow-x-auto rounded-lg border border-border bg-card px-2"
+      className="flex h-full items-center gap-2 overflow-x-auto rounded-lg border border-card-edge bg-card px-2"
     >
       {slides.length === 0 ? (
         <p className="w-full text-center text-xs text-muted-foreground">
@@ -94,17 +95,22 @@ export function SlideStrip() {
       ) : (
         slides.map((slide, idx) => {
           const firstLine = slide.render.segments[0]?.text?.split("\n")[0] ?? ""
-          const isLive = idx === liveSlideIndex
+          // The cursor stays put after Black or Clear so the arrows still work
+          // from there, but it is only red while Program shows it.
+          const isCursor = idx === liveSlideIndex
+          const isLive = isCursor && onAir
           return (
             <button
               key={slide.id}
-              ref={isLive ? liveRef : undefined}
+              ref={isCursor ? liveRef : undefined}
               onClick={() => scheduleActions.selectSlide(idx)}
               className={cn(
                 "flex h-[72px] w-40 shrink-0 flex-col gap-1 rounded-md border p-2 text-left transition-colors",
                 isLive
-                  ? "border-live/60 bg-live/10 ring-1 ring-live/50"
-                  : "border-border hover:bg-muted/50",
+                  ? "border-live bg-live/10"
+                  : isCursor
+                    ? "border-sel-edge/50 bg-sel/10"
+                    : "border-border hover:bg-muted/50",
               )}
             >
               <div className="flex items-center justify-between">

@@ -57,7 +57,7 @@ export function ProgramPanel() {
   return (
     <div
       data-slot="program-panel"
-      className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-card"
+      className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-card-edge bg-card"
     >
       <PanelHeader title="Program">
         <div className="flex items-center gap-2">

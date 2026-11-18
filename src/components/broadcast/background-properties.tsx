@@ -45,7 +45,7 @@ function SolidSection() {
           type="color"
           value={draftTheme.background.color}
           onChange={(e) => update("background.color", e.target.value)}
-          className="h-7 w-8 cursor-pointer rounded border border-input bg-transparent p-0.5"
+          className="h-7 w-8 cursor-pointer rounded border border-control-line bg-transparent p-0.5"
         />
         <Input
           value={draftTheme.background.color}
@@ -112,7 +112,7 @@ function GradientSection() {
             type="color"
             value={stop0.color}
             onChange={(e) => update("background.gradient.stops.0.color", e.target.value)}
-            className="h-7 w-8 cursor-pointer rounded border border-input bg-transparent p-0.5"
+            className="h-7 w-8 cursor-pointer rounded border border-control-line bg-transparent p-0.5"
           />
           <Input
             value={stop0.color}
@@ -145,7 +145,7 @@ function GradientSection() {
             type="color"
             value={stop1.color}
             onChange={(e) => update("background.gradient.stops.1.color", e.target.value)}
-            className="h-7 w-8 cursor-pointer rounded border border-input bg-transparent p-0.5"
+            className="h-7 w-8 cursor-pointer rounded border border-control-line bg-transparent p-0.5"
           />
           <Input
             value={stop1.color}
@@ -276,7 +276,7 @@ function ImageSection() {
                     buildColorWithOpacity(e.target.value, tint.opacity),
                   )
                 }
-                className="h-7 w-8 cursor-pointer rounded border border-input bg-transparent p-0.5"
+                className="h-7 w-8 cursor-pointer rounded border border-control-line bg-transparent p-0.5"
               />
               <Input
                 value={tint.hex}
@@ -419,7 +419,7 @@ function TextBoxSection() {
                 type="color"
                 value={boxColorHex}
                 onChange={(e) => update("textBox.color", e.target.value)}
-                className="h-7 w-8 cursor-pointer rounded border border-input bg-transparent p-0.5"
+                className="h-7 w-8 cursor-pointer rounded border border-control-line bg-transparent p-0.5"
               />
               <Input
                 value={boxColorHex}

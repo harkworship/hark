@@ -837,7 +837,7 @@ function RemoteControlSection() {
             </Button>
           )}
         </div>
-        <div className="h-32 overflow-y-auto rounded-lg border border-border bg-background p-2">
+        <div className="h-32 overflow-y-auto rounded-lg border border-control-line bg-background p-2">
           {commandLog.length === 0 ? (
             <p className="mt-8 text-center text-[0.625rem] text-muted-foreground">
               No commands received yet

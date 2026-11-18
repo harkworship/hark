@@ -149,7 +149,7 @@ export function PresentationsTab() {
             value={sort}
             onChange={(e) => setSort(e.target.value as PresSort)}
             title="Sort"
-            className="h-7 rounded-md border border-border bg-background px-1.5 text-[0.6875rem] text-foreground"
+            className="h-7 rounded-md border border-control-line bg-control px-1.5 text-[0.6875rem] text-foreground hover:border-field-edge"
           >
             <option value="newest">Newest</option>
             <option value="name">Name</option>

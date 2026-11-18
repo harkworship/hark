@@ -73,7 +73,7 @@ export function TranscriptPanel() {
   return (
     <div
       data-slot="transcript-panel"
-      className="flex flex-col overflow-hidden rounded-lg border border-border bg-card"
+      className="flex flex-col overflow-hidden rounded-lg border border-card-edge bg-card"
     >
       <PanelHeader title="Live transcript" icon={<MicIcon className="size-3" />}>
         <div className="flex items-end gap-2 pb-px">

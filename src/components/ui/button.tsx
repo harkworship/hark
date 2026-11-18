@@ -38,11 +38,11 @@ const buttonVariants = cva(
       },
     },
     compoundVariants: [
-      // Ghost circles sit on art, so they take a softer ring and a white wash.
+      // Outline circles take the 3:1 control edge and a white wash.
       {
         variant: "outline",
         size: ["icon", "icon-xs", "icon-sm", "icon-lg"],
-        className: "border-ghost hover:bg-inset active:bg-wash",
+        className: "border-control-line hover:bg-inset active:bg-wash",
       },
     ],
     defaultVariants: {
