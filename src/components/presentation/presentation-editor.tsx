@@ -13,7 +13,7 @@ import {
   XIcon,
 } from "lucide-react"
 import { convertFileSrc } from "@tauri-apps/api/core"
-import { toast } from "sonner"
+import { notify } from "@/engine/notify"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { usePresentationStore } from "@/stores/presentation-store"
@@ -70,7 +70,7 @@ export function PresentationEditor() {
   const saveTheme = () => {
     if (canOverwrite && appliedTheme) {
       store.overwriteTheme(appliedTheme.id)
-      toast.success(`Updated “${appliedTheme.name}”`)
+      notify.success(`Updated “${appliedTheme.name}”`)
     } else {
       setThemeName(draft?.title ?? "Theme")
       setNamingOpen(true)
@@ -79,7 +79,7 @@ export function PresentationEditor() {
   const confirmSaveAsNew = () => {
     store.saveMasterAsTheme(themeName.trim() || draft?.title || "Theme")
     setNamingOpen(false)
-    toast.success("Theme saved")
+    notify.success("Theme saved")
   }
 
   const onPickVideo = () => {

@@ -16,8 +16,7 @@ pub async fn summarize_transcript(
     api_key: String,
 ) -> Result<SummaryResult, String> {
     if api_key.trim().is_empty() {
-        // Marker string the frontend matches on (same pattern as Deepgram's
-        // "No Deepgram API key" in use-transcription).
+        // The frontend checks for a key first, so this only guards direct calls.
         return Err("No OpenRouter API key".into());
     }
     summarize(

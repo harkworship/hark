@@ -1,5 +1,4 @@
-import { useEffect, useCallback } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import { outputs } from "@/engine"
 import { PanelHeader } from "@/components/ui/panel-header"
 import { Button } from "@/components/ui/button"
 import { StagePreview } from "@/components/ui/stage-preview"
@@ -55,32 +54,6 @@ export function ProgramPanel() {
   const canStep = liveSlideCount > 1 || totalBuilds > 0
 
   const outputOpen = useOutputStore((s) => s.outputOpen)
-  const setOutputOpen = useOutputStore((s) => s.setOutputOpen)
-
-  useEffect(() => {
-    void invoke<boolean>("live_output_is_open")
-      .then(setOutputOpen)
-      .catch(() => {})
-  }, [setOutputOpen])
-
-  const toggleOutput = useCallback(async () => {
-    try {
-      if (outputOpen) {
-        await invoke("hide_live_output")
-        setOutputOpen(false)
-      } else {
-        await invoke("show_live_output", {
-          monitorIndex: useOutputStore.getState().monitorIndex,
-        })
-        // The output pulls current state on load, but push once more so it's
-        // guaranteed in sync the instant it appears.
-        useBroadcastStore.getState().syncProgramToOutput()
-        setOutputOpen(true)
-      }
-    } catch {
-      // command unavailable
-    }
-  }, [outputOpen, setOutputOpen])
 
   return (
     <div
@@ -129,7 +102,7 @@ export function ProgramPanel() {
             variant={outputOpen ? "secondary" : "outline"}
             size="sm"
             className="h-7 gap-1.5 text-xs"
-            onClick={toggleOutput}
+            onClick={() => void outputs.toggle("live")}
           >
             {outputOpen ? (
               <MonitorOffIcon className="size-3.5" />

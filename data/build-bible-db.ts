@@ -5,7 +5,7 @@
  */
 
 import { Database } from "bun:sqlite"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 
 const DATA_DIR = import.meta.dir
@@ -102,8 +102,7 @@ const TRANSLATIONS_META: Array<{
 function main() {
   console.log("\n🔨 Building hark.db...\n")
 
-  // Remove existing DB
-  try { require("node:fs").unlinkSync(DB_PATH) } catch {}
+  rmSync(DB_PATH, { force: true })
 
   const db = new Database(DB_PATH, { create: true })
 

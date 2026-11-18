@@ -87,7 +87,6 @@ const MAIN_JSON = join(SOURCES_DIR, "twi-hymnal.json")
 const SUPP_JSON = join(SOURCES_DIR, "nkekaho-hymnal.json")
 
 const SITEMAP_URL = "https://twisdahymnal.com/sitemap-0.xml"
-const SITE_ORIGIN = "https://twisdahymnal.com"
 
 // Politeness / robustness tunables.
 const CONCURRENCY = 4
@@ -206,7 +205,7 @@ function extractRawHymn(html: string): RawHymn | null {
     /<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/
   )
   if (!m) return null
-  let data: any
+  let data: { props?: { pageProps?: { hymn?: Record<string, unknown> } } }
   try {
     data = JSON.parse(m[1])
   } catch {

@@ -585,7 +585,7 @@ function breakLong(line: string, max = GATE_MAX_LINE): string[] {
   const out: string[] = []
   for (let piece of stage) {
     while (piece.length > max) {
-      let cut = piece.lastIndexOf(" ", max)
+      const cut = piece.lastIndexOf(" ", max)
       if (cut <= 0) break // pathological single long token
       out.push(piece.slice(0, cut).trim())
       piece = piece.slice(cut + 1).trim()

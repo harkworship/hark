@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
-import { toast } from "sonner"
+import { notify } from "@/engine/notify"
 import {
   CheckIcon,
   PencilIcon,
@@ -424,13 +424,13 @@ export function ManageHymnalsDialog({
       // Success toast.
       let msg = `Imported "${result.name}" — ${result.imported} ${result.imported === 1 ? "song" : "songs"}`
       if (result.skipped > 0) msg += `, ${result.skipped} skipped`
-      toast.success(msg)
+      notify.success(msg)
 
       // Show first error + count as a secondary warning if any.
       if (result.errors.length > 0) {
         const first = result.errors[0]
         const extra = result.errors.length - 1
-        toast.warning(extra > 0 ? `${first} (+${extra} more)` : first)
+        notify.warn(extra > 0 ? `${first} (+${extra} more)` : first)
       }
 
       // Reload hymnal list and switch selection to the newly imported hymnal.
@@ -453,7 +453,7 @@ export function ManageHymnalsDialog({
         })
         await afterImport(result)
       } catch (err) {
-        toast.error(String(err))
+        notify.error(String(err))
       } finally {
         setBusy(false)
       }
@@ -470,7 +470,7 @@ export function ManageHymnalsDialog({
         })
         await afterImport(result)
       } catch (err) {
-        toast.error(String(err))
+        notify.error(String(err))
       } finally {
         setBusy(false)
       }
@@ -488,7 +488,7 @@ export function ManageHymnalsDialog({
         })
         await afterImport(result)
       } catch (err) {
-        toast.error(String(err))
+        notify.error(String(err))
       } finally {
         setBusy(false)
       }
@@ -501,10 +501,10 @@ export function ManageHymnalsDialog({
       setBusy(true)
       try {
         await invoke("rename_hymnal", { slug, name })
-        toast.success(`Renamed to "${name}"`)
+        notify.success(`Renamed to "${name}"`)
         await loadHymnals()
       } catch (err) {
-        toast.error(String(err))
+        notify.error(String(err))
       } finally {
         setBusy(false)
       }
@@ -518,7 +518,7 @@ export function ManageHymnalsDialog({
         setBusy(true)
         try {
           await invoke("delete_hymnal", { slug })
-          toast.success(`Deleted "${name}"`)
+          notify.success(`Deleted "${name}"`)
           await loadHymnals()
           // If the deleted hymnal was selected, fall back to "sda" and run a
           // fresh empty-query browse of the newly-selected hymnal.
@@ -531,7 +531,7 @@ export function ManageHymnalsDialog({
             await search("")
           }
         } catch (err) {
-          toast.error(String(err))
+          notify.error(String(err))
         } finally {
           setBusy(false)
         }

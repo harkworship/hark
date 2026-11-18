@@ -1,4 +1,4 @@
-import { useRef, useEffect, type ReactNode } from "react"
+import { useRef, type ReactNode } from "react"
 import { CanvasVerse } from "@/components/ui/canvas-verse"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { CountdownView } from "@/components/broadcast/countdown-view"
@@ -10,6 +10,7 @@ import type { BroadcastTheme, VerseRenderData, MediaItem, Slide, CountdownState 
 import type { TransitionSpec } from "@/types/transition"
 import { objectFitOf } from "@/types/media"
 import { nativeLoop, reachedOut, seekToStart, trimStart } from "@/lib/media-trim"
+import { useVideoSync } from "@/hooks/use-video-sync"
 import { buildStartDelaySeconds } from "@/lib/transition"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions } from "@/stores/schedule-store"
@@ -96,11 +97,6 @@ export function StagePreview({
         <CountdownView
           countdown={countdown}
           theme={theme}
-          onReachZero={
-            reportProgress && countdown.onZero === "black"
-              ? () => useBroadcastStore.getState().stopCountdown()
-              : undefined
-          }
           className="h-full w-full"
         />
       </div>
@@ -176,11 +172,6 @@ function stageFrame({
           <CountdownView
             countdown={countdown}
             theme={theme}
-            onReachZero={
-              reportProgress && countdown.onZero === "black"
-                ? () => useBroadcastStore.getState().stopCountdown()
-                : undefined
-            }
             className="h-full w-full"
           />
         </div>
@@ -261,25 +252,7 @@ function PreviewVideo({
 }) {
   const videoRef = useRef<HTMLVideoElement>(null)
 
-  useEffect(() => {
-    const v = videoRef.current
-    if (!v) return
-    if (media.paused) v.pause()
-    else void v.play().catch(() => {})
-  }, [media.paused])
-
-  useEffect(() => {
-    const v = videoRef.current
-    if (!v || media.restartToken === undefined) return
-    v.currentTime = trimStart(media)
-    if (!media.paused) void v.play().catch(() => {})
-  }, [media.restartToken, media.paused, media])
-
-  useEffect(() => {
-    const v = videoRef.current
-    if (!v || media.seekToken === undefined) return
-    v.currentTime = media.seekTime ?? 0
-  }, [media.seekToken, media.seekTime])
+  useVideoSync(videoRef, media, false)
 
   // The on-end behavior (shared by the native `ended` event and the trimmed
   // out-point). Only the live Program monitor (`reportProgress`) drives it.

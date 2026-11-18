@@ -3,22 +3,17 @@
     reason = "Tauri command extractors require pass-by-value"
 )]
 
-//! Live output (projector) — reimagined flow.
+//! Live output and stage display windows.
 //!
-//! Design goals (replaces the old separate `broadcast-output.html` window +
-//! frontend→frontend event push, which 404'd and raced):
+//! Rust holds the current content. The control window pushes it with
+//! [`set_live_output`], and every window gets `live-output-changed`. A window
+//! that opens later pulls the current value with [`get_live_output`], so it
+//! renders at once without a handshake.
 //!
-//! * **Single source of truth in Rust.** The control UI pushes the current
-//!   `{ theme, verse }` JSON via [`set_live_output`]; we store it and broadcast
-//!   `live-output-changed` to every window. A freshly-opened output window pulls
-//!   the current value via [`get_live_output`] so it renders immediately with no
-//!   handshake/timing race.
-//! * **Output is a route in the main app.** The window loads `index.html?view=output`
-//!   — the same proven entry the main window uses — so there is no separate HTML
-//!   file whose URL can fail to resolve.
-//! * **Fullscreen toggle.** [`show_live_output`] opens a borderless fullscreen
-//!   window on the chosen monitor (primary by default); [`hide_live_output`] hides
-//!   it (kept alive for instant re-show).
+//! Both windows are declared in `tauri.conf.json` and load their own small
+//! entries, `output.html` and `stage.html`. [`show_live_output`] covers the
+//! chosen monitor with a borderless window, and [`hide_live_output`] hides it
+//! but keeps it alive so showing it again is instant.
 
 use std::sync::Mutex;
 

@@ -12,7 +12,7 @@ import {
   Trash2Icon,
   StarIcon,
 } from "lucide-react"
-import { toast } from "sonner"
+import { notify } from "@/engine/notify"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
@@ -133,7 +133,7 @@ export function PresentationThemeDesigner() {
           className="bg-primary text-primary-foreground hover:bg-primary/80"
           onClick={() => {
             store.saveThemeDesigner()
-            toast.success(willOverwrite ? "Theme updated" : "Theme saved")
+            notify.success(willOverwrite ? "Theme updated" : "Theme saved")
           }}
           title={willOverwrite ? "Overwrite this theme" : "Save as a new theme (built-ins can't be overwritten)"}
         >

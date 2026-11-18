@@ -10,6 +10,8 @@ import type { TransitionSpec } from "@/types/transition"
 import { buildStartDelaySeconds } from "@/lib/transition"
 import { objectFitOf } from "@/types/media"
 import { nativeLoop, reachedOut, seekToStart, trimStart } from "@/lib/media-trim"
+import { useVideoSync } from "@/hooks/use-video-sync"
+import { hideSelf } from "@/lib/screens"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { CountdownView } from "@/components/broadcast/countdown-view"
 import {
@@ -42,9 +44,9 @@ function isVerseLive(p: LivePayload | null): boolean {
 /**
  * Fullscreen projector/live-output view.
  *
- * Renders inside the SAME app entry (`index.html?view=output`) and gets its
- * content from the Rust backend (the single source of truth): it PULLs the
- * current payload via `get_live_output`, then subscribes to `live-output-changed`.
+ * Loads from its own entry, `output.html`. The Rust backend owns the content.
+ * The view pulls the current payload with `get_live_output`, then follows
+ * `live-output-changed`.
  *
  * Each payload is rendered as ONE keyed frame inside {@link TransitionCompositor};
  * when the content key changes, the old frame animates out (keeping its painted
@@ -103,9 +105,9 @@ export function LiveOutputView() {
       apply(e.payload ?? null)
     })
 
-    // Esc hides the output (handy when it covers the operator's only screen).
+    // Esc hides the output, for when it covers the operator's only screen.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") void invoke("hide_live_output").catch(() => {})
+      if (e.key === "Escape") hideSelf("live")
     }
     window.addEventListener("keydown", onKey)
 
@@ -244,30 +246,7 @@ function BlackFrame() {
 function OutputMedia({ media }: { media: MediaItem }) {
   const videoRef = useRef<HTMLVideoElement>(null)
 
-  useEffect(() => {
-    const v = videoRef.current
-    if (!v) return
-    if (media.paused) v.pause()
-    else void v.play().catch(() => {})
-  }, [media.paused])
-
-  useEffect(() => {
-    const v = videoRef.current
-    if (!v || media.restartToken === undefined) return
-    v.currentTime = trimStart(media)
-    if (!media.paused) void v.play().catch(() => {})
-  }, [media.restartToken, media.paused, media])
-
-  useEffect(() => {
-    const v = videoRef.current
-    if (!v || media.seekToken === undefined) return
-    v.currentTime = media.seekTime ?? 0
-  }, [media.seekToken, media.seekTime])
-
-  useEffect(() => {
-    const v = videoRef.current
-    if (v) v.volume = media.volume ?? 1
-  }, [media.volume])
+  useVideoSync(videoRef, media, true)
 
   // Keep playback within [inPoint, outPoint]; loop the trimmed segment ourselves.
   const onTimeUpdate = () => {

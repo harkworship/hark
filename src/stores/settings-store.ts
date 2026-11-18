@@ -17,7 +17,6 @@ interface SettingsState {
   autoTake: boolean
   confidenceThreshold: number
   cooldownMs: number
-  onboardingComplete: boolean
   sttProvider: SttProvider
   /** Opt-in: write each session's final transcript fragments to disk
    *  (App Data/transcripts) as raw material for detection tuning. */
@@ -44,7 +43,6 @@ interface SettingsState {
   setAutoTake: (auto: boolean) => void
   setConfidenceThreshold: (threshold: number) => void
   setCooldownMs: (ms: number) => void
-  setOnboardingComplete: (complete: boolean) => void
   setSttProvider: (provider: SttProvider) => void
   setSaveTranscripts: (save: boolean) => void
   setDefaultTransition: (transition: TransitionSpec) => void
@@ -64,7 +62,6 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   autoTake: false,
   confidenceThreshold: 0.8,
   cooldownMs: 2500,
-  onboardingComplete: false,
   sttProvider: "whisper",
   saveTranscripts: false,
   defaultTransition: DEFAULT_TRANSITION,
@@ -82,7 +79,6 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setAutoTake: (autoTake) => set({ autoTake }),
   setConfidenceThreshold: (confidenceThreshold) => set({ confidenceThreshold }),
   setCooldownMs: (cooldownMs) => set({ cooldownMs }),
-  setOnboardingComplete: (onboardingComplete) => set({ onboardingComplete }),
   setSttProvider: (sttProvider) => set({ sttProvider }),
   setSaveTranscripts: (saveTranscripts) => set({ saveTranscripts }),
   setDefaultTransition: (defaultTransition) => set({ defaultTransition }),
@@ -108,7 +104,6 @@ const PERSISTED_KEYS = [
   "autoTake",
   "confidenceThreshold",
   "cooldownMs",
-  "onboardingComplete",
   "sttProvider",
   "saveTranscripts",
   "defaultTransition",

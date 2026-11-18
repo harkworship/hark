@@ -1,55 +1,64 @@
-import * as React from "react"
-
+import type { ComponentProps } from "react"
+import { useAudioStore } from "@/stores/audio-store"
 import { cn } from "@/lib/utils"
 
-const BAR_COLORS = [
-  "bg-confidence-high",
-  "bg-confidence-high",
-  "bg-confidence-high",
-  "bg-confidence-high",
-  "bg-confidence-mid",
-  "bg-confidence-low",
+const LIT = [
+  "data-lit:bg-confidence-high",
+  "data-lit:bg-confidence-high",
+  "data-lit:bg-confidence-high",
+  "data-lit:bg-confidence-high",
+  "data-lit:bg-confidence-mid",
+  "data-lit:bg-confidence-low",
 ] as const
 
-function LevelMeter({
-  className,
-  level,
-  bars = 4,
-  ...props
-}: React.ComponentProps<"div"> & {
-  level: number
-  bars?: number
-}) {
-  const scaled = Math.min(level / 0.25, 1)
-  const curved = Math.pow(scaled, 0.4)
-  const litCount = Math.round(curved * bars)
+/** RMS of 0.25 fills the meter. The curve lifts quiet speech. */
+function litBars(rms: number, bars: number): number {
+  return Math.round(Math.pow(Math.min(rms / 0.25, 1), 0.4) * bars)
+}
+
+/**
+ * Microphone level. Audio levels arrive many times a second, so the meter
+ * subscribes to the store itself and flips attributes on its bars instead of
+ * re-rendering.
+ */
+function LevelMeter({ className, bars = 4, ...props }: ComponentProps<"div"> & { bars?: number }) {
+  const bind = (el: HTMLDivElement | null) => {
+    if (!el) return
+    const spans = Array.from(el.children) as HTMLElement[]
+    let shown = -1
+    const paint = (rms: number) => {
+      const lit = litBars(rms, bars)
+      if (lit === shown) return
+      shown = lit
+      el.setAttribute("aria-valuenow", String(Math.round((lit / bars) * 100)))
+      spans.forEach((s, i) => s.toggleAttribute("data-lit", i < lit))
+    }
+    paint(useAudioStore.getState().level.rms)
+    return useAudioStore.subscribe((s) => paint(s.level.rms))
+  }
 
   return (
     <div
+      ref={bind}
       data-slot="level-meter"
       className={cn("flex items-end gap-px", className)}
       role="meter"
-      aria-valuenow={Math.round(curved * 100)}
+      aria-valuenow={0}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-label="Microphone level"
       {...props}
     >
-      {Array.from({ length: bars }, (_, i) => {
-        const active = i < litCount
-        const color = BAR_COLORS[Math.min(i, BAR_COLORS.length - 1)]
-
-        return (
-          <span
-            key={i}
-            className={cn(
-              "w-0.75 rounded-sm transition-[background-color] duration-75",
-              active ? color : "bg-muted-foreground/15"
-            )}
-            style={{ height: `${6 + i * 2.5}px` }}
-          />
-        )
-      })}
+      {Array.from({ length: bars }, (_, i) => (
+        <span
+          key={i}
+          className={cn(
+            "w-0.75 rounded-sm bg-muted-foreground/15 transition-[background-color] duration-75",
+            LIT[Math.min(i, LIT.length - 1)],
+          )}
+          style={{ height: `${6 + i * 2.5}px` }}
+        />
+      ))}
     </div>
   )
 }

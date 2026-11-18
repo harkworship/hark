@@ -33,3 +33,44 @@ export function seekToStart(v: HTMLVideoElement, media: MediaItem): void {
 export function reachedOut(v: HTMLVideoElement, media: MediaItem): boolean {
   return media.outPoint != null && v.currentTime >= media.outPoint
 }
+
+/** What a video element last applied, so only real changes touch it. */
+interface Applied {
+  paused?: boolean
+  restartToken?: number
+  seekToken?: number
+  volume?: number
+}
+
+/**
+ * Bring a mounted video in line with its media settings. Only fields that
+ * changed since the last call act, so a volume change never re-seeks and a
+ * pause never rewinds. Tokens present at mount were already handled by
+ * whoever sent them, so they do not fire again.
+ */
+export function syncVideo(v: HTMLVideoElement, media: MediaItem, applied: Applied | null, withVolume: boolean): Applied {
+  const first = applied === null
+  const prev = applied ?? { restartToken: media.restartToken, seekToken: media.seekToken }
+
+  if (first || media.paused !== prev.paused) {
+    if (media.paused) v.pause()
+    else void v.play().catch(() => {})
+  }
+  if (media.restartToken !== prev.restartToken && media.restartToken !== undefined) {
+    v.currentTime = trimStart(media)
+    if (!media.paused) void v.play().catch(() => {})
+  }
+  if (media.seekToken !== prev.seekToken && media.seekToken !== undefined) {
+    v.currentTime = media.seekTime ?? 0
+  }
+  if (withVolume && (first || media.volume !== prev.volume)) {
+    v.volume = media.volume ?? 1
+  }
+
+  return {
+    paused: media.paused,
+    restartToken: media.restartToken,
+    seekToken: media.seekToken,
+    volume: media.volume,
+  }
+}

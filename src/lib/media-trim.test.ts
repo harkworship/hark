@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest"
-import { trimStart, nativeLoop, reachedOut } from "@/lib/media-trim"
+import { describe, it, expect, vi } from "vitest"
+import { trimStart, nativeLoop, reachedOut, syncVideo } from "@/lib/media-trim"
 import type { MediaItem } from "@/types"
 
 function video(patch: Partial<MediaItem> = {}): MediaItem {
@@ -36,5 +36,41 @@ describe("media-trim", () => {
     expect(reachedOut(fakeEl(5), video({ outPoint: 8 }))).toBe(false)
     expect(reachedOut(fakeEl(8), video({ outPoint: 8 }))).toBe(true)
     expect(reachedOut(fakeEl(9), video({ outPoint: 8 }))).toBe(true)
+  })
+})
+
+describe("syncVideo", () => {
+  const video = () => {
+    const v = { currentTime: 12, volume: 1, play: vi.fn(() => Promise.resolve()), pause: vi.fn() }
+    return v as unknown as HTMLVideoElement & { play: ReturnType<typeof vi.fn>; pause: ReturnType<typeof vi.fn> }
+  }
+  const base = { id: "m", kind: "video", src: "x.mp4", name: "x", loop: false, mute: false } as unknown as MediaItem
+
+  it("does not replay a restart that happened before mount", () => {
+    const v = video()
+    syncVideo(v, { ...base, restartToken: 3 }, null, true)
+    expect(v.currentTime).toBe(12)
+  })
+
+  it("does not rewind when only the volume or pause changes after a restart", () => {
+    const v = video()
+    let applied = syncVideo(v, base, null, true)
+    applied = syncVideo(v, { ...base, restartToken: 1 }, applied, true)
+    expect(v.currentTime).toBe(0)
+    v.currentTime = 40
+    applied = syncVideo(v, { ...base, restartToken: 1, volume: 0.5 }, applied, true)
+    syncVideo(v, { ...base, restartToken: 1, volume: 0.5, paused: true }, applied, true)
+    expect(v.currentTime).toBe(40)
+    expect(v.volume).toBe(0.5)
+    expect(v.pause).toHaveBeenCalled()
+  })
+
+  it("restarts at the in-point and seeks on a new seek token", () => {
+    const v = video()
+    let applied = syncVideo(v, { ...base, inPoint: 5 }, null, false)
+    applied = syncVideo(v, { ...base, inPoint: 5, restartToken: 1 }, applied, false)
+    expect(v.currentTime).toBe(5)
+    syncVideo(v, { ...base, inPoint: 5, restartToken: 1, seekToken: 1, seekTime: 30 }, applied, false)
+    expect(v.currentTime).toBe(30)
   })
 })

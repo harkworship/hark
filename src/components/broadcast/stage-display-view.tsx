@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
+import { hideSelf } from "@/lib/screens"
 import type { BroadcastTheme, CountdownState, VerseRenderData } from "@/types/broadcast"
 import type { MediaItem, Slide, TextElement } from "@/types"
 import { wrapText } from "@/lib/verse-renderer"
@@ -58,10 +59,10 @@ const clockText = (now: number) =>
   new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
 
 /**
- * Stage display (confidence monitor): the current content BIG, the next slide
- * preview, a live clock, and an operator message. Loads as `?view=stage` in its
- * own pre-declared window; pulls current state from the Rust backend
- * (`get_live_output` + `get_stage_data`), then follows the change events.
+ * Stage display, the confidence monitor. Shows the current content large, the
+ * next slide, a clock and an operator message. Loads from `stage.html` in its
+ * own pre-declared window, pulls state with `get_live_output` and
+ * `get_stage_data`, then follows the change events.
  *
  * A hidden canvas mirrors the same text so the existing NDI capturer can stream
  * it as the "stage" NDI source (the DOM itself isn't capturable).
@@ -177,9 +178,9 @@ export function StageDisplayView() {
       drawStage()
     })
 
-    // Esc hides the stage display (handy when it covers the operator's screen).
+    // Esc hides the stage display, for when it covers the operator's screen.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") void invoke("hide_stage_display").catch(() => {})
+      if (e.key === "Escape") hideSelf("stage")
     }
     window.addEventListener("keydown", onKey)
 

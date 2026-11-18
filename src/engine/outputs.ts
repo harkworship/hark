@@ -1,0 +1,51 @@
+import { invoke } from "@tauri-apps/api/core"
+import { useBroadcastStore } from "@/stores"
+import { useOutputStore } from "@/stores/output-store"
+import { commands, HIDDEN, type Screen } from "@/lib/screens"
+import { on } from "./tauri"
+
+function setOpen(screen: Screen, open: boolean) {
+  useOutputStore.setState(screen === "live" ? { outputOpen: open } : { stageOpen: open })
+}
+
+function isOpen(screen: Screen) {
+  const s = useOutputStore.getState()
+  return screen === "live" ? s.outputOpen : s.stageOpen
+}
+
+async function show(screen: Screen) {
+  const s = useOutputStore.getState()
+  await invoke(commands[screen].show, {
+    monitorIndex: screen === "live" ? s.monitorIndex : s.stageMonitorIndex,
+  })
+  // The window pulls state when it loads. Push once more so it is in sync
+  // the moment it appears.
+  if (screen === "live") useBroadcastStore.getState().syncProgramToOutput()
+  setOpen(screen, true)
+}
+
+async function hide(screen: Screen) {
+  await invoke(commands[screen].hide)
+  setOpen(screen, false)
+}
+
+/** Ask the backend which windows are showing. */
+function refresh() {
+  for (const screen of ["live", "stage"] as const) {
+    void invoke<boolean>(commands[screen].isOpen)
+      .then((open) => setOpen(screen, open))
+      .catch(() => {})
+  }
+}
+
+export const outputs = {
+  show,
+  hide,
+  refresh,
+  toggle: (screen: Screen) => (isOpen(screen) ? hide(screen) : show(screen)).catch(() => {}),
+}
+
+export function startOutputEvents(): () => void {
+  refresh()
+  return on<Screen>(HIDDEN, (screen) => setOpen(screen, false))
+}

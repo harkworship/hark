@@ -1,0 +1,54 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(() => Promise.resolve(() => {})),
+  emit: vi.fn(() => Promise.resolve()),
+}))
+
+import { useBroadcastStore } from "@/stores"
+import { startCountdownWatch } from "./countdown"
+import type { CountdownState } from "@/types"
+
+const countdown = (onZero: CountdownState["onZero"], inMs: number): CountdownState => ({
+  endsAtEpochMs: Date.now() + inMs,
+  message: "",
+  onZero,
+})
+
+describe("countdown watch", () => {
+  let stop: () => void
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    useBroadcastStore.setState({ programCountdown: null })
+    stop = startCountdownWatch()
+  })
+
+  afterEach(() => {
+    stop()
+    vi.useRealTimers()
+  })
+
+  it("clears a black-at-zero countdown when it ends", () => {
+    useBroadcastStore.setState({ programCountdown: countdown("black", 5000) })
+    vi.advanceTimersByTime(4999)
+    expect(useBroadcastStore.getState().programCountdown).not.toBeNull()
+    vi.advanceTimersByTime(1)
+    expect(useBroadcastStore.getState().programCountdown).toBeNull()
+  })
+
+  it("leaves hold and message countdowns on screen", () => {
+    useBroadcastStore.setState({ programCountdown: countdown("hold", 1000) })
+    vi.advanceTimersByTime(2000)
+    expect(useBroadcastStore.getState().programCountdown).not.toBeNull()
+  })
+
+  it("does not clear a countdown that replaced the one it armed for", () => {
+    useBroadcastStore.setState({ programCountdown: countdown("black", 1000) })
+    const next = countdown("hold", 1000)
+    useBroadcastStore.setState({ programCountdown: next })
+    vi.advanceTimersByTime(2000)
+    expect(useBroadcastStore.getState().programCountdown).toBe(next)
+  })
+})

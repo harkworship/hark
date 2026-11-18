@@ -1,7 +1,7 @@
 import { useCallback } from "react"
 import { invoke, convertFileSrc } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
-import { toast } from "sonner"
+import { notify } from "@/engine/notify"
 import { useMediaStore } from "@/stores/media-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import type { ImportedMediaFile, MediaItem } from "@/types"
@@ -88,7 +88,7 @@ export function useMedia() {
     const allowed = media.filter((f) => f.size <= DROP_MAX_BYTES)
     if (oversized.length > 0) {
       const names = oversized.map((f) => f.name).join(", ")
-      toast.error(
+      notify.error(
         `Too large to drop (${names}). Use Import to add ${
           oversized.length > 1 ? "these files" : "this file"
         }.`,

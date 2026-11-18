@@ -4,8 +4,8 @@ import { scheduleActions } from "@/stores/schedule-store"
 import type { Translation, Book, Verse, CrossReference } from "@/types"
 import type { SemanticSearchResult } from "@/types/detection"
 
-// Stable action functions that use getState() instead of closing over the store.
-// This prevents the infinite re-render loop caused by useCallback deps changing every render.
+// Plain functions over getState(), so components can call them without
+// listing them as effect dependencies.
 
 async function loadTranslations() {
   const translations = await invoke<Translation[]>("list_translations")
@@ -20,19 +20,32 @@ async function loadBooks(translationId?: number) {
   return books
 }
 
-async function loadChapter(
-  bookNumber: number,
-  chapter: number,
-  translationId?: number
-) {
+const chapterRequests = new Map<string, Promise<Verse[]>>()
+
+/**
+ * Load a chapter into the store. A chapter already showing is not fetched
+ * again, and concurrent calls for the same chapter share one request.
+ */
+function loadChapter(bookNumber: number, chapter: number, translationId?: number): Promise<Verse[]> {
   const id = translationId ?? useBibleStore.getState().activeTranslationId
-  const verses = await invoke<Verse[]>("get_chapter", {
-    translationId: id,
-    bookNumber,
-    chapter,
-  })
-  useBibleStore.getState().setCurrentChapter(verses)
-  return verses
+  const shown = useBibleStore.getState().currentChapter
+  const head = shown[0]
+  if (head && head.translation_id === id && head.book_number === bookNumber && head.chapter === chapter) {
+    return Promise.resolve(shown)
+  }
+
+  const key = `${id}:${bookNumber}:${chapter}`
+  const pending = chapterRequests.get(key)
+  if (pending) return pending
+
+  const request = invoke<Verse[]>("get_chapter", { translationId: id, bookNumber, chapter })
+    .then((verses) => {
+      useBibleStore.getState().setCurrentChapter(verses)
+      return verses
+    })
+    .finally(() => chapterRequests.delete(key))
+  chapterRequests.set(key, request)
+  return request
 }
 
 async function fetchVerse(

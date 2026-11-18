@@ -26,7 +26,7 @@
       {
         "label": "live-output",
         "title": "Hark Live Output",
-        "url": "index.html?view=output",
+        "url": "output.html",
         "width": 1280,
         "height": 720,
         "visible": false,
@@ -38,7 +38,7 @@
       {
         "label": "stage-display",
         "title": "Hark Stage Display",
-        "url": "index.html?view=stage",
+        "url": "stage.html",
         "width": 1280,
         "height": 720,
         "visible": false,

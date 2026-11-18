@@ -123,15 +123,17 @@ export function SearchPanel() {
     [chapterKey],
   )
 
-  // Load initial data and default to Genesis 1:1
+  // Load the lists, then open where the operator left off (Genesis 1:1 the
+  // first time). The panel remounts when the layout changes.
   useEffect(() => {
     bibleActions.loadTranslations().catch(console.error)
     bibleActions.loadBooks().then(() => {
-      useBibleStore.getState().setPendingNavigation({
-        bookNumber: 1,
-        chapter: 1,
-        verse: 1,
-      })
+      const last = useBibleStore.getState().selectedVerse
+      useBibleStore.getState().setPendingNavigation(
+        last
+          ? { bookNumber: last.book_number, chapter: last.chapter, verse: last.verse }
+          : { bookNumber: 1, chapter: 1, verse: 1 },
+      )
     }).catch(console.error)
   }, [])
 
@@ -313,7 +315,6 @@ export function SearchPanel() {
 
   // Context search — hybrid backend (vector + FTS5 BM25) as primary,
   // Fuse.js fallback when semantic model is not loaded.
-  const contextDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const contextSearchRequestIdRef = useRef(0)
 
   const runContextSearch = useCallback(async (query: string, translationId: number) => {
@@ -340,31 +341,20 @@ export function SearchPanel() {
 
   const handleContextSearch = useCallback((query: string) => {
     setContextQuery(query)
-    if (contextDebounceRef.current) clearTimeout(contextDebounceRef.current)
-    if (query.length >= 5) {
-      const translationId = useBibleStore.getState().activeTranslationId
-      contextDebounceRef.current = setTimeout(() => {
-        runContextSearch(query, translationId).catch(console.error)
-      }, 280)
-    } else {
+    if (query.length < 5) {
       contextSearchRequestIdRef.current += 1
       useBibleStore.getState().setSemanticResults([])
     }
-  }, [runContextSearch])
+  }, [])
 
+  // One debounced search per settled query, tab or translation.
   useEffect(() => {
     if (activeTab !== "context" || contextQuery.length < 5) return
-    if (contextDebounceRef.current) clearTimeout(contextDebounceRef.current)
-    contextDebounceRef.current = setTimeout(() => {
+    const timer = setTimeout(() => {
       runContextSearch(contextQuery, activeTranslationId).catch(console.error)
-    }, 120)
+    }, 280)
+    return () => clearTimeout(timer)
   }, [activeTranslationId, activeTab, contextQuery, runContextSearch])
-
-  useEffect(() => {
-    return () => {
-      if (contextDebounceRef.current) clearTimeout(contextDebounceRef.current)
-    }
-  }, [])
 
   // Derive autocomplete suggestion during render (no setState cascading)
   const autocompleteResult = useMemo(
@@ -373,17 +363,19 @@ export function SearchPanel() {
   )
   const quickSuggestion = autocompleteResult.suggestion
 
-  // Side effects only: navigation + verse loading
-  useEffect(() => {
-    const result = autocompleteResult
-
-    if (result.matchedBook && result.chapter && result.verse) {
+  // A complete reference jumps the Bible panel there. This runs on typing
+  // only, so a translation change never re-navigates to stale input.
+  const changeQuickInput = useCallback(
+    (next: string) => {
+      setQuickInput(next)
+      const result = getAutocompleteSuggestion(next, books)
+      if (!result.matchedBook || !result.chapter || !result.verse) return
       useBibleStore.getState().setPendingNavigation({
         bookNumber: result.matchedBook.book_number,
         chapter: result.chapter,
-        verse: result.verse
+        verse: result.verse,
       })
-
+      // Navigation focuses the panel. Hand focus back to the box.
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
           if (quickInputRef.current && document.activeElement !== quickInputRef.current) {
@@ -391,19 +383,30 @@ export function SearchPanel() {
           }
         })
       })
-    }
+    },
+    [books],
+  )
 
-    if ((result.stage === "chapter" || result.stage === "verse") && result.matchedBook && result.chapter) {
-      invoke<Verse[]>("get_chapter", {
-        translationId: activeTranslationId,
-        bookNumber: result.matchedBook.book_number,
-        chapter: result.chapter
-      }).then(verses => {
-        setQuickVersesList(verses)
-        setShowQuickVerses(true)
-      }).catch(console.error)
+  // The verse list under the box follows the typed chapter and the translation.
+  const quickBook = autocompleteResult.matchedBook?.book_number
+  const quickChapter = autocompleteResult.chapter
+  const quickStage = autocompleteResult.stage
+  useEffect(() => {
+    if ((quickStage !== "chapter" && quickStage !== "verse") || !quickBook || !quickChapter) return
+    let stale = false
+    invoke<Verse[]>("get_chapter", {
+      translationId: activeTranslationId,
+      bookNumber: quickBook,
+      chapter: quickChapter,
+    }).then((verses) => {
+      if (stale) return
+      setQuickVersesList(verses)
+      setShowQuickVerses(true)
+    }).catch(console.error)
+    return () => {
+      stale = true
     }
-  }, [autocompleteResult, activeTranslationId])
+  }, [quickBook, quickChapter, quickStage, activeTranslationId])
 
   // Derive dropdown visibility: only show when autocomplete stage is chapter/verse
   const shouldShowVerseDropdown = showQuickVerses
@@ -414,7 +417,7 @@ export function SearchPanel() {
     if ((e.key === "Tab" || e.key === "ArrowRight") && quickSuggestion && quickSuggestion !== quickInput) {
       e.preventDefault()
       const nextInput = getTabNavigationResult(quickInput, quickSuggestion)
-      setQuickInput(nextInput)
+      changeQuickInput(nextInput)
       return
     }
 
@@ -455,7 +458,7 @@ export function SearchPanel() {
       setShowQuickVerses(false)
       return
     }
-  }, [quickInput, quickSuggestion, books, quickVersesList, activeTranslationId])
+  }, [quickInput, quickSuggestion, books, quickVersesList, activeTranslationId, changeQuickInput])
 
   const handleQuickVerseClick = useCallback((verse: Verse) => {
     useBibleStore.getState().setPendingNavigation({
@@ -480,7 +483,6 @@ export function SearchPanel() {
         <div className="flex items-center gap-1 px-3 py-1.5">
           
           <button
-            data-tour="book-search"
             onClick={() => setActiveTab("book")}
             className={cn(
               "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
@@ -493,7 +495,6 @@ export function SearchPanel() {
             Book search
           </button>
           <button
-            data-tour="context-search"
             onClick={() => {
               setActiveTab("context")
               setContextQuery("")
@@ -563,9 +564,8 @@ export function SearchPanel() {
               {/* Actual input */}
               <Input
                 ref={quickInputRef}
-                data-tour="quick-nav"
                 value={quickInput}
-                onChange={(e) => setQuickInput(e.target.value)}
+                onChange={(e) => changeQuickInput(e.target.value)}
                 onKeyDown={handleQuickKeyDown}
                 placeholder="Type: J → John 3:16"
                 className={cn(
