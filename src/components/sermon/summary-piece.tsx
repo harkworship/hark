@@ -84,7 +84,7 @@ export function SummaryPiece() {
   return (
     <div
       data-slot="summary-piece"
-      className="@container flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-card"
+      className="@container flex min-h-0 flex-col overflow-hidden rounded-lg border border-card-edge bg-card"
     >
       <div className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-3">
         <h2 className="text-sm font-semibold text-text">Sermon summary</h2>
