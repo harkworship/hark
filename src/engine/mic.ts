@@ -53,7 +53,8 @@ let staleStart = false
 /** A new mic choice, or the default mic going away, while Hark is listening. */
 function micChanged(): void {
   if (useTranscriptStore.getState().isTranscribing) void restartListening()
-  else if (transcription.starting()) staleStart = true
+  // A start waiting on a stop has not read the mic yet.
+  else if (transcription.starting() && !transcription.stopping()) staleStart = true
 }
 
 /**
@@ -179,8 +180,14 @@ async function restartListening(): Promise<void> {
   const test = transcription.testOnly()
   const stopping = transcription.stop()
   const stopped = transcription.session()
-  await stopping
-  restarting = false
+  try {
+    await stopping
+  } catch {
+    // The stop failed, so it is unclear what is listening. Start nothing.
+    return
+  } finally {
+    restarting = false
+  }
   if (transcription.session() !== stopped) return
   if (test && !useMicTest.getState().ownsListening) return
   await (test ? transcription.startTest() : transcription.resume())

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
+import { useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { startRemote } from "./remote"
 
@@ -100,11 +101,15 @@ describe("remote control switches", () => {
     useSettingsDialogStore.setState({ isOpen: false, activeSection: "audio" })
   })
 
+  /** Each server start gets the next run number, as the backend gives it. */
+  let runs = 0
+  const started = (port: number) => ({ port, generation: ++runs })
+
   function answer(overrides: Record<string, () => unknown> = {}) {
     mockInvoke.mockImplementation((cmd: string) => {
       if (cmd in overrides) return Promise.resolve().then(overrides[cmd])
-      if (cmd === "start_http") return Promise.resolve(8080)
-      if (cmd === "start_osc") return Promise.resolve(8000)
+      if (cmd === "start_http") return Promise.resolve(started(8080))
+      if (cmd === "start_osc") return Promise.resolve(started(8000))
       if (cmd === "get_remote_address") return Promise.resolve(address)
       return Promise.resolve(undefined)
     })
@@ -175,7 +180,7 @@ describe("remote control switches", () => {
   })
 
   it("reports the ports the backend chose when the usual ones are taken", async () => {
-    answer({ start_http: () => 51234, start_osc: () => 51235 })
+    answer({ start_http: () => started(51234), start_osc: () => started(51235) })
     const stop = startRemote()
     useSettingsStore.setState({ remoteControl: true, oscControl: true })
     await flush()
@@ -279,11 +284,16 @@ describe("remote control switches", () => {
     stop()
   })
 
-  it("keeps a remote confidence between 0.80 and 1 and ignores one that is not finite", () => {
+  /** The backend emits a remote command, tagged with the server run it came through. */
+  const command = (name: string, data: string, transport: string, generation: number) =>
+    handlers.get(`remote:${name}`)!({ payload: { transport, generation, data } })
+
+  it("keeps a remote confidence between 0.80 and 1 and ignores one that is not finite", async () => {
     answer()
     const stop = startRemote()
-    useSettingsStore.setState({ confidenceThreshold: 0.9 })
-    const send = (raw: string) => handlers.get("remote:confidence")!({ payload: raw })
+    useSettingsStore.setState({ remoteControl: true, confidenceThreshold: 0.9 })
+    await flush()
+    const send = (raw: string) => command("confidence", raw, "http", runs)
 
     send('{"value":0.3}')
     expect(useSettingsStore.getState().confidenceThreshold).toBe(0.8)
@@ -291,6 +301,83 @@ describe("remote control switches", () => {
     expect(useSettingsStore.getState().confidenceThreshold).toBe(0.8)
     send('{"value":0.95}')
     expect(useSettingsStore.getState().confidenceThreshold).toBe(0.95)
+    stop()
+  })
+
+  it("ignores a Show the phone sent before its switch went off", async () => {
+    answer()
+    useScheduleStore.setState({ cuedItem: null })
+    useBroadcastStore.setState({ program: null, preview: { reference: "John 3:16", segments: [] } })
+    useRemoteStore.getState().clear()
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+    const phone = runs
+
+    // Off, with the server's last Show still on its way to the webview.
+    useSettingsStore.setState({ remoteControl: false })
+    command("show", "{}", "http", phone)
+    await flush()
+    command("show", "{}", "http", phone)
+    expect(useBroadcastStore.getState().program).toBeNull()
+    expect(useRemoteStore.getState().log).toEqual([])
+
+    // A server from an earlier run, or the other transport, does not count either.
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+    command("show", "{}", "http", phone)
+    command("show", "{}", "osc", runs)
+    expect(useBroadcastStore.getState().program).toBeNull()
+
+    // The phone server running now does.
+    command("show", "{}", "http", runs)
+    expect(useBroadcastStore.getState().program).toMatchObject({ reference: "John 3:16" })
+    stop()
+  })
+
+  it("leaves the switch on when a start that a later On replaced fails", async () => {
+    let failFirst: (error: string) => void = () => {}
+    let starts = 0
+    answer({
+      start_http: () =>
+        ++starts === 1
+          ? new Promise((_, reject) => (failFirst = reject))
+          : Promise.resolve(started(8080)),
+    })
+    const stop = startRemote()
+    // On, Off, On while the first start is still out.
+    useSettingsStore.setState({ remoteControl: true })
+    useSettingsStore.setState({ remoteControl: false })
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+    failFirst("port 8080 is in use")
+    await flush()
+    await flush()
+
+    expect(starts).toBe(2)
+    expect(settings().remoteControl).toBe(true)
+    expect(servers()).toMatchObject({ running: true, busy: false, error: null, httpPort: 8080 })
+    stop()
+  })
+
+  it("leaves the control pad switch on when a start that a later On replaced fails", async () => {
+    let starts = 0
+    answer({
+      start_osc: () => {
+        if (++starts === 1) throw "port 8000 is in use"
+        return started(8000)
+      },
+    })
+    const stop = startRemote()
+    useSettingsStore.setState({ oscControl: true })
+    useSettingsStore.setState({ oscControl: false })
+    useSettingsStore.setState({ oscControl: true })
+    await flush()
+    await flush()
+
+    expect(starts).toBe(2)
+    expect(settings().oscControl).toBe(true)
+    expect(servers()).toMatchObject({ oscBusy: false, oscError: null, oscPort: 8000 })
     stop()
   })
 

@@ -212,7 +212,7 @@ const COMMANDS: [string, string][] = [
   ["Show", "Put Preview on the room's screens."],
   ["Clear", "Take the verse off the room's screens."],
   ["Theme", "Switch the verse theme by name."],
-  ["Confidence", "Change how sure Hark must be that it heard a verse."],
+  ["Confidence", "Change how sure Hark must be that it heard a verse or hymn."],
 ]
 
 /** What remote devices can do, and the last commands they sent. */

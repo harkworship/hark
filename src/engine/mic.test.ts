@@ -265,6 +265,53 @@ describe("Test mic", () => {
     expect(sent("start_transcription").at(-1)?.[1]).toMatchObject({ session: test })
   })
 
+  it("keeps a test opened again after the first one closed before either reached the backend", async () => {
+    const releaseStart = holdStart()
+    const first = micTest.start()
+    held.set("stop_transcription", () => {})
+    const closing = micTest.stop()
+    releaseStart()
+    await first
+
+    // The stop has not been answered when the test opens again.
+    const second = micTest.start()
+    await tick()
+    held.get("stop_transcription")!()
+    await closing
+    await second
+
+    // The new test went to the backend after the stop, and the stop's reply left it alone.
+    const names = calls.map(([c]) => c)
+    expect(names.lastIndexOf("start_transcription")).toBeGreaterThan(
+      names.indexOf("stop_transcription"),
+    )
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    expect(transcription.testOnly()).toBe(true)
+    expect(useMicTest.getState()).toMatchObject({ open: true, ownsListening: true })
+  })
+
+  it("keeps a service word that arrives late out of the test, and in the transcript", async () => {
+    cleanups.push(startTranscriptionEvents())
+    await transcription.start()
+    const service = transcription.session()
+    hear("in the beginning")
+    await transcription.stop()
+
+    await micTest.start()
+    // The backend was slow to deliver the service's last words.
+    hear("was the word", service)
+    handlers.get("transcript_partial")!({
+      payload: { session: service, text: "and the word", is_final: false, confidence: 1 },
+    })
+    hear("testing one two")
+    const { from } = useMicTest.getState()
+    expect(words().slice(from)).toEqual(["testing one two"])
+    expect(useTranscriptStore.getState().currentPartial).toBe("")
+
+    await micTest.stop()
+    expect(words()).toEqual(["in the beginning", "was the word"])
+  })
+
   it("closes when the service start it opened during fails", async () => {
     const release = holdStart()
     const starting = transcription.start()
@@ -346,6 +393,62 @@ describe("mic watch", () => {
 
     expect(sent("start_transcription")).toHaveLength(1)
     expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+  })
+
+  it("starts the test fresh when it is closed and opened again while a mic change stops it", async () => {
+    cleanups.push(startMicWatch())
+    await micTest.start()
+
+    held.set("stop_transcription", () => {})
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    await micTest.stop()
+    const reopened = micTest.start()
+    expect(useMicTest.getState()).toMatchObject({ open: true, ownsListening: true })
+    // It waits for the stop, so it reads the mic chosen by then.
+    expect(sent("start_transcription")).toHaveLength(1)
+    held.get("stop_transcription")!()
+    await reopened
+    await tick()
+
+    expect(mics()).toEqual(["mic-1", "mic-2"])
+    expect(sent("start_transcription")[1]?.[1]).toMatchObject({ test: true })
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    expect(transcription.testOnly()).toBe(true)
+  })
+
+  it("stays off when a test opened again during a mic change closes before the stop returns", async () => {
+    cleanups.push(startMicWatch())
+    await micTest.start()
+
+    held.set("stop_transcription", () => {})
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    const firstStop = held.get("stop_transcription")!
+    held.delete("stop_transcription")
+    await micTest.stop()
+    const reopened = micTest.start()
+    await micTest.stop()
+    firstStop()
+    await reopened
+    await tick()
+
+    expect(sent("start_transcription")).toHaveLength(1)
+    expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+  })
+
+  it("still follows mic changes after a restart whose stop failed", async () => {
+    useSettingsDialogStore.setState({ isOpen: false })
+    cleanups.push(startMicWatch())
+    await transcription.start()
+
+    const stop = vi.spyOn(transcription, "stop").mockRejectedValueOnce(new Error("stop failed"))
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    await tick()
+    stop.mockRestore()
+    useSettingsStore.setState({ audioDeviceId: "mic-3" })
+    await tick()
+
+    expect(mics()).toEqual(["mic-1", "mic-3"])
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
   })
 
   it("restarts the test on the new mic, still as a test", async () => {

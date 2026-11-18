@@ -121,9 +121,9 @@ fn reserve_session(
     app_state: &mut AppState,
     session: u64,
 ) -> Result<(Arc<AtomicBool>, Arc<AtomicBool>), String> {
-    // A stop left for an older start that never came is no use any more, so
-    // the token goes either way.
-    if app_state.stt_stopped.take() == Some(session) {
+    // The frontend numbers sessions in order, so a stop for a session also
+    // covers every start sent before it.
+    if session <= app_state.stt_stopped_through {
         return Err("Transcription was stopped while starting".into());
     }
     if app_state.stt_active.load(Ordering::Relaxed) {
@@ -137,20 +137,28 @@ fn reserve_session(
     Ok((app_state.stt_active.clone(), app_state.audio_active.clone()))
 }
 
-/// Stop whatever is running, under the state lock. When `session` is not the
-/// one running, its start is still on its way here, so it is remembered and
-/// that start refuses to open the mic. Returns whether anything was running.
+/// Stop a session, under the state lock. Returns whether it was running.
+///
+/// With `session`, the stop covers every session up to that id: a start that
+/// has not reached the backend yet is refused when it arrives, and a running
+/// one stops. A stop sent before a newer start leaves the newer one running.
+/// Without `session`, as at boot, whatever runs stops and the stop record is
+/// cleared, because a reloaded webview numbers its sessions from 1 again.
 fn request_stop(app_state: &mut AppState, session: Option<u64>) -> bool {
     let running = app_state.stt_active.load(Ordering::Relaxed);
-    if let Some(session) = session {
-        if !running || app_state.stt_session != session {
-            app_state.stt_stopped = Some(session);
-        }
+    let stops_running = if let Some(session) = session {
+        app_state.stt_stopped_through = app_state.stt_stopped_through.max(session);
+        running && app_state.stt_session <= session
+    } else {
+        app_state.stt_stopped_through = 0;
+        running
+    };
+    if stops_running {
+        // Clearing these flags makes the background threads and tasks exit.
+        app_state.stt_active.store(false, Ordering::SeqCst);
+        app_state.audio_active.store(false, Ordering::SeqCst);
     }
-    // Clearing these flags makes the background threads and tasks exit.
-    app_state.stt_active.store(false, Ordering::SeqCst);
-    app_state.audio_active.store(false, Ordering::SeqCst);
-    running
+    stops_running
 }
 
 /// The session a detection worker runs for: its running flag, and the id the
@@ -1404,6 +1412,72 @@ mod tests {
         assert!(reserve_session(&mut state, 3).is_ok());
         request_stop(&mut state, None);
         assert!(reserve_session(&mut state, 2).is_ok());
+    }
+
+    #[test]
+    fn two_stops_that_overtake_their_starts_keep_the_mic_closed() {
+        let mut state = AppState::new();
+        // Test mic opens and closes twice before either start gets here.
+        assert!(!request_stop(&mut state, Some(1)));
+        assert!(!request_stop(&mut state, Some(3)));
+        assert!(reserve_session(&mut state, 1).is_err());
+        assert!(reserve_session(&mut state, 3).is_err());
+        assert!(!state.stt_active.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_late_start_after_a_newer_session_stopped_stays_closed() {
+        let mut state = AppState::new();
+        // start(4) is still on its way when it is stopped.
+        assert!(!request_stop(&mut state, Some(4)));
+        let (stt, _) = reserve_session(&mut state, 6).expect("a newer start runs");
+        assert!(request_stop(&mut state, Some(6)));
+        assert!(!stt.load(Ordering::SeqCst));
+        // start(4) arrives last and must not open the mic.
+        assert!(reserve_session(&mut state, 4).is_err());
+        assert!(!state.stt_active.load(Ordering::SeqCst));
+        assert!(reserve_session(&mut state, 8).is_ok());
+    }
+
+    #[test]
+    fn a_stop_for_an_older_session_leaves_the_running_one_alone() {
+        let mut state = AppState::new();
+        let (stt, audio) = reserve_session(&mut state, 6).expect("start");
+        assert!(!request_stop(&mut state, Some(4)));
+        assert!(stt.load(Ordering::SeqCst));
+        assert!(audio.load(Ordering::SeqCst));
+        assert!(reserve_session(&mut state, 4).is_err());
+    }
+
+    #[test]
+    fn a_stop_for_a_newer_session_also_stops_an_older_one_still_running() {
+        let mut state = AppState::new();
+        // The frontend moved on to session 5 while session 3 still ran here.
+        let (stt, audio) = reserve_session(&mut state, 3).expect("start");
+        assert!(request_stop(&mut state, Some(5)));
+        assert!(!stt.load(Ordering::SeqCst));
+        assert!(!audio.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_stop_without_a_session_lets_a_reloaded_webview_start_from_one() {
+        let mut state = AppState::new();
+        let (stt, _) = reserve_session(&mut state, 9).expect("start");
+        request_stop(&mut state, Some(9));
+        // A stop whose start never came is left over too.
+        request_stop(&mut state, Some(1));
+        // The webview reloads. Its boot stop sends no session.
+        assert!(!request_stop(&mut state, None));
+        assert!(!stt.load(Ordering::SeqCst));
+        assert!(reserve_session(&mut state, 1).is_ok());
+    }
+
+    #[test]
+    fn a_stop_without_a_session_stops_whatever_runs() {
+        let mut state = AppState::new();
+        let (stt, _) = reserve_session(&mut state, 3).expect("start");
+        assert!(request_stop(&mut state, None));
+        assert!(!stt.load(Ordering::SeqCst));
     }
 
     #[test]

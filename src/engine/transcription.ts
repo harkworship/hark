@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { useAudioStore } from "@/stores/audio-store"
 import { useBibleStore } from "@/stores/bible-store"
-import { closeMicTest } from "@/stores/mic-test-store"
+import { closeMicTest, useMicTest } from "@/stores/mic-test-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -42,6 +42,12 @@ let pending: number | null = null
 
 /** The mic the current session asked the backend to open. */
 let device: string | null = null
+
+/**
+ * Stops the backend has not answered yet. A start waits for them, so it
+ * reaches the backend after the session it replaces has stopped.
+ */
+const stops = new Set<Promise<void>>()
 
 /**
  * Every session Test mic started. Words heard in one can still arrive after
@@ -85,6 +91,12 @@ export const transcription = {
   starting: () => pending === session,
 
   /**
+   * A stop is still waiting on the backend. Nothing is listening, and a start
+   * made now waits for it, so it reads the mic chosen by then.
+   */
+  stopping: () => stops.size > 0,
+
+  /**
    * Listening, or a start is on its way. The provider can report it is
    * connected before the start returns, so this does not go by that status.
    */
@@ -105,21 +117,32 @@ export const transcription = {
   /** Start listening for the service again on a new mic. See `resumed`. */
   resume: (): Promise<void> => begin("resume"),
 
+  /**
+   * Stop listening. Hark stops counting it as listening right away, so the
+   * backend's reply has nothing left to change. A later reply cannot undo a
+   * session started since.
+   */
   async stop(): Promise<void> {
     const transcript = useTranscriptStore.getState()
     // A start still on its way to the backend is refused when it gets there.
     const stopping = session++
-    try {
-      await invoke("stop_transcription", { session: stopping })
-    } catch (e) {
-      if (String(e) !== NOT_RUNNING_ERROR) {
-        notify.error("Could not stop transcription", { detail: String(e) })
-      }
-    }
+    // Sent first, so a mic check that starts when listening ends reaches the
+    // backend after it.
+    const reply = invoke("stop_transcription", { session: stopping }).then(
+      () => {},
+      (e: unknown) => {
+        if (String(e) !== NOT_RUNNING_ERROR) {
+          notify.error("Could not stop transcription", { detail: String(e) })
+        }
+      },
+    )
+    stops.add(reply)
     transcript.setTranscribing(false)
     transcript.setPartial("")
     transcript.setConnectionStatus("disconnected")
     endMicProblem()
+    await reply
+    stops.delete(reply)
   },
 }
 
@@ -142,6 +165,14 @@ async function begin(kind: "service" | "test" | "resume"): Promise<void> {
   if (kind !== "resume") origin = id
   pending = id
   transcript.setConnectionStatus("connecting")
+
+  // A stop still out goes first. Otherwise this start could find the old
+  // session still running. A stop or a newer start while it waits ends it.
+  while (stops.size > 0) await Promise.all(stops)
+  if (id !== session) {
+    if (pending === id) pending = null
+    return
+  }
 
   const settings = useSettingsStore.getState()
   device = settings.audioDeviceId
@@ -230,19 +261,32 @@ export function startTranscriptionEvents(): () => void {
 
     on<AudioLevel>("audio_level", (level) => useAudioStore.getState().setLevel(level)),
 
+    // A partial from a session that has ended would never be replaced.
     on<TranscriptPayload>("transcript_partial", (p) => {
-      if (keeps(p.session)) transcript().setPartial(p.text)
+      if (p.session === session) transcript().setPartial(p.text)
     }),
     on<TranscriptPayload>("transcript_final", (p) => {
       if (!keeps(p.session)) return
-      transcript().addSegment({
+      const segment = {
         id: crypto.randomUUID(),
         text: p.text,
         is_final: true,
         confidence: p.confidence,
         words: [],
         timestamp: Date.now(),
-      })
+      }
+      const test = useMicTest.getState()
+      if (p.session === session || !test.open) {
+        transcript().addSegment(segment)
+        return
+      }
+      // Heard by the service before Test mic opened. It goes in the
+      // transcript ahead of the test's words, so the test card does not show
+      // it and closing the test does not take it out.
+      useTranscriptStore.setState((s) => ({
+        segments: [...s.segments.slice(0, test.from), segment, ...s.segments.slice(test.from)],
+      }))
+      useMicTest.setState({ from: test.from + 1 })
     }),
 
     // "read in NIV", "switch to ESV". Tagged like detections, and never from Test mic.

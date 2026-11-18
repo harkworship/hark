@@ -7,40 +7,75 @@ use hark_api::{
     StatusSnapshot, new_shared_status, start_http_server, start_osc_listener,
 };
 
+/// Which server a remote command came through.
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Transport {
+    Http,
+    Osc,
+}
+
+/// A remote command's payload with the server run it came from. Tauri can
+/// still deliver an event after that server stopped, so the frontend acts
+/// only on events from the run it started last and has not turned off.
+#[derive(Clone, serde::Serialize)]
+struct RemoteEvent {
+    transport: Transport,
+    generation: u64,
+    data: String,
+}
+
+/// What a server start returns: the port it listens on, and the number that
+/// tags its events.
+#[derive(serde::Serialize)]
+pub struct RemoteStart {
+    port: u16,
+    generation: u64,
+}
+
 /// Tauri-aware implementation of `CommandSink`.
 ///
-/// Sends frontend-bound commands as Tauri events with `app.emit()`.
-/// Backend-bound commands run as Tauri command invocations.
+/// Sends frontend-bound commands as Tauri events with `app.emit()`, tagged
+/// with the server run they came through. Backend-bound commands run as
+/// Tauri command invocations.
 struct TauriSink {
     app: AppHandle,
+    transport: Transport,
+    generation: u64,
+}
+
+impl TauriSink {
+    fn tag(&self, payload: &str) -> RemoteEvent {
+        RemoteEvent {
+            transport: self.transport,
+            generation: self.generation,
+            data: payload.to_string(),
+        }
+    }
+
+    fn send(&self, event: &str, payload: &str) -> Result<(), CommandError> {
+        self.app
+            .emit(event, self.tag(payload))
+            .map_err(|e| CommandError::DispatchFailed(format!("Tauri emit failed: {e}")))
+    }
 }
 
 impl CommandSink for TauriSink {
     fn emit_event(&self, event: &str, payload: &str) -> Result<(), CommandError> {
-        self.app
-            .emit(event, payload.to_string())
-            .map_err(|e| CommandError::DispatchFailed(format!("Tauri emit failed: {e}")))
+        self.send(event, payload)
     }
 
     fn invoke_backend(&self, action: &str, args: &str) -> Result<(), CommandError> {
         match action {
             "show_broadcast" => {
                 log::info!("Remote control: show broadcast");
-                self.app
-                    .emit("remote:show", "{}")
-                    .map_err(|e| CommandError::DispatchFailed(e.to_string()))
+                self.send("remote:show", "{}")
             }
             "hide_broadcast" => {
                 log::info!("Remote control: hide broadcast");
-                self.app
-                    .emit("remote:hide", "{}")
-                    .map_err(|e| CommandError::DispatchFailed(e.to_string()))
+                self.send("remote:hide", "{}")
             }
-            "set_confidence" => {
-                self.app
-                    .emit("remote:confidence", args.to_string())
-                    .map_err(|e| CommandError::DispatchFailed(e.to_string()))
-            }
+            "set_confidence" => self.send("remote:confidence", args),
             _ => Err(CommandError::DispatchFailed(format!(
                 "Unknown backend action: {action}"
             ))),
@@ -54,6 +89,8 @@ impl CommandSink for TauriSink {
 pub struct OscRuntime {
     handle: Option<OscHandle>,
     bound_port: Option<u16>,
+    /// How many starts there have been, to tag each run's events.
+    starts: u64,
 }
 
 impl OscRuntime {
@@ -61,6 +98,7 @@ impl OscRuntime {
         Self {
             handle: None,
             bound_port: None,
+            starts: 0,
         }
     }
 }
@@ -72,13 +110,13 @@ impl Default for OscRuntime {
 }
 
 /// Start the OSC listener on the given port, or on a free port the OS picks
-/// when that one is taken. Returns the port it listens on.
+/// when that one is taken. Returns the port it listens on and the run's number.
 #[tauri::command]
 pub async fn start_osc(
     app: AppHandle,
     state: State<'_, Mutex<OscRuntime>>,
     port: Option<u16>,
-) -> Result<u16, String> {
+) -> Result<RemoteStart, String> {
     let mut runtime = state.lock().map_err(|e| e.to_string())?;
 
     if runtime.handle.is_some() {
@@ -90,7 +128,9 @@ pub async fn start_osc(
         host: "0.0.0.0".into(),
     };
 
-    let sink = Arc::new(TauriSink { app });
+    runtime.starts += 1;
+    let generation = runtime.starts;
+    let sink = Arc::new(TauriSink { app, transport: Transport::Osc, generation });
     let result = match start_osc_listener(config.clone(), sink.clone()) {
         Ok(result) => result,
         Err(e) if config.port != 0 => {
@@ -105,7 +145,7 @@ pub async fn start_osc(
     runtime.bound_port = Some(bound_port);
 
     log::info!("OSC listener started on port {bound_port}");
-    Ok(bound_port)
+    Ok(RemoteStart { port: bound_port, generation })
 }
 
 /// Stop the OSC listener.
@@ -222,13 +262,13 @@ fn new_key() -> String {
 
 /// Start the HTTP API server on the given port, or on a free port the OS
 /// picks when that one is taken. Each start makes a new key, which the phone
-/// link carries. Returns the port it listens on.
+/// link carries. Returns the port it listens on and the run's number.
 #[tauri::command]
 pub async fn start_http(
     app: AppHandle,
     state: State<'_, Mutex<HttpRuntime>>,
     port: Option<u16>,
-) -> Result<u16, String> {
+) -> Result<RemoteStart, String> {
     let (start, status) = state.lock().map_err(|e| e.to_string())?.reserve()?;
 
     let key = new_key();
@@ -238,7 +278,7 @@ pub async fn start_http(
         key: key.clone(),
     };
 
-    let sink = Arc::new(TauriSink { app });
+    let sink = Arc::new(TauriSink { app, transport: Transport::Http, generation: start });
     let started = match start_http_server(config.clone(), sink.clone(), status.clone()).await {
         Ok(result) => Ok(result),
         Err(e) if config.port != 0 => {
@@ -269,7 +309,7 @@ pub async fn start_http(
     };
 
     log::info!("HTTP API server started on port {bound_port}");
-    Ok(bound_port)
+    Ok(RemoteStart { port: bound_port, generation: start })
 }
 
 /// Stop the HTTP API server.
@@ -398,7 +438,34 @@ fn qr_svg(url: &str) -> Option<String> {
 
 #[cfg(test)]
 mod start_tests {
-    use super::HttpRuntime;
+    use super::{HttpRuntime, RemoteEvent, RemoteStart, Transport};
+
+    #[test]
+    fn remote_events_carry_their_server_run() {
+        let json = serde_json::to_value(RemoteEvent {
+            transport: Transport::Http,
+            generation: 3,
+            data: "{}".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "transport": "http", "generation": 3, "data": "{}" })
+        );
+        let osc = serde_json::to_value(RemoteEvent {
+            transport: Transport::Osc,
+            generation: 1,
+            data: "{}".into(),
+        })
+        .unwrap();
+        assert_eq!(osc["transport"], "osc");
+    }
+
+    #[test]
+    fn a_start_reports_its_port_and_run() {
+        let json = serde_json::to_value(RemoteStart { port: 8080, generation: 2 }).unwrap();
+        assert_eq!(json, serde_json::json!({ "port": 8080, "generation": 2 }));
+    }
 
     #[test]
     fn a_second_start_cannot_pass_while_the_first_is_binding() {

@@ -200,7 +200,11 @@ describe("SettingsDialog", () => {
   it("names the threshold and mic boost sliders on their thumbs", async () => {
     open("detection")
     const [threshold] = dialog().querySelectorAll("[role=slider]")
-    expect(nameOf(threshold)).toBe("How sure Hark must be that it heard a verse")
+    expect(nameOf(threshold)).toBe("How sure Hark must be that it heard a verse or hymn")
+    // The threshold also decides whether a heard hymn goes live or joins the schedule.
+    expect(dialog().textContent).toContain(
+      "Raise it if Hark adds or shows verses or hymns nobody mentioned.",
+    )
     expect(threshold.getAttribute("aria-valuemin")).toBe("80")
     expect(threshold.getAttribute("aria-valuemax")).toBe("100")
     open("audio")
@@ -259,6 +263,14 @@ describe("SettingsDialog", () => {
     )
     expect(dialog().textContent).toContain("192.168.1.20 · port 8000")
     expect(dialog().textContent).toContain("Off. Phones and tablets can't control Hark.")
+  })
+
+  it("says a remote Confidence command covers hymns too", () => {
+    open("remote")
+    act(() => button("What can remote devices control?").click())
+    expect(dialog().textContent).toContain(
+      "Change how sure Hark must be that it heard a verse or hymn.",
+    )
   })
 
   it("reads the control pad warning with its switch", () => {

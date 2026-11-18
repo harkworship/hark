@@ -81,7 +81,7 @@ function Threshold() {
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between text-[13px]">
         <FieldLabel id="threshold-label" className="text-sm font-semibold text-text">
-          How sure Hark must be that it heard a verse
+          How sure Hark must be that it heard a verse or hymn
         </FieldLabel>
         <span className="font-medium text-text tabular-nums">{percent}%</span>
       </div>
@@ -98,7 +98,7 @@ function Threshold() {
         <span>Fewer, surer</span>
       </div>
       <p className="text-[13px] text-text-2">
-        Raise it if Hark adds or shows verses that weren't read.
+        Raise it if Hark adds or shows verses or hymns nobody mentioned.
       </p>
     </div>
   )

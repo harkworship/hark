@@ -76,6 +76,40 @@ const PHONE_OFF = { running: false, httpPort: null, phoneUrl: null, qrSvg: null 
 
 const readAddress = async () => setServers(await invoke<RemoteAddress>("get_remote_address"))
 
+type Transport = "http" | "osc"
+
+/** What a server start returns: its port, and the number its events carry. */
+interface RemoteStart {
+  port: number
+  generation: number
+}
+
+/** A remote command as the backend emits it, tagged with the server run it came through. */
+interface RemoteEvent {
+  transport: Transport
+  generation: number
+  data: unknown
+}
+
+/**
+ * The server run whose commands Hark acts on, per transport. Null from the
+ * moment a switch goes off: Tauri can still deliver events the stopped
+ * server sent, and those must not reach the broadcast.
+ */
+const live: Record<Transport, number | null> = { http: null, osc: null }
+
+/**
+ * The latest switch change per transport. A start or stop that finishes
+ * after a newer change does not touch that switch, its error or `live`.
+ */
+const latest: Record<Transport, number> = { http: 0, osc: 0 }
+
+/** A switch changed. Its old server's commands stop counting right away. */
+function request(transport: Transport): number {
+  live[transport] = null
+  return ++latest[transport]
+}
+
 /**
  * Server starts and stops run one after another, so a quick off and on
  * cannot leave a server half started.
@@ -93,19 +127,26 @@ function queue(step: () => Promise<void>): Promise<void> {
  * stays until the switch is turned on again.
  */
 function applyHttp(on: boolean): Promise<void> {
+  const req = request("http")
+  const current = () => req === latest.http
   return queue(async () => {
     setServers(on ? { busy: true, error: null } : { busy: true })
     await invoke("stop_http").catch(() => {})
     setServers(PHONE_OFF)
     if (on) {
       try {
-        const httpPort = await invoke<number>("start_http", { port: HTTP_PORT })
-        setServers({ running: true, httpPort })
+        const { port, generation } = await invoke<RemoteStart>("start_http", { port: HTTP_PORT })
+        setServers({ running: true, httpPort: port })
         await readAddress()
+        if (current()) live.http = generation
       } catch (e) {
         await invoke("stop_http").catch(() => {})
-        setServers({ ...PHONE_OFF, error: String(e) })
-        useSettingsStore.getState().setRemoteControl(false)
+        setServers(PHONE_OFF)
+        // A newer change is already queued and decides the switch.
+        if (current()) {
+          setServers({ error: String(e) })
+          useSettingsStore.getState().setRemoteControl(false)
+        }
       }
     }
     setServers({ busy: false })
@@ -114,18 +155,26 @@ function applyHttp(on: boolean): Promise<void> {
 
 /** Start or stop the control pad server to match its switch, as `applyHttp` does. */
 function applyOsc(on: boolean): Promise<void> {
+  const req = request("osc")
+  const current = () => req === latest.osc
   return queue(async () => {
     setServers(on ? { oscBusy: true, oscError: null } : { oscBusy: true })
     await invoke("stop_osc").catch(() => {})
     setServers({ oscPort: null })
     if (on) {
       try {
-        setServers({ oscPort: await invoke<number>("start_osc", { port: OSC_PORT }) })
+        const { port, generation } = await invoke<RemoteStart>("start_osc", { port: OSC_PORT })
+        setServers({ oscPort: port })
+        if (current()) live.osc = generation
         // Pads need the address too. Without one, Settings says to connect.
         await readAddress().catch(() => {})
       } catch (e) {
-        setServers({ oscPort: null, oscError: String(e) })
-        useSettingsStore.getState().setOscControl(false)
+        setServers({ oscPort: null })
+        // A newer change is already queued and decides the switch.
+        if (current()) {
+          setServers({ oscError: String(e) })
+          useSettingsStore.getState().setOscControl(false)
+        }
       }
     }
     setServers({ oscBusy: false })
@@ -189,9 +238,11 @@ export function startRemote(): () => void {
   }
 
   const listeners = Object.entries(commands).map(([name, run]) =>
-    on<unknown>(`remote:${name}`, (payload) => {
+    on<RemoteEvent>(`remote:${name}`, ({ transport, generation, data }) => {
+      // Sent by a server that has since been turned off or replaced.
+      if (live[transport] !== generation) return
       useRemoteStore.getState().record(name)
-      run(parse(payload))
+      run(parse(data))
     }),
   )
 

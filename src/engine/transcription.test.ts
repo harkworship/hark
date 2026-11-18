@@ -220,16 +220,33 @@ describe("backend events", () => {
   })
 
   it("transcript_final appends a segment and clears the partial", async () => {
-    const { transcript, startEvents } = await load()
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcript, transcription, startEvents } = await load()
     startEvents()
+    await transcription.start()
+    const session = transcription.session()
     handlers.get("transcript_partial")!({
-      payload: { text: "in the beg", is_final: false, confidence: 0.5 },
+      payload: { session, text: "in the beg", is_final: false, confidence: 0.5 },
     })
+    expect(transcript.getState().currentPartial).toBe("in the beg")
     handlers.get("transcript_final")!({
-      payload: { text: "in the beginning", is_final: true, confidence: 0.9 },
+      payload: { session, text: "in the beginning", is_final: true, confidence: 0.9 },
     })
 
     expect(transcript.getState().segments.map((s) => s.text)).toEqual(["in the beginning"])
+    expect(transcript.getState().currentPartial).toBe("")
+  })
+
+  it("drops a partial from a session that has stopped", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcript, transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start()
+    const stopped = transcription.session()
+    await transcription.stop()
+    handlers.get("transcript_partial")!({
+      payload: { session: stopped, text: "and the word", is_final: false, confidence: 0.5 },
+    })
     expect(transcript.getState().currentPartial).toBe("")
   })
 
