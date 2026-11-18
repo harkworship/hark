@@ -107,10 +107,14 @@ pub async fn start_transcription(
 ) -> Result<(), String> {
     // ── 1. Refuse to start twice ────────────────────────────────────────
     let (stt_active, audio_active, use_gpu_pref) = {
-        let app_state = lock_or_recover(&state);
+        let mut app_state = lock_or_recover(&state);
         if app_state.stt_active.load(Ordering::Relaxed) {
             return Err("Transcription is already running".into());
         }
+        // Each session gets its own flags, so tasks still winding down from
+        // the last session cannot stop this one.
+        app_state.stt_active = Arc::new(AtomicBool::new(false));
+        app_state.audio_active = Arc::new(AtomicBool::new(false));
         (
             app_state.stt_active.clone(),
             app_state.audio_active.clone(),
