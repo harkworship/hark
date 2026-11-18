@@ -20,8 +20,11 @@ const NOT_RUNNING_ERROR = "Transcription is not running"
 /**
  * Bumped by every start, stop and stt_ended. A start reply that lands after
  * the session already ended (or was stopped) must not mark it running again.
+ * A stop also sends it to the backend, which then refuses a start for this id
+ * or an earlier one. It counts from the load time, so a reloaded webview
+ * starts above the ids the last one used, and its boot stop refuses them.
  */
-let session = 0
+let session = Date.now()
 
 /**
  * Subscribe to a backend event tagged with the session it came from. An event
@@ -74,9 +77,11 @@ export const transcription = {
 
   async stop(): Promise<void> {
     const transcript = useTranscriptStore.getState()
-    session++
+    // The start being stopped may not have reached the backend yet. Sending
+    // the id makes the backend refuse it when it does, so the mic stays shut.
+    const id = ++session
     try {
-      await invoke("stop_transcription")
+      await invoke("stop_transcription", { session: id })
     } catch (e) {
       if (String(e) !== NOT_RUNNING_ERROR) {
         notify.error("Could not stop transcription", { detail: String(e) })
@@ -138,8 +143,9 @@ export function startTranscriptionEvents(): () => void {
       }),
     ),
 
-    // "read in NIV", "switch to ESV"
-    on<{ abbreviation: string; translation_id: number }>("translation_command", (data) =>
+    // "read in NIV", "switch to ESV". One heard just before a stop can land
+    // after it, and must not change the translation.
+    onSession<{ abbreviation: string; translation_id: number }>("translation_command", (data) =>
       useBibleStore.getState().setActiveTranslation(data.translation_id),
     ),
   ])

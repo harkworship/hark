@@ -1,5 +1,6 @@
 import { create } from "zustand"
-import { load, type Store } from "@tauri-apps/plugin-store"
+import type { Store } from "@tauri-apps/plugin-store"
+import { openStore } from "@/lib/saved-store"
 import { convertFileSrc, invoke } from "@tauri-apps/api/core"
 import type {
   Presentation,
@@ -886,13 +887,11 @@ let themePending: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 500
 
 async function getLibStore(): Promise<Store> {
-  if (!libStore)
-    libStore = await load("presentations-library.json", { autoSave: false, defaults: {} })
+  if (!libStore) libStore = await openStore("presentations-library.json")
   return libStore
 }
 async function getThemeStore(): Promise<Store> {
-  if (!themeStore)
-    themeStore = await load("presentation-themes.json", { autoSave: false, defaults: {} })
+  if (!themeStore) themeStore = await openStore("presentation-themes.json")
   return themeStore
 }
 

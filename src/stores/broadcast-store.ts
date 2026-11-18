@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import { invoke } from "@tauri-apps/api/core"
-import { load, type Store } from "@tauri-apps/plugin-store"
+import type { Store } from "@tauri-apps/plugin-store"
+import { openStore } from "@/lib/saved-store"
 import type {
   BroadcastTheme,
   VerseRenderData,
@@ -288,6 +289,14 @@ export function isOnAir(
   )
 }
 
+/**
+ * Bumped by every change to Preview, from any panel. Work that cues after a
+ * wait, like a chapter load, reads it first and cues only if it has not moved,
+ * so a late reply never replaces what the operator cued meanwhile.
+ */
+let previewRevision = 0
+export const currentPreviewRevision = (): number => previewRevision
+
 export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   themes: [...BUILTIN_THEMES],
   scriptureThemeId: BUILTIN_THEMES[0].id,
@@ -384,8 +393,10 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   },
   setDesignerTab: (designerTab) => set({ designerTab }),
 
-  setPreview: (preview, media = null, slide = null, kind = null) =>
-    set({ preview, previewMedia: media, previewSlide: slide, previewKind: kind }),
+  setPreview: (preview, media = null, slide = null, kind = null) => {
+    previewRevision++
+    set({ preview, previewMedia: media, previewSlide: slide, previewKind: kind })
+  },
   take: () => {
     set((s) => ({
       program: s.preview,
@@ -706,7 +717,7 @@ let hydrationPromise: Promise<void> | null = null
 
 async function getThemeStore(): Promise<Store> {
   if (!tauriStore) {
-    tauriStore = await load("broadcast-themes.json", { autoSave: false, defaults: {} })
+    tauriStore = await openStore("broadcast-themes.json")
   }
   return tauriStore
 }

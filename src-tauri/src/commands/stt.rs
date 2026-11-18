@@ -133,6 +133,46 @@ struct Tagged<T> {
     data: T,
 }
 
+const STOPPED_WHILE_STARTING: &str = "Transcription was stopped while starting";
+
+/// Reserve the backend for `session`, under the `AppState` lock.
+///
+/// Each session gets its own flags, so tasks still winding down from the last
+/// session cannot stop this one. They start out true, which reserves the
+/// session: a second start sees it running, and a stop during setup reaches
+/// it. A session the frontend already stopped is refused here, because its
+/// stop can arrive before this start runs and would then find nothing to stop.
+fn reserve_session(
+    app_state: &mut AppState,
+    session: u64,
+) -> Result<(Arc<AtomicBool>, Arc<AtomicBool>), String> {
+    if session <= app_state.stopped_session {
+        return Err(STOPPED_WHILE_STARTING.into());
+    }
+    if app_state.stt_active.load(Ordering::Relaxed) {
+        return Err("Transcription is already running".into());
+    }
+    app_state.stt_active = Arc::new(AtomicBool::new(true));
+    app_state.audio_active = Arc::new(AtomicBool::new(true));
+    Ok((app_state.stt_active.clone(), app_state.audio_active.clone()))
+}
+
+/// Stop whatever is running and refuse any start for `session` or earlier,
+/// under the `AppState` lock.
+///
+/// The id is stored as given, not as a maximum. A reloaded webview counts
+/// from a new base, and its boot stop must replace the last webview's id.
+fn stop_session(app_state: &mut AppState, session: u64) -> Result<(), String> {
+    app_state.stopped_session = session;
+    if !app_state.stt_active.load(Ordering::Relaxed) {
+        return Err("Transcription is not running".into());
+    }
+    // Clearing these flags makes the background threads and tasks exit.
+    app_state.stt_active.store(false, Ordering::SeqCst);
+    app_state.audio_active.store(false, Ordering::SeqCst);
+    Ok(())
+}
+
 /// Start the audio capture to transcription pipeline.
 ///
 /// 1. Opens the microphone with cpal on its own thread, because
@@ -160,26 +200,14 @@ pub async fn start_transcription(
     log_transcripts: Option<bool>,
     session: u64,
 ) -> Result<(), String> {
-    // ── 1. Refuse to start twice ────────────────────────────────────────
+    // ── 1. Refuse to start twice, or after this session was stopped ────
     let (stt_active, audio_active, use_gpu_pref) = {
         let mut app_state = lock_or_recover(&state);
-        if app_state.stt_active.load(Ordering::Relaxed) {
-            return Err("Transcription is already running".into());
-        }
-        // Each session gets its own flags, so tasks still winding down from
-        // the last session cannot stop this one. They start out true, which
-        // reserves the session while still under the lock: a second start
-        // sees it running, and a stop during setup reaches this session.
-        app_state.stt_active = Arc::new(AtomicBool::new(true));
-        app_state.audio_active = Arc::new(AtomicBool::new(true));
-        (
-            app_state.stt_active.clone(),
-            app_state.audio_active.clone(),
-            // "auto" means try the GPU. WhisperProvider also checks
-            // cfg!(feature = "vulkan"), so this preference alone doesn't decide the
-            // inference device.
-            app_state.ai_acceleration == "auto",
-        )
+        let (stt_active, audio_active) = reserve_session(&mut app_state, session)?;
+        // "auto" means try the GPU. WhisperProvider also checks
+        // cfg!(feature = "vulkan"), so this preference alone doesn't decide the
+        // inference device.
+        (stt_active, audio_active, app_state.ai_acceleration == "auto")
     };
 
     // Releases the reservation if setup returns early with an error.
@@ -299,7 +327,7 @@ pub async fn start_transcription(
     // A stop that came in while the provider was being built wins.
     if !stt_active.load(Ordering::SeqCst) {
         audio_active.store(false, Ordering::SeqCst);
-        return Err("Transcription was stopped while starting".into());
+        return Err(STOPPED_WHILE_STARTING.into());
     }
 
     // ── 3. Channels ─────────────────────────────────────────────────────
@@ -466,7 +494,11 @@ pub async fn start_transcription(
     });
 
     // Task B reads TranscriptEvents, emits them to the frontend and runs detection.
-    let evt_active = stt_active.clone();
+    let evt_live = Live {
+        active: stt_active.clone(),
+        session,
+    };
+    let evt_active = evt_live.active.clone();
     let event_app = app.clone();
 
     // Semantic detection queue. Sends never block and drop when it's full.
@@ -584,7 +616,7 @@ pub async fn start_transcription(
 
                                 // Check translation commands on partials too. It's cheap string matching,
                                 // and switching feels instant instead of waiting for speech_final.
-                                check_translation_command(&event_app, &transcript);
+                                check_translation_command(&event_app, &evt_live, &transcript);
                                 log::debug!("[EVT] Partial processed in {:?}", t0.elapsed());
                             }
                         }
@@ -626,7 +658,7 @@ pub async fn start_transcription(
                                 );
 
                                 // Translation commands are cheap (<1ms), so check them inline.
-                                check_translation_command(&event_app, &transcript);
+                                check_translation_command(&event_app, &evt_live, &transcript);
 
                                 // Detection runs on the worker pool. The consumer moves straight on to the
                                 // next transcript.
@@ -1239,7 +1271,7 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
 }
 
 /// Handle voice translation commands like "read in NIV" or "switch to ESV".
-fn check_translation_command(app: &AppHandle, transcript: &str) {
+fn check_translation_command(app: &AppHandle, live: &Live, transcript: &str) {
     #[derive(serde::Serialize, Clone)]
     struct TranslationSwitch {
         abbreviation: String,
@@ -1260,38 +1292,47 @@ fn check_translation_command(app: &AppHandle, transcript: &str) {
             Err(TryLockError::WouldBlock) => return,
         };
 
-        if let Some(ref db) = app_state.bible_db {
-            if let Ok(translations) = db.list_translations() {
-                if let Some(t) = translations.iter().find(|t| t.abbreviation == abbrev) {
-                    app_state.active_translation_id = t.id;
-                    log::info!("[STT] Voice command: switched to {abbrev} (id={})", t.id);
-                    drop(app_state);
-
-                    let _ = app.emit("translation_command", TranslationSwitch {
-                        abbreviation: abbrev,
-                        translation_id: t.id,
-                    });
-                }
-            }
+        let Some(id) = app_state.bible_db.as_ref().and_then(|db| {
+            let translations = db.list_translations().ok()?;
+            translations.iter().find(|t| t.abbreviation == abbrev).map(|t| t.id)
+        }) else {
+            return;
+        };
+        if !switch_translation_if_live(&mut app_state, live, id) {
+            return;
         }
+        log::info!("[STT] Voice command: switched to {abbrev} (id={id})");
+        drop(app_state);
+
+        // Tagged, so the frontend drops it if the session stopped meanwhile.
+        emit_tagged(app, "translation_command", live.session, TranslationSwitch {
+            abbreviation: abbrev,
+            translation_id: id,
+        });
     }
 }
 
+/// Set the backend's translation for a spoken command, but only while `live`
+/// is running. A stop clears the flag under the same `AppState` lock, so a
+/// command heard before the stop but handled after it changes nothing.
+fn switch_translation_if_live(app_state: &mut AppState, live: &Live, id: i64) -> bool {
+    if !live.active.load(Ordering::SeqCst) {
+        return false;
+    }
+    app_state.active_translation_id = id;
+    true
+}
+
 /// Stop the transcription pipeline, both audio capture and the STT provider.
+///
+/// `session` is the frontend's current id. A start for it or any earlier id
+/// that has not reserved the backend yet is refused when it gets there.
 #[tauri::command]
 pub fn stop_transcription(
     state: State<'_, Mutex<AppState>>,
+    session: u64,
 ) -> Result<(), String> {
-    let app_state = lock_or_recover(&state);
-
-    if !app_state.stt_active.load(Ordering::Relaxed) {
-        return Err("Transcription is not running".into());
-    }
-
-    // Clearing these flags makes the background threads and tasks exit.
-    app_state.stt_active.store(false, Ordering::SeqCst);
-    app_state.audio_active.store(false, Ordering::SeqCst);
-
+    stop_session(&mut lock_or_recover(&state), session)?;
     log::info!("Transcription stop requested");
     Ok(())
 }
@@ -1372,6 +1413,45 @@ mod tests {
         let cursor = lock_or_recover(&rm);
         assert!(!cursor.is_active());
         assert!(!cursor.has_verses());
+    }
+
+    #[test]
+    fn a_stop_that_lands_before_its_start_keeps_the_mic_closed() {
+        let mut app_state = AppState::new();
+        // The stop for session 5 arrives while its start is still queued.
+        assert!(stop_session(&mut app_state, 5).is_err());
+
+        assert_eq!(reserve_session(&mut app_state, 5).err().as_deref(), Some(STOPPED_WHILE_STARTING));
+        assert!(!app_state.stt_active.load(Ordering::SeqCst));
+        assert!(!app_state.audio_active.load(Ordering::SeqCst));
+
+        // The next session starts as normal, and its own stop reaches it.
+        let (stt, audio) = reserve_session(&mut app_state, 6).unwrap();
+        assert!(stt.load(Ordering::SeqCst));
+        assert!(stop_session(&mut app_state, 7).is_ok());
+        assert!(!stt.load(Ordering::SeqCst));
+        assert!(!audio.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_reloaded_webview_can_start_with_lower_ids() {
+        let mut app_state = AppState::new();
+        stop_session(&mut app_state, 900).unwrap_err();
+        // The boot stop of the new webview replaces the old id.
+        stop_session(&mut app_state, 10).unwrap_err();
+        assert!(reserve_session(&mut app_state, 11).is_ok());
+    }
+
+    #[test]
+    fn a_stopped_session_does_not_switch_the_translation() {
+        let mut app_state = AppState::new();
+        let stopped = Live { active: Arc::new(AtomicBool::new(false)), session: 1 };
+        assert!(!switch_translation_if_live(&mut app_state, &stopped, 3));
+        assert_eq!(app_state.active_translation_id, 1);
+
+        let live = Live { active: Arc::new(AtomicBool::new(true)), session: 2 };
+        assert!(switch_translation_if_live(&mut app_state, &live, 3));
+        assert_eq!(app_state.active_translation_id, 3);
     }
 
     #[test]

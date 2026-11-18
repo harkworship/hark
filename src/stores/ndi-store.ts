@@ -1,5 +1,6 @@
 import { create } from "zustand"
-import { load, type Store } from "@tauri-apps/plugin-store"
+import type { Store } from "@tauri-apps/plugin-store"
+import { openStore } from "@/lib/saved-store"
 import type { NdiResolution, NdiFrameRate, NdiAlphaMode } from "@/types/ndi"
 
 export type NdiOutputId = "audience" | "stage"
@@ -62,7 +63,7 @@ let pendingSave: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 300
 
 async function getStore(): Promise<Store> {
-  if (!tauriStore) tauriStore = await load("ndi.json", { autoSave: false, defaults: {} })
+  if (!tauriStore) tauriStore = await openStore("ndi.json")
   return tauriStore
 }
 

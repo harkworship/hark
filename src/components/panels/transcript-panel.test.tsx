@@ -42,7 +42,9 @@ describe("transcript panel footer", () => {
     mockInvoke.mockResolvedValueOnce(undefined)
     await act(async () => button("Stop transcribing")!.click())
 
-    expect(mockInvoke).toHaveBeenLastCalledWith("stop_transcription")
+    expect(mockInvoke).toHaveBeenLastCalledWith("stop_transcription", {
+      session: expect.any(Number),
+    })
     expect(useTranscriptStore.getState().connectionStatus).toBe("disconnected")
     expect(button("Start transcribing")).toBeDefined()
   })

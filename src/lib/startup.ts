@@ -27,8 +27,10 @@ const PARTS: ReadonlyArray<readonly [string, () => Promise<void>]> = [
 
 /**
  * Load every part of the saved data, then start the services that depend on
- * it. A part that fails does not stop the others. It keeps its defaults and
- * does not save this session, so the copy on disk is not overwritten.
+ * it. A part that fails does not stop the others and keeps its defaults.
+ * Each part starts saving only after it loads, so one that failed leaves its
+ * file alone this session. A file that does not parse fails here too: the
+ * backend keeps a copy of it and refuses to open it (see `openStore`).
  * Returns the names of the parts that did not load.
  */
 export async function loadSavedData(): Promise<string[]> {

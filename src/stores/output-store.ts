@@ -1,5 +1,6 @@
 import { create } from "zustand"
-import { load, type Store } from "@tauri-apps/plugin-store"
+import type { Store } from "@tauri-apps/plugin-store"
+import { openStore } from "@/lib/saved-store"
 import { availableMonitors } from "@tauri-apps/api/window"
 
 /**
@@ -45,7 +46,7 @@ let hydrated = false
 export async function hydrateOutput(): Promise<void> {
   if (hydrated) return
   hydrated = true
-  outStore = await load("output.json", { autoSave: false, defaults: {} })
+  outStore = await openStore("output.json")
   const saved = await outStore.get<number>("monitorIndex")
   const savedStage = await outStore.get<number>("stageMonitorIndex")
   if (typeof saved === "number") {

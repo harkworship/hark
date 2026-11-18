@@ -1,5 +1,5 @@
 import { create } from "zustand"
-import { load } from "@tauri-apps/plugin-store"
+import { openStore } from "@/lib/saved-store"
 import { invoke } from "@tauri-apps/api/core"
 import type { Translation, Book, Verse, CrossReference } from "@/types"
 import type { SemanticSearchResult } from "@/types/detection"
@@ -68,7 +68,7 @@ export const useBibleStore = create<BibleState>((set) => ({
 
 /** Load persisted activeTranslationId from disk into Zustand, then sync to Rust backend. */
 export async function hydrateBibleStore(): Promise<void> {
-  const store = await load("bible.json", { autoSave: false, defaults: {} })
+  const store = await openStore("bible.json")
   const value = await store.get<number>("activeTranslationId")
   if (typeof value === "number") {
     useBibleStore.getState().setActiveTranslation(value)
@@ -81,7 +81,7 @@ export async function hydrateBibleStore(): Promise<void> {
 /** Subscribe to activeTranslationId changes and persist to disk with debounce. */
 export async function initBiblePersistence(): Promise<void> {
   try {
-    const store = await load("bible.json", { autoSave: false, defaults: {} })
+    const store = await openStore("bible.json")
     let timer: ReturnType<typeof setTimeout> | null = null
     let prev = useBibleStore.getState().activeTranslationId
 

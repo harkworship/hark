@@ -33,6 +33,7 @@ pub fn run() {
         .manage(Mutex::new(commands::live_output::LiveOutputState::default()))
         .manage(Mutex::new(commands::live_output::StageDataState::default()))
         .invoke_handler(tauri::generate_handler![
+            commands::saved_data::check_saved_file,
             commands::bible::list_translations,
             commands::bible::list_books,
             commands::bible::get_chapter,

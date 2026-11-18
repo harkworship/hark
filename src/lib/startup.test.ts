@@ -67,6 +67,24 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
     expect(mockInvoke).toHaveBeenCalledWith("set_stage_data", expect.anything())
   })
 
+  it("reports a file that does not parse and never opens or saves its store", async () => {
+    mockInvoke.mockImplementation((cmd: string, args?: { name?: string }) =>
+      cmd === "check_saved_file" && args?.name === "schedule.json"
+        ? Promise.reject("schedule.json does not parse. A copy is kept at schedule.json.corrupt")
+        : Promise.resolve(undefined),
+    )
+
+    const { failed } = await start()
+    const { useScheduleStore } = await import("@/stores/schedule-store")
+    useScheduleStore.setState({ items: [] })
+    await new Promise((r) => setTimeout(r, 600))
+
+    expect(failed).toEqual(["schedule"])
+    // The plugin would open a bad file as an empty store, so it is never asked.
+    expect(opened("schedule.json")).toBe(0)
+    expect(opened("settings.json")).toBe(1)
+  })
+
   it("reports nothing when everything loads", async () => {
     const { failed } = await start()
     expect(failed).toEqual([])

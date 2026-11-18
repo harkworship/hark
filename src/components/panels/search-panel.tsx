@@ -28,6 +28,7 @@ import { PresentationsTab } from "@/components/panels/presentations-tab"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useBible, bibleActions } from "@/hooks/use-bible"
 import { useBibleStore, useScheduleStore, scheduleActions } from "@/stores"
+import { currentPreviewRevision } from "@/stores/broadcast-store"
 import type { Book, Verse, SemanticSearchResult } from "@/types"
 import { Input } from "@/components/ui/input"
 import { searchContextWithFuse } from "@/lib/context-search"
@@ -222,6 +223,7 @@ export function SearchPanel() {
       const id = ++cueRequestRef.current
       const isLatest = () => id === cueRequestRef.current
       const focusedAtRequest = document.activeElement
+      const previewAtRequest = currentPreviewRevision()
       applyNavigationSelection(book, navChapter)
 
       // Load the chapter, then select and scroll to the verse.
@@ -233,7 +235,9 @@ export function SearchPanel() {
           const target = verses.find((v) => v.verse === navVerse)
           if (target) {
             setSelectedVerseId(target.id)
-            if (cue) bibleActions.selectVerse(target)
+            // Anything cued meanwhile, from this panel or another, keeps Preview.
+            if (cue && currentPreviewRevision() === previewAtRequest)
+              bibleActions.selectVerse(target)
             else useBibleStore.getState().selectVerse(target)
             document
               .getElementById(`verse-${target.id}`)
@@ -486,9 +490,11 @@ export function SearchPanel() {
           parsed.endVerse > parsed.startVerse
         ) {
           const id = ++cueRequestRef.current
+          const previewAtRequest = currentPreviewRevision()
           useBibleStore.getState().setPendingNavigation(null)
           const present = (chapterVerses: Verse[]) => {
             if (id !== cueRequestRef.current) return
+            if (currentPreviewRevision() !== previewAtRequest) return
             const verses = chapterVerses.filter(
               (v) => v.verse >= parsed.startVerse! && v.verse <= parsed.endVerse!,
             )

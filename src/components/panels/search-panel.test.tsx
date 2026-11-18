@@ -54,8 +54,22 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { useBibleStore } from "@/stores/bible-store"
-import { useScheduleStore } from "@/stores/schedule-store"
+import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import type { SongScheduleItem } from "@/types"
 import { SearchPanel } from "./search-panel"
+
+const hymn: SongScheduleItem = {
+  kind: "song",
+  id: "s-sda-1",
+  songId: 1,
+  hymnalSlug: "sda",
+  number: 1,
+  title: "Praise to the Lord",
+  sections: [{ position: 0, label: "Verse 1", kind: "verse", text: "Praise to the Lord" }],
+  source: "manual",
+  confidence: 1,
+  addedAt: 0,
+}
 
 const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
 
@@ -205,5 +219,49 @@ describe("Bible panel navigation", () => {
     await settle()
 
     expect(useScheduleStore.getState().cuedItem).toMatchObject({ reference: "John 3:16–19" })
+  })
+
+  it("keeps a song cued from the schedule when a navigation's chapter lands late", async () => {
+    useScheduleStore.setState({ items: [hymn] })
+    holdNextChapter = true
+    act(() =>
+      useBibleStore.getState().setPendingNavigation({ bookNumber: 43, chapter: 5, verse: 2 }),
+    )
+    await settle()
+
+    // The operator clicks the hymn in the schedule while John 5 loads.
+    act(() => scheduleActions.selectItem("s-sda-1"))
+    release()
+    await settle()
+
+    expect(useScheduleStore.getState().cuedItem).toMatchObject({ id: "s-sda-1" })
+    // The panel still follows the navigation, it just does not cue it.
+    expect(useBibleStore.getState().selectedVerse).toMatchObject({ chapter: 5, verse: 2 })
+  })
+
+  it("keeps a song cued meanwhile when a submitted passage's chapter lands late", async () => {
+    useScheduleStore.setState({ items: [hymn] })
+    quickBox().focus()
+    type("John 7:1-3")
+    // Enter before the quick box has the chapter, so the passage asks for it.
+    holdNextChapter = true
+    press("Enter")
+    act(() => scheduleActions.selectItem("s-sda-1"))
+    release()
+    await settle()
+
+    expect(useScheduleStore.getState().cuedItem).toMatchObject({ id: "s-sda-1" })
+  })
+
+  it("cues the verse when nothing else was cued while its chapter loaded", async () => {
+    holdNextChapter = true
+    act(() =>
+      useBibleStore.getState().setPendingNavigation({ bookNumber: 43, chapter: 6, verse: 3 }),
+    )
+    await settle()
+    release()
+    await settle()
+
+    expect(useScheduleStore.getState().cuedItem).toMatchObject({ reference: "John 6:3" })
   })
 })

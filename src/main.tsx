@@ -11,6 +11,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { loadSavedData } from "@/lib/startup"
 import { startEngine } from "@/engine"
 import { notify } from "@/engine/notify"
+import { transcription } from "@/engine/transcription"
 
 // Dev builds expose key stores on window for automated drives over CDP. The
 // stores are module-scoped, so headless tests can't reach them through the DOM.
@@ -37,7 +38,8 @@ const root = createRoot(document.getElementById("root")!)
 // A webview reload doesn't restart the Rust backend, so an STT pipeline left
 // running from the previous webview session still has `stt_active = true`.
 // Reset the backend to a clean state on boot, then hydrate persisted state.
-invoke("stop_transcription")
+// The id also refuses any start the last webview left on its way.
+invoke("stop_transcription", { session: transcription.session() })
   .catch(() => {})
   .then(loadSavedData)
   .catch((e: unknown) => {

@@ -1,5 +1,6 @@
 import { create } from "zustand"
-import { load, type Store } from "@tauri-apps/plugin-store"
+import type { Store } from "@tauri-apps/plugin-store"
+import { openStore } from "@/lib/saved-store"
 import { invoke } from "@tauri-apps/api/core"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
@@ -118,7 +119,7 @@ let hydrationPromise: Promise<void> | null = null
 
 async function getStore(): Promise<Store> {
   if (!tauriStore) {
-    tauriStore = await load("settings.json", { autoSave: false, defaults: {} })
+    tauriStore = await openStore("settings.json")
   }
   return tauriStore
 }

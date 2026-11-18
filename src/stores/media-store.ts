@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import { invoke, convertFileSrc } from "@tauri-apps/api/core"
-import { load, type Store } from "@tauri-apps/plugin-store"
+import type { Store } from "@tauri-apps/plugin-store"
+import { openStore } from "@/lib/saved-store"
 import type { MediaItem } from "@/types"
 
 interface MediaState {
@@ -67,7 +68,7 @@ const SAVE_DEBOUNCE_MS = 500
 
 async function getMediaStore(): Promise<Store> {
   if (!tauriStore) {
-    tauriStore = await load("media-library.json", { autoSave: false, defaults: {} })
+    tauriStore = await openStore("media-library.json")
   }
   return tauriStore
 }

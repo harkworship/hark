@@ -1,5 +1,6 @@
 import { create } from "zustand"
-import { load, type Store } from "@tauri-apps/plugin-store"
+import type { Store } from "@tauri-apps/plugin-store"
+import { openStore } from "@/lib/saved-store"
 import type {
   ScheduleItem,
   ScheduleSource,
@@ -517,7 +518,7 @@ const SAVE_DEBOUNCE_MS = 500
 
 async function getScheduleStore(): Promise<Store> {
   if (!tauriStore) {
-    tauriStore = await load("schedule.json", { autoSave: false, defaults: {} })
+    tauriStore = await openStore("schedule.json")
   }
   return tauriStore
 }

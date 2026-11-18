@@ -1,0 +1,136 @@
+#![expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
+
+use std::path::{Path, PathBuf};
+
+use tauri::AppHandle;
+
+/// Check that a saved data file parses before tauri-plugin-store opens it.
+///
+/// The plugin ignores a file it cannot parse and opens an empty store, and the
+/// next save would then write over the operator's data. This runs first. A
+/// file that does not parse is copied next to itself with a `.corrupt` name,
+/// and the error tells the frontend not to open the store, so nothing saves
+/// over it. A missing file is fine: the store starts empty as normal.
+#[tauri::command]
+pub fn check_saved_file(app: AppHandle, name: String) -> Result<(), String> {
+    // Only plain names from the app's own stores, never a path.
+    if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
+        return Err(format!("Not a saved data file name: {name}"));
+    }
+    let path = tauri_plugin_store::resolve_store_path(&app, &name).map_err(|e| e.to_string())?;
+    check_file(&path, now_ms())
+}
+
+fn now_ms() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+}
+
+/// The check itself. `now` names a second copy when `<file>.corrupt` already
+/// holds a different file.
+fn check_file(path: &Path, now: u128) -> Result<(), String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("Could not read {}: {e}", path.display())),
+    };
+    // The plugin reads a store as one JSON object of keys to values.
+    let Err(parse) = serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes)
+    else {
+        return Ok(());
+    };
+    let copy = keep_copy(path, &bytes, now)
+        .map_err(|e| format!("{} does not parse ({parse}) and could not be copied: {e}", path.display()))?;
+    log::error!("[saved-data] {} does not parse: {parse}. Copy kept at {}", path.display(), copy.display());
+    Err(format!(
+        "{} does not parse ({parse}). It was not loaded, and a copy is kept at {}",
+        path.display(),
+        copy.display()
+    ))
+}
+
+/// Copy the unreadable file to `<file>.corrupt`, or reuse that copy if it
+/// holds the same bytes. An older, different copy is never overwritten: the
+/// new one gets a timestamp instead.
+fn keep_copy(path: &Path, bytes: &[u8], now: u128) -> std::io::Result<PathBuf> {
+    let with_suffix = |suffix: &str| {
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(suffix);
+        path.with_file_name(name)
+    };
+    let plain = with_suffix(".corrupt");
+    let target = match std::fs::read(&plain) {
+        Ok(existing) if existing == bytes => return Ok(plain),
+        Ok(_) => with_suffix(&format!(".{now}.corrupt")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => plain,
+        Err(e) => return Err(e),
+    };
+    // create_new refuses to replace a file that is already there.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, bytes))?;
+    Ok(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fresh folder for one test.
+    fn dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("hark-saved-data-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_missing_or_valid_file_is_fine() {
+        let dir = dir("valid");
+        let file = dir.join("schedule.json");
+        assert!(check_file(&file, 1).is_ok());
+        std::fs::write(&file, br#"{"items":[]}"#).unwrap();
+        assert!(check_file(&file, 1).is_ok());
+        assert!(!dir.join("schedule.json.corrupt").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_corrupt_file_is_refused_and_copied_without_replacing_an_older_copy() {
+        let dir = dir("corrupt");
+        let file = dir.join("schedule.json");
+        std::fs::write(&file, br#"{"items":[{"id":"a"#).unwrap();
+
+        let error = check_file(&file, 1).unwrap_err();
+        assert!(error.contains("schedule.json.corrupt"), "{error}");
+        assert_eq!(std::fs::read(dir.join("schedule.json.corrupt")).unwrap(), br#"{"items":[{"id":"a"#);
+        // The original stays where it was, untouched.
+        assert_eq!(std::fs::read(&file).unwrap(), br#"{"items":[{"id":"a"#);
+
+        // The same bytes on the next launch reuse the copy.
+        assert!(check_file(&file, 2).is_err());
+        assert!(!dir.join("schedule.json.2.corrupt").exists());
+
+        // Different bad bytes keep the older copy and get a timestamp.
+        std::fs::write(&file, b"[1, 2").unwrap();
+        let error = check_file(&file, 3).unwrap_err();
+        assert!(error.contains("schedule.json.3.corrupt"), "{error}");
+        assert_eq!(std::fs::read(dir.join("schedule.json.corrupt")).unwrap(), br#"{"items":[{"id":"a"#);
+        assert_eq!(std::fs::read(dir.join("schedule.json.3.corrupt")).unwrap(), b"[1, 2");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn valid_json_that_is_not_an_object_is_refused() {
+        // The plugin would drop this too: a store is an object of keys.
+        let dir = dir("array");
+        let file = dir.join("output.json");
+        std::fs::write(&file, b"[]").unwrap();
+        assert!(check_file(&file, 1).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

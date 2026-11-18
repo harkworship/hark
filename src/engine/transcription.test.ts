@@ -148,6 +148,28 @@ describe("transcription.stop", () => {
     expect(mockError).not.toHaveBeenCalled()
   })
 
+  it("tells the backend to refuse a start that has not reached it yet", async () => {
+    // The start is still queued when the operator stops: the backend answers
+    // neither until after the stop has been sent.
+    const replies: Array<() => void> = []
+    mockInvoke.mockImplementation(() => new Promise<void>((r) => replies.push(r)))
+    const { transcript, transcription } = await load()
+
+    const starting = transcription.start()
+    const stopping = transcription.stop()
+    replies.forEach((reply) => reply())
+    await Promise.all([starting, stopping])
+
+    const [[, start], [, stop]] = mockInvoke.mock.calls as Array<[string, { session: number }]>
+    expect(mockInvoke.mock.calls.map(([cmd]) => cmd)).toEqual([
+      "start_transcription",
+      "stop_transcription",
+    ])
+    // The backend refuses a start at or below the stopped id (stt.rs).
+    expect(stop.session).toBeGreaterThanOrEqual(start.session)
+    expect(transcript.getState().isTranscribing).toBe(false)
+  })
+
   it("stays quiet when the backend says it was not running", async () => {
     mockInvoke.mockRejectedValue("Transcription is not running")
     const { transcription } = await load()
@@ -274,6 +296,27 @@ describe("backend events", () => {
 
     expect(transcript.getState().segments).toEqual([])
     expect(transcript.getState().currentPartial).toBe("")
+  })
+
+  it("drops a late translation switch from a stopped session", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription, startEvents } = await load()
+    const { useBibleStore } = await import("@/stores/bible-store")
+    startEvents()
+    await transcription.start()
+    const first = transcription.session()
+    await transcription.stop()
+    await transcription.start()
+    const before = useBibleStore.getState().activeTranslationId
+
+    emit("translation_command", first, { abbreviation: "ESV", translation_id: before + 1 })
+    expect(useBibleStore.getState().activeTranslationId).toBe(before)
+
+    emit("translation_command", transcription.session(), {
+      abbreviation: "ESV",
+      translation_id: before + 1,
+    })
+    expect(useBibleStore.getState().activeTranslationId).toBe(before + 1)
   })
 
   it("stops delivering once disposed, even before listen resolves", async () => {

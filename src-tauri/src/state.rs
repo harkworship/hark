@@ -21,6 +21,10 @@ pub struct AppState {
     pub number_hymnal: String,
     pub audio_active: Arc<AtomicBool>,
     pub stt_active: Arc<AtomicBool>,
+    /// The session id from the frontend's last stop. A start for this session
+    /// or an earlier one is refused, so a stop that lands before its start has
+    /// reserved the session still keeps the microphone closed.
+    pub stopped_session: u64,
     #[expect(dead_code, reason = "reserved for future Deepgram key injection")]
     pub deepgram_api_key: Option<String>,
     /// AI inference device preference. "auto" tries the GPU and falls back to
@@ -42,6 +46,7 @@ impl AppState {
             number_hymnal: "sda".to_string(),
             audio_active: Arc::new(AtomicBool::new(false)),
             stt_active: Arc::new(AtomicBool::new(false)),
+            stopped_session: 0,
             deepgram_api_key: None,
             ai_acceleration: "auto".to_string(),
             embedder_device: "CPU".to_string(),
