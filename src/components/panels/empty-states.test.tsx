@@ -26,7 +26,7 @@ import { usePresentationStore } from "@/stores/presentation-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
-import type { MediaItem } from "@/types"
+import type { MediaItem, VerseRenderData } from "@/types"
 import { DetectionsPanel } from "./detections-panel"
 import { MediaTab } from "./media-tab"
 import { PresentationsTab } from "./presentations-tab"
@@ -122,6 +122,30 @@ describe("empty service states", () => {
     expect(empty().buttons).toEqual([])
   })
 
+  it("On screen keeps its stage through Black, so the fades play", async () => {
+    const verse: VerseRenderData = {
+      reference: "John 3:16",
+      segments: [{ text: "For God so loved", verseNumber: 16 }],
+    }
+    useBroadcastStore.setState({ preview: verse })
+    useBroadcastStore.getState().take()
+    await show(<ProgramPanel />)
+    const stage = host.querySelector(".aspect-video")!
+    expect(stage).not.toBeNull()
+    expect(empty().el).toBeNull()
+
+    await act(async () => useBroadcastStore.getState().clearProgram())
+    // The old frame fades out on the same stage. The empty state waits for it.
+    expect(stage.isConnected).toBe(true)
+    expect(empty().title).toBe("Nothing on screen")
+    expect((empty().el!.parentElement as HTMLElement).style.animationDelay).toBe("0.25s")
+
+    useBroadcastStore.setState({ preview: verse })
+    await act(async () => useBroadcastStore.getState().take())
+    expect(stage.isConnected).toBe(true)
+    expect(empty().el).toBeNull()
+  })
+
   it("Heard today is waiting for verses", async () => {
     await show(<DetectionsPanel />)
     expect(empty().title).toBe("No verses yet")
@@ -177,6 +201,22 @@ describe("empty library", () => {
     expect(e.title).toBe("No songs yet")
     expect(e.buttons).toEqual(["Import hymnal"])
     expect(button("Add song")).toBeUndefined()
+  })
+
+  it("Songs says nothing about the library until the first browse answers", async () => {
+    let answer: (rows: unknown) => void = () => {}
+    invoke.mockImplementation((cmd) =>
+      cmd === "list_songs" ? new Promise((r) => (answer = r)) : Promise.resolve([]),
+    )
+    try {
+      await show(<SongsTab />)
+      expect(empty().el).toBeNull()
+      expect(host.textContent).not.toContain("No songs yet")
+      await act(async () => answer([]))
+      expect(empty().title).toBe("No songs yet")
+    } finally {
+      invoke.mockImplementation(() => Promise.resolve([]))
+    }
   })
 
   it("Songs with no results offers Clear search", async () => {

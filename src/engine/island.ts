@@ -54,8 +54,11 @@ export interface ScreenLost {
   screen: "live" | "stage"
   /** The display's name as the Screens dialog lists it. */
   name: string
-  /** What was on air when it went, if anything. */
-  lastSent: string | null
+  /**
+   * What On screen held when Hark noticed the loss, if anything. Hark can't
+   * tell what the display itself shows.
+   */
+  onScreen: string | null
   /** False once the operator hides the details down to the status row. */
   open: boolean
 }
@@ -127,6 +130,9 @@ function dropCurrent() {
 
 export const island = {
   get: (): IslandState => state,
+
+  /** Hear every change, outside React. Returns the unsubscribe. */
+  subscribe: (listener: () => void): (() => void) => subscribe(listener),
 
   /** Something was heard. It goes in the queue by batch, newest first. */
   hear(item: Heard) {
@@ -233,9 +239,11 @@ export function elapsed(ms: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`
 }
 
-function subscribe(listener: () => void) {
+function subscribe(listener: () => void): () => void {
   listeners.add(listener)
-  return () => listeners.delete(listener)
+  return () => {
+    listeners.delete(listener)
+  }
 }
 
 /** Read one slice of the island. The selector must return a stored value, not a new object. */

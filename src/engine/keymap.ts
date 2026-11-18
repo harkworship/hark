@@ -23,8 +23,9 @@ import { island } from "./island"
  *   ⌘K / Ctrl+K    find a song, a verse, media or slides, from anywhere
  *
  * Fields, menus, lists, tabs, sliders, dialogs, the editor and the theme
- * designer keep their own keys. Space and Enter on a button reached with Tab
- * press the button and never Take. A button that only has focus because it was
+ * designer keep their own keys. While a modal card shows, such as the tour or
+ * the crash card, none of these keys run, wherever focus is. Space and Enter
+ * on a button reached with Tab press the button and never Take. A button that only has focus because it was
  * clicked does not keep the keys, so Space after a click still Takes. Held keys
  * don't repeat Take or Black.
  */
@@ -73,6 +74,7 @@ function onKeyDown(e: KeyboardEvent): void {
   if (e.key === "Tab") tabPending = true
   // A focused widget (a menu trigger, say) already acted on this key.
   if (e.defaultPrevented) return
+  if (document.querySelector('[aria-modal="true"]')) return
   const el = e.target instanceof Element ? e.target : null
   // The finder opens from a text field too. An open dialog keeps its own keys.
   if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.code === "KeyK") {

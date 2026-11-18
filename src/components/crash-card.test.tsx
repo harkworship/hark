@@ -9,6 +9,8 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
+import { island } from "@/engine/island"
+import { startKeymap } from "@/engine/keymap"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -72,7 +74,8 @@ function crash() {
 describe("the crash card", () => {
   it("is calm, says what happened and puts Reload first", () => {
     crash()
-    const alert = host.querySelector('[role="alert"]')!
+    const alert = host.querySelector('[role="alertdialog"]')!
+    expect(alert.getAttribute("aria-modal")).toBe("true")
     expect(alert.textContent).toContain("Hark hit a problem")
     expect(alert.textContent).toContain("The control screen stopped. Reload it to carry on.")
     expect(document.activeElement?.textContent).toBe("Reload Hark")
@@ -92,6 +95,21 @@ describe("the crash card", () => {
     crash()
     expect(host.textContent).toContain("Still showing Romans 8:28.")
     expect(host.textContent).toContain("Listening stops when Hark reloads.")
+  })
+
+  it("doesn't vouch for a room screen whose display was lost", () => {
+    useOutputStore.setState({ outputOpen: true })
+    useBroadcastStore.setState({ program: { reference: "Romans 8:28", segments: [] } })
+    island.setScreenLost({ screen: "live", name: "Epson Projector", onScreen: "Romans 8:28" })
+    try {
+      crash()
+      expect(host.textContent).toContain(
+        "Epson Projector was disconnected before this, so Hark can't tell what the room sees.",
+      )
+      expect(host.textContent).not.toContain("Still showing")
+    } finally {
+      island.reset()
+    }
   })
 
   it("copies the error, stack, version and OS", async () => {
@@ -119,6 +137,50 @@ describe("the crash card", () => {
     expect(host.querySelector("#crash-details")).toBeNull()
     act(() => button("Show technical details")!.click())
     expect(host.querySelector("#crash-details")?.textContent).toContain("Error: Cannot read")
+  })
+})
+
+describe("keys on the crash card", () => {
+  // The operator keys run on the window, as in the app. The card must keep
+  // Space, Enter and B, so a press meant for Reload never changes the room.
+  let stop: () => void
+  const verse = { reference: "John 3:16", segments: [] }
+
+  beforeEach(() => {
+    useBroadcastStore.setState({ preview: verse, program: null })
+    stop = startKeymap()
+  })
+
+  afterEach(() => stop())
+
+  function press(init: KeyboardEventInit) {
+    act(() => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }),
+      )
+    })
+  }
+
+  it("lets Enter and Space on Reload Hark reload, not Take", () => {
+    crash()
+    expect(document.activeElement?.textContent).toBe("Reload Hark")
+    press({ key: "Enter", code: "Enter" })
+    press({ key: " ", code: "Space" })
+    expect(useBroadcastStore.getState().program).toBeNull()
+  })
+
+  it("never blanks or takes, even with focus off the card", () => {
+    const live = { reference: "Psalm 23:1", segments: [] }
+    useBroadcastStore.setState({ program: live })
+    crash()
+    press({ key: "b", code: "KeyB" })
+    expect(useBroadcastStore.getState().program).toBe(live)
+    ;(document.activeElement as HTMLElement).blur()
+    expect(document.activeElement).toBe(document.body)
+    press({ key: "b", code: "KeyB" })
+    expect(useBroadcastStore.getState().program).toBe(live)
+    press({ key: " ", code: "Space" })
+    expect(useBroadcastStore.getState().program).toBe(live)
   })
 })
 

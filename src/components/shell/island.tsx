@@ -372,12 +372,13 @@ function ProblemCard() {
 }
 
 /**
- * A screen's display went away. Hark can't see what the room sees now, so it
- * says what it last sent and how to get the screen back.
+ * A screen's display went away. Hark only knows the display is missing and
+ * what On screen held when it noticed, so that is what it says.
  */
 function ScreenLostCard() {
   const lost = useIsland((s) => s.screenLost)
   if (!lost) return null
+  const what = lost.screen === "live" ? "projector" : "stage screen"
 
   return (
     <div role="alert" className="mx-4 flex flex-col gap-3 border-t border-hairline py-4">
@@ -385,31 +386,31 @@ function ScreenLostCard() {
         <TriangleAlertIcon aria-hidden className="mt-0.5 size-5 shrink-0 text-warning" />
         <div className="min-w-0 flex-1">
           <p className="font-display text-lg leading-tight font-semibold text-warning">
-            {lost.name} is disconnected
+            Hark can&apos;t find {lost.name}
           </p>
           <p className="text-sm text-text-2">
-            New content will not reach it. Hark can&apos;t tell what it is showing.
+            The display is missing from this computer, so Hark can&apos;t check what the {what}{" "}
+            shows.
           </p>
           <p className="mt-1 text-sm text-text-2">
-            Check the cable and that the {lost.screen === "live" ? "projector" : "stage screen"} is
-            on, then choose the screen again.
+            Check the cable and that the {what} is on, then choose the screen again.
           </p>
         </div>
       </div>
       <div className="flex items-center gap-3">
-        {lost.lastSent && (
-          <div className="flex min-w-0 items-center gap-3 opacity-70">
+        {lost.onScreen && (
+          <div className="flex min-w-0 items-center gap-3">
             <span
               aria-hidden
-              className="flex h-10 w-16 shrink-0 flex-col justify-center gap-1 rounded-md border border-hairline bg-control px-3"
+              className="flex h-10 w-16 shrink-0 flex-col justify-center gap-1 rounded-md border border-hairline bg-control px-3 opacity-70"
             >
               <span className="h-0.5 rounded-full bg-text-3" />
               <span className="h-0.5 w-3/4 rounded-full bg-text-3" />
             </span>
             <span className="flex min-w-0 flex-col leading-tight">
-              <span className="text-xs text-text-2">Last sent, may not be showing</span>
-              <span className="truncate text-sm font-semibold" title={lost.lastSent}>
-                {lost.lastSent}
+              <span className="text-xs text-text-2">On screen when Hark noticed</span>
+              <span className="truncate text-sm font-semibold" title={lost.onScreen}>
+                {lost.onScreen}
               </span>
             </span>
           </div>

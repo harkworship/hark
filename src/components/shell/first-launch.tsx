@@ -11,15 +11,14 @@ import { DeviceSelect, MicMeter } from "@/components/settings/microphone-section
 import { KeyField } from "@/components/settings/keys-section"
 import { Button } from "@/components/ui/button"
 import { setup, speechReady, tourOffer, useSetup } from "@/lib/first-launch"
-import { tour, useTour } from "@/lib/tour"
+import { tour, useTour, useTourBlocked } from "@/lib/tour"
 import { cn } from "@/lib/utils"
 import { useAudioStore } from "@/stores/audio-store"
-import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { useSettingsStore } from "@/stores/settings-store"
 
 /**
  * First launch: a card over the desk with the three things Hark needs before
- * it can listen. It goes for good once the operator presses Start listening.
+ * it can listen. It goes for good once Start listening has Hark listening.
  * Right after that, the tour offers itself once.
  */
 export function FirstLaunch() {
@@ -34,13 +33,18 @@ export function FirstLaunch() {
   return <Setup />
 }
 
-/** Starts the tour from a setup button. Taking it counts as the one offer. */
+/**
+ * Starts the tour from a setup button. Taking it counts as the one offer. The
+ * mic list closes, so the mic check doesn't run under the tour.
+ */
 function startTour() {
-  if (tour.start()) useSettingsStore.getState().setTourOffered(true)
+  if (!tour.start()) return
+  setup.leaveMic()
+  useSettingsStore.getState().setTourOffered(true)
 }
 
 function Setup() {
-  const onAir = useBroadcastStore(isOnAir)
+  const blocked = useTourBlocked()
   return (
     <div className="pointer-events-none absolute inset-x-0 top-16 bottom-0 z-30 flex justify-center overflow-y-auto p-6">
       <section
@@ -60,8 +64,8 @@ function Setup() {
           <div className="flex shrink-0 items-center gap-2">
             <Button
               variant="outline"
-              disabled={onAir}
-              title={onAir ? "The tour waits until nothing is on air" : undefined}
+              disabled={blocked !== null}
+              title={blocked ?? undefined}
               onClick={startTour}
             >
               <PlayIcon />
@@ -202,9 +206,14 @@ function SpeechStep() {
       done={ready}
     >
       {offline ? (
-        <p className="text-sm text-text-2">
-          Speech runs on this computer with Whisper. No key needed. You can add a key later in
-          Settings.
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-text-2">
+          <span>
+            Hark will use Whisper on this computer, if this copy of Hark includes it. Start
+            listening checks.
+          </span>
+          <Button variant="ghost" size="sm" onClick={() => setup.useKey()}>
+            Use a key instead
+          </Button>
         </p>
       ) : (
         <>
@@ -222,7 +231,7 @@ function SpeechStep() {
                 Get a key
               </Button>
               <Button variant="ghost" size="sm" onClick={() => setup.useOffline()}>
-                No key? Use speech on this computer
+                No key? Try speech on this computer
               </Button>
             </div>
           )}
@@ -236,6 +245,8 @@ function ListenStep() {
   const chosen = useSetup((s) => s.micChosen)
   const choosing = useSetup((s) => s.choosingMic)
   const offline = useSetup((s) => s.offline)
+  const starting = useSetup((s) => s.starting)
+  const error = useSetup((s) => s.error)
   const key = useSettingsStore((s) => s.deepgramApiKey)
   const ready = chosen && !choosing && speechReady(key, offline)
 
@@ -248,21 +259,31 @@ function ListenStep() {
       last
     >
       <div className="flex items-center gap-3">
-        <Button disabled={!ready} onClick={() => setup.finish()}>
+        <Button disabled={!ready || starting} onClick={() => void setup.finish()}>
           <MicIcon />
-          Start listening
+          {starting ? "Starting…" : "Start listening"}
         </Button>
         {!ready && (
           <span className="text-[13px] text-text-3">Complete steps 1 and 2 to unlock.</span>
         )}
       </div>
+      {error && (
+        <p role="alert" className="flex flex-wrap items-center gap-x-2 text-sm text-warning">
+          <span>{error}</span>
+          {offline && (
+            <Button variant="ghost" size="sm" onClick={() => setup.useKey()}>
+              Use a key instead
+            </Button>
+          )}
+        </p>
+      )}
     </Step>
   )
 }
 
 /** Offered once, right after setup. Either answer counts as the offer. */
 function TourOffer() {
-  const onAir = useBroadcastStore(isOnAir)
+  const blocked = useTourBlocked()
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-6 z-30 flex justify-center px-6">
       <section
@@ -276,15 +297,13 @@ function TourOffer() {
             Hark is set up
           </h2>
           <p className="text-[13px] text-text-2">
-            {onAir
-              ? "The tour can start once nothing is on air."
-              : "Want a short walk around the live screen? About two minutes."}
+            {blocked ?? "Want a short walk around the live screen? About two minutes."}
           </p>
         </div>
         <Button variant="ghost" onClick={() => useSettingsStore.getState().setTourOffered(true)}>
           Not now
         </Button>
-        <Button disabled={onAir} onClick={startTour}>
+        <Button disabled={blocked !== null} onClick={startTour}>
           Take the tour
         </Button>
       </section>

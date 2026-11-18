@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react"
+import { useId, useRef, useState, type ReactNode } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { CheckIcon, EyeIcon, EyeOffIcon, LoaderCircleIcon, TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -89,7 +89,10 @@ export function KeyField({ service, quiet = false }: { service: KeyService; quie
   const { status, draft } = useServiceKeys((s) => s[service])
   const entering = status !== "idle" || saved === null
   const checking = status === "checking"
-  const id = `${service}-key`
+  // Setup and Settings can both show a field for the same service, so the
+  // ids are made per field.
+  const id = useId()
+  const input = useRef<HTMLInputElement>(null)
   const label = saved && entering ? `New ${NAME[service]} key` : `${NAME[service]} key`
 
   const [shown, setShown] = useState(false)
@@ -111,7 +114,7 @@ export function KeyField({ service, quiet = false }: { service: KeyService; quie
     // Keep current key, typing or another paste while the clipboard was read wins.
     if (paste !== lastPaste.current || useServiceKeys.getState()[service] !== before) return
     serviceKeys.edit(service, text)
-    document.getElementById(id)?.focus()
+    input.current?.focus()
     if (text) void serviceKeys.check(service, text)
   }
 
@@ -123,6 +126,7 @@ export function KeyField({ service, quiet = false }: { service: KeyService; quie
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <div className="flex items-center gap-2">
         <Input
+          ref={input}
           id={id}
           data-key-service={service}
           // A new key is a password field. The saved key shows as dots and its

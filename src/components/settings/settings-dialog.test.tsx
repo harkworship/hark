@@ -10,6 +10,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
+import { island } from "@/engine/island"
 import { SETTINGS_SECTIONS, useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useServiceKeys } from "@/lib/service-keys"
 import { useAudioStore } from "@/stores/audio-store"
@@ -214,8 +215,23 @@ describe("SettingsDialog", () => {
   })
 })
 
+describe("Help", () => {
+  afterEach(() => act(() => island.reset()))
+
+  it("holds the tour back while the island has a warning, and says why", () => {
+    act(() => island.setScreenLost({ screen: "live", name: "Projector", onScreen: null }))
+    open("help")
+    expect(button("Start tour").disabled).toBe(true)
+    expect(dialog().textContent).toContain(
+      "The tour can start once the warning on the island is dealt with.",
+    )
+    act(() => island.setScreenLost(null))
+    expect(button("Start tour").disabled).toBe(false)
+  })
+})
+
 describe("Service keys", () => {
-  const field = () => dialog().querySelector<HTMLInputElement>("#deepgram-key")!
+  const field = () => dialog().querySelector<HTMLInputElement>('[data-key-service="deepgram"]')!
   const checks = () => invoke.mock.calls.filter(([cmd]) => cmd === "check_service_key")
 
   /** Types into a React-controlled input. */

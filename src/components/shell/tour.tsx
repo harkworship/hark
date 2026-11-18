@@ -1,20 +1,18 @@
 import { useCallback, useState } from "react"
 import { ChevronLeftIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { useIsland } from "@/engine/island"
 import { placeCard, tour, useTour, type Box, type Placement, type TourStep } from "@/lib/tour"
 import { cn } from "@/lib/utils"
 
 /**
  * The tour card and the veil behind it. The desk blurs except the part the
- * card is about, which keeps a light ring. It steps aside while the island has
- * a problem to show, and picks up where it was once that is dealt with.
+ * card is about, which keeps a light ring. The tour ends when the island has a
+ * warning (see `tour.start`), so it never competes with fixing it.
  */
 export function Tour() {
   const steps = useTour((s) => s.steps)
   const at = useTour((s) => s.at)
-  const urgent = useIsland((s) => s.problem !== null || s.screenLost !== null)
-  if (!steps || urgent) return null
+  if (!steps) return null
   const step = steps[at]
   return (
     <>
@@ -63,10 +61,12 @@ function TourStepView({ step, at, count }: { step: TourStep; at: number; count: 
   const last = at === count - 1
 
   // Measured once the card is in the page, then again if the window resizes.
-  // Focus moves into the card and stays there until the tour ends.
+  // Focus moves into the card and stays there until the tour ends. The tour's
+  // keys are heard on the whole document, so they work wherever focus is.
   const bind = useCallback(
     (root: HTMLDivElement | null) => {
       if (!root) return
+      const card = root.querySelector<HTMLElement>("[data-tour-card]")!
       const again = () => setBox(measure(root, step))
       again()
       root.querySelector<HTMLElement>("[data-tour-next]")?.focus()
@@ -77,29 +77,30 @@ function TourStepView({ step, at, count }: { step: TourStep; at: number; count: 
           root.querySelector<HTMLElement>("[data-tour-next]")?.focus()
         }
       }
+      const keys = (e: KeyboardEvent) => {
+        if (e.key === "Escape") tour.end()
+        else if (e.key === "ArrowRight") tour.next()
+        else if (e.key === "ArrowLeft") tour.back()
+        else if (e.key === "Tab") {
+          // Tab goes round the card's buttons and never leaves it.
+          const all = Array.from(card.querySelectorAll<HTMLElement>(FOCUSABLE))
+          const i = all.indexOf(document.activeElement as HTMLElement)
+          const to = e.shiftKey ? (i <= 0 ? all.length - 1 : i - 1) : (i + 1) % all.length
+          all[to]?.focus()
+        } else return
+        e.preventDefault()
+      }
       window.addEventListener("resize", again)
       document.addEventListener("focusin", keep)
+      document.addEventListener("keydown", keys)
       return () => {
         window.removeEventListener("resize", again)
         document.removeEventListener("focusin", keep)
+        document.removeEventListener("keydown", keys)
       }
     },
     [step],
   )
-
-  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Escape") tour.end()
-    else if (e.key === "ArrowRight") tour.next()
-    else if (e.key === "ArrowLeft") tour.back()
-    else if (e.key === "Tab") {
-      // Tab goes round the card's buttons and never leaves it.
-      const all = Array.from(e.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE))
-      const i = all.indexOf(document.activeElement as HTMLElement)
-      const to = e.shiftKey ? (i <= 0 ? all.length - 1 : i - 1) : (i + 1) % all.length
-      all[to]?.focus()
-    } else return
-    e.preventDefault()
-  }
 
   const ring = box?.ring ?? null
   const place = box?.place
@@ -108,8 +109,9 @@ function TourStepView({ step, at, count }: { step: TourStep; at: number; count: 
 
   return (
     <div ref={bind} data-slot="tour" className="fixed inset-0 z-50">
-      {/* Clicks land here, so nothing underneath changes during the tour. */}
-      <div aria-hidden className="absolute inset-0" />
+      {/* Clicks land here, so nothing underneath changes during the tour. It
+          keeps focus where it is, since the page under it can't have it. */}
+      <div aria-hidden className="absolute inset-0" onMouseDown={(e) => e.preventDefault()} />
       {box && <Veil ring={ring} top={box.veilTop} />}
       {ring && (
         <div
@@ -125,7 +127,6 @@ function TourStepView({ step, at, count }: { step: TourStep; at: number; count: 
         aria-labelledby={titleId}
         aria-describedby={bodyId}
         data-tour-card
-        onKeyDown={onKeyDown}
         style={place ? { left: place.left, top: place.top } : undefined}
         className={cn(
           "absolute flex w-[min(370px,calc(100vw-32px))] flex-col gap-3 rounded-[20px] border border-card-edge bg-ink p-6 text-text shadow-[0_12px_32px_#00000066]",

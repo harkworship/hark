@@ -38,6 +38,9 @@ export function SongsTab() {
   const [query, setQuery] = useState("")
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [manageOpen, setManageOpen] = useState(false)
+  // The list is empty until the first browse answers, which says nothing
+  // about the library yet.
+  const [browsed, setBrowsed] = useState(false)
   // Clicking a stanza only cues it. It turns red once Program shows it and
   // stops being red when the screen is blacked or cleared.
   const liveItem = useScheduleStore((s) => s.liveItem)
@@ -67,6 +70,7 @@ export function SongsTab() {
     void (async () => {
       await loadHymnals()
       await search("")
+      setBrowsed(true)
     })()
   }, [loadHymnals, search])
 
@@ -312,7 +316,7 @@ export function SongsTab() {
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {results.length === 0 ? (
+          {results.length === 0 && !browsed ? null : results.length === 0 ? (
             query.trim() ? (
               <EmptyState
                 icon={SearchIcon}

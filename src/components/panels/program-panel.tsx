@@ -7,6 +7,7 @@ import { useBroadcastStore, useScheduleStore, scheduleActions } from "@/stores"
 import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { totalClickSteps } from "@/lib/element-builds"
+import { transitionDurationSeconds } from "@/lib/transition"
 import {
   MonitorIcon,
   MonitorOffIcon,
@@ -129,27 +130,34 @@ export function ProgramPanel() {
         </div>
       )}
       {/* A size container, so the 16:9 stage fits the piece however a desk shapes it. */}
-      <div className="[container-type:size] flex min-h-0 flex-1 items-center justify-center p-3">
-        {onAir ? (
-          <StagePreview
-            className={FIT_STAGE}
-            theme={activeTheme}
-            verse={program}
-            media={programMedia}
-            slide={programSlide}
-            countdown={programCountdown}
-            program
-            transition={programTransition}
-            backgroundKey={programBackgroundKey}
-            foregroundKey={programForegroundKey}
-            buildStep={programBuildStep}
-          />
-        ) : (
-          <EmptyState
-            icon={MonitorIcon}
-            title="Nothing on screen"
-            detail="No verse, song, slide or media is showing. Take something from Preview to show it."
-          />
+      <div className="[container-type:size] relative flex min-h-0 flex-1 items-center justify-center p-3">
+        {/* The stage stays mounted when the screen goes black, so the fade to
+            black plays here as in the room and the next take fades in. */}
+        <StagePreview
+          className={FIT_STAGE}
+          theme={activeTheme}
+          verse={program}
+          media={programMedia}
+          slide={programSlide}
+          countdown={programCountdown}
+          program
+          transition={programTransition}
+          backgroundKey={programBackgroundKey}
+          foregroundKey={programForegroundKey}
+          buildStep={programBuildStep}
+        />
+        {!onAir && (
+          // Comes in once the fade to black is over.
+          <div
+            className="absolute inset-0 flex animate-in bg-card fill-mode-both fade-in"
+            style={{ animationDelay: `${transitionDurationSeconds(programTransition)}s` }}
+          >
+            <EmptyState
+              icon={MonitorIcon}
+              title="Nothing on screen"
+              detail="No verse, song, slide or media is showing. Take something from Preview to show it."
+            />
+          </div>
         )}
       </div>
     </div>

@@ -56,7 +56,7 @@ describe("the Screens button", () => {
   })
 
   it("shows a lost screen and opens the Output tab until it is back", () => {
-    act(() => island.setScreenLost({ screen: "live", name: "Epson Projector", lastSent: null }))
+    act(() => island.setScreenLost({ screen: "live", name: "Epson Projector", onScreen: null }))
     expect(screens().title).toBe("Screens: a screen is disconnected")
     expect(screens().textContent).toContain("a screen is disconnected")
     expect(screens().querySelector(".text-warning")).not.toBeNull()

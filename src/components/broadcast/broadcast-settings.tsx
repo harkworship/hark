@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from "react"
 import { outputs } from "@/engine"
+import { useIsland } from "@/engine/island"
+import { chooseScreen } from "@/engine/screen-watch"
 import { availableMonitors, type Monitor } from "@tauri-apps/api/window"
 import {
   Dialog,
@@ -59,10 +61,13 @@ export function BroadcastSettings({
   const [refreshing, setRefreshing] = useState(false)
   // The Program panel shares this, so both agree on the monitor and open state.
   const monitorIndex = useOutputStore((s) => s.monitorIndex)
-  const setMonitorIndex = useOutputStore((s) => s.setMonitorIndex)
   const outputOpen = useOutputStore((s) => s.outputOpen)
   const stageMonitorIndex = useOutputStore((s) => s.stageMonitorIndex)
-  const setStageMonitorIndex = useOutputStore((s) => s.setStageMonitorIndex)
+  // A lost display shows as not found, not as the display that took its
+  // place in the list, so picking any display moves the screen there.
+  const lost = useIsland((s) => s.screenLost)
+  const liveLost = lost?.screen === "live" ? lost.name : null
+  const stageLost = lost?.screen === "stage" ? lost.name : null
   const stageOpen = useOutputStore((s) => s.stageOpen)
   const stageMessage = useStageStore((s) => s.message)
 
@@ -190,13 +195,19 @@ export function BroadcastSettings({
                 </Button>
               </div>
               <Select
-                value={String(monitorIndex)}
-                onValueChange={(v) => setMonitorIndex(Number(v))}
+                value={liveLost ? "" : String(monitorIndex)}
+                onValueChange={(v) => chooseScreen("live", Number(v))}
                 disabled={monitors.length === 0}
               >
                 <SelectTrigger className="w-full" disabled={monitors.length === 0}>
                   <SelectValue
-                    placeholder={monitors.length === 0 ? "No monitors detected" : "Select monitor"}
+                    placeholder={
+                      monitors.length === 0
+                        ? "No monitors detected"
+                        : liveLost
+                          ? `${liveLost} not found`
+                          : "Select monitor"
+                    }
                   />
                 </SelectTrigger>
                 <SelectContent>
@@ -241,14 +252,18 @@ export function BroadcastSettings({
               <div className="space-y-1.5">
                 <label className="text-xs text-muted-foreground">Stage monitor</label>
                 <Select
-                  value={String(stageMonitorIndex)}
-                  onValueChange={(v) => setStageMonitorIndex(Number(v))}
+                  value={stageLost ? "" : String(stageMonitorIndex)}
+                  onValueChange={(v) => chooseScreen("stage", Number(v))}
                   disabled={monitors.length === 0}
                 >
                   <SelectTrigger className="w-full" disabled={monitors.length === 0}>
                     <SelectValue
                       placeholder={
-                        monitors.length === 0 ? "No monitors detected" : "Select monitor"
+                        monitors.length === 0
+                          ? "No monitors detected"
+                          : stageLost
+                            ? `${stageLost} not found`
+                            : "Select monitor"
                       }
                     />
                   </SelectTrigger>

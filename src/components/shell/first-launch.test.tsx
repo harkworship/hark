@@ -3,8 +3,15 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { start } = vi.hoisted(() => ({ start: vi.fn(() => Promise.resolve()) }))
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve([])) }))
+const { invoke, starts } = vi.hoisted(() => {
+  // What start_transcription answers. Each test can make it fail or wait.
+  const starts = { next: () => Promise.resolve<unknown>(null) }
+  const invoke = vi.fn((cmd: string) =>
+    cmd === "start_transcription" ? starts.next() : Promise.resolve([]),
+  )
+  return { invoke, starts }
+})
+vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
@@ -12,12 +19,12 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
-vi.mock("@/engine/transcription", () => ({ transcription: { start } }))
 
-import { setup, setupShowing, tourOffer } from "@/lib/first-launch"
+import { setup, setupShowing, tourOffer, useSetup } from "@/lib/first-launch"
 import { tour, useTour } from "@/lib/tour"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { useTranscriptStore } from "@/stores/transcript-store"
 import type { VerseRenderData } from "@/types"
 import { FirstLaunch } from "./first-launch"
 
@@ -34,7 +41,9 @@ beforeAll(() => {
 
 beforeEach(() => {
   setup.reset()
-  start.mockClear()
+  invoke.mockClear()
+  starts.next = () => Promise.resolve(null)
+  useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
   useSettingsStore.setState({
     setupDone: false,
     tourOffered: false,
@@ -63,6 +72,11 @@ const button = (name: string) =>
   [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === name)
 const setupCard = () => host.querySelector('[data-slot="first-launch"]')
 const offerCard = () => host.querySelector('[data-slot="tour-offer"]')
+const startCalls = () => invoke.mock.calls.filter(([cmd]) => cmd === "start_transcription")
+
+async function startListening() {
+  await act(async () => button("Start listening")!.click())
+}
 
 describe("first launch setup", () => {
   it("shows on a fresh install with step 3 locked", () => {
@@ -99,7 +113,7 @@ describe("first launch setup", () => {
     expect(host.querySelectorAll('[aria-label="Done"]')).toHaveLength(1)
   })
 
-  it("unlocks step 3 with a saved key and finishes for good", () => {
+  it("unlocks step 3 with a saved key and finishes for good", async () => {
     act(() => button("Choose microphone")!.click())
     act(() => button("Use this mic")!.click())
     expect(button("Start listening")!.disabled).toBe(true)
@@ -107,47 +121,107 @@ describe("first launch setup", () => {
     act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
     expect(button("Start listening")!.disabled).toBe(false)
 
-    act(() => button("Start listening")!.click())
+    await startListening()
     const s = useSettingsStore.getState()
     expect(s.setupDone).toBe(true)
     expect(s.sttProvider).toBe("deepgram")
-    expect(start).toHaveBeenCalledOnce()
+    expect(startCalls()).toHaveLength(1)
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
     expect(setupCard()).toBeNull()
   })
 
-  it("can use speech on this computer instead of a key", () => {
+  it("can try speech on this computer instead of a key", async () => {
     act(() => button("Choose microphone")!.click())
     act(() => button("Use this mic")!.click())
-    act(() => button("No key? Use speech on this computer")!.click())
-    expect(host.textContent).toContain("No key needed")
-    act(() => button("Start listening")!.click())
+    act(() => button("No key? Try speech on this computer")!.click())
+    // It can't promise Whisper is in this copy of Hark.
+    expect(host.textContent).not.toContain("No key needed")
+    expect(host.textContent).toContain("if this copy of Hark includes it")
+    await startListening()
     expect(useSettingsStore.getState().sttProvider).toBe("whisper")
     expect(useSettingsStore.getState().setupDone).toBe(true)
+  })
+
+  it("isn't done until Hark is listening", async () => {
+    let answer: (rows: unknown) => void = () => {}
+    starts.next = () => new Promise((r) => (answer = r))
+    act(() => button("Choose microphone")!.click())
+    act(() => button("Use this mic")!.click())
+    act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
+    await startListening()
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+    expect(setupCard()).not.toBeNull()
+    expect(button("Starting…")!.disabled).toBe(true)
+    await act(async () => answer(null))
+    expect(useSettingsStore.getState().setupDone).toBe(true)
+    expect(setupCard()).toBeNull()
+  })
+
+  it("stays with the reason when Hark can't start listening", async () => {
+    starts.next = () =>
+      Promise.reject(new Error("Whisper model not found. Run: bun run download:whisper"))
+    act(() => button("Choose microphone")!.click())
+    act(() => button("Use this mic")!.click())
+    act(() => button("No key? Try speech on this computer")!.click())
+    await startListening()
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+    expect(useSetup.getState().finished).toBe(false)
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "Speech on this computer isn't included in this copy of Hark.",
+    )
+    expect(offerCard()).toBeNull()
+
+    // Back to a key, which can then start.
+    const keyInstead = [...setupCard()!.querySelectorAll('[role="alert"] button')][0]
+    act(() => (keyInstead as HTMLButtonElement).click())
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(button("No key? Try speech on this computer")).toBeDefined()
+    starts.next = () => Promise.resolve(null)
+    act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
+    await startListening()
+    expect(useSettingsStore.getState().sttProvider).toBe("deepgram")
+    expect(useSettingsStore.getState().setupDone).toBe(true)
+  })
+
+  it("closes the mic check when the tour starts from setup", () => {
+    const top = document.body.appendChild(document.createElement("header"))
+    top.dataset.slot = "top-bar"
+    top.getClientRects = () => [{}] as unknown as DOMRectList
+    try {
+      act(() => button("Choose microphone")!.click())
+      expect(useSetup.getState().choosingMic).toBe(true)
+      act(() => button("Take the tour")!.click())
+      expect(useTour.getState().steps).not.toBeNull()
+      // The level bar's mic check runs only while the mic list is open.
+      expect(useSetup.getState().choosingMic).toBe(false)
+    } finally {
+      top.remove()
+    }
   })
 })
 
 describe("the tour offer after setup", () => {
-  function finish() {
+  async function finish() {
     act(() => button("Choose microphone")!.click())
     act(() => button("Use this mic")!.click())
-    act(() => button("No key? Use speech on this computer")!.click())
-    act(() => button("Start listening")!.click())
+    act(() => button("No key? Try speech on this computer")!.click())
+    await startListening()
   }
 
-  it("is offered once, right after setup", () => {
+  it("is offered once, right after setup", async () => {
     expect(tourOffer(true, false, false)).toBe(false)
     expect(tourOffer(true, true, true)).toBe(false)
     expect(tourOffer(true, false, true)).toBe(true)
 
-    finish()
+    await finish()
     expect(offerCard()?.textContent).toContain("Hark is set up")
     act(() => button("Not now")!.click())
     expect(useSettingsStore.getState().tourOffered).toBe(true)
     expect(offerCard()).toBeNull()
   })
 
-  it("waits while something is on air and isn't used up by it", () => {
-    finish()
+  it("waits while something is on air and isn't used up by it", async () => {
+    await finish()
     const verse: VerseRenderData = { reference: "John 3:16", segments: [] }
     act(() => useBroadcastStore.setState({ program: verse }))
     expect(offerCard()?.textContent).toContain("The tour can start once nothing is on air.")
@@ -155,11 +229,11 @@ describe("the tour offer after setup", () => {
     expect(useSettingsStore.getState().tourOffered).toBe(false)
   })
 
-  it("starts the tour and counts as the offer", () => {
+  it("starts the tour and counts as the offer", async () => {
     const top = document.body.appendChild(document.createElement("header"))
     top.dataset.slot = "top-bar"
     top.getClientRects = () => [{}] as unknown as DOMRectList
-    finish()
+    await finish()
     act(() => button("Take the tour")!.click())
     expect(useTour.getState().steps).not.toBeNull()
     expect(useSettingsStore.getState().tourOffered).toBe(true)

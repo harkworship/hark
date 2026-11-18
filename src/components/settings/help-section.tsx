@@ -3,8 +3,7 @@ import { PlayIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { SHORTCUTS } from "@/lib/keys"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
-import { tour } from "@/lib/tour"
-import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { tour, useTourBlocked } from "@/lib/tour"
 import licence from "../../../LICENSE?raw"
 import { Card, CardHead, SectionHead } from "./parts"
 
@@ -40,7 +39,7 @@ export function HelpSection() {
 
 /** Settings closes first, so the tour can point at the live screen. */
 function TourCard() {
-  const onAir = useBroadcastStore(isOnAir)
+  const blocked = useTourBlocked()
   const start = () => {
     useSettingsDialogStore.getState().closeSettings()
     // Wait a frame for the dialog to let go of focus, then focus goes back to
@@ -53,13 +52,9 @@ function TourCard() {
     <Card>
       <CardHead
         title="Take the tour again"
-        detail={
-          onAir
-            ? "A short walk around the live screen. It can start once nothing is on air."
-            : "A short walk around the live screen. About two minutes."
-        }
+        detail={`A short walk around the live screen. ${blocked ?? "About two minutes."}`}
         aside={
-          <Button variant="outline" size="sm" disabled={onAir} onClick={start}>
+          <Button variant="outline" size="sm" disabled={blocked !== null} onClick={start}>
             <PlayIcon />
             Start tour
           </Button>

@@ -79,20 +79,34 @@ describe("settings store", () => {
     expect(useSettingsStore.getState().tourOffered).toBe(false)
   })
 
-  it("hydrate counts setup as done when a mic or Deepgram key is already saved", async () => {
+  it("hydrate counts setup as done for a copy of Hark from before setup with a mic or key", async () => {
     for (const [key, value] of [
       ["audioDeviceId", "usb-mic"],
       ["deepgramApiKey", "dg-key"],
     ]) {
       vi.resetModules()
-      // An earlier save may have stored setup as not done alongside the key.
-      mockGet.mockImplementation(async (k: string) =>
-        k === key ? value : k === "setupDone" ? false : null,
-      )
+      // Older copies never stored setupDone at all.
+      mockGet.mockImplementation(async (k: string) => (k === key ? value : undefined))
       const { hydrateSettings, useSettingsStore } = await import("./settings-store")
       await hydrateSettings()
       expect(useSettingsStore.getState().setupDone).toBe(true)
     }
+  })
+
+  it("hydrate brings back setup that was started and not finished", async () => {
+    // Setup saved the mic and the key, then Hark closed before Start listening.
+    mockGet.mockImplementation(async (k: string) =>
+      k === "audioDeviceId"
+        ? "usb-mic"
+        : k === "deepgramApiKey"
+          ? "dg-key"
+          : k === "setupDone"
+            ? false
+            : undefined,
+    )
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    expect(useSettingsStore.getState().setupDone).toBe(false)
   })
 
   it("hydrate with no persisted values falls back to defaults", async () => {

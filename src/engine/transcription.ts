@@ -44,12 +44,13 @@ export const transcription = {
 
   /**
    * Start listening for the service. While Test mic is listening, its
-   * session stops and a full one starts.
+   * session stops and a full one starts. Resolves to the backend's error when
+   * it couldn't start, or null.
    */
-  start: (): Promise<void> => begin(false),
+  start: (): Promise<string | null> => begin(false),
 
   /** Start listening for Test mic only. See `testOnly`. */
-  startTest: (): Promise<void> => begin(true),
+  startTest: (): Promise<string | null> => begin(true),
 
   async stop(): Promise<void> {
     const transcript = useTranscriptStore.getState()
@@ -69,16 +70,16 @@ export const transcription = {
 }
 
 /** Start a session, for the service or for Test mic. */
-async function begin(test: boolean): Promise<void> {
+async function begin(test: boolean): Promise<string | null> {
   const busy = () => {
     const t = useTranscriptStore.getState()
     return t.isTranscribing || t.connectionStatus === "connecting"
   }
   if (busy()) {
     // A second click while one start is in flight would race it.
-    if (test || !transcription.testOnly()) return
+    if (test || !transcription.testOnly()) return null
     await transcription.stop()
-    if (busy()) return
+    if (busy()) return null
   }
   const transcript = useTranscriptStore.getState()
   const id = ++session
@@ -101,7 +102,7 @@ async function begin(test: boolean): Promise<void> {
       if (!test) island.startService()
     }
   } catch (e) {
-    if (id !== session) return
+    if (id !== session) return null
     const msg = String(e)
     transcript.setConnectionStatus("error")
     if (msg.includes(MISSING_DEEPGRAM_KEY_MARKER)) {
@@ -109,7 +110,9 @@ async function begin(test: boolean): Promise<void> {
     } else {
       notify.error("Could not start transcription", { detail: msg })
     }
+    return msg
   }
+  return null
 }
 
 /** Nothing is listening any more, so a lost mic is no longer a problem. */

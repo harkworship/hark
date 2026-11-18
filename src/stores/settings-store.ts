@@ -199,9 +199,10 @@ export function hydrateSettings(): Promise<void> {
         patch.sermonTargetMinutes = clampSermonMinutes(patch.sermonTargetMinutes)
       }
       // First launch setup is for a fresh install: no mic chosen and no
-      // Deepgram key. A copy of Hark that already has either skips it, even
-      // if an earlier save stored setup as not done.
-      if (!patch.setupDone && (patch.audioDeviceId || patch.deepgramApiKey)) {
+      // Deepgram key. A copy of Hark from before setup existed never stored
+      // setupDone, so one with either skips it. A stored "not done" means
+      // setup was started and not finished, so it shows again.
+      if (patch.setupDone === undefined && (patch.audioDeviceId || patch.deepgramApiKey)) {
         patch.setupDone = true
       }
       if (Object.keys(patch).length > 0) {

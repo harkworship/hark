@@ -10,6 +10,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { island } from "@/engine/island"
+import { startKeymap } from "@/engine/keymap"
 import { placeCard, tour, TOUR_STEPS, useTour } from "@/lib/tour"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import type { VerseRenderData } from "@/types"
@@ -222,13 +223,63 @@ describe("the tour", () => {
     expect(document.activeElement).toBe(from)
   })
 
-  it("steps aside while the island has something urgent, then carries on", () => {
-    startFrom("Settings")
+  it("ends when the island has a warning, and stays ended once it clears", () => {
+    // The operator goes to fix the mic or screen in a dialog. The tour must not
+    // come back over that dialog and pull focus from it.
+    const { from } = startFrom("Settings")
     key("ArrowRight")
-    act(() => island.setScreenLost({ screen: "live", name: "Projector", lastSent: null }))
+    act(() => island.setScreenLost({ screen: "live", name: "Projector", onScreen: null }))
     expect(card()).toBeNull()
+    expect(useTour.getState().steps).toBeNull()
+    expect(document.activeElement).toBe(from)
     act(() => island.setScreenLost(null))
+    expect(card()).toBeNull()
+
+    startFrom("Settings")
+    act(() => island.setProblem({ title: "Mic lost", detail: "Check the cable." }))
+    expect(useTour.getState().steps).toBeNull()
+  })
+
+  it("won't start while the island has a warning", () => {
+    act(() => island.setScreenLost({ screen: "live", name: "Projector", onScreen: null }))
+    const { started } = startFrom("Settings")
+    expect(started).toBe(false)
+    expect(card()).toBeNull()
+  })
+})
+
+describe("the tour and the operator keys", () => {
+  let stop: () => void
+  const next = verse("John 3:16")
+
+  beforeEach(() => {
+    useBroadcastStore.setState({ preview: next })
+    stop = startKeymap()
+  })
+
+  afterEach(() => stop())
+
+  it("keeps focus on the card when the veil is clicked", () => {
+    startFrom("Settings")
+    const veil = document.querySelector('[data-slot="tour"] > div')!
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true })
+    veil.dispatchEvent(down)
+    // The webview moves focus to the page on a mousedown it is let have.
+    expect(down.defaultPrevented).toBe(true)
+  })
+
+  it("runs the tour's keys and never Take, even with focus off the card", () => {
+    startFrom("Settings")
+    act(() => (document.activeElement as HTMLElement).blur())
+    expect(document.activeElement).toBe(document.body)
+    key("ArrowRight")
     expect(title()).toBe("The island")
+    key("Enter")
+    key(" ", { code: "Space" })
+    key("b", { code: "KeyB" })
+    expect(useBroadcastStore.getState().program).toBeNull()
+    key("Escape")
+    expect(useTour.getState().steps).toBeNull()
   })
 })
 
