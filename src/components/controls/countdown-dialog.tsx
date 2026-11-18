@@ -57,9 +57,7 @@ export function CountdownDialog({
       <DialogContent className="max-w-sm">
         <DialogHeader>
           <DialogTitle>Start countdown</DialogTitle>
-          <DialogDescription>
-            Put a pre-service countdown on the live output.
-          </DialogDescription>
+          <DialogDescription>Put a pre-service countdown on the live output.</DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col gap-3">

@@ -40,31 +40,31 @@ export function PropertiesPanel() {
           <OverlayProperties />
         </ScrollArea>
       ) : (
-      <Tabs defaultValue="text" className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 px-4 pt-3">
-          <TabsList variant="default" className="w-full">
-            <TabsTrigger value="text">Text</TabsTrigger>
-            <TabsTrigger value="background">Background</TabsTrigger>
-            <TabsTrigger value="layout">Layout</TabsTrigger>
-            <TabsTrigger value="transition">Motion</TabsTrigger>
-          </TabsList>
-        </div>
+        <Tabs defaultValue="text" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="shrink-0 px-4 pt-3">
+            <TabsList variant="default" className="w-full">
+              <TabsTrigger value="text">Text</TabsTrigger>
+              <TabsTrigger value="background">Background</TabsTrigger>
+              <TabsTrigger value="layout">Layout</TabsTrigger>
+              <TabsTrigger value="transition">Motion</TabsTrigger>
+            </TabsList>
+          </div>
 
-        <ScrollArea className="min-h-0 flex-1">
-          <TabsContent value="text" className="mt-0 p-4">
-            <TextProperties />
-          </TabsContent>
-          <TabsContent value="background" className="mt-0 p-4">
-            <BackgroundProperties />
-          </TabsContent>
-          <TabsContent value="layout" className="mt-0 p-4">
-            <LayoutProperties />
-          </TabsContent>
-          <TabsContent value="transition" className="mt-0 p-4">
-            <TransitionProperties />
-          </TabsContent>
-        </ScrollArea>
-      </Tabs>
+          <ScrollArea className="min-h-0 flex-1">
+            <TabsContent value="text" className="mt-0 p-4">
+              <TextProperties />
+            </TabsContent>
+            <TabsContent value="background" className="mt-0 p-4">
+              <BackgroundProperties />
+            </TabsContent>
+            <TabsContent value="layout" className="mt-0 p-4">
+              <LayoutProperties />
+            </TabsContent>
+            <TabsContent value="transition" className="mt-0 p-4">
+              <TransitionProperties />
+            </TabsContent>
+          </ScrollArea>
+        </Tabs>
       )}
     </div>
   )

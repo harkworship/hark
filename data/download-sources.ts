@@ -54,11 +54,7 @@ function isZip(bytes: Uint8Array): boolean {
   )
 }
 
-async function unzip(
-  zipPath: string,
-  destDir: string,
-  exclude: string[] = []
-): Promise<void> {
+async function unzip(zipPath: string, destDir: string, exclude: string[] = []): Promise<void> {
   // Windows has no `unzip` binary; use PowerShell's Expand-Archive instead.
   // Expand-Archive lacks an exclude flag, so macOS junk (`__MACOSX/`, `._*`)
   // is pruned by the caller afterward.
@@ -70,7 +66,7 @@ async function unzip(
         "-Command",
         `Expand-Archive -LiteralPath '${zipPath}' -DestinationPath '${destDir}' -Force`,
       ],
-      { stdout: "inherit", stderr: "inherit" }
+      { stdout: "inherit", stderr: "inherit" },
     )
     const exitCode = await proc.exited
     if (exitCode !== 0) {
@@ -89,9 +85,7 @@ async function unzip(
 }
 
 async function downloadSourcesZip(): Promise<void> {
-  const allPresent = EXPECTED_TRANSLATIONS.every((f) =>
-    existsSync(join(SOURCES_DIR, f))
-  )
+  const allPresent = EXPECTED_TRANSLATIONS.every((f) => existsSync(join(SOURCES_DIR, f)))
   if (allPresent) {
     console.log("  ⏭ All translations already present, skipping zip download")
     return
@@ -110,7 +104,7 @@ async function downloadSourcesZip(): Promise<void> {
     throw new Error(
       "Google Drive returned a non-zip response (likely an HTML page). " +
         "Verify the file's sharing is set to 'Anyone with the link' and that " +
-        "the daily download quota has not been exceeded."
+        "the daily download quota has not been exceeded.",
     )
   }
 
@@ -121,13 +115,9 @@ async function downloadSourcesZip(): Promise<void> {
   await rm(zipDest, { force: true })
   await rm(join(DATA_DIR, "__MACOSX"), { recursive: true, force: true })
 
-  const missing = EXPECTED_TRANSLATIONS.filter(
-    (f) => !existsSync(join(SOURCES_DIR, f))
-  )
+  const missing = EXPECTED_TRANSLATIONS.filter((f) => !existsSync(join(SOURCES_DIR, f)))
   if (missing.length > 0) {
-    throw new Error(
-      `Zip extracted but missing expected files: ${missing.join(", ")}`
-    )
+    throw new Error(`Zip extracted but missing expected files: ${missing.join(", ")}`)
   }
   console.log(`  ✓ Extracted ${EXPECTED_TRANSLATIONS.length} translations`)
 }

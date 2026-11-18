@@ -51,7 +51,11 @@ function bindPartial(el: HTMLParagraphElement | null) {
 
 function LivePartialLine() {
   return (
-    <p ref={bindPartial} hidden className="border-l-2 border-primary pl-2 text-base leading-relaxed text-foreground">
+    <p
+      ref={bindPartial}
+      hidden
+      className="border-l-2 border-primary pl-2 text-base leading-relaxed text-foreground"
+    >
       {" "}
       <span className="ml-1 inline-block size-1.5 animate-pulse rounded-full bg-primary align-middle" />
     </p>
@@ -69,10 +73,7 @@ export function TranscriptPanel() {
       data-slot="transcript-panel"
       className="flex flex-col overflow-hidden rounded-lg border border-border bg-card"
     >
-      <PanelHeader
-        title="Live transcript"
-        icon={<MicIcon className="size-3" />}
-      >
+      <PanelHeader title="Live transcript" icon={<MicIcon className="size-3" />}>
         <div className="flex items-end gap-2 pb-px">
           <Button
             variant={sermon.enabled ? "secondary" : "ghost"}
@@ -108,9 +109,7 @@ export function TranscriptPanel() {
           <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-linear-to-b from-card to-transparent" />
 
           {segments.length === 0 && !hasPartial && !isTranscribing && (
-            <p className="text-sm text-muted-foreground">
-              Click "Start transcribing" to begin
-            </p>
+            <p className="text-sm text-muted-foreground">Click "Start transcribing" to begin</p>
           )}
 
           {/* Older segments fade out. */}
@@ -134,7 +133,7 @@ export function TranscriptPanel() {
             )
           })}
 
-                    <LivePartialLine />
+          <LivePartialLine />
         </div>
       </div>
 
@@ -142,7 +141,7 @@ export function TranscriptPanel() {
         <div className="shrink-0 border-t border-border">
           <div className="flex items-center gap-2 px-3 pt-2">
             <SparklesIcon className="size-3 text-primary" />
-            <span className="text-[0.625rem] font-semibold uppercase tracking-wider text-muted-foreground">
+            <span className="text-[0.625rem] font-semibold tracking-wider text-muted-foreground uppercase">
               Sermon summary
             </span>
             <span className="flex-1 truncate text-[0.625rem] text-muted-foreground">
@@ -171,14 +170,26 @@ export function TranscriptPanel() {
               </div>
             </div>
           )}
-          <div className="flex gap-2 px-3 pb-2 pt-1">
-            <Button variant="outline" size="sm" className="h-6 text-xs"
-              onClick={sermon.refreshNow} disabled={sermon.status === "updating"}>
-              <RefreshCwIcon className={cn("size-3", sermon.status === "updating" && "animate-spin")} />
+          <div className="flex gap-2 px-3 pt-1 pb-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-6 text-xs"
+              onClick={sermon.refreshNow}
+              disabled={sermon.status === "updating"}
+            >
+              <RefreshCwIcon
+                className={cn("size-3", sermon.status === "updating" && "animate-spin")}
+              />
               Refresh
             </Button>
-            <Button variant="outline" size="sm" className="h-6 text-xs"
-              onClick={sermon.present} disabled={sermon.paragraphs.length === 0}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-6 text-xs"
+              onClick={sermon.present}
+              disabled={sermon.paragraphs.length === 0}
+            >
               <MonitorUpIcon className="size-3" />
               Present
             </Button>
@@ -199,12 +210,11 @@ export function TranscriptPanel() {
           </Button>
         ) : (
           <Button variant="ghost" size="sm" onClick={startTranscription}>
-              <MicIcon className="size-3" />
+            <MicIcon className="size-3" />
             Start transcribing
           </Button>
         )}
       </div>
-
     </div>
   )
 }

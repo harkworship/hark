@@ -10,9 +10,7 @@ let cachedCtx: CanvasRenderingContext2D | null | undefined
 function measuringCtx(): CanvasRenderingContext2D | null {
   if (cachedCtx === undefined) {
     cachedCtx =
-      typeof document === "undefined"
-        ? null
-        : document.createElement("canvas").getContext("2d")
+      typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d")
   }
   return cachedCtx
 }

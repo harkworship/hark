@@ -12,7 +12,11 @@ import Moveable, {
 import Selecto, { type OnSelectEnd } from "react-selecto"
 import { MinusIcon, PlusIcon, MaximizeIcon } from "lucide-react"
 import { usePresentationStore } from "@/stores/presentation-store"
-import { ElementContent, SlideBackgroundVideo, SlideView } from "@/components/presentation/slide-view"
+import {
+  ElementContent,
+  SlideBackgroundVideo,
+  SlideView,
+} from "@/components/presentation/slide-view"
 import { RichTextEditor } from "@/components/presentation/rich-text-editor"
 import { slideBackgroundStyle } from "@/lib/slide-style"
 import { flattenForDisplay } from "@/lib/flatten-slide"
@@ -104,9 +108,7 @@ export function EditorCanvas() {
 
   // The user's zoom applies on top of the fit scale.
   const fitK =
-    box.w > 0 && box.h > 0
-      ? Math.min((box.w - PAD * 2) / SLIDE_W, (box.h - PAD * 2) / SLIDE_H)
-      : 0
+    box.w > 0 && box.h > 0 ? Math.min((box.w - PAD * 2) / SLIDE_W, (box.h - PAD * 2) / SLIDE_H) : 0
   const k = fitK * zoom
   const screenW = SLIDE_W * k
   const screenH = SLIDE_H * k
@@ -125,10 +127,7 @@ export function EditorCanvas() {
 
   const single = selectedIds.length === 1
   const selectedNodes = useMemo(
-    () =>
-      selectedIds
-        .map((id) => targets.current.get(id))
-        .filter((n): n is HTMLDivElement => !!n),
+    () => selectedIds.map((id) => targets.current.get(id)).filter((n): n is HTMLDivElement => !!n),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [selectedIds, tick, elementsLen],
   )
@@ -464,7 +463,10 @@ export function EditorCanvas() {
                 onDragStart={(e) => {
                   const t = e.inputEvent.target as HTMLElement
                   const mv = moveableRef.current
-                  if (mv?.isMoveableElement(t) || selectedNodes.some((n) => n === t || n.contains(t))) {
+                  if (
+                    mv?.isMoveableElement(t) ||
+                    selectedNodes.some((n) => n === t || n.contains(t))
+                  ) {
                     e.stop()
                   }
                 }}
@@ -488,7 +490,7 @@ export function EditorCanvas() {
       )}
 
       {fitK > 0 && (
-        <div className="absolute bottom-3 right-3 z-10 flex items-center gap-0.5 rounded-md border border-border/50 bg-neutral-800/90 p-0.5 text-neutral-200 shadow-lg">
+        <div className="absolute right-3 bottom-3 z-10 flex items-center gap-0.5 rounded-md border border-border/50 bg-neutral-800/90 p-0.5 text-neutral-200 shadow-lg">
           <button
             onClick={() => setZoom((z) => Math.max(z * 0.9, 0.2))}
             title="Zoom out"

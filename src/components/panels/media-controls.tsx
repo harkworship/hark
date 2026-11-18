@@ -88,7 +88,7 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
       {/* Scrubber, live video only */}
       {isVideo && live && (
         <div className="flex items-center gap-2">
-          <span className="w-9 text-right text-[0.625rem] tabular-nums text-muted-foreground">
+          <span className="w-9 text-right text-[0.625rem] text-muted-foreground tabular-nums">
             {fmtTime(progress.currentTime)}
           </span>
           <div
@@ -101,7 +101,7 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
               style={{ width: `${fraction * 100}%` }}
             />
           </div>
-          <span className="w-9 text-[0.625rem] tabular-nums text-muted-foreground">
+          <span className="w-9 text-[0.625rem] text-muted-foreground tabular-nums">
             {fmtTime(duration)}
           </span>
         </div>
@@ -136,9 +136,7 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
               variant="outline"
               size="icon-xs"
               title="Restart from beginning"
-              onClick={() =>
-                apply({ restartToken: (media.restartToken ?? 0) + 1, paused: false })
-              }
+              onClick={() => apply({ restartToken: (media.restartToken ?? 0) + 1, paused: false })}
             >
               <RotateCcwIcon className="size-3.5" />
             </Button>
@@ -176,9 +174,7 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
                 value={media.volume ?? 1}
                 title="Volume"
                 disabled={media.mute}
-                onChange={(e) =>
-                  apply({ volume: Number(e.target.value), mute: false })
-                }
+                onChange={(e) => apply({ volume: Number(e.target.value), mute: false })}
                 className="h-1 w-16 cursor-pointer accent-glacier-500 disabled:opacity-40"
               />
             )}
@@ -359,7 +355,7 @@ function TrimControls({
         </div>
       </div>
       <div className="flex items-center gap-1.5">
-        <span className="text-[0.625rem] tabular-nums text-muted-foreground">
+        <span className="text-[0.625rem] text-muted-foreground tabular-nums">
           {fmtTime(inPt)} – {fmtTime(outPt)}
         </span>
         {live && (

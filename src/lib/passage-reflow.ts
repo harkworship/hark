@@ -31,9 +31,7 @@ function fits(
 }
 
 function pageFromSegments(segments: VerseSegment[]): VersePage {
-  const nums = segments
-    .map((s) => s.verseNumber)
-    .filter((n): n is number => n !== undefined)
+  const nums = segments.map((s) => s.verseNumber).filter((n): n is number => n !== undefined)
   return {
     segments: [...segments],
     startVerse: Math.min(...nums),
@@ -59,7 +57,11 @@ function splitVerse(seg: VerseSegment, cfg: ReflowConfig, measure: LineMeasurer)
   const flush = () => {
     const text = chunk.join(" ")
     const verseNumber = first ? seg.verseNumber : undefined
-    pages.push({ segments: [{ verseNumber, text }], startVerse: seg.verseNumber!, endVerse: seg.verseNumber! })
+    pages.push({
+      segments: [{ verseNumber, text }],
+      startVerse: seg.verseNumber!,
+      endVerse: seg.verseNumber!,
+    })
     first = false
     chunk = []
   }

@@ -20,7 +20,7 @@ export function TransportBar() {
   return (
     <div
       data-slot="transport-bar"
-      className="col-span-4 flex h-14 items-center justify-between border-b border-border  bg-card px-3"
+      className="col-span-4 flex h-14 items-center justify-between border-b border-border bg-card px-3"
     >
       <span className="text-sm font-semibold tracking-tight text-foreground">Hark</span>
 
@@ -36,9 +36,7 @@ export function TransportBar() {
           title={programCountdown ? "Stop the countdown" : "Start a pre-service countdown"}
           className={programCountdown ? "text-amber-500" : undefined}
           onClick={() =>
-            programCountdown
-              ? useBroadcastStore.getState().stopCountdown()
-              : setCountdownOpen(true)
+            programCountdown ? useBroadcastStore.getState().stopCountdown() : setCountdownOpen(true)
           }
         >
           <TimerIcon className="size-3.5" />
@@ -49,11 +47,7 @@ export function TransportBar() {
           title="Toggle theme"
           onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
         >
-          {theme === "dark" ? (
-            <SunIcon className="size-3.5" />
-          ) : (
-            <MoonIcon className="size-3.5" />
-          )}
+          {theme === "dark" ? <SunIcon className="size-3.5" /> : <MoonIcon className="size-3.5" />}
         </Button>
         <Button
           variant="ghost"

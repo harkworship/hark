@@ -73,7 +73,12 @@ describe("rich-text helpers", () => {
 
   it("stripRunProp removes one override from every run", () => {
     const paras = [
-      { runs: [{ text: "a", color: "#ff0000", fontWeight: 700 }, { text: "b", color: "#00ff00" }] },
+      {
+        runs: [
+          { text: "a", color: "#ff0000", fontWeight: 700 },
+          { text: "b", color: "#00ff00" },
+        ],
+      },
     ]
     const out = stripRunProp(paras, "color")
     expect(out[0].runs[0]).toEqual({ text: "a", fontWeight: 700 })

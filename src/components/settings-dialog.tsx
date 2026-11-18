@@ -51,15 +51,7 @@ import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import type { DeviceInfo } from "@/types/audio"
 import { NdiSection } from "@/components/settings/ndi-section"
 
-type NavSection =
-  | "audio"
-  | "speech"
-  | "bible"
-  | "display"
-  | "api-keys"
-  | "remote"
-  | "ndi"
-  | "help"
+type NavSection = "audio" | "speech" | "bible" | "display" | "api-keys" | "remote" | "ndi" | "help"
 
 const navItems: { name: string; id: NavSection; icon: React.ReactNode }[] = [
   {
@@ -111,7 +103,7 @@ function AudioSection() {
       setAudioDeviceId: s.setAudioDeviceId,
       gain: s.gain,
       setGain: s.setGain,
-    }))
+    })),
   )
 
   const [devices, setDevices] = useState<DeviceInfo[]>([])
@@ -145,15 +137,11 @@ function AudioSection() {
         </label>
         <Select
           value={audioDeviceId ?? "__default__"}
-          onValueChange={(v) =>
-            setAudioDeviceId(v === "__default__" ? null : v)
-          }
+          onValueChange={(v) => setAudioDeviceId(v === "__default__" ? null : v)}
           disabled={loading}
         >
           <SelectTrigger className="h-8 text-xs">
-            <SelectValue
-              placeholder={loading ? "Loading devices..." : "System default"}
-            />
+            <SelectValue placeholder={loading ? "Loading devices..." : "System default"} />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="__default__">System default</SelectItem>
@@ -166,8 +154,8 @@ function AudioSection() {
           </SelectContent>
         </Select>
         <p className="text-[0.625rem] text-muted-foreground">
-          Selected device persists across sessions. Leave as system default to
-          follow OS audio routing.
+          Selected device persists across sessions. Leave as system default to follow OS audio
+          routing.
         </p>
       </div>
 
@@ -176,9 +164,7 @@ function AudioSection() {
           <label className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
             Input Gain
           </label>
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {gainPercent}%
-          </span>
+          <span className="text-xs text-muted-foreground tabular-nums">{gainPercent}%</span>
         </div>
         <Slider
           min={0}
@@ -188,8 +174,7 @@ function AudioSection() {
           onValueChange={([v]) => setGain((v / 100) * 2.0)}
         />
         <p className="text-[0.625rem] text-muted-foreground">
-          Amplifies the incoming audio signal before transcription. 50% is unity
-          gain.
+          Amplifies the incoming audio signal before transcription. 50% is unity gain.
         </p>
       </div>
     </div>
@@ -216,7 +201,7 @@ function SpeechSection() {
       setSaveTranscripts: s.setSaveTranscripts,
       aiAcceleration: s.aiAcceleration,
       setAiAcceleration: s.setAiAcceleration,
-    }))
+    })),
   )
 
   const [keyValue, setKeyValue] = useState(deepgramApiKey ?? "")
@@ -242,39 +227,30 @@ function SpeechSection() {
         >
           <label
             className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-primary/50 has-data-[state=checked]:bg-primary/5 has-data-[state=checked]:ring-1 has-data-[state=checked]:ring-primary/20 ${
-              sttProvider !== "deepgram"
-                ? "hover:border-muted-foreground/25"
-                : ""
+              sttProvider !== "deepgram" ? "hover:border-muted-foreground/25" : ""
             }`}
           >
             <RadioGroupItem value="deepgram" className="mt-0.5" />
             <div className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-foreground">
-                Cloud (Deepgram)
-              </span>
+              <span className="text-xs font-medium text-foreground">Cloud (Deepgram)</span>
               <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
-                Uses Deepgram Nova-3 for real-time streaming transcription.
-                Requires an API key and internet connection. Best accuracy with
-                keyword boosting for Bible terms.
+                Uses Deepgram Nova-3 for real-time streaming transcription. Requires an API key and
+                internet connection. Best accuracy with keyword boosting for Bible terms.
               </p>
             </div>
           </label>
 
           <label
             className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-primary/50 has-data-[state=checked]:bg-primary/5 has-data-[state=checked]:ring-1 has-data-[state=checked]:ring-primary/20 ${
-              sttProvider !== "whisper"
-                ? "hover:border-muted-foreground/25"
-                : ""
+              sttProvider !== "whisper" ? "hover:border-muted-foreground/25" : ""
             }`}
           >
             <RadioGroupItem value="whisper" className="mt-0.5" />
             <div className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-foreground">
-                Local (Whisper)
-              </span>
+              <span className="text-xs font-medium text-foreground">Local (Whisper)</span>
               <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
-                Runs Whisper large-v3-turbo locally on your device. Fully
-                offline, no API key needed. Audio never leaves your machine.
+                Runs Whisper large-v3-turbo locally on your device. Fully offline, no API key
+                needed. Audio never leaves your machine.
               </p>
             </div>
           </label>
@@ -325,15 +301,11 @@ function SpeechSection() {
             Save transcripts for detection tuning
           </span>
           <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
-            Saves your spoken words as text to this computer (App Data &rarr;
-            transcripts folder) to help tune verse detection. Nothing is
-            uploaded. Off by default.
+            Saves your spoken words as text to this computer (App Data &rarr; transcripts folder) to
+            help tune verse detection. Nothing is uploaded. Off by default.
           </p>
         </div>
-        <Switch
-          checked={saveTranscripts}
-          onCheckedChange={setSaveTranscripts}
-        />
+        <Switch checked={saveTranscripts} onCheckedChange={setSaveTranscripts} />
       </label>
 
       {/* GPU offload for Whisper and verse matching */}
@@ -349,19 +321,16 @@ function SpeechSection() {
         >
           <label
             className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-primary/50 has-data-[state=checked]:bg-primary/5 has-data-[state=checked]:ring-1 has-data-[state=checked]:ring-primary/20 ${
-              aiAcceleration !== "auto"
-                ? "hover:border-muted-foreground/25"
-                : ""
+              aiAcceleration !== "auto" ? "hover:border-muted-foreground/25" : ""
             }`}
           >
             <RadioGroupItem value="auto" className="mt-0.5" />
             <div className="flex flex-col gap-1">
               <span className="text-xs font-medium text-foreground">Auto</span>
               <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
-                Offloads local AI work (Whisper transcription, verse matching)
-                to your graphics card when one is available, keeping the CPU
-                free for live output. Falls back to CPU automatically. No effect
-                on cloud providers.
+                Offloads local AI work (Whisper transcription, verse matching) to your graphics card
+                when one is available, keeping the CPU free for live output. Falls back to CPU
+                automatically. No effect on cloud providers.
               </p>
             </div>
           </label>
@@ -373,20 +342,18 @@ function SpeechSection() {
           >
             <RadioGroupItem value="cpu" className="mt-0.5" />
             <div className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-foreground">
-                CPU only
-              </span>
+              <span className="text-xs font-medium text-foreground">CPU only</span>
               <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
-                Keep all AI work on the processor. Choose this if the live
-                output stutters on a machine with a weak shared GPU.
+                Keep all AI work on the processor. Choose this if the live output stutters on a
+                machine with a weak shared GPU.
               </p>
             </div>
           </label>
         </RadioGroup>
 
         <p className="text-[0.625rem] text-muted-foreground">
-          Speech recognition (Whisper only) applies on the next transcription
-          start; verse matching applies after an app restart.
+          Speech recognition (Whisper only) applies on the next transcription start; verse matching
+          applies after an app restart.
         </p>
       </div>
     </div>
@@ -409,7 +376,7 @@ function DisplayModeSection() {
       setAutoTake: s.setAutoTake,
       confidenceThreshold: s.confidenceThreshold,
       setConfidenceThreshold: s.setConfidenceThreshold,
-    }))
+    })),
   )
 
   const thresholdPercent = Math.round(confidenceThreshold * 100)
@@ -427,8 +394,8 @@ function DisplayModeSection() {
               Auto-add detections to schedule
             </span>
             <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
-              Verses heard with high confidence join the schedule on their own.
-              They still wait in Preview until you take them live.
+              Verses heard with high confidence join the schedule on their own. They still wait in
+              Preview until you take them live.
             </p>
           </div>
           <Switch checked={autoMode} onCheckedChange={setAutoMode} />
@@ -436,13 +403,11 @@ function DisplayModeSection() {
 
         <label className="flex cursor-pointer items-start justify-between gap-3 rounded-lg border border-border p-3 has-[button[data-state=checked]]:border-glacier-500/40 has-[button[data-state=checked]]:bg-glacier-500/5">
           <div className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-foreground">
-              Auto-go-live (hands-off)
-            </span>
+            <span className="text-xs font-medium text-foreground">Auto-go-live (hands-off)</span>
             <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
-              Sends high-confidence detections straight to the live screen
-              without a Take. A 2.5-second cooldown prevents flicker. Use with
-              care, because the AI puts text on screen without asking.
+              Sends high-confidence detections straight to the live screen without a Take. A
+              2.5-second cooldown prevents flicker. Use with care, because the AI puts text on
+              screen without asking.
             </p>
           </div>
           <Switch
@@ -459,9 +424,7 @@ function DisplayModeSection() {
             <label className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
               Confidence Threshold
             </label>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {thresholdPercent}%
-            </span>
+            <span className="text-xs text-muted-foreground tabular-nums">{thresholdPercent}%</span>
           </div>
           <Slider
             min={35}
@@ -471,8 +434,8 @@ function DisplayModeSection() {
             onValueChange={([v]) => setConfidenceThreshold(v / 100)}
           />
           <p className="text-[0.625rem] text-muted-foreground">
-            Detections below this confidence are never auto-added or auto-aired.
-            Higher values reduce false positives.
+            Detections below this confidence are never auto-added or auto-aired. Higher values
+            reduce false positives.
           </p>
         </div>
       )}
@@ -496,7 +459,7 @@ function ApiKeysSection() {
       setOpenrouterApiKey: s.setOpenrouterApiKey,
       summaryModel: s.summaryModel,
       setSummaryModel: s.setSummaryModel,
-    }))
+    })),
   )
 
   const [orKeyValue, setOrKeyValue] = useState(openrouterApiKey ?? "")
@@ -521,10 +484,7 @@ function ApiKeysSection() {
               Key configured
             </Badge>
           ) : (
-            <Badge
-              variant="outline"
-              className="text-[0.5rem] text-muted-foreground"
-            >
+            <Badge variant="outline" className="text-[0.5rem] text-muted-foreground">
               Not set
             </Badge>
           )}
@@ -547,10 +507,7 @@ function ApiKeysSection() {
               Key configured
             </Badge>
           ) : (
-            <Badge
-              variant="outline"
-              className="text-[0.5rem] text-muted-foreground"
-            >
+            <Badge variant="outline" className="text-[0.5rem] text-muted-foreground">
               Not set
             </Badge>
           )}
@@ -592,8 +549,7 @@ function ApiKeysSection() {
           className="text-xs"
         />
         <p className="text-[0.625rem] text-muted-foreground">
-          Any OpenRouter model id. Cheap + fast models work well for rolling
-          summaries.
+          Any OpenRouter model id. Cheap + fast models work well for rolling summaries.
         </p>
       </div>
     </div>
@@ -663,15 +619,9 @@ function BibleSection() {
         <label className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
           Primary Translation
         </label>
-        <Select
-          value={String(activeId)}
-          onValueChange={handleChange}
-          disabled={loading}
-        >
+        <Select value={String(activeId)} onValueChange={handleChange} disabled={loading}>
           <SelectTrigger className="h-8 text-xs">
-            <SelectValue
-              placeholder={loading ? "Loading..." : "Select translation"}
-            />
+            <SelectValue placeholder={loading ? "Loading..." : "Select translation"} />
           </SelectTrigger>
           <SelectContent>
             {englishTranslations.length > 0 && (
@@ -702,8 +652,7 @@ function BibleSection() {
         </Select>
         <p className="text-[0.625rem] text-muted-foreground">
           Detected verses will display in this translation.
-          {translations.length > 0 &&
-            ` ${translations.length} translations available.`}
+          {translations.length > 0 && ` ${translations.length} translations available.`}
         </p>
       </div>
     </div>
@@ -822,8 +771,8 @@ function RemoteControlSection() {
           </p>
         )}
         <p className="text-[0.625rem] text-muted-foreground">
-          Receives commands from hardware controllers (Stream Deck, TouchOSC,
-          Companion) via OSC over UDP.
+          Receives commands from hardware controllers (Stream Deck, TouchOSC, Companion) via OSC
+          over UDP.
         </p>
       </div>
 
@@ -852,28 +801,23 @@ function RemoteControlSection() {
             {httpStatus.running ? "Stop" : "Start"}
           </Button>
         </div>
-        {httpError && (
-          <p className="text-[0.625rem] text-red-500">{httpError}</p>
-        )}
+        {httpError && <p className="text-[0.625rem] text-red-500">{httpError}</p>}
         {httpStatus.running && httpStatus.port && (
           <p className="text-[0.625rem] text-muted-foreground">
             Serving on http://localhost:{httpStatus.port}/api/v1/
           </p>
         )}
         <p className="text-[0.625rem] text-muted-foreground">
-          REST API for status queries and control commands. Use with custom
-          dashboards, automation scripts, or HTTP-capable controllers.
+          REST API for status queries and control commands. Use with custom dashboards, automation
+          scripts, or HTTP-capable controllers.
         </p>
       </div>
 
       <div className="rounded-lg border border-border bg-muted/30 p-3">
-        <p className="mb-1 text-[0.625rem] font-medium text-muted-foreground">
-          Firewall Note
-        </p>
+        <p className="mb-1 text-[0.625rem] font-medium text-muted-foreground">Firewall Note</p>
         <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
-          Your OS may block incoming connections. On macOS, allow Hark through
-          System Settings → Network → Firewall. On Windows, allow through
-          Windows Security → Firewall → Allow an app.
+          Your OS may block incoming connections. On macOS, allow Hark through System Settings →
+          Network → Firewall. On Windows, allow through Windows Security → Firewall → Allow an app.
         </p>
       </div>
 
@@ -901,16 +845,9 @@ function RemoteControlSection() {
           ) : (
             <div className="flex flex-col gap-0.5">
               {commandLog.map((entry) => (
-                <div
-                  key={entry.id}
-                  className="flex items-center gap-2 text-[0.625rem]"
-                >
-                  <span className="shrink-0 text-muted-foreground tabular-nums">
-                    {entry.time}
-                  </span>
-                  <span className="font-mono text-foreground">
-                    {entry.command}
-                  </span>
+                <div key={entry.id} className="flex items-center gap-2 text-[0.625rem]">
+                  <span className="shrink-0 text-muted-foreground tabular-nums">{entry.time}</span>
+                  <span className="font-mono text-foreground">{entry.command}</span>
                 </div>
               ))}
             </div>
@@ -1042,9 +979,7 @@ export function SettingsDialog() {
           </Sidebar>
           <main className="flex h-[580px] flex-1 flex-col overflow-hidden">
             <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border">
-              <div className="flex items-center gap-2 px-4">
-                {sectionTitles[activeSection]}
-              </div>
+              <div className="flex items-center gap-2 px-4">{sectionTitles[activeSection]}</div>
             </header>
             <div className="flex flex-1 flex-col overflow-y-auto p-4">
               <ActiveContent />

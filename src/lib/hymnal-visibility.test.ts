@@ -2,12 +2,7 @@ import { describe, expect, it } from "vitest"
 import { primaryOfFamily, visibleHymnals } from "@/lib/hymnal-visibility"
 import type { HymnalInfo } from "@/types"
 
-const h = (
-  slug: string,
-  family: string | null,
-  sortOrder: number,
-  builtin = true,
-): HymnalInfo => ({
+const h = (slug: string, family: string | null, sortOrder: number, builtin = true): HymnalInfo => ({
   slug,
   name: slug,
   language: "en",

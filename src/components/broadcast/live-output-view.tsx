@@ -77,7 +77,10 @@ export function LiveOutputView() {
       ctx.fillRect(0, 0, canvas.width, canvas.height)
       return
     }
-    const result = renderVerse(ctx, p.theme, p.verse, { scale: 1, imageCache: imageCacheRef.current })
+    const result = renderVerse(ctx, p.theme, p.verse, {
+      scale: 1,
+      imageCache: imageCacheRef.current,
+    })
     if (!result) {
       ctx.fillStyle = "#000"
       ctx.fillRect(0, 0, canvas.width, canvas.height)
@@ -88,7 +91,8 @@ export function LiveOutputView() {
     (p: LivePayload | null) => {
       payloadRef.current = p
       setPayload(p)
-      if (p?.theme) ensureThemeImages(p.theme, imageCacheRef.current, () => drawNdi(payloadRef.current))
+      if (p?.theme)
+        ensureThemeImages(p.theme, imageCacheRef.current, () => drawNdi(payloadRef.current))
       drawNdi(p)
     },
     [drawNdi],

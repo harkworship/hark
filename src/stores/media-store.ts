@@ -90,9 +90,7 @@ export function hydrateMedia(): Promise<void> {
         if (saveTimer) clearTimeout(saveTimer)
         saveTimer = setTimeout(() => {
           saveTimer = null
-          pendingSave = pendingSave.then(() =>
-            persistMedia(useMediaStore.getState().items),
-          )
+          pendingSave = pendingSave.then(() => persistMedia(useMediaStore.getState().items))
         }, SAVE_DEBOUNCE_MS)
       })
     } catch {

@@ -131,7 +131,7 @@ describe("settings store", () => {
     // Defaults preserved
     expect(useSettingsStore.getState().gain).toBe(1.0)
     expect(warnSpy).toHaveBeenCalledWith(
-      "[settings] Failed to load persisted state, using defaults"
+      "[settings] Failed to load persisted state, using defaults",
     )
     warnSpy.mockRestore()
   })
@@ -150,7 +150,6 @@ describe("settings store", () => {
     expect(warnSpy).toHaveBeenCalledWith("[settings] Failed to persist settings")
     warnSpy.mockRestore()
   })
-
 
   it("aiAcceleration defaults to 'auto'", async () => {
     mockGet.mockResolvedValue(null)
@@ -186,7 +185,6 @@ describe("settings store", () => {
     await hydrateSettings()
     expect(mockInvoke).toHaveBeenCalledWith("set_ai_acceleration", { mode: "cpu" })
   })
-
 
   it("numberHymnal defaults to 'sda'", async () => {
     mockGet.mockResolvedValue(null)

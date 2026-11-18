@@ -23,8 +23,7 @@ export function useSongs() {
   const loadHymnals = useCallback(async () => {
     try {
       const hymnals = await invoke<HymnalInfo[]>("list_hymnals")
-      const { selectedHymnal, setHymnals, setSelectedHymnal } =
-        useSongStore.getState()
+      const { selectedHymnal, setHymnals, setSelectedHymnal } = useSongStore.getState()
       setHymnals(hymnals)
       if (selectedHymnal !== null) {
         // Hidden language versions fold into their family primary. A slug that
@@ -82,9 +81,7 @@ export function useSongs() {
     useSongStore.getState().setSelectedSong(song)
     if (!song || song.number == null) return
 
-    const family = useSongStore
-      .getState()
-      .hymnals.find((h) => h.slug === hymnalSlug)?.family
+    const family = useSongStore.getState().hymnals.find((h) => h.slug === hymnalSlug)?.family
     if (family == null) return
 
     // While this awaits, the operator may open another song, or the same id in

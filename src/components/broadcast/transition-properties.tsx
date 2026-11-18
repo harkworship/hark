@@ -53,7 +53,7 @@ export function TransitionProperties() {
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-muted-foreground">Reveal duration</label>
-              <span className="text-xs tabular-nums text-muted-foreground">
+              <span className="text-xs text-muted-foreground tabular-nums">
                 {reveal.durationMs}ms
               </span>
             </div>

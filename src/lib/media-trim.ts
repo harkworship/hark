@@ -48,7 +48,12 @@ interface Applied {
  * pause never rewinds. Tokens present at mount were already handled by
  * whoever sent them, so they do not fire again.
  */
-export function syncVideo(v: HTMLVideoElement, media: MediaItem, applied: Applied | null, withVolume: boolean): Applied {
+export function syncVideo(
+  v: HTMLVideoElement,
+  media: MediaItem,
+  applied: Applied | null,
+  withVolume: boolean,
+): Applied {
   const first = applied === null
   const prev = applied ?? { restartToken: media.restartToken, seekToken: media.seekToken }
 

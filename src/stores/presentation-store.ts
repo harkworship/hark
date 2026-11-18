@@ -20,7 +20,6 @@ import { BUILTIN_PRESENTATION_THEMES } from "@/lib/builtin-presentation-themes"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
 
-
 function uid(): string {
   return crypto.randomUUID()
 }
@@ -176,7 +175,6 @@ function makeVideo(elements: SlideElement[], src: string, path?: string): VideoE
   }
 }
 
-
 const HISTORY_LIMIT = 50
 
 interface PresentationState {
@@ -279,7 +277,9 @@ function withEditableElements(
   }
   return {
     ...draft,
-    slides: draft.slides.map((s) => (s.id === activeSlideId ? { ...s, elements: fn(s.elements) } : s)),
+    slides: draft.slides.map((s) =>
+      s.id === activeSlideId ? { ...s, elements: fn(s.elements) } : s,
+    ),
   }
 }
 
@@ -345,9 +345,7 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     set((state) => {
       const exists = state.items.some((i) => i.id === p.id)
       return {
-        items: exists
-          ? state.items.map((i) => (i.id === p.id ? p : i))
-          : [p, ...state.items],
+        items: exists ? state.items.map((i) => (i.id === p.id ? p : i)) : [p, ...state.items],
       }
     }),
   removeItem: (id) => set((state) => ({ items: state.items.filter((i) => i.id !== id) })),
@@ -370,7 +368,10 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     if (!theme || !draft) return
     get().snapshot()
     const master = structuredClone(theme.master)
-    const slides = draft.slides.map((s) => ({ ...s, background: structuredClone(master.background) }))
+    const slides = draft.slides.map((s) => ({
+      ...s,
+      background: structuredClone(master.background),
+    }))
     set({ draft: { ...draft, master, slides }, activeThemeId: id })
   },
   saveMasterAsTheme: (name) => {
@@ -504,7 +505,10 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
       : null
     if (theme) {
       p.master = structuredClone(theme.master)
-      p.slides = p.slides.map((s) => ({ ...s, background: structuredClone(theme.master.background) }))
+      p.slides = p.slides.map((s) => ({
+        ...s,
+        background: structuredClone(theme.master.background),
+      }))
     }
     set({
       isEditorOpen: true,
@@ -667,7 +671,11 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
       draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, (els) =>
         els.map((e) =>
           e.id === id
-            ? (setNestedValue(e as unknown as Record<string, unknown>, path, value) as unknown as SlideElement)
+            ? (setNestedValue(
+                e as unknown as Record<string, unknown>,
+                path,
+                value,
+              ) as unknown as SlideElement)
             : e,
         ),
       ),
@@ -714,7 +722,10 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
         `background.${path}`,
         value,
       ) as unknown as SlideMaster
-      const slides = draft.slides.map((s) => ({ ...s, background: structuredClone(master.background) }))
+      const slides = draft.slides.map((s) => ({
+        ...s,
+        background: structuredClone(master.background),
+      }))
       set({ draft: { ...draft, master, slides } })
       return
     }
@@ -723,7 +734,11 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
         ...draft,
         slides: draft.slides.map((s) =>
           s.id === activeSlideId
-            ? (setNestedValue(s as unknown as Record<string, unknown>, `background.${path}`, value) as unknown as Slide)
+            ? (setNestedValue(
+                s as unknown as Record<string, unknown>,
+                `background.${path}`,
+                value,
+              ) as unknown as Slide)
             : s,
         ),
       },
@@ -737,7 +752,9 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
       draft: {
         ...draft,
         slides: draft.slides.map((s) =>
-          s.id === activeSlideId ? { ...s, background: structuredClone(draft.master.background) } : s,
+          s.id === activeSlideId
+            ? { ...s, background: structuredClone(draft.master.background) }
+            : s,
         ),
       },
     })
@@ -869,11 +886,13 @@ let themePending: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 500
 
 async function getLibStore(): Promise<Store> {
-  if (!libStore) libStore = await load("presentations-library.json", { autoSave: false, defaults: {} })
+  if (!libStore)
+    libStore = await load("presentations-library.json", { autoSave: false, defaults: {} })
   return libStore
 }
 async function getThemeStore(): Promise<Store> {
-  if (!themeStore) themeStore = await load("presentation-themes.json", { autoSave: false, defaults: {} })
+  if (!themeStore)
+    themeStore = await load("presentation-themes.json", { autoSave: false, defaults: {} })
   return themeStore
 }
 
@@ -961,7 +980,10 @@ async function persistItems(items: Presentation[]): Promise<void> {
 async function persistThemes(state: ThemesTrigger): Promise<void> {
   try {
     const store = await getThemeStore()
-    await store.set("customThemes", state.themes.filter((t) => !t.builtin))
+    await store.set(
+      "customThemes",
+      state.themes.filter((t) => !t.builtin),
+    )
     await store.set("activeThemeId", state.activeThemeId)
     await store.set("defaultPresentationThemeId", state.defaultPresentationThemeId)
     await store.save()

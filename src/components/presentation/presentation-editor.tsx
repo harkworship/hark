@@ -102,118 +102,159 @@ export function PresentationEditor() {
 
   return (
     <>
-    <DialogPrimitive.Root
-      open={isOpen}
-      onOpenChange={(open) => {
-        if (!open) usePresentationStore.getState().closeEditor()
-      }}
-    >
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/80" />
-        <DialogPrimitive.Content
-          className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-background text-foreground outline-none"
-          aria-describedby={undefined}
-          onOpenAutoFocus={(e) => e.preventDefault()}
-        >
-          <DialogPrimitive.Title className="sr-only">Presentation Editor</DialogPrimitive.Title>
+      <DialogPrimitive.Root
+        open={isOpen}
+        onOpenChange={(open) => {
+          if (!open) usePresentationStore.getState().closeEditor()
+        }}
+      >
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/80" />
+          <DialogPrimitive.Content
+            className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-background text-foreground outline-none"
+            aria-describedby={undefined}
+            onOpenAutoFocus={(e) => e.preventDefault()}
+          >
+            <DialogPrimitive.Title className="sr-only">Presentation Editor</DialogPrimitive.Title>
 
-          <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-card px-4">
-            <Input
-              value={draft?.title ?? ""}
-              onChange={(e) => store.setTitle(e.target.value)}
-              className="h-8 w-56 text-sm font-medium"
-              placeholder="Presentation title"
-            />
+            <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-card px-4">
+              <Input
+                value={draft?.title ?? ""}
+                onChange={(e) => store.setTitle(e.target.value)}
+                className="h-8 w-56 text-sm font-medium"
+                placeholder="Presentation title"
+              />
 
-            <PresentationThemePicker />
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 text-xs"
-              onClick={saveTheme}
-              title={canOverwrite ? `Overwrite “${appliedTheme?.name}”` : "Save the master as a new theme"}
-            >
-              <SaveIcon className="size-3.5" />
-              {canOverwrite ? "Update theme" : "Save as theme"}
-            </Button>
+              <PresentationThemePicker />
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                onClick={saveTheme}
+                title={
+                  canOverwrite
+                    ? `Overwrite “${appliedTheme?.name}”`
+                    : "Save the master as a new theme"
+                }
+              >
+                <SaveIcon className="size-3.5" />
+                {canOverwrite ? "Update theme" : "Save as theme"}
+              </Button>
 
-            <div className="mx-1 h-6 w-px bg-border" />
+              <div className="mx-1 h-6 w-px bg-border" />
 
-            <div className="flex items-center gap-1">
-              <Button variant="outline" size="icon-sm" title="Add text" onClick={() => store.addText()}>
-                <TypeIcon className="size-4" />
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  title="Add text"
+                  onClick={() => store.addText()}
+                >
+                  <TypeIcon className="size-4" />
+                </Button>
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  title="Add rectangle"
+                  onClick={() => store.addShape("rect")}
+                >
+                  <SquareIcon className="size-4" />
+                </Button>
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  title="Add ellipse"
+                  onClick={() => store.addShape("ellipse")}
+                >
+                  <CircleIcon className="size-4" />
+                </Button>
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  title="Add line / bar"
+                  onClick={() => store.addShape("line")}
+                >
+                  <MinusIcon className="size-4" />
+                </Button>
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  title="Add image"
+                  onClick={() => imageRef.current?.click()}
+                >
+                  <ImageIcon className="size-4" />
+                </Button>
+                <Button variant="outline" size="icon-sm" title="Add video" onClick={onPickVideo}>
+                  <FilmIcon className="size-4" />
+                </Button>
+              </div>
+
+              <div className="mx-1 h-6 w-px bg-border" />
+
+              <Button
+                variant="outline"
+                size="icon-sm"
+                title="Undo (Ctrl+Z)"
+                disabled={!canUndo}
+                onClick={() => store.undo()}
+              >
+                <Undo2Icon className="size-4" />
               </Button>
-              <Button variant="outline" size="icon-sm" title="Add rectangle" onClick={() => store.addShape("rect")}>
-                <SquareIcon className="size-4" />
+              <Button
+                variant="outline"
+                size="icon-sm"
+                title="Redo (Ctrl+Shift+Z)"
+                disabled={!canRedo}
+                onClick={() => store.redo()}
+              >
+                <Redo2Icon className="size-4" />
               </Button>
-              <Button variant="outline" size="icon-sm" title="Add ellipse" onClick={() => store.addShape("ellipse")}>
-                <CircleIcon className="size-4" />
+
+              <div className="flex-1" />
+
+              <Button
+                className="bg-primary text-primary-foreground hover:bg-primary/80"
+                onClick={() => {
+                  store.saveEditor()
+                  store.closeEditor()
+                }}
+              >
+                <SaveIcon className="size-4" />
+                Save
               </Button>
-              <Button variant="outline" size="icon-sm" title="Add line / bar" onClick={() => store.addShape("line")}>
-                <MinusIcon className="size-4" />
-              </Button>
-              <Button variant="outline" size="icon-sm" title="Add image" onClick={() => imageRef.current?.click()}>
-                <ImageIcon className="size-4" />
-              </Button>
-              <Button variant="outline" size="icon-sm" title="Add video" onClick={onPickVideo}>
-                <FilmIcon className="size-4" />
+              <Button variant="ghost" onClick={() => store.closeEditor()}>
+                <XIcon strokeWidth={2} />
+                Close
               </Button>
             </div>
 
-            <div className="mx-1 h-6 w-px bg-border" />
-
-            <Button variant="outline" size="icon-sm" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={() => store.undo()}>
-              <Undo2Icon className="size-4" />
-            </Button>
-            <Button variant="outline" size="icon-sm" title="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={() => store.redo()}>
-              <Redo2Icon className="size-4" />
-            </Button>
-
-            <div className="flex-1" />
-
-            <Button
-              className="bg-primary text-primary-foreground hover:bg-primary/80"
-              onClick={() => {
-                store.saveEditor()
-                store.closeEditor()
-              }}
+            <div
+              className="min-h-0 flex-1"
+              style={{ display: "grid", gridTemplateColumns: "200px 1fr 300px" }}
             >
-              <SaveIcon className="size-4" />
-              Save
-            </Button>
-            <Button variant="ghost" onClick={() => store.closeEditor()}>
-              <XIcon strokeWidth={2} />
-              Close
-            </Button>
-          </div>
+              <SlideList />
+              <EditorCanvas />
+              <ElementInspector />
+            </div>
 
-          <div
-            className="min-h-0 flex-1"
-            style={{ display: "grid", gridTemplateColumns: "200px 1fr 300px" }}
-          >
-            <SlideList />
-            <EditorCanvas />
-            <ElementInspector />
-          </div>
-
-          <input
-            ref={imageRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0]
-              if (file) onPickImage(file)
-              e.target.value = ""
-            }}
-          />
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+            <input
+              ref={imageRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                if (file) onPickImage(file)
+                e.target.value = ""
+              }}
+            />
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
 
       {/* Name dialog for "save as new theme". Browser prompts don't work here. */}
       <Dialog open={namingOpen} onOpenChange={setNamingOpen}>
-        <DialogContent className="sm:max-w-[360px] gap-3" showCloseButton={false}>
+        <DialogContent className="gap-3 sm:max-w-[360px]" showCloseButton={false}>
           <DialogHeader>
             <DialogTitle>Save as theme</DialogTitle>
           </DialogHeader>

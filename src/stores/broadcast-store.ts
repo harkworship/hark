@@ -149,7 +149,10 @@ interface BroadcastState {
   updateDraftNested: (path: string, value: unknown) => void
   // Overlay (shape/image) ops on the draft theme.
   addOverlay: (kind: "rect" | "ellipse" | "line" | "image", src?: string) => void
-  updateOverlay: (id: string, patch: Partial<ThemeShapeOverlay> | Partial<ThemeImageOverlay>) => void
+  updateOverlay: (
+    id: string,
+    patch: Partial<ThemeShapeOverlay> | Partial<ThemeImageOverlay>,
+  ) => void
   deleteOverlay: (id: string) => void
   reorderOverlay: (id: string, dir: "front" | "back" | "forward" | "backward") => void
   saveDraft: () => void
@@ -157,7 +160,6 @@ interface BroadcastState {
   setSelectedElement: (el: SelectedElement) => void
   setRenamingTheme: (id: string | null) => void
 }
-
 
 /** Push the live frame (content, transition keys, build cursor) to Rust, which owns it and forwards it to the live-output window. */
 function pushToOutput(
@@ -316,8 +318,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
         ? s.themes.map((t) => (t.id === theme.id ? theme : t))
         : [...s.themes, theme],
     })),
-  deleteTheme: (id) =>
-    set((s) => ({ themes: s.themes.filter((t) => t.id !== id || t.builtin) })),
+  deleteTheme: (id) => set((s) => ({ themes: s.themes.filter((t) => t.id !== id || t.builtin) })),
   duplicateTheme: (id) => {
     const s = get()
     const source = s.themes.find((t) => t.id === id)
@@ -356,7 +357,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   renameTheme: (id, name) =>
     set((s) => ({
       themes: s.themes.map((t) =>
-        t.id === id && !t.builtin ? { ...t, name, updatedAt: Date.now() } : t
+        t.id === id && !t.builtin ? { ...t, name, updatedAt: Date.now() } : t,
       ),
       draftTheme:
         s.draftTheme?.id === id ? { ...s.draftTheme, name, updatedAt: Date.now() } : s.draftTheme,
@@ -364,7 +365,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   togglePinTheme: (id) =>
     set((s) => ({
       themes: s.themes.map((t) =>
-        t.id === id ? { ...t, pinned: !t.pinned, updatedAt: Date.now() } : t
+        t.id === id ? { ...t, pinned: !t.pinned, updatedAt: Date.now() } : t,
       ),
     })),
 
@@ -467,11 +468,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
         programCountdown: null,
         programBuildStep: 0,
       })
-    } else if (
-      s.preBlackProgram !== null ||
-      s.preBlackMedia !== null ||
-      s.preBlackSlide !== null
-    ) {
+    } else if (s.preBlackProgram !== null || s.preBlackMedia !== null || s.preBlackSlide !== null) {
       set({
         program: s.preBlackProgram,
         programMedia: s.preBlackMedia,
@@ -555,7 +552,11 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   updateDraftNested: (path, value) => {
     set((s) => ({
       draftTheme: s.draftTheme
-        ? (setNestedValue(s.draftTheme as unknown as Record<string, unknown>, path, value) as unknown as BroadcastTheme)
+        ? (setNestedValue(
+            s.draftTheme as unknown as Record<string, unknown>,
+            path,
+            value,
+          ) as unknown as BroadcastTheme)
         : null,
     }))
     emitDraftToBroadcast(get())
@@ -608,7 +609,9 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
     set({
       draftTheme: {
         ...draftTheme,
-        overlays: draftTheme.overlays.map((o) => (o.id === id ? ({ ...o, ...patch } as ThemeOverlay) : o)),
+        overlays: draftTheme.overlays.map((o) =>
+          o.id === id ? ({ ...o, ...patch } as ThemeOverlay) : o,
+        ),
         updatedAt: Date.now(),
       },
     })
@@ -650,7 +653,9 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
     set({
       draftTheme: {
         ...draftTheme,
-        overlays: draftTheme.overlays.map((o) => (zById.has(o.id) ? { ...o, zIndex: zById.get(o.id)! } : o)),
+        overlays: draftTheme.overlays.map((o) =>
+          zById.has(o.id) ? { ...o, zIndex: zById.get(o.id)! } : o,
+        ),
         updatedAt: Date.now(),
       },
     })
@@ -741,9 +746,7 @@ export function hydrateBroadcastThemes(): Promise<void> {
         if (saveTimer) clearTimeout(saveTimer)
         saveTimer = setTimeout(() => {
           saveTimer = null
-          pendingSave = pendingSave.then(() =>
-            persistBroadcastThemes(useBroadcastStore.getState())
-          )
+          pendingSave = pendingSave.then(() => persistBroadcastThemes(useBroadcastStore.getState()))
         }, SAVE_DEBOUNCE_MS)
       })
     } catch {

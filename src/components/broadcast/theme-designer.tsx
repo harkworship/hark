@@ -51,25 +51,18 @@ export function ThemeDesigner() {
   }
 
   return (
-    <DialogPrimitive.Root
-      open={isDesignerOpen}
-      onOpenChange={handleOpenChange}
-    >
+    <DialogPrimitive.Root open={isDesignerOpen} onOpenChange={handleOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/80 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0" />
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/80 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
 
         <DialogPrimitive.Content
           className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-background text-foreground outline-none"
           aria-describedby={undefined}
         >
-          <DialogPrimitive.Title className="sr-only">
-            Theme Designer
-          </DialogPrimitive.Title>
+          <DialogPrimitive.Title className="sr-only">Theme Designer</DialogPrimitive.Title>
 
-          <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4 bg-card">
-            <span className="text-xl font-semibold text-foreground">
-              Theme Designer
-            </span>
+          <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-card px-4">
+            <span className="text-xl font-semibold text-foreground">Theme Designer</span>
 
             <div className="ml-2 flex items-center gap-1 rounded-md border border-border p-0.5">
               {TABS.map((t) => (

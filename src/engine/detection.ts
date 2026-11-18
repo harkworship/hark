@@ -151,10 +151,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
 
     const schedule = useScheduleStore.getState()
     const existing = schedule.items.find(
-      (i) =>
-        i.kind === "song" &&
-        i.songId === d.songId &&
-        (i.hymnalSlug ?? "sda") === d.hymnalSlug,
+      (i) => i.kind === "song" && i.songId === d.songId && (i.hymnalSlug ?? "sda") === d.hymnalSlug,
     )
     if (existing) {
       schedule.flashItem(existing.id)

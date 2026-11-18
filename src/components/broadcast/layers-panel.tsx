@@ -84,7 +84,9 @@ function OverlayRow({
           variant="ghost"
           size="icon-xs"
           title={o.layer === "front" ? "Send behind text" : "Bring in front of text"}
-          onClick={stop(() => store().updateOverlay(o.id, { layer: o.layer === "front" ? "behind" : "front" }))}
+          onClick={stop(() =>
+            store().updateOverlay(o.id, { layer: o.layer === "front" ? "behind" : "front" }),
+          )}
         >
           <ArrowUpDownIcon className="size-3" />
         </Button>

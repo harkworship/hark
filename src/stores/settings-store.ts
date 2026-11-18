@@ -160,9 +160,7 @@ export function hydrateSettings(): Promise<void> {
         if (saveTimer) clearTimeout(saveTimer)
         saveTimer = setTimeout(() => {
           saveTimer = null
-          pendingSave = pendingSave.then(() =>
-            persistAll(useSettingsStore.getState())
-          )
+          pendingSave = pendingSave.then(() => persistAll(useSettingsStore.getState()))
         }, SAVE_DEBOUNCE_MS)
       })
     } catch {

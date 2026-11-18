@@ -7,9 +7,18 @@ function sampleDeck(): Presentation {
     id: "original-id",
     title: "Shared Deck",
     size: { w: 1920, h: 1080 },
-    master: { background: { type: "solid", color: "#000", gradient: null, image: null }, elements: [], textDefaults: {}, shapeDefaults: {} },
+    master: {
+      background: { type: "solid", color: "#000", gradient: null, image: null },
+      elements: [],
+      textDefaults: {},
+      shapeDefaults: {},
+    },
     slides: [
-      { id: "s1", background: { type: "solid", color: "#111", gradient: null, image: null }, elements: [] },
+      {
+        id: "s1",
+        background: { type: "solid", color: "#111", gradient: null, image: null },
+        elements: [],
+      },
     ],
     source: { kind: "pptx", path: "C:/local/source.pptx", slidePaths: [], renderedAt: 123 },
     createdAt: 1,

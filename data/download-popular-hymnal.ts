@@ -73,8 +73,7 @@ const OUTPUT_JSON = join(SOURCES_DIR, "popular-hymnal.json")
 const PSC_CACHE_JSON = join(SOURCES_DIR, "popular-hymnal-source-cache.json")
 const OH_CACHE_ABC = join(SOURCES_DIR, "popular-hymnal-oh-cache.abc")
 
-const PSC_URL =
-  "https://raw.githubusercontent.com/soulxone/psc-hymnal/main/hymnal/data/hymns.json"
+const PSC_URL = "https://raw.githubusercontent.com/soulxone/psc-hymnal/main/hymnal/data/hymns.json"
 // Canonical single combined ABC file for the Open Hymnal Project (2014.06 edition).
 const OH_URL = "http://openhymnal.org/OpenHymnal2014.06.abc"
 
@@ -368,10 +367,10 @@ function cleanLine(s: string): string {
   // unless the following token is a separate word (conjunction/article/etc.).
   t = t.replace(/\b([A-Za-zÀ-ÿ]+)-\s+([A-Za-zÀ-ÿ]+)/g, (m, a, b) =>
     /^(and|but|or|nor|the|a|an|to|in|of|my|thy|his|her|we|ye|by|on|at|for|with|from|that|this|all|is|are|was|were|be)$/i.test(
-      b
+      b,
     )
       ? `${a} ${b}`
-      : `${a}${b}`
+      : `${a}${b}`,
   )
   for (const [re, rep] of KNOWN_SYLLABLE_SPLITS) t = t.replace(re, rep)
   t = t.replace(/\s{2,}/g, " ").trim()
@@ -384,8 +383,8 @@ function cleanLine(s: string): string {
  */
 const STRONG_START = new Set(
   "and but the of to in with for from who which when where while though shall will may let that this these those our your their".split(
-    /\s+/
-  )
+    /\s+/,
+  ),
 )
 
 function trueMergeCount(line: string): number {
@@ -451,9 +450,14 @@ function abcVerseStreams(block: string): { verseStreams: string[]; chorusStream:
   if (lastBigSystemIdx >= 0) {
     const rawChorusSysLines: string[] = []
     for (let i = lastBigSystemIdx + 1; i < systems.length; i++) {
-      if (systems[i].length === 1) rawChorusSysLines.push(desyllabify(systems[i][0].split(/\s+/).filter(Boolean)))
+      if (systems[i].length === 1)
+        rawChorusSysLines.push(desyllabify(systems[i][0].split(/\s+/).filter(Boolean)))
     }
-    if (rawChorusSysLines.length > 0 && rawChorusSysLines.length <= 4 && !/^[a-z]/.test(rawChorusSysLines[0].trimStart())) {
+    if (
+      rawChorusSysLines.length > 0 &&
+      rawChorusSysLines.length <= 4 &&
+      !/^[a-z]/.test(rawChorusSysLines[0].trimStart())
+    ) {
       for (const l of rawChorusSysLines) {
         if (/^[a-z]/.test(l.trimStart()) && chorusStream.length > 0) {
           // Lowercase-start = musical phrase wrap-around; join onto the previous line.
@@ -518,7 +522,7 @@ const ABC_LINE_START = new Set(
     "and but nor or yet so the a an this that those these of to in into unto onto upon within without with by from for through thro till until o'er over above below beneath beside beyond among amid amidst between against round around about toward towards " +
     "when where while because since ere as though although who whom whose which what why how all none each every no more not now then there here lo " +
     "shall will would should may might can could must let do does did"
-  ).split(/\s+/)
+  ).split(/\s+/),
 )
 
 /** Split a reconstructed word stream into metrical lines (heuristic). */
@@ -642,7 +646,11 @@ const CHORUS_MARKER = /^\s*[CR]\s?(?:HO|EF)\s*\.?\s*[-\u2014]*\s*/i
 
 /** Is this string just a label with no real lyric content? */
 function isPlaceholderChorus(lines: string[]): boolean {
-  const text = lines.join(" ").replace(/[^A-Za-zÀ-ÿ]/g, " ").trim().toLowerCase()
+  const text = lines
+    .join(" ")
+    .replace(/[^A-Za-zÀ-ÿ]/g, " ")
+    .trim()
+    .toLowerCase()
   return text === "" || text === "refrain" || text === "chorus"
 }
 
@@ -674,7 +682,8 @@ function convertGutenberg(src: SourceHymn, title: string, number: number): Outpu
   // Some psc rows carry a separate chorus[] block.
   if (src.chorus && src.chorus.length) {
     const c = src.chorus.map(cleanLine).filter((l) => l.trim() !== "")
-    if (c.length && !isPlaceholderChorus(c)) sections.push({ label: "Chorus", kind: "chorus", lines: c })
+    if (c.length && !isPlaceholderChorus(c))
+      sections.push({ label: "Chorus", kind: "chorus", lines: c })
   }
   if (sections.length === 0) return null
   return { number, title, sections }
@@ -749,9 +758,14 @@ function convertPscFallback(src: SourceHymn, title: string, number: number): Out
     for (const rawLine of src.chorus) {
       const cleaned = cleanLine(rawLine)
       if (!cleaned) continue
-      for (const seg of splitMetrical(cleaned)) for (const sub of breakLong(seg)) { const t = sub.trim(); if (t) c.push(t) }
+      for (const seg of splitMetrical(cleaned))
+        for (const sub of breakLong(seg)) {
+          const t = sub.trim()
+          if (t) c.push(t)
+        }
     }
-    if (c.length && !isPlaceholderChorus(c)) sections.push({ label: "Chorus", kind: "chorus", lines: c })
+    if (c.length && !isPlaceholderChorus(c))
+      sections.push({ label: "Chorus", kind: "chorus", lines: c })
   }
   sections = liftEmbeddedChorus(sections)
   if (sections.length === 0) return null
@@ -798,14 +812,20 @@ async function loadOpenHymnalAbc(): Promise<Map<string, string>> {
 }
 
 function normWord(w: string): string {
-  return w.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z]/g, "")
+  return w
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z]/g, "")
 }
 function wordBag(h: SourceHymn): Set<string> {
   const s = new Set<string>()
-  for (const v of h.verses ?? []) for (const l of v.lines ?? []) for (const w of l.split(/\s+/)) {
-    const n = normWord(w)
-    if (n) s.add(n)
-  }
+  for (const v of h.verses ?? [])
+    for (const l of v.lines ?? [])
+      for (const w of l.split(/\s+/)) {
+        const n = normWord(w)
+        if (n) s.add(n)
+      }
   return s
 }
 function jaccard(a: Set<string>, b: Set<string>): number {
@@ -817,8 +837,8 @@ function jaccard(a: Set<string>, b: Set<string>): number {
 // Distinctive (non-stopword) tokens of a slug id, for title-overlap confirmation.
 const SLUG_STOP = new Set(
   "a an the o oh of to in on at for and but or with my thy thine his her we ye thou thee i is are be no not now this that all".split(
-    /\s+/
-  )
+    /\s+/,
+  ),
 )
 function distinctiveTokens(id: string): Set<string> {
   return new Set(id.split("-").filter((t) => t && !SLUG_STOP.has(t)))
@@ -837,10 +857,12 @@ function firstLineWords(h: SourceHymn): string[] {
 /** Flattened normalised word sequence of a hymn (with sentinel spaces for run search). */
 function bodyWordSequence(h: SourceHymn): string {
   const ws: string[] = []
-  for (const v of h.verses ?? []) for (const l of v.lines ?? []) for (const w of l.split(/\s+/)) {
-    const n = normWord(w)
-    if (n) ws.push(n)
-  }
+  for (const v of h.verses ?? [])
+    for (const l of v.lines ?? [])
+      for (const w of l.split(/\s+/)) {
+        const n = normWord(w)
+        if (n) ws.push(n)
+      }
   return ` ${ws.join(" ")} `
 }
 /** True if the reference's opening words occur as a contiguous run in the candidate. */
@@ -889,7 +911,11 @@ function runQualityGate(hymns: OutputHymn[]): void {
       for (const l of real) {
         totalLines++
         if (l.length > GATE_MAX_LINE)
-          offenders.push({ hymn: h.title, issue: `over-${GATE_MAX_LINE}-chars(${l.length})`, line: l })
+          offenders.push({
+            hymn: h.title,
+            issue: `over-${GATE_MAX_LINE}-chars(${l.length})`,
+            line: l,
+          })
         const flag = artifactFlag(l)
         if (flag) offenders.push({ hymn: h.title, issue: `artifact:${flag}`, line: l })
         if (trueMergeCount(l) > 0) mergeLines++
@@ -902,17 +928,19 @@ function runQualityGate(hymns: OutputHymn[]): void {
 
   console.log(
     `  📐 Gate: ${totalLines} lines, true-merge rate ${(mergeRate * 100).toFixed(2)}% ` +
-      `(threshold ${GATE_MAX_MERGE_RATE * 100}%), ${offenders.length} hard offenders`
+      `(threshold ${GATE_MAX_MERGE_RATE * 100}%), ${offenders.length} hard offenders`,
   )
 
   if (hardFail || mergeFail) {
     if (mergeFail)
-      console.error(`  ❌ true-merge rate ${(mergeRate * 100).toFixed(2)}% exceeds ${GATE_MAX_MERGE_RATE * 100}%`)
+      console.error(
+        `  ❌ true-merge rate ${(mergeRate * 100).toFixed(2)}% exceeds ${GATE_MAX_MERGE_RATE * 100}%`,
+      )
     offenders.slice(0, 60).forEach((o) => console.error(`     [${o.hymn}] ${o.issue}: ${o.line}`))
     if (offenders.length > 60) console.error(`     … and ${offenders.length - 60} more`)
     throw new Error(
       `Quality gate failed: ${offenders.length} offending lines` +
-        (mergeFail ? `, true-merge rate too high` : "")
+        (mergeFail ? `, true-merge rate too high` : ""),
     )
   }
 }
@@ -1036,13 +1064,12 @@ async function main() {
   await Bun.write(OUTPUT_JSON, JSON.stringify(output, null, 2))
 
   const sectionTotal = output.reduce((n, h) => n + h.sections.length, 0)
+  console.log(`\n  ✓ Curated ${output.length} hymns, ${sectionTotal} sections → ${OUTPUT_JSON}`)
   console.log(
-    `\n  ✓ Curated ${output.length} hymns, ${sectionTotal} sections → ${OUTPUT_JSON}`
+    `     routes: Gutenberg=${routeCount.gutenberg}, Open Hymnal ABC=${routeCount.abc}, Open Hymnal (salvaged)=${routeCount.pscFallback}`,
   )
-  console.log(
-    `     routes: Gutenberg=${routeCount.gutenberg}, Open Hymnal ABC=${routeCount.abc}, Open Hymnal (salvaged)=${routeCount.pscFallback}`
-  )
-  if (dropped.length) console.log(`     dropped (no clean source): ${dropped.length}: ${dropped.join(", ")}`)
+  if (dropped.length)
+    console.log(`     dropped (no clean source): ${dropped.length}: ${dropped.join(", ")}`)
   console.log()
 }
 

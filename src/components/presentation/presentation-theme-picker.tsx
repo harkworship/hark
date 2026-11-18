@@ -31,7 +31,7 @@ export function PresentationThemePicker() {
       <PopoverTrigger asChild>
         <button
           title="Apply a theme"
-          className="flex h-8 items-center gap-2 rounded-md border border-border bg-background pl-1 pr-2 text-xs text-foreground hover:bg-muted/50"
+          className="flex h-8 items-center gap-2 rounded-md border border-border bg-background pr-2 pl-1 text-xs text-foreground hover:bg-muted/50"
         >
           <span className="h-6 w-10 shrink-0 overflow-hidden rounded-sm bg-black">
             {active ? <ThemeThumb theme={active} /> : null}
@@ -41,7 +41,9 @@ export function PresentationThemePicker() {
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72 gap-0 p-2">
-        <p className="px-1 pb-2 text-[0.6875rem] font-semibold text-muted-foreground">Apply a theme</p>
+        <p className="px-1 pb-2 text-[0.6875rem] font-semibold text-muted-foreground">
+          Apply a theme
+        </p>
         <div className="grid max-h-80 grid-cols-2 gap-2 overflow-y-auto">
           {themes.map((t) => (
             <button
@@ -58,7 +60,7 @@ export function PresentationThemePicker() {
               <div className="relative aspect-video overflow-hidden rounded bg-black">
                 <ThemeThumb theme={t} />
                 {t.id === activeThemeId && (
-                  <span className="absolute right-1 top-1 rounded-full bg-primary p-0.5">
+                  <span className="absolute top-1 right-1 rounded-full bg-primary p-0.5">
                     <CheckIcon className="size-2.5 text-primary-foreground" />
                   </span>
                 )}

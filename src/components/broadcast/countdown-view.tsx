@@ -67,7 +67,13 @@ export function CountdownView({
           loop
           muted
           playsInline
-          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }}
+          style={{
+            position: "absolute",
+            inset: 0,
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+          }}
         />
       )}
       <div
@@ -89,14 +95,21 @@ export function CountdownView({
         ) : (
           <>
             {countdown.message && (
-              <span style={{ fontSize: "max(8px, 5cqw)", opacity: 0.9, marginBottom: "max(3px, 2cqw)" }}>
+              <span
+                style={{ fontSize: "max(8px, 5cqw)", opacity: 0.9, marginBottom: "max(3px, 2cqw)" }}
+              >
                 {countdown.message}
               </span>
             )}
             <span
               key={endsAtEpochMs}
               ref={bindClock}
-              style={{ fontSize: "max(12px, 18cqw)", fontWeight: 700, lineHeight: 1, fontVariantNumeric: "tabular-nums" }}
+              style={{
+                fontSize: "max(12px, 18cqw)",
+                fontWeight: 700,
+                lineHeight: 1,
+                fontVariantNumeric: "tabular-nums",
+              }}
             />
           </>
         )}

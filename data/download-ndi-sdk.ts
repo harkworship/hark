@@ -103,7 +103,7 @@ async function main() {
       const stat = Bun.file(item.dest)
       const size = stat.size
       console.log(
-        `OK (${size > 1024 * 1024 ? `${(size / 1024 / 1024).toFixed(1)} MB` : `${(size / 1024).toFixed(1)} KB`})`
+        `OK (${size > 1024 * 1024 ? `${(size / 1024 / 1024).toFixed(1)} MB` : `${(size / 1024).toFixed(1)} KB`})`,
       )
       success++
     } catch (err) {
@@ -115,13 +115,9 @@ async function main() {
   console.log(`\n=== Done: ${success} downloaded, ${failed} failed ===`)
 
   if (failed > 0) {
-    console.log(
-      "\nSome files failed to download. You may need to download them manually."
-    )
+    console.log("\nSome files failed to download. You may need to download them manually.")
     console.log("Sources:")
-    console.log(
-      "  TrueLazer: https://github.com/PolarAudio/TrueLazer/tree/main/sdk/NDI%206%20SDK"
-    )
+    console.log("  TrueLazer: https://github.com/PolarAudio/TrueLazer/tree/main/sdk/NDI%206%20SDK")
     console.log("  KlakNDI:   https://github.com/keijiro/KlakNDI")
   }
 

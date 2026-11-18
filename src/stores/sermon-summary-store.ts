@@ -44,9 +44,15 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set) => ({
   setEnabled: (enabled) => set({ enabled }),
   setStatus: (status) => set({ status }),
   applyResult: (summaryText, paragraphs, wordCountAtLastRun, lastUpdatedAt) =>
-    set({ summaryText, paragraphs, wordCountAtLastRun, lastUpdatedAt, status: "idle", errorMessage: null }),
-  setError: (errorMessage) =>
-    set({ status: "error", errorMessage }),
+    set({
+      summaryText,
+      paragraphs,
+      wordCountAtLastRun,
+      lastUpdatedAt,
+      status: "idle",
+      errorMessage: null,
+    }),
+  setError: (errorMessage) => set({ status: "error", errorMessage }),
   reset: () =>
     set((state) => ({
       status: "idle",
@@ -60,7 +66,6 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set) => ({
       presentationId: state.presentationId,
     })),
 }))
-
 
 export const REFRESH_MIN_NEW_WORDS = 150
 export const REFRESH_MIN_INTERVAL_MS = 60_000

@@ -55,7 +55,9 @@ const TIGHT_THEME: BroadcastTheme = {
 }
 
 const definedVerseNumbers = (slides: ReturnType<typeof slidesForItem>) =>
-  slides.flatMap((s) => s.render.segments.map((seg) => seg.verseNumber).filter((n) => n !== undefined))
+  slides.flatMap((s) =>
+    s.render.segments.map((seg) => seg.verseNumber).filter((n) => n !== undefined),
+  )
 
 describe("slidesForItem scripture reflow", () => {
   it("reflows a long passage into multiple slides when given a theme", () => {

@@ -40,8 +40,7 @@ const DEFAULT_STAGE: NdiOutputConfig = {
 export const useNdiStore = create<NdiState>((set) => ({
   audience: { ...DEFAULT_AUDIENCE },
   stage: { ...DEFAULT_STAGE },
-  setOutput: (id, patch) =>
-    set((s) => ({ [id]: { ...s[id], ...patch } }) as Partial<NdiState>),
+  setOutput: (id, patch) => set((s) => ({ [id]: { ...s[id], ...patch } }) as Partial<NdiState>),
 }))
 
 // Only the profile (name, resolution, fps, alpha) persists to ndi.json.

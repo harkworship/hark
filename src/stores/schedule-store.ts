@@ -47,10 +47,7 @@ interface ScheduleState {
     opts?: { source?: ScheduleSource; confidence?: number } & SongDisplayOpts,
   ) => void
   addMedia: (media: MediaItem, opts?: { source?: ScheduleSource }) => void
-  addPresentation: (
-    presentation: Presentation,
-    opts?: { source?: ScheduleSource },
-  ) => void
+  addPresentation: (presentation: Presentation, opts?: { source?: ScheduleSource }) => void
   removeItem: (id: string) => void
   reorderItems: (fromIndex: number, toIndex: number) => void
   clearSchedule: () => void
@@ -128,9 +125,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
     set((state) => {
       const dup = state.items.some(
         (i) =>
-          i.kind === "song" &&
-          i.songId === song.id &&
-          (i.hymnalSlug ?? "sda") === song.hymnalSlug,
+          i.kind === "song" && i.songId === song.id && (i.hymnalSlug ?? "sda") === song.hymnalSlug,
       )
       if (dup) return state
       const item: ScheduleItem = {
@@ -151,9 +146,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
 
   addMedia: (media, opts) =>
     set((state) => {
-      const dup = state.items.some(
-        (i) => i.kind === "media" && i.media.id === media.id,
-      )
+      const dup = state.items.some((i) => i.kind === "media" && i.media.id === media.id)
       if (dup) return state
       const item: ScheduleItem = {
         kind: "media",
@@ -202,8 +195,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
       return { items }
     }),
 
-  clearSchedule: () =>
-    set({ items: [], activeItemId: null, cuedItem: null, cuedIndex: 0 }),
+  clearSchedule: () => set({ items: [], activeItemId: null, cuedItem: null, cuedIndex: 0 }),
 
   flashItem: (id) => {
     if (flashTimer) clearTimeout(flashTimer)
@@ -371,8 +363,7 @@ function presentationItem(p: Presentation): PresentationScheduleItem {
   }
 }
 
-const clamp = (n: number, lo: number, hi: number) =>
-  Math.max(lo, Math.min(n, hi))
+const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(n, hi))
 
 // Action helpers that drive both the schedule and broadcast stores.
 
@@ -394,7 +385,12 @@ function cueItem(item: ScheduleItem, index: number): void {
   useScheduleStore.getState().setCued(item, index)
   useBroadcastStore
     .getState()
-    .setPreview(slide?.render ?? null, slide?.media ?? null, slide?.slide ?? null, themeKindOf(item))
+    .setPreview(
+      slide?.render ?? null,
+      slide?.media ?? null,
+      slide?.slide ?? null,
+      themeKindOf(item),
+    )
 }
 
 /** Move the live program to a slide of the live item. The strip and ↑/↓ keys use this. */
@@ -412,8 +408,7 @@ export const scheduleActions = {
   /** Cue a Bible verse into Preview. */
   cueVerse: (verse: Verse, reference: string) => cueItem(verseItem(verse, reference), 0),
   /** Cue a multi-verse passage into Preview (slide 0 of its reflow). */
-  cuePassage: (verses: Verse[], reference: string) =>
-    cueItem(passageItem(verses, reference), 0),
+  cuePassage: (verses: Verse[], reference: string) => cueItem(passageItem(verses, reference), 0),
   /**
    * Cue a song's stanza into Preview. `opts` carries the bilingual display mode
    * and sibling, so the cued snapshot drives Preview and, on Take, Program
@@ -567,9 +562,7 @@ export function hydrateSchedule(): Promise<void> {
         if (saveTimer) clearTimeout(saveTimer)
         saveTimer = setTimeout(() => {
           saveTimer = null
-          pendingSave = pendingSave.then(() =>
-            persistSchedule(useScheduleStore.getState().items),
-          )
+          pendingSave = pendingSave.then(() => persistSchedule(useScheduleStore.getState().items))
         }, SAVE_DEBOUNCE_MS)
       })
     } catch {

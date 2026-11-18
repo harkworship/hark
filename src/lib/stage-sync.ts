@@ -32,8 +32,7 @@ export interface StageData {
   message: string
 }
 
-const textOf = (segments: { text: string }[]): string =>
-  segments.map((s) => s.text).join(" ")
+const textOf = (segments: { text: string }[]): string => segments.map((s) => s.text).join(" ")
 
 /** The slide after the live one. That is the next slide in the live item, or
  *  else the first slide of the next schedule item. */

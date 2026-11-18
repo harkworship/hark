@@ -15,8 +15,8 @@ function LiveIndicator({
     <div
       data-slot="live-indicator"
       className={cn(
-        "flex items-center gap-1.5 text-[0.625rem] font-medium uppercase tracking-wider",
-        className
+        "flex items-center gap-1.5 text-[0.625rem] font-medium tracking-wider uppercase",
+        className,
       )}
       {...props}
     >
@@ -25,7 +25,7 @@ function LiveIndicator({
           "size-2 rounded-full",
           active
             ? "animate-pulse bg-live-pulse shadow-[0_0_6px] shadow-live-pulse"
-            : "bg-muted-foreground/40"
+            : "bg-muted-foreground/40",
         )}
       />
       <span className={active ? "text-destructive" : "text-muted-foreground"}>

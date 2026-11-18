@@ -75,12 +75,8 @@ describe("useSongDetectionStore", () => {
   })
 
   it("sorts within a batch by confidence descending", () => {
-    useSongDetectionStore
-      .getState()
-      .addSongDetections([det(1, 0.4), det(2, 0.95), det(3, 0.7)])
-    const ids = useSongDetectionStore
-      .getState()
-      .songDetections.map((d) => d.songId)
+    useSongDetectionStore.getState().addSongDetections([det(1, 0.4), det(2, 0.95), det(3, 0.7)])
+    const ids = useSongDetectionStore.getState().songDetections.map((d) => d.songId)
     expect(ids).toEqual([2, 3, 1])
   })
 

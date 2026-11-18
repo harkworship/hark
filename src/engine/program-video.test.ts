@@ -45,7 +45,10 @@ describe("program video", () => {
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue()
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
     vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {})
-    useBroadcastStore.setState({ programMedia: null, mediaProgress: { currentTime: 0, duration: 0 } })
+    useBroadcastStore.setState({
+      programMedia: null,
+      mediaProgress: { currentTime: 0, duration: 0 },
+    })
     stop = startProgramVideo()
   })
 
@@ -88,7 +91,9 @@ describe("program video", () => {
 
   it("wraps a trimmed loop instead of ending", () => {
     const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
-    useBroadcastStore.setState({ programMedia: clip({ loop: true, onEnd: "next", inPoint: 2, outPoint: 5 }) })
+    useBroadcastStore.setState({
+      programMedia: clip({ loop: true, onEnd: "next", inPoint: 2, outPoint: 5 }),
+    })
     playTo(5)
     expect(el().currentTime).toBe(2)
     expect(advance).not.toHaveBeenCalled()

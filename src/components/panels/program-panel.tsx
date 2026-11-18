@@ -73,7 +73,7 @@ export function ProgramPanel() {
               >
                 <ChevronLeftIcon className="size-3.5" />
               </Button>
-              <span className="px-0.5 text-[0.625rem] tabular-nums text-muted-foreground">
+              <span className="px-0.5 text-[0.625rem] text-muted-foreground tabular-nums">
                 {liveSlideIndex + 1}/{liveSlideCount}
                 {totalBuilds > 0 ? ` · ${programBuildStep}/${totalBuilds}` : ""}
               </span>

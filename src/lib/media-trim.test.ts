@@ -42,9 +42,19 @@ describe("media-trim", () => {
 describe("syncVideo", () => {
   const video = () => {
     const v = { currentTime: 12, volume: 1, play: vi.fn(() => Promise.resolve()), pause: vi.fn() }
-    return v as unknown as HTMLVideoElement & { play: ReturnType<typeof vi.fn>; pause: ReturnType<typeof vi.fn> }
+    return v as unknown as HTMLVideoElement & {
+      play: ReturnType<typeof vi.fn>
+      pause: ReturnType<typeof vi.fn>
+    }
   }
-  const base = { id: "m", kind: "video", src: "x.mp4", name: "x", loop: false, mute: false } as unknown as MediaItem
+  const base = {
+    id: "m",
+    kind: "video",
+    src: "x.mp4",
+    name: "x",
+    loop: false,
+    mute: false,
+  } as unknown as MediaItem
 
   it("does not replay a restart that happened before mount", () => {
     const v = video()
@@ -70,7 +80,12 @@ describe("syncVideo", () => {
     let applied = syncVideo(v, { ...base, inPoint: 5 }, null, false)
     applied = syncVideo(v, { ...base, inPoint: 5, restartToken: 1 }, applied, false)
     expect(v.currentTime).toBe(5)
-    syncVideo(v, { ...base, inPoint: 5, restartToken: 1, seekToken: 1, seekTime: 30 }, applied, false)
+    syncVideo(
+      v,
+      { ...base, inPoint: 5, restartToken: 1, seekToken: 1, seekTime: 30 },
+      applied,
+      false,
+    )
     expect(v.currentTime).toBe(30)
   })
 })

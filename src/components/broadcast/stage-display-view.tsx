@@ -247,23 +247,23 @@ export function StageDisplayView() {
       />
 
       <div className="flex items-start justify-between gap-[3vmin]">
-        <div className="min-w-0 truncate pt-[1.5vmin] text-[3vmin] font-semibold uppercase tracking-widest text-white/50">
+        <div className="min-w-0 truncate pt-[1.5vmin] text-[3vmin] font-semibold tracking-widest text-white/50 uppercase">
           {current.label}
         </div>
-        <div className="shrink-0 text-[7vmin] font-bold leading-none tabular-nums">
+        <div className="shrink-0 text-[7vmin] leading-none font-bold tabular-nums">
           {clockText(now)}
         </div>
       </div>
 
       {message && (
-        <div className="mt-[2vmin] shrink-0 rounded-xl bg-amber-500 px-[3vmin] py-[1.5vmin] text-[4.5vmin] font-bold leading-tight text-black">
+        <div className="mt-[2vmin] shrink-0 rounded-xl bg-amber-500 px-[3vmin] py-[1.5vmin] text-[4.5vmin] leading-tight font-bold text-black">
           {message}
         </div>
       )}
 
       <div className="flex min-h-0 flex-1 items-center overflow-hidden">
         <p
-          className={`whitespace-pre-wrap font-semibold leading-tight ${
+          className={`leading-tight font-semibold whitespace-pre-wrap ${
             current.text.length > 200 ? "text-[5vmin]" : "text-[7vmin]"
           }`}
         >
@@ -272,7 +272,7 @@ export function StageDisplayView() {
       </div>
 
       <div className="shrink-0 border-t-2 border-white/20 pt-[2vmin]">
-        <div className="text-[2.5vmin] font-semibold uppercase tracking-widest text-white/40">
+        <div className="text-[2.5vmin] font-semibold tracking-widest text-white/40 uppercase">
           {next ? `Next: ${next.label}` : "End of plan"}
         </div>
         <p className="mt-[1vmin] overflow-hidden text-[4vmin] leading-snug text-white/70">

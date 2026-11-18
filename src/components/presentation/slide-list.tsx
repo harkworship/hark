@@ -64,7 +64,7 @@ export function SlideList() {
                   : "border-border hover:bg-muted/50",
               )}
             >
-              <span className="w-4 shrink-0 pt-0.5 text-center text-[0.625rem] tabular-nums text-muted-foreground">
+              <span className="w-4 shrink-0 pt-0.5 text-center text-[0.625rem] text-muted-foreground tabular-nums">
                 {idx + 1}
               </span>
               <div className="aspect-video flex-1 overflow-hidden rounded bg-black">
@@ -76,7 +76,12 @@ export function SlideList() {
       </div>
 
       <div className="flex shrink-0 items-center gap-1 border-t border-border p-2">
-        <Button variant="outline" size="sm" className="h-7 flex-1 gap-1 text-xs" onClick={() => store.addSlide()}>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 flex-1 gap-1 text-xs"
+          onClick={() => store.addSlide()}
+        >
           <PlusIcon className="size-3.5" />
           Slide
         </Button>

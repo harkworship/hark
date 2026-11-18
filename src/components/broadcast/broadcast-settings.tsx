@@ -84,12 +84,13 @@ export function BroadcastSettings({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[440px] gap-4 max-h-[85vh] overflow-y-auto" showCloseButton={true}>
+      <DialogContent
+        className="max-h-[85vh] gap-4 overflow-y-auto sm:max-w-[440px]"
+        showCloseButton={true}
+      >
         <DialogHeader>
           <DialogTitle>Live output</DialogTitle>
-          <DialogDescription>
-            Send the live verse to a fullscreen display.
-          </DialogDescription>
+          <DialogDescription>Send the live verse to a fullscreen display.</DialogDescription>
         </DialogHeader>
 
         <Tabs defaultValue="themes" className="w-full">
@@ -109,147 +110,91 @@ export function BroadcastSettings({
           </TabsList>
 
           <TabsContent value="themes" className="mt-4 space-y-4">
-          {/* One default theme per content type. The live output picks by what's playing. */}
-          <div className="space-y-1.5">
-            <label className="text-xs text-muted-foreground">Scripture theme</label>
-            <Select
-              value={scriptureThemeId}
-              onValueChange={(id) => useBroadcastStore.getState().setDefaultTheme("scripture", id)}
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {themes.map((t) => (
-                  <SelectItem key={t.id} value={t.id}>
-                    {t.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-xs text-muted-foreground">Song theme</label>
-            <Select
-              value={songThemeId}
-              onValueChange={(id) => useBroadcastStore.getState().setDefaultTheme("song", id)}
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {themes.map((t) => (
-                  <SelectItem key={t.id} value={t.id}>
-                    {t.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+            {/* One default theme per content type. The live output picks by what's playing. */}
+            <div className="space-y-1.5">
+              <label className="text-xs text-muted-foreground">Scripture theme</label>
+              <Select
+                value={scriptureThemeId}
+                onValueChange={(id) =>
+                  useBroadcastStore.getState().setDefaultTheme("scripture", id)
+                }
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {themes.map((t) => (
+                    <SelectItem key={t.id} value={t.id}>
+                      {t.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs text-muted-foreground">Song theme</label>
+              <Select
+                value={songThemeId}
+                onValueChange={(id) => useBroadcastStore.getState().setDefaultTheme("song", id)}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {themes.map((t) => (
+                    <SelectItem key={t.id} value={t.id}>
+                      {t.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </TabsContent>
 
           <TabsContent value="motion" className="mt-4 space-y-4">
-          <div className="space-y-1.5">
-            <label className="text-xs text-muted-foreground">Default transition</label>
-            <TransitionFields
-              value={defaultTransition}
-              onChange={(patch) =>
-                useSettingsStore
-                  .getState()
-                  .setDefaultTransition({ ...useSettingsStore.getState().defaultTransition, ...patch })
-              }
-            />
-            <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
-              Used for media and presentations without their own. Scripture &amp; song transitions
-              live in each theme&apos;s Motion tab.
-            </p>
-          </div>
+            <div className="space-y-1.5">
+              <label className="text-xs text-muted-foreground">Default transition</label>
+              <TransitionFields
+                value={defaultTransition}
+                onChange={(patch) =>
+                  useSettingsStore
+                    .getState()
+                    .setDefaultTransition({
+                      ...useSettingsStore.getState().defaultTransition,
+                      ...patch,
+                    })
+                }
+              />
+              <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
+                Used for media and presentations without their own. Scripture &amp; song transitions
+                live in each theme&apos;s Motion tab.
+              </p>
+            </div>
           </TabsContent>
 
           <TabsContent value="output" className="mt-4 space-y-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="text-xs text-muted-foreground">
-                Target Monitor
-              </label>
-              <Button
-                variant="ghost"
-                size="xs"
-                disabled={refreshing}
-                onClick={fetchMonitors}
-                className="h-5 gap-1 px-1.5 text-[0.625rem] text-muted-foreground"
-              >
-                <RefreshCwIcon
-                  className={cn("size-3", refreshing && "animate-spin")}
-                />
-                Refresh
-              </Button>
-            </div>
-            <Select
-              value={String(monitorIndex)}
-              onValueChange={(v) => setMonitorIndex(Number(v))}
-              disabled={monitors.length === 0}
-            >
-              <SelectTrigger className="w-full" disabled={monitors.length === 0}>
-                <SelectValue
-                  placeholder={
-                    monitors.length === 0
-                      ? "No monitors detected"
-                      : "Select monitor"
-                  }
-                />
-              </SelectTrigger>
-              <SelectContent>
-                {monitors.map((m, i) => (
-                  <SelectItem key={i} value={String(i)}>
-                    {m.name ?? `Display ${i + 1}`} ({m.size.width}&times;
-                    {m.size.height})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <Button
-            variant={outputOpen ? "secondary" : "outline"}
-            size="sm"
-            className="w-full gap-1.5"
-            disabled={monitors.length === 0}
-            onClick={toggleOutput}
-          >
-            {outputOpen ? (
-              <>
-                <EyeOffIcon className="size-3.5" />
-                Hide output
-              </>
-            ) : (
-              <>
-                <EyeIcon className="size-3.5" />
-                Show output
-              </>
-            )}
-          </Button>
-
-          <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
-            Opens a fullscreen window on the selected screen. On a single screen
-            it covers this one. Press <kbd>Esc</kbd> on it to return.
-          </p>
-
-          {/* Stage display, the confidence monitor */}
-          <div className="space-y-3 border-t border-border pt-4">
-            <p className="text-xs font-medium text-foreground">Stage display</p>
             <div className="space-y-1.5">
-              <label className="text-xs text-muted-foreground">Stage monitor</label>
+              <div className="flex items-center justify-between">
+                <label className="text-xs text-muted-foreground">Target Monitor</label>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  disabled={refreshing}
+                  onClick={fetchMonitors}
+                  className="h-5 gap-1 px-1.5 text-[0.625rem] text-muted-foreground"
+                >
+                  <RefreshCwIcon className={cn("size-3", refreshing && "animate-spin")} />
+                  Refresh
+                </Button>
+              </div>
               <Select
-                value={String(stageMonitorIndex)}
-                onValueChange={(v) => setStageMonitorIndex(Number(v))}
+                value={String(monitorIndex)}
+                onValueChange={(v) => setMonitorIndex(Number(v))}
                 disabled={monitors.length === 0}
               >
                 <SelectTrigger className="w-full" disabled={monitors.length === 0}>
                   <SelectValue
-                    placeholder={
-                      monitors.length === 0 ? "No monitors detected" : "Select monitor"
-                    }
+                    placeholder={monitors.length === 0 ? "No monitors detected" : "Select monitor"}
                   />
                 </SelectTrigger>
                 <SelectContent>
@@ -262,49 +207,102 @@ export function BroadcastSettings({
                 </SelectContent>
               </Select>
             </div>
+
             <Button
-              variant={stageOpen ? "secondary" : "outline"}
+              variant={outputOpen ? "secondary" : "outline"}
               size="sm"
               className="w-full gap-1.5"
               disabled={monitors.length === 0}
-              onClick={toggleStage}
+              onClick={toggleOutput}
             >
-              {stageOpen ? (
+              {outputOpen ? (
                 <>
                   <EyeOffIcon className="size-3.5" />
-                  Hide stage display
+                  Hide output
                 </>
               ) : (
                 <>
                   <EyeIcon className="size-3.5" />
-                  Show stage display
+                  Show output
                 </>
               )}
             </Button>
-            <div className="space-y-1.5">
-              <label className="text-xs text-muted-foreground">Stage message</label>
-              <div className="flex gap-1.5">
-                <Input
-                  value={stageMessage}
-                  onChange={(e) => useStageStore.getState().setMessage(e.target.value)}
-                  placeholder="e.g. Wrap up in 2 minutes"
-                  className="h-8 text-xs"
-                />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-8 text-xs"
-                  disabled={!stageMessage}
-                  onClick={() => useStageStore.getState().setMessage("")}
+
+            <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
+              Opens a fullscreen window on the selected screen. On a single screen it covers this
+              one. Press <kbd>Esc</kbd> on it to return.
+            </p>
+
+            {/* Stage display, the confidence monitor */}
+            <div className="space-y-3 border-t border-border pt-4">
+              <p className="text-xs font-medium text-foreground">Stage display</p>
+              <div className="space-y-1.5">
+                <label className="text-xs text-muted-foreground">Stage monitor</label>
+                <Select
+                  value={String(stageMonitorIndex)}
+                  onValueChange={(v) => setStageMonitorIndex(Number(v))}
+                  disabled={monitors.length === 0}
                 >
-                  Clear
-                </Button>
+                  <SelectTrigger className="w-full" disabled={monitors.length === 0}>
+                    <SelectValue
+                      placeholder={
+                        monitors.length === 0 ? "No monitors detected" : "Select monitor"
+                      }
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {monitors.map((m, i) => (
+                      <SelectItem key={i} value={String(i)}>
+                        {m.name ?? `Display ${i + 1}`} ({m.size.width}&times;
+                        {m.size.height})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
-              <p className="text-[0.625rem] text-muted-foreground">
-                Shown prominently on the stage display while set.
-              </p>
+              <Button
+                variant={stageOpen ? "secondary" : "outline"}
+                size="sm"
+                className="w-full gap-1.5"
+                disabled={monitors.length === 0}
+                onClick={toggleStage}
+              >
+                {stageOpen ? (
+                  <>
+                    <EyeOffIcon className="size-3.5" />
+                    Hide stage display
+                  </>
+                ) : (
+                  <>
+                    <EyeIcon className="size-3.5" />
+                    Show stage display
+                  </>
+                )}
+              </Button>
+              <div className="space-y-1.5">
+                <label className="text-xs text-muted-foreground">Stage message</label>
+                <div className="flex gap-1.5">
+                  <Input
+                    value={stageMessage}
+                    onChange={(e) => useStageStore.getState().setMessage(e.target.value)}
+                    placeholder="e.g. Wrap up in 2 minutes"
+                    className="h-8 text-xs"
+                  />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 text-xs"
+                    disabled={!stageMessage}
+                    onClick={() => useStageStore.getState().setMessage("")}
+                  >
+                    Clear
+                  </Button>
+                </div>
+                <p className="text-[0.625rem] text-muted-foreground">
+                  Shown prominently on the stage display while set.
+                </p>
+              </div>
             </div>
-          </div>
           </TabsContent>
 
           <TabsContent value="ndi" className="mt-4">

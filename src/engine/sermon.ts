@@ -130,7 +130,8 @@ export function startSermonLoop(): () => void {
   let timer: ReturnType<typeof setInterval> | undefined
 
   const sync = () => {
-    const want = useSermonSummaryStore.getState().enabled && useTranscriptStore.getState().isTranscribing
+    const want =
+      useSermonSummaryStore.getState().enabled && useTranscriptStore.getState().isTranscribing
     if (want && !timer) timer = setInterval(() => void summarize(false), POLL_INTERVAL_MS)
     if (!want && timer) {
       clearInterval(timer)

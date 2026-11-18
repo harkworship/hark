@@ -185,16 +185,14 @@ async function fetchHymnTargets(): Promise<HymnTarget[]> {
   console.log(
     `  ✓ Sitemap: ${locs.length} URLs → ${targets.length} hymn pages ` +
       `(${targets.filter((t) => isMainCode(t.code)).length} main, ` +
-      `${targets.filter((t) => isSupplementCode(t.code)).length} supplements)`
+      `${targets.filter((t) => isSupplementCode(t.code)).length} supplements)`,
   )
   return targets
 }
 
 /** Pull props.pageProps.hymn out of a hymn detail page's __NEXT_DATA__ blob. */
 function extractRawHymn(html: string): RawHymn | null {
-  const m = html.match(
-    /<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/
-  )
+  const m = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/)
   if (!m) return null
   let data: { props?: { pageProps?: { hymn?: Record<string, unknown> } } }
   try {
@@ -255,9 +253,7 @@ async function fetchAll(targets: HymnTarget[]): Promise<{
   let done = 0
   for (let i = 0; i < targets.length; i += CONCURRENCY) {
     const batch = targets.slice(i, i + CONCURRENCY)
-    const results = await Promise.all(
-      batch.map(async (t) => ({ t, raw: await loadRawHymn(t) }))
-    )
+    const results = await Promise.all(batch.map(async (t) => ({ t, raw: await loadRawHymn(t) })))
     for (const { t, raw } of results) {
       if (raw) hymns.push(raw)
       else failures.push(t.code)
@@ -452,7 +448,10 @@ const SUSPICIOUS_SCRIPT_RE = /[Ͱ-Ͽ֐-׿─-╿]/gu
  * point to mis-encoding. Returns the max line length and the count of those
  * characters left after normalization, which should be 0.
  */
-function runQualityGate(label: string, hymns: OutputHymn[]): { maxLine: number; suspicious: number } {
+function runQualityGate(
+  label: string,
+  hymns: OutputHymn[],
+): { maxLine: number; suspicious: number } {
   const offenders: GateOffender[] = []
   // Tally of leftover suspicious chars: "U+XXXX 'c'" → occurrence count.
   const suspiciousChars = new Map<string, number>()
@@ -487,7 +486,7 @@ function runQualityGate(label: string, hymns: OutputHymn[]): { maxLine: number; 
   console.log(
     `  📐 Gate [${label}]: ${hymns.length} hymns, max line ${maxLine} chars ` +
       `(cap ${GATE_MAX_LINE}), ${offenders.length} hard offenders, ` +
-      `${suspicious} suspicious-script chars`
+      `${suspicious} suspicious-script chars`,
   )
   // Warn, without failing, about look-alike characters that survived normalization.
   if (suspicious > 0) {
@@ -495,7 +494,9 @@ function runQualityGate(label: string, hymns: OutputHymn[]): { maxLine: number; 
       .sort((a, b) => b[1] - a[1])
       .map(([k, n]) => `${k}×${n}`)
       .join(", ")
-    console.warn(`     ⚠️  [${label}] suspicious-script chars remain (mis-encoding canary): ${summary}`)
+    console.warn(
+      `     ⚠️  [${label}] suspicious-script chars remain (mis-encoding canary): ${summary}`,
+    )
     suspiciousSamples.forEach((s) => console.warn(`        ${s}`))
   }
   if (offenders.length > 0) {
@@ -518,18 +519,24 @@ async function main() {
 
   const targets = await fetchHymnTargets()
   if (targets.length < 700) {
-    throw new Error(`Sitemap yielded only ${targets.length} hymn pages (expected ~770). The source may have changed.`)
+    throw new Error(
+      `Sitemap yielded only ${targets.length} hymn pages (expected ~770). The source may have changed.`,
+    )
   }
 
-  console.log(`  ⬇ Fetching ${targets.length} hymn pages (concurrency ${CONCURRENCY}, cache ${CACHE_DIR}) ...`)
+  console.log(
+    `  ⬇ Fetching ${targets.length} hymn pages (concurrency ${CONCURRENCY}, cache ${CACHE_DIR}) ...`,
+  )
   const { hymns: raws, failures } = await fetchAll(targets)
 
   const failRate = failures.length / targets.length
-  console.log(`  ✓ Fetched ${raws.length}/${targets.length} pages (${failures.length} failures, ${(failRate * 100).toFixed(1)}%)`)
+  console.log(
+    `  ✓ Fetched ${raws.length}/${targets.length} pages (${failures.length} failures, ${(failRate * 100).toFixed(1)}%)`,
+  )
   if (failRate > MAX_FAIL_RATE) {
     console.error(`  ❌ Failed codes: ${failures.join(", ")}`)
     throw new Error(
-      `Fetch failure rate ${(failRate * 100).toFixed(1)}% exceeds ${MAX_FAIL_RATE * 100}%. Aborting (${failures.length} failures).`
+      `Fetch failure rate ${(failRate * 100).toFixed(1)}% exceeds ${MAX_FAIL_RATE * 100}%. Aborting (${failures.length} failures).`,
     )
   }
   if (failures.length) console.log(`     (failed codes, under threshold: ${failures.join(", ")})`)
@@ -576,16 +583,26 @@ async function main() {
   const suppSections = supp.reduce((n, h) => n + h.sections.length, 0)
   console.log(`\n  ✓ Main hymns:   ${main.length} (${mainSections} sections) → ${MAIN_JSON}`)
   console.log(`  ✓ Supplements:  ${supp.length} (${suppSections} sections) → ${SUPP_JSON}`)
-  console.log(`     max line length: main ${mainMax}, supplements ${suppMax} (cap ${GATE_MAX_LINE})`)
-  console.log(`     suspicious-script chars after normalization: ${mainSus + suppSus} (main ${mainSus}, supplements ${suppSus}; expected 0)`)
-  console.log(`     main coverage in ${MAIN_MIN}..${MAIN_MAX}: ${main.length} present, ${gaps.length} gaps` +
-    (gaps.length ? ` → ${gaps.join(", ")}` : ""))
-  console.log(`     main hymns with non-empty English (info only): ${mainWithEnglish}/${main.length}`)
+  console.log(
+    `     max line length: main ${mainMax}, supplements ${suppMax} (cap ${GATE_MAX_LINE})`,
+  )
+  console.log(
+    `     suspicious-script chars after normalization: ${mainSus + suppSus} (main ${mainSus}, supplements ${suppSus}; expected 0)`,
+  )
+  console.log(
+    `     main coverage in ${MAIN_MIN}..${MAIN_MAX}: ${main.length} present, ${gaps.length} gaps` +
+      (gaps.length ? ` → ${gaps.join(", ")}` : ""),
+  )
+  console.log(
+    `     main hymns with non-empty English (info only): ${mainWithEnglish}/${main.length}`,
+  )
   if (supp.length < SUPP_ALERT_BELOW)
-    console.warn(`     ⚠️  supplement count ${supp.length} is below expected ~${SUPP_EXPECTED} (alert threshold ${SUPP_ALERT_BELOW})`)
-  else
-    console.log(`     supplement count ${supp.length} (expected ~${SUPP_EXPECTED})`)
-  if (dropped.length) console.log(`     dropped (no usable Twi text): ${dropped.length}: ${dropped.join(", ")}`)
+    console.warn(
+      `     ⚠️  supplement count ${supp.length} is below expected ~${SUPP_EXPECTED} (alert threshold ${SUPP_ALERT_BELOW})`,
+    )
+  else console.log(`     supplement count ${supp.length} (expected ~${SUPP_EXPECTED})`)
+  if (dropped.length)
+    console.log(`     dropped (no usable Twi text): ${dropped.length}: ${dropped.join(", ")}`)
 
   // Sample stanza of hymn 1 (≤ 6 lines) for eyeballing.
   const h1 = main.find((h) => h.number === 1)

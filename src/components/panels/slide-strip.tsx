@@ -57,7 +57,7 @@ export function SlideStrip() {
                 playsInline
                 preload="metadata"
               />
-              <FilmIcon className="absolute left-1 top-1 size-3 text-white/80 drop-shadow" />
+              <FilmIcon className="absolute top-1 left-1 size-3 text-white/80 drop-shadow" />
             </div>
           )}
         </div>
@@ -68,7 +68,7 @@ export function SlideStrip() {
             <span className="truncate text-xs font-medium text-foreground">
               {programMedia.name}
             </span>
-            <span className="shrink-0 text-[0.625rem] uppercase tracking-wider text-muted-foreground">
+            <span className="shrink-0 text-[0.625rem] tracking-wider text-muted-foreground uppercase">
               {programMedia.kind}
             </span>
           </div>
@@ -108,12 +108,10 @@ export function SlideStrip() {
               )}
             >
               <div className="flex items-center justify-between">
-                <span className="text-[0.5625rem] font-medium uppercase tracking-wider text-muted-foreground">
+                <span className="text-[0.5625rem] font-medium tracking-wider text-muted-foreground uppercase">
                   {slide.label}
                 </span>
-                {isLive && (
-                  <span className="size-1.5 animate-pulse rounded-full bg-glacier-400" />
-                )}
+                {isLive && <span className="size-1.5 animate-pulse rounded-full bg-glacier-400" />}
               </div>
               {slide.slide ? (
                 <div className="relative flex-1 overflow-hidden rounded bg-black">

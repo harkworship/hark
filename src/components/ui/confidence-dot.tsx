@@ -22,7 +22,7 @@ function ConfidenceDot({
           : confidence >= 0.5
             ? "bg-confidence-mid shadow-[0_0_4px_oklch(0.75_0.18_55/0.4)]"
             : "bg-confidence-low shadow-[0_0_4px_oklch(0.63_0.24_25/0.4)]",
-        className
+        className,
       )}
       {...props}
     />

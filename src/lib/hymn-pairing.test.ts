@@ -7,12 +7,7 @@ import {
 } from "./hymn-pairing"
 import type { SongSection, SongSummary } from "@/types/song"
 
-function sec(
-  kind: SongSection["kind"],
-  label: string,
-  text = label,
-  position = 0,
-): SongSection {
+function sec(kind: SongSection["kind"], label: string, text = label, position = 0): SongSection {
   return { position, label, kind, text }
 }
 
@@ -39,12 +34,7 @@ describe("pairSections", () => {
       sec("chorus", "Refrain", "tw c2"),
     ]
     const result = pairSections(primary, sibling)
-    expect(result.map((r) => r.paired?.text)).toEqual([
-      "tw v1",
-      "tw c",
-      "tw v2",
-      "tw c2",
-    ])
+    expect(result.map((r) => r.paired?.text)).toEqual(["tw v1", "tw c", "tw v2", "tw c2"])
   })
 
   it("treats chorus and refrain as the same bucket (equivalence)", () => {

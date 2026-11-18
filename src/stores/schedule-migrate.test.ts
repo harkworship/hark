@@ -48,7 +48,14 @@ describe("migrateScheduleItems", () => {
   })
 
   it("passes non-scripture items through unchanged", () => {
-    const media = { id: "m", kind: "media", source: "manual", confidence: 1, addedAt: 0, media: { id: "x" } }
+    const media = {
+      id: "m",
+      kind: "media",
+      source: "manual",
+      confidence: 1,
+      addedAt: 0,
+      media: { id: "x" },
+    }
     const out = migrateScheduleItems([media])
     expect(out[0]).toBe(media)
   })

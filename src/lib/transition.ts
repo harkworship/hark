@@ -48,7 +48,10 @@ export function normalizeLegacyTransition(input: unknown): TransitionSpec {
   const rawType = t.type
   let type: TransitionType
   if (rawType === "scale") type = "zoom"
-  else if (typeof rawType === "string" && (TRANSITION_TYPES as readonly string[]).includes(rawType)) {
+  else if (
+    typeof rawType === "string" &&
+    (TRANSITION_TYPES as readonly string[]).includes(rawType)
+  ) {
     type = rawType as TransitionType
   } else type = DEFAULT_TRANSITION.type
 

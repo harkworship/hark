@@ -44,7 +44,7 @@ const SECONDARY_ALPHA_FACTOR = 0.8
  */
 function columnLayout(
   textRectX: number,
-  textRectWidth: number
+  textRectWidth: number,
 ): {
   columnWidth: number
   primaryX: number
@@ -59,11 +59,7 @@ function columnLayout(
   }
 }
 
-export function wrapText(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number
-): string[] {
+export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
   // Honor explicit line breaks (`\n`) as hard breaks, then word-wrap each
   // segment to fit. Bible verses contain no newlines, so their wrapping is
   // unchanged; hymn stanzas use `\n` to preserve their original line layout.
@@ -91,11 +87,7 @@ export function wrapText(
   return lines
 }
 
-function alignX(
-  textAlign: "left" | "center" | "right",
-  rectX: number,
-  rectWidth: number
-): number {
+function alignX(textAlign: "left" | "center" | "right", rectX: number, rectWidth: number): number {
   switch (textAlign) {
     case "left":
       return rectX
@@ -110,7 +102,7 @@ function alignY(
   verticalAlign: "top" | "middle" | "bottom",
   rectY: number,
   rectHeight: number,
-  contentHeight: number
+  contentHeight: number,
 ): number {
   switch (verticalAlign) {
     case "middle":
@@ -129,7 +121,7 @@ function resolveHorizontalAlign(
     | BroadcastTheme["reference"]["horizontalAlign"]
     | undefined,
   fallback: BroadcastTheme["layout"]["textAlign"],
-  allowJustify: boolean
+  allowJustify: boolean,
 ): "left" | "center" | "right" | "justify" {
   if (!value) return fallback
   if (value === "justify" && !allowJustify) return fallback
@@ -140,7 +132,7 @@ function resolveVerticalAlign(
   value:
     | BroadcastTheme["verseText"]["verticalAlign"]
     | BroadcastTheme["reference"]["verticalAlign"]
-    | undefined
+    | undefined,
 ): "top" | "middle" | "bottom" {
   return value ?? "top"
 }
@@ -149,7 +141,7 @@ function resolveTextTransform(
   value:
     | BroadcastTheme["verseText"]["textTransform"]
     | BroadcastTheme["reference"]["textTransform"]
-    | undefined
+    | undefined,
 ): "none" | "uppercase" | "lowercase" | "capitalize" {
   return value ?? "none"
 }
@@ -158,14 +150,14 @@ function resolveTextDecoration(
   value:
     | BroadcastTheme["verseText"]["textDecoration"]
     | BroadcastTheme["reference"]["textDecoration"]
-    | undefined
+    | undefined,
 ): "none" | "underline" | "line-through" {
   return value ?? "none"
 }
 
 function applyTextTransform(
   text: string,
-  transform: "none" | "uppercase" | "lowercase" | "capitalize"
+  transform: "none" | "uppercase" | "lowercase" | "capitalize",
 ): string {
   switch (transform) {
     case "uppercase":
@@ -189,7 +181,7 @@ function drawTextDecorationLine(
   y: number,
   width: number,
   fontSize: number,
-  fallbackLeftX?: number
+  fallbackLeftX?: number,
 ): void {
   if (decoration === "none" || width <= 0) return
   const startX =
@@ -200,8 +192,7 @@ function drawTextDecorationLine(
         : align === "right"
           ? x - width
           : (fallbackLeftX ?? x)
-  const lineY =
-    decoration === "underline" ? y + fontSize * 0.92 : y + fontSize * 0.52
+  const lineY = decoration === "underline" ? y + fontSize * 0.92 : y + fontSize * 0.52
   ctx.save()
   ctx.strokeStyle = color
   ctx.lineWidth = Math.max(1, fontSize * 0.06)
@@ -219,7 +210,7 @@ function anchorPosition(
   canvasWidth: number,
   canvasHeight: number,
   offsetX: number,
-  offsetY: number
+  offsetY: number,
 ): { x: number; y: number } {
   let x: number
   let y: number
@@ -264,7 +255,7 @@ function roundRect(
   y: number,
   width: number,
   height: number,
-  radius: number
+  radius: number,
 ): void {
   ctx.beginPath()
   ctx.moveTo(x + radius, y)
@@ -451,7 +442,7 @@ function scaleOverlay(o: ThemeOverlay, scale: number): ThemeOverlay {
 function drawBackground(
   ctx: CanvasRenderingContext2D,
   theme: BroadcastTheme,
-  imageCache?: Map<string, HTMLImageElement>
+  imageCache?: Map<string, HTMLImageElement>,
 ): void {
   const { width, height } = theme.resolution
   const bg = theme.background
@@ -475,7 +466,7 @@ function drawBackground(
           cx - Math.cos(angle) * len,
           cy - Math.sin(angle) * len,
           cx + Math.cos(angle) * len,
-          cy + Math.sin(angle) * len
+          cy + Math.sin(angle) * len,
         )
       } else {
         grad = ctx.createRadialGradient(
@@ -484,7 +475,7 @@ function drawBackground(
           0,
           width / 2,
           height / 2,
-          Math.max(width, height) / 2
+          Math.max(width, height) / 2,
         )
       }
 
@@ -580,18 +571,14 @@ function drawReference(
   textRectX: number,
   textRectWidth: number,
   y: number,
-  reveal?: number
+  reveal?: number,
 ): number {
   const ref = theme.reference
   const transformed = applyTextTransform(
     ref.uppercase ? text.toUpperCase() : text,
-    resolveTextTransform(ref.textTransform)
+    resolveTextTransform(ref.textTransform),
   )
-  const refAlign = resolveHorizontalAlign(
-    ref.horizontalAlign,
-    theme.layout.textAlign,
-    false
-  )
+  const refAlign = resolveHorizontalAlign(ref.horizontalAlign, theme.layout.textAlign, false)
   const refDecoration = resolveTextDecoration(ref.textDecoration)
 
   ctx.save()
@@ -615,10 +602,7 @@ function drawReference(
   ctx.textAlign = canvasAlign
   const x = alignX(canvasAlign, textRectX, textRectWidth)
   ctx.fillText(transformed, x, y)
-  const drawnWidth = Math.min(
-    textRectWidth,
-    Math.max(1, ctx.measureText(transformed).width)
-  )
+  const drawnWidth = Math.min(textRectWidth, Math.max(1, ctx.measureText(transformed).width))
   drawTextDecorationLine(
     ctx,
     refDecoration,
@@ -628,7 +612,7 @@ function drawReference(
     y,
     drawnWidth,
     ref.fontSize,
-    textRectX
+    textRectX,
   )
   ctx.restore()
 
@@ -643,14 +627,10 @@ function drawVerseText(
   textRectWidth: number,
   startY: number,
   scaledFontSize?: number,
-  reveal?: number
+  reveal?: number,
 ): number {
   const vt = theme.verseText
-  const verseAlign = resolveHorizontalAlign(
-    vt.horizontalAlign,
-    theme.layout.textAlign,
-    true
-  )
+  const verseAlign = resolveHorizontalAlign(vt.horizontalAlign, theme.layout.textAlign, true)
   const verseDecoration = resolveTextDecoration(vt.textDecoration)
   const actualFontSize = scaledFontSize ?? vt.fontSize
 
@@ -671,7 +651,7 @@ function drawVerseText(
     blockStartY: number,
     decorationFontSize: number,
     blockX: number,
-    blockWidth: number
+    blockWidth: number,
   ): number => {
     const lineHeightPx = fontSize * vt.lineHeight
 
@@ -693,11 +673,7 @@ function drawVerseText(
     const wrappedLines = wrapText(ctx, fullText, blockWidth)
 
     let currentY = blockStartY
-    const x = alignX(
-      verseAlign === "justify" ? "left" : verseAlign,
-      blockX,
-      blockWidth
-    )
+    const x = alignX(verseAlign === "justify" ? "left" : verseAlign, blockX, blockWidth)
 
     const drawStyledLine = (line: string, drawX: number, drawY: number) => {
       if (vt.shadow) {
@@ -726,23 +702,16 @@ function drawVerseText(
     for (const [index, line] of wrappedLines.entries()) {
       // Reveal: lines fade in sequentially with progress (later lines still hidden).
       const lineAlpha =
-        reveal === undefined
-          ? 1
-          : Math.min(1, Math.max(0, reveal * wrappedLines.length - index))
+        reveal === undefined ? 1 : Math.min(1, Math.max(0, reveal * wrappedLines.length - index))
       if (lineAlpha <= 0) break
       ctx.save()
       ctx.globalAlpha = ctx.globalAlpha * lineAlpha
       const isJustifiedLine =
-        verseAlign === "justify" &&
-        index < wrappedLines.length - 1 &&
-        /\s+/.test(line)
+        verseAlign === "justify" && index < wrappedLines.length - 1 && /\s+/.test(line)
       if (isJustifiedLine) {
         const words = line.trim().split(/\s+/).filter(Boolean)
         if (words.length > 1) {
-          const wordsWidth = words.reduce(
-            (sum, word) => sum + ctx.measureText(word).width,
-            0
-          )
+          const wordsWidth = words.reduce((sum, word) => sum + ctx.measureText(word).width, 0)
           const gap = (blockWidth - wordsWidth) / (words.length - 1)
           let cursorX = blockX
           for (const word of words) {
@@ -761,14 +730,11 @@ function drawVerseText(
           currentY,
           blockWidth,
           decorationFontSize,
-          blockX
+          blockX,
         )
       } else {
         drawStyledLine(line, x, currentY)
-        const lineWidth = Math.min(
-          blockWidth,
-          Math.max(1, ctx.measureText(line).width)
-        )
+        const lineWidth = Math.min(blockWidth, Math.max(1, ctx.measureText(line).width))
         drawTextDecorationLine(
           ctx,
           verseDecoration,
@@ -778,7 +744,7 @@ function drawVerseText(
           currentY,
           lineWidth,
           decorationFontSize,
-          blockX
+          blockX,
         )
       }
       ctx.restore()
@@ -794,10 +760,7 @@ function drawVerseText(
     // starting at the same Y. computeVerseLayoutMetrics already centered the
     // combined block using the taller column's height, so both draw from
     // `startY`.
-    const { columnWidth, primaryX, secondaryX } = columnLayout(
-      textRectX,
-      textRectWidth
-    )
+    const { columnWidth, primaryX, secondaryX } = columnLayout(textRectX, textRectWidth)
     // Primary column. Decoration uses vt.fontSize, matching the single-language path.
     const primaryEndY = drawBlock(
       verse.segments,
@@ -805,7 +768,7 @@ function drawVerseText(
       startY,
       vt.fontSize,
       primaryX,
-      columnWidth
+      columnWidth,
     )
     // Secondary column, muted so the primary reads first. During a line-by-line
     // reveal it draws only at the end. The reveal steps through the primary
@@ -821,7 +784,7 @@ function drawVerseText(
         startY,
         actualFontSize,
         secondaryX,
-        columnWidth
+        columnWidth,
       )
       ctx.restore()
     }
@@ -836,15 +799,12 @@ function drawVerseText(
     startY,
     vt.fontSize,
     textRectX,
-    textRectWidth
+    textRectWidth,
   )
   return endY - startY
 }
 
-function buildScaledTheme(
-  theme: BroadcastTheme,
-  scale: number
-): BroadcastTheme {
+function buildScaledTheme(theme: BroadcastTheme, scale: number): BroadcastTheme {
   const layout = {
     ...theme.layout,
     offsetX: theme.layout.offsetX * scale,
@@ -904,12 +864,12 @@ function buildScaledTheme(
 function calculateMaxAvailableVerseHeight(
   theme: BroadcastTheme,
   textRect: VerseLayoutRect,
-  referenceHeight: number
+  referenceHeight: number,
 ): number {
   const referenceGap = Math.max(
     0,
     // 0.5 x fontSize scales naturally with different themes
-    theme.layout.referenceGap ?? theme.reference.fontSize * 0.5
+    theme.layout.referenceGap ?? theme.reference.fontSize * 0.5,
   )
 
   switch (theme.reference.position) {
@@ -929,7 +889,7 @@ function calculateScaledFontSize(
   theme: BroadcastTheme,
   verse: VerseRenderData,
   textRectWidth: number,
-  maxHeight: number
+  maxHeight: number,
 ): number {
   const originalFontSize = theme.verseText.fontSize
   const minFontSize = Math.max(8, originalFontSize * 0.3) // Don't go below 30% of original or 8px
@@ -969,16 +929,12 @@ function calculateScaledFontSize(
 
 /** Compose a block's segments into the wrapped string (verse numbers inline
  *  when visible). Shared by measurement and drawing so they stay in lockstep. */
-function composeBlockText(
-  segments: VerseSegment[],
-  theme: BroadcastTheme
-): string {
+function composeBlockText(segments: VerseSegment[], theme: BroadcastTheme): string {
   const vt = theme.verseText
   const vn = theme.verseNumbers
   let fullText = ""
   for (const segment of segments) {
-    if (vn.visible && segment.verseNumber !== undefined)
-      fullText += `${segment.verseNumber} `
+    if (vn.visible && segment.verseNumber !== undefined) fullText += `${segment.verseNumber} `
     fullText += `${segment.text} `
   }
   return applyTextTransform(fullText.trim(), resolveTextTransform(vt.textTransform))
@@ -996,14 +952,10 @@ function measureBlockHeight(
   theme: BroadcastTheme,
   segments: VerseSegment[],
   textRectWidth: number,
-  fontSize: number
+  fontSize: number,
 ): { height: number; maxLineWidth: number } {
   const vt = theme.verseText
-  const verseAlign = resolveHorizontalAlign(
-    vt.horizontalAlign,
-    theme.layout.textAlign,
-    true
-  )
+  const verseAlign = resolveHorizontalAlign(vt.horizontalAlign, theme.layout.textAlign, true)
   const lineHeightPx = fontSize * vt.lineHeight
   ctx.save()
   ctx.font = `${vt.fontWeight} ${fontSize}px "${vt.fontFamily}", serif`
@@ -1018,8 +970,7 @@ function measureBlockHeight(
   const lines = wrapText(ctx, transformed, textRectWidth)
   let maxLineWidth = 0
   for (const [index, line] of lines.entries()) {
-    const isJustifiedLine =
-      verseAlign === "justify" && index < lines.length - 1 && /\s+/.test(line)
+    const isJustifiedLine = verseAlign === "justify" && index < lines.length - 1 && /\s+/.test(line)
     const width = isJustifiedLine ? textRectWidth : ctx.measureText(line).width
     if (width > maxLineWidth) maxLineWidth = width
   }
@@ -1042,7 +993,7 @@ function measureBlockHeight(
 export function combineColumnHeights(
   primary: { height: number; maxLineWidth: number },
   secondary: { height: number; maxLineWidth: number } | null,
-  fullTextWidth: number
+  fullTextWidth: number,
 ): { height: number; maxLineWidth: number } {
   if (!secondary) return primary
   return {
@@ -1063,36 +1014,18 @@ function measureVerseHeight(
   ctx: CanvasRenderingContext2D,
   theme: BroadcastTheme,
   verse: VerseRenderData,
-  textRectWidth: number
+  textRectWidth: number,
 ): { height: number; maxLineWidth: number } {
   const fontSize = theme.verseText.fontSize
   if (!verse.secondary) {
     // Single-language path, measured at the full text width.
-    const primary = measureBlockHeight(
-      ctx,
-      theme,
-      verse.segments,
-      textRectWidth,
-      fontSize
-    )
+    const primary = measureBlockHeight(ctx, theme, verse.segments, textRectWidth, fontSize)
     return combineColumnHeights(primary, null, textRectWidth)
   }
   // Bilingual: each column wraps at its half-width budget, equal font size.
   const { columnWidth } = columnLayout(0, textRectWidth)
-  const primary = measureBlockHeight(
-    ctx,
-    theme,
-    verse.segments,
-    columnWidth,
-    fontSize
-  )
-  const secondary = measureBlockHeight(
-    ctx,
-    theme,
-    verse.secondary.segments,
-    columnWidth,
-    fontSize
-  )
+  const primary = measureBlockHeight(ctx, theme, verse.segments, columnWidth, fontSize)
+  const secondary = measureBlockHeight(ctx, theme, verse.secondary.segments, columnWidth, fontSize)
   return combineColumnHeights(primary, secondary, textRectWidth)
 }
 
@@ -1102,15 +1035,12 @@ function rectForAlignedText(
   drawY: number,
   width: number,
   height: number,
-  textRect: VerseLayoutRect
+  textRect: VerseLayoutRect,
 ): VerseLayoutRect {
   let x = drawX
   if (align === "center") x = drawX - width / 2
   if (align === "right") x = drawX - width
-  const clampedX = Math.max(
-    textRect.x,
-    Math.min(x, textRect.x + textRect.width - width)
-  )
+  const clampedX = Math.max(textRect.x, Math.min(x, textRect.x + textRect.width - width))
   const clampedY = Math.max(textRect.y, drawY)
   return {
     x: clampedX,
@@ -1124,7 +1054,7 @@ export function computeVerseLayoutMetrics(
   ctx: CanvasRenderingContext2D,
   theme: BroadcastTheme,
   verse: VerseRenderData | null,
-  options?: RenderOptions
+  options?: RenderOptions,
 ): VerseLayoutMetrics {
   const scale = options?.scale ?? 1
   const scaledTheme = buildScaledTheme(theme, scale)
@@ -1145,7 +1075,7 @@ export function computeVerseLayoutMetrics(
     canvasW,
     canvasH,
     globalOffsetX,
-    globalOffsetY
+    globalOffsetY,
   )
 
   const pad = layout.padding
@@ -1180,49 +1110,38 @@ export function computeVerseLayoutMetrics(
   const verseAlign = resolveHorizontalAlign(
     scaledTheme.verseText.horizontalAlign,
     scaledTheme.layout.textAlign,
-    true
+    true,
   )
   const referenceAlign = resolveHorizontalAlign(
     scaledTheme.reference.horizontalAlign,
     scaledTheme.layout.textAlign,
-    false
+    false,
   )
   const blockVerticalAlign = resolveVerticalAlign(
     scaledTheme.reference.position === "above"
-      ? (scaledTheme.reference.verticalAlign ??
-          scaledTheme.verseText.verticalAlign)
-      : (scaledTheme.verseText.verticalAlign ??
-          scaledTheme.reference.verticalAlign)
+      ? (scaledTheme.reference.verticalAlign ?? scaledTheme.verseText.verticalAlign)
+      : (scaledTheme.verseText.verticalAlign ?? scaledTheme.reference.verticalAlign),
   )
   const referenceGap = Math.max(
     0,
-    scaledTheme.layout.referenceGap ?? scaledTheme.reference.fontSize * 0.5
+    scaledTheme.layout.referenceGap ?? scaledTheme.reference.fontSize * 0.5,
   )
   const verseMetrics = measureVerseHeight(ctx, scaledTheme, verse, textRectW)
   const verseHeight = verseMetrics.height
-  const verseDrawX = alignX(
-    verseAlign === "justify" ? "left" : verseAlign,
-    textRectX,
-    textRectW
-  )
+  const verseDrawX = alignX(verseAlign === "justify" ? "left" : verseAlign, textRectX, textRectW)
   const referenceDrawX = alignX(
     referenceAlign === "justify" ? "left" : referenceAlign,
     textRectX,
-    textRectW
+    textRectW,
   )
 
   const refText = applyTextTransform(
-    scaledTheme.reference.uppercase
-      ? verse.reference.toUpperCase()
-      : verse.reference,
-    resolveTextTransform(scaledTheme.reference.textTransform)
+    scaledTheme.reference.uppercase ? verse.reference.toUpperCase() : verse.reference,
+    resolveTextTransform(scaledTheme.reference.textTransform),
   )
   ctx.save()
   ctx.font = `${scaledTheme.reference.fontWeight} ${scaledTheme.reference.fontSize}px "${scaledTheme.reference.fontFamily}", sans-serif`
-  const referenceWidth = Math.max(
-    1,
-    Math.min(textRectW, ctx.measureText(refText).width)
-  )
+  const referenceWidth = Math.max(1, Math.min(textRectW, ctx.measureText(refText).width))
   ctx.restore()
 
   const blockHeight =
@@ -1231,12 +1150,7 @@ export function computeVerseLayoutMetrics(
       : scaledTheme.reference.position === "below"
         ? verseHeight + referenceGap + referenceHeight
         : verseHeight + referenceHeight
-  const blockStartY = alignY(
-    blockVerticalAlign,
-    textRectY,
-    textRectH,
-    blockHeight
-  )
+  const blockStartY = alignY(blockVerticalAlign, textRectY, textRectH, blockHeight)
 
   let referenceRect: VerseLayoutRect
   let verseRect: VerseLayoutRect
@@ -1249,7 +1163,7 @@ export function computeVerseLayoutMetrics(
       refY,
       referenceWidth,
       referenceHeight,
-      textRect
+      textRect,
     )
     verseRect = rectForAlignedText(
       verseAlign === "justify" ? "left" : verseAlign,
@@ -1257,7 +1171,7 @@ export function computeVerseLayoutMetrics(
       verseY,
       verseMetrics.maxLineWidth,
       verseHeight,
-      textRect
+      textRect,
     )
   } else if (scaledTheme.reference.position === "below") {
     const verseY = blockStartY
@@ -1268,7 +1182,7 @@ export function computeVerseLayoutMetrics(
       verseY,
       verseMetrics.maxLineWidth,
       verseHeight,
-      textRect
+      textRect,
     )
     referenceRect = rectForAlignedText(
       referenceAlign === "justify" ? "left" : referenceAlign,
@@ -1276,7 +1190,7 @@ export function computeVerseLayoutMetrics(
       refY,
       referenceWidth,
       referenceHeight,
-      textRect
+      textRect,
     )
   } else {
     const verseY = blockStartY
@@ -1287,7 +1201,7 @@ export function computeVerseLayoutMetrics(
       verseY,
       verseMetrics.maxLineWidth,
       verseHeight,
-      textRect
+      textRect,
     )
     referenceRect = rectForAlignedText(
       referenceAlign === "justify" ? "left" : referenceAlign,
@@ -1295,7 +1209,7 @@ export function computeVerseLayoutMetrics(
       refY,
       referenceWidth,
       referenceHeight,
-      textRect
+      textRect,
     )
   }
 
@@ -1306,7 +1220,7 @@ export function renderVerse(
   ctx: CanvasRenderingContext2D,
   theme: BroadcastTheme,
   verse: VerseRenderData | null,
-  options?: RenderOptions
+  options?: RenderOptions,
 ): VerseLayoutMetrics | null {
   try {
     return renderVerseImpl(ctx, theme, verse, options)
@@ -1320,7 +1234,7 @@ function renderVerseImpl(
   ctx: CanvasRenderingContext2D,
   theme: BroadcastTheme,
   verse: VerseRenderData | null,
-  options?: RenderOptions
+  options?: RenderOptions,
 ): VerseLayoutMetrics {
   const metrics = computeVerseLayoutMetrics(ctx, theme, verse, options)
   const scaledTheme = metrics.scaledTheme
@@ -1353,7 +1267,7 @@ function renderVerseImpl(
       metrics.textAreaRect.y,
       metrics.textAreaRect.width,
       metrics.textAreaRect.height,
-      scaledTheme.textBox.borderRadius
+      scaledTheme.textBox.borderRadius,
     )
     ctx.fill()
     ctx.restore()
@@ -1370,7 +1284,7 @@ function renderVerseImpl(
       const maxAvailableVerseHeight = calculateMaxAvailableVerseHeight(
         scaledTheme,
         metrics.textRect,
-        referenceRect?.height ?? 0
+        referenceRect?.height ?? 0,
       )
 
       const scaledFontSize = calculateScaledFontSize(
@@ -1378,7 +1292,7 @@ function renderVerseImpl(
         scaledTheme,
         verse,
         metrics.textAreaRect.width,
-        maxAvailableVerseHeight
+        maxAvailableVerseHeight,
       )
 
       drawVerseText(
@@ -1389,7 +1303,7 @@ function renderVerseImpl(
         metrics.textRect.width,
         verseRect.y,
         scaledFontSize,
-        options?.reveal?.progress
+        options?.reveal?.progress,
       )
     }
     if (referenceRect) {
@@ -1400,7 +1314,7 @@ function renderVerseImpl(
         metrics.textRect.x,
         metrics.textRect.width,
         referenceRect.y,
-        options?.reveal?.progress
+        options?.reveal?.progress,
       )
     }
   }

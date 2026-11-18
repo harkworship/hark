@@ -87,9 +87,7 @@ describe("broadcast store preview/program", () => {
       loop: false,
       mute: true,
     }
-    useBroadcastStore
-      .getState()
-      .setPreview({ reference: "bg", segments: [] }, media)
+    useBroadcastStore.getState().setPreview({ reference: "bg", segments: [] }, media)
 
     invokeMock.mockClear()
     useBroadcastStore.getState().take()
@@ -132,9 +130,13 @@ describe("broadcast store preview/program", () => {
     useBroadcastStore.setState({ scriptureThemeId: scripture.id, songThemeId: song.id })
 
     const s = useBroadcastStore.getState()
-    expect(pickThemeForKind(s.themes, s.scriptureThemeId, s.songThemeId, "scripture").id).toBe(scripture.id)
+    expect(pickThemeForKind(s.themes, s.scriptureThemeId, s.songThemeId, "scripture").id).toBe(
+      scripture.id,
+    )
     expect(pickThemeForKind(s.themes, s.scriptureThemeId, s.songThemeId, "song").id).toBe(song.id)
-    expect(pickThemeForKind(s.themes, s.scriptureThemeId, s.songThemeId, null).id).toBe(scripture.id)
+    expect(pickThemeForKind(s.themes, s.scriptureThemeId, s.songThemeId, null).id).toBe(
+      scripture.id,
+    )
 
     // setProgram with a song kind pushes the SONG default theme to the output.
     invokeMock.mockClear()

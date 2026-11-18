@@ -47,7 +47,7 @@ export function ColorPickerWithOpacity({
         <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between">
             <span className="text-[11px] text-muted-foreground">Opacity</span>
-            <span className="text-[11px] tabular-nums text-muted-foreground">{opacity}%</span>
+            <span className="text-[11px] text-muted-foreground tabular-nums">{opacity}%</span>
           </div>
           <Slider
             min={0}

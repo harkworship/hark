@@ -10,12 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { visibleHymnals } from "@/lib/hymnal-visibility"
 import { useSongs } from "@/hooks/use-songs"
@@ -33,15 +28,8 @@ const ALL_HYMNALS = "__all"
  * search panel only has to mount it.
  */
 export function SongsTab() {
-  const {
-    results,
-    selectedSong,
-    activeSectionIndex,
-    loadHymnals,
-    search,
-    loadSong,
-    present,
-  } = useSongs()
+  const { results, selectedSong, activeSectionIndex, loadHymnals, search, loadSong, present } =
+    useSongs()
   const hymnals = useSongStore((s) => s.hymnals)
   const selectedHymnal = useSongStore((s) => s.selectedHymnal)
   const familySibling = useSongStore((s) => s.familySibling)
@@ -180,7 +168,10 @@ export function SongsTab() {
                       {(
                         [
                           { mode: "primary", label: langOf(selectedSong.hymnalSlug, "Primary") },
-                          { mode: "secondary", label: langOf(familySibling.hymnalSlug, "Secondary") },
+                          {
+                            mode: "secondary",
+                            label: langOf(familySibling.hymnalSlug, "Secondary"),
+                          },
                           { mode: "both", label: "Both" },
                         ] as const
                       ).map(({ mode, label }) => (
@@ -246,11 +237,11 @@ export function SongsTab() {
                 )}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[0.625rem] font-medium uppercase tracking-wider text-muted-foreground">
+                  <span className="text-[0.625rem] font-medium tracking-wider text-muted-foreground uppercase">
                     {section.label}
                   </span>
                   {idx === activeSectionIndex && (
-                    <span className="text-[0.625rem] font-semibold uppercase tracking-wider text-glacier-400">
+                    <span className="text-[0.625rem] font-semibold tracking-wider text-glacier-400 uppercase">
                       Live
                     </span>
                   )}
@@ -261,7 +252,7 @@ export function SongsTab() {
                   // what projects. Stanzas without a counterpart show the primary text.
                   if (displayMode === "secondary" && sibling) {
                     return (
-                      <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/80">
+                      <p className="text-sm leading-relaxed whitespace-pre-line text-foreground/80">
                         {sibling.text}
                       </p>
                     )
@@ -271,17 +262,17 @@ export function SongsTab() {
                   if (displayMode === "both" && sibling) {
                     return (
                       <div className="grid grid-cols-2 gap-3">
-                        <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/80">
+                        <p className="text-sm leading-relaxed whitespace-pre-line text-foreground/80">
                           {section.text}
                         </p>
-                        <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/80">
+                        <p className="text-sm leading-relaxed whitespace-pre-line text-foreground/80">
                           {sibling.text}
                         </p>
                       </div>
                     )
                   }
                   return (
-                    <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/80">
+                    <p className="text-sm leading-relaxed whitespace-pre-line text-foreground/80">
                       {section.text}
                     </p>
                   )
@@ -293,9 +284,7 @@ export function SongsTab() {
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
           {results.length === 0 ? (
-            <p className="p-4 text-center text-xs text-muted-foreground">
-              No hymns found
-            </p>
+            <p className="p-4 text-center text-xs text-muted-foreground">No hymns found</p>
           ) : (
             <div className="flex flex-col p-2">
               {results.map((song) => (
@@ -316,13 +305,11 @@ export function SongsTab() {
                   onClick={() => loadSong(song.hymnalSlug, song.id)}
                   className="flex items-center gap-3 rounded-lg border border-transparent p-2.5 text-left transition-colors hover:bg-muted/50"
                 >
-                  <span className="w-8 shrink-0 text-right text-sm font-semibold tabular-nums text-primary">
+                  <span className="w-8 shrink-0 text-right text-sm font-semibold text-primary tabular-nums">
                     {song.number ?? "-"}
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-sm text-foreground/90">
-                      {song.title}
-                    </span>
+                    <span className="truncate text-sm text-foreground/90">{song.title}</span>
                     {/* With all hymnals selected, show which hymnal each result is from. */}
                     {selectedHymnal === null && song.collection && (
                       <span className="truncate text-[0.625rem] text-muted-foreground">

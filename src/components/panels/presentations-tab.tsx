@@ -53,8 +53,18 @@ const VIEWS: { value: PresView; label: string; Icon: typeof LayersIcon }[] = [
  * by dropping them on the panel.
  */
 export function PresentationsTab() {
-  const { items, present, remove, createAndEdit, edit, importPptx, importDroppedPptx, editInPowerPoint, rerender, exportDeck } =
-    usePresentations()
+  const {
+    items,
+    present,
+    remove,
+    createAndEdit,
+    edit,
+    importPptx,
+    importDroppedPptx,
+    editInPowerPoint,
+    rerender,
+    exportDeck,
+  } = usePresentations()
   const [dragOver, setDragOver] = useState(false)
   const [view, setView] = useState<PresView>(() => {
     const saved = localStorage.getItem(VIEW_STORAGE_KEY) as PresView | null
@@ -124,7 +134,9 @@ export function PresentationsTab() {
     >
       {dragOver && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-md border-2 border-dashed border-glacier-500/60 bg-glacier-500/10">
-          <span className="text-xs font-medium text-glacier-300">Drop .pptx or .harkpres to import</span>
+          <span className="text-xs font-medium text-glacier-300">
+            Drop .pptx or .harkpres to import
+          </span>
         </div>
       )}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
@@ -188,8 +200,8 @@ export function PresentationsTab() {
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
           <LayersIcon className="size-6 text-muted-foreground/50" />
           <p className="text-xs text-muted-foreground">
-            No presentations yet. Click <span className="text-foreground">New</span> to create
-            one, or <span className="text-foreground">Import</span> a PowerPoint file.
+            No presentations yet. Click <span className="text-foreground">New</span> to create one,
+            or <span className="text-foreground">Import</span> a PowerPoint file.
           </p>
         </div>
       ) : view === "list" || view === "tiles" ? (
@@ -411,7 +423,7 @@ function Actions({
       <Button
         variant="ghost"
         size="icon-xs"
-        className="size-5 shrink-0 opacity-0 hover:text-red-400 group-hover:opacity-100"
+        className="size-5 shrink-0 opacity-0 group-hover:opacity-100 hover:text-red-400"
         title="Remove from library"
         onClick={(e) => {
           e.stopPropagation()
@@ -451,7 +463,7 @@ function PresentationCard({
       <div className="relative aspect-video bg-black">
         <Thumb presentation={presentation} />
         {presentation.slides.length > 0 && (
-          <span className="absolute right-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[0.625rem] text-white">
+          <span className="absolute top-1.5 right-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[0.625rem] text-white">
             {presentation.slides.length}
           </span>
         )}
@@ -506,7 +518,9 @@ function PresentationRow({
       onDoubleClick={onTake}
       className="group flex cursor-pointer items-center gap-2.5 rounded-md border border-border p-1.5 transition-colors hover:bg-muted/50"
     >
-      <div className={cn("shrink-0 overflow-hidden rounded bg-black", big ? "h-14 w-24" : "h-9 w-16")}>
+      <div
+        className={cn("shrink-0 overflow-hidden rounded bg-black", big ? "h-14 w-24" : "h-9 w-16")}
+      >
         <Thumb presentation={presentation} />
       </div>
       <div className="flex min-w-0 flex-1 flex-col">

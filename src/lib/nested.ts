@@ -31,17 +31,15 @@ export function setNestedValue(
           ? []
           : {}
 
-    ;(current as Record<string, unknown> | unknown[])[
-      currentIndex as keyof typeof current
-    ] = nextContainer as never
+    ;(current as Record<string, unknown> | unknown[])[currentIndex as keyof typeof current] =
+      nextContainer as never
     current = nextContainer as Record<string, unknown> | unknown[]
   }
 
   const lastKey = keys[keys.length - 1]
   const lastIndex = isIndex(lastKey) ? Number(lastKey) : lastKey
-  ;(current as Record<string, unknown> | unknown[])[
-    lastIndex as keyof typeof current
-  ] = value as never
+  ;(current as Record<string, unknown> | unknown[])[lastIndex as keyof typeof current] =
+    value as never
 
   return result
 }

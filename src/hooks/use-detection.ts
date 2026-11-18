@@ -12,17 +12,14 @@ async function detectVerses(text: string) {
 }
 
 async function getDetectionStatus() {
-  return invoke<{ has_direct: boolean; has_semantic: boolean }>(
-    "detection_status"
-  )
+  return invoke<{ has_direct: boolean; has_semantic: boolean }>("detection_status")
 }
 
 export const detectionActions = {
   detectVerses,
   getDetectionStatus,
   clearDetections: () => useDetectionStore.getState().clearDetections(),
-  removeDetection: (verseRef: string) =>
-    useDetectionStore.getState().removeDetection(verseRef),
+  removeDetection: (verseRef: string) => useDetectionStore.getState().removeDetection(verseRef),
 }
 
 export function useDetection() {

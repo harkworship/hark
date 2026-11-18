@@ -16,7 +16,10 @@ import { formatPassageReference } from "@/lib/reference-parser"
  * Each slide carries a generic `VerseRenderData`, so the renderer needs no
  * knowledge of item kinds.
  */
-export function slidesForItem(item: ScheduleItem, scriptureTheme?: BroadcastTheme): ScheduleSlide[] {
+export function slidesForItem(
+  item: ScheduleItem,
+  scriptureTheme?: BroadcastTheme,
+): ScheduleSlide[] {
   if (item.kind === "scripture") {
     const tr = currentTranslationAbbrev()
     const withTr = (ref: string) => (tr ? `${ref} (${tr})` : ref)

@@ -6,7 +6,11 @@ export type Screen = "live" | "stage"
 
 export const commands = {
   live: { show: "show_live_output", hide: "hide_live_output", isOpen: "live_output_is_open" },
-  stage: { show: "show_stage_display", hide: "hide_stage_display", isOpen: "stage_display_is_open" },
+  stage: {
+    show: "show_stage_display",
+    hide: "hide_stage_display",
+    isOpen: "stage_display_is_open",
+  },
 } as const
 
 export const HIDDEN = "screen-hidden"

@@ -93,23 +93,14 @@ export function StagePreview({
   if (countdown) {
     return (
       <div className={cn("aspect-video w-full overflow-hidden rounded-md bg-black", className)}>
-        <CountdownView
-          countdown={countdown}
-          theme={theme}
-          className="h-full w-full"
-        />
+        <CountdownView countdown={countdown} theme={theme} className="h-full w-full" />
       </div>
     )
   }
 
   if (slide) {
     return (
-      <div
-        className={cn(
-          "aspect-video w-full overflow-hidden rounded-md bg-black",
-          className,
-        )}
-      >
+      <div className={cn("aspect-video w-full overflow-hidden rounded-md bg-black", className)}>
         <ScaledSlideView slide={slide} />
       </div>
     )
@@ -171,11 +162,7 @@ function stageFrame({
     return {
       background: (
         <div className="absolute inset-0">
-          <CountdownView
-            countdown={countdown}
-            theme={theme}
-            className="h-full w-full"
-          />
+          <CountdownView countdown={countdown} theme={theme} className="h-full w-full" />
         </div>
       ),
       foreground: null,

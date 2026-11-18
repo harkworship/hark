@@ -103,10 +103,7 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Font Family</label>
-        <Select
-          value={data.fontFamily}
-          onValueChange={(v) => update(`${prefix}.fontFamily`, v)}
-        >
+        <Select value={data.fontFamily} onValueChange={(v) => update(`${prefix}.fontFamily`, v)}>
           <SelectTrigger className="w-full">
             <SelectValue />
           </SelectTrigger>
@@ -142,7 +139,7 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between">
           <label className="text-xs font-medium text-muted-foreground">Font Size</label>
-          <span className="text-xs tabular-nums text-muted-foreground">{data.fontSize}px</span>
+          <span className="text-xs text-muted-foreground tabular-nums">{data.fontSize}px</span>
         </div>
         <div className="flex items-center gap-2">
           <Slider
@@ -172,7 +169,9 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
             <label className="text-xs font-medium text-muted-foreground">Line Height</label>
-            <span className="text-xs tabular-nums text-muted-foreground">{(draftTheme.verseText.lineHeight).toFixed(2)}</span>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {draftTheme.verseText.lineHeight.toFixed(2)}
+            </span>
           </div>
           <Slider
             min={0.5}
@@ -187,7 +186,7 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between">
           <label className="text-xs font-medium text-muted-foreground">Letter Spacing</label>
-          <span className="text-xs tabular-nums text-muted-foreground">{data.letterSpacing}px</span>
+          <span className="text-xs text-muted-foreground tabular-nums">{data.letterSpacing}px</span>
         </div>
         <Slider
           min={-5}
@@ -208,23 +207,20 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {HORIZONTAL_ALIGN_OPTIONS
-              .filter((option) => prefix === "verseText" || option.value !== "justify")
-              .map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
+            {HORIZONTAL_ALIGN_OPTIONS.filter(
+              (option) => prefix === "verseText" || option.value !== "justify",
+            ).map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
           </SelectContent>
         </Select>
       </div>
 
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Vertical Alignment</label>
-        <Select
-          value={verticalAlign}
-          onValueChange={(v) => update(`${prefix}.verticalAlign`, v)}
-        >
+        <Select value={verticalAlign} onValueChange={(v) => update(`${prefix}.verticalAlign`, v)}>
           <SelectTrigger className="w-full">
             <SelectValue />
           </SelectTrigger>
@@ -240,10 +236,7 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
 
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Text Transform</label>
-        <Select
-          value={textTransform}
-          onValueChange={(v) => update(`${prefix}.textTransform`, v)}
-        >
+        <Select value={textTransform} onValueChange={(v) => update(`${prefix}.textTransform`, v)}>
           <SelectTrigger className="w-full">
             <SelectValue />
           </SelectTrigger>
@@ -259,10 +252,7 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
 
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Text Decoration</label>
-        <Select
-          value={textDecoration}
-          onValueChange={(v) => update(`${prefix}.textDecoration`, v)}
-        >
+        <Select value={textDecoration} onValueChange={(v) => update(`${prefix}.textDecoration`, v)}>
           <SelectTrigger className="w-full">
             <SelectValue />
           </SelectTrigger>
@@ -300,16 +290,14 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
         </div>
         <div className="flex items-center justify-between">
           <label className="text-xs font-medium text-muted-foreground">Opacity</label>
-          <span className="text-xs tabular-nums text-muted-foreground">{colorOpacity}%</span>
+          <span className="text-xs text-muted-foreground tabular-nums">{colorOpacity}%</span>
         </div>
         <Slider
           min={0}
           max={100}
           step={1}
           value={[colorOpacity]}
-          onValueChange={([v]) =>
-            update(`${prefix}.color`, buildColorWithOpacity(colorHex, v))
-          }
+          onValueChange={([v]) => update(`${prefix}.color`, buildColorWithOpacity(colorHex, v))}
         />
       </div>
     </div>
@@ -396,7 +384,7 @@ function VerseProperties() {
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-medium text-muted-foreground">Offset X</label>
-                <span className="text-xs tabular-nums text-muted-foreground">{shadow.x}px</span>
+                <span className="text-xs text-muted-foreground tabular-nums">{shadow.x}px</span>
               </div>
               <Slider
                 min={-20}
@@ -410,7 +398,7 @@ function VerseProperties() {
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-medium text-muted-foreground">Offset Y</label>
-                <span className="text-xs tabular-nums text-muted-foreground">{shadow.y}px</span>
+                <span className="text-xs text-muted-foreground tabular-nums">{shadow.y}px</span>
               </div>
               <Slider
                 min={-20}
@@ -424,7 +412,7 @@ function VerseProperties() {
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-medium text-muted-foreground">Blur</label>
-                <span className="text-xs tabular-nums text-muted-foreground">{shadow.blur}px</span>
+                <span className="text-xs text-muted-foreground tabular-nums">{shadow.blur}px</span>
               </div>
               <Slider
                 min={0}
@@ -444,7 +432,7 @@ function VerseProperties() {
                   onChange={(e) =>
                     update(
                       "verseText.shadow.color",
-                      buildColorWithOpacity(e.target.value, shadowColor.opacity)
+                      buildColorWithOpacity(e.target.value, shadowColor.opacity),
                     )
                   }
                   className="h-7 w-8 cursor-pointer rounded border border-input bg-transparent p-0.5"
@@ -456,7 +444,7 @@ function VerseProperties() {
                     if (/^#[0-9a-fA-F]{6}$/.test(v)) {
                       update(
                         "verseText.shadow.color",
-                        buildColorWithOpacity(v, shadowColor.opacity)
+                        buildColorWithOpacity(v, shadowColor.opacity),
                       )
                     }
                   }}
@@ -465,7 +453,9 @@ function VerseProperties() {
               </div>
               <div className="flex items-center justify-between">
                 <label className="text-xs font-medium text-muted-foreground">Opacity</label>
-                <span className="text-xs tabular-nums text-muted-foreground">{shadowColor.opacity}%</span>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {shadowColor.opacity}%
+                </span>
               </div>
               <Slider
                 min={0}
@@ -473,10 +463,7 @@ function VerseProperties() {
                 step={1}
                 value={[shadowColor.opacity]}
                 onValueChange={([v]) =>
-                  update(
-                    "verseText.shadow.color",
-                    buildColorWithOpacity(shadowColor.hex, v)
-                  )
+                  update("verseText.shadow.color", buildColorWithOpacity(shadowColor.hex, v))
                 }
               />
             </div>
@@ -506,7 +493,9 @@ function VerseProperties() {
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-medium text-muted-foreground">Width</label>
-                <span className="text-xs tabular-nums text-muted-foreground">{outline.width}px</span>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {outline.width}px
+                </span>
               </div>
               <Slider
                 min={0}

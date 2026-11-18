@@ -108,7 +108,7 @@ export function DesignCanvas() {
       objectsRef,
       canvas,
       imageCacheRef.current,
-      imageRequestsRef.current
+      imageRequestsRef.current,
     )
   }, [])
 
@@ -174,7 +174,8 @@ export function DesignCanvas() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Delete" && e.key !== "Backspace") return
       const el = document.activeElement as HTMLElement | null
-      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable))
+        return
       const id = selectedOverlayId(useBroadcastStore.getState().selectedElement)
       if (!id) return
       e.preventDefault()
@@ -311,7 +312,7 @@ export function DesignCanvas() {
       const base = latestThemeRef.current
       if (!ws || !base) return
       const overlays = (base.overlays ?? []).map((o) =>
-        o.id === overlayId ? ({ ...o, ...geom } as ThemeOverlay) : o
+        o.id === overlayId ? ({ ...o, ...geom } as ThemeOverlay) : o,
       )
       const { bitmap } = renderThemeBitmap({ ...base, overlays }, imageCacheRef.current)
       ws.set({ fill: new fabric.Pattern({ source: bitmap, repeat: "no-repeat" }) })
@@ -433,9 +434,9 @@ export function DesignCanvas() {
             objectsRef,
             currentCanvas,
             imageCacheRef.current,
-            imageRequestsRef.current
+            imageRequestsRef.current,
           )
-        }
+        },
       )
     })
   }, [draftTheme])
@@ -508,15 +509,21 @@ export function DesignCanvas() {
   }, [])
 
   const elementLabel =
-    selectedElement === "verse" ? "verse"
-      : selectedElement === "reference" ? "reference"
-        : selectedElement ? "overlay"
+    selectedElement === "verse"
+      ? "verse"
+      : selectedElement === "reference"
+        ? "reference"
+        : selectedElement
+          ? "overlay"
           : "none"
   const overlaySelected = !!selectedOverlayId(selectedElement)
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border/40 px-3" style={{ background: "#18181b" }}>
+      <div
+        className="flex h-14 shrink-0 items-center gap-2 border-b border-border/40 px-3"
+        style={{ background: "#18181b" }}
+      >
         <Button
           variant="ghost"
           size="icon-xs"
@@ -541,16 +548,40 @@ export function DesignCanvas() {
         </Button>
 
         <div className="mx-1 h-5 w-px bg-border/40" />
-        <Button variant="ghost" size="icon-xs" title="Add rectangle" onClick={() => useBroadcastStore.getState().addOverlay("rect")} className="text-muted-foreground hover:text-foreground">
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          title="Add rectangle"
+          onClick={() => useBroadcastStore.getState().addOverlay("rect")}
+          className="text-muted-foreground hover:text-foreground"
+        >
           <SquareIcon className="size-3.5" />
         </Button>
-        <Button variant="ghost" size="icon-xs" title="Add ellipse" onClick={() => useBroadcastStore.getState().addOverlay("ellipse")} className="text-muted-foreground hover:text-foreground">
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          title="Add ellipse"
+          onClick={() => useBroadcastStore.getState().addOverlay("ellipse")}
+          className="text-muted-foreground hover:text-foreground"
+        >
           <CircleIcon className="size-3.5" />
         </Button>
-        <Button variant="ghost" size="icon-xs" title="Add line" onClick={() => useBroadcastStore.getState().addOverlay("line")} className="text-muted-foreground hover:text-foreground">
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          title="Add line"
+          onClick={() => useBroadcastStore.getState().addOverlay("line")}
+          className="text-muted-foreground hover:text-foreground"
+        >
           <MinusIcon className="size-3.5" />
         </Button>
-        <Button variant="ghost" size="icon-xs" title="Add image" onClick={() => imageInputRef.current?.click()} className="text-muted-foreground hover:text-foreground">
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          title="Add image"
+          onClick={() => imageInputRef.current?.click()}
+          className="text-muted-foreground hover:text-foreground"
+        >
           <ImageIcon className="size-3.5" />
         </Button>
         {overlaySelected && (
@@ -572,7 +603,7 @@ export function DesignCanvas() {
         <Button variant="ghost" size="icon-xs" className="text-muted-foreground">
           <SearchIcon className="size-3.5" />
         </Button>
-        <span className="min-w-12 text-center text-[0.625rem] font-medium tabular-nums text-muted-foreground">
+        <span className="min-w-12 text-center text-[0.625rem] font-medium text-muted-foreground tabular-nums">
           {zoomLevel}%
         </span>
         <Button variant="ghost" size="icon-xs" onClick={zoomOut} className="text-muted-foreground">
@@ -589,14 +620,22 @@ export function DesignCanvas() {
       <div ref={containerRef} className="relative min-h-0 flex-1">
         <canvas ref={canvasElRef} />
         {!draftTheme && (
-          <div className="absolute inset-0 flex items-center justify-center" style={{ background: "#18181b" }}>
+          <div
+            className="absolute inset-0 flex items-center justify-center"
+            style={{ background: "#18181b" }}
+          >
             <p className="text-xs text-muted-foreground">Select a theme to begin editing</p>
           </div>
         )}
       </div>
 
-      <div className="flex h-8 shrink-0 items-center border-t border-border/40 px-3 text-[0.5625rem] text-muted-foreground/70" style={{ background: "#18181b" }}>
-        <span>Output: {WS_WIDTH} × {WS_HEIGHT}px</span>
+      <div
+        className="flex h-8 shrink-0 items-center border-t border-border/40 px-3 text-[0.5625rem] text-muted-foreground/70"
+        style={{ background: "#18181b" }}
+      >
+        <span>
+          Output: {WS_WIDTH} × {WS_HEIGHT}px
+        </span>
         <span className="mx-2">·</span>
         <span>Zoom: {zoomLevel}%</span>
         <span className="mx-2">·</span>
@@ -604,7 +643,9 @@ export function DesignCanvas() {
         <span className="mx-2">·</span>
         <span>
           {selectedElement ? (
-            <>Editing: <span className="font-medium text-primary">{elementLabel}</span></>
+            <>
+              Editing: <span className="font-medium text-primary">{elementLabel}</span>
+            </>
           ) : (
             "Click frame to select"
           )}
@@ -620,7 +661,8 @@ export function DesignCanvas() {
           const file = e.target.files?.[0]
           if (!file) return
           const reader = new FileReader()
-          reader.onload = () => useBroadcastStore.getState().addOverlay("image", String(reader.result))
+          reader.onload = () =>
+            useBroadcastStore.getState().addOverlay("image", String(reader.result))
           reader.readAsDataURL(file)
           e.target.value = ""
         }}
@@ -639,7 +681,7 @@ async function syncThemeToCanvas(
   canvas: fabric.Canvas,
   imageCache: Map<string, HTMLImageElement>,
   imageRequests: Map<string, Promise<HTMLImageElement>>,
-  onImageReady?: () => void
+  onImageReady?: () => void,
 ) {
   const ws = objectsRef.current.workspace
   const refRegion = objectsRef.current.referenceRegion
@@ -649,12 +691,7 @@ async function syncThemeToCanvas(
   if (theme.background.type === "image" && theme.background.image?.url) {
     const img = imageCache.get(theme.background.image.url)
     if (!img) {
-      ensureImage(
-        theme.background.image.url,
-        imageCache,
-        imageRequests,
-        onImageReady
-      )
+      ensureImage(theme.background.image.url, imageCache, imageRequests, onImageReady)
     }
   }
 
@@ -686,7 +723,7 @@ async function syncThemeToCanvas(
   refRegion.setPositionByOrigin(
     new fabric.Point(mappedReferenceRect.x, mappedReferenceRect.y),
     "left",
-    "top"
+    "top",
   )
   verseRegion.set({
     originX: "left",
@@ -697,7 +734,7 @@ async function syncThemeToCanvas(
   verseRegion.setPositionByOrigin(
     new fabric.Point(mappedVerseRect.x, mappedVerseRect.y),
     "left",
-    "top"
+    "top",
   )
   canvas.bringObjectToFront(verseRegion)
   canvas.bringObjectToFront(refRegion)
@@ -719,7 +756,7 @@ async function syncThemeToCanvas(
 
 function mapLocalRectToWorkspaceRect(
   localRect: { x: number; y: number; width: number; height: number },
-  wsTopLeft: fabric.Point
+  wsTopLeft: fabric.Point,
 ) {
   const clampedWidth = clamp(localRect.width, 0, WS_WIDTH)
   const clampedHeight = clamp(localRect.height, 0, WS_HEIGHT)
@@ -737,7 +774,7 @@ function mapLocalRectToWorkspaceRect(
 function tightenTextHitRects(
   referenceRect: { x: number; y: number; width: number; height: number },
   verseRect: { x: number; y: number; width: number; height: number },
-  theme: BroadcastTheme
+  theme: BroadcastTheme,
 ) {
   const refFont = Math.max(1, theme.reference.fontSize)
   const verseFont = Math.max(1, theme.verseText.fontSize)
@@ -752,7 +789,8 @@ function tightenTextHitRects(
     x: referenceRect.x - refPadX,
     y: referenceRect.y + refFont * 0.22 - refPadTop,
     width: referenceRect.width + refPadX * 2,
-    height: Math.max(refFont * 1.05, referenceRect.height - refFont * 0.42) + refPadTop + refPadBottom,
+    height:
+      Math.max(refFont * 1.05, referenceRect.height - refFont * 0.42) + refPadTop + refPadBottom,
   }
   const verseTight = {
     x: verseRect.x,
@@ -783,7 +821,7 @@ function ensureImage(
   url: string,
   cache: Map<string, HTMLImageElement>,
   pending: Map<string, Promise<HTMLImageElement>>,
-  onReady?: () => void
+  onReady?: () => void,
 ) {
   if (cache.has(url) || pending.has(url)) return
   const request = loadImage(url)
@@ -793,7 +831,10 @@ function ensureImage(
       return img
     })
     .catch((error) => {
-      console.warn("[theme-designer] failed to load background image", { url: url.slice(0, 100), error })
+      console.warn("[theme-designer] failed to load background image", {
+        url: url.slice(0, 100),
+        error,
+      })
       throw error
     })
     .finally(() => {
@@ -817,7 +858,7 @@ let sharedOffscreen: HTMLCanvasElement | null = null
 
 function renderThemeBitmap(
   theme: BroadcastTheme,
-  imageCache: Map<string, HTMLImageElement>
+  imageCache: Map<string, HTMLImageElement>,
 ): { bitmap: HTMLCanvasElement; metrics: ReturnType<typeof renderVerse> } {
   const offscreen = sharedOffscreen ?? (sharedOffscreen = document.createElement("canvas"))
   if (offscreen.width !== WS_WIDTH) offscreen.width = WS_WIDTH
@@ -827,7 +868,9 @@ function renderThemeBitmap(
   ctx.clearRect(0, 0, WS_WIDTH, WS_HEIGHT)
 
   const sample =
-    useBroadcastStore.getState().designerTab === "song" ? DESIGNER_SAMPLE_SONG : DESIGNER_SAMPLE_VERSE
+    useBroadcastStore.getState().designerTab === "song"
+      ? DESIGNER_SAMPLE_SONG
+      : DESIGNER_SAMPLE_VERSE
   const metrics = renderVerse(ctx, theme, sample, { imageCache })
   return { bitmap: offscreen, metrics }
 }

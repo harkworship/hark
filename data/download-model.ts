@@ -14,39 +14,21 @@
  */
 
 import { join } from "node:path"
-import {
-  ensurePythonEnv,
-  getVenvBin,
-  PROJECT_ROOT,
-} from "./lib/python-env"
+import { ensurePythonEnv, getVenvBin, PROJECT_ROOT } from "./lib/python-env"
 
 const MODELS_DIR = join(PROJECT_ROOT, "models", "qwen3-embedding-0.6b")
-const MODELS_DIR_INT8 = join(
-  PROJECT_ROOT,
-  "models",
-  "qwen3-embedding-0.6b-int8"
-)
+const MODELS_DIR_INT8 = join(PROJECT_ROOT, "models", "qwen3-embedding-0.6b-int8")
 
 async function main() {
   // --- Phase 1: Python environment setup ---
-  await ensurePythonEnv([
-    "optimum-onnx[onnxruntime]",
-    "sentence-transformers",
-    "accelerate",
-  ])
+  await ensurePythonEnv(["optimum-onnx[onnxruntime]", "sentence-transformers", "accelerate"])
 
   // --- Phase 2: Export model ---
   const optimumCli = getVenvBin("optimum-cli")
 
-  console.log(
-    "\n🧠 Exporting Qwen3-Embedding-0.6B to ONNX (feature-extraction)...\n"
-  )
-  console.log(
-    "  This downloads the model from HuggingFace and converts it to ONNX format."
-  )
-  console.log(
-    "  The export uses --task feature-extraction to avoid KV cache inputs."
-  )
+  console.log("\n🧠 Exporting Qwen3-Embedding-0.6B to ONNX (feature-extraction)...\n")
+  console.log("  This downloads the model from HuggingFace and converts it to ONNX format.")
+  console.log("  The export uses --task feature-extraction to avoid KV cache inputs.")
   console.log("  This may take a few minutes on first run.\n")
 
   const proc = Bun.spawn(
@@ -63,7 +45,7 @@ async function main() {
     {
       stdout: "inherit",
       stderr: "inherit",
-    }
+    },
   )
 
   const exitCode = await proc.exited
@@ -93,7 +75,7 @@ async function main() {
     {
       stdout: "inherit",
       stderr: "inherit",
-    }
+    },
   )
 
   const quantizeExitCode = await quantizeProc.exited
