@@ -621,7 +621,7 @@ export function SearchPanel() {
                 <div className="pointer-events-none absolute inset-0 z-10 flex items-center px-3">
                   <span className="text-xs font-normal">
                     <span className="text-foreground">{quickInput}</span>
-                    <span className="text-gray-500 dark:text-gray-400">
+                    <span className="text-text-dim">
                       {quickSuggestion.slice(quickInput.length)}
                     </span>
                   </span>
