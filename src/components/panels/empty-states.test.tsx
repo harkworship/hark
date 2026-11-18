@@ -131,6 +131,8 @@ describe("empty service states", () => {
   it("Slides waits for something taken live", async () => {
     await show(<SlideStrip />)
     expect(empty().title).toBe("No slides yet")
+    // The strip is wide and short, so the icon sits beside the words.
+    expect(empty().el?.getAttribute("data-layout")).toBe("inline")
   })
 
   it("Transcript says whether Hark is listening, and points to setup first", async () => {
@@ -146,6 +148,25 @@ describe("empty service states", () => {
     })
     expect(empty().title).toBe("Not listening yet")
     expect(empty().text).toContain("Finish setup to begin.")
+  })
+})
+
+describe("narrow panel headers", () => {
+  // Below a set header width the words collapse to sr-only spans. The buttons
+  // must keep their names for screen readers and a tooltip for the mouse.
+  it("On screen keeps the names of Black and Show output", async () => {
+    await show(<ProgramPanel />)
+    for (const name of ["Black", "Show output"]) {
+      const b = button(name)!
+      expect(b.title).toBe(name)
+      expect(b.querySelector("span")!.className).toContain("@max-[17rem]/panel-header:sr-only")
+    }
+  })
+
+  it("Transcript keeps the name of Sermon", async () => {
+    await show(<TranscriptPanel />)
+    const b = button("Sermon")!
+    expect(b.querySelector("span")!.className).toContain("@max-[18rem]/panel-header:sr-only")
   })
 })
 

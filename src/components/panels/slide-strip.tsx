@@ -91,7 +91,7 @@ export function SlideStrip() {
     >
       {slides.length === 0 ? (
         <EmptyState
-          compact
+          inline
           icon={GalleryHorizontalEndIcon}
           title="No slides yet"
           detail="Take a song, verse or presentation and its slides appear here to step through."

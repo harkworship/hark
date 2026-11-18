@@ -103,7 +103,9 @@ export function TranscriptPanel() {
             title="Sermon mode. Listen, transcribe and summarize."
           >
             <SparklesIcon className="size-3" />
-            Sermon
+            {/* Icon only below 18rem of header, which leaves room for the
+                connection dot while listening; the word stays for screen readers. */}
+            <span className="@max-[18rem]/panel-header:sr-only">Sermon</span>
           </Button>
           {listening && (
             <span

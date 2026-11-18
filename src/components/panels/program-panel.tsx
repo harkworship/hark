@@ -54,6 +54,13 @@ export function ProgramPanel() {
   const canStep = liveSlideCount > 1 || totalBuilds > 0
 
   const outputOpen = useOutputStore((s) => s.outputOpen)
+  // In a narrow panel (the 1024px window) the buttons show only their icons.
+  // The words stay for screen readers. The widths are the header's content
+  // box: title, Black and Show output need about 17rem, and the step controls
+  // add about 5rem.
+  const label = canStep
+    ? "@max-[22.5rem]/panel-header:sr-only"
+    : "@max-[17rem]/panel-header:sr-only"
 
   return (
     <div
@@ -93,15 +100,17 @@ export function ProgramPanel() {
             size="sm"
             className="h-7 gap-1.5 text-xs"
             disabled={!onAir}
+            title="Black"
             onClick={() => useBroadcastStore.getState().clearProgram()}
           >
             <SquareIcon className="size-3" />
-            Black
+            <span className={label}>Black</span>
           </Button>
           <Button
             variant={outputOpen ? "secondary" : "outline"}
             size="sm"
             className="h-7 gap-1.5 text-xs"
+            title={outputOpen ? "Hide output" : "Show output"}
             onClick={() => void outputs.toggle("live")}
           >
             {outputOpen ? (
@@ -109,7 +118,7 @@ export function ProgramPanel() {
             ) : (
               <MonitorIcon className="size-3.5" />
             )}
-            {outputOpen ? "Hide output" : "Show output"}
+            <span className={label}>{outputOpen ? "Hide output" : "Show output"}</span>
           </Button>
         </div>
       </PanelHeader>
