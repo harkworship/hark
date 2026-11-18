@@ -16,7 +16,17 @@ interface PendingNavigation {
   cue?: boolean
 }
 
-interface BibleState {
+/** Where the last navigation put the Bible panel. A new object each time. */
+export interface Landing {
+  book: Book
+  chapter: number
+  /** The verse it selected, or null when the chapter has no such verse. */
+  verseId: number | null
+  /** The operator asked for it, so the panel may take focus. */
+  cue: boolean
+}
+
+export interface BibleState {
   translations: Translation[]
   activeTranslationId: number
   books: Book[]
@@ -26,6 +36,7 @@ interface BibleState {
   currentChapter: Verse[]
   crossReferences: CrossReference[]
   pendingNavigation: PendingNavigation | null
+  landed: Landing | null
 
   setTranslations: (translations: Translation[]) => void
   setActiveTranslation: (id: number) => void
@@ -36,6 +47,7 @@ interface BibleState {
   setCurrentChapter: (verses: Verse[]) => void
   setCrossReferences: (refs: CrossReference[]) => void
   setPendingNavigation: (nav: PendingNavigation | null) => void
+  land: (landing: Landing) => void
 }
 
 export const useBibleStore = create<BibleState>((set) => ({
@@ -48,6 +60,7 @@ export const useBibleStore = create<BibleState>((set) => ({
   currentChapter: [],
   crossReferences: [],
   pendingNavigation: null,
+  landed: null,
 
   setTranslations: (translations) => set({ translations }),
   setActiveTranslation: (activeTranslationId) => set({ activeTranslationId }),
@@ -58,6 +71,7 @@ export const useBibleStore = create<BibleState>((set) => ({
   setCurrentChapter: (currentChapter) => set({ currentChapter }),
   setCrossReferences: (crossReferences) => set({ crossReferences }),
   setPendingNavigation: (pendingNavigation) => set({ pendingNavigation }),
+  land: (landed) => set({ landed }),
 }))
 
 /** Load persisted activeTranslationId from disk into Zustand, then sync to Rust backend. */

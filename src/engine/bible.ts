@@ -1,0 +1,70 @@
+import { bibleActions } from "@/hooks/use-bible"
+import { type BibleState, useBibleStore } from "@/stores/bible-store"
+
+/**
+ * The Bible lists and verse navigation, for the whole window. Slide
+ * references name the translation, so the lists load at startup whichever
+ * desk is up. A navigation (a detection, Heard today, the quick box) loads
+ * its chapter and selects the verse here, then records where it landed. The
+ * Search piece follows that landing when it is on the desk, and catches up
+ * when it comes back, so nothing waits on Search being mounted.
+ */
+export function startBible(): () => void {
+  let stopped = false
+  let handled: BibleState["pendingNavigation"] = null
+  // Each navigation gets a number. Only the latest may select a verse.
+  let latest = 0
+
+  function go(s: BibleState) {
+    const nav = s.pendingNavigation
+    if (!nav || nav === handled) return
+    const book = s.books.find((b) => b.book_number === nav.bookNumber)
+    // The books are still loading. Their arrival runs this again.
+    if (!book) return
+    handled = nav
+    const id = ++latest
+    const { chapter, verse, cue = true } = nav
+
+    bibleActions
+      .loadChapter(nav.bookNumber, chapter)
+      .then((verses) => {
+        const store = useBibleStore.getState()
+        // A newer navigation, or a chapter picked by hand, owns the panel now.
+        if (stopped || id !== latest || store.currentChapter !== verses) return
+        const target = verses.find((v) => v.verse === verse) ?? null
+        if (target) {
+          if (cue) bibleActions.selectVerse(target)
+          else store.selectVerse(target)
+        }
+        store.land({ book, chapter, verseId: target?.id ?? null, cue })
+      })
+      .catch(console.error)
+      .finally(() => {
+        if (!stopped && id === latest) useBibleStore.getState().setPendingNavigation(null)
+      })
+  }
+
+  const off = useBibleStore.subscribe(go)
+
+  bibleActions.loadTranslations().catch(console.error)
+  bibleActions
+    .loadBooks()
+    .then(() => {
+      if (stopped) return
+      const s = useBibleStore.getState()
+      // Open where the operator left off, Genesis 1:1 the first time.
+      if (s.pendingNavigation) return
+      const last = s.selectedVerse
+      s.setPendingNavigation(
+        last
+          ? { bookNumber: last.book_number, chapter: last.chapter, verse: last.verse, cue: false }
+          : { bookNumber: 1, chapter: 1, verse: 1, cue: false },
+      )
+    })
+    .catch(console.error)
+
+  return () => {
+    stopped = true
+    off()
+  }
+}

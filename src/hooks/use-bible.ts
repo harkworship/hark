@@ -117,8 +117,9 @@ export const bibleActions = {
   searchVerses,
   semanticSearch,
   loadCrossReferences,
+  /** Point the Bible panel at a verse the caller already put in Preview. It never cues. */
   navigateToVerse: (bookNumber: number, chapter: number, verse: number) =>
-    useBibleStore.getState().setPendingNavigation({ bookNumber, chapter, verse }),
+    useBibleStore.getState().setPendingNavigation({ bookNumber, chapter, verse, cue: false }),
   selectVerse: (verse: Verse | null) => {
     useBibleStore.getState().selectVerse(verse)
     // Selecting a verse by click, arrow keys, detection or queue cues it into

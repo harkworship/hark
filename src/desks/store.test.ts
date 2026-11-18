@@ -15,7 +15,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 }))
 
 import { island } from "@/engine/island"
-import { templateLayout } from "./model"
+import { shortcutFor, templateLayout } from "./model"
 import { activeDesk, cleanDesks, desks, hydrateDesks, shownLayout } from "./store"
 
 const ids = () => desks.get().desks.map((d) => d.id)
@@ -72,7 +72,7 @@ describe("desks", () => {
     expect(desks.get().activeId).toBe("sermon")
     const notice = island.get().notice!
     expect(notice.title).toBe("Sermon desk")
-    expect(notice.action!.label).toBe("Main ⌥1")
+    expect(notice.action!.label).toBe(`Main ${shortcutFor(0)}`)
     notice.action!.run()
     expect(desks.get().activeId).toBe("main")
   })

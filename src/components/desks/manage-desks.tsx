@@ -29,6 +29,7 @@ import { Input } from "@/components/ui/input"
 import { type Desk, shortcutFor } from "@/desks/model"
 import { desks, NAME_MAX, useDesks } from "@/desks/store"
 import { cn } from "@/lib/utils"
+import { Said } from "./said"
 import { DeskKey, DeskThumb } from "./thumb"
 
 /** Rename, reorder, duplicate and delete desks. The order sets the ⌥ keys. */
@@ -150,6 +151,8 @@ export function ManageDesksDialog({
             Done
           </Button>
         </div>
+        {/* The desk behind is hidden from readers while this is open, so it says moves here. */}
+        <Said />
       </DialogContent>
     </Dialog>
   )
@@ -185,9 +188,14 @@ function DeskRow({
   onGrip: (e: React.PointerEvent, id: string) => void
 }) {
   const last = count <= 1
+  const rowRef = useRef<HTMLLIElement>(null)
+  // The open menu keeps focus inside it, then hands it back to its trigger as
+  // it closes. A name field focused before then would blur and save at once,
+  // so after Rename in the menu the field takes focus once the menu is gone.
+  const [fromMenu, setFromMenu] = useState(false)
 
   return (
-    <li data-desk-row className="relative">
+    <li ref={rowRef} data-desk-row className="relative">
       {dropBefore && (
         <span aria-hidden className="absolute inset-x-0 -top-1.5 h-0.5 rounded-full bg-action" />
       )}
@@ -246,7 +254,7 @@ function DeskRow({
         ) : (
           <>
             {renaming ? (
-              <RenameField desk={desk} onDone={() => onRename(false)} />
+              <RenameField desk={desk} autoFocus={!fromMenu} onDone={() => onRename(false)} />
             ) : (
               <span
                 className="min-w-0 flex-1 truncate text-sm font-semibold"
@@ -262,8 +270,22 @@ function DeskRow({
                   <EllipsisIcon />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48 bg-popover">
-                <DropdownMenuItem onSelect={() => onRename(true)}>
+              <DropdownMenuContent
+                align="end"
+                className="w-48 bg-popover"
+                onCloseAutoFocus={(e) => {
+                  if (!fromMenu) return
+                  e.preventDefault()
+                  setFromMenu(false)
+                  rowRef.current?.querySelector("input")?.focus()
+                }}
+              >
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setFromMenu(true)
+                    onRename(true)
+                  }}
+                >
                   <PencilIcon />
                   Rename
                 </DropdownMenuItem>
@@ -300,7 +322,15 @@ function DeskRow({
 }
 
 /** Inline rename. Enter or leaving the field saves, Esc (handled by the dialog) backs out. */
-function RenameField({ desk, onDone }: { desk: Desk; onDone: () => void }) {
+function RenameField({
+  desk,
+  autoFocus,
+  onDone,
+}: {
+  desk: Desk
+  autoFocus: boolean
+  onDone: () => void
+}) {
   const [name, setName] = useState(desk.name)
   // Esc unmounts the field, which can fire a blur. That blur must not save.
   const cancelled = useRef(false)
@@ -311,7 +341,7 @@ function RenameField({ desk, onDone }: { desk: Desk; onDone: () => void }) {
   }
   return (
     <Input
-      autoFocus
+      autoFocus={autoFocus}
       aria-label={`Name for ${desk.name}`}
       maxLength={NAME_MAX}
       value={name}

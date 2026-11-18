@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react"
+import { getCurrentWindow } from "@tauri-apps/api/window"
 import { load, type Store } from "@tauri-apps/plugin-store"
 import { island } from "@/engine/island"
 import {
@@ -11,11 +12,13 @@ import {
   PIECE_NAME,
   type PieceId,
   type Rect,
+  sameRect,
   shortcutFor,
   type Template,
   TEMPLATE_NAME,
   templateLayout,
 } from "./model"
+import { say } from "./said"
 
 /**
  * The desks and which one is up. A plain module store like the island, so
@@ -174,10 +177,14 @@ export const desks = {
     const from = state.desks.findIndex((d) => d.id === id)
     if (from === -1) return
     const target = Math.min(Math.max(to, 0), state.desks.length - 1)
-    if (target === from) return
+    if (target === from) {
+      say(`${state.desks[from]!.name} is already ${from === 0 ? "first" : "last"}`)
+      return
+    }
     const next = state.desks.filter((d) => d.id !== id)
     next.splice(target, 0, state.desks[from]!)
     set({ desks: next })
+    say(`${next[target]!.name} is now ${target + 1} of ${next.length}`)
   },
 
   // Edit layout. Changes go to a draft with its own undo, and only Done
@@ -187,6 +194,7 @@ export const desks = {
     if (state.edit) return
     const desk = activeDesk(state)
     set({ edit: { deskId: desk.id, draft: copyLayout(desk.pieces), undo: [] } })
+    say(`Editing ${desk.name}. Done saves, Esc cancels.`)
   },
 
   /** ⌥E: start editing, or save if already editing. */
@@ -202,10 +210,13 @@ export const desks = {
       edit: null,
       desks: state.desks.map((d) => (d.id === edit.deskId ? { ...d, pieces: edit.draft } : d)),
     })
+    say(`${activeDesk(state).name} saved`)
   },
 
   cancelEdit() {
-    if (state.edit) set({ edit: null })
+    if (!state.edit) return
+    set({ edit: null })
+    say(`Edit cancelled. ${activeDesk(state).name} is as it was.`)
   },
 
   /** Put a piece at a new spot. Returns false, and changes nothing, when it would not fit. */
@@ -213,7 +224,7 @@ export const desks = {
     const edit = state.edit
     const now = edit?.draft[id]
     if (!edit || !now) return false
-    if (now.x === r.x && now.y === r.y && now.w === r.w && now.h === r.h) return true
+    if (sameRect(now, r)) return true
     if (!fits(edit.draft, id, r)) return false
     commitDraft({ ...edit.draft, [id]: { ...r } })
     return true
@@ -233,6 +244,7 @@ export const desks = {
       return false
     }
     commitDraft({ ...edit.draft, [id]: spot })
+    say(`${PIECE_NAME[id]} added`)
     return true
   },
 
@@ -242,12 +254,14 @@ export const desks = {
     const draft = { ...edit.draft }
     delete draft[id]
     commitDraft(draft)
+    say(`${PIECE_NAME[id]} removed`)
   },
 
   undo() {
     const edit = state.edit
     if (!edit || edit.undo.length === 0) return
     set({ edit: { ...edit, draft: edit.undo.at(-1)!, undo: edit.undo.slice(0, -1) } })
+    say(edit.undo.length > 1 ? "Undone" : "Undone. Nothing left to undo.")
   },
 
   /** Back to the first-run desks, for tests. */
@@ -281,8 +295,42 @@ function scheduleSave() {
   if (!hydrated) return
   clearTimeout(saveTimer)
   saveTimer = setTimeout(() => {
+    saveTimer = undefined
     pendingSave = pendingSave.then(persist)
   }, SAVE_DEBOUNCE_MS)
+}
+
+/** Save a change still waiting on the timer now. Resolves once every save so far is done. */
+export function flushDesks(): Promise<void> {
+  if (saveTimer !== undefined) {
+    clearTimeout(saveTimer)
+    saveTimer = undefined
+    pendingSave = pendingSave.then(persist)
+  }
+  return pendingSave
+}
+
+/** The longest a close waits on the save, so a stuck disk never holds the window open. */
+const CLOSE_WAIT_MS = 2000
+
+/**
+ * Save the last change before the window goes. Closing the main window waits
+ * for the save. A reload can not wait, so it starts the save and lets it run.
+ */
+export function startDeskSaving(): () => void {
+  let live = true
+  const onUnload = () => void flushDesks()
+  window.addEventListener("beforeunload", onUnload)
+  const off = getCurrentWindow().onCloseRequested(async () => {
+    if (!live) return
+    await Promise.race([flushDesks(), new Promise((r) => setTimeout(r, CLOSE_WAIT_MS))])
+  })
+  off.catch((e: unknown) => console.warn("[desks] could not watch the window close", e))
+  return () => {
+    live = false
+    window.removeEventListener("beforeunload", onUnload)
+    void off.then((unlisten) => unlisten()).catch(() => {})
+  }
 }
 
 async function persist(): Promise<void> {

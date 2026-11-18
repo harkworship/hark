@@ -5,6 +5,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog"
+import { altKey } from "@/desks/model"
 import { useUiStore } from "@/stores"
 
 const SHORTCUTS: [string, string][] = [
@@ -16,8 +17,8 @@ const SHORTCUTS: [string, string][] = [
   ["Home / End", "First / last slide of the live item"],
   ["PageUp / PageDown", "Step the live slides"],
   ["B", "Black the live screen (toggle)"],
-  ["⌥1 to ⌥9", "Go to a desk"],
-  ["⌥E", "Edit the desk, or save the edit"],
+  [`${altKey("1")} to ${altKey("9")}`, "Go to a desk"],
+  [altKey("E"), "Edit the desk, or save the edit"],
   ["Esc", "While editing a desk, drop the changes"],
   ["?", "Show this help"],
 ]

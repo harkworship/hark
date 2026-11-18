@@ -25,7 +25,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { shortcutFor, TEMPLATE_NAME, templateLayout } from "@/desks/model"
+import { altKey, shortcutFor, TEMPLATE_NAME, templateLayout } from "@/desks/model"
 import { activeDesk, type DeskStart, desks, NAME_MAX, useDesks } from "@/desks/store"
 import { cn } from "@/lib/utils"
 import { DeskKey, DeskThumb } from "./thumb"
@@ -84,7 +84,7 @@ export function DeskButton() {
               {editing ? <CheckIcon /> : <GripVerticalIcon />}
             </span>
             <span className="flex-1 font-semibold">{editing ? "Done editing" : "Edit layout"}</span>
-            <DeskKey shortcut="⌥E" />
+            <DeskKey shortcut={altKey("E")} />
           </DropdownMenuItem>
           <DropdownMenuItem
             disabled={editing}
@@ -129,7 +129,7 @@ export function NewDeskDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-5 sm:max-w-xl">
+      <DialogContent className="gap-5 sm:max-w-2xl">
         {/* Mounted only while open, so each new desk starts with a clean form. */}
         {open && <NewDeskForm onDone={() => onOpenChange(false)} />}
       </DialogContent>
@@ -147,6 +147,7 @@ function NewDeskForm({ onDone }: { onDone: () => void }) {
   const starts: { value: DeskStart; title: string; detail: string }[] = [
     { value: "copy", title: "This desk", detail: `Copy of ${current.name}` },
     { value: "empty", title: "Empty", detail: "No pieces yet" },
+    { value: "main", title: TEMPLATE_NAME.main, detail: "Template" },
     { value: "worship", title: TEMPLATE_NAME.worship, detail: "Template" },
     { value: "sermon", title: TEMPLATE_NAME.sermon, detail: "Template" },
   ]
@@ -185,7 +186,7 @@ function NewDeskForm({ onDone }: { onDone: () => void }) {
         <RadioGroupPrimitive.Root
           value={start}
           onValueChange={(v) => setStart(v as DeskStart)}
-          className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+          className="grid grid-cols-2 gap-2 sm:grid-cols-5"
         >
           {starts.map((s) => (
             <RadioGroupPrimitive.Item

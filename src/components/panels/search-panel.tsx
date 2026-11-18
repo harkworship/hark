@@ -29,6 +29,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { useBible, bibleActions } from "@/hooks/use-bible"
 import { useBibleStore, useScheduleStore, scheduleActions } from "@/stores"
 import type { Book, Verse, SemanticSearchResult } from "@/types"
+import type { Landing } from "@/stores/bible-store"
 import { Input } from "@/components/ui/input"
 import { searchContextWithFuse } from "@/lib/context-search"
 import { formatPassageReference, parseReference } from "@/lib/reference-parser"
@@ -92,7 +93,6 @@ export function SearchPanel() {
   const [quickVersesList, setQuickVersesList] = useState<Verse[]>([])
 
   const quickInputRef = useRef<HTMLInputElement>(null)
-  const panelRef = useRef<HTMLDivElement>(null)
 
   const {
     translations,
@@ -136,28 +136,6 @@ export function SearchPanel() {
     [chapterKey],
   )
 
-  // Load the lists, then open where the operator left off (Genesis 1:1 the
-  // first time). The panel remounts when the layout changes.
-  useEffect(() => {
-    bibleActions.loadTranslations().catch(console.error)
-    bibleActions
-      .loadBooks()
-      .then(() => {
-        const last = useBibleStore.getState().selectedVerse
-        useBibleStore.getState().setPendingNavigation(
-          last
-            ? {
-                bookNumber: last.book_number,
-                chapter: last.chapter,
-                verse: last.verse,
-                cue: false,
-              }
-            : { bookNumber: 1, chapter: 1, verse: 1, cue: false },
-        )
-      })
-      .catch(console.error)
-  }, [])
-
   useEffect(() => {
     if (selectedBookNumber && chapter >= 1) {
       bibleActions.loadChapter(selectedBookNumber, chapter).catch(console.error)
@@ -183,66 +161,36 @@ export function SearchPanel() {
     }
   }, [currentChapter, selectedVerseId, selectedVerse])
 
-  const applyNavigationSelection = useCallback((book: Book, navChapter: number) => {
-    setActiveTab("book")
-    setSelectedBook(book)
-    setChapter(navChapter)
+  // Follow navigations the engine resolved (src/engine/bible.ts). One that
+  // landed while Search was off the desk is caught up when it comes back,
+  // without taking focus. The ref is kept while hidden, so a return with
+  // nothing new leaves the panel as it was.
+  const applied = useRef<Landing | null>(null)
+  const follow = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return
+    const apply = (landing: Landing | null, fresh: boolean) => {
+      if (!landing || landing === applied.current) return
+      applied.current = landing
+      setActiveTab("book")
+      setSelectedBook(landing.book)
+      setChapter(landing.chapter)
+      if (landing.verseId !== null) setSelectedVerseId(landing.verseId)
+      requestAnimationFrame(() => {
+        if (landing.verseId !== null) {
+          document
+            .getElementById(`verse-${landing.verseId}`)
+            ?.scrollIntoView({ behavior: "smooth", block: "center" })
+        }
+        // Only the operator's own navigation takes focus, and never out of a
+        // field being typed in. The quick box navigates while the operator is
+        // still typing, and a slow chapter load would otherwise move focus
+        // mid-word so the next Enter takes the half-typed verse.
+        if (fresh && landing.cue && !isTextField(document.activeElement)) el.focus()
+      })
+    }
+    apply(useBibleStore.getState().landed, false)
+    return useBibleStore.subscribe((s) => apply(s.landed, true))
   }, [])
-
-  // Navigate when a detection or a Present click sets pendingNavigation.
-  useEffect(() => {
-    let lastHandledKey: string | null = null
-    // Each navigation gets an id. Only the latest one may select a verse or
-    // clear pendingNavigation when its chapter arrives.
-    let latest = 0
-
-    const unsubscribe = useBibleStore.subscribe((state) => {
-      const pendingNavigation = state.pendingNavigation
-      if (!pendingNavigation) {
-        lastHandledKey = null
-        return
-      }
-
-      const { bookNumber, chapter: navChapter, verse: navVerse, cue = true } = pendingNavigation
-      const pendingKey = `${bookNumber}:${navChapter}:${navVerse}`
-      if (pendingKey === lastHandledKey) return
-
-      const book = state.books.find((b) => b.book_number === bookNumber)
-      if (!book) return
-
-      lastHandledKey = pendingKey
-      const id = ++latest
-      applyNavigationSelection(book, navChapter)
-
-      // Load the chapter, then select and scroll to the verse.
-      bibleActions
-        .loadChapter(bookNumber, navChapter)
-        .then((verses) => {
-          // A newer navigation, or a chapter picked by hand, owns the panel now.
-          if (id !== latest || useBibleStore.getState().currentChapter !== verses) return
-          const target = verses.find((v) => v.verse === navVerse)
-          if (target) {
-            setSelectedVerseId(target.id)
-            if (cue) bibleActions.selectVerse(target)
-            else useBibleStore.getState().selectVerse(target)
-            document
-              .getElementById(`verse-${target.id}`)
-              ?.scrollIntoView({ behavior: "smooth", block: "center" })
-          }
-          // Only the operator's own navigation takes focus, and never out of a
-          // field being typed in. The quick box navigates while the operator is
-          // still typing, and a slow chapter load would otherwise move focus
-          // mid-word so the next Enter takes the half-typed verse.
-          if (cue && !isTextField(document.activeElement)) panelRef.current?.focus()
-        })
-        .catch(console.error)
-        .finally(() => {
-          if (id === latest) useBibleStore.getState().setPendingNavigation(null)
-        })
-    })
-
-    return unsubscribe
-  }, [applyNavigationSelection])
 
   const handleVerseClick = useCallback((verse: Verse) => {
     setSelectedVerseId(verse.id)
@@ -515,7 +463,7 @@ export function SearchPanel() {
 
   return (
     <div
-      ref={panelRef}
+      ref={follow}
       data-slot="search-panel"
       className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-card-edge bg-card outline-none"
       onKeyDown={activeTab === "book" ? handleKeyDown : undefined}

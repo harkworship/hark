@@ -70,8 +70,9 @@ function type(input: HTMLInputElement, value: string) {
 
 describe("ManageDesksDialog", () => {
   it("lists the desks with their keys", () => {
-    expect(document.body.textContent).toContain("Main⌥1")
-    expect(document.body.textContent).toContain("Sermon⌥3")
+    // jsdom is not a Mac, so the keys read Alt.
+    expect(document.body.textContent).toContain("MainAlt+1")
+    expect(document.body.textContent).toContain("SermonAlt+3")
   })
 
   it("renames on Enter", () => {
@@ -80,6 +81,22 @@ describe("ManageDesksDialog", () => {
     key(input, "Enter")
     expect(names()).toEqual(["Main", "Songs", "Sermon"])
     expect(byLabel("Name for Worship")).toBeNull()
+  })
+
+  it("renames from the ··· menu", async () => {
+    key(byLabel("More for Worship"), "Enter")
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (m) => m.textContent === "Rename",
+    )!
+    act(() => item.click())
+    await act(() => new Promise((r) => setTimeout(r, 20)))
+
+    const input = byLabel("Name for Worship") as HTMLInputElement
+    expect(input).not.toBeNull()
+    expect(document.activeElement).toBe(input)
+    type(input, "Songs")
+    key(input, "Enter")
+    expect(names()).toEqual(["Main", "Songs", "Sermon"])
   })
 
   it("backs out of a rename on Esc without saving or closing", () => {
@@ -123,6 +140,34 @@ describe("ManageDesksDialog", () => {
     expect(names()).toEqual(["Main", "Sermon", "Worship"])
     key(byLabel("Move Main"), "ArrowUp")
     expect(names()).toEqual(["Main", "Sermon", "Worship"])
+  })
+
+  // Moving a row down moves its node, which drops focus. React puts focus back
+  // on the element that had it when it commits, so the grip keeps it.
+  it("keeps focus on the grip and says where the desk went", async () => {
+    const grip = byLabel("Move Main")
+    act(() => grip.focus())
+    const status = () => document.querySelector('[role="status"]')!.textContent
+
+    key(grip, "ArrowDown")
+    await new Promise((r) => requestAnimationFrame(r))
+    expect(names()).toEqual(["Worship", "Main", "Sermon"])
+    expect(document.activeElement).toBe(grip)
+    expect(status()).toBe("Main is now 2 of 3")
+
+    key(grip, "ArrowDown")
+    await new Promise((r) => requestAnimationFrame(r))
+    expect(names()).toEqual(["Worship", "Sermon", "Main"])
+    expect(document.activeElement).toBe(grip)
+    expect(status()).toBe("Main is now 3 of 3\u00A0")
+
+    // The same words twice still change the line, so a reader says them again.
+    key(grip, "ArrowDown")
+    const once = status()
+    key(grip, "ArrowDown")
+    expect(once).toContain("Main is already last")
+    expect(status()).toContain("Main is already last")
+    expect(status()).not.toBe(once)
   })
 
   it("closes on Done", () => {
