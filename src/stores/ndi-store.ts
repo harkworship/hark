@@ -69,25 +69,21 @@ async function getStore(): Promise<Store> {
 export function hydrateNdi(): Promise<void> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
-    try {
-      const store = await getStore()
-      const audience = (await store.get("audience")) as Partial<NdiProfile> | undefined
-      const stage = (await store.get("stage")) as Partial<NdiProfile> | undefined
-      useNdiStore.setState({
-        audience: { ...DEFAULT_AUDIENCE, ...audience, enabled: false },
-        stage: { ...DEFAULT_STAGE, ...stage, enabled: false },
-      })
-      useNdiStore.subscribe((state, prev) => {
-        if (state.audience === prev.audience && state.stage === prev.stage) return
-        if (saveTimer) clearTimeout(saveTimer)
-        saveTimer = setTimeout(() => {
-          saveTimer = null
-          pendingSave = pendingSave.then(persist)
-        }, SAVE_DEBOUNCE_MS)
-      })
-    } catch {
-      console.warn("[ndi] Failed to load persisted config, using defaults")
-    }
+    const store = await getStore()
+    const audience = (await store.get("audience")) as Partial<NdiProfile> | undefined
+    const stage = (await store.get("stage")) as Partial<NdiProfile> | undefined
+    useNdiStore.setState({
+      audience: { ...DEFAULT_AUDIENCE, ...audience, enabled: false },
+      stage: { ...DEFAULT_STAGE, ...stage, enabled: false },
+    })
+    useNdiStore.subscribe((state, prev) => {
+      if (state.audience === prev.audience && state.stage === prev.stage) return
+      if (saveTimer) clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => {
+        saveTimer = null
+        pendingSave = pendingSave.then(persist)
+      }, SAVE_DEBOUNCE_MS)
+    })
   })()
   return hydrationPromise
 }

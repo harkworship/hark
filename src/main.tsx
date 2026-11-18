@@ -8,16 +8,7 @@ import App from "./App"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { ThemeProvider } from "@/components/theme-provider"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { hydrateSettings } from "@/stores/settings-store"
-import { hydrateBibleStore, initBiblePersistence } from "@/stores/bible-store"
-import { hydrateBroadcastThemes } from "@/stores/broadcast-store"
-import { hydrateSchedule } from "@/stores/schedule-store"
-import { hydrateMedia } from "@/stores/media-store"
-import { hydratePresentations, hydratePresentationThemes } from "@/stores/presentation-store"
-import { hydrateNdi } from "@/stores/ndi-store"
-import { hydrateOutput } from "@/stores/output-store"
-import { hydrateSongPrefs } from "@/stores/song-store"
-import { initStageSync } from "@/lib/stage-sync"
+import { loadSavedData } from "@/lib/startup"
 import { startEngine } from "@/engine"
 import { notify } from "@/engine/notify"
 
@@ -48,27 +39,12 @@ const root = createRoot(document.getElementById("root")!)
 // Reset the backend to a clean state on boot, then hydrate persisted state.
 invoke("stop_transcription")
   .catch(() => {})
-  .then(() =>
-    Promise.all([
-      hydrateSettings(),
-      hydrateBibleStore(),
-      hydrateBroadcastThemes(),
-      hydrateSchedule(),
-      hydrateMedia(),
-      hydratePresentations(),
-      hydratePresentationThemes(),
-      hydrateNdi(),
-      hydrateOutput(),
-      hydrateSongPrefs(),
-    ]),
-  )
-  .then(() => initBiblePersistence())
-  .then(() => initStageSync())
-  .then(
-    () => null,
-    (e: unknown) => e,
-  )
-  .then((loadError) => {
+  .then(loadSavedData)
+  .catch((e: unknown) => {
+    console.error("[startup] saved data did not finish loading", e)
+    return null
+  })
+  .then((failed) => {
     // Rendered synchronously, so the toaster is listening before the engine
     // starts and a part that fails to start is reported on screen.
     flushSync(() =>
@@ -84,9 +60,12 @@ invoke("stop_transcription")
         </StrictMode>,
       ),
     )
-    if (loadError) {
-      console.error("[startup] saved data did not load", loadError)
-      notify.error("Some saved data did not load", { detail: String(loadError) })
+    if (!failed) {
+      notify.error("Hark did not finish loading saved data")
+    } else if (failed.length > 0) {
+      notify.error("Some saved data did not load", {
+        detail: `Not loaded: ${failed.join(", ")}. These start empty or at their defaults, and changes to them are not saved this session, so the saved copy is kept.`,
+      })
     }
     startEngine((part, e) => {
       console.error(`[engine] ${part} did not start`, e)

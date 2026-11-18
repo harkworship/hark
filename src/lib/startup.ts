@@ -1,0 +1,47 @@
+import { hydrateSettings } from "@/stores/settings-store"
+import { hydrateBibleStore, initBiblePersistence } from "@/stores/bible-store"
+import { hydrateBroadcastThemes } from "@/stores/broadcast-store"
+import { hydrateSchedule } from "@/stores/schedule-store"
+import { hydrateMedia } from "@/stores/media-store"
+import { hydratePresentations, hydratePresentationThemes } from "@/stores/presentation-store"
+import { hydrateNdi } from "@/stores/ndi-store"
+import { hydrateOutput } from "@/stores/output-store"
+import { hydrateSongPrefs } from "@/stores/song-store"
+import { initStageSync } from "@/lib/stage-sync"
+
+const BIBLE = "Bible translation"
+
+/** Each part of the saved data, named as the operator would know it. */
+const PARTS: ReadonlyArray<readonly [string, () => Promise<void>]> = [
+  ["settings", hydrateSettings],
+  [BIBLE, hydrateBibleStore],
+  ["scripture and song themes", hydrateBroadcastThemes],
+  ["schedule", hydrateSchedule],
+  ["media library", hydrateMedia],
+  ["presentations", hydratePresentations],
+  ["presentation themes", hydratePresentationThemes],
+  ["NDI outputs", hydrateNdi],
+  ["output screens", hydrateOutput],
+  ["song display", hydrateSongPrefs],
+]
+
+/**
+ * Load every part of the saved data, then start the services that depend on
+ * it. A part that fails does not stop the others. It keeps its defaults and
+ * does not save this session, so the copy on disk is not overwritten.
+ * Returns the names of the parts that did not load.
+ */
+export async function loadSavedData(): Promise<string[]> {
+  const results = await Promise.allSettled(PARTS.map(([, load]) => load()))
+  const failed: string[] = []
+  results.forEach((result, i) => {
+    if (result.status === "fulfilled") return
+    const name = PARTS[i][0]
+    console.error(`[startup] ${name} did not load`, result.reason)
+    failed.push(name)
+  })
+  // Saving the translation would overwrite the one that failed to load.
+  if (!failed.includes(BIBLE)) await initBiblePersistence()
+  initStageSync()
+  return failed
+}

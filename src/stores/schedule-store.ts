@@ -551,23 +551,19 @@ export function migrateScheduleItems(items: readonly unknown[]): ScheduleItem[] 
 export function hydrateSchedule(): Promise<void> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
-    try {
-      const store = await getScheduleStore()
-      const items = (await store.get("items")) as unknown[] | undefined
-      if (items && Array.isArray(items) && items.length > 0) {
-        useScheduleStore.setState({ items: migrateScheduleItems(items) })
-      }
-      useScheduleStore.subscribe((state, prev) => {
-        if (state.items === prev.items) return
-        if (saveTimer) clearTimeout(saveTimer)
-        saveTimer = setTimeout(() => {
-          saveTimer = null
-          pendingSave = pendingSave.then(() => persistSchedule(useScheduleStore.getState().items))
-        }, SAVE_DEBOUNCE_MS)
-      })
-    } catch {
-      console.warn("[schedule] Failed to load persisted schedule, using empty")
+    const store = await getScheduleStore()
+    const items = (await store.get("items")) as unknown[] | undefined
+    if (items && Array.isArray(items) && items.length > 0) {
+      useScheduleStore.setState({ items: migrateScheduleItems(items) })
     }
+    useScheduleStore.subscribe((state, prev) => {
+      if (state.items === prev.items) return
+      if (saveTimer) clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => {
+        saveTimer = null
+        pendingSave = pendingSave.then(() => persistSchedule(useScheduleStore.getState().items))
+      }, SAVE_DEBOUNCE_MS)
+    })
   })()
   return hydrationPromise
 }

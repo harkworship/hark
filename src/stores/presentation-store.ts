@@ -899,34 +899,30 @@ async function getThemeStore(): Promise<Store> {
 export function hydratePresentations(): Promise<void> {
   if (libHydration) return libHydration
   libHydration = (async () => {
-    try {
-      const store = await getLibStore()
-      const saved = (await store.get("items")) as Presentation[] | undefined
-      if (saved && Array.isArray(saved)) {
-        const ids = new Set(saved.map((p) => p.id))
-        const withSample = ids.has(SAMPLE_PRESENTATION.id) ? saved : [...saved, SAMPLE_PRESENTATION]
-        const migrated = withSample
-          // Migrate decks saved before masters existed.
-          .map((p) => (p.master ? p : { ...p, master: defaultMaster() }))
-          // Rendered-PowerPoint decks store slide PNG paths; recompute their
-          // display URLs from disk (asset URLs aren't persisted, like media).
-          .map(rehydratePptxDeck)
-        usePresentationStore.setState({ items: migrated })
-        // Drop render folders for decks that are no longer in the library.
-        const pptxIds = migrated.filter((p) => p.source?.kind === "pptx").map((p) => p.id)
-        void invoke("cleanup_pptx", { keepIds: pptxIds }).catch(() => {})
-      }
-      usePresentationStore.subscribe((state: ItemsTrigger, prev: ItemsTrigger) => {
-        if (state.items === prev.items) return
-        if (libTimer) clearTimeout(libTimer)
-        libTimer = setTimeout(() => {
-          libTimer = null
-          libPending = libPending.then(() => persistItems(usePresentationStore.getState().items))
-        }, SAVE_DEBOUNCE_MS)
-      })
-    } catch {
-      console.warn("[presentations] Failed to load library, using sample only")
+    const store = await getLibStore()
+    const saved = (await store.get("items")) as Presentation[] | undefined
+    if (saved && Array.isArray(saved)) {
+      const ids = new Set(saved.map((p) => p.id))
+      const withSample = ids.has(SAMPLE_PRESENTATION.id) ? saved : [...saved, SAMPLE_PRESENTATION]
+      const migrated = withSample
+        // Migrate decks saved before masters existed.
+        .map((p) => (p.master ? p : { ...p, master: defaultMaster() }))
+        // Rendered-PowerPoint decks store slide PNG paths; recompute their
+        // display URLs from disk (asset URLs aren't persisted, like media).
+        .map(rehydratePptxDeck)
+      usePresentationStore.setState({ items: migrated })
+      // Drop render folders for decks that are no longer in the library.
+      const pptxIds = migrated.filter((p) => p.source?.kind === "pptx").map((p) => p.id)
+      void invoke("cleanup_pptx", { keepIds: pptxIds }).catch(() => {})
     }
+    usePresentationStore.subscribe((state: ItemsTrigger, prev: ItemsTrigger) => {
+      if (state.items === prev.items) return
+      if (libTimer) clearTimeout(libTimer)
+      libTimer = setTimeout(() => {
+        libTimer = null
+        libPending = libPending.then(() => persistItems(usePresentationStore.getState().items))
+      }, SAVE_DEBOUNCE_MS)
+    })
   })()
   return libHydration
 }
@@ -934,35 +930,31 @@ export function hydratePresentations(): Promise<void> {
 export function hydratePresentationThemes(): Promise<void> {
   if (themeHydration) return themeHydration
   themeHydration = (async () => {
-    try {
-      const store = await getThemeStore()
-      const custom = (await store.get("customThemes")) as PresentationTheme[] | undefined
-      const activeId = (await store.get("activeThemeId")) as string | undefined
-      const defaultId = (await store.get("defaultPresentationThemeId")) as string | undefined
-      const patch: Partial<PresentationState> = {}
-      if (custom && Array.isArray(custom) && custom.length > 0) {
-        patch.themes = [...BUILTIN_PRESENTATION_THEMES, ...custom]
-      }
-      if (activeId) patch.activeThemeId = activeId
-      if (defaultId) patch.defaultPresentationThemeId = defaultId
-      if (Object.keys(patch).length > 0) usePresentationStore.setState(patch)
-
-      usePresentationStore.subscribe((state: ThemesTrigger, prev: ThemesTrigger) => {
-        if (
-          state.themes === prev.themes &&
-          state.activeThemeId === prev.activeThemeId &&
-          state.defaultPresentationThemeId === prev.defaultPresentationThemeId
-        )
-          return
-        if (themeTimer) clearTimeout(themeTimer)
-        themeTimer = setTimeout(() => {
-          themeTimer = null
-          themePending = themePending.then(() => persistThemes(usePresentationStore.getState()))
-        }, SAVE_DEBOUNCE_MS)
-      })
-    } catch {
-      console.warn("[presentations] Failed to load themes, using built-ins")
+    const store = await getThemeStore()
+    const custom = (await store.get("customThemes")) as PresentationTheme[] | undefined
+    const activeId = (await store.get("activeThemeId")) as string | undefined
+    const defaultId = (await store.get("defaultPresentationThemeId")) as string | undefined
+    const patch: Partial<PresentationState> = {}
+    if (custom && Array.isArray(custom) && custom.length > 0) {
+      patch.themes = [...BUILTIN_PRESENTATION_THEMES, ...custom]
     }
+    if (activeId) patch.activeThemeId = activeId
+    if (defaultId) patch.defaultPresentationThemeId = defaultId
+    if (Object.keys(patch).length > 0) usePresentationStore.setState(patch)
+
+    usePresentationStore.subscribe((state: ThemesTrigger, prev: ThemesTrigger) => {
+      if (
+        state.themes === prev.themes &&
+        state.activeThemeId === prev.activeThemeId &&
+        state.defaultPresentationThemeId === prev.defaultPresentationThemeId
+      )
+        return
+      if (themeTimer) clearTimeout(themeTimer)
+      themeTimer = setTimeout(() => {
+        themeTimer = null
+        themePending = themePending.then(() => persistThemes(usePresentationStore.getState()))
+      }, SAVE_DEBOUNCE_MS)
+    })
   })()
   return themeHydration
 }

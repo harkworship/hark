@@ -1,0 +1,74 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+const { mockLoad, mockInvoke, broken } = vi.hoisted(() => ({
+  mockLoad: vi.fn(),
+  mockInvoke: vi.fn(),
+  broken: new Set<string>(),
+}))
+
+vi.mock("@tauri-apps/plugin-store", () => ({ load: mockLoad }))
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: mockInvoke,
+  convertFileSrc: (path: string) => path,
+}))
+vi.mock("@tauri-apps/api/window", () => ({ availableMonitors: () => Promise.resolve([]) }))
+
+/** Saved values by file and key. A file in `broken` fails to open. */
+const saved: Record<string, Record<string, unknown>> = {
+  "settings.json": { gain: 1.7 },
+  "schedule.json": { items: [] },
+}
+
+async function start() {
+  vi.resetModules()
+  const { loadSavedData } = await import("./startup")
+  const { useSettingsStore } = await import("@/stores/settings-store")
+  return { failed: await loadSavedData(), settings: useSettingsStore }
+}
+
+const opened = (file: string) => mockLoad.mock.calls.filter(([name]) => name === file).length
+
+beforeEach(() => {
+  broken.clear()
+  mockInvoke.mockReset().mockResolvedValue(undefined)
+  mockLoad.mockReset().mockImplementation((file: string) => {
+    if (broken.has(file)) return Promise.reject(new Error(`${file} is unreadable`))
+    const values = saved[file] ?? {}
+    return Promise.resolve({
+      get: (key: string) => Promise.resolve(values[key]),
+      set: () => Promise.resolve(),
+      save: () => Promise.resolve(),
+    })
+  })
+  vi.spyOn(console, "error").mockImplementation(() => {})
+})
+
+// Each test imports every store fresh, which is slow on a busy machine.
+describe("loadSavedData", { timeout: 30_000 }, () => {
+  it("names a schedule that did not load and still loads and starts the rest", async () => {
+    broken.add("schedule.json")
+
+    const { failed, settings } = await start()
+
+    expect(failed).toEqual(["schedule"])
+    expect(settings.getState().gain).toBe(1.7)
+    // Bible persistence opened its own handle, and stage sync pushed once.
+    expect(opened("bible.json")).toBe(2)
+    expect(mockInvoke).toHaveBeenCalledWith("set_stage_data", expect.anything())
+  })
+
+  it("does not start saving the translation when it did not load", async () => {
+    broken.add("bible.json")
+
+    const { failed } = await start()
+
+    expect(failed).toEqual(["Bible translation"])
+    expect(opened("bible.json")).toBe(1)
+    expect(mockInvoke).toHaveBeenCalledWith("set_stage_data", expect.anything())
+  })
+
+  it("reports nothing when everything loads", async () => {
+    const { failed } = await start()
+    expect(failed).toEqual([])
+  })
+})

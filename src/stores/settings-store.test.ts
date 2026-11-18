@@ -121,19 +121,13 @@ describe("settings store", () => {
     expect(mockSave).toHaveBeenCalledTimes(1)
   })
 
-  it("hydrate handles load rejection gracefully", async () => {
+  it("hydrate rejects on a load failure and keeps the defaults", async () => {
     mockLoad.mockRejectedValue(new Error("store not available"))
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
 
     const { hydrateSettings, useSettingsStore } = await import("./settings-store")
-    await expect(hydrateSettings()).resolves.toBeUndefined()
+    await expect(hydrateSettings()).rejects.toThrow("store not available")
 
-    // Defaults preserved
     expect(useSettingsStore.getState().gain).toBe(1.0)
-    expect(warnSpy).toHaveBeenCalledWith(
-      "[settings] Failed to load persisted state, using defaults",
-    )
-    warnSpy.mockRestore()
   })
 
   it("persist handles save rejection gracefully", async () => {

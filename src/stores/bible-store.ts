@@ -68,18 +68,14 @@ export const useBibleStore = create<BibleState>((set) => ({
 
 /** Load persisted activeTranslationId from disk into Zustand, then sync to Rust backend. */
 export async function hydrateBibleStore(): Promise<void> {
-  try {
-    const store = await load("bible.json", { autoSave: false, defaults: {} })
-    const value = await store.get<number>("activeTranslationId")
-    if (typeof value === "number") {
-      useBibleStore.getState().setActiveTranslation(value)
-    }
-    await invoke("set_active_translation", {
-      translationId: useBibleStore.getState().activeTranslationId,
-    })
-  } catch {
-    console.warn("[bible] Failed to hydrate bible store, using defaults")
+  const store = await load("bible.json", { autoSave: false, defaults: {} })
+  const value = await store.get<number>("activeTranslationId")
+  if (typeof value === "number") {
+    useBibleStore.getState().setActiveTranslation(value)
   }
+  await invoke("set_active_translation", {
+    translationId: useBibleStore.getState().activeTranslationId,
+  })
 }
 
 /** Subscribe to activeTranslationId changes and persist to disk with debounce. */

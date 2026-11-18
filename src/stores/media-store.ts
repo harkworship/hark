@@ -75,27 +75,23 @@ async function getMediaStore(): Promise<Store> {
 export function hydrateMedia(): Promise<void> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
-    try {
-      const store = await getMediaStore()
-      const saved = (await store.get("items")) as PersistedMedia[] | undefined
-      if (saved && Array.isArray(saved) && saved.length > 0) {
-        const items: MediaItem[] = saved.map((m) => ({
-          ...m,
-          src: convertFileSrc(m.path),
-        }))
-        useMediaStore.setState({ items })
-      }
-      useMediaStore.subscribe((state, prev) => {
-        if (state.items === prev.items) return
-        if (saveTimer) clearTimeout(saveTimer)
-        saveTimer = setTimeout(() => {
-          saveTimer = null
-          pendingSave = pendingSave.then(() => persistMedia(useMediaStore.getState().items))
-        }, SAVE_DEBOUNCE_MS)
-      })
-    } catch {
-      console.warn("[media] Failed to load persisted media library, using empty")
+    const store = await getMediaStore()
+    const saved = (await store.get("items")) as PersistedMedia[] | undefined
+    if (saved && Array.isArray(saved) && saved.length > 0) {
+      const items: MediaItem[] = saved.map((m) => ({
+        ...m,
+        src: convertFileSrc(m.path),
+      }))
+      useMediaStore.setState({ items })
     }
+    useMediaStore.subscribe((state, prev) => {
+      if (state.items === prev.items) return
+      if (saveTimer) clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => {
+        saveTimer = null
+        pendingSave = pendingSave.then(() => persistMedia(useMediaStore.getState().items))
+      }, SAVE_DEBOUNCE_MS)
+    })
   })()
   return hydrationPromise
 }

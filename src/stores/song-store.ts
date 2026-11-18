@@ -64,19 +64,15 @@ let hydrated = false
 export async function hydrateSongPrefs(): Promise<void> {
   if (hydrated) return
   hydrated = true
-  try {
-    songStore = await load("songs.json", { autoSave: false, defaults: {} })
-    const saved = await songStore.get<HymnDisplayMode>("displayMode")
-    if (saved === "primary" || saved === "secondary" || saved === "both") {
-      useSongStore.setState({ displayMode: saved })
-    }
-    useSongStore.subscribe((state, prev) => {
-      if (state.displayMode === prev.displayMode) return
-      void Promise.resolve(songStore?.set("displayMode", state.displayMode)).then(() =>
-        songStore?.save(),
-      )
-    })
-  } catch {
-    console.warn("[songs] Failed to hydrate song preferences")
+  songStore = await load("songs.json", { autoSave: false, defaults: {} })
+  const saved = await songStore.get<HymnDisplayMode>("displayMode")
+  if (saved === "primary" || saved === "secondary" || saved === "both") {
+    useSongStore.setState({ displayMode: saved })
   }
+  useSongStore.subscribe((state, prev) => {
+    if (state.displayMode === prev.displayMode) return
+    void Promise.resolve(songStore?.set("displayMode", state.displayMode)).then(() =>
+      songStore?.save(),
+    )
+  })
 }

@@ -129,43 +129,39 @@ async function getStore(): Promise<Store> {
 export function hydrateSettings(): Promise<void> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
-    try {
-      const store = await getStore()
-      const patch: Partial<SettingsState> = {}
-      for (const key of PERSISTED_KEYS) {
-        const value = await store.get(key)
-        if (value !== undefined && value !== null) {
-          ;(patch as Record<string, unknown>)[key] = value
-        }
+    const store = await getStore()
+    const patch: Partial<SettingsState> = {}
+    for (const key of PERSISTED_KEYS) {
+      const value = await store.get(key)
+      if (value !== undefined && value !== null) {
+        ;(patch as Record<string, unknown>)[key] = value
       }
-      if (Object.keys(patch).length > 0) {
-        useSettingsStore.setState(patch)
-      }
-
-      // Sync number_hymnal to the Rust backend after hydration.
-      void invoke("set_number_hymnal", {
-        slug: useSettingsStore.getState().numberHymnal,
-      })
-
-      // Sync the AI-acceleration preference to the Rust backend after hydration.
-      void invoke("set_ai_acceleration", {
-        mode: useSettingsStore.getState().aiAcceleration,
-      })
-
-      // Attach only after successful hydration so as not to overwrite disk with defaults.
-      // Debounce writes, so a dragged slider (e.g. gain) coalesces into a single disk write.
-      useSettingsStore.subscribe((state, prevState) => {
-        const changed = PERSISTED_KEYS.some((k) => state[k] !== prevState[k])
-        if (!changed) return
-        if (saveTimer) clearTimeout(saveTimer)
-        saveTimer = setTimeout(() => {
-          saveTimer = null
-          pendingSave = pendingSave.then(() => persistAll(useSettingsStore.getState()))
-        }, SAVE_DEBOUNCE_MS)
-      })
-    } catch {
-      console.warn("[settings] Failed to load persisted state, using defaults")
     }
+    if (Object.keys(patch).length > 0) {
+      useSettingsStore.setState(patch)
+    }
+
+    // Sync number_hymnal to the Rust backend after hydration.
+    void invoke("set_number_hymnal", {
+      slug: useSettingsStore.getState().numberHymnal,
+    })
+
+    // Sync the AI-acceleration preference to the Rust backend after hydration.
+    void invoke("set_ai_acceleration", {
+      mode: useSettingsStore.getState().aiAcceleration,
+    })
+
+    // Attach only after successful hydration so as not to overwrite disk with defaults.
+    // Debounce writes, so a dragged slider (e.g. gain) coalesces into a single disk write.
+    useSettingsStore.subscribe((state, prevState) => {
+      const changed = PERSISTED_KEYS.some((k) => state[k] !== prevState[k])
+      if (!changed) return
+      if (saveTimer) clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => {
+        saveTimer = null
+        pendingSave = pendingSave.then(() => persistAll(useSettingsStore.getState()))
+      }, SAVE_DEBOUNCE_MS)
+    })
   })()
   return hydrationPromise
 }

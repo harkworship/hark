@@ -45,37 +45,33 @@ let hydrated = false
 export async function hydrateOutput(): Promise<void> {
   if (hydrated) return
   hydrated = true
-  try {
-    outStore = await load("output.json", { autoSave: false, defaults: {} })
-    const saved = await outStore.get<number>("monitorIndex")
-    const savedStage = await outStore.get<number>("stageMonitorIndex")
-    if (typeof saved === "number") {
-      useOutputStore.setState({ monitorIndex: saved })
-    } else {
-      // First run: target a secondary screen if present, so the output doesn't
-      // cover the operator's main screen. Primary is the one at (0,0).
-      const monitors = await availableMonitors()
-      if (monitors.length > 1) {
-        const primaryIdx = monitors.findIndex((m) => m.position.x === 0 && m.position.y === 0)
-        const secondaryIdx = monitors.findIndex((_, i) => i !== primaryIdx)
-        if (secondaryIdx >= 0) useOutputStore.setState({ monitorIndex: secondaryIdx })
-      }
+  outStore = await load("output.json", { autoSave: false, defaults: {} })
+  const saved = await outStore.get<number>("monitorIndex")
+  const savedStage = await outStore.get<number>("stageMonitorIndex")
+  if (typeof saved === "number") {
+    useOutputStore.setState({ monitorIndex: saved })
+  } else {
+    // First run: target a secondary screen if present, so the output doesn't
+    // cover the operator's main screen. Primary is the one at (0,0).
+    const monitors = await availableMonitors()
+    if (monitors.length > 1) {
+      const primaryIdx = monitors.findIndex((m) => m.position.x === 0 && m.position.y === 0)
+      const secondaryIdx = monitors.findIndex((_, i) => i !== primaryIdx)
+      if (secondaryIdx >= 0) useOutputStore.setState({ monitorIndex: secondaryIdx })
     }
-    if (typeof savedStage === "number") {
-      useOutputStore.setState({ stageMonitorIndex: savedStage })
-    }
-    useOutputStore.subscribe((state, prev) => {
-      if (
-        state.monitorIndex === prev.monitorIndex &&
-        state.stageMonitorIndex === prev.stageMonitorIndex
-      )
-        return
-      void Promise.all([
-        outStore?.set("monitorIndex", state.monitorIndex),
-        outStore?.set("stageMonitorIndex", state.stageMonitorIndex),
-      ]).then(() => outStore?.save())
-    })
-  } catch {
-    console.warn("[output] Failed to hydrate output preferences")
   }
+  if (typeof savedStage === "number") {
+    useOutputStore.setState({ stageMonitorIndex: savedStage })
+  }
+  useOutputStore.subscribe((state, prev) => {
+    if (
+      state.monitorIndex === prev.monitorIndex &&
+      state.stageMonitorIndex === prev.stageMonitorIndex
+    )
+      return
+    void Promise.all([
+      outStore?.set("monitorIndex", state.monitorIndex),
+      outStore?.set("stageMonitorIndex", state.stageMonitorIndex),
+    ]).then(() => outStore?.save())
+  })
 }

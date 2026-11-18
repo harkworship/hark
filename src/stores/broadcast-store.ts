@@ -714,47 +714,43 @@ async function getThemeStore(): Promise<Store> {
 export function hydrateBroadcastThemes(): Promise<void> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
-    try {
-      const store = await getThemeStore()
-      const customThemes = (await store.get("customThemes")) as BroadcastTheme[] | undefined
-      const scriptureId = (await store.get("scriptureThemeId")) as string | undefined
-      const songId = (await store.get("songThemeId")) as string | undefined
-      // Older saves had one active theme. It seeds both per-type defaults.
-      const legacyId = (await store.get("activeThemeId")) as string | undefined
+    const store = await getThemeStore()
+    const customThemes = (await store.get("customThemes")) as BroadcastTheme[] | undefined
+    const scriptureId = (await store.get("scriptureThemeId")) as string | undefined
+    const songId = (await store.get("songThemeId")) as string | undefined
+    // Older saves had one active theme. It seeds both per-type defaults.
+    const legacyId = (await store.get("activeThemeId")) as string | undefined
 
-      const patch: Partial<BroadcastState> = {}
-      if (customThemes && Array.isArray(customThemes) && customThemes.length > 0) {
-        // Older saves stored the transition as `{type:"scale", duration}`.
-        // Coerce it into the current TransitionSpec shape.
-        const migrated = customThemes.map((t) => ({
-          ...t,
-          transition: normalizeLegacyTransition(t.transition),
-        }))
-        patch.themes = [...BUILTIN_THEMES, ...migrated]
-      }
-      if (scriptureId ?? legacyId) patch.scriptureThemeId = (scriptureId ?? legacyId)!
-      if (songId ?? legacyId) patch.songThemeId = (songId ?? legacyId)!
-
-      if (Object.keys(patch).length > 0) {
-        useBroadcastStore.setState(patch)
-      }
-
-      // Save on change, debounced.
-      useBroadcastStore.subscribe((state, prevState) => {
-        const changed =
-          state.themes !== prevState.themes ||
-          state.scriptureThemeId !== prevState.scriptureThemeId ||
-          state.songThemeId !== prevState.songThemeId
-        if (!changed) return
-        if (saveTimer) clearTimeout(saveTimer)
-        saveTimer = setTimeout(() => {
-          saveTimer = null
-          pendingSave = pendingSave.then(() => persistBroadcastThemes(useBroadcastStore.getState()))
-        }, SAVE_DEBOUNCE_MS)
-      })
-    } catch {
-      console.warn("[broadcast] Failed to load persisted themes, using defaults")
+    const patch: Partial<BroadcastState> = {}
+    if (customThemes && Array.isArray(customThemes) && customThemes.length > 0) {
+      // Older saves stored the transition as `{type:"scale", duration}`.
+      // Coerce it into the current TransitionSpec shape.
+      const migrated = customThemes.map((t) => ({
+        ...t,
+        transition: normalizeLegacyTransition(t.transition),
+      }))
+      patch.themes = [...BUILTIN_THEMES, ...migrated]
     }
+    if (scriptureId ?? legacyId) patch.scriptureThemeId = (scriptureId ?? legacyId)!
+    if (songId ?? legacyId) patch.songThemeId = (songId ?? legacyId)!
+
+    if (Object.keys(patch).length > 0) {
+      useBroadcastStore.setState(patch)
+    }
+
+    // Save on change, debounced.
+    useBroadcastStore.subscribe((state, prevState) => {
+      const changed =
+        state.themes !== prevState.themes ||
+        state.scriptureThemeId !== prevState.scriptureThemeId ||
+        state.songThemeId !== prevState.songThemeId
+      if (!changed) return
+      if (saveTimer) clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => {
+        saveTimer = null
+        pendingSave = pendingSave.then(() => persistBroadcastThemes(useBroadcastStore.getState()))
+      }, SAVE_DEBOUNCE_MS)
+    })
   })()
   return hydrationPromise
 }

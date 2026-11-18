@@ -77,15 +77,12 @@ describe("bible store persistence", () => {
       })
     })
 
-    it("handles load rejection gracefully without throwing", async () => {
+    it("rejects when the saved translation cannot load, so startup can report it", async () => {
       mockLoad.mockRejectedValue(new Error("store not available"))
-      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
-      const { hydrateBibleStore } = await import("./bible-store")
+      const { hydrateBibleStore, useBibleStore } = await import("./bible-store")
 
-      await hydrateBibleStore()
-
-      expect(warnSpy).toHaveBeenCalledWith("[bible] Failed to hydrate bible store, using defaults")
-      warnSpy.mockRestore()
+      await expect(hydrateBibleStore()).rejects.toThrow("store not available")
+      expect(useBibleStore.getState().activeTranslationId).toBe(1)
     })
   })
 
