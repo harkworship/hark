@@ -242,6 +242,7 @@ describe("Theme Studio", () => {
       // A trial can't be saved.
       expect(saveButton()).toHaveProperty("disabled", true)
       expect(studio().textContent).toContain("Use or go back first")
+      expect(studio().textContent).toContain("Trial not saved")
 
       click(get("button", "Go back"))
       await frames()

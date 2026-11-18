@@ -480,7 +480,7 @@ export function ThemeStudio() {
             canRedo={canRedo}
             onUndo={undo}
             onRedo={redo}
-            saveState={dirty ? "unsaved" : "saved"}
+            saveState={previewing ? "trial" : dirty ? "unsaved" : "saved"}
             onDone={save}
             doneLabel="Save theme"
             doneDisabledReason={doneWhy}
