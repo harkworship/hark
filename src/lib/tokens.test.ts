@@ -116,6 +116,9 @@ const EDGES: [string, string][] = [
   // On-air rows and tiles, and the cued row beside them.
   ["color-live", "mono-surface-card"],
   ["color-sel-edge/50", "mono-surface-card"],
+  // The scrollbar thumb is often the only sign of where a long list is.
+  ["mono-scroll-thumb", "mono-surface-card"],
+  ["mono-scroll-thumb", "mono-canvas"],
 ]
 
 describe.each(["light", "booth"] as const)("Mono tokens in %s", (mode) => {
@@ -152,6 +155,16 @@ describe("Mono focus", () => {
 describe("Mono native chrome", () => {
   it("draws scrollbars, spinners and select popups dark", () => {
     expect(css).toMatch(/html \{[^}]*color-scheme: dark;/)
+    expect(css).toMatch(/html \{[^}]*scrollbar-color: var\(--mono-scroll-thumb\) transparent;/)
+  })
+
+  it("edges unselected segment buttons with control-line, not the hairline border", () => {
+    const dir = join(here, "../components")
+    for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+      if (!file.endsWith(".tsx")) continue
+      const src = readFileSync(join(dir, file), "utf8")
+      expect(src, file).not.toMatch(/"border-border text-muted-foreground/)
+    }
   })
 
   it("never edges a control with the --input fill, which is under 3:1 on a card", () => {

@@ -163,6 +163,7 @@
   --mono-control-dark: #1c1c1c;
   --mono-control-dark-hover: #2a2a2a;
   --mono-control-dark-border: #ffffff14;
+  --mono-scroll-thumb: #6e6e6e;
   --mono-control-ghost: #ffffff3d;
   --mono-control-white: #ededed;
   --mono-text-primary: #f5f5f5;
@@ -208,6 +209,7 @@
   --mono-text-on-canvas-muted: #999999;
   --mono-border-card: #ffffff3d;
   --mono-control-dark-border: #ffffff3d;
+  --mono-scroll-thumb: #999999;
   --mono-selection-fill: #bdbdbd;
   --mono-selection-stroke: #ededed;
 }
@@ -222,7 +224,7 @@
     @apply font-sans;
     color-scheme: dark;
     scrollbar-width: thin;
-    scrollbar-color: #ffffff29 transparent;
+    scrollbar-color: var(--mono-scroll-thumb) transparent;
   }
   body {
     @apply bg-background text-text antialiased;

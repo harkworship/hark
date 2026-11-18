@@ -71,6 +71,14 @@ describe("Button", () => {
     expect(leadingIcon(el)).not.toBeNull()
   })
 
+  it("keeps text and numbers in one run so their spaces survive the flex gap", () => {
+    const n = 3
+    const el = render(<Button>Add {n} verses</Button>)
+    const spans = el.querySelectorAll("button > span")
+    expect(spans).toHaveLength(1)
+    expect(spans[0].textContent).toBe("Add 3 verses")
+  })
+
   it("gives outline circles the 3:1 control edge", () => {
     const el = render(
       <Button variant="outline" size="icon">

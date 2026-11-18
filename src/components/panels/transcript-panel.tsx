@@ -125,12 +125,12 @@ export function TranscriptPanel() {
             const distFromEnd = segments.length - 1 - idx
             const opacity =
               distFromEnd === 0
-                ? "text-foreground/80"
+                ? "text-text"
                 : distFromEnd === 1
-                  ? "text-foreground/60"
+                  ? "text-text-2"
                   : distFromEnd <= 3
-                    ? "text-foreground/40"
-                    : "text-foreground/25"
+                    ? "text-text-3"
+                    : "text-text-dim"
             return (
               <p
                 key={seg.id}

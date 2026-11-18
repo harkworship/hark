@@ -25,7 +25,7 @@ export function SlideList() {
             "flex-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors",
             !masterMode
               ? "border-sel-edge bg-sel text-sel-text"
-              : "border-border text-muted-foreground hover:text-foreground",
+              : "border-control-line text-muted-foreground hover:text-foreground",
           )}
         >
           Slides
@@ -37,7 +37,7 @@ export function SlideList() {
             "flex-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors",
             masterMode
               ? "border-sel-edge bg-sel text-sel-text"
-              : "border-border text-muted-foreground hover:text-foreground",
+              : "border-control-line text-muted-foreground hover:text-foreground",
           )}
         >
           Master

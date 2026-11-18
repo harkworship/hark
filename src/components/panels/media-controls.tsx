@@ -193,7 +193,7 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
                 "rounded border px-2 py-1 text-[0.625rem] font-medium transition-colors",
                 media.fit === f.value
                   ? "border-sel-edge bg-sel text-sel-text"
-                  : "border-border text-muted-foreground hover:text-foreground",
+                  : "border-control-line text-muted-foreground hover:text-foreground",
               )}
             >
               {f.label}
@@ -216,7 +216,7 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
                     "rounded border px-2 py-1 text-[0.625rem] font-medium transition-colors",
                     (media.onEnd ?? "hold") === o.value
                       ? "border-sel-edge bg-sel text-sel-text"
-                      : "border-border text-muted-foreground hover:text-foreground",
+                      : "border-control-line text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {o.label}

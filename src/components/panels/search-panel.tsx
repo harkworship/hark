@@ -576,7 +576,7 @@ export function SearchPanel() {
               "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
               activeTab === "book"
                 ? "border-sel-edge bg-sel text-sel-text"
-                : "border-border text-muted-foreground hover:text-foreground",
+                : "border-control-line text-muted-foreground hover:text-foreground",
             )}
           >
             <BookOpenIcon

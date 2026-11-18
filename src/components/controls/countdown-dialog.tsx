@@ -90,7 +90,7 @@ export function CountdownDialog({
                     "rounded border px-2 py-1 text-[0.6875rem] font-medium transition-colors",
                     onZero === o.value
                       ? "border-sel-edge bg-sel text-sel-text"
-                      : "border-border text-muted-foreground hover:text-foreground",
+                      : "border-control-line text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {o.label}

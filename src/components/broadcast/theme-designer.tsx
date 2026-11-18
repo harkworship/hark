@@ -72,7 +72,7 @@ export function ThemeDesigner() {
                   className={cn(
                     "rounded px-3 py-1 text-sm font-medium transition-colors",
                     designerTab === t.id
-                      ? "bg-primary text-primary-foreground"
+                      ? "bg-sel text-sel-text"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
