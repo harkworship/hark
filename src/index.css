@@ -46,6 +46,9 @@
   --color-chalk: var(--mono-control-white);
   --color-wash: #ffffff1f;
   --color-field-edge: #a3a3a3;
+  /* Edges of checkboxes, radios, switches and slider tracks: 3:1 or more
+     against cards and dark controls. */
+  --color-control-line: #6e6e6e;
   --color-off: #6e6e6e;
   --color-ink: #0b0b0b;
   --color-text: var(--mono-text-primary);
@@ -59,7 +62,8 @@
   --color-live: #ff3b30;
   --color-live-hover: #ff6259;
   --color-live-pressed: #e0281e;
-  --color-on-live: #ffffff;
+  /* Ink, not white: white on live red is only 3.5:1. */
+  --color-on-live: #0b0b0b;
   --color-action: #38d6ff;
   --color-action-hover: #5cddff;
   --color-action-pressed: #12b4e0;
@@ -160,7 +164,6 @@
   --mono-selection-stroke: #ededed;
   --mono-selection-text: #0b0b0b;
   --mono-selection-text-muted: #3a3a3a;
-  --mono-mark-shade: #00000080;
 
   --background: #0b0b0b;
   --foreground: #f5f5f5;
@@ -180,7 +183,7 @@
   --destructive: #ffb020;
   --border: #ffffff14;
   --input: #ffffff1f;
-  --ring: #38d6ff;
+  --ring: #f5f5f5;
   --radius: 0.875rem;
 }
 
@@ -193,7 +196,6 @@
   --mono-control-dark-border: #ffffff3d;
   --mono-selection-fill: #bdbdbd;
   --mono-selection-stroke: #ededed;
-  --mono-mark-shade: #00000000;
 }
 
 @layer base {
@@ -202,19 +204,27 @@
   }
   html {
     @apply font-sans;
-    letter-spacing: -0.01em;
   }
   body {
-    /* Text sits on black cards in both modes. Words placed straight on
-           the canvas use text-on-canvas. */
-    @apply bg-canvas text-text antialiased;
+    @apply bg-background text-text antialiased;
   }
+  /* The operator window (index.html) sits on the Mono canvas. The output and
+     stage windows keep a black body and their themes' own spacing. Text sits
+     on black cards in both modes; words placed straight on the canvas use
+     text-on-canvas. */
+  html.operator {
+    letter-spacing: -0.01em;
+  }
+  html.operator body {
+    @apply bg-canvas;
+  }
+  /* One focus look everywhere: chalk. Controls draw it as shadow-focus. */
   :focus-visible {
-    outline: 2px solid var(--color-action);
+    outline: 2px solid var(--color-chalk);
     outline-offset: 2px;
   }
   /* Native checkboxes take the Mono look with no JS: a 20px box, Glacier
-       with an ink mark when checked or mixed. */
+     with an ink mark when checked or mixed. */
   input[type="checkbox"] {
     appearance: none;
     display: inline-grid;
@@ -222,9 +232,10 @@
     flex-shrink: 0;
     width: 20px;
     height: 20px;
-    margin: 0;
+    /* 2px of space on each side keeps the target at 24px. */
+    margin: 2px;
     border-radius: 6px;
-    border: 1.5px solid var(--color-wash);
+    border: 1.5px solid var(--color-control-line);
     background: var(--color-control);
     cursor: pointer;
   }

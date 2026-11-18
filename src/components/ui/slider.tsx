@@ -3,7 +3,10 @@ import { Slider as SliderPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 
-/** Mono slider (Figma 77:3336): 4px track, Glacier fill and a 20px thumb. */
+/**
+ * Mono slider (Figma 77:3336): 4px track, Glacier fill and a 20px thumb whose
+ * hit area reaches 28px.
+ */
 function Slider({
   className,
   defaultValue,
@@ -33,7 +36,7 @@ function Slider({
     >
       <SliderPrimitive.Track
         data-slot="slider-track"
-        className="relative grow overflow-hidden rounded-[2px] bg-inset group-hover/slider:bg-wash data-horizontal:h-1 data-horizontal:w-full data-vertical:h-full data-vertical:w-1"
+        className="relative grow overflow-hidden rounded-[2px] bg-control-line group-hover/slider:bg-text-dim data-horizontal:h-1 data-horizontal:w-full data-vertical:h-full data-vertical:w-1"
       >
         <SliderPrimitive.Range
           data-slot="slider-range"
@@ -44,7 +47,7 @@ function Slider({
         <SliderPrimitive.Thumb
           data-slot="slider-thumb"
           key={index}
-          className="block size-5 shrink-0 cursor-grab rounded-full bg-action transition-colors outline-none group-hover/slider:bg-action-hover focus-visible:shadow-focus active:cursor-grabbing disabled:pointer-events-none"
+          className="relative block size-5 shrink-0 cursor-grab rounded-full bg-action transition-colors outline-none group-hover/slider:bg-action-hover after:absolute after:-inset-1 after:rounded-full focus-visible:shadow-focus active:cursor-grabbing disabled:pointer-events-none"
         />
       ))}
     </SliderPrimitive.Root>

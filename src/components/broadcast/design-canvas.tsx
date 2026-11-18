@@ -593,7 +593,7 @@ export function DesignCanvas() {
               const id = selectedOverlayId(useBroadcastStore.getState().selectedElement)
               if (id) useBroadcastStore.getState().deleteOverlay(id)
             }}
-            className="text-muted-foreground hover:text-red-400"
+            className="text-muted-foreground hover:text-warning"
           >
             <Trash2Icon className="size-3.5" />
           </Button>

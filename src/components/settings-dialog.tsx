@@ -764,7 +764,7 @@ function RemoteControlSection() {
             {oscStatus.running ? "Stop" : "Start"}
           </Button>
         </div>
-        {oscError && <p className="text-[0.625rem] text-red-500">{oscError}</p>}
+        {oscError && <p className="text-[0.625rem] text-warning">{oscError}</p>}
         {oscStatus.running && oscStatus.port && (
           <p className="text-[0.625rem] text-muted-foreground">
             Listening on UDP port {oscStatus.port}
@@ -801,7 +801,7 @@ function RemoteControlSection() {
             {httpStatus.running ? "Stop" : "Start"}
           </Button>
         </div>
-        {httpError && <p className="text-[0.625rem] text-red-500">{httpError}</p>}
+        {httpError && <p className="text-[0.625rem] text-warning">{httpError}</p>}
         {httpStatus.running && httpStatus.port && (
           <p className="text-[0.625rem] text-muted-foreground">
             Serving on http://localhost:{httpStatus.port}/api/v1/

@@ -423,7 +423,7 @@ function Actions({
       <Button
         variant="ghost"
         size="icon-xs"
-        className="size-5 shrink-0 opacity-0 group-hover:opacity-100 hover:text-red-400"
+        className="size-5 shrink-0 opacity-0 group-hover:opacity-100 hover:text-warning"
         title="Remove from library"
         onClick={(e) => {
           e.stopPropagation()
