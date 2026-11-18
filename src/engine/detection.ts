@@ -6,8 +6,8 @@ import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
 import type { DetectionResult, ReadingAdvance, Song, SongDetectionResult, Verse } from "@/types"
-import { all, on } from "./tauri"
-import { transcription } from "./transcription"
+import { all } from "./tauri"
+import { onSession, transcription } from "./transcription"
 
 /**
  * Counts batches that can stage something as they arrive. Lookups finish out
@@ -209,29 +209,17 @@ function handleReadingAdvance(advance: ReadingAdvance): void {
   if (useSettingsStore.getState().autoTake) scheduleActions.commitLive()
 }
 
-/**
- * Listen for a detection from the running transcription. The backend tags
- * each one with the session it was heard in, and an event can still reach
- * the webview after that session stopped, so any other session is dropped
- * before it touches a store.
- */
-function onDetection<T>(event: string, handler: (data: T) => void): () => void {
-  return on<{ session: number; data: T }>(event, ({ session, data }) => {
-    if (session === transcription.session()) handler(data)
-  })
-}
-
 /** Verse, song and reading-mode detections from the backend. */
 export function startDetectionEvents(): () => void {
   return all([
-    onDetection<DetectionResult[]>("verse_detections", (detections) => {
+    onSession<DetectionResult[]>("verse_detections", (detections) => {
       useDetectionStore.getState().addDetections(detections)
       void handleDetections(detections)
     }),
-    onDetection<SongDetectionResult[]>("song_detections", (detections) => {
+    onSession<SongDetectionResult[]>("song_detections", (detections) => {
       useSongDetectionStore.getState().addSongDetections(detections)
       void handleSongDetections(detections)
     }),
-    onDetection<ReadingAdvance>("reading_mode_verse", handleReadingAdvance),
+    onSession<ReadingAdvance>("reading_mode_verse", handleReadingAdvance),
   ])
 }

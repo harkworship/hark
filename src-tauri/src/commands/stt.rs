@@ -1,9 +1,10 @@
 #![expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
+use hark_detection::{ChapterChange, ReadingAdvance, ReadingMode};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::events::{
@@ -122,9 +123,10 @@ struct Live {
     session: u64,
 }
 
-/// A detection event's payload with the session it was heard in. An event
-/// can still be on its way to the webview when that session stops, so the
-/// frontend checks the id before it acts.
+/// An event's payload with the session it came from. An event can still be on
+/// its way to the webview when that session stops, even after the next one
+/// starts, so the frontend checks the id before it acts. Lifecycle,
+/// transcript and detection events all carry it.
 #[derive(Clone, serde::Serialize)]
 struct Tagged<T> {
     session: u64,
@@ -140,8 +142,8 @@ struct Tagged<T> {
 /// 4. Emits `transcript_partial` and `transcript_final` for incoming transcripts.
 /// 5. Runs detection on final transcripts and emits `verse_detections`.
 ///
-/// `session` is the frontend's id for this start. Detection events carry it,
-/// so one that arrives after a stop is dropped there.
+/// `session` is the frontend's id for this start. Every event from this
+/// session carries it, so one that arrives after a stop is dropped there.
 #[expect(clippy::too_many_lines, reason = "pipeline setup is inherently complex")]
 #[expect(
     clippy::too_many_arguments,
@@ -182,6 +184,11 @@ pub async fn start_transcription(
 
     // Releases the reservation if setup returns early with an error.
     let reservation = Reservation::new(&stt_active, &audio_active);
+
+    // Each session starts with no reading cursor. The last session's flag is
+    // already clear, so its workers can no longer move the cursor (see
+    // `reading_if_live`), and whatever they moved before is dropped here.
+    reset_reading(app.state::<Mutex<ReadingMode>>().inner());
 
     let provider_name = provider.as_deref().unwrap_or("deepgram");
 
@@ -341,7 +348,7 @@ pub async fn start_transcription(
                     Ok(c) => {
                         if announced_lost {
                             log::info!("[AUDIO] Source recovered, capture rebuilt");
-                            let _ = fan_app.emit(EVENT_AUDIO_SOURCE_RECOVERED, ());
+                            emit_tagged(&fan_app, EVENT_AUDIO_SOURCE_RECOVERED, session, ());
                             announced_lost = false;
                         }
                         c
@@ -351,7 +358,7 @@ pub async fn start_transcription(
                             log::warn!(
                                 "[AUDIO] Source unavailable: {e}. Waiting for reconnect"
                             );
-                            let _ = fan_app.emit(EVENT_AUDIO_SOURCE_LOST, ());
+                            emit_tagged(&fan_app, EVENT_AUDIO_SOURCE_LOST, session, ());
                             announced_lost = true;
                             // Zero the level meter so the UI shows the gap.
                             let _ = fan_app.emit(
@@ -386,7 +393,7 @@ pub async fn start_transcription(
                             last_frame_at.elapsed()
                         );
                         if !announced_lost {
-                            let _ = fan_app.emit(EVENT_AUDIO_SOURCE_LOST, ());
+                            emit_tagged(&fan_app, EVENT_AUDIO_SOURCE_LOST, session, ());
                             let _ = fan_app.emit(
                                 EVENT_AUDIO_LEVEL,
                                 AudioLevelPayload { rms: 0.0, peak: 0.0 },
@@ -453,7 +460,7 @@ pub async fn start_transcription(
         // from the frontend clears it first and the frontend already knows.
         if conn_active.swap(false, Ordering::SeqCst) {
             conn_audio.store(false, Ordering::SeqCst);
-            let _ = ended_app.emit("stt_ended", error);
+            emit_tagged(&ended_app, "stt_ended", session, error);
         }
         log::info!("[STT-{provider_log_name}] Provider task exited");
     });
@@ -564,8 +571,10 @@ pub async fn start_transcription(
                         TranscriptEvent::Partial { transcript, .. } => {
                             if !transcript.is_empty() {
                                 let t0 = std::time::Instant::now();
-                                let _ = event_app.emit(
+                                emit_tagged(
+                                    &event_app,
                                     EVENT_TRANSCRIPT_PARTIAL,
+                                    session,
                                     TranscriptPayload {
                                         text: transcript.clone(),
                                         is_final: false,
@@ -605,8 +614,10 @@ pub async fn start_transcription(
                                     let _ = writer.flush();
                                 }
                                 // Emit the final transcript segment right away, before any detection work.
-                                let _ = event_app.emit(
+                                emit_tagged(
+                                    &event_app,
                                     EVENT_TRANSCRIPT_FINAL,
+                                    session,
                                     TranscriptPayload {
                                         text: transcript.clone(),
                                         is_final: true,
@@ -670,19 +681,19 @@ pub async fn start_transcription(
                         // speech, and flushing here too would send the same sentence twice.
                         TranscriptEvent::UtteranceEnd => {}
                         TranscriptEvent::SpeechStarted => {
-                            let _ = event_app.emit("stt_speech_started", ());
+                            emit_tagged(&event_app, "stt_speech_started", session, ());
                         }
                         TranscriptEvent::Error(msg) => {
                             log::error!("[STT] Error: {msg}");
-                            let _ = event_app.emit("stt_error", msg);
+                            emit_tagged(&event_app, "stt_error", session, msg);
                         }
                         TranscriptEvent::Connected => {
                             log::info!("[STT] Connected");
-                            let _ = event_app.emit("stt_connected", ());
+                            emit_tagged(&event_app, "stt_connected", session, ());
                         }
                         TranscriptEvent::Disconnected => {
                             log::warn!("[STT] Disconnected");
-                            let _ = event_app.emit("stt_disconnected", ());
+                            emit_tagged(&event_app, "stt_disconnected", session, ());
                         }
                     }
                 }
@@ -709,18 +720,17 @@ pub async fn start_transcription(
     Ok(())
 }
 
+/// Emit an event tagged with the session it came from.
+fn emit_tagged<S: serde::Serialize + Clone>(app: &AppHandle, event: &str, session: u64, data: S) {
+    let _ = app.emit(event, Tagged { session, data });
+}
+
 /// Emit a detection result, tagged with its session, only while that session
 /// is still running. Each session has its own flag, so a lookup that finishes
 /// after a stop stays quiet even when a new session has already started.
 fn emit_if_live<S: serde::Serialize + Clone>(app: &AppHandle, live: &Live, event: &str, data: S) {
     if live.active.load(Ordering::SeqCst) {
-        let _ = app.emit(
-            event,
-            Tagged {
-                session: live.session,
-                data,
-            },
-        );
+        emit_tagged(app, event, live.session, data);
     }
 }
 
@@ -1018,14 +1028,63 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
     log::info!("[DET-SEMANTIC] Total: {:?}", t0.elapsed());
 }
 
+/// Clear the reading cursor for a new session.
+fn reset_reading(rm: &Mutex<ReadingMode>) {
+    *lock_or_recover(rm) = ReadingMode::new();
+}
+
+/// Lock the reading cursor to change it, but only while `live` is running.
+/// A worker can still be in a chapter lookup when its session stops. Checking
+/// under the lock means it either changes the cursor before the next session
+/// resets it, or sees the stop and leaves the cursor alone.
+fn reading_if_live<'a>(rm: &'a Mutex<ReadingMode>, live: &Live) -> Option<MutexGuard<'a, ReadingMode>> {
+    let guard = lock_or_recover(rm);
+    live.active.load(Ordering::SeqCst).then_some(guard)
+}
+
+/// Move the reading cursor to the chapter a spoken command asked for and
+/// return the verse to show. `verses` is the whole chapter as
+/// `(verse_number, text)`. Returns `None`, with the cursor unchanged, when the
+/// chapter is empty or `live` has stopped.
+fn enter_chapter(
+    rm: &Mutex<ReadingMode>,
+    live: &Live,
+    change: &ChapterChange,
+    verses: Vec<(i32, String)>,
+) -> Option<ReadingAdvance> {
+    let first = verses.first()?;
+    let start_verse = change.start_verse.unwrap_or(1);
+    let verse_text = verses
+        .iter()
+        .find(|(n, _)| *n == start_verse)
+        .unwrap_or(first)
+        .1
+        .clone();
+    let mut cursor = reading_if_live(rm, live)?;
+    cursor.start(
+        change.book_number,
+        &change.book_name,
+        change.new_chapter,
+        start_verse,
+        verses,
+    );
+    Some(ReadingAdvance {
+        book_number: change.book_number,
+        book_name: change.book_name.clone(),
+        chapter: change.new_chapter,
+        verse: start_verse,
+        verse_text,
+        reference: format!("{} {}:{start_verse}", change.book_name, change.new_chapter),
+        confidence: 1.0,
+    })
+}
+
 /// Handle reading mode. If it's active, test the transcript against the
 /// expected verse. If direct detection just found a new verse, start or
 /// restart reading mode. Returns `true` when reading mode handled the
 /// transcript, which skips semantic handling.
 #[expect(clippy::too_many_lines, reason = "sequential state-machine logic is clearer in one flow")]
 fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_found: bool) -> bool {
-    use hark_detection::ReadingMode;
-
     // When direct detection finds a verse, maybe start or restart reading mode.
     // If reading mode is already on a book and chapter, don't jump to a
     // different book on a weak match. Bare numbers cause false positives, like
@@ -1092,7 +1151,9 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
                         .collect();
 
                     let rm_managed: &Mutex<ReadingMode> = app.state::<Mutex<ReadingMode>>().inner();
-                    let mut rm = lock_or_recover(rm_managed);
+                    let Some(mut rm) = reading_if_live(rm_managed, live) else {
+                        return false;
+                    };
                     rm.start(
                         recent.book_number,
                         &recent.book_name,
@@ -1117,7 +1178,9 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
     // Chapter navigation commands, like "let's go to chapter seven".
     {
         let chapter_change = {
-            let mut rm = lock_or_recover(rm_managed);
+            let Some(mut rm) = reading_if_live(rm_managed, live) else {
+                return false;
+            };
             if !rm.is_active() && !rm.has_verses() {
                 None
             } else {
@@ -1145,42 +1208,10 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
             };
 
             if let Some(chapter_verses) = chapter_data {
-                if !chapter_verses.is_empty() {
-                    let start_verse = change.start_verse.unwrap_or(1);
-
-                    // Text of the starting verse.
-                    let start_verse_text = chapter_verses
-                        .iter()
-                        .find(|v| v.verse == start_verse)
-                        .map(|v| v.text.clone())
-                        .unwrap_or_else(|| chapter_verses[0].text.clone());
-
-                    let verses: Vec<(i32, String)> = chapter_verses
-                        .into_iter()
-                        .map(|v| (v.verse, v.text))
-                        .collect();
-
-                    lock_or_recover(rm_managed).start(
-                        change.book_number,
-                        &change.book_name,
-                        change.new_chapter,
-                        start_verse,
-                        verses,
-                    );
-
+                let verses = chapter_verses.into_iter().map(|v| (v.verse, v.text)).collect();
+                if let Some(advance) = enter_chapter(rm_managed, live, &change, verses) {
                     // Emit the first verse of the new chapter.
-                    let reference = format!("{} {}:{}", change.book_name, change.new_chapter, start_verse);
-                    let advance = hark_detection::ReadingAdvance {
-                        book_number: change.book_number,
-                        book_name: change.book_name.clone(),
-                        chapter: change.new_chapter,
-                        verse: start_verse,
-                        verse_text: start_verse_text.clone(),
-                        reference: reference.clone(),
-                        confidence: 1.0,
-                    };
                     emit_if_live(app, live, "reading_mode_verse", &advance);
-
                     return true;
                 }
             }
@@ -1190,7 +1221,9 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
     // Check for verse advancement. This also runs while paused (has_verses but
     // not active) so a "verse N" command can resume reading mode after a timeout.
     let advance = {
-        let mut rm = lock_or_recover(rm_managed);
+        let Some(mut rm) = reading_if_live(rm_managed, live) else {
+            return false;
+        };
         if !rm.is_active() && !rm.has_verses() {
             return false;
         }
@@ -1288,6 +1321,57 @@ mod tests {
         })
         .unwrap();
         assert_eq!(json, serde_json::json!({ "session": 7, "data": [1, 2] }));
+    }
+
+    fn reading_john_3() -> Mutex<ReadingMode> {
+        let mut rm = ReadingMode::new();
+        rm.start(43, "John", 3, 1, vec![(1, "a".into()), (2, "b".into())]);
+        Mutex::new(rm)
+    }
+
+    fn to_john_4() -> ChapterChange {
+        ChapterChange {
+            book_number: 43,
+            book_name: "John".into(),
+            new_chapter: 4,
+            start_verse: Some(2),
+        }
+    }
+
+    fn john_4() -> Vec<(i32, String)> {
+        vec![(1, "first".into()), (2, "second".into())]
+    }
+
+    #[test]
+    fn a_chapter_command_moves_the_cursor_while_live() {
+        let rm = reading_john_3();
+        let live = Live { active: Arc::new(AtomicBool::new(true)), session: 1 };
+
+        let advance = enter_chapter(&rm, &live, &to_john_4(), john_4()).unwrap();
+
+        assert_eq!(advance.reference, "John 4:2");
+        assert_eq!(advance.verse_text, "second");
+        assert_eq!(lock_or_recover(&rm).current_chapter(), 4);
+    }
+
+    #[test]
+    fn a_stopped_worker_leaves_the_cursor_alone() {
+        let rm = reading_john_3();
+        // The stop landed while this worker was looking up the chapter.
+        let live = Live { active: Arc::new(AtomicBool::new(false)), session: 1 };
+
+        assert!(enter_chapter(&rm, &live, &to_john_4(), john_4()).is_none());
+        assert_eq!(lock_or_recover(&rm).current_chapter(), 3);
+        assert!(reading_if_live(&rm, &live).is_none());
+    }
+
+    #[test]
+    fn a_new_session_starts_without_the_last_cursor() {
+        let rm = reading_john_3();
+        reset_reading(&rm);
+        let cursor = lock_or_recover(&rm);
+        assert!(!cursor.is_active());
+        assert!(!cursor.has_verses());
     }
 
     #[test]

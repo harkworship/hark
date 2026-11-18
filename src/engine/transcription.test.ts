@@ -36,6 +36,11 @@ async function load() {
   }
 }
 
+/** Deliver a backend event tagged with the session it came from. */
+function emit(event: string, session: number, data: unknown = null) {
+  handlers.get(event)!({ payload: { session, data } })
+}
+
 beforeEach(() => {
   mockInvoke.mockReset()
   mockError.mockReset()
@@ -170,9 +175,9 @@ describe("transcription.stop", () => {
 
 describe("backend events", () => {
   it("stt_error sets the error state and reports it", async () => {
-    const { transcript, startEvents } = await load()
+    const { transcript, transcription, startEvents } = await load()
     startEvents()
-    handlers.get("stt_error")!({ payload: "WebSocket closed unexpectedly" })
+    emit("stt_error", transcription.session(), "WebSocket closed unexpectedly")
 
     expect(transcript.getState().connectionStatus).toBe("error")
     expect(mockError).toHaveBeenCalledWith("Transcription error", {
@@ -181,11 +186,11 @@ describe("backend events", () => {
   })
 
   it("stt_ended stops listening when the provider ends on its own", async () => {
-    const { transcript, startEvents } = await load()
+    const { transcript, transcription, startEvents } = await load()
     startEvents()
     transcript.getState().setTranscribing(true)
     transcript.getState().setPartial("for God so")
-    handlers.get("stt_ended")!({ payload: "socket closed" })
+    emit("stt_ended", transcription.session(), "socket closed")
 
     expect(transcript.getState().isTranscribing).toBe(false)
     expect(transcript.getState().currentPartial).toBe("")
@@ -200,7 +205,7 @@ describe("backend events", () => {
     startEvents()
 
     const pending = transcription.start()
-    handlers.get("stt_ended")!({ payload: "socket closed" })
+    emit("stt_ended", transcription.session(), "socket closed")
     resolve()
     await pending
 
@@ -209,16 +214,65 @@ describe("backend events", () => {
   })
 
   it("transcript_final appends a segment and clears the partial", async () => {
-    const { transcript, startEvents } = await load()
+    const { transcript, transcription, startEvents } = await load()
     startEvents()
-    handlers.get("transcript_partial")!({
-      payload: { text: "in the beg", is_final: false, confidence: 0.5 },
-    })
-    handlers.get("transcript_final")!({
-      payload: { text: "in the beginning", is_final: true, confidence: 0.9 },
-    })
+    const id = transcription.session()
+    emit("transcript_partial", id, { text: "in the beg", is_final: false, confidence: 0.5 })
+    emit("transcript_final", id, { text: "in the beginning", is_final: true, confidence: 0.9 })
 
     expect(transcript.getState().segments.map((s) => s.text)).toEqual(["in the beginning"])
+    expect(transcript.getState().currentPartial).toBe("")
+  })
+
+  it("a late stt_ended from a stopped session leaves the next one listening", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcript, transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start()
+    const first = transcription.session()
+    await transcription.stop()
+    await transcription.start()
+    const second = transcription.session()
+
+    emit("stt_ended", first, "socket closed")
+
+    expect(transcription.session()).toBe(second)
+    expect(transcript.getState().isTranscribing).toBe(true)
+    expect(transcript.getState().connectionStatus).toBe("connecting")
+    expect(mockError).not.toHaveBeenCalled()
+  })
+
+  it("drops late connection and audio events from a stopped session", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcript, transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start()
+    const first = transcription.session()
+    await transcription.stop()
+    await transcription.start()
+    transcript.getState().setConnectionStatus("connected")
+
+    emit("stt_disconnected", first)
+    emit("stt_error", first, "WebSocket closed unexpectedly")
+    emit("audio_source_lost", first)
+
+    expect(transcript.getState().connectionStatus).toBe("connected")
+    expect(mockError).not.toHaveBeenCalled()
+  })
+
+  it("drops late transcript text from a stopped session", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcript, transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start()
+    const first = transcription.session()
+    await transcription.stop()
+    await transcription.start()
+
+    emit("transcript_partial", first, { text: "and the wor", is_final: false, confidence: 0.4 })
+    emit("transcript_final", first, { text: "and the word", is_final: true, confidence: 0.9 })
+
+    expect(transcript.getState().segments).toEqual([])
     expect(transcript.getState().currentPartial).toBe("")
   })
 

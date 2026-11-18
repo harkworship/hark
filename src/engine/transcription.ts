@@ -23,6 +23,17 @@ const NOT_RUNNING_ERROR = "Transcription is not running"
  */
 let session = 0
 
+/**
+ * Subscribe to a backend event tagged with the session it came from. An event
+ * can still reach the webview after its session stopped, even after the next
+ * one started, so any other session is dropped before it touches a store.
+ */
+export function onSession<T>(event: string, handler: (data: T) => void): () => void {
+  return on<{ session: number; data: T }>(event, (tagged) => {
+    if (tagged.session === session) handler(tagged.data)
+  })
+}
+
 export const transcription = {
   /**
    * The current session. Work that waits on the backend checks it afterwards:
@@ -45,7 +56,7 @@ export const transcription = {
         gain: settings.gain,
         provider: settings.sttProvider,
         logTranscripts: settings.saveTranscripts,
-        // Detection events come back tagged with it.
+        // Every event from this session comes back tagged with it.
         session: id,
       })
       if (id === session) transcript.setTranscribing(true)
@@ -81,10 +92,10 @@ export const transcription = {
 export function startTranscriptionEvents(): () => void {
   const transcript = () => useTranscriptStore.getState()
   return all([
-    on("stt_connected", () => transcript().setConnectionStatus("connected")),
-    on("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),
+    onSession("stt_connected", () => transcript().setConnectionStatus("connected")),
+    onSession("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),
     // The provider ended without a stop from here, so nothing is listening now.
-    on<string | null>("stt_ended", (error) => {
+    onSession<string | null>("stt_ended", (error) => {
       session++
       const t = transcript()
       t.setTranscribing(false)
@@ -94,29 +105,29 @@ export function startTranscriptionEvents(): () => void {
         detail: error ?? "The speech provider closed the connection.",
       })
     }),
-    on<string>("stt_error", (msg) => {
+    onSession<string>("stt_error", (msg) => {
       transcript().setConnectionStatus("error")
       notify.error("Transcription error", { detail: msg })
     }),
 
     // The Rust fanout watchdog reports when the OS device disappears and comes
     // back. The STT provider stays alive across the gap.
-    on("audio_source_lost", () => {
+    onSession("audio_source_lost", () => {
       useAudioStore.getState().setSourceLost(true)
       notify.warn("Audio source disconnected", {
         detail: "Waiting for the device to come back…",
         id: "audio-source-status",
       })
     }),
-    on("audio_source_recovered", () => {
+    onSession("audio_source_recovered", () => {
       useAudioStore.getState().setSourceLost(false)
       notify.success("Audio source reconnected", { id: "audio-source-status" })
     }),
 
     on<AudioLevel>("audio_level", (level) => useAudioStore.getState().setLevel(level)),
 
-    on<TranscriptPayload>("transcript_partial", (p) => transcript().setPartial(p.text)),
-    on<TranscriptPayload>("transcript_final", (p) =>
+    onSession<TranscriptPayload>("transcript_partial", (p) => transcript().setPartial(p.text)),
+    onSession<TranscriptPayload>("transcript_final", (p) =>
       transcript().addSegment({
         id: crypto.randomUUID(),
         text: p.text,
