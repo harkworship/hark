@@ -113,6 +113,8 @@ let noticeCount = 0
 let timed: Notice | null = null
 /** Busy notices in the order they started. */
 let busy: Notice[] = []
+/** The warning or error whose words are on the alarm line. */
+let alarmBy: string | null = null
 /** When the heard item on screen last changed. */
 let shownAt = 0
 /** Keys the operator said "Not now" to, with when that wears off. */
@@ -170,11 +172,21 @@ function keepOnly(heard: Heard[], patch: Partial<IslandState>) {
   set({ heard, ...patch })
 }
 
-/** Drop the heard item on the current page and keep the rest up. */
+/** Whether an item was heard within the last 20 seconds of the card's clock. */
+function fresh(item: Heard): boolean {
+  return (heardAt.get(item.key) ?? 0) + HEARD_MS > clock()
+}
+
+/**
+ * Drop the heard item on the current page and keep the rest up. Items heard
+ * too long ago go too, so one that aged out behind the item on screen never
+ * comes back with new time.
+ */
 function dropCurrent() {
-  const heard = state.heard.filter((_, i) => i !== state.page)
+  const rest = (h: Heard, i: number) => i !== state.page && fresh(h)
+  const heard = state.heard.filter(rest)
   if (heard.length === 0) return keepOnly(heard, {})
-  const page = Math.min(state.page, heard.length - 1)
+  const page = Math.min(state.heard.slice(0, state.page).filter(rest).length, heard.length - 1)
   keepOnly(heard, { page, hidesAt: keepHeard(), said: onCard(heard[page], page, heard.length) })
 }
 
@@ -185,9 +197,7 @@ function dropCurrent() {
 function expire() {
   const now = clock()
   const shown = onScreen(state)
-  const heard = state.heard.filter(
-    (h) => h.key !== shown && (heardAt.get(h.key) ?? 0) + HEARD_MS > now,
-  )
+  const heard = state.heard.filter((h) => h.key !== shown && fresh(h))
   if (heard.length === 0) return keepOnly(heard, {})
   until = Math.max((heardAt.get(heard[0].key) ?? 0) + HEARD_MS, now + MIN_SHOWN_MS)
   keepOnly(heard, { page: 0, hidesAt: arm(), said: onCard(heard[0], 0, heard.length) })
@@ -204,15 +214,17 @@ function onCard(item: Heard, page: number, count: number): string {
 }
 
 /**
- * Put the short notice or the newest busy one in the slot. Once no warning or
- * error is left, the alarm line is cleared, so the same alarm is read out
- * again if it comes back.
+ * Put the short notice or the newest busy one in the slot. Once the warning
+ * or error on the alarm line is gone, the line is cleared, so the same alarm
+ * is read out again if it comes back.
  */
 function showNotice(patch: Partial<IslandState> = {}) {
   const notice = timed ?? busy.at(-1) ?? null
   const errors = patch.errors ?? state.errors
-  const quiet = errors.length === 0 && notice?.tone !== "warn"
-  set({ ...patch, notice, ...(quiet && { alarm: "" }) })
+  const up =
+    errors.some((n) => n.id === alarmBy) || (timed?.tone === "warn" && timed.id === alarmBy)
+  if (!up) alarmBy = null
+  set({ ...patch, notice, ...(!up && { alarm: "" }) })
 }
 
 /** Take a notice out of every list it is in. */
@@ -271,13 +283,22 @@ export const island = {
     keepOnly(heard, { page, hidesAt, said })
   },
 
-  /** Move the pager by one. Pressing it counts as attention, so the card stays. */
+  /**
+   * Move the pager by one. Pressing it counts as attention, so the card stays.
+   * Items heard too long ago drop off first, so the pager never lands on one.
+   */
   turn(delta: 1 | -1) {
-    const page = state.page + delta
-    const item = state.heard[page]
-    if (!item) return
-    const said = `${heardWord(item)} ${item.title}, ${page + 1} of ${state.heard.length}`
-    set({ page, hidesAt: keepHeard(), said })
+    const shown = onScreen(state)
+    const heard = state.heard.filter((h) => h.key === shown || fresh(h))
+    const at = heard.findIndex((h) => h.key === shown)
+    const item = heard[at + delta]
+    if (!item) {
+      if (heard.length < state.heard.length) keepOnly(heard, { page: at })
+      return
+    }
+    const page = at + delta
+    const said = `${heardWord(item)} ${item.title}, ${page + 1} of ${heard.length}`
+    keepOnly(heard, { page, hidesAt: keepHeard(), said })
   },
 
   /** "Not now": drop the item on screen, and don't offer it again for a minute. */
@@ -321,6 +342,7 @@ export const island = {
     if (next.tone === "error") {
       // The same error again, a speech provider retrying say, moves up instead of piling on.
       errors = errors.filter((n) => n.title !== next.title || n.detail !== next.detail)
+      alarmBy = id
       showNotice({ errors: [next, ...errors], alarm: spoken(next) })
     } else if (next.tone === "busy") {
       busy = [...busy, next]
@@ -329,6 +351,7 @@ export const island = {
       clearTimeout(noticeTimer)
       timed = next
       noticeTimer = setTimeout(() => island.clearNotice(id), NOTICE_MS[next.tone])
+      if (next.tone === "warn") alarmBy = id
       const words = next.tone === "warn" ? { alarm: spoken(next) } : { said: spoken(next) }
       showNotice({ errors, ...words })
     }
@@ -382,6 +405,7 @@ export const island = {
     clearTimeout(noticeTimer)
     timed = null
     busy = []
+    alarmBy = null
     shownAt = 0
     notNow.clear()
     heardAt.clear()

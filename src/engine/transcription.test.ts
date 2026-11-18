@@ -258,6 +258,86 @@ describe("backend events", () => {
     )
   })
 
+  it("moves a start still in flight to a mic picked meanwhile", async () => {
+    const starts: Array<() => void> = []
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "start_transcription"
+        ? new Promise<void>((r) => starts.push(r))
+        : Promise.resolve(undefined),
+    )
+    const { settings, transcript, transcription, startEvents } = await load()
+    startEvents()
+    settings.setState({ audioDeviceId: "usb-1" })
+
+    const pending = transcription.start()
+    settings.getState().setAudioDeviceId("usb-2")
+    starts.shift()!()
+    await pending
+    await vi.waitFor(() => expect(starts).toHaveLength(1))
+    starts.shift()!()
+    await vi.waitFor(() => expect(transcript.getState().isTranscribing).toBe(true))
+
+    expect(mockInvoke.mock.calls.map(([cmd, args]) => [cmd, args?.deviceId])).toEqual([
+      ["start_transcription", "usb-1"],
+      ["stop_transcription", undefined],
+      ["start_transcription", "usb-2"],
+    ])
+  })
+
+  it("ends on the last mic picked when picks come during a switch", async () => {
+    const starts: Array<() => void> = []
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "start_transcription"
+        ? new Promise<void>((r) => starts.push(r))
+        : Promise.resolve(undefined),
+    )
+    const { settings, transcript, transcription, startEvents } = await load()
+    startEvents()
+    settings.setState({ audioDeviceId: "usb-1" })
+    const first = transcription.start()
+    starts.shift()!()
+    await first
+    mockInvoke.mockClear()
+
+    settings.getState().setAudioDeviceId("usb-2")
+    await vi.waitFor(() => expect(starts).toHaveLength(1))
+    // Two more picks while the switch to usb-2 is starting.
+    settings.getState().setAudioDeviceId("usb-3")
+    settings.getState().setAudioDeviceId("usb-4")
+    await Promise.resolve()
+    expect(starts).toHaveLength(1)
+    starts.shift()!()
+    await vi.waitFor(() => expect(starts).toHaveLength(1))
+    starts.shift()!()
+    await vi.waitFor(() => expect(transcript.getState().isTranscribing).toBe(true))
+    await Promise.resolve()
+
+    expect(mockInvoke.mock.calls.map(([cmd, args]) => [cmd, args?.deviceId])).toEqual([
+      ["stop_transcription", undefined],
+      ["start_transcription", "usb-2"],
+      ["stop_transcription", undefined],
+      ["start_transcription", "usb-4"],
+    ])
+  })
+
+  it("keeps who started listening across a mic switch", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { settings, transcript, transcription, startEvents } = await load()
+    startEvents()
+    settings.setState({ audioDeviceId: "usb-1" })
+    await transcription.start()
+    const run = transcription.run()
+    const session = transcription.session()
+
+    settings.getState().setAudioDeviceId("usb-2")
+    await vi.waitFor(() => expect(transcription.session()).toBe(session + 2))
+    await vi.waitFor(() => expect(transcript.getState().isTranscribing).toBe(true))
+    expect(transcription.run()).toBe(run)
+
+    await transcription.stop()
+    expect(transcription.run()).not.toBe(run)
+  })
+
   it("leaves the mic setting alone while not listening", async () => {
     const { settings, startEvents } = await load()
     startEvents()

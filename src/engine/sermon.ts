@@ -22,7 +22,10 @@ export function wordCount(text: string): number {
 }
 
 let inFlight = false
-/** The transcription session the Sermon toggle started, so turning it off stops only that one. */
+/**
+ * The listening run the Sermon toggle started, so turning it off stops only
+ * that one. A mic switch keeps the run, so Sermon still owns it after.
+ */
 let owned: number | null = null
 
 async function summarize(force: boolean): Promise<void> {
@@ -81,15 +84,16 @@ export const sermon = {
       // A start already on its way belongs to whoever began it.
       if (!isTranscribing && connectionStatus !== "connecting") {
         void transcription.start()
-        owned = transcription.session()
+        owned = transcription.run()
       }
       return
     }
     setEnabled(false)
-    // Stop the session Sermon started, even while it is still connecting, or
-    // the late start would leave the microphone on with Sermon off. Once that
-    // session has ended, any transcription running now was started by hand.
-    if (owned !== null && owned === transcription.session()) void transcription.stop()
+    // Stop the run Sermon started, even while it is still connecting or
+    // switching mics, or the late start would leave the microphone on with
+    // Sermon off. Once that run has ended, any transcription running now was
+    // started by hand.
+    if (owned !== null && owned === transcription.run()) void transcription.stop()
     owned = null
   },
 

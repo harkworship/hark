@@ -20,10 +20,103 @@ const MISSING_DEEPGRAM_KEY_MARKER = "No Deepgram API key"
 const NOT_RUNNING_ERROR = "Transcription is not running"
 
 /**
- * Bumped by every start, stop and stt_ended. A start reply that lands after
- * the session already ended (or was stopped) must not mark it running again.
+ * Bumped by every start, stop and stt_ended, including the stop and start of
+ * a mic switch. A start reply that lands after the session already ended (or
+ * was stopped) must not mark it running again.
  */
 let session = 0
+
+/**
+ * Bumped when the operator starts or stops listening, or the provider ends.
+ * A mic switch keeps it, so whoever started listening still owns it after.
+ */
+let run = 0
+
+/** The mic the latest start asked for. */
+let device: string | null = null
+
+/** A mic switch is stopping and starting the capture. */
+let switching = false
+
+/**
+ * Start capture with the current settings. The reply only counts if no stop,
+ * end or newer start came in meanwhile.
+ */
+async function open(): Promise<void> {
+  const transcript = useTranscriptStore.getState()
+  const id = ++session
+  transcript.setConnectionStatus("connecting")
+
+  const settings = useSettingsStore.getState()
+  device = settings.audioDeviceId
+  try {
+    await invoke("start_transcription", {
+      apiKey: settings.sttProvider === "deepgram" ? (settings.deepgramApiKey ?? "") : "",
+      deviceId: device,
+      gain: settings.gain,
+      provider: settings.sttProvider,
+      logTranscripts: settings.saveTranscripts,
+      // Detection events come back tagged with it.
+      session: id,
+    })
+    if (id === session) {
+      transcript.setTranscribing(true)
+      island.startService()
+    }
+  } catch (e) {
+    if (id !== session) return
+    const msg = String(e)
+    transcript.setConnectionStatus("error")
+    if (msg.includes(MISSING_DEEPGRAM_KEY_MARKER)) {
+      useUiStore.getState().setKeyPrompt("deepgram")
+    } else {
+      notify.error("Could not start transcription", { detail: msg })
+    }
+  }
+}
+
+/** Stop capture and reset what the island shows about it. */
+async function close(): Promise<void> {
+  const transcript = useTranscriptStore.getState()
+  session++
+  try {
+    await invoke("stop_transcription")
+  } catch (e) {
+    if (String(e) !== NOT_RUNNING_ERROR) {
+      notify.error("Could not stop transcription", { detail: String(e) })
+    }
+  }
+  transcript.setTranscribing(false)
+  transcript.setPartial("")
+  transcript.setConnectionStatus("disconnected")
+  endMicProblem()
+}
+
+/**
+ * Move a running capture to the mic picked in Settings. A pick made while a
+ * start or a switch is still in flight is picked up once it settles, so the
+ * capture always ends on the last mic picked.
+ */
+async function followMic(): Promise<void> {
+  if (switching) return
+  const owner = run
+  const stale = () =>
+    run === owner &&
+    useTranscriptStore.getState().isTranscribing &&
+    useSettingsStore.getState().audioDeviceId !== device
+  if (!stale()) return
+  switching = true
+  try {
+    while (stale()) {
+      await close()
+      // The operator stopped listening during the stop.
+      if (run !== owner) return
+      await open()
+    }
+  } finally {
+    switching = false
+  }
+}
 
 export const transcription = {
   /**
@@ -32,60 +125,27 @@ export const transcription = {
    */
   session: () => session,
 
+  /**
+   * Who started the listening that runs now. It stays the same across a mic
+   * switch, and changes when listening is started or stopped.
+   */
+  run: () => run,
+
   async start(): Promise<void> {
     const transcript = useTranscriptStore.getState()
-    // A second click while one start is in flight would race it.
-    if (transcript.isTranscribing || transcript.connectionStatus === "connecting") return
-    const id = ++session
-    transcript.setConnectionStatus("connecting")
-
-    const settings = useSettingsStore.getState()
-    try {
-      await invoke("start_transcription", {
-        apiKey: settings.sttProvider === "deepgram" ? (settings.deepgramApiKey ?? "") : "",
-        deviceId: settings.audioDeviceId,
-        gain: settings.gain,
-        provider: settings.sttProvider,
-        logTranscripts: settings.saveTranscripts,
-        // Detection events come back tagged with it.
-        session: id,
-      })
-      if (id === session) {
-        transcript.setTranscribing(true)
-        island.startService()
-      }
-    } catch (e) {
-      if (id !== session) return
-      const msg = String(e)
-      transcript.setConnectionStatus("error")
-      if (msg.includes(MISSING_DEEPGRAM_KEY_MARKER)) {
-        useUiStore.getState().setKeyPrompt("deepgram")
-      } else {
-        notify.error("Could not start transcription", { detail: msg })
-      }
+    // A second click while one start or a mic switch is in flight would race it.
+    if (switching || transcript.isTranscribing || transcript.connectionStatus === "connecting") {
+      return
     }
-  },
-
-  /** Stop and start again, so a changed setting such as the mic takes effect. */
-  async restart(): Promise<void> {
-    await transcription.stop()
-    await transcription.start()
+    run++
+    await open()
+    // The mic may have changed while this start was in flight.
+    void followMic()
   },
 
   async stop(): Promise<void> {
-    const transcript = useTranscriptStore.getState()
-    session++
-    try {
-      await invoke("stop_transcription")
-    } catch (e) {
-      if (String(e) !== NOT_RUNNING_ERROR) {
-        notify.error("Could not stop transcription", { detail: String(e) })
-      }
-    }
-    transcript.setTranscribing(false)
-    transcript.setPartial("")
-    transcript.setConnectionStatus("disconnected")
-    endMicProblem()
+    run++
+    await close()
   },
 }
 
@@ -120,17 +180,17 @@ export function startTranscriptionEvents(): () => void {
   const transcript = () => useTranscriptStore.getState()
   return all([
     // Listening uses the mic chosen when it started. Picking another one in
-    // Settings, as Fix mic asks, restarts it on the new one.
+    // Settings, as Fix mic asks, restarts it on the new one. A start still in
+    // flight follows the pick once it lands.
     useSettingsStore.subscribe((s, prev) => {
-      if (s.audioDeviceId !== prev.audioDeviceId && transcript().isTranscribing) {
-        void transcription.restart()
-      }
+      if (s.audioDeviceId !== prev.audioDeviceId) void followMic()
     }),
     on("stt_connected", () => transcript().setConnectionStatus("connected")),
     on("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),
     // The provider ended without a stop from here, so nothing is listening now.
     on<string | null>("stt_ended", (error) => {
       session++
+      run++
       const t = transcript()
       t.setTranscribing(false)
       t.setPartial("")

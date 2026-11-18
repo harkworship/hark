@@ -15,6 +15,7 @@ import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { VerseRenderData } from "@/types"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Island } from "./island"
 
 declare global {
@@ -273,7 +274,7 @@ describe("Island", () => {
     expect(alerts().map((a) => a.textContent)).toEqual(["Could not saveDisk full", "Saved"])
   })
 
-  it("sits on the body before the app, above dialogs, and a click on a notice doesn't close the dialog", () => {
+  it("sits on the body before the app, above a dialog's dim, and a click on a notice doesn't close the dialog", () => {
     const section = page().querySelector('[data-slot="island"]')!
     const portal = section.parentElement!
     expect(portal.parentElement).toBe(document.body)
@@ -290,6 +291,43 @@ describe("Island", () => {
       expect(outside).not.toHaveBeenCalled()
     } finally {
       document.removeEventListener("pointerdown", outside)
+    }
+  })
+
+  it("shows notices over a dialog's dim but under the dialog, so they never cover it", () => {
+    for (let n = 1; n <= 4; n++) {
+      act(() => island.notify({ tone: "error", title: `Could not save ${n}` }))
+    }
+    const dialogRoot = document.body.appendChild(document.createElement("div"))
+    const dialog = createRoot(dialogRoot)
+    act(() =>
+      dialog.render(
+        <Dialog open>
+          <DialogContent>
+            <DialogTitle>Start countdown</DialogTitle>
+            <DialogDescription>Put a pre-service countdown on the live output.</DialogDescription>
+          </DialogContent>
+        </Dialog>,
+      ),
+    )
+    try {
+      const z = (el: Element, prefix = "") =>
+        Number(new RegExp(`(?:^|\\s)${prefix}z-(\\d+)(?:\\s|$)`).exec(el.className)?.[1])
+      const section = page().querySelector('[data-slot="island"]')!
+      const overlay = page().querySelector('[data-slot="dialog-overlay"]')!
+      const content = page().querySelector('[data-slot="dialog-content"]')!
+
+      // Above the dim, so the notices can be read.
+      expect(z(section, "modal-open:")).toBeGreaterThan(z(overlay))
+      // Not above the dialog. At the same level the later node paints on top,
+      // and the island comes first on the body.
+      expect(z(section, "modal-open:")).toBeLessThanOrEqual(z(content))
+      expect(
+        section.compareDocumentPosition(content) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy()
+    } finally {
+      act(() => dialog.unmount())
+      dialogRoot.remove()
     }
   })
 

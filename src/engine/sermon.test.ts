@@ -3,7 +3,7 @@ import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { sermon, startSermonLoop } from "./sermon"
-import { transcription } from "./transcription"
+import { startTranscriptionEvents, transcription } from "./transcription"
 
 const calls: string[] = []
 let finishStart: () => void = () => {}
@@ -17,6 +17,8 @@ vi.mock("@tauri-apps/api/core", () => ({
     return Promise.resolve()
   },
 }))
+
+vi.mock("@tauri-apps/api/event", () => ({ listen: () => Promise.resolve(() => {}) }))
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))
 
@@ -50,6 +52,53 @@ describe("sermon.toggle", () => {
 
     expect(calls).toEqual(["start_transcription"])
     expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+  })
+
+  it("still stops its transcription after the mic was switched", async () => {
+    const stopEvents = startTranscriptionEvents()
+    try {
+      useSettingsStore.setState({ audioDeviceId: "usb-1" })
+      sermon.toggle()
+      finishStart()
+      await tick()
+
+      useSettingsStore.getState().setAudioDeviceId("usb-2")
+      await tick()
+      finishStart()
+      await tick()
+      expect(calls).toEqual(["start_transcription", "stop_transcription", "start_transcription"])
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+
+      calls.length = 0
+      sermon.toggle()
+      await tick()
+      expect(calls).toEqual(["stop_transcription"])
+      expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+    } finally {
+      stopEvents()
+    }
+  })
+
+  it("stops its transcription when turned off while a mic switch is starting", async () => {
+    const stopEvents = startTranscriptionEvents()
+    try {
+      useSettingsStore.setState({ audioDeviceId: "usb-1" })
+      sermon.toggle()
+      finishStart()
+      await tick()
+
+      useSettingsStore.getState().setAudioDeviceId("usb-2")
+      await tick()
+      calls.length = 0
+      sermon.toggle()
+      finishStart()
+      await tick()
+
+      expect(calls).toEqual(["stop_transcription"])
+      expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+    } finally {
+      stopEvents()
+    }
   })
 
   it("leaves a transcription restarted by hand running when Sermon goes off", async () => {

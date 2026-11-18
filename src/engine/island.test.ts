@@ -182,6 +182,48 @@ describe("heard queue", () => {
     expect(keys()).toEqual([])
   })
 
+  it("drops an item that aged out behind the one on screen when Not now picks the next", () => {
+    island.hear(heard("John 3:16", 1))
+    vi.advanceTimersByTime(10_000)
+    island.hear(heard("Romans 8:28", 2))
+    island.turn(-1)
+    // John 3:16 was heard 21 s ago. Romans 8:28 has time left from the press.
+    vi.advanceTimersByTime(11_000)
+    expect(keys()).toEqual(["Romans 8:28", "John 3:16"])
+
+    island.dismissHeard()
+    expect(keys()).toEqual([])
+    expect(island.get().hidesAt).toBe(0)
+  })
+
+  it("keeps a fresh item when Not now drops the one on screen and an aged one", () => {
+    island.hear(heard("John 3:16", 1))
+    vi.advanceTimersByTime(10_000)
+    island.hear(heard("Romans 8:28", 2))
+    island.turn(-1)
+    vi.advanceTimersByTime(5000)
+    island.hear(heard("Mark 1:1", 3))
+    vi.advanceTimersByTime(6000)
+    expect(keys()).toEqual(["Mark 1:1", "Romans 8:28", "John 3:16"])
+    expect(island.get().page).toBe(1)
+
+    island.dismissHeard()
+    expect(keys()).toEqual(["Mark 1:1"])
+    expect(island.get().page).toBe(0)
+  })
+
+  it("never pages onto an item heard too long ago", () => {
+    island.hear(heard("John 3:16", 1))
+    vi.advanceTimersByTime(10_000)
+    island.hear(heard("Romans 8:28", 2))
+    island.turn(-1)
+    vi.advanceTimersByTime(11_000)
+
+    island.turn(1)
+    expect(keys()).toEqual(["Romans 8:28"])
+    expect(island.get().page).toBe(0)
+  })
+
   it("does not page past either end", () => {
     island.hear(heard("John 3:16", 1))
     island.turn(-1)
@@ -238,6 +280,17 @@ describe("notices", () => {
     expect(island.get().alarm).toBe("Speech provider down")
     island.clearErrors()
     expect(island.get().alarm).toBe("")
+  })
+
+  it("reads an error out again after it was dismissed while a warning stays up", () => {
+    island.notify({ tone: "warn", title: "Slow disk" })
+    const id = island.notify({ tone: "error", title: "Could not save" })
+    expect(island.get().alarm).toBe("Could not save")
+    island.clearNotice(id)
+    expect(island.get().notice?.title).toBe("Slow disk")
+    expect(island.get().alarm).toBe("")
+    island.notify({ tone: "error", title: "Could not save" })
+    expect(island.get().alarm).toBe("Could not save")
   })
 
   it("keeps the alarm line while a warning is still up", () => {

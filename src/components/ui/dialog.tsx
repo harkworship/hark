@@ -29,7 +29,9 @@ function DialogOverlay({
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 isolate z-50 bg-black/55 duration-(--duration-fast) data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 booth:bg-black/60",
+        // One below the dialog, so the island's notices show between the dim
+        // and the dialog and never cover it (see Island).
+        "fixed inset-0 isolate z-49 bg-black/55 duration-(--duration-fast) data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 booth:bg-black/60",
         className,
       )}
       {...props}

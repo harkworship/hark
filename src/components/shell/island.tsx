@@ -35,9 +35,12 @@ const ROW_WIDTH = "w-[min(720px,calc(100vw-480px))]"
  *
  * It sits in a portal on the body, not in the top bar, because the dashboard
  * is a fixed box with its own stacking context. From there its notices can
- * rise above an open dialog, which would otherwise cover them. The portal
- * node comes before the app root, so the island is first in tab and reading
- * order, as it is first on screen.
+ * rise above the dim of an open dialog, which would otherwise hide them. They
+ * stay under the dialog itself: both are z-50 and the island comes first on
+ * the body, so where they overlap the dialog wins, and a notice never covers
+ * its controls or takes its clicks. The portal node comes before the app
+ * root, so the island is first in tab and reading order, as it is first on
+ * screen.
  */
 export function Island() {
   return (
@@ -85,14 +88,14 @@ function IslandBody() {
 
   // The status row stays put. The dark card behind it widens and grows down
   // over the panels when something opens, without moving anything else.
-  // While a dialog is open only the notices show, above it.
+  // While a dialog is open only the notices show, above its dim and under it.
   return (
     <section
       ref={pauseUnderDialogs}
       aria-label="Status"
       data-slot="island"
       className={cn(
-        "fixed top-1.5 left-1/2 z-40 flex h-13 -translate-x-1/2 justify-center text-text modal-open:z-60",
+        "fixed top-1.5 left-1/2 z-40 flex h-13 -translate-x-1/2 justify-center text-text modal-open:z-50",
         ROW_WIDTH,
       )}
     >
@@ -269,8 +272,9 @@ const OUTSIDE_DIALOG = "modal-open:hidden"
 
 /**
  * Errors, then the latest short or busy notice, in full under the row. While
- * a dialog is open they show alone above it, and a click on them must not
- * count as a click outside the dialog, which would close it.
+ * a dialog is open they show alone between its dim and the dialog, and a
+ * click on them must not count as a click outside the dialog, which would
+ * close it.
  */
 function Notices() {
   const errors = useIsland((s) => s.errors)
