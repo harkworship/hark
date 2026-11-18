@@ -9,9 +9,11 @@ import type { DetectionResult, ReadingAdvance, Song, SongDetectionResult, Verse 
 import { all, on } from "./tauri"
 
 /**
- * Counts detection batches as they arrive. Lookups finish out of order, so a
- * batch may stage, take or change the active item only while it is still the
- * newest one heard. An older batch that finishes late still gets queued.
+ * Counts batches that can stage something as they arrive. Lookups finish out
+ * of order, so a batch may stage, take or change the active item only while
+ * it is still the newest one heard. An older batch that finishes late still
+ * gets queued. Semantic-only batches never stage, so they do not count and
+ * cannot cancel a direct hit whose lookup is still in flight.
  */
 let heard = 0
 
@@ -45,18 +47,21 @@ async function resolveDetectionVerse(d: DetectionResult): Promise<Verse> {
   }
 }
 
+/** A direct hit on a real verse: the only kind of detection that goes to Preview. */
+function isStageable(d: DetectionResult): boolean {
+  return d.source === "direct" && !d.is_chapter_only && d.book_number > 0
+}
+
 /** Handle a detection batch: stage the top direct hit to Preview and auto-queue. */
 export async function handleDetections(detections: DetectionResult[]): Promise<void> {
-  const batch = ++heard
+  const batch = detections.some(isStageable) ? ++heard : heard
   const resolved = await Promise.all(
     detections.map(async (d) => ({ d, verse: await resolveDetectionVerse(d) })),
   )
   const newest = batch === heard
 
   // Stage the top direct hit into Preview (and auto-take if hands-off mode is on).
-  const direct = resolved.find(
-    ({ d }) => d.source === "direct" && !d.is_chapter_only && d.book_number > 0,
-  )
+  const direct = resolved.find(({ d }) => isStageable(d))
   if (direct && newest) {
     bibleActions.selectVerse(direct.verse)
     useBibleStore.getState().setPendingNavigation({

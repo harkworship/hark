@@ -20,6 +20,9 @@ use std::sync::Mutex;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 
+/// Tauri window label for the operator window (tauri.conf.json).
+const MAIN_LABEL: &str = "main";
+
 /// Tauri window label for the main live output window.
 const LIVE_LABEL: &str = "live-output";
 
@@ -149,31 +152,49 @@ pub fn show_live_output(app: AppHandle, monitor_index: Option<usize>) -> Result<
 /// Hide the live output window. It stays alive so showing it again is instant.
 #[tauri::command]
 pub fn hide_live_output(app: AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window(LIVE_LABEL) {
+    hide_screen(&app, LIVE_LABEL)
+}
+
+/// Event the main window listens to so its open state follows a screen
+/// window, whoever hid it.
+const HIDDEN_EVENT: &str = "screen-hidden";
+
+/// The name the frontend uses for a screen window.
+fn screen_name(label: &str) -> Option<&'static str> {
+    match label {
+        LIVE_LABEL => Some("live"),
+        STAGE_LABEL => Some("stage"),
+        _ => None,
+    }
+}
+
+/// Hide a screen window, then tell the main window. Nothing is announced when
+/// the hide fails, so the main window never shows a visible screen as hidden.
+fn hide_screen(app: &AppHandle, label: &str) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(label) {
         win.hide().map_err(|e| e.to_string())?;
+    }
+    if let Some(screen) = screen_name(label) {
+        let _ = app.emit(HIDDEN_EVENT, screen);
     }
     Ok(())
 }
 
-/// Event the main window listens to so its open state follows a screen
-/// window that was hidden from outside the main window.
-const HIDDEN_EVENT: &str = "screen-hidden";
-
 /// Keep the screen windows alive when the OS asks to close them (Alt+F4, the
-/// window menu). A destroyed window cannot be shown again, so hide it instead
-/// and tell the main window. Other windows close as usual.
+/// window menu). A destroyed window cannot be shown again, so hide it instead.
+/// Closing the main window quits Hark, so hidden screens and the microphone
+/// never outlive the operator's window.
 pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
-    let tauri::WindowEvent::CloseRequested { api, .. } = event else {
-        return;
-    };
-    let screen = match window.label() {
-        LIVE_LABEL => "live",
-        STAGE_LABEL => "stage",
-        _ => return,
-    };
-    api.prevent_close();
-    let _ = window.hide();
-    let _ = window.app_handle().emit(HIDDEN_EVENT, screen);
+    match event {
+        tauri::WindowEvent::CloseRequested { api, .. } if screen_name(window.label()).is_some() => {
+            api.prevent_close();
+            let _ = hide_screen(window.app_handle(), window.label());
+        }
+        tauri::WindowEvent::Destroyed if window.label() == MAIN_LABEL => {
+            window.app_handle().exit(0);
+        }
+        _ => {}
+    }
 }
 
 /// Whether the live output window exists and is visible.
@@ -193,10 +214,7 @@ pub fn show_stage_display(app: AppHandle, monitor_index: Option<usize>) -> Resul
 /// Hide the stage display window. It stays alive so showing it again is instant.
 #[tauri::command]
 pub fn hide_stage_display(app: AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window(STAGE_LABEL) {
-        win.hide().map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    hide_screen(&app, STAGE_LABEL)
 }
 
 /// Whether the stage display window exists and is visible.

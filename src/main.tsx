@@ -1,4 +1,5 @@
 import { StrictMode } from "react"
+import { flushSync } from "react-dom"
 import { createRoot } from "react-dom/client"
 import { invoke } from "@tauri-apps/api/core"
 
@@ -64,23 +65,23 @@ invoke("stop_transcription")
   .then(() => initBiblePersistence())
   .then(() => initStageSync())
   .finally(() => {
-    root.render(
-      <StrictMode>
-        <ErrorBoundary>
-          <ThemeProvider defaultTheme="dark">
-            <TooltipProvider>
-              <App />
-            </TooltipProvider>
-          </ThemeProvider>
-        </ErrorBoundary>
-      </StrictMode>,
+    // Rendered synchronously, so the toaster is listening before the engine
+    // starts and a part that fails to start is reported on screen.
+    flushSync(() =>
+      root.render(
+        <StrictMode>
+          <ErrorBoundary>
+            <ThemeProvider defaultTheme="dark">
+              <TooltipProvider>
+                <App />
+              </TooltipProvider>
+            </ThemeProvider>
+          </ErrorBoundary>
+        </StrictMode>,
+      ),
     )
-    // After render, so a failing engine part reports itself instead of
-    // leaving the window blank.
-    try {
-      startEngine()
-    } catch (e) {
-      console.error("[engine] start failed", e)
-      notify.error("Part of Hark did not start", { detail: String(e) })
-    }
+    startEngine((part, e) => {
+      console.error(`[engine] ${part} did not start`, e)
+      notify.error(`Hark's ${part} did not start`, { detail: String(e) })
+    })
   })

@@ -179,6 +179,9 @@ export function SearchPanel() {
   // Navigate when a detection or a Present click sets pendingNavigation.
   useEffect(() => {
     let lastHandledKey: string | null = null
+    // Each navigation gets an id. Only the latest one may select a verse or
+    // clear pendingNavigation when its chapter arrives.
+    let latest = 0
 
     const unsubscribe = useBibleStore.subscribe((state) => {
       const pendingNavigation = state.pendingNavigation
@@ -195,12 +198,15 @@ export function SearchPanel() {
       if (!book) return
 
       lastHandledKey = pendingKey
+      const id = ++latest
       applyNavigationSelection(book, navChapter)
 
       // Load the chapter, then select and scroll to the verse.
       bibleActions
         .loadChapter(bookNumber, navChapter)
         .then((verses) => {
+          // A newer navigation, or a chapter picked by hand, owns the panel now.
+          if (id !== latest || useBibleStore.getState().currentChapter !== verses) return
           const target = verses.find((v) => v.verse === navVerse)
           if (target) {
             setSelectedVerseId(target.id)
@@ -213,7 +219,7 @@ export function SearchPanel() {
         })
         .catch(console.error)
         .finally(() => {
-          useBibleStore.getState().setPendingNavigation(null)
+          if (id === latest) useBibleStore.getState().setPendingNavigation(null)
         })
     })
 

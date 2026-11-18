@@ -9,7 +9,7 @@ import {
 import type { BroadcastTheme, VerseRenderData, MediaItem, Slide, CountdownState } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
 import { objectFitOf } from "@/types/media"
-import { nativeLoop, reachedOut, seekToStart, trimStart } from "@/lib/media-trim"
+import { loopFromStart, nativeLoop, reachedOut, seekToStart, trimStart } from "@/lib/media-trim"
 import { useVideoSync } from "@/hooks/use-video-sync"
 import { buildStartDelaySeconds } from "@/lib/transition"
 import { mountProgramVideo } from "@/engine/program-video"
@@ -263,6 +263,7 @@ function PreviewVideo({ media }: { media: MediaItem }) {
       playsInline
       onLoadedMetadata={(e) => seekToStart(e.currentTarget, media)}
       onTimeUpdate={onTimeUpdate}
+      onEnded={(e) => loopFromStart(e.currentTarget, media)}
     />
   )
 }

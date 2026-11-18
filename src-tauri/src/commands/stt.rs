@@ -86,6 +86,34 @@ fn create_transcript_log(
 use hark_audio::{AudioConfig, AudioFrame};
 use hark_stt::{DeepgramClient, SttConfig, SttProvider, TranscriptEvent};
 
+/// A session reserved by `start_transcription` but not yet running. Dropping
+/// it without [`Reservation::keep`] clears the session's flags, so a failed
+/// setup does not leave Hark looking busy.
+struct Reservation {
+    stt: Arc<AtomicBool>,
+    audio: Arc<AtomicBool>,
+    kept: bool,
+}
+
+impl Reservation {
+    fn new(stt: &Arc<AtomicBool>, audio: &Arc<AtomicBool>) -> Self {
+        Self { stt: stt.clone(), audio: audio.clone(), kept: false }
+    }
+
+    fn keep(mut self) {
+        self.kept = true;
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if !self.kept {
+            self.stt.store(false, Ordering::SeqCst);
+            self.audio.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
 /// Start the audio capture to transcription pipeline.
 ///
 /// 1. Opens the microphone with cpal on its own thread, because
@@ -112,9 +140,11 @@ pub async fn start_transcription(
             return Err("Transcription is already running".into());
         }
         // Each session gets its own flags, so tasks still winding down from
-        // the last session cannot stop this one.
-        app_state.stt_active = Arc::new(AtomicBool::new(false));
-        app_state.audio_active = Arc::new(AtomicBool::new(false));
+        // the last session cannot stop this one. They start out true, which
+        // reserves the session while still under the lock: a second start
+        // sees it running, and a stop during setup reaches this session.
+        app_state.stt_active = Arc::new(AtomicBool::new(true));
+        app_state.audio_active = Arc::new(AtomicBool::new(true));
         (
             app_state.stt_active.clone(),
             app_state.audio_active.clone(),
@@ -124,6 +154,9 @@ pub async fn start_transcription(
             app_state.ai_acceleration == "auto",
         )
     };
+
+    // Releases the reservation if setup returns early with an error.
+    let reservation = Reservation::new(&stt_active, &audio_active);
 
     let provider_name = provider.as_deref().unwrap_or("deepgram");
 
@@ -230,8 +263,12 @@ pub async fn start_transcription(
         }
     };
 
-    stt_active.store(true, Ordering::SeqCst);
-    audio_active.store(true, Ordering::SeqCst);
+    reservation.keep();
+    // A stop that came in while the provider was being built wins.
+    if !stt_active.load(Ordering::SeqCst) {
+        audio_active.store(false, Ordering::SeqCst);
+        return Err("Transcription was stopped while starting".into());
+    }
 
     // ── 3. Channels ─────────────────────────────────────────────────────
     let (audio_send_tx, audio_send_rx) = crossbeam_channel::bounded::<Vec<i16>>(64);
@@ -416,9 +453,15 @@ pub async fn start_transcription(
     // Semantic detection worker. ONNX inference runs in spawn_blocking so it
     // doesn't starve the tokio runtime, which also runs the WebSocket readers
     // and event emitters.
+    // Both workers stop at the first queued item after their session ends, so
+    // detections heard before a stop never publish into the next session.
     let sem_app = app.clone();
+    let sem_active = stt_active.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(text) = semantic_rx.recv().await {
+            if !sem_active.load(Ordering::SeqCst) {
+                break;
+            }
             let app_clone = sem_app.clone();
             let _ = tokio::task::spawn_blocking(move || {
                 run_semantic_detection(&app_clone, &text);
@@ -431,8 +474,12 @@ pub async fn start_transcription(
     // It uses spawn_blocking so mutex locks and DB I/O don't starve the tokio
     // runtime.
     let det_app = app.clone();
+    let det_active = stt_active.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(transcript) = detect_rx.recv().await {
+            if !det_active.load(Ordering::SeqCst) {
+                break;
+            }
             let app_clone = det_app.clone();
             let _ = tokio::task::spawn_blocking(move || {
                 let direct_found = run_direct_detection(&app_clone, &transcript);
@@ -1167,3 +1214,28 @@ pub fn stop_transcription(
     Ok(())
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flags() -> (Arc<AtomicBool>, Arc<AtomicBool>) {
+        (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(true)))
+    }
+
+    #[test]
+    fn failed_setup_releases_the_session() {
+        let (stt, audio) = flags();
+        drop(Reservation::new(&stt, &audio));
+        assert!(!stt.load(Ordering::SeqCst));
+        assert!(!audio.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn kept_reservation_leaves_the_session_running() {
+        let (stt, audio) = flags();
+        Reservation::new(&stt, &audio).keep();
+        assert!(stt.load(Ordering::SeqCst));
+        assert!(audio.load(Ordering::SeqCst));
+    }
+}

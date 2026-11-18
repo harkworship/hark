@@ -192,6 +192,21 @@ describe("backend events", () => {
     expect(mockError).toHaveBeenCalledWith("Transcription stopped", { detail: "socket closed" })
   })
 
+  it("stt_ended wins over a start reply that arrives after it", async () => {
+    let resolve: () => void = () => {}
+    mockInvoke.mockReturnValue(new Promise<void>((r) => (resolve = r)))
+    const { transcript, transcription, startEvents } = await load()
+    startEvents()
+
+    const pending = transcription.start()
+    handlers.get("stt_ended")!({ payload: "socket closed" })
+    resolve()
+    await pending
+
+    expect(transcript.getState().isTranscribing).toBe(false)
+    expect(transcript.getState().connectionStatus).toBe("error")
+  })
+
   it("transcript_final appends a segment and clears the partial", async () => {
     const { transcript, startEvents } = await load()
     startEvents()

@@ -157,12 +157,10 @@ export function BroadcastSettings({
               <TransitionFields
                 value={defaultTransition}
                 onChange={(patch) =>
-                  useSettingsStore
-                    .getState()
-                    .setDefaultTransition({
-                      ...useSettingsStore.getState().defaultTransition,
-                      ...patch,
-                    })
+                  useSettingsStore.getState().setDefaultTransition({
+                    ...useSettingsStore.getState().defaultTransition,
+                    ...patch,
+                  })
                 }
               />
               <p className="text-[0.625rem] leading-relaxed text-muted-foreground">

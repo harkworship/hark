@@ -13,7 +13,7 @@ vi.mock("@tauri-apps/api/core", () => ({
       : Promise.resolve(null),
 }))
 
-function detection(verse: number): DetectionResult {
+function detection(verse: number, source: DetectionResult["source"] = "direct"): DetectionResult {
   return {
     verse_ref: `John 3:${verse}`,
     verse_text: "",
@@ -22,7 +22,7 @@ function detection(verse: number): DetectionResult {
     chapter: 3,
     verse,
     confidence: 0.95,
-    source: "direct",
+    source,
     auto_queued: true,
     transcript_snippet: "",
     is_chapter_only: false,
@@ -42,7 +42,11 @@ function verse(n: number): Verse {
   }
 }
 
-beforeEach(() => pending.clear())
+beforeEach(() => {
+  pending.clear()
+  useBibleStore.setState({ pendingNavigation: null })
+  useScheduleStore.setState({ items: [] })
+})
 
 describe("handleDetections", () => {
   it("keeps the newer detection in Preview when an older lookup finishes last", async () => {
@@ -59,5 +63,16 @@ describe("handleDetections", () => {
       .getState()
       .items.flatMap((i) => (i.kind === "scripture" ? [i.verses[0]?.verse] : []))
     expect(refs.sort()).toEqual([16, 17])
+  })
+
+  it("does not let a semantic batch cancel a direct hit still being looked up", async () => {
+    const direct = handleDetections([detection(16)])
+    const semantic = handleDetections([detection(5, "vector")])
+    pending.get(5)!(verse(5))
+    await semantic
+    pending.get(16)!(verse(16))
+    await direct
+
+    expect(useBibleStore.getState().pendingNavigation?.verse).toBe(16)
   })
 })

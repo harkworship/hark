@@ -17,9 +17,16 @@ interface TranscriptPayload {
 const MISSING_DEEPGRAM_KEY_MARKER = "No Deepgram API key"
 const NOT_RUNNING_ERROR = "Transcription is not running"
 
+/**
+ * Bumped by every start, stop and stt_ended. A start reply that lands after
+ * the session already ended (or was stopped) must not mark it running again.
+ */
+let session = 0
+
 export const transcription = {
   async start(): Promise<void> {
     const transcript = useTranscriptStore.getState()
+    const id = ++session
     transcript.setConnectionStatus("connecting")
 
     const settings = useSettingsStore.getState()
@@ -31,8 +38,9 @@ export const transcription = {
         provider: settings.sttProvider,
         logTranscripts: settings.saveTranscripts,
       })
-      transcript.setTranscribing(true)
+      if (id === session) transcript.setTranscribing(true)
     } catch (e) {
+      if (id !== session) return
       const msg = String(e)
       transcript.setConnectionStatus("error")
       if (msg.includes(MISSING_DEEPGRAM_KEY_MARKER)) {
@@ -45,6 +53,7 @@ export const transcription = {
 
   async stop(): Promise<void> {
     const transcript = useTranscriptStore.getState()
+    session++
     try {
       await invoke("stop_transcription")
     } catch (e) {
@@ -66,6 +75,7 @@ export function startTranscriptionEvents(): () => void {
     on("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),
     // The provider ended without a stop from here, so nothing is listening now.
     on<string | null>("stt_ended", (error) => {
+      session++
       const t = transcript()
       t.setTranscribing(false)
       t.setPartial("")
