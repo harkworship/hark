@@ -183,4 +183,34 @@ describe("Finder", () => {
     ])
     expect(document.body.textContent).toContain("2 items")
   })
+
+  it("says nothing was found and clears the search", async () => {
+    await open()
+    await type("xyzzy")
+    const empty = document.querySelector('[data-slot="empty-state"]')!
+    expect(empty.textContent).toContain("Nothing found for “xyzzy”")
+    expect(empty.textContent).toContain("Check the spelling or try another search.")
+    expect(document.getElementById("finder-list")!.hidden).toBe(true)
+
+    const clear = [...empty.querySelectorAll("button")].find(
+      (b) => b.textContent === "Clear search",
+    )!
+    await act(async () => clear.click())
+    await settle()
+    expect(search.get().query).toBe("")
+    expect(document.querySelector('[data-slot="empty-state"]')).toBeNull()
+    expect(document.activeElement).toBe(field())
+  })
+
+  it("says which scope it looked in when nothing was found there", async () => {
+    await open()
+    const songs = [...document.querySelectorAll('[role="radio"]')].find(
+      (b) => b.textContent === "Songs",
+    )!
+    await act(async () => (songs as HTMLElement).click())
+    await type("xyzzy")
+    expect(document.querySelector('[data-slot="empty-state"]')?.textContent).toContain(
+      "This looked in Songs only. Check the spelling, or look in All.",
+    )
+  })
 })

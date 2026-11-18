@@ -2,7 +2,8 @@ import { invoke } from "@tauri-apps/api/core"
 import { PanelHeader } from "@/components/ui/panel-header"
 import { ConfidenceDot } from "@/components/ui/confidence-dot"
 import { Button } from "@/components/ui/button"
-import { MusicIcon, PlayIcon, PlusIcon } from "lucide-react"
+import { BookOpenIcon, MusicIcon, PlayIcon, PlusIcon } from "lucide-react"
+import { EmptyState } from "@/components/ui/empty-state"
 import { useDetection, detectionActions } from "@/hooks/use-detection"
 import { bibleActions } from "@/hooks/use-bible"
 import { useScheduleStore, useBibleStore, useSongDetectionStore, scheduleActions } from "@/stores"
@@ -199,11 +200,13 @@ export function DetectionsPanel() {
       </PanelHeader>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="flex flex-col gap-0">
+        <div className="flex h-full flex-col gap-0">
           {detections.length === 0 && songDetections.length === 0 && (
-            <p className="p-4 text-center text-xs text-muted-foreground">
-              Verse and song detections will appear here during transcription
-            </p>
+            <EmptyState
+              icon={BookOpenIcon}
+              title="No verses yet"
+              detail="Verses Hark hears are listed here, ready to show."
+            />
           )}
           {songDetections.map((detection) => (
             <SongDetectionCard

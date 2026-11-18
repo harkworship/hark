@@ -1,7 +1,8 @@
 import { PanelHeader } from "@/components/ui/panel-header"
 import { FIT_STAGE, StagePreview } from "@/components/ui/stage-preview"
 import { Button } from "@/components/ui/button"
-import { SendHorizonalIcon, XIcon } from "lucide-react"
+import { EyeIcon, SendHorizonalIcon, XIcon } from "lucide-react"
+import { EmptyState } from "@/components/ui/empty-state"
 import { useBroadcastStore, scheduleActions } from "@/stores"
 import { pickThemeForKind } from "@/stores/broadcast-store"
 
@@ -53,13 +54,21 @@ export function PreviewPanel() {
       </PanelHeader>
       {/* A size container, so the 16:9 stage fits the piece however a desk shapes it. */}
       <div className="[container-type:size] flex min-h-0 flex-1 items-center justify-center p-3">
-        <StagePreview
-          className={FIT_STAGE}
-          theme={activeTheme}
-          verse={preview}
-          media={previewMedia}
-          slide={previewSlide}
-        />
+        {hasPreview ? (
+          <StagePreview
+            className={FIT_STAGE}
+            theme={activeTheme}
+            verse={preview}
+            media={previewMedia}
+            slide={previewSlide}
+          />
+        ) : (
+          <EmptyState
+            icon={EyeIcon}
+            title="Nothing in Preview"
+            detail="Add something to the schedule, or search for a verse."
+          />
+        )}
       </div>
     </div>
   )

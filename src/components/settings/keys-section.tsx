@@ -81,9 +81,10 @@ const useSaved = (service: KeyService) =>
  * One key: the saved key masked, or a field for a new one. A new key is saved
  * only once its service accepts it, and until then the saved key stays in use.
  * The key stays hidden until the operator presses Show key, and hides again
- * whenever the field switches between the saved key and a new one.
+ * whenever the field switches between the saved key and a new one. First
+ * launch setup uses it too, with a quiet Check key while another step leads.
  */
-function KeyField({ service }: { service: KeyService }) {
+export function KeyField({ service, quiet = false }: { service: KeyService; quiet?: boolean }) {
   const saved = useSaved(service)
   const { status, draft } = useServiceKeys((s) => s[service])
   const entering = status !== "idle" || saved === null
@@ -170,7 +171,11 @@ function KeyField({ service }: { service: KeyService }) {
         ) : status === "rejected" ? (
           <Button onClick={() => void pasteNew()}>Paste new key</Button>
         ) : (
-          <Button disabled={checking || !draft.trim()} onClick={check}>
+          <Button
+            variant={quiet ? "secondary" : "default"}
+            disabled={checking || !draft.trim()}
+            onClick={check}
+          >
             Check key
           </Button>
         )}

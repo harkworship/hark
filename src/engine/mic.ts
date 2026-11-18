@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { create } from "zustand"
+import { useSetup } from "@/lib/first-launch"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -57,8 +58,8 @@ const closed: MicTestState = { open: false, ownsListening: false, from: 0 }
 
 /**
  * Keeps the mic in step with Settings, without React effects:
- * - While Microphone is open and Hark is not listening, a mic check feeds the
- *   level meter.
+ * - While Microphone, or step 1 of first launch setup, is open and Hark is not
+ *   listening, a mic check feeds the level meter.
  * - A new mic choice restarts the check, or restarts listening so the service
  *   moves to the new mic.
  * - Mic boost goes to the backend as it changes, so it applies mid-service.
@@ -71,8 +72,7 @@ export function startMicWatch(): () => void {
     const d = useSettingsDialogStore.getState()
     const t = useTranscriptStore.getState()
     return (
-      d.isOpen &&
-      d.activeSection === "audio" &&
+      ((d.isOpen && d.activeSection === "audio") || useSetup.getState().choosingMic) &&
       !t.isTranscribing &&
       t.connectionStatus !== "connecting"
     )
@@ -104,6 +104,9 @@ export function startMicWatch(): () => void {
     useSettingsDialogStore.subscribe(() => {
       leaveTest()
       sync()
+    }),
+    useSetup.subscribe((s, prev) => {
+      if (s.choosingMic !== prev.choosingMic) sync()
     }),
     useTranscriptStore.subscribe((s, prev) => {
       if (s.isTranscribing !== prev.isTranscribing || s.connectionStatus !== prev.connectionStatus)

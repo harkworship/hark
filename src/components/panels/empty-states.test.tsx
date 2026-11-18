@@ -1,0 +1,219 @@
+// @vitest-environment jsdom
+import { act, type ReactNode } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+
+const { invoke } = vi.hoisted(() => ({
+  invoke: vi.fn<(...args: unknown[]) => Promise<unknown>>(() => Promise.resolve([])),
+}))
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke,
+  convertFileSrc: (p: string) => p,
+}))
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(() => Promise.resolve(() => {})),
+  emit: vi.fn(() => Promise.resolve()),
+}))
+vi.mock("@tauri-apps/plugin-store", () => ({
+  load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
+}))
+
+import { setup } from "@/lib/first-launch"
+import { search } from "@/search/store"
+import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useMediaStore } from "@/stores/media-store"
+import { usePresentationStore } from "@/stores/presentation-store"
+import { useScheduleStore } from "@/stores/schedule-store"
+import { useSettingsStore } from "@/stores/settings-store"
+import { useTranscriptStore } from "@/stores/transcript-store"
+import type { MediaItem } from "@/types"
+import { DetectionsPanel } from "./detections-panel"
+import { MediaTab } from "./media-tab"
+import { PresentationsTab } from "./presentations-tab"
+import { PreviewPanel } from "./preview-panel"
+import { ProgramPanel } from "./program-panel"
+import { SchedulePanel } from "./schedule-panel"
+import { SlideStrip } from "./slide-strip"
+import { SongsTab } from "./songs-tab"
+import { TranscriptPanel } from "./transcript-panel"
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean
+}
+
+let root: Root
+let host: HTMLElement
+
+beforeAll(() => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  Element.prototype.scrollIntoView = () => {}
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver
+})
+
+beforeEach(() => {
+  invoke.mockClear()
+  setup.reset()
+  search.reset()
+  useSettingsStore.setState({ setupDone: true })
+  useScheduleStore.setState({ items: [], liveItem: null })
+  useMediaStore.setState({ items: [] })
+  useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
+  useBroadcastStore.setState({
+    preview: null,
+    previewMedia: null,
+    previewSlide: null,
+    program: null,
+    programMedia: null,
+    programSlide: null,
+    programCountdown: null,
+  })
+  host = document.body.appendChild(document.createElement("div"))
+  root = createRoot(host)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+async function show(ui: ReactNode) {
+  await act(async () => root.render(ui))
+  for (let i = 0; i < 3; i++) await act(async () => {})
+}
+
+/** The empty state's heading, detail and buttons. */
+function empty() {
+  const el = host.querySelector('[data-slot="empty-state"]')
+  return {
+    el,
+    title: el?.querySelector("h3, p")?.textContent,
+    text: el?.textContent ?? "",
+    buttons: [...(el?.querySelectorAll("button") ?? [])].map((b) => b.textContent?.trim()),
+  }
+}
+
+const button = (name: string) =>
+  [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === name)
+
+describe("empty service states", () => {
+  it("Schedule offers one way to add the first item", async () => {
+    await show(<SchedulePanel />)
+    const e = empty()
+    expect(e.title).toBe("Nothing planned yet")
+    expect(e.buttons).toEqual(["Add item"])
+    await act(async () => button("Add item")!.click())
+    expect(search.get().open).toBe("finder")
+  })
+
+  it("Preview says what to do with no button", async () => {
+    await show(<PreviewPanel />)
+    expect(empty().title).toBe("Nothing in Preview")
+    expect(empty().text).toContain("Add something to the schedule, or search for a verse.")
+    expect(empty().buttons).toEqual([])
+  })
+
+  it("On screen says nothing is showing", async () => {
+    await show(<ProgramPanel />)
+    expect(empty().title).toBe("Nothing on screen")
+    expect(empty().buttons).toEqual([])
+  })
+
+  it("Heard today is waiting for verses", async () => {
+    await show(<DetectionsPanel />)
+    expect(empty().title).toBe("No verses yet")
+    expect(empty().buttons).toEqual([])
+  })
+
+  it("Slides waits for something taken live", async () => {
+    await show(<SlideStrip />)
+    expect(empty().title).toBe("No slides yet")
+  })
+
+  it("Transcript says whether Hark is listening, and points to setup first", async () => {
+    await show(<TranscriptPanel />)
+    expect(empty().title).toBe("Not listening")
+
+    act(() => useTranscriptStore.setState({ isTranscribing: true }))
+    expect(empty().title).toBe("Waiting for words")
+
+    act(() => {
+      useTranscriptStore.setState({ isTranscribing: false })
+      useSettingsStore.setState({ setupDone: false })
+    })
+    expect(empty().title).toBe("Not listening yet")
+    expect(empty().text).toContain("Finish setup to begin.")
+  })
+})
+
+describe("empty library", () => {
+  it("Songs offers to import a hymnal, and no Add song", async () => {
+    await show(<SongsTab />)
+    const e = empty()
+    expect(e.title).toBe("No songs yet")
+    expect(e.buttons).toEqual(["Import hymnal"])
+    expect(button("Add song")).toBeUndefined()
+  })
+
+  it("Songs with no results offers Clear search", async () => {
+    vi.useFakeTimers()
+    try {
+      await show(<SongsTab />)
+      const input = host.querySelector<HTMLInputElement>('input[placeholder^="Search hymns"]')!
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+      await act(async () => {
+        set.call(input, "zzz")
+        input.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      await act(() => vi.advanceTimersByTimeAsync(250))
+      expect(empty().title).toBe("Nothing found for “zzz”")
+      expect(empty().buttons).toEqual(["Clear search"])
+
+      await act(async () => button("Clear search")!.click())
+      expect(input.value).toBe("")
+      expect(empty().title).toBe("No songs yet")
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("Media offers to add some", async () => {
+    await show(<MediaTab />)
+    expect(empty().title).toBe("No media yet")
+    expect(empty().buttons).toEqual(["Add media"])
+  })
+
+  it("Media filtered to nothing offers to show all", async () => {
+    const image: MediaItem = {
+      id: "m1",
+      kind: "image",
+      src: "a.png",
+      path: "/a.png",
+      name: "Welcome",
+      fit: "cover",
+      loop: false,
+      mute: false,
+    } as MediaItem
+    useMediaStore.setState({ items: [image] })
+    await show(<MediaTab />)
+    const videos = [...host.querySelectorAll("button")].find((b) =>
+      b.textContent?.startsWith("Videos"),
+    )!
+    await act(async () => videos.click())
+    expect(empty().title).toBe("No videos yet")
+    await act(async () => button("Show all media")!.click())
+    expect(empty().el).toBeNull()
+    expect(host.textContent).toContain("Welcome")
+  })
+
+  it("Presentations offers to make one", async () => {
+    // A fresh install has the sample deck. This is after it was deleted.
+    usePresentationStore.setState({ items: [] })
+    await show(<PresentationsTab />)
+    expect(empty().title).toBe("No presentations yet")
+    expect(empty().buttons).toEqual(["New presentation"])
+  })
+})
