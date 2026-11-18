@@ -154,23 +154,37 @@ fn reserve_session(
     }
     app_state.stt_active = Arc::new(AtomicBool::new(true));
     app_state.audio_active = Arc::new(AtomicBool::new(true));
+    app_state.active_session = session;
     Ok((app_state.stt_active.clone(), app_state.audio_active.clone()))
 }
 
+const STALE_STOP: &str = "This stop is older than the running session";
+
 /// Stop whatever is running and refuse any start for `session` or earlier,
-/// under the `AppState` lock.
+/// under the `AppState` lock. Returns the translation the backend ends with,
+/// which may be one a spoken command set just before the stop.
 ///
-/// The id is stored as given, not as a maximum. A reloaded webview counts
-/// from a new base, and its boot stop must replace the last webview's id.
-fn stop_session(app_state: &mut AppState, session: u64) -> Result<(), String> {
-    app_state.stopped_session = session;
-    if !app_state.stt_active.load(Ordering::Relaxed) {
+/// A stop for a session older than the running one arrived late, so it is
+/// ignored, and the stopped id only ever moves forward. The webview's boot
+/// stop (`boot`) is the exception: a reloaded webview counts from a new base,
+/// so its id replaces the last webview's and it stops whatever is running.
+fn stop_session(app_state: &mut AppState, session: u64, boot: bool) -> Result<i64, String> {
+    let running = app_state.stt_active.load(Ordering::SeqCst);
+    if boot {
+        app_state.stopped_session = session;
+    } else {
+        if running && session < app_state.active_session {
+            return Err(STALE_STOP.into());
+        }
+        app_state.stopped_session = app_state.stopped_session.max(session);
+    }
+    if !running {
         return Err("Transcription is not running".into());
     }
     // Clearing these flags makes the background threads and tasks exit.
     app_state.stt_active.store(false, Ordering::SeqCst);
     app_state.audio_active.store(false, Ordering::SeqCst);
-    Ok(())
+    Ok(app_state.active_translation_id)
 }
 
 /// Start the audio capture to transcription pipeline.
@@ -1313,10 +1327,11 @@ fn check_translation_command(app: &AppHandle, live: &Live, transcript: &str) {
 }
 
 /// Set the backend's translation for a spoken command, but only while `live`
-/// is running. A stop clears the flag under the same `AppState` lock, so a
-/// command heard before the stop but handled after it changes nothing.
+/// is the running session. A stop clears the flag under the same `AppState`
+/// lock, so a command heard before the stop but handled after it changes
+/// nothing. One handled before the stop is reported in the stop's reply.
 fn switch_translation_if_live(app_state: &mut AppState, live: &Live, id: i64) -> bool {
-    if !live.active.load(Ordering::SeqCst) {
+    if !live.active.load(Ordering::SeqCst) || live.session != app_state.active_session {
         return false;
     }
     app_state.active_translation_id = id;
@@ -1327,14 +1342,18 @@ fn switch_translation_if_live(app_state: &mut AppState, live: &Live, id: i64) ->
 ///
 /// `session` is the frontend's current id. A start for it or any earlier id
 /// that has not reserved the backend yet is refused when it gets there.
+/// `boot` marks the stop a newly loaded webview sends. Returns the active
+/// translation, so the frontend picks up a spoken switch whose event it
+/// dropped because the stop came first.
 #[tauri::command]
 pub fn stop_transcription(
     state: State<'_, Mutex<AppState>>,
     session: u64,
-) -> Result<(), String> {
-    stop_session(&mut lock_or_recover(&state), session)?;
+    boot: Option<bool>,
+) -> Result<i64, String> {
+    let translation = stop_session(&mut lock_or_recover(&state), session, boot.unwrap_or(false))?;
     log::info!("Transcription stop requested");
-    Ok(())
+    Ok(translation)
 }
 
 
@@ -1419,7 +1438,7 @@ mod tests {
     fn a_stop_that_lands_before_its_start_keeps_the_mic_closed() {
         let mut app_state = AppState::new();
         // The stop for session 5 arrives while its start is still queued.
-        assert!(stop_session(&mut app_state, 5).is_err());
+        assert!(stop_session(&mut app_state, 5, false).is_err());
 
         assert_eq!(reserve_session(&mut app_state, 5).err().as_deref(), Some(STOPPED_WHILE_STARTING));
         assert!(!app_state.stt_active.load(Ordering::SeqCst));
@@ -1428,7 +1447,7 @@ mod tests {
         // The next session starts as normal, and its own stop reaches it.
         let (stt, audio) = reserve_session(&mut app_state, 6).unwrap();
         assert!(stt.load(Ordering::SeqCst));
-        assert!(stop_session(&mut app_state, 7).is_ok());
+        assert!(stop_session(&mut app_state, 7, false).is_ok());
         assert!(!stt.load(Ordering::SeqCst));
         assert!(!audio.load(Ordering::SeqCst));
     }
@@ -1436,10 +1455,48 @@ mod tests {
     #[test]
     fn a_reloaded_webview_can_start_with_lower_ids() {
         let mut app_state = AppState::new();
-        stop_session(&mut app_state, 900).unwrap_err();
+        stop_session(&mut app_state, 900, false).unwrap_err();
         // The boot stop of the new webview replaces the old id.
-        stop_session(&mut app_state, 10).unwrap_err();
+        stop_session(&mut app_state, 10, true).unwrap_err();
         assert!(reserve_session(&mut app_state, 11).is_ok());
+    }
+
+    #[test]
+    fn a_boot_stop_stops_a_session_from_the_last_webview() {
+        let mut app_state = AppState::new();
+        let (stt, _) = reserve_session(&mut app_state, 900).unwrap();
+        assert!(stop_session(&mut app_state, 10, true).is_ok());
+        assert!(!stt.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_late_stop_from_an_older_session_leaves_the_running_one_alone() {
+        let mut app_state = AppState::new();
+        // Session 6 was stopped by id 7, and session 8 is running when a
+        // duplicate stop for id 7 finally arrives.
+        reserve_session(&mut app_state, 6).unwrap();
+        stop_session(&mut app_state, 7, false).unwrap();
+        let (stt, audio) = reserve_session(&mut app_state, 8).unwrap();
+
+        assert_eq!(stop_session(&mut app_state, 7, false).err().as_deref(), Some(STALE_STOP));
+        assert!(stt.load(Ordering::SeqCst));
+        assert!(audio.load(Ordering::SeqCst));
+        assert_eq!(app_state.stopped_session, 7);
+
+        // Its own stop still works.
+        assert!(stop_session(&mut app_state, 9, false).is_ok());
+        assert!(!stt.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_late_stop_never_moves_the_stopped_id_back() {
+        let mut app_state = AppState::new();
+        stop_session(&mut app_state, 9, false).unwrap_err();
+        // A duplicate stop for 7 lands after the stop for 9, with nothing running.
+        stop_session(&mut app_state, 7, false).unwrap_err();
+        assert_eq!(app_state.stopped_session, 9);
+        // A start for 8, sent before the stop for 9, stays refused.
+        assert_eq!(reserve_session(&mut app_state, 8).err().as_deref(), Some(STOPPED_WHILE_STARTING));
     }
 
     #[test]
@@ -1449,8 +1506,33 @@ mod tests {
         assert!(!switch_translation_if_live(&mut app_state, &stopped, 3));
         assert_eq!(app_state.active_translation_id, 1);
 
-        let live = Live { active: Arc::new(AtomicBool::new(true)), session: 2 };
+        let (stt, _) = reserve_session(&mut app_state, 2).unwrap();
+        let live = Live { active: stt, session: 2 };
         assert!(switch_translation_if_live(&mut app_state, &live, 3));
+        assert_eq!(app_state.active_translation_id, 3);
+    }
+
+    #[test]
+    fn a_worker_from_an_older_session_does_not_switch_the_translation() {
+        let mut app_state = AppState::new();
+        reserve_session(&mut app_state, 2).unwrap();
+        // A flag that still reads true but belongs to session 1.
+        let old = Live { active: Arc::new(AtomicBool::new(true)), session: 1 };
+        assert!(!switch_translation_if_live(&mut app_state, &old, 3));
+        assert_eq!(app_state.active_translation_id, 1);
+    }
+
+    #[test]
+    fn the_stop_reply_carries_a_switch_made_just_before_it() {
+        let mut app_state = AppState::new();
+        let (stt, _) = reserve_session(&mut app_state, 2).unwrap();
+        let live = Live { active: stt, session: 2 };
+        // "read in ESV" is committed, then the stop lands before its event
+        // reaches the webview.
+        assert!(switch_translation_if_live(&mut app_state, &live, 3));
+        assert_eq!(stop_session(&mut app_state, 3, false), Ok(3));
+        // After the stop, nothing from that session switches it again.
+        assert!(!switch_translation_if_live(&mut app_state, &live, 4));
         assert_eq!(app_state.active_translation_id, 3);
     }
 

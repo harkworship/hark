@@ -165,24 +165,32 @@ export function SearchPanel() {
     }
   }, [selectedBookNumber, chapter, activeTranslationId])
 
+  // The selected verse in the chapter on screen. After a translation change
+  // the ids differ, so it is found again by reference. Another chapter never
+  // matches: John 3:16 selected does not select John 4:16.
+  const sameReference = useCallback(
+    (v: Verse) =>
+      selectedVerse !== null &&
+      v.book_number === selectedVerse.book_number &&
+      v.chapter === selectedVerse.chapter &&
+      v.verse === selectedVerse.verse,
+    [selectedVerse],
+  )
   const effectiveSelectedVerseId = useMemo(() => {
     if (!selectedVerseId || currentChapter.length === 0) return null
     if (currentChapter.some((v) => v.id === selectedVerseId)) return selectedVerseId
-    if (!selectedVerse) return null
-    return currentChapter.find((v) => v.verse === selectedVerse.verse)?.id ?? null
-  }, [currentChapter, selectedVerseId, selectedVerse])
+    return currentChapter.find(sameReference)?.id ?? null
+  }, [currentChapter, selectedVerseId, sameReference])
 
-  // When the chapter reloads, for example after a translation change, re-select by verse number.
+  // When the same chapter reloads in another translation, select the verse in
+  // it. This only follows the selection and never cues: Preview keeps what it
+  // has, and only a cue that checks the Preview revision may replace it.
   useEffect(() => {
     if (!selectedVerseId || !selectedVerse || currentChapter.length === 0) return
-    const stillExists = currentChapter.some((v) => v.id === selectedVerseId)
-    if (!stillExists) {
-      const match = currentChapter.find((v) => v.verse === selectedVerse.verse)
-      if (match && match.id !== selectedVerse.id) {
-        bibleActions.selectVerse(match)
-      }
-    }
-  }, [currentChapter, selectedVerseId, selectedVerse])
+    if (currentChapter.some((v) => v.id === selectedVerseId)) return
+    const match = currentChapter.find(sameReference)
+    if (match && match.id !== selectedVerse.id) useBibleStore.getState().selectVerse(match)
+  }, [currentChapter, selectedVerseId, selectedVerse, sameReference])
 
   const applyNavigationSelection = useCallback((book: Book, navChapter: number) => {
     setActiveTab("book")

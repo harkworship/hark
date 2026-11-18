@@ -1,6 +1,6 @@
 import { create } from "zustand"
 import type { Store } from "@tauri-apps/plugin-store"
-import { openStore } from "@/lib/saved-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
 import { convertFileSrc, invoke } from "@tauri-apps/api/core"
 import type {
   Presentation,
@@ -958,18 +958,16 @@ export function hydratePresentationThemes(): Promise<void> {
   return themeHydration
 }
 
-async function persistItems(items: Presentation[]): Promise<void> {
-  try {
+function persistItems(items: Presentation[]): Promise<void> {
+  return saveOrReport("presentations-library.json", "presentations", async () => {
     const store = await getLibStore()
     await store.set("items", items)
     await store.save()
-  } catch {
-    console.warn("[presentations] Failed to persist library")
-  }
+  })
 }
 
-async function persistThemes(state: ThemesTrigger): Promise<void> {
-  try {
+function persistThemes(state: ThemesTrigger): Promise<void> {
+  return saveOrReport("presentation-themes.json", "presentation themes", async () => {
     const store = await getThemeStore()
     await store.set(
       "customThemes",
@@ -978,7 +976,5 @@ async function persistThemes(state: ThemesTrigger): Promise<void> {
     await store.set("activeThemeId", state.activeThemeId)
     await store.set("defaultPresentationThemeId", state.defaultPresentationThemeId)
     await store.save()
-  } catch {
-    console.warn("[presentations] Failed to persist themes")
-  }
+  })
 }

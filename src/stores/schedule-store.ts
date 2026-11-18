@@ -1,6 +1,6 @@
 import { create } from "zustand"
 import type { Store } from "@tauri-apps/plugin-store"
-import { openStore } from "@/lib/saved-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
 import type {
   ScheduleItem,
   ScheduleSource,
@@ -549,13 +549,49 @@ export function migrateScheduleItems(items: readonly unknown[]): ScheduleItem[] 
   })
 }
 
+const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null
+const arrayOf = (x: unknown, check: (y: unknown) => boolean) => Array.isArray(x) && x.every(check)
+const isVerse = (v: unknown) =>
+  isObject(v) &&
+  typeof v.book_number === "number" &&
+  typeof v.chapter === "number" &&
+  typeof v.verse === "number" &&
+  typeof v.text === "string"
+const isSection = (s: unknown) => isObject(s) && typeof s.text === "string"
+
+/**
+ * Check a migrated item has the fields the schedule panel and the slide
+ * builder read. Anything else would crash the panel on its first render.
+ */
+export function isScheduleItem(x: unknown): x is ScheduleItem {
+  if (!isObject(x) || typeof x.id !== "string") return false
+  switch (x.kind) {
+    case "scripture":
+      return arrayOf(x.verses, isVerse)
+    case "song":
+      return typeof x.title === "string" && arrayOf(x.sections, isSection)
+    case "media":
+      return isObject(x.media) && typeof x.media.name === "string"
+    case "presentation":
+      return typeof x.title === "string" && Array.isArray(x.slides) && isObject(x.master)
+    default:
+      return false
+  }
+}
+
 export function hydrateSchedule(): Promise<void> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
     const store = await getScheduleStore()
-    const items = (await store.get("items")) as unknown[] | undefined
-    if (items && Array.isArray(items) && items.length > 0) {
-      useScheduleStore.setState({ items: migrateScheduleItems(items) })
+    const saved = await store.get("items")
+    if (saved !== undefined && saved !== null) {
+      // Invalid data rejects before anything is published or saved, so the
+      // schedule is reported at startup and its file stays as it was.
+      if (!Array.isArray(saved)) throw new Error("The saved schedule is not a list")
+      const items = migrateScheduleItems(saved)
+      const bad = items.findIndex((item) => !isScheduleItem(item))
+      if (bad !== -1) throw new Error(`Schedule item ${bad + 1} is not a valid item`)
+      if (items.length > 0) useScheduleStore.setState({ items })
     }
     useScheduleStore.subscribe((state, prev) => {
       if (state.items === prev.items) return
@@ -569,12 +605,10 @@ export function hydrateSchedule(): Promise<void> {
   return hydrationPromise
 }
 
-async function persistSchedule(items: ScheduleItem[]): Promise<void> {
-  try {
+function persistSchedule(items: ScheduleItem[]): Promise<void> {
+  return saveOrReport("schedule.json", "service plan", async () => {
     const store = await getScheduleStore()
     await store.set("items", items)
     await store.save()
-  } catch {
-    console.warn("[schedule] Failed to persist schedule")
-  }
+  })
 }

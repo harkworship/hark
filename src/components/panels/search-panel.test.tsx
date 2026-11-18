@@ -253,6 +253,45 @@ describe("Bible panel navigation", () => {
     expect(useScheduleStore.getState().cuedItem).toMatchObject({ id: "s-sda-1" })
   })
 
+  it("does not cue the old verse number in a chapter that lacks the typed verse", async () => {
+    useScheduleStore.setState({ items: [hymn] })
+    act(() =>
+      useBibleStore.getState().setPendingNavigation({ bookNumber: 43, chapter: 3, verse: 16 }),
+    )
+    await settle()
+    expect(useScheduleStore.getState().cuedItem).toMatchObject({ reference: "John 3:16" })
+
+    // John 4 has no verse 99. The operator cues a hymn while John 4 loads.
+    quickBox().focus()
+    holdNextChapter = true
+    type("John 4:99")
+    await settle()
+    act(() => scheduleActions.selectItem("s-sda-1"))
+    release()
+    await settle()
+
+    expect(useScheduleStore.getState().cuedItem).toMatchObject({ id: "s-sda-1" })
+    // John 3:16 stays the selection. John 4:16 is not selected in its place.
+    expect(useBibleStore.getState().selectedVerse).toMatchObject({ chapter: 3, verse: 16 })
+  })
+
+  it("follows the selected verse into another translation without cueing it", async () => {
+    act(() =>
+      useBibleStore.getState().setPendingNavigation({ bookNumber: 43, chapter: 3, verse: 16 }),
+    )
+    await settle()
+    useScheduleStore.setState({ items: [hymn] })
+    act(() => scheduleActions.selectItem("s-sda-1"))
+
+    // The same chapter arrives in another translation, with other ids.
+    const other = chapter(3).map((v) => ({ ...v, id: v.id + 5000, translation_id: 2 }))
+    act(() => useBibleStore.getState().setCurrentChapter(other))
+    await settle()
+
+    expect(useBibleStore.getState().selectedVerse).toMatchObject({ id: 5316, verse: 16 })
+    expect(useScheduleStore.getState().cuedItem).toMatchObject({ id: "s-sda-1" })
+  })
+
   it("cues the verse when nothing else was cued while its chapter loaded", async () => {
     holdNextChapter = true
     act(() =>

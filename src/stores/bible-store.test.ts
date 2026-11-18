@@ -14,6 +14,9 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => mockInvoke(...args),
 }))
 
+const mockToastError = vi.fn()
+vi.mock("sonner", () => ({ toast: { error: (...args: unknown[]) => mockToastError(...args) } }))
+
 describe("bible store persistence", () => {
   beforeEach(async () => {
     mockGet.mockReset()
@@ -116,6 +119,30 @@ describe("bible store persistence", () => {
       expect(mockSet).toHaveBeenCalledTimes(1)
       expect(mockSet).toHaveBeenCalledWith("activeTranslationId", 4)
       vi.useRealTimers()
+    })
+
+    // Vitest fails the run on an unhandled rejection, so this also covers that.
+    it("reports a failed save instead of leaving the rejection unhandled", async () => {
+      vi.useFakeTimers()
+      mockSave.mockRejectedValue(new Error("disk full"))
+      mockToastError.mockReset()
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+      try {
+        const { initBiblePersistence, useBibleStore } = await import("./bible-store")
+        await initBiblePersistence()
+        useBibleStore.getState().setActiveTranslation(3)
+        await vi.advanceTimersByTimeAsync(500)
+        vi.useRealTimers()
+        await new Promise((r) => setTimeout(r, 0))
+
+        expect(mockToastError).toHaveBeenCalledWith(
+          "Could not save the Bible translation",
+          expect.objectContaining({ id: "save-failed:bible.json" }),
+        )
+      } finally {
+        errorSpy.mockRestore()
+        vi.useRealTimers()
+      }
     })
 
     it("handles store load failure gracefully without throwing", async () => {

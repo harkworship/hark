@@ -21,6 +21,20 @@ pub fn check_saved_file(app: AppHandle, name: String) -> Result<(), String> {
     check_file(&path, now_ms())
 }
 
+/// Read one key from a saved data file without the store plugin, for code
+/// that runs before the frontend has checked the file. A missing or
+/// unreadable file gives `None` and is left as it is.
+pub fn read_saved_value(app: &AppHandle, name: &str, key: &str) -> Option<serde_json::Value> {
+    let path = tauri_plugin_store::resolve_store_path(app, name).ok()?;
+    read_key(&path, key)
+}
+
+fn read_key(path: &Path, key: &str) -> Option<serde_json::Value> {
+    let bytes = std::fs::read(path).ok()?;
+    let mut map = serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes).ok()?;
+    map.remove(key)
+}
+
 fn now_ms() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -121,6 +135,23 @@ mod tests {
         assert!(error.contains("schedule.json.3.corrupt"), "{error}");
         assert_eq!(std::fs::read(dir.join("schedule.json.corrupt")).unwrap(), br#"{"items":[{"id":"a"#);
         assert_eq!(std::fs::read(dir.join("schedule.json.3.corrupt")).unwrap(), b"[1, 2");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_key_is_read_from_disk_and_a_corrupt_file_is_left_alone() {
+        let dir = dir("read-key");
+        let file = dir.join("settings.json");
+        assert_eq!(read_key(&file, "aiAcceleration"), None);
+
+        std::fs::write(&file, br#"{"aiAcceleration":"cpu","gain":1.5}"#).unwrap();
+        assert_eq!(read_key(&file, "aiAcceleration"), Some(serde_json::json!("cpu")));
+        assert_eq!(read_key(&file, "missing"), None);
+
+        std::fs::write(&file, br#"{"aiAccel"#).unwrap();
+        assert_eq!(read_key(&file, "aiAcceleration"), None);
+        // Nothing was written over it, so check_saved_file can still keep a copy.
+        assert_eq!(std::fs::read(&file).unwrap(), br#"{"aiAccel"#);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -1,5 +1,5 @@
 import { create } from "zustand"
-import { openStore } from "@/lib/saved-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
 import { invoke } from "@tauri-apps/api/core"
 import type { Translation, Book, Verse, CrossReference } from "@/types"
 import type { SemanticSearchResult } from "@/types/detection"
@@ -90,9 +90,11 @@ export async function initBiblePersistence(): Promise<void> {
       if (id === prev) return
       prev = id
       if (timer) clearTimeout(timer)
-      timer = setTimeout(async () => {
-        await store.set("activeTranslationId", id)
-        await store.save()
+      timer = setTimeout(() => {
+        void saveOrReport("bible.json", "Bible translation", async () => {
+          await store.set("activeTranslationId", id)
+          await store.save()
+        })
       }, 500)
     })
   } catch {

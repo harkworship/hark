@@ -1,6 +1,6 @@
 import { create } from "zustand"
 import type { Store } from "@tauri-apps/plugin-store"
-import { openStore } from "@/lib/saved-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
 import { invoke } from "@tauri-apps/api/core"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
@@ -171,14 +171,12 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null
 let pendingSave: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 250
 
-async function persistAll(state: SettingsState): Promise<void> {
-  try {
+function persistAll(state: SettingsState): Promise<void> {
+  return saveOrReport("settings.json", "settings", async () => {
     const store = await getStore()
     for (const key of PERSISTED_KEYS) {
       await store.set(key, state[key] as unknown)
     }
     await store.save()
-  } catch {
-    console.warn("[settings] Failed to persist settings")
-  }
+  })
 }

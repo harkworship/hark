@@ -1,6 +1,6 @@
 import { create } from "zustand"
 import type { Store } from "@tauri-apps/plugin-store"
-import { openStore } from "@/lib/saved-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
 import type { HymnalInfo, Song, SongSummary } from "@/types"
 import type { HymnDisplayMode } from "@/lib/hymn-pairing"
 
@@ -72,8 +72,9 @@ export async function hydrateSongPrefs(): Promise<void> {
   }
   useSongStore.subscribe((state, prev) => {
     if (state.displayMode === prev.displayMode) return
-    void Promise.resolve(songStore?.set("displayMode", state.displayMode)).then(() =>
-      songStore?.save(),
-    )
+    void saveOrReport("songs.json", "song display", async () => {
+      await songStore?.set("displayMode", state.displayMode)
+      await songStore?.save()
+    })
   })
 }

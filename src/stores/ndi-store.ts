@@ -1,6 +1,6 @@
 import { create } from "zustand"
 import type { Store } from "@tauri-apps/plugin-store"
-import { openStore } from "@/lib/saved-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
 import type { NdiResolution, NdiFrameRate, NdiAlphaMode } from "@/types/ndi"
 
 export type NdiOutputId = "audience" | "stage"
@@ -89,14 +89,12 @@ export function hydrateNdi(): Promise<void> {
   return hydrationPromise
 }
 
-async function persist(): Promise<void> {
-  try {
+function persist(): Promise<void> {
+  return saveOrReport("ndi.json", "NDI outputs", async () => {
     const store = await getStore()
     const { audience, stage } = useNdiStore.getState()
     await store.set("audience", profileOf(audience))
     await store.set("stage", profileOf(stage))
     await store.save()
-  } catch {
-    console.warn("[ndi] Failed to persist config")
-  }
+  })
 }

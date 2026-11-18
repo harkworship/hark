@@ -1,6 +1,6 @@
 import { create } from "zustand"
 import type { Store } from "@tauri-apps/plugin-store"
-import { openStore } from "@/lib/saved-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
 import { availableMonitors } from "@tauri-apps/api/window"
 
 /**
@@ -70,9 +70,10 @@ export async function hydrateOutput(): Promise<void> {
       state.stageMonitorIndex === prev.stageMonitorIndex
     )
       return
-    void Promise.all([
-      outStore?.set("monitorIndex", state.monitorIndex),
-      outStore?.set("stageMonitorIndex", state.stageMonitorIndex),
-    ]).then(() => outStore?.save())
+    void saveOrReport("output.json", "output screens", async () => {
+      await outStore?.set("monitorIndex", state.monitorIndex)
+      await outStore?.set("stageMonitorIndex", state.stageMonitorIndex)
+      await outStore?.save()
+    })
   })
 }

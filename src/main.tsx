@@ -39,7 +39,7 @@ const root = createRoot(document.getElementById("root")!)
 // running from the previous webview session still has `stt_active = true`.
 // Reset the backend to a clean state on boot, then hydrate persisted state.
 // The id also refuses any start the last webview left on its way.
-invoke("stop_transcription", { session: transcription.session() })
+invoke("stop_transcription", { session: transcription.session(), boot: true })
   .catch(() => {})
   .then(loadSavedData)
   .catch((e: unknown) => {

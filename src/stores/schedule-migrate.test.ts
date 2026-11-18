@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { migrateScheduleItems } from "@/stores/schedule-store"
+import { isScheduleItem, migrateScheduleItems } from "@/stores/schedule-store"
 import type { ScriptureScheduleItem, SongScheduleItem } from "@/types"
 
 const verse = (v: number) => ({
@@ -153,5 +153,30 @@ describe("migrateScheduleItems hymnal back-fill", () => {
     const [out] = migrateScheduleItems([scripture]) as ScriptureScheduleItem[]
     expect(out.kind).toBe("scripture")
     expect((out as unknown as Record<string, unknown>).hymnalSlug).toBeUndefined()
+  })
+})
+
+describe("isScheduleItem", () => {
+  const base = { id: "x", source: "manual", confidence: 1, addedAt: 0 }
+
+  it("accepts each kind with the fields the panel reads", () => {
+    expect(isScheduleItem({ ...base, kind: "scripture", verses: [verse(1)] })).toBe(true)
+    expect(isScheduleItem({ ...base, kind: "song", title: "A", sections: [{ text: "a" }] })).toBe(
+      true,
+    )
+    expect(isScheduleItem({ ...base, kind: "media", media: { name: "bg.png" } })).toBe(true)
+    expect(
+      isScheduleItem({ ...base, kind: "presentation", title: "P", slides: [], master: {} }),
+    ).toBe(true)
+  })
+
+  it("rejects items the panel would crash on", () => {
+    expect(isScheduleItem(null)).toBe(false)
+    expect(isScheduleItem({ ...base, kind: "song", title: "A" })).toBe(false)
+    expect(isScheduleItem({ ...base, kind: "scripture", verses: [null] })).toBe(false)
+    expect(isScheduleItem({ ...base, kind: "media" })).toBe(false)
+    expect(isScheduleItem({ ...base, kind: "presentation", title: "P", slides: [] })).toBe(false)
+    expect(isScheduleItem({ ...base, kind: "unknown" })).toBe(false)
+    expect(isScheduleItem({ kind: "song", title: "A", sections: [] })).toBe(false)
   })
 })

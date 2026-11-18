@@ -170,6 +170,70 @@ describe("transcription.stop", () => {
     expect(transcript.getState().isTranscribing).toBe(false)
   })
 
+  it("sends one stop for a double click", async () => {
+    const replies: Array<(translation: number) => void> = []
+    mockInvoke.mockImplementation(() => new Promise<number>((r) => replies.push(r)))
+    const { transcript, transcription } = await load()
+    transcript.setState({ isTranscribing: true, connectionStatus: "connected" })
+
+    const first = transcription.stop()
+    const second = transcription.stop()
+    expect(second).toBe(first)
+    expect(mockInvoke.mock.calls.map(([cmd]) => cmd)).toEqual(["stop_transcription"])
+    replies[0](1)
+    await first
+    expect(transcript.getState().isTranscribing).toBe(false)
+  })
+
+  it("leaves a session started after the stop alone when the stop reply lands late", async () => {
+    let replyToStop: (translation: number) => void = () => {}
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription"
+        ? new Promise<number>((r) => (replyToStop = r))
+        : Promise.resolve(undefined),
+    )
+    const { transcript, transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start()
+    const stopping = transcription.stop()
+
+    // The provider ends while the stop is out, so the operator can start
+    // again before the stop's reply arrives.
+    emit("stt_ended", transcription.session(), null)
+    await transcription.start()
+    transcript.getState().setConnectionStatus("connected")
+    replyToStop(1)
+    await stopping
+
+    expect(transcript.getState().isTranscribing).toBe(true)
+    expect(transcript.getState().connectionStatus).toBe("connected")
+  })
+
+  it("takes the translation the backend kept, from a switch whose event the stop dropped", async () => {
+    let replyToStop: (translation: number) => void = () => {}
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription"
+        ? new Promise<number>((r) => (replyToStop = r))
+        : Promise.resolve(undefined),
+    )
+    const { transcription, startEvents } = await load()
+    const bible = (await import("@/stores/bible-store")).useBibleStore
+    startEvents()
+    await transcription.start()
+    const heardIn = transcription.session()
+    bible.setState({ activeTranslationId: 1 })
+
+    // "read in ESV" is committed in the backend, then Stop is clicked before
+    // its event arrives, so the event is dropped.
+    const stopping = transcription.stop()
+    emit("translation_command", heardIn, { abbreviation: "ESV", translation_id: 3 })
+    expect(bible.getState().activeTranslationId).toBe(1)
+
+    replyToStop(3)
+    await stopping
+    expect(bible.getState().activeTranslationId).toBe(3)
+  })
+
   it("stays quiet when the backend says it was not running", async () => {
     mockInvoke.mockRejectedValue("Transcription is not running")
     const { transcription } = await load()

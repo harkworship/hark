@@ -103,7 +103,6 @@ pub fn run() {
         ])
         .setup(|app| {
             use tauri::Manager;
-            use tauri_plugin_store::StoreExt;
 
             memstats::spawn();
 
@@ -178,16 +177,12 @@ pub fn run() {
             }
 
             // AI acceleration preference. The frontend hydrates settings after
-            // setup runs, so read the persisted store here. Drop the store Arc
-            // right after this read. Dropping it removes the registry entry,
-            // so the frontend's later load("settings.json", { autoSave: false })
-            // creates its own handle. If the backend kept its handle, which
-            // autosaves every 100ms, it would shadow the frontend's settings
-            // and drift from them.
-            let accel_pref = app
-                .store("settings.json")
-                .ok()
-                .and_then(|s| s.get("aiAcceleration"))
+            // setup runs, so read the saved file here. It is read straight
+            // from disk, not through the store plugin: the plugin would open
+            // an unreadable file as an empty store, keep it registered, and
+            // write it over the file at exit. The frontend's check_saved_file
+            // then reports the file and keeps a copy.
+            let accel_pref = commands::saved_data::read_saved_value(app.handle(), "settings.json", "aiAcceleration")
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .unwrap_or_else(|| "auto".to_string());
             let accel = if accel_pref == "cpu" {

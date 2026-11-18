@@ -26,6 +26,12 @@ const NOT_RUNNING_ERROR = "Transcription is not running"
  */
 let session = Date.now()
 
+/** The stop waiting on the backend. A second Stop click joins it. */
+let stopping: Promise<void> | null = null
+
+/** The id of the last start. A stop reply only applies if no start came after it. */
+let lastStart = 0
+
 /**
  * Subscribe to a backend event tagged with the session it came from. An event
  * can still reach the webview after its session stopped, even after the next
@@ -49,6 +55,7 @@ export const transcription = {
     // A second click while one start is in flight would race it.
     if (transcript.isTranscribing || transcript.connectionStatus === "connecting") return
     const id = ++session
+    lastStart = id
     transcript.setConnectionStatus("connecting")
 
     const settings = useSettingsStore.getState()
@@ -75,22 +82,44 @@ export const transcription = {
     }
   },
 
-  async stop(): Promise<void> {
-    const transcript = useTranscriptStore.getState()
-    // The start being stopped may not have reached the backend yet. Sending
-    // the id makes the backend refuse it when it does, so the mic stays shut.
-    const id = ++session
-    try {
-      await invoke("stop_transcription", { session: id })
-    } catch (e) {
-      if (String(e) !== NOT_RUNNING_ERROR) {
-        notify.error("Could not stop transcription", { detail: String(e) })
-      }
-    }
-    transcript.setTranscribing(false)
-    transcript.setPartial("")
-    transcript.setConnectionStatus("disconnected")
+  stop(): Promise<void> {
+    stopping ??= stopSession().finally(() => {
+      stopping = null
+    })
+    return stopping
   },
+}
+
+async function stopSession(): Promise<void> {
+  // The start being stopped may not have reached the backend yet. Sending
+  // the id makes the backend refuse it when it does, so the mic stays shut.
+  const id = ++session
+  let translation: number | null = null
+  let error: string | null = null
+  try {
+    translation = await invoke<number>("stop_transcription", { session: id })
+  } catch (e) {
+    error = String(e)
+  }
+  // A start after this stop owns the session now. Its UI and translation are
+  // not this reply's to change.
+  if (lastStart > id) return
+  // A spoken switch the backend made before the stop may not have reached
+  // here, and its event is dropped now. The reply carries the translation
+  // the backend ended with, so reading mode and the panel agree.
+  if (translation !== null && useBibleStore.getState().activeTranslationId !== translation) {
+    useBibleStore.getState().setActiveTranslation(translation)
+  }
+  // stt_ended came in while the stop ran. It already set the state and told
+  // the operator why.
+  if (id !== session) return
+  if (error !== null && error !== NOT_RUNNING_ERROR) {
+    notify.error("Could not stop transcription", { detail: error })
+  }
+  const transcript = useTranscriptStore.getState()
+  transcript.setTranscribing(false)
+  transcript.setPartial("")
+  transcript.setConnectionStatus("disconnected")
 }
 
 /** Speech, audio and voice-command events from the backend. */
@@ -143,8 +172,8 @@ export function startTranscriptionEvents(): () => void {
       }),
     ),
 
-    // "read in NIV", "switch to ESV". One heard just before a stop can land
-    // after it, and must not change the translation.
+    // "read in NIV", "switch to ESV". One from a stopped session is dropped
+    // here; the stop reply carries the translation the backend kept.
     onSession<{ abbreviation: string; translation_id: number }>("translation_command", (data) =>
       useBibleStore.getState().setActiveTranslation(data.translation_id),
     ),

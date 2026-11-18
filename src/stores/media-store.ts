@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import { invoke, convertFileSrc } from "@tauri-apps/api/core"
 import type { Store } from "@tauri-apps/plugin-store"
-import { openStore } from "@/lib/saved-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
 import type { MediaItem } from "@/types"
 
 interface MediaState {
@@ -97,8 +97,8 @@ export function hydrateMedia(): Promise<void> {
   return hydrationPromise
 }
 
-async function persistMedia(items: MediaItem[]): Promise<void> {
-  try {
+function persistMedia(items: MediaItem[]): Promise<void> {
+  return saveOrReport("media-library.json", "media library", async () => {
     const store = await getMediaStore()
     // Persist everything except the derived `src` (recomputed on load).
     const persisted: PersistedMedia[] = items.map((m) => ({
@@ -117,7 +117,5 @@ async function persistMedia(items: MediaItem[]): Promise<void> {
     }))
     await store.set("items", persisted)
     await store.save()
-  } catch {
-    console.warn("[media] Failed to persist media library")
-  }
+  })
 }

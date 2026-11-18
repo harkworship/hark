@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import { invoke } from "@tauri-apps/api/core"
 import type { Store } from "@tauri-apps/plugin-store"
-import { openStore } from "@/lib/saved-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
 import type {
   BroadcastTheme,
   VerseRenderData,
@@ -770,15 +770,13 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null
 let pendingSave: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 500
 
-async function persistBroadcastThemes(state: BroadcastState): Promise<void> {
-  try {
+function persistBroadcastThemes(state: BroadcastState): Promise<void> {
+  return saveOrReport("broadcast-themes.json", "scripture and song themes", async () => {
     const store = await getThemeStore()
     const customThemes = state.themes.filter((t) => !t.builtin)
     await store.set("customThemes", customThemes)
     await store.set("scriptureThemeId", state.scriptureThemeId)
     await store.set("songThemeId", state.songThemeId)
     await store.save()
-  } catch {
-    console.warn("[broadcast] Failed to persist themes")
-  }
+  })
 }

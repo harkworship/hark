@@ -85,6 +85,37 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
     expect(opened("settings.json")).toBe(1)
   })
 
+  it("reports a schedule with an invalid item and never publishes or saves it", async () => {
+    const original = saved["schedule.json"]
+    saved["schedule.json"] = { items: [null] }
+    const saves: string[] = []
+    mockLoad.mockImplementation((file: string) => {
+      const values = saved[file] ?? {}
+      return Promise.resolve({
+        get: (key: string) => Promise.resolve(values[key]),
+        set: () => Promise.resolve(),
+        save: () => {
+          saves.push(file)
+          return Promise.resolve()
+        },
+      })
+    })
+
+    try {
+      const { failed } = await start()
+      const { useScheduleStore } = await import("@/stores/schedule-store")
+      expect(failed).toEqual(["schedule"])
+      expect(useScheduleStore.getState().items).toEqual([])
+
+      // An edit this session must not write over the saved file.
+      useScheduleStore.setState({ items: [] })
+      await new Promise((r) => setTimeout(r, 600))
+      expect(saves).not.toContain("schedule.json")
+    } finally {
+      saved["schedule.json"] = original
+    }
+  })
+
   it("reports nothing when everything loads", async () => {
     const { failed } = await start()
     expect(failed).toEqual([])
