@@ -121,7 +121,7 @@ export async function refreshRenderedDeck(id: string): Promise<void> {
     // library. Slide ids survive re-renders, so we match by id.
     const bs = useBroadcastStore.getState()
     const live = bs.programSlide && updated.slides.find((s) => s.id === bs.programSlide!.id)
-    if (live) bs.setProgram(bs.program, bs.programMedia, live)
+    if (live) bs.setProgram(bs.program, bs.programMedia, live, bs.programKind, bs.programSource)
     const staged = bs.previewSlide && updated.slides.find((s) => s.id === bs.previewSlide!.id)
     if (staged) bs.setPreview(bs.preview, bs.previewMedia, staged)
 

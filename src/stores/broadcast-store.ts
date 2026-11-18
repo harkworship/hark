@@ -77,6 +77,13 @@ interface BroadcastState {
   previewKind: ThemeKind | null
   programKind: ThemeKind | null
   preBlackKind: ThemeKind | null
+  /**
+   * Which schedule item and slide Program shows, as a key the schedule store
+   * builds. Null for a one-off take. The on-air markers compare it to the live
+   * cursor, so a restore after Black can never mark the wrong item live.
+   */
+  programSource: string | null
+  preBlackSource: string | null
   /** Frame keys for the live program's background and optional foreground. They drive the transition. */
   programBackgroundKey: string
   programForegroundKey: string | null
@@ -119,6 +126,7 @@ interface BroadcastState {
     media?: MediaItem | null,
     slide?: Slide | null,
     kind?: ThemeKind | null,
+    source?: string | null,
   ) => void
   /** Patch the live media layer's settings (fit/loop/mute/paused/…) and re-push. */
   setProgramMedia: (patch: Partial<MediaItem>) => void
@@ -305,6 +313,19 @@ export function isOnAir(
 let previewRevision = 0
 export const currentPreviewRevision = (): number => previewRevision
 
+/**
+ * An empty Black snapshot. New content on Program replaces what Black was
+ * holding, so a later `B` can't bring back an item the operator moved past.
+ */
+const NO_BLACK_SNAPSHOT = {
+  preBlackProgram: null,
+  preBlackMedia: null,
+  preBlackSlide: null,
+  preBlackKind: null,
+  preBlackSource: null,
+  preBlackBuildStep: 0,
+} satisfies Partial<BroadcastState>
+
 export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   themes: [...BUILTIN_THEMES],
   scriptureThemeId: BUILTIN_THEMES[0].id,
@@ -323,6 +344,8 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   previewKind: null,
   programKind: null,
   preBlackKind: null,
+  programSource: null,
+  preBlackSource: null,
   programBackgroundKey: "__black__",
   programForegroundKey: null,
   programTransition: DEFAULT_TRANSITION,
@@ -411,19 +434,23 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programMedia: s.previewMedia,
       programSlide: s.previewSlide,
       programKind: s.previewKind,
+      programSource: null,
       programCountdown: null,
       programBuildStep: 0,
+      ...NO_BLACK_SNAPSHOT,
     }))
     get().syncProgramToOutput()
   },
-  setProgram: (program, media = null, slide = null, kind = null) => {
+  setProgram: (program, media = null, slide = null, kind = null, source = null) => {
     set({
       program,
       programMedia: media,
       programSlide: slide,
       programKind: kind,
+      programSource: source,
       programCountdown: null,
       programBuildStep: 0,
+      ...NO_BLACK_SNAPSHOT,
     })
     get().syncProgramToOutput()
   },
@@ -444,13 +471,10 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programMedia: null,
       programSlide: null,
       programKind: null,
+      programSource: null,
       programCountdown: null,
       programBuildStep: 0,
-      preBlackProgram: null,
-      preBlackMedia: null,
-      preBlackSlide: null,
-      preBlackKind: null,
-      preBlackBuildStep: 0,
+      ...NO_BLACK_SNAPSHOT,
     })
     get().syncProgramToOutput()
   },
@@ -460,6 +484,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programMedia: null,
       programSlide: null,
       programKind: null,
+      programSource: null,
       programCountdown: countdown,
       programBuildStep: 0,
     })
@@ -482,11 +507,13 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
         preBlackMedia: s.programMedia,
         preBlackSlide: s.programSlide,
         preBlackKind: s.programKind,
+        preBlackSource: s.programSource,
         preBlackBuildStep: s.programBuildStep,
         program: null,
         programMedia: null,
         programSlide: null,
         programKind: null,
+        programSource: null,
         programCountdown: null,
         programBuildStep: 0,
       })
@@ -496,12 +523,9 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
         programMedia: s.preBlackMedia,
         programSlide: s.preBlackSlide,
         programKind: s.preBlackKind,
+        programSource: s.preBlackSource,
         programBuildStep: s.preBlackBuildStep,
-        preBlackProgram: null,
-        preBlackMedia: null,
-        preBlackSlide: null,
-        preBlackKind: null,
-        preBlackBuildStep: 0,
+        ...NO_BLACK_SNAPSHOT,
       })
     }
     get().syncProgramToOutput()

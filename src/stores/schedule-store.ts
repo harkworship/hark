@@ -403,29 +403,45 @@ function liveGoto(item: ScheduleItem, index: number): void {
   useScheduleStore.getState().setLive(item, index)
   useBroadcastStore
     .getState()
-    .setProgram(slide.render, slide.media ?? null, slide.slide ?? null, themeKindOf(item))
+    .setProgram(
+      slide.render,
+      slide.media ?? null,
+      slide.slide ?? null,
+      themeKindOf(item),
+      programSourceKey(item, index),
+    )
+}
+
+/**
+ * The key Program keeps for the item and slide it shows. Ephemeral song ids
+ * don't change with the bilingual mode, so the mode is part of the key.
+ */
+function programSourceKey(item: ScheduleItem, index: number): string {
+  const mode = item.kind === "song" ? (item.displayMode ?? "primary") : ""
+  return `${item.id}|${mode}|${index}`
 }
 
 type ProgramState = ReturnType<typeof useBroadcastStore.getState>
 
 /**
- * Whether Program is showing `item` right now. Black, Clear and a countdown
- * keep the live item as the strip's cursor but take it off air, so the red
- * on-air markers follow this and not `liveItem` alone.
+ * Whether Program is showing this exact item and slide right now. Black,
+ * Clear and a countdown keep the live item as the strip's cursor but take it
+ * off air, so the red on-air markers follow this and not `liveItem` alone.
  */
-export function programShows(s: ProgramState, item: ScheduleItem | null): boolean {
-  if (!item || s.programCountdown) return false
-  if (item.kind === "media") return s.programMedia?.id === item.media.id
-  if (item.kind === "presentation") {
-    return !!s.programSlide && item.slides.some((slide) => slide.id === s.programSlide?.id)
-  }
-  return !!s.program && !s.programSlide && !s.programMedia && s.programKind === themeKindOf(item)
+export function programShows(
+  s: ProgramState,
+  item: ScheduleItem | null,
+  slideIndex: number,
+): boolean {
+  if (!item || s.programCountdown || s.programSource === null) return false
+  return s.programSource === programSourceKey(item, slideIndex)
 }
 
-/** True while the live item is on the output. */
+/** True while the live item's live slide is on the output. */
 export function useLiveOnAir(): boolean {
   const liveItem = useScheduleStore((s) => s.liveItem)
-  return useBroadcastStore((s) => programShows(s, liveItem))
+  const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
+  return useBroadcastStore((s) => programShows(s, liveItem, liveSlideIndex))
 }
 
 export const scheduleActions = {

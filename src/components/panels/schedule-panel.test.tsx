@@ -10,7 +10,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { useBroadcastStore } from "@/stores/broadcast-store"
-import { useScheduleStore } from "@/stores/schedule-store"
+import { useScheduleStore, scheduleActions } from "@/stores/schedule-store"
 import type { MediaItem, ScheduleItem } from "@/types"
 import { SchedulePanel } from "./schedule-panel"
 
@@ -31,8 +31,9 @@ describe("schedule row", () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     Element.prototype.scrollIntoView = () => {}
     document.body.innerHTML = ""
-    useScheduleStore.setState({ items: [item], liveItem: item, highlightedId: null })
-    useBroadcastStore.setState({ programMedia: media, programCountdown: null })
+    useBroadcastStore.getState().clearProgram()
+    useScheduleStore.setState({ items: [item], liveItem: null, highlightedId: null })
+    scheduleActions.takeItem("i1")
     root = createRoot(document.body.appendChild(document.createElement("div")))
   })
 
