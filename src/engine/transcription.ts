@@ -66,6 +66,12 @@ export const transcription = {
     }
   },
 
+  /** Stop and start again, so a changed setting such as the mic takes effect. */
+  async restart(): Promise<void> {
+    await transcription.stop()
+    await transcription.start()
+  },
+
   async stop(): Promise<void> {
     const transcript = useTranscriptStore.getState()
     session++
@@ -94,10 +100,32 @@ function clock(): string {
   return new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 }
 
+/**
+ * Words arriving prove the provider is back. Whisper reports a failed chunk
+ * and carries on, and Deepgram falls back to REST once its reconnects run
+ * out, and neither sends stt_connected again.
+ */
+function heardWords(): void {
+  const t = useTranscriptStore.getState()
+  if (
+    t.isTranscribing &&
+    (t.connectionStatus === "error" || t.connectionStatus === "disconnected")
+  ) {
+    t.setConnectionStatus("connected")
+  }
+}
+
 /** Speech, audio and voice-command events from the backend. */
 export function startTranscriptionEvents(): () => void {
   const transcript = () => useTranscriptStore.getState()
   return all([
+    // Listening uses the mic chosen when it started. Picking another one in
+    // Settings, as Fix mic asks, restarts it on the new one.
+    useSettingsStore.subscribe((s, prev) => {
+      if (s.audioDeviceId !== prev.audioDeviceId && transcript().isTranscribing) {
+        void transcription.restart()
+      }
+    }),
     on("stt_connected", () => transcript().setConnectionStatus("connected")),
     on("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),
     // The provider ended without a stop from here, so nothing is listening now.
@@ -135,8 +163,12 @@ export function startTranscriptionEvents(): () => void {
 
     on<AudioLevel>("audio_level", (level) => useAudioStore.getState().setLevel(level)),
 
-    on<TranscriptPayload>("transcript_partial", (p) => transcript().setPartial(p.text)),
-    on<TranscriptPayload>("transcript_final", (p) =>
+    on<TranscriptPayload>("transcript_partial", (p) => {
+      heardWords()
+      transcript().setPartial(p.text)
+    }),
+    on<TranscriptPayload>("transcript_final", (p) => {
+      heardWords()
       transcript().addSegment({
         id: crypto.randomUUID(),
         text: p.text,
@@ -144,8 +176,8 @@ export function startTranscriptionEvents(): () => void {
         confidence: p.confidence,
         words: [],
         timestamp: Date.now(),
-      }),
-    ),
+      })
+    }),
 
     // "read in NIV", "switch to ESV"
     on<{ abbreviation: string; translation_id: number }>("translation_command", (data) =>

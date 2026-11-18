@@ -111,13 +111,75 @@ describe("heard queue", () => {
     expect(island.get().heard[island.get().page]?.key).toBe("John 3:1")
   })
 
-  it("tells screen readers what was heard and where the pager is", () => {
+  it("tells screen readers what was heard, what Show takes and where the pager is", () => {
     island.hear(heard("John 3:16", 1))
     expect(island.get().said).toBe("Heard John 3:16")
     island.hear(heard("Romans 8:28", 2, { maybe: true }))
-    expect(island.get().said).toBe("Maybe Romans 8:28")
+    expect(island.get().said).toBe("Maybe Romans 8:28, queued. Show takes John 3:16")
     island.turn(-1)
     expect(island.get().said).toBe("Maybe Romans 8:28, 1 of 2")
+  })
+
+  it("says nothing about an item the cap drops at once", () => {
+    for (let seq = 2; seq <= 6; seq++) island.hear(heard(`John 3:${seq}`, seq))
+    const said = island.get().said
+    island.hear(heard("John 3:1", 1))
+    expect(keys()).not.toContain("John 3:1")
+    expect(island.get().said).toBe(said)
+  })
+
+  it("reads the same item out again after the card closed", () => {
+    island.hear(heard("John 3:16", 1))
+    vi.advanceTimersByTime(HEARD_MS)
+    expect(island.get().said).toBe("")
+    island.hear(heard("John 3:16", 2))
+    expect(island.get().said).toBe("Heard John 3:16")
+  })
+
+  it("moves on from the item on screen 20 seconds after it was heard, while hits keep coming", () => {
+    // A hit every 15 seconds for two minutes.
+    for (let seq = 1; seq <= 8; seq++) {
+      island.hear(heard(`John 3:${seq}`, seq))
+      vi.advanceTimersByTime(15_000)
+    }
+    // At 120 s: John 3:8 came at 105 s and is the only one heard in the last 20 s.
+    expect(keys()).toEqual(["John 3:8"])
+    expect(island.get().said).toBe("Heard John 3:8")
+  })
+
+  it("moves to the newest item when the one on screen runs out", () => {
+    island.hear(heard("John 3:16", 1))
+    vi.advanceTimersByTime(10_000)
+    island.hear(heard("Romans 8:28", 2))
+    vi.advanceTimersByTime(10_000)
+    expect(keys()).toEqual(["Romans 8:28"])
+    expect(island.get().page).toBe(0)
+    expect(island.get().said).toBe("Heard Romans 8:28")
+    // Show waits a moment, since the item on screen just changed.
+    expect(island.showHeard()).toBe(false)
+    vi.advanceTimersByTime(10_000 - 1)
+    expect(keys()).toEqual(["Romans 8:28"])
+    vi.advanceTimersByTime(1)
+    expect(keys()).toEqual([])
+  })
+
+  it("stops the card's time while a dialog hides it", () => {
+    island.hear(heard("John 3:16", 1))
+    vi.advanceTimersByTime(15_000)
+    island.pauseHeard(true)
+    island.hear(heard("Romans 8:28", 2))
+    vi.advanceTimersByTime(60_000)
+    expect(keys()).toEqual(["Romans 8:28", "John 3:16"])
+
+    island.pauseHeard(false)
+    expect(island.get().hidesAt).toBe(Date.now() + 5000)
+    vi.advanceTimersByTime(5000)
+    // John 3:16 ran out. Romans 8:28 was heard while paused, so its 20 s count from now.
+    expect(keys()).toEqual(["Romans 8:28"])
+    vi.advanceTimersByTime(HEARD_MS - 5000 - 1)
+    expect(keys()).toEqual(["Romans 8:28"])
+    vi.advanceTimersByTime(1)
+    expect(keys()).toEqual([])
   })
 
   it("does not page past either end", () => {
@@ -165,6 +227,26 @@ describe("notices", () => {
     expect(island.get().errors.map((n) => n.title)).toEqual(["Speech provider down"])
     island.clearErrors()
     expect(island.get().errors).toEqual([])
+  })
+
+  it("clears the alarm line once the errors are dismissed, so a repeat is read out", () => {
+    const id = island.notify({ tone: "error", title: "Speech provider down" })
+    expect(island.get().alarm).toBe("Speech provider down")
+    island.clearNotice(id)
+    expect(island.get().alarm).toBe("")
+    island.notify({ tone: "error", title: "Speech provider down" })
+    expect(island.get().alarm).toBe("Speech provider down")
+    island.clearErrors()
+    expect(island.get().alarm).toBe("")
+  })
+
+  it("keeps the alarm line while a warning is still up", () => {
+    const id = island.notify({ tone: "error", title: "Could not save" })
+    island.notify({ tone: "warn", title: "Slow disk" })
+    island.clearNotice(id)
+    expect(island.get().alarm).toBe("Slow disk")
+    vi.advanceTimersByTime(8000)
+    expect(island.get().alarm).toBe("")
   })
 
   it("shows a busy notice again once a short notice over it is gone", () => {

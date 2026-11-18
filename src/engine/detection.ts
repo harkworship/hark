@@ -56,13 +56,13 @@ function isStageable(d: DetectionResult): boolean {
   return d.source === "direct" && !d.is_chapter_only && d.book_number > 0
 }
 
-/** Put a detected verse in Preview and point the Bible panel at it. */
-function stageVerse(d: DetectionResult, verse: Verse): void {
+/** Put a verse in Preview and point the Bible panel at it. */
+function stageVerse(verse: Verse): void {
   bibleActions.selectVerse(verse)
   useBibleStore.getState().setPendingNavigation({
-    bookNumber: d.book_number,
-    chapter: d.chapter,
-    verse: d.verse,
+    bookNumber: verse.book_number,
+    chapter: verse.chapter,
+    verse: verse.verse,
     cue: false,
   })
 }
@@ -91,14 +91,22 @@ function onAir() {
   return programShows(useBroadcastStore.getState(), liveItem) ? liveItem : null
 }
 
-/** Program already shows this verse, so offering it again would be noise. */
-function verseOnAir(d: DetectionResult): boolean {
+type VerseAt = Pick<Verse, "book_number" | "chapter" | "verse">
+
+/**
+ * The slide on Program already shows this verse, so offering it again would
+ * be noise. A passage spans several slides, so a verse on a later slide of
+ * the live passage is still offered.
+ */
+function verseOnAir(d: VerseAt): boolean {
   const live = onAir()
+  const slide = useBroadcastStore.getState().program
   return (
     live?.kind === "scripture" &&
     live.verses.some(
       (v) => v.book_number === d.book_number && v.chapter === d.chapter && v.verse === d.verse,
-    )
+    ) &&
+    !!slide?.segments.some((s) => s.verseNumber === d.verse)
   )
 }
 
@@ -111,6 +119,25 @@ function songOnAir(d: SongDetectionResult): boolean {
 
 function translationTag(translationId: number): string | undefined {
   return useBibleStore.getState().translations.find((t) => t.id === translationId)?.abbreviation
+}
+
+/** Offer a verse on the heard card, unless Program already shows it. */
+function offerVerse(verse: Verse, title: string, seq: number, maybe: boolean): void {
+  if (verseOnAir(verse)) return
+  island.hear({
+    key: `verse:${verse.book_number}:${verse.chapter}:${verse.verse}`,
+    seq,
+    kind: "verse",
+    title,
+    tag: translationTag(verse.translation_id),
+    text: verse.text,
+    maybe,
+    preview: () => stageVerse(verse),
+    show: () => {
+      stageVerse(verse)
+      scheduleActions.commitLive()
+    },
+  })
 }
 
 /**
@@ -132,23 +159,10 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   if (direct) {
     const { d, verse } = direct
     if (newest && autoTakes(d.auto_queued, d.confidence)) {
-      stageVerse(d, verse)
+      stageVerse(verse)
       scheduleActions.commitLive()
-    } else if (!verseOnAir(d)) {
-      island.hear({
-        key: `verse:${d.book_number}:${d.chapter}:${d.verse}`,
-        seq: batch,
-        kind: "verse",
-        title: d.verse_ref,
-        tag: translationTag(verse.translation_id),
-        text: verse.text,
-        maybe: d.confidence < SURE,
-        preview: () => stageVerse(d, verse),
-        show: () => {
-          stageVerse(d, verse)
-          scheduleActions.commitLive()
-        },
-      })
+    } else {
+      offerVerse(verse, d.verse_ref, batch, d.confidence < SURE)
     }
   }
 
@@ -281,11 +295,15 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   }
 }
 
-/** Reading mode moved to a new verse: follow it in the Bible panel. Never queues. */
+/**
+ * Reading mode moved to the next verse. Hands-off mode takes it live. Otherwise
+ * it goes to the heard card like any other hit, so it never replaces what the
+ * operator cued in Preview.
+ */
 function handleReadingAdvance(advance: ReadingAdvance): void {
   if (advance.book_number <= 0) return
-  heard++
-  bibleActions.selectVerse({
+  const batch = ++heard
+  const verse: Verse = {
     id: 0,
     translation_id: useBibleStore.getState().activeTranslationId,
     book_number: advance.book_number,
@@ -294,14 +312,13 @@ function handleReadingAdvance(advance: ReadingAdvance): void {
     chapter: advance.chapter,
     verse: advance.verse,
     text: advance.verse_text,
-  })
-  useBibleStore.getState().setPendingNavigation({
-    bookNumber: advance.book_number,
-    chapter: advance.chapter,
-    verse: advance.verse,
-    cue: false,
-  })
-  if (useSettingsStore.getState().autoTake) scheduleActions.commitLive()
+  }
+  if (useSettingsStore.getState().autoTake) {
+    stageVerse(verse)
+    scheduleActions.commitLive()
+  } else {
+    offerVerse(verse, `${advance.book_name} ${advance.chapter}:${advance.verse}`, batch, false)
+  }
 }
 
 /**

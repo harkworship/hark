@@ -142,6 +142,23 @@ describe("broadcast store preview/program", () => {
     expect(isHeld(useBroadcastStore.getState())).toBe(false)
   })
 
+  it("toggleBlack() does not bring back a go-black countdown that ran out while blank", async () => {
+    vi.useFakeTimers()
+    try {
+      const { useBroadcastStore, isOnAir } = await import("./broadcast-store")
+      const countdown = { endsAtEpochMs: Date.now() + 5000, message: "", onZero: "black" as const }
+      useBroadcastStore.getState().startCountdown(countdown)
+      useBroadcastStore.getState().toggleBlack()
+      vi.setSystemTime(Date.now() + 6000)
+
+      useBroadcastStore.getState().toggleBlack()
+      expect(useBroadcastStore.getState().programCountdown).toBeNull()
+      expect(isOnAir(useBroadcastStore.getState())).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("picks the per-type default theme by content kind", async () => {
     const { useBroadcastStore, pickThemeForKind } = await import("./broadcast-store")
     const [scripture, song] = useBroadcastStore.getState().themes

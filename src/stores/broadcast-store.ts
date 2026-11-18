@@ -293,6 +293,11 @@ export function isHeld(
   )
 }
 
+/** A go-black countdown past its deadline. */
+function countdownEnded(c: CountdownState | null): boolean {
+  return c !== null && c.onZero === "black" && c.endsAtEpochMs <= Date.now()
+}
+
 /** True while anything is on the output: a verse, media, a slide or a countdown. */
 export function isOnAir(
   s: Pick<BroadcastState, "program" | "programMedia" | "programSlide" | "programCountdown">,
@@ -496,7 +501,8 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
         program: s.preBlackProgram,
         programMedia: s.preBlackMedia,
         programSlide: s.preBlackSlide,
-        programCountdown: s.preBlackCountdown,
+        // A go-black countdown that ran out while blank has nothing left to show.
+        programCountdown: countdownEnded(s.preBlackCountdown) ? null : s.preBlackCountdown,
         programKind: s.preBlackKind,
         programBuildStep: s.preBlackBuildStep,
         preBlackProgram: null,

@@ -222,6 +222,50 @@ describe("backend events", () => {
     expect(transcript.getState().currentPartial).toBe("")
   })
 
+  it.each(["transcript_partial", "transcript_final"])(
+    "%s clears Reconnecting, since words only come from a working provider",
+    async (event) => {
+      const { transcript, startEvents } = await load()
+      startEvents()
+      transcript.getState().setTranscribing(true)
+      handlers.get("stt_error")!({ payload: "Whisper chunk failed" })
+      expect(transcript.getState().connectionStatus).toBe("error")
+
+      handlers.get(event)!({ payload: { text: "and we know", is_final: true, confidence: 0.9 } })
+      expect(transcript.getState().connectionStatus).toBe("connected")
+    },
+  )
+
+  it("restarts listening on the new mic when the input changes", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { settings, transcript, transcription, startEvents } = await load()
+    startEvents()
+    settings.setState({ audioDeviceId: "usb-1" })
+    await transcription.start()
+    mockInvoke.mockClear()
+
+    settings.getState().setAudioDeviceId("usb-2")
+    await vi.waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(transcript.getState().isTranscribing).toBe(true))
+
+    expect(mockInvoke.mock.calls.map(([cmd]) => cmd)).toEqual([
+      "stop_transcription",
+      "start_transcription",
+    ])
+    expect(mockInvoke).toHaveBeenLastCalledWith(
+      "start_transcription",
+      expect.objectContaining({ deviceId: "usb-2" }),
+    )
+  })
+
+  it("leaves the mic setting alone while not listening", async () => {
+    const { settings, startEvents } = await load()
+    startEvents()
+    settings.getState().setAudioDeviceId("usb-2")
+    await Promise.resolve()
+    expect(mockInvoke).not.toHaveBeenCalled()
+  })
+
   it("stops delivering once disposed, even before listen resolves", async () => {
     const { transcript, startEvents } = await load()
     const stop = startEvents()

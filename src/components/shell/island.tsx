@@ -35,15 +35,44 @@ const ROW_WIDTH = "w-[min(720px,calc(100vw-480px))]"
  *
  * It sits in a portal on the body, not in the top bar, because the dashboard
  * is a fixed box with its own stacking context. From there its notices can
- * rise above an open dialog, which would otherwise cover them.
+ * rise above an open dialog, which would otherwise cover them. The portal
+ * node comes before the app root, so the island is first in tab and reading
+ * order, as it is first on screen.
  */
 export function Island() {
   return (
     <>
       <div aria-hidden className={cn("h-13", ROW_WIDTH)} />
-      {createPortal(<IslandBody />, document.body)}
+      {createPortal(<IslandBody />, islandHost())}
     </>
   )
+}
+
+/** The island's own node at the start of the body. */
+function islandHost(): HTMLElement {
+  const found = document.getElementById("island")
+  if (found) return found
+  const host = document.createElement("div")
+  host.id = "island"
+  document.body.prepend(host)
+  return host
+}
+
+/**
+ * While a dialog is open the heard card is hidden under it, so its items must
+ * not run out unseen. Dialogs mount as children of the body.
+ */
+function pauseUnderDialogs(el: HTMLElement | null) {
+  if (!el) return
+  const check = () =>
+    island.pauseHeard(!!document.querySelector('body > [role$="dialog"][data-state="open"]'))
+  check()
+  const watch = new MutationObserver(check)
+  watch.observe(document.body, { childList: true })
+  return () => {
+    watch.disconnect()
+    island.pauseHeard(false)
+  }
 }
 
 function IslandBody() {
@@ -59,6 +88,7 @@ function IslandBody() {
   // While a dialog is open only the notices show, above it.
   return (
     <section
+      ref={pauseUnderDialogs}
       aria-label="Status"
       data-slot="island"
       className={cn(
@@ -88,16 +118,20 @@ function IslandBody() {
             "absolute top-0 left-1/2 -z-10 flex h-full w-full min-w-full -translate-x-1/2 flex-col rounded-[26px] border border-card-edge bg-ink shadow-[0_8px_24px_#0000004d] modal-open:invisible",
             // The open card stops short of the top bar's buttons. With their
             // labels hidden, below 1536 px, they take 184 px plus the 16 px gutter.
-            "data-open:h-auto data-open:w-[min(640px,calc(100vw-416px))] data-open:rounded-3xl",
+            // It also stops short of the window's foot, and what is under the
+            // status row scrolls.
+            "data-open:h-auto data-open:max-h-[calc(100dvh-12px)] data-open:w-[min(640px,calc(100vw-416px))] data-open:rounded-3xl",
             "data-heard:border-hear data-heard:shadow-hear",
           )}
         >
           {open && (
             <>
-              <div aria-hidden className="-order-2 h-13 shrink-0" />
-              {problemOpen && <ProblemCard />}
-              {hasHeard && <HeardCard below={problemOpen} />}
-              <Notices />
+              <div aria-hidden className="h-13 shrink-0" />
+              <div className="flex min-h-0 flex-col overflow-y-auto overscroll-contain">
+                {problemOpen && <ProblemCard />}
+                {hasHeard && <HeardCard below={problemOpen} />}
+                <Notices />
+              </div>
             </>
           )}
         </div>
@@ -151,13 +185,14 @@ function keepFocusHome(home: HTMLElement | null) {
 }
 
 /**
- * Both sides of the on-air pill take equal widths, so the pill sits in the
- * same place in every state. The sides can shrink below their content, and
- * the pill label truncates, so the row never outgrows its slot.
+ * Both sides of the on-air pill take equal widths when there is room, so the
+ * pill sits in the same place. When there isn't, the pill's label truncates
+ * first: the sides never shrink below their content, so nothing runs out of
+ * the row over the top bar's buttons.
  */
 function StatusRow() {
   return (
-    <div className="grid h-13 max-w-full shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4 modal-open:invisible">
+    <div className="grid h-13 max-w-full shrink-0 grid-cols-[minmax(min-content,1fr)_minmax(0,auto)_minmax(min-content,1fr)] items-center gap-3 px-4 modal-open:invisible">
       <span className="flex min-w-0 items-center justify-end gap-3">
         <Hearing />
       </span>
@@ -226,6 +261,13 @@ const NOTICE_ICON = {
 const ERRORS_SHOWN = 3
 
 /**
+ * A notice's buttons hide while a dialog is open. The dialog keeps keyboard
+ * focus inside itself, so Tab could never reach them up here. The notices
+ * still show, and their buttons come back when the dialog closes.
+ */
+const OUTSIDE_DIALOG = "modal-open:hidden"
+
+/**
  * Errors, then the latest short or busy notice, in full under the row. While
  * a dialog is open they show alone above it, and a click on them must not
  * count as a click outside the dialog, which would close it.
@@ -247,7 +289,12 @@ function Notices() {
       {older > 0 && (
         <div className="mx-4 flex items-center gap-3 border-t border-hairline py-2 text-sm text-text-2">
           {older === 1 ? "1 older error" : `${older} older errors`}
-          <Button variant="secondary" size="sm" className="ml-auto" onClick={island.clearErrors}>
+          <Button
+            variant="secondary"
+            size="sm"
+            className={cn("ml-auto", OUTSIDE_DIALOG)}
+            onClick={island.clearErrors}
+          >
             Dismiss all
           </Button>
         </div>
@@ -289,6 +336,7 @@ function NoticeLine({ notice }: { notice: Notice }) {
         <Button
           variant="secondary"
           size="sm"
+          className={OUTSIDE_DIALOG}
           onClick={() => {
             island.clearNotice(notice.id)
             notice.action?.run()
@@ -302,6 +350,7 @@ function NoticeLine({ notice }: { notice: Notice }) {
           variant="ghost"
           size="icon-xs"
           aria-label="Dismiss"
+          className={OUTSIDE_DIALOG}
           onClick={() => island.clearNotice(notice.id)}
         >
           <XIcon />
@@ -395,7 +444,7 @@ function ServiceClock() {
   )
 }
 
-/** A hidden problem keeps its fix and a way to open it again. */
+/** A hidden problem keeps its fix and a way to open it again, as an icon to fit the row. */
 function ProblemToggle() {
   const problem = useIsland((s) => s.problem)
   if (!problem || problem.open) return null
@@ -406,9 +455,14 @@ function ProblemToggle() {
           {problem.action.label}
         </Button>
       )}
-      <Button variant="secondary" size="sm" onClick={island.toggleProblem}>
+      <Button
+        variant="secondary"
+        size="icon-sm"
+        aria-label="Details"
+        title="Details"
+        onClick={island.toggleProblem}
+      >
         <ChevronDownIcon />
-        Details
       </Button>
     </>
   )

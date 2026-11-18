@@ -17,9 +17,9 @@ import { island } from "./island"
  *
  * Fields, menus, lists, tabs, sliders, dialogs, the editor and the theme
  * designer keep their own keys. Space and Enter on a button reached with Tab
- * press the button and never Take. A button that only has focus because it was
- * clicked does not keep the keys, so Space after a click still Takes. Held keys
- * don't repeat Take or Black.
+ * press the button and never Take, but Shift+Enter is always Show. A button
+ * that only has focus because it was clicked does not keep the keys, so Space
+ * after a click still Takes. Held keys don't repeat Take or Black.
  */
 /** Widgets that handle their own keys: menus, lists, tabs, sliders and open dialogs. */
 const OWNS_KEYS =
@@ -63,16 +63,22 @@ function onKeyDown(e: KeyboardEvent): void {
   if (useBroadcastStore.getState().isDesignerOpen) return
   if (e.metaKey || e.ctrlKey || e.altKey) return
 
+  // Shift+Enter always means Show, even on a button reached with Tab, which
+  // would otherwise press that button. With nothing heard it does nothing, so
+  // a stray press never takes.
+  if (e.key === "Enter" && e.shiftKey) {
+    e.preventDefault()
+    if (!e.repeat) island.showHeard()
+    return
+  }
+
   if (e.code === "Space" || e.key === "Enter") {
     // A button the operator tabbed to gets the key. Take must never fire as a
     // side effect of pressing it.
     const pressable = el?.closest(PRESSABLE)
     if (pressable && (pressable === tabbedTo || pressable.contains(tabbedTo))) return
     e.preventDefault()
-    if (e.repeat) return
-    // Shift+Enter with nothing heard does nothing, so a stray press never takes.
-    if (e.key === "Enter" && e.shiftKey) island.showHeard()
-    else scheduleActions.commitLive()
+    if (!e.repeat) scheduleActions.commitLive()
     return
   }
 

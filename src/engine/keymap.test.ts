@@ -163,4 +163,36 @@ describe("operator keys", () => {
     island.reset()
     vi.useRealTimers()
   })
+
+  it("shows the heard item on Shift+Enter from a button reached with Tab, not pressing it", () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    island.reset()
+    const show = vi.fn()
+    island.hear({
+      key: "v",
+      seq: 1,
+      kind: "verse",
+      title: "John 3:16",
+      text: "",
+      preview: vi.fn(),
+      show,
+    })
+    vi.setSystemTime(Date.now() + SETTLE_MS)
+    const notNow = button()
+    tabTo(notNow)
+
+    const e = new KeyboardEvent("keydown", {
+      code: "Enter",
+      key: "Enter",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    notNow.dispatchEvent(e)
+    expect(show).toHaveBeenCalledTimes(1)
+    // Stopping the default keeps the webview from pressing the button too.
+    expect(e.defaultPrevented).toBe(true)
+    island.reset()
+    vi.useRealTimers()
+  })
 })

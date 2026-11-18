@@ -69,7 +69,9 @@ const page = () => document.body
 const text = () => page().textContent ?? ""
 const verse = (reference: string): VerseRenderData => ({ reference, segments: [] })
 const button = (name: string) =>
-  [...page().querySelectorAll("button")].find((b) => b.textContent?.includes(name))
+  [...page().querySelectorAll("button")].find(
+    (b) => b.textContent?.includes(name) || b.getAttribute("aria-label") === name,
+  )
 const card = () => page().querySelector('[role="group"]')
 const settle = () => vi.setSystemTime(Date.now() + SETTLE_MS)
 
@@ -271,9 +273,12 @@ describe("Island", () => {
     expect(alerts().map((a) => a.textContent)).toEqual(["Could not saveDisk full", "Saved"])
   })
 
-  it("sits on the body, above dialogs, and a click on a notice doesn't close the dialog", () => {
+  it("sits on the body before the app, above dialogs, and a click on a notice doesn't close the dialog", () => {
     const section = page().querySelector('[data-slot="island"]')!
-    expect(section.parentElement).toBe(document.body)
+    const portal = section.parentElement!
+    expect(portal.parentElement).toBe(document.body)
+    // First in tab and reading order, as it is first on screen.
+    expect(portal.compareDocumentPosition(host) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     act(() => island.notify({ tone: "error", title: "Could not save" }))
     const outside = vi.fn()
@@ -286,6 +291,26 @@ describe("Island", () => {
     } finally {
       document.removeEventListener("pointerdown", outside)
     }
+  })
+
+  it("stops the heard card's time while a dialog covers it", async () => {
+    act(() => island.hear(item("John 3:16", 1)))
+    const dialog = document.createElement("div")
+    dialog.setAttribute("role", "dialog")
+    dialog.dataset.state = "open"
+    await act(async () => {
+      document.body.appendChild(dialog)
+    })
+    vi.setSystemTime(Date.now() + 60_000)
+    await act(async () => dialog.remove())
+
+    expect(island.get().heard).toHaveLength(1)
+    expect(island.get().hidesAt).toBe(Date.now() + HEARD_MS)
+  })
+
+  it("hides notice buttons while a dialog is open, since its focus trap keeps Tab from them", () => {
+    act(() => island.notify({ tone: "error", title: "Could not save" }))
+    expect(button("Dismiss")!.className).toContain("modal-open:hidden")
   })
 
   it("opens a mic problem with its fix, and hides it down to the status row", () => {

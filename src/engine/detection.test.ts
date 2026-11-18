@@ -82,11 +82,12 @@ afterEach(() => {
 
 const BASE = { source: "manual", confidence: 1, addedAt: 0 } as const
 
-/** Program shows this schedule item. */
-function putOnAir(item: ScheduleItem) {
+/** Program shows this schedule item, on a slide with these verses (all of a passage by default). */
+function putOnAir(item: ScheduleItem, onSlide?: number[]) {
+  const shown = onSlide ?? (item.kind === "scripture" ? item.verses.map((v) => v.verse) : [])
   useScheduleStore.setState({ liveItem: item })
   useBroadcastStore.setState({
-    program: { reference: "", segments: [] },
+    program: { reference: "", segments: shown.map((n) => ({ verseNumber: n, text: "" })) },
     programKind: item.kind === "song" ? "song" : "scripture",
     programMedia: null,
     programSlide: null,
@@ -174,6 +175,27 @@ describe("handleDetections", () => {
     pending.get(16)!(verse(16))
     await again
     expect(heardTitles()).toEqual(["John 3:16"])
+  })
+
+  it("offers a verse from a later slide of the passage on air", async () => {
+    const passage: ScheduleItem = {
+      ...BASE,
+      id: "s1",
+      kind: "scripture",
+      reference: "John 3:16-18",
+      verses: [verse(16), verse(17), verse(18)],
+    }
+    // The first slide holds 16 and 17. Verse 18 is on the next one.
+    putOnAir(passage, [16, 17])
+    const onSlide = handleDetections([detection(17)])
+    pending.get(17)!(verse(17))
+    await onSlide
+    expect(island.get().heard).toEqual([])
+
+    const later = handleDetections([detection(18)])
+    pending.get(18)!(verse(18))
+    await later
+    expect(heardTitles()).toEqual(["John 3:18"])
   })
 
   it("takes a confident hit live in hands-off mode without asking", async () => {
@@ -277,6 +299,52 @@ describe("handleSongDetections", () => {
     island.get().heard[0]!.preview()
 
     expect(useBibleStore.getState().pendingNavigation).toMatchObject({ verse: 16, cue: false })
+  })
+})
+
+describe("reading mode", () => {
+  const advance = (verse: number) => ({
+    book_number: 43,
+    book_name: "John",
+    chapter: 3,
+    verse,
+    verse_text: `verse ${verse}`,
+  })
+
+  async function readOn(verse: number) {
+    const stop = startDetectionEvents()
+    await transcription.start()
+    handlers.get("reading_mode_verse")!({
+      payload: { session: transcription.session(), data: advance(verse) },
+    })
+    stop()
+  }
+
+  it("offers the next verse on the heard card and leaves Preview to the operator", async () => {
+    const cue = vi.spyOn(scheduleActions, "cueVerse")
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    await readOn(17)
+
+    expect(cue).not.toHaveBeenCalled()
+    expect(take).not.toHaveBeenCalled()
+    expect(useBibleStore.getState().pendingNavigation).toBeNull()
+    expect(heardTitles()).toEqual(["John 3:17"])
+
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(Date.now() + SETTLE_MS)
+    expect(island.showHeard()).toBe(true)
+    expect(cue).toHaveBeenCalledTimes(1)
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("takes the next verse live in hands-off mode", async () => {
+    useSettingsStore.setState({ autoTake: true })
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    await readOn(17)
+
+    expect(take).toHaveBeenCalledTimes(1)
+    expect(useBibleStore.getState().pendingNavigation?.verse).toBe(17)
+    expect(island.get().heard).toEqual([])
   })
 })
 

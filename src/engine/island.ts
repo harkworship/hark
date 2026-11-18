@@ -67,8 +67,14 @@ export interface IslandState {
   alarm: string
 }
 
-/** The heard card hides this long after the last thing heard or pressed. */
+/**
+ * The item on the heard card stays this long after it was heard or last
+ * pressed. Then the card moves on to the newest item, or hides.
+ */
 export const HEARD_MS = 20_000
+
+/** An item the card moves on to gets at least this long, so it can be read and pressed. */
+const MIN_SHOWN_MS = 5000
 
 /** The heard card offers at most this many items. Older ones drop off. */
 export const MAX_HEARD = 5
@@ -111,6 +117,19 @@ let busy: Notice[] = []
 let shownAt = 0
 /** Keys the operator said "Not now" to, with when that wears off. */
 const notNow = new Map<string, number>()
+/** When each heard item was last heard, on the card's clock. */
+const heardAt = new Map<string, number>()
+/** When the item on screen runs out, on the card's clock. */
+let until = 0
+/** The card's clock stops while a dialog hides the card. */
+let paused = false
+let pausedSince = 0
+let pausedFor = 0
+
+/** Milliseconds the heard card has been in view. It stands still while paused. */
+function clock(): number {
+  return (paused ? pausedSince : Date.now()) - pausedFor
+}
 
 function onScreen(s: IslandState): string | undefined {
   return s.heard[s.page]?.key
@@ -123,31 +142,77 @@ function set(patch: Partial<IslandState>) {
   for (const l of listeners) l()
 }
 
-/** Restart the heard card's countdown. */
-function keepHeard(): number {
+/** Run the timer to the shown item's end. Returns when the card hides, for `hidesAt`. */
+function arm(): number {
   clearTimeout(heardTimer)
-  heardTimer = setTimeout(() => set({ heard: [], page: 0, hidesAt: 0 }), HEARD_MS)
-  return Date.now() + HEARD_MS
+  const left = until - clock()
+  if (!paused) heardTimer = setTimeout(expire, left)
+  return Date.now() + left
+}
+
+/** The item on screen was just heard or pressed: give it its full time again. */
+function keepHeard(): number {
+  until = clock() + HEARD_MS
+  return arm()
+}
+
+/** Keep only these items, and close the card if none are left. */
+function keepOnly(heard: Heard[], patch: Partial<IslandState>) {
+  for (const key of heardAt.keys()) {
+    if (!heard.some((h) => h.key === key)) heardAt.delete(key)
+  }
+  if (heard.length === 0) {
+    clearTimeout(heardTimer)
+    // Cleared, so the same words are read out again next time.
+    set({ heard, page: 0, hidesAt: 0, said: "" })
+    return
+  }
+  set({ heard, ...patch })
 }
 
 /** Drop the heard item on the current page and keep the rest up. */
 function dropCurrent() {
   const heard = state.heard.filter((_, i) => i !== state.page)
-  if (heard.length === 0) {
-    clearTimeout(heardTimer)
-    set({ heard, page: 0, hidesAt: 0 })
-    return
-  }
-  set({ heard, page: Math.min(state.page, heard.length - 1), hidesAt: keepHeard() })
+  if (heard.length === 0) return keepOnly(heard, {})
+  const page = Math.min(state.page, heard.length - 1)
+  keepOnly(heard, { page, hidesAt: keepHeard(), said: onCard(heard[page], page, heard.length) })
+}
+
+/**
+ * The item on screen ran out. Drop it and anything else heard too long ago,
+ * and move to the newest of the rest.
+ */
+function expire() {
+  const now = clock()
+  const shown = onScreen(state)
+  const heard = state.heard.filter(
+    (h) => h.key !== shown && (heardAt.get(h.key) ?? 0) + HEARD_MS > now,
+  )
+  if (heard.length === 0) return keepOnly(heard, {})
+  until = Math.max((heardAt.get(heard[0].key) ?? 0) + HEARD_MS, now + MIN_SHOWN_MS)
+  keepOnly(heard, { page: 0, hidesAt: arm(), said: onCard(heard[0], 0, heard.length) })
 }
 
 function heardWord(item: Heard): string {
   return item.maybe ? "Maybe" : "Heard"
 }
 
-/** Put the short notice or the newest busy one in the slot. */
+/** What a screen reader hears when an item comes onto the card. */
+function onCard(item: Heard, page: number, count: number): string {
+  const words = `${heardWord(item)} ${item.title}`
+  return count > 1 ? `${words}, ${page + 1} of ${count}` : words
+}
+
+/**
+ * Put the short notice or the newest busy one in the slot. Once no warning or
+ * error is left, the alarm line is cleared, so the same alarm is read out
+ * again if it comes back.
+ */
 function showNotice(patch: Partial<IslandState> = {}) {
-  set({ ...patch, notice: timed ?? busy.at(-1) ?? null })
+  const notice = timed ?? busy.at(-1) ?? null
+  const errors = patch.errors ?? state.errors
+  const quiet = errors.length === 0 && notice?.tone !== "warn"
+  set({ ...patch, notice, ...(quiet && { alarm: "" }) })
 }
 
 /** Take a notice out of every list it is in. */
@@ -170,7 +235,9 @@ export const island = {
   /**
    * Something was heard. It goes in the queue by batch, newest first. The
    * item already on screen stays there, so a hit that lands just before Show
-   * can't swap what goes on air. Only the count goes up.
+   * can't swap what goes on air. Only the count goes up, and screen readers
+   * hear that it is queued and what Show still takes. The item on screen
+   * still runs out on its own time, then the card moves to the newest.
    */
   hear(item: Heard) {
     const until = notNow.get(item.key)
@@ -187,11 +254,21 @@ export const island = {
       const drop = heard.at(-1)?.key === shown ? heard.length - 2 : heard.length - 1
       heard = heard.filter((_, i) => i !== drop)
     }
+    // A late batch older than everything on a full card drops straight off.
+    if (!heard.some((h) => h.key === item.key)) return
+    heardAt.set(item.key, clock())
     const page = Math.max(
       0,
       heard.findIndex((h) => h.key === shown),
     )
-    set({ heard, page, hidesAt: keepHeard(), said: `${heardWord(item)} ${item.title}` })
+    const front = heard[page]
+    // A new card, or the item on screen heard again, starts its time over.
+    const hidesAt = shown === undefined || shown === item.key ? keepHeard() : arm()
+    const said =
+      front.key === item.key
+        ? onCard(item, page, heard.length)
+        : `${heardWord(item)} ${item.title}, queued. Show takes ${front.title}`
+    keepOnly(heard, { page, hidesAt, said })
   },
 
   /** Move the pager by one. Pressing it counts as attention, so the card stays. */
@@ -265,7 +342,24 @@ export const island = {
 
   /** Dismiss every error at once. */
   clearErrors() {
-    set({ errors: [] })
+    showNotice({ errors: [] })
+  },
+
+  /**
+   * Stop or restart the heard card's time. While a dialog covers the island
+   * the card can't be seen, so its items must not run out.
+   */
+  pauseHeard(pause: boolean) {
+    if (pause === paused) return
+    if (pause) {
+      pausedSince = Date.now()
+      paused = true
+      clearTimeout(heardTimer)
+      return
+    }
+    pausedFor += Date.now() - pausedSince
+    paused = false
+    if (state.heard.length > 0) set({ hidesAt: arm() })
   },
 
   setProblem(problem: Omit<Problem, "open"> | null) {
@@ -290,6 +384,11 @@ export const island = {
     busy = []
     shownAt = 0
     notNow.clear()
+    heardAt.clear()
+    until = 0
+    paused = false
+    pausedSince = 0
+    pausedFor = 0
     state = EMPTY
     for (const l of listeners) l()
   },
