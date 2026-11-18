@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+import { act, Activity, Profiler } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }))
+
+import { island } from "@/engine/island"
+import { sermonTimer } from "@/engine/sermon-timer"
+import { useSettingsStore } from "@/stores/settings-store"
+import { TimerPiece } from "./timer-piece"
+
+const MIN = 60_000
+let root: Root
+let host: HTMLElement
+let renders = 0
+
+// Counts every commit in the piece, its own re-renders included.
+function Counted() {
+  return (
+    <Profiler id="timer" onRender={() => renders++}>
+      <TimerPiece />
+    </Profiler>
+  )
+}
+
+beforeAll(() => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+})
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: 0 })
+  sermonTimer.reset()
+  island.reset()
+  useSettingsStore.setState({ sermonTargetMinutes: 35 })
+  renders = 0
+  host = document.body.appendChild(document.createElement("div"))
+  root = createRoot(host)
+  act(() => root.render(<Counted />))
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  vi.useRealTimers()
+})
+
+const part = (name: string) => host.querySelector<HTMLElement>(`[data-part="${name}"]`)!
+const phase = () => host.querySelector<HTMLElement>("[data-slot=timer-piece]")!.dataset.phase
+const button = (label: string) =>
+  [...host.querySelectorAll("button")].find((b) => b.textContent === label)
+
+describe("TimerPiece", () => {
+  it("waits at zero with the target shown", () => {
+    expect(part("digits").textContent).toBe("0:00")
+    expect(host.textContent).toContain("of 35:00")
+    expect(part("standing").textContent).toBe("Starts when Sermon is turned on")
+    expect(button("Start")).toBeDefined()
+    expect(button("Reset")).toBeUndefined()
+  })
+
+  it("ticks the readout each second without rendering React", () => {
+    act(() => button("Start")!.click())
+    const after = renders
+    expect(after).toBeGreaterThan(1)
+    act(() => vi.advanceTimersByTime(24 * MIN + 16_400))
+    expect(part("digits").textContent).toBe("24:16")
+    expect(part("standing").textContent).toBe("10:44 left")
+    expect(renders).toBe(after)
+  })
+
+  it("turns amber near the target and over it, and says so once", () => {
+    act(() => sermonTimer.start())
+    expect(part("announce").textContent).toBe("")
+    // Each paint lands a few ms after the second flips.
+    act(() => vi.advanceTimersByTime(30 * MIN + 10))
+    expect(phase()).toBe("near")
+    expect(part("announce").textContent).toBe("Sermon timer: 5 minutes left")
+    act(() => vi.advanceTimersByTime(5 * MIN + 5_000))
+    expect(phase()).toBe("over")
+    expect(part("standing").textContent).toBe("0:05 over")
+    expect(part("announce").textContent).toBe("Sermon timer: past the target")
+    expect(part("bar").style.transform).toBe("scaleX(1)")
+  })
+
+  it("stops ticking while paused", () => {
+    act(() => sermonTimer.start())
+    act(() => vi.advanceTimersByTime(MIN))
+    act(() => button("Pause")!.click())
+    expect(vi.getTimerCount()).toBe(0)
+    act(() => vi.advanceTimersByTime(MIN))
+    expect(part("digits").textContent).toBe("1:00")
+    expect(button("Resume")).toBeDefined()
+  })
+
+  it("stops ticking while a desk without it hides it", () => {
+    const show = (mode: "visible" | "hidden") =>
+      act(() =>
+        root.render(
+          <Activity mode={mode}>
+            <TimerPiece />
+          </Activity>,
+        ),
+      )
+    show("visible")
+    act(() => sermonTimer.start())
+    const digits = part("digits")
+    expect(vi.getTimerCount()).toBe(1)
+
+    show("hidden")
+    // Still in the page, so nothing is lost, but no longer ticking.
+    expect(part("digits")).toBe(digits)
+    expect(vi.getTimerCount()).toBe(0)
+
+    act(() => vi.advanceTimersByTime(MIN))
+    show("visible")
+    expect(digits.textContent).toBe("1:00")
+    expect(vi.getTimerCount()).toBe(1)
+  })
+
+  it("repaints when the target changes", () => {
+    act(() => sermonTimer.start())
+    act(() => vi.advanceTimersByTime(9 * MIN))
+    act(() => useSettingsStore.getState().setSermonTargetMinutes(10))
+    expect(phase()).toBe("near")
+    expect(part("standing").textContent).toBe("1:00 left")
+    expect(host.textContent).toContain("of 10:00")
+  })
+
+  it("resets with a way to undo it", () => {
+    act(() => sermonTimer.start())
+    act(() => vi.advanceTimersByTime(MIN))
+    act(() => button("Reset")!.click())
+    expect(part("digits").textContent).toBe("0:00")
+    const notice = island.get().notice!
+    expect(notice.title).toBe("Sermon timer reset")
+    act(() => notice.action!.run())
+    expect(part("digits").textContent).toBe("1:00")
+  })
+})

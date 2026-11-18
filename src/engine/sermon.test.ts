@@ -1,9 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { useScheduleStore } from "@/stores/schedule-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import { island } from "./island"
+import { notify } from "./notify"
 import { sermon, startSermonLoop } from "./sermon"
 import { transcription } from "./transcription"
+
+const { saveDialog, writeTextFile } = vi.hoisted(() => ({
+  saveDialog: vi.fn<(o: unknown) => Promise<string | null>>(),
+  writeTextFile: vi.fn<(path: string, text: string) => Promise<void>>(),
+}))
+vi.mock("@tauri-apps/plugin-dialog", () => ({ save: saveDialog }))
+vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile }))
 
 const calls: string[] = []
 let finishStart: () => void = () => {}
@@ -20,7 +30,9 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))
 
-vi.mock("./notify", () => ({ notify: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }))
+vi.mock("./notify", () => ({
+  notify: { error: vi.fn(), info: vi.fn(), success: vi.fn(), warn: vi.fn() },
+}))
 
 beforeEach(() => {
   calls.length = 0
@@ -86,6 +98,19 @@ describe("sermon.refresh", () => {
     })
   })
 
+  it("lets an edit made while a rewrite was out win over its reply", async () => {
+    useSermonSummaryStore.getState().applyResult("one", ["one"], 0, 1)
+    const pending = sermon.refresh()
+    useSermonSummaryStore.getState().editPoint(0, "one", "One, mine")
+    finishSummary({ text: "rewrite", paragraphs: ["rewrite"] })
+    await pending
+
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      paragraphs: ["One, mine"],
+      status: "idle",
+    })
+  })
+
   it("drops a summary that comes back after a new transcription started", async () => {
     const stopLoop = startSermonLoop()
     const pending = sermon.refresh()
@@ -112,5 +137,121 @@ describe("transcription.start", () => {
     expect(calls.filter((c) => c === "start_transcription")).toHaveLength(1)
     finishStart()
     await first
+  })
+})
+
+describe("sermon.exportSummary", () => {
+  beforeEach(() => {
+    vi.mocked(notify.info).mockClear()
+    vi.mocked(notify.error).mockClear()
+    saveDialog.mockReset()
+    writeTextFile.mockReset().mockResolvedValue(undefined)
+    useSermonSummaryStore.getState().reset()
+    useTranscriptStore.setState({ segments: [] })
+  })
+
+  it("says there is nothing to save before the first points", async () => {
+    expect(await sermon.exportSummary()).toBe(false)
+    expect(saveDialog).not.toHaveBeenCalled()
+    expect(notify.info).toHaveBeenCalledWith("No summary to save yet")
+  })
+
+  it("writes Markdown or plain text, as the file name picked says", async () => {
+    useSermonSummaryStore.getState().applyResult("a\n\nb", ["a", "b"], 0, 1)
+    saveDialog.mockResolvedValueOnce("/tmp/notes.txt")
+    expect(await sermon.exportSummary()).toBe(true)
+    expect(saveDialog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        defaultPath: expect.stringMatching(/^Sermon summary \d{4}-\d\d-\d\d\.md$/),
+      }),
+    )
+    const [path, text] = writeTextFile.mock.calls[0]!
+    expect(path).toBe("/tmp/notes.txt")
+    expect(text).toMatch(/^Sermon summary\n.* · 0 words heard\n\na\n\nb\n$/)
+    expect(notify.success).toHaveBeenCalledWith("Summary saved", { detail: "/tmp/notes.txt" })
+
+    saveDialog.mockResolvedValueOnce("/tmp/notes.md")
+    await sermon.exportSummary()
+    expect(writeTextFile.mock.calls[1]![1]).toMatch(/^# Sermon summary\n/)
+  })
+
+  it("does nothing when the operator cancels, and says so when the write fails", async () => {
+    useSermonSummaryStore.getState().applyResult("a", ["a"], 0, 1)
+    saveDialog.mockResolvedValueOnce(null)
+    expect(await sermon.exportSummary()).toBe(false)
+    expect(writeTextFile).not.toHaveBeenCalled()
+
+    saveDialog.mockResolvedValueOnce("/locked/summary.md")
+    writeTextFile.mockRejectedValueOnce(new Error("denied"))
+    expect(await sermon.exportSummary()).toBe(false)
+    expect(notify.error).toHaveBeenCalledWith("Summary was not saved", { detail: "Error: denied" })
+  })
+})
+
+describe("offering to save at the end", () => {
+  beforeEach(() => {
+    vi.mocked(notify.info).mockClear()
+    island.reset()
+    useSermonSummaryStore.getState().reset()
+  })
+
+  const saveOffers = () =>
+    vi.mocked(notify.info).mock.calls.filter(([title]) => title === "Sermon summary is ready")
+
+  it("offers a save when listening stops with points in hand", () => {
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    useTranscriptStore.setState({ isTranscribing: true })
+    useSermonSummaryStore.getState().applyResult("a", ["a"], 0, 1)
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+
+    expect(saveOffers()).toHaveLength(1)
+    expect(saveOffers()[0]![1]).toMatchObject({ action: { label: "Save" } })
+  })
+
+  it("still offers when Sermon was turned off first, as its toggle does", () => {
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    useTranscriptStore.setState({ isTranscribing: true })
+    useSermonSummaryStore.getState().applyResult("a", ["a"], 0, 1)
+    useSermonSummaryStore.setState({ enabled: false })
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+
+    expect(saveOffers()).toHaveLength(1)
+  })
+
+  it("stays quiet with no points, or after a stop that went wrong", () => {
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    useTranscriptStore.setState({ isTranscribing: true })
+    useTranscriptStore.setState({ isTranscribing: false })
+
+    useTranscriptStore.setState({ isTranscribing: true })
+    useSermonSummaryStore.getState().applyResult("a", ["a"], 0, 1)
+    island.notify({ tone: "error", title: "Microphone lost" })
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+
+    expect(saveOffers()).toHaveLength(0)
+  })
+})
+
+describe("sermon.present", () => {
+  it("adds the points as a deck and cues it into Preview", () => {
+    useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+    useSermonSummaryStore.getState().reset()
+    useSermonSummaryStore.getState().applyResult("a\n\nb", ["a", "b"], 0, 1)
+    sermon.present()
+
+    const { items, cuedItem } = useScheduleStore.getState()
+    expect(items).toHaveLength(1)
+    expect(cuedItem?.id).toBe(items[0]!.id)
+
+    // Sending again updates the same deck rather than adding another.
+    useSermonSummaryStore.getState().dropPoint(1, "b")
+    sermon.present()
+    expect(useScheduleStore.getState().items).toHaveLength(1)
   })
 })

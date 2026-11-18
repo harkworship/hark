@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils"
 import { useTranscriptStore } from "@/stores"
 import { useTranscription } from "@/hooks/use-transcription"
 import { useSermonSummary } from "@/hooks/use-sermon-summary"
+import { shownLayout, useDesks } from "@/desks/store"
 
 /** "just now" under a minute, then "Xm ago", then "Xh ago". */
 function formatAgo(ms: number): string {
@@ -64,6 +65,9 @@ function LivePartialLine() {
 
 export function TranscriptPanel() {
   const sermon = useSermonSummary()
+  // The Sermon summary piece shows the points in full, so this short version
+  // only shows on a desk without it.
+  const summaryOnDesk = useDesks((s) => shownLayout(s).summary !== undefined)
   const { segments, isTranscribing, connectionStatus, startTranscription, stopTranscription } =
     useTranscription()
   const hasPartial = useTranscriptStore((s) => s.currentPartial.length > 0)
@@ -139,7 +143,7 @@ export function TranscriptPanel() {
         </div>
       </div>
 
-      {sermon.enabled && (
+      {sermon.enabled && !summaryOnDesk && (
         <div className="shrink-0 border-t border-border">
           <div className="flex items-center gap-2 px-3 pt-2">
             <SparklesIcon className="size-3 text-primary" />
@@ -193,7 +197,7 @@ export function TranscriptPanel() {
               disabled={sermon.paragraphs.length === 0}
             >
               <MonitorUpIcon className="size-3" />
-              Present
+              Send to Preview
             </Button>
           </div>
         </div>

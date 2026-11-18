@@ -15,7 +15,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 }))
 
 import { island } from "@/engine/island"
-import { templateLayout } from "./model"
+import { missingPieces, templateLayout } from "./model"
 import { activeDesk, cleanDesks, desks, hydrateDesks, shownLayout } from "./store"
 
 const ids = () => desks.get().desks.map((d) => d.id)
@@ -37,6 +37,20 @@ describe("loading saved desks", () => {
       { id: "b", name: "Desk", pieces: {} },
     ])
     expect(s.activeId).toBe("b")
+  })
+
+  it("loads a desk saved before the sermon pieces, and offers them to add", () => {
+    // The Sermon desk as Hark made it before the summary and timer pieces.
+    const before = {
+      transcript: { x: 0, y: 0, w: 4, h: 12 },
+      preview: { x: 4, y: 0, w: 4, h: 5 },
+      program: { x: 8, y: 0, w: 4, h: 5 },
+      heard: { x: 4, y: 5, w: 4, h: 7 },
+      search: { x: 8, y: 5, w: 4, h: 7 },
+    }
+    const [desk] = cleanDesks([{ id: "sermon", name: "Sermon", pieces: before }])!
+    expect(desk!.pieces).toEqual(before)
+    expect(missingPieces(desk!.pieces)).toEqual(["schedule", "slides", "summary", "timer"])
   })
 
   it("falls back to the first-run desks when nothing usable was saved", () => {
@@ -136,17 +150,17 @@ describe("desks", () => {
 
     it("keeps changes in a draft until Done", () => {
       desks.startEdit()
-      desks.removePiece("heard")
-      expect(shownLayout(desks.get()).heard).toBeUndefined()
-      expect(activeDesk(desks.get()).pieces.heard).toBeDefined()
+      desks.removePiece("schedule")
+      expect(shownLayout(desks.get()).schedule).toBeUndefined()
+      expect(activeDesk(desks.get()).pieces.schedule).toBeDefined()
       desks.toggleEdit()
       expect(desks.get().edit).toBeNull()
-      expect(activeDesk(desks.get()).pieces.heard).toBeUndefined()
+      expect(activeDesk(desks.get()).pieces.schedule).toBeUndefined()
     })
 
     it("throws the draft away on cancel", () => {
       desks.startEdit()
-      desks.removePiece("heard")
+      desks.removePiece("schedule")
       desks.cancelEdit()
       expect(activeDesk(desks.get()).pieces).toEqual(templateLayout("sermon"))
     })
@@ -155,29 +169,30 @@ describe("desks", () => {
       desks.startEdit()
       expect(desks.place("search", { x: 4, y: 0, w: 4, h: 5 })).toBe(false)
       expect(desks.get().edit!.undo).toHaveLength(0)
-      expect(desks.place("transcript", { x: 0, y: 0, w: 3, h: 12 })).toBe(true)
-      expect(desks.get().edit!.draft.transcript).toEqual({ x: 0, y: 0, w: 3, h: 12 })
-      expect(desks.place("transcript", { x: 0, y: 0, w: 3, h: 12 })).toBe(true)
+      expect(desks.place("transcript", { x: 0, y: 0, w: 3, h: 9 })).toBe(false)
+      expect(desks.place("transcript", { x: 0, y: 0, w: 3, h: 7 })).toBe(true)
+      expect(desks.get().edit!.draft.transcript).toEqual({ x: 0, y: 0, w: 3, h: 7 })
+      expect(desks.place("transcript", { x: 0, y: 0, w: 3, h: 7 })).toBe(true)
       expect(desks.get().edit!.undo).toHaveLength(1)
     })
 
     it("adds a piece at a free spot, or says there is no room", () => {
       desks.startEdit()
-      expect(desks.add("schedule")).toBe(false)
-      expect(island.get().notice).toMatchObject({ tone: "warn", title: "No room for Schedule" })
-      desks.removePiece("heard")
-      expect(desks.add("schedule")).toBe(true)
-      expect(desks.get().edit!.draft.schedule).toEqual({ x: 4, y: 5, w: 4, h: 4 })
-      expect(desks.add("schedule")).toBe(false)
+      expect(desks.add("search")).toBe(false)
+      expect(island.get().notice).toMatchObject({ tone: "warn", title: "No room for Search" })
+      desks.removePiece("schedule")
+      expect(desks.add("search")).toBe(true)
+      expect(desks.get().edit!.draft.search).toEqual({ x: 9, y: 0, w: 3, h: 4 })
+      expect(desks.add("search")).toBe(false)
     })
 
     it("undoes one step at a time", () => {
       desks.startEdit()
-      desks.removePiece("heard")
-      desks.add("schedule")
+      desks.removePiece("schedule")
+      desks.add("search")
       desks.undo()
+      expect(desks.get().edit!.draft.search).toBeUndefined()
       expect(desks.get().edit!.draft.schedule).toBeUndefined()
-      expect(desks.get().edit!.draft.heard).toBeUndefined()
       desks.undo()
       expect(desks.get().edit!.draft).toEqual(templateLayout("sermon"))
       desks.undo()
@@ -196,7 +211,7 @@ describe("desks", () => {
       desks.cancelEdit()
       expect(desks.place("search", { x: 0, y: 0, w: 2, h: 2 })).toBe(false)
       expect(desks.add("schedule")).toBe(false)
-      desks.removePiece("heard")
+      desks.removePiece("schedule")
       expect(activeDesk(desks.get()).pieces).toEqual(templateLayout("sermon"))
     })
   })

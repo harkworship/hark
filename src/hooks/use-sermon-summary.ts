@@ -18,16 +18,19 @@ export function useSermonSummary() {
   const enabled = useSermonSummaryStore((s) => s.enabled)
   const status = useSermonSummaryStore((s) => s.status)
   const paragraphs = useSermonSummaryStore((s) => s.paragraphs)
+  const mine = useSermonSummaryStore((s) => s.mine)
   const lastUpdatedAt = useSermonSummaryStore((s) => s.lastUpdatedAt)
   const words = useTranscriptStore((s) => wordsHeard(s.segments))
   return {
     enabled,
     status,
     paragraphs,
+    mine,
     lastUpdatedAt,
     wordsHeard: words,
     refreshNow: sermon.refresh,
     present: sermon.present,
     toggle: sermon.toggle,
+    exportSummary: sermon.exportSummary,
   }
 }

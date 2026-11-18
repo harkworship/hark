@@ -9,8 +9,10 @@ interface SermonSummaryState {
   status: SummaryStatus
   /** Latest full prose summary ("" until the first run). */
   summaryText: string
-  /** The same summary split into paragraphs (one slide each on Present). */
+  /** The same summary split into paragraphs, the points. One slide each on Present. */
   paragraphs: string[]
+  /** Which points hold the operator's own wording. Lines up with `paragraphs`. */
+  mine: boolean[]
   /** Epoch ms of the last successful refresh; null before the first. */
   lastUpdatedAt: number | null
   /** Final-transcript word count at the last successful refresh. */
@@ -23,44 +25,93 @@ interface SermonSummaryState {
   presentationId: string
   /** Bumped by reset(), so a reply asked for before a new transcription can be told apart. */
   generation: number
+  /** Bumped by every edit the operator makes, so a reply asked for before it does not undo it. */
+  revision: number
 
   setEnabled: (enabled: boolean) => void
   setStatus: (status: SummaryStatus) => void
   applyResult: (text: string, paragraphs: string[], wordCount: number, now: number) => void
   setError: (message: string) => void
   reset: () => void
+  /**
+   * Replace point `index`, if it still reads `was`. A rewrite that landed
+   * while the operator was typing moves the points, so this refuses and
+   * returns false rather than overwrite the wrong one.
+   */
+  editPoint: (index: number, was: string, text: string) => boolean
+  /** Add the operator's own point at the end. */
+  addPoint: (text: string) => boolean
+  /** Take point `index` out, if it still reads `was`. */
+  dropPoint: (index: number, was: string) => boolean
+  /**
+   * Undo: put back the points from before an edit, if nothing has changed
+   * them since. `after` is the `paragraphs` array the edit left.
+   */
+  restorePoints: (before: Points, after: string[]) => boolean
+}
+
+/** The points and which of them are the operator's, as one snapshot. */
+export interface Points {
+  paragraphs: string[]
+  mine: boolean[]
+}
+
+/** The summary text the model gets back as its prior summary, rebuilt from the points. */
+function joined(paragraphs: string[]): string {
+  return paragraphs.join("\n\n")
+}
+
+/**
+ * Lay a rewrite over the points, keeping the operator's wording. A point they
+ * edited keeps its place. If the rewrite came back shorter, their points go
+ * on the end, so their words are never lost.
+ */
+export function keepMine(rewrite: string[], old: Points): Points {
+  const paragraphs = rewrite.map((p, i) => (old.mine[i] ? old.paragraphs[i]! : p))
+  const mine = rewrite.map((_, i) => old.mine[i] === true)
+  for (let i = rewrite.length; i < old.paragraphs.length; i++) {
+    if (!old.mine[i]) continue
+    paragraphs.push(old.paragraphs[i]!)
+    mine.push(true)
+  }
+  return { paragraphs, mine }
 }
 
 const initialPresentationId = crypto.randomUUID()
 
-export const useSermonSummaryStore = create<SermonSummaryState>((set) => ({
+export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
   enabled: false,
   status: "idle",
   summaryText: "",
   paragraphs: [],
+  mine: [],
   lastUpdatedAt: null,
   wordCountAtLastRun: 0,
   errorMessage: null,
   presentationId: initialPresentationId,
   generation: 0,
+  revision: 0,
 
   setEnabled: (enabled) => set({ enabled }),
   setStatus: (status) => set({ status }),
-  applyResult: (summaryText, paragraphs, wordCountAtLastRun, lastUpdatedAt) =>
+  applyResult: (text, rewrite, wordCountAtLastRun, lastUpdatedAt) => {
+    const points = keepMine(rewrite, get())
     set({
-      summaryText,
-      paragraphs,
+      ...points,
+      summaryText: points.mine.includes(true) ? joined(points.paragraphs) : text,
       wordCountAtLastRun,
       lastUpdatedAt,
       status: "idle",
       errorMessage: null,
-    }),
+    })
+  },
   setError: (errorMessage) => set({ status: "error", errorMessage }),
   reset: () =>
     set((state) => ({
       status: "idle",
       summaryText: "",
       paragraphs: [],
+      mine: [],
       lastUpdatedAt: null,
       wordCountAtLastRun: 0,
       errorMessage: null,
@@ -69,7 +120,47 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set) => ({
       presentationId: state.presentationId,
       generation: state.generation + 1,
     })),
+  editPoint: (index, was, text) => {
+    const { paragraphs, mine } = get()
+    const next = text.trim()
+    if (paragraphs[index] !== was || !next) return false
+    if (next === was) return true
+    commit(set, {
+      paragraphs: paragraphs.map((p, i) => (i === index ? next : p)),
+      mine: mine.map((m, i) => i === index || m),
+    })
+    return true
+  },
+  addPoint: (text) => {
+    const { paragraphs, mine } = get()
+    const next = text.trim()
+    if (!next) return false
+    commit(set, { paragraphs: [...paragraphs, next], mine: [...mine, true] })
+    return true
+  },
+  dropPoint: (index, was) => {
+    const { paragraphs, mine } = get()
+    if (paragraphs[index] !== was) return false
+    commit(set, {
+      paragraphs: paragraphs.filter((_, i) => i !== index),
+      mine: mine.filter((_, i) => i !== index),
+    })
+    return true
+  },
+  restorePoints: (before, after) => {
+    if (get().paragraphs !== after) return false
+    commit(set, before)
+    return true
+  },
 }))
+
+/** Save an edit to the points and mark that the operator changed them. */
+function commit(
+  set: (fn: (s: SermonSummaryState) => Partial<SermonSummaryState>) => void,
+  points: Points,
+) {
+  set((s) => ({ ...points, summaryText: joined(points.paragraphs), revision: s.revision + 1 }))
+}
 
 export const REFRESH_MIN_NEW_WORDS = 150
 export const REFRESH_MIN_INTERVAL_MS = 60_000

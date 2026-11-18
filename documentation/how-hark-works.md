@@ -85,7 +85,7 @@ The standard pieces:
 - **Slides.** The slides of the current item as a strip, with the one in Preview marked.
 - **Heard today.** Every verse Hark has heard, newest first, with the verse text, the time and the translation. Rows show "On air", "Shown", or a Show button.
 
-Extra pieces from the Add piece tray: Notes, Timer, Song library, Media, Bible, Stage display and Sermon summary.
+Extra pieces from the Add piece tray: Notes, Sermon timer, Song library, Media, Bible, Stage display and Sermon summary.
 
 A piece can be in one of these modes:
 
@@ -174,6 +174,12 @@ The points go to Preview as slides ("Send 2 points to Preview"), then to the roo
 If a rewrite fails, an amber line says "Couldn't rewrite just now. Your points are unchanged." with a Try again button.
 
 The room sees one point per slide: a full paragraph, left-aligned, about 64 px.
+
+When listening stops with points in hand, usually at the end of the service, the island offers "Sermon summary is ready" with a Save button, since listening again starts a new summary. Save summary in the piece does the same at any time. The file is Markdown or plain text, picked in the save dialog, and holds the date, the words heard and the points.
+
+## Sermon timer
+
+The Sermon timer piece counts up from when the sermon starts. Turning on Sermon starts it, and Start, Pause and Reset work it by hand. Reset can be undone from the island. The operator sets a target in whole minutes, kept between services. The timer turns amber 5 minutes before the target, or for the last fifth of a shorter sermon, and stays amber once it passes, with "2:05 over" under the bar. It never turns red, since red means on air.
 
 ## Screens and themes
 

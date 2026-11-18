@@ -1,4 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
+import { save } from "@tauri-apps/plugin-dialog"
+import { writeTextFile } from "@tauri-apps/plugin-fs"
+import { formatForPath, SUMMARY_FILTERS, summaryFile, summaryFileName } from "@/lib/sermon-export"
 import { summaryToPresentation } from "@/lib/summary-presentation"
 import { defaultMaster, usePresentationStore } from "@/stores/presentation-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
@@ -6,6 +9,7 @@ import { shouldRefresh, useSermonSummaryStore } from "@/stores/sermon-summary-st
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
+import { island } from "./island"
 import { notify } from "./notify"
 import { transcription } from "./transcription"
 
@@ -49,8 +53,12 @@ async function summarize(force: boolean): Promise<void> {
   // sermon. The reset that began it already set the status back to idle, and
   // inFlight keeps any newer request from starting before this one ends. A
   // stop alone keeps the reply.
+  // An edit made while the request was out also wins over its reply. The
+  // next pass sends the edited summary as the one to keep.
   const generation = store.generation
+  const revision = store.revision
   const current = () => generation === useSermonSummaryStore.getState().generation
+  const unedited = () => revision === useSermonSummaryStore.getState().revision
   try {
     const result = await invoke<SummaryResult>("summarize_transcript", {
       transcript,
@@ -59,6 +67,10 @@ async function summarize(force: boolean): Promise<void> {
       apiKey: openrouterApiKey,
     })
     if (!current()) return
+    if (!unedited()) {
+      useSermonSummaryStore.getState().setStatus("idle")
+      return
+    }
     useSermonSummaryStore.getState().applyResult(result.text, result.paragraphs, words, Date.now())
   } catch (e) {
     if (!current()) return
@@ -93,7 +105,10 @@ export const sermon = {
     owned = null
   },
 
-  /** Put the summary into the schedule as a deck, refreshing it if it is already there. */
+  /**
+   * Put the summary into the schedule as a deck, refreshing it if it is
+   * already there, and cue it into Preview.
+   */
   present(): void {
     const s = useSermonSummaryStore.getState()
     if (s.paragraphs.length === 0) {
@@ -128,9 +143,71 @@ export const sermon = {
       scheduleActions.selectSlide(Math.min(after.liveSlideIndex, deck.slides.length - 1))
     }
 
+    // Cue it so the points wait in Preview for the operator to take.
     const item = after.items.find((i) => i.kind === "presentation" && i.presentationId === deck.id)
-    if (item) useScheduleStore.getState().flashItem(item.id)
+    if (!item) return
+    scheduleActions.selectItem(item.id)
+    useScheduleStore.getState().flashItem(item.id)
   },
+
+  exportSummary,
+}
+
+/** Final transcript words, the same count the rolling loop uses. */
+function wordsHeard(): number {
+  return useTranscriptStore.getState().segments.reduce((n, s) => n + wordCount(s.text), 0)
+}
+
+/**
+ * Save the summary as Markdown or plain text, picked in the save dialog.
+ * Returns false when there is nothing to save, the operator cancels, or the
+ * write fails. A failure says so in the island.
+ */
+async function exportSummary(): Promise<boolean> {
+  const { paragraphs } = useSermonSummaryStore.getState()
+  if (paragraphs.length === 0) {
+    notify.info("No summary to save yet")
+    return false
+  }
+  const now = new Date()
+  try {
+    const path = await save({
+      title: "Save sermon summary",
+      defaultPath: `${summaryFileName(now)}.md`,
+      filters: SUMMARY_FILTERS,
+    })
+    if (!path) return false
+    const text = summaryFile({
+      paragraphs,
+      dateLabel: now.toLocaleDateString(undefined, { dateStyle: "full" }),
+      wordsHeard: wordsHeard(),
+      format: formatForPath(path),
+    })
+    await writeTextFile(path, text)
+    notify.success("Summary saved", { detail: path })
+    return true
+  } catch (e) {
+    notify.error("Summary was not saved", { detail: String(e) })
+    return false
+  }
+}
+
+/**
+ * Listening stopped with a summary in hand, which is usually the end of the
+ * service. The next start clears the summary, so offer to save it now.
+ */
+function offerSave() {
+  // Not gated on the toggle: turning Sermon off is the usual way to end, and
+  // it stops listening after the toggle is already off.
+  if (useSermonSummaryStore.getState().paragraphs.length === 0) return
+  // A problem with the mic or the stop says more than this does.
+  if (island.get().notice?.tone === "error") return
+  notify.info("Sermon summary is ready", {
+    id: "sermon-summary-ready",
+    detail: "Listening again starts a new summary. Save this one first to keep it.",
+    action: { label: "Save", run: () => void exportSummary() },
+    ms: 20_000,
+  })
 }
 
 /**
@@ -153,10 +230,19 @@ export function startSermonLoop(): () => void {
     }
   }
 
+  // Whether the session now listening is the service, not Test mic. By the
+  // time a stop lands the session count has moved on, so it is noted at the start.
+  let service = false
   const offTranscript = useTranscriptStore.subscribe((s, prev) => {
     if (s.isTranscribing === prev.isTranscribing) return
-    // The toggle and the stable deck id survive a reset.
-    if (s.isTranscribing && !transcription.testOnly()) useSermonSummaryStore.getState().reset()
+    if (s.isTranscribing) {
+      service = !transcription.testOnly()
+      // The toggle and the stable deck id survive a reset.
+      if (service) useSermonSummaryStore.getState().reset()
+    } else if (service) {
+      service = false
+      offerSave()
+    }
     sync()
   })
   const offSermon = useSermonSummaryStore.subscribe((s, prev) => {

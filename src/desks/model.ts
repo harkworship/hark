@@ -16,6 +16,8 @@ export const PIECES = [
   "search",
   "slides",
   "heard",
+  "summary",
+  "timer",
 ] as const
 
 export type PieceId = (typeof PIECES)[number]
@@ -28,6 +30,8 @@ export const PIECE_NAME: Record<PieceId, string> = {
   search: "Search",
   slides: "Slides",
   heard: "Heard today",
+  summary: "Sermon summary",
+  timer: "Sermon timer",
 }
 
 /** Taking these off a desk asks first, since they are how the operator sees the output. */
@@ -80,14 +84,16 @@ const TEMPLATES: Record<Template, Layout> = {
     slides: { x: 3, y: 5, w: 9, h: 2 },
     search: { x: 3, y: 7, w: 9, h: 5 },
   },
-  // The sermon leads: what Hark hears runs down the side, with heard today
-  // and search under the screens.
+  // The sermon leads: what Hark hears runs down the left over the timer,
+  // the summary sits under the screens and the schedule runs down the right.
+  // Heard verses still come through the island and search through ⌘K.
   sermon: {
-    transcript: { x: 0, y: 0, w: 4, h: 12 },
-    preview: { x: 4, y: 0, w: 4, h: 5 },
-    program: { x: 8, y: 0, w: 4, h: 5 },
-    heard: { x: 4, y: 5, w: 4, h: 7 },
-    search: { x: 8, y: 5, w: 4, h: 7 },
+    transcript: { x: 0, y: 0, w: 3, h: 8 },
+    timer: { x: 0, y: 8, w: 3, h: 4 },
+    preview: { x: 3, y: 0, w: 3, h: 5 },
+    program: { x: 6, y: 0, w: 3, h: 5 },
+    summary: { x: 3, y: 5, w: 6, h: 7 },
+    schedule: { x: 9, y: 0, w: 3, h: 12 },
   },
 }
 

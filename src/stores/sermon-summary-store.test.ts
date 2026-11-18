@@ -3,6 +3,7 @@ import {
   shouldRefresh,
   REFRESH_MIN_NEW_WORDS,
   REFRESH_MIN_INTERVAL_MS,
+  useSermonSummaryStore,
 } from "./sermon-summary-store"
 
 describe("shouldRefresh", () => {
@@ -133,5 +134,84 @@ describe("useSermonSummaryStore", () => {
     // Preserved
     expect(s.enabled).toBe(true)
     expect(s.presentationId).toBe(idBefore)
+  })
+})
+
+describe("the operator's points", () => {
+  const store = () => useSermonSummaryStore.getState()
+
+  beforeEach(() => {
+    store().reset()
+    store().applyResult("one\n\ntwo\n\nthree", ["one", "two", "three"], 300, 1)
+  })
+
+  it("edits a point and marks it as the operator's", () => {
+    const before = store().revision
+    expect(store().editPoint(1, "two", "  Two, in my words  ")).toBe(true)
+    expect(store().paragraphs).toEqual(["one", "Two, in my words", "three"])
+    expect(store().mine).toEqual([false, true, false])
+    expect(store().summaryText).toBe("one\n\nTwo, in my words\n\nthree")
+    expect(store().revision).toBe(before + 1)
+  })
+
+  it("refuses an edit to a point that changed, or an empty one", () => {
+    expect(store().editPoint(1, "old two", "mine")).toBe(false)
+    expect(store().editPoint(1, "two", "   ")).toBe(false)
+    expect(store().paragraphs).toEqual(["one", "two", "three"])
+  })
+
+  it("keeps the operator's wording through a rewrite", () => {
+    store().editPoint(0, "one", "First, mine")
+    store().applyResult("x", ["ONE", "TWO", "THREE", "FOUR"], 500, 2)
+    expect(store().paragraphs).toEqual(["First, mine", "TWO", "THREE", "FOUR"])
+    expect(store().mine).toEqual([true, false, false, false])
+    expect(store().summaryText).toBe("First, mine\n\nTWO\n\nTHREE\n\nFOUR")
+  })
+
+  it("keeps an edited point a shorter rewrite left out, at the end", () => {
+    store().editPoint(2, "three", "Third, mine")
+    store().applyResult("x", ["ONE"], 500, 2)
+    expect(store().paragraphs).toEqual(["ONE", "Third, mine"])
+    expect(store().mine).toEqual([false, true])
+  })
+
+  it("takes the rewrite as is when nothing was edited", () => {
+    store().applyResult("ONE\n\nTWO", ["ONE", "TWO"], 500, 2)
+    expect(store().summaryText).toBe("ONE\n\nTWO")
+    expect(store().mine).toEqual([false, false])
+  })
+
+  it("drops a point and puts it back on Undo", () => {
+    store().editPoint(2, "three", "Third, mine")
+    const before = { paragraphs: store().paragraphs, mine: store().mine }
+    expect(store().dropPoint(0, "one")).toBe(true)
+    expect(store().paragraphs).toEqual(["two", "Third, mine"])
+    expect(store().mine).toEqual([false, true])
+
+    expect(store().restorePoints(before, store().paragraphs)).toBe(true)
+    expect(store().paragraphs).toEqual(["one", "two", "Third, mine"])
+    expect(store().mine).toEqual([false, false, true])
+  })
+
+  it("will not undo over a rewrite that landed since", () => {
+    const before = { paragraphs: store().paragraphs, mine: store().mine }
+    store().dropPoint(0, "one")
+    const after = store().paragraphs
+    store().applyResult("x", ["NEW"], 500, 2)
+    expect(store().restorePoints(before, after)).toBe(false)
+    expect(store().paragraphs).toEqual(["NEW"])
+  })
+
+  it("adds the operator's own point at the end", () => {
+    expect(store().addPoint("  A closing word ")).toBe(true)
+    expect(store().addPoint(" ")).toBe(false)
+    expect(store().paragraphs.at(-1)).toBe("A closing word")
+    expect(store().mine.at(-1)).toBe(true)
+  })
+
+  it("forgets whose points were whose on reset", () => {
+    store().editPoint(0, "one", "mine")
+    store().reset()
+    expect(store().mine).toEqual([])
   })
 })

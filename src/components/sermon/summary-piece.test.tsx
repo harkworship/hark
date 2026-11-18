@@ -1,0 +1,153 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => new Promise(() => {})) }))
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }))
+
+const { sermon } = vi.hoisted(() => ({
+  sermon: { toggle: vi.fn(), refresh: vi.fn(), present: vi.fn(), exportSummary: vi.fn() },
+}))
+vi.mock("@/engine/sermon", () => ({ sermon, wordCount: (t: string) => t.split(" ").length }))
+
+import { island } from "@/engine/island"
+import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
+import { useTranscriptStore } from "@/stores/transcript-store"
+import { SummaryPiece } from "./summary-piece"
+
+let root: Root
+let host: HTMLElement
+const store = () => useSermonSummaryStore.getState()
+
+beforeAll(() => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+})
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  island.reset()
+  store().reset()
+  useSermonSummaryStore.setState({ enabled: true })
+  useTranscriptStore.setState({ isTranscribing: true, segments: [] })
+  host = document.body.appendChild(document.createElement("div"))
+  root = createRoot(host)
+  act(() => root.render(<SummaryPiece />))
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+const button = (label: string) =>
+  [...host.querySelectorAll("button")].find(
+    (b) => b.textContent === label || b.getAttribute("aria-label") === label,
+  )
+const points = () => [...host.querySelectorAll("ol li p")].map((p) => p.textContent)
+
+function type(el: HTMLTextAreaElement, value: string) {
+  const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!
+  act(() => {
+    set.call(el, value)
+    el.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+}
+
+function land(paragraphs: string[]) {
+  act(() => store().applyResult(paragraphs.join("\n\n"), paragraphs, 200, Date.now()))
+}
+
+describe("SummaryPiece", () => {
+  it("offers to turn Sermon on when it is off", () => {
+    act(() => useSermonSummaryStore.setState({ enabled: false }))
+    expect(host.textContent).toContain("Sermon is off")
+    act(() => button("Turn on Sermon")!.click())
+    expect(sermon.toggle).toHaveBeenCalled()
+  })
+
+  it("tells the operator when the first points come", () => {
+    expect(host.textContent).toContain("Listening · 0 words heard")
+    expect(host.textContent).toContain("The first points come after about 150 words.")
+    expect(button("Send to Preview")!.hasAttribute("disabled")).toBe(true)
+    expect(button("Save summary")!.hasAttribute("disabled")).toBe(true)
+  })
+
+  it("lists the points and wires the footer buttons", () => {
+    land(["Grace comes first.", "Then we answer it."])
+    expect(points()).toEqual(["Grace comes first.", "Then we answer it."])
+    expect(host.textContent).toContain("2 points are ready to send.")
+
+    act(() => button("Send 2 points to Preview")!.click())
+    act(() => button("Save summary")!.click())
+    expect(sermon.present).toHaveBeenCalledTimes(1)
+    expect(sermon.exportSummary).toHaveBeenCalledTimes(1)
+  })
+
+  it("edits a point in place and marks it as the operator's", () => {
+    land(["Grace comes first.", "Then we answer it."])
+    act(() => button("Edit point 2")!.click())
+    const field = host.querySelector<HTMLTextAreaElement>("textarea")!
+    expect(document.activeElement).toBe(field)
+    type(field, "We answer with our lives.")
+    act(() => button("Save")!.click())
+
+    expect(store().paragraphs[1]).toBe("We answer with our lives.")
+    expect(host.querySelector("textarea")).toBeNull()
+    expect(host.textContent).toContain("Your wording")
+  })
+
+  it("holds the other points still while one is being edited", () => {
+    land(["One.", "Two."])
+    act(() => button("Edit point 2")!.click())
+    expect(button("Drop point 1")!.hasAttribute("disabled")).toBe(true)
+    expect(button("Edit point 1")!.hasAttribute("disabled")).toBe(true)
+  })
+
+  it("cancels an edit with Escape", () => {
+    land(["Grace comes first."])
+    act(() => button("Edit point 1")!.click())
+    const field = host.querySelector<HTMLTextAreaElement>("textarea")!
+    type(field, "Something else")
+    act(() => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+    })
+    expect(host.querySelector("textarea")).toBeNull()
+    expect(store().paragraphs).toEqual(["Grace comes first."])
+  })
+
+  it("keeps what was typed when a rewrite lands, and saves it on the second try", () => {
+    land(["Grace comes first."])
+    act(() => button("Edit point 1")!.click())
+    type(host.querySelector("textarea")!, "Grace, always first.")
+    land(["Grace is first, the preacher says."])
+    act(() => button("Save")!.click())
+
+    const field = host.querySelector<HTMLTextAreaElement>("textarea")!
+    expect(field.value).toBe("Grace, always first.")
+    expect(host.textContent).toContain("Hark rewrote this point while you typed.")
+
+    act(() => button("Save")!.click())
+    expect(store().paragraphs).toEqual(["Grace, always first."])
+    expect(store().mine).toEqual([true])
+  })
+
+  it("drops a point with Undo in the island", () => {
+    land(["One.", "Two."])
+    act(() => button("Drop point 1")!.click())
+    expect(points()).toEqual(["Two."])
+    const notice = island.get().notice!
+    expect(notice.title).toBe("Point dropped")
+    act(() => notice.action!.run())
+    expect(points()).toEqual(["One.", "Two."])
+  })
+
+  it("shows a failed rewrite in amber with a way to try again", () => {
+    land(["One."])
+    act(() => store().setError("timeout"))
+    expect(host.textContent).toContain("Couldn't rewrite just now. Your points are unchanged.")
+    expect(points()).toEqual(["One."])
+    act(() => button("Try again")!.click())
+    expect(sermon.refresh).toHaveBeenCalled()
+  })
+})

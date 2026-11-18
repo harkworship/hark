@@ -30,6 +30,8 @@ vi.mock("@/components/panels/slide-strip", () => ({ SlideStrip: () => <p>slides<
 vi.mock("@/components/panels/transcript-panel", () => ({
   TranscriptPanel: () => <Counter label="transcript" />,
 }))
+vi.mock("@/components/sermon/summary-piece", () => ({ SummaryPiece: () => <p>summary</p> }))
+vi.mock("@/components/sermon/timer-piece", () => ({ TimerPiece: () => <p>timer</p> }))
 
 import { desks } from "@/desks/store"
 import { island } from "@/engine/island"
@@ -72,6 +74,16 @@ function key(el: HTMLElement, init: KeyboardEventInit) {
 }
 
 describe("DeskView", () => {
+  it("puts the summary and the timer on the Sermon desk", () => {
+    act(() => desks.switchTo("sermon"))
+    expect(shown("summary")).toBe(true)
+    expect(piece("summary").textContent).toBe("summary")
+    expect(piece("summary").getAttribute("aria-label")).toBe("Sermon summary")
+    expect(piece("timer").style.gridRow).toBe("9 / span 4")
+    act(() => desks.switchTo("main"))
+    expect(shown("timer")).toBe(false)
+  })
+
   it("places each piece on its grid spot", () => {
     expect(piece("preview").style.gridColumn).toBe("4 / span 3")
     expect(piece("preview").style.gridRow).toBe("1 / span 5")
@@ -111,15 +123,16 @@ describe("DeskView", () => {
       const grid = piece("preview").parentElement!
       expect(grid.hasAttribute("inert")).toBe(true)
       expect(byLabel("Move Transcript")).toBeTruthy()
-      expect(byLabel("Move Schedule")).toBeNull()
+      expect(byLabel("Move Sermon timer")).toBeTruthy()
+      expect(byLabel("Move Search")).toBeNull()
     })
 
     it("moves with the arrows and resizes with Shift", () => {
       act(() => desks.startEdit())
       const status = host.querySelector('[role="status"]')!
       key(byLabel("Move Transcript"), { key: "ArrowLeft", shiftKey: true })
-      expect(desks.get().edit!.draft.transcript).toEqual({ x: 0, y: 0, w: 3, h: 12 })
-      expect(status.textContent).toBe("Transcript: column 1, row 1, 3 wide, 12 high")
+      expect(desks.get().edit!.draft.transcript).toEqual({ x: 0, y: 0, w: 2, h: 8 })
+      expect(status.textContent).toBe("Transcript: column 1, row 1, 2 wide, 8 high")
 
       // One column is free now, so the first step right fits and the second runs into Preview.
       key(byLabel("Move Transcript"), { key: "ArrowRight" })
@@ -135,12 +148,12 @@ describe("DeskView", () => {
 
     it("removes a plain piece at once and keeps focus on the desk", async () => {
       act(() => desks.startEdit())
-      byLabel("Remove Heard today").focus()
-      act(() => byLabel("Remove Heard today").click())
-      expect(desks.get().edit!.draft.heard).toBeUndefined()
-      expect(byLabel("Move Heard today")).toBeNull()
+      byLabel("Remove Sermon summary").focus()
+      act(() => byLabel("Remove Sermon summary").click())
+      expect(desks.get().edit!.draft.summary).toBeUndefined()
+      expect(byLabel("Move Sermon summary")).toBeNull()
       await new Promise((r) => requestAnimationFrame(r))
-      expect(document.activeElement).toBe(byLabel("Move Transcript"))
+      expect(document.activeElement).toBe(byLabel("Move Schedule"))
     })
 
     it("asks before taking On screen off the desk", () => {

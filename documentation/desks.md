@@ -22,7 +22,7 @@ Select New desk from the desk switcher. The dialog asks for a name and a startin
 - **This desk** copies the active desk's pieces and layout.
 - **Empty** creates a desk with no pieces.
 - **Worship** starts from the Worship template.
-- **Sermon** starts from the Sermon template.
+- **Sermon** starts from the Sermon template: Transcript over the Sermon timer on the left, Preview and On screen over the Sermon summary in the middle, and Schedule on the right.
 
 The dialog shows the next available shortcut. If nine desks already have shortcuts, it explains that the new desk will start without one.
 

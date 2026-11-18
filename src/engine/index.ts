@@ -7,12 +7,14 @@ import { startOutputEvents } from "./outputs"
 import { startProgramVideo } from "./program-video"
 import { startRemote } from "./remote"
 import { startSermonLoop } from "./sermon"
+import { startSermonTimerLink } from "./sermon-timer"
 import { all, on, reportListenFailures } from "./tauri"
 import { startTranscriptionEvents } from "./transcription"
 
 export { notify } from "./notify"
 export { outputs } from "./outputs"
 export { sermon } from "./sermon"
+export { sermonTimer } from "./sermon-timer"
 export { transcription } from "./transcription"
 
 let stop: (() => void) | null = null
@@ -23,6 +25,7 @@ const parts: Record<string, () => () => void> = {
   mic: startMicWatch,
   detection: startDetectionEvents,
   sermon: startSermonLoop,
+  "sermon timer": startSermonTimerLink,
   keys: startKeymap,
   remote: startRemote,
   outputs: startOutputEvents,
