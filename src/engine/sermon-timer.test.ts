@@ -507,8 +507,19 @@ describe("sermon timer", () => {
     expect(time()).toBe(10 * MIN)
   })
 
-  it("keeps counting the same sermon when Sermon goes off and on while listening carries on", () => {
+  it("keeps counting the same sermon when Sermon is back within ten minutes while listening carries on", () => {
     // Listening was started by hand, so Sermon off leaves it running.
+    listen(true)
+    useSermonSummaryStore.setState({ enabled: true })
+    vi.advanceTimersByTime(10 * MIN)
+    useSermonSummaryStore.setState({ enabled: false })
+    vi.advanceTimersByTime(9 * MIN)
+    useSermonSummaryStore.setState({ enabled: true })
+    vi.advanceTimersByTime(MIN)
+    expect(time()).toBe(11 * MIN)
+  })
+
+  it("starts a new count when Sermon is back after ten minutes while listening carries on", () => {
     listen(true)
     useSermonSummaryStore.setState({ enabled: true })
     vi.advanceTimersByTime(10 * MIN)
@@ -516,7 +527,7 @@ describe("sermon timer", () => {
     vi.advanceTimersByTime(15 * MIN)
     useSermonSummaryStore.setState({ enabled: true })
     vi.advanceTimersByTime(MIN)
-    expect(time()).toBe(11 * MIN)
+    expect(time()).toBe(MIN)
   })
 
   it("shows the save offer and the timer's Undo in turn when both go up at once", () => {
