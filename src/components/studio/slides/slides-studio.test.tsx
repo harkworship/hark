@@ -1311,6 +1311,34 @@ describe("SlidesStudio", () => {
       expect(els().find((e) => e.id === text.id)).toEqual(text)
     })
 
+    it("a text box typed in and typed back adds no step and keeps redo", () => {
+      // jsdom does not inherit font-weight, so the box reads back 400. A box
+      // at 400 reads back as it is, as a browser reads back any weight.
+      const id = els().find((e) => e.type === "text")!.id
+      act(() => ps().updateElement(id, { fontWeight: 400 }, false))
+      const c = threeRedos()
+      const text = els().find((e) => e.type === "text")!
+      act(() => ps().setSelection([text.id]))
+      key(c, "Enter")
+      const box = get("textbox", "Text box. Esc to finish.")
+      const was = box.innerHTML
+      act(() => {
+        box.textContent = "Typed"
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      expect(ps().past).toHaveLength(1)
+      act(() => {
+        box.innerHTML = was
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      key(box, "Escape")
+      expect(els().find((e) => e.id === text.id)).toEqual(text)
+      expect(ps().past).toHaveLength(0)
+      expect(ps().future).toHaveLength(3)
+      key(c, "y", { ctrlKey: true })
+      expect(ps().future).toHaveLength(2)
+    })
+
     it("a held arrow is one undo step and keeps the steps before it", () => {
       const c = focusCanvas()
       act(() => ps().setSelection([shape().id]))

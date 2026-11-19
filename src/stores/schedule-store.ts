@@ -22,10 +22,13 @@ import { visibleSlides } from "@/lib/presentation-migrate"
 import { notify } from "@/engine/notify"
 import { usePresentationStore } from "@/stores/presentation-store"
 
-/** The slides either side of an on-air slide the deck no longer shows. */
+/**
+ * Where an on-air slide the deck no longer shows was: the id of the deck slide
+ * before it, or null when it was first. Next airs the first shown slide after
+ * `before` in the deck as it is now, so a slide added after the gap airs too.
+ */
 export interface LiveGap {
   before: string | null
-  after: string | null
 }
 
 interface ScheduleState {
@@ -53,10 +56,10 @@ interface ScheduleState {
    */
   liveSlideId: string | null
   /**
-   * Where the on-air slide was, while the deck no longer shows it: the ids of
-   * the slides before and after it in the deck. Later saves keep them pointing
-   * at slides still in the deck, so Next and Back step from the real
-   * neighbours. Null while the on-air slide is shown.
+   * Where the on-air slide was, while the deck no longer shows it: the id of
+   * the slide before it in the deck. Later saves keep it pointing at a slide
+   * still in the deck, so Next and Back step from the real neighbours. Null
+   * while the on-air slide is shown.
    */
   liveGap: LiveGap | null
 
@@ -459,32 +462,47 @@ function nearestKept(
 }
 
 /**
- * Where a gap's side lands among the shown slides: the first shown slide from
- * `id` on, going `dir` through the deck's full order. Past the end it is
- * `slides.length`, before the start -1.
+ * The shown slide Back airs from a gap: the first shown slide from `before`
+ * back through the deck's full order, or -1 when there is none.
  */
-function shownFrom(
+function shownBefore(
   order: readonly string[],
   slides: readonly ScheduleSlide[],
-  id: string | null,
-  dir: 1 | -1,
+  before: string | null,
 ): number {
-  if (id !== null) {
-    for (let i = order.indexOf(id); i >= 0 && i < order.length; i += dir) {
-      const at = slides.findIndex((s) => s.slide?.id === order[i])
-      if (at >= 0) return at
-    }
+  const from = before === null ? -1 : order.indexOf(before)
+  for (let i = from; i >= 0; i--) {
+    const at = slides.findIndex((s) => s.slide?.id === order[i])
+    if (at >= 0) return at
   }
-  return dir > 0 ? slides.length : -1
+  return -1
+}
+
+/**
+ * The shown slide Next airs from a gap: the first shown slide after `before`
+ * in the deck's full order, from the start when `before` is null. Past the
+ * end it is `slides.length`.
+ */
+function shownAfter(
+  order: readonly string[],
+  slides: readonly ScheduleSlide[],
+  before: string | null,
+): number {
+  const from = before === null ? 0 : order.indexOf(before) + 1
+  for (let i = from; i < order.length; i++) {
+    const at = slides.findIndex((s) => s.slide?.id === order[i])
+    if (at >= 0) return at
+  }
+  return slides.length
 }
 
 /**
  * The item and cursor after its deck changed in the library, or null when the
  * item is not a deck or its deck did not change. The cursor follows `anchor`,
  * then the slide at the cursor, to its new place. When neither is shown any
- * more, `gap` names the slides either side of where it was, and the cursor
- * sits just before the first shown slide after it (-1 at the start), so Next
- * airs that slide. `kept` is then false.
+ * more, `gap` names the slide before where it was, and the cursor sits just
+ * before the first shown slide after that (-1 at the start), so Next airs it.
+ * `kept` is then false.
  */
 function followDeck(
   item: ScheduleItem | null,
@@ -508,26 +526,22 @@ function followDeck(
   if (moved >= 0) return { item: next, index: moved, kept: true, gap: null }
   // The gap, read from the deck that still holds the lost slide: the new one
   // if it was hidden, the old one if it was deleted. A gap from an earlier
-  // save is carried over, its sides moved to slides this deck still has.
+  // save is carried over, its edge moved to a slide this deck still has.
   const lost = anchor ?? slideId
   const now = deck.slides.map((x) => x.id)
   const was = old?.slides.map((x) => x.id) ?? []
   const keep = new Set(now)
-  const side = (order: string[], i: number, dir: 1 | -1) =>
-    nearestKept(order, order[i + dir] ?? null, dir, keep)
+  const edge = (order: string[], i: number) => nearestKept(order, order[i - 1] ?? null, -1, keep)
   let gap: LiveGap | null = null
   if (lost !== null && now.includes(lost)) {
-    gap = { before: side(now, now.indexOf(lost), -1), after: side(now, now.indexOf(lost), 1) }
+    gap = { before: edge(now, now.indexOf(lost)) }
   } else if (lost !== null && was.includes(lost)) {
-    gap = { before: side(was, was.indexOf(lost), -1), after: side(was, was.indexOf(lost), 1) }
+    gap = { before: edge(was, was.indexOf(lost)) }
   } else if (oldGap) {
-    gap = {
-      before: nearestKept(was, oldGap.before, -1, keep),
-      after: nearestKept(was, oldGap.after, 1, keep),
-    }
+    gap = { before: nearestKept(was, oldGap.before, -1, keep) }
   }
   if (!gap) return { item: next, index: clamp(index - 1, -1, slides.length - 1), kept: false, gap }
-  return { item: next, index: shownFrom(now, slides, gap.after, 1) - 1, kept: false, gap }
+  return { item: next, index: shownAfter(now, slides, gap.before) - 1, kept: false, gap }
 }
 
 /**
@@ -573,10 +587,11 @@ export function startDeckFollow(): () => void {
 }
 
 /**
- * Where Next or Back goes while the on-air slide is not shown: from the slide
- * after the gap or the slide before it. Null when there is no gap.
+ * Where Next or Back goes while the on-air slide is not shown: from the first
+ * shown slide after the gap's edge, or the slide before the gap. Null when
+ * there is no gap.
  */
-function gapTarget(
+export function gapTarget(
   item: ScheduleItem,
   gap: LiveGap | null,
   slides: readonly ScheduleSlide[],
@@ -587,8 +602,8 @@ function gapTarget(
   if (!deck) return null
   const order = deck.slides.map((x) => x.id)
   return delta > 0
-    ? shownFrom(order, slides, gap.after, 1) + delta - 1
-    : shownFrom(order, slides, gap.before, -1) + delta + 1
+    ? shownAfter(order, slides, gap.before) + delta - 1
+    : shownBefore(order, slides, gap.before) + delta + 1
 }
 
 /** Slides of an item as it airs now. */

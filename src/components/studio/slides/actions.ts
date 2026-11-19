@@ -3,6 +3,7 @@
  * the keyboard, the toolbars and the right-click menu all call these, so a
  * command behaves the same wherever it starts. Each one is a single undo step.
  */
+import { effectiveParagraphs, mergeRuns, RUN_STYLE_KEYS } from "@/lib/rich-text"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { Presentation, SlideElement, TextElement } from "@/types/presentation"
 import { SLIDE_H, SLIDE_W } from "@/types/presentation"
@@ -94,11 +95,14 @@ export function refocusIfLost() {
  * still the newest step.
  */
 let typingStep: Presentation | undefined
+/** The redo steps that opening `typingStep` cleared. */
+let typingFuture: Presentation[] = []
 
 export function editText(id: string) {
   const el = currentElements().find((e) => e.id === id)
   if (!el || el.type !== "text" || el.locked) return
   typingStep = undefined
+  typingFuture = []
   ps().setSelection([id])
   studioUi.set({ editingTextId: id })
 }
@@ -111,12 +115,64 @@ export function editText(id: string) {
 export function beforeTyping() {
   const top = () => ps().past[ps().past.length - 1]
   if (typingStep && top() === typingStep) return
+  typingFuture = ps().future
   ps().snapshot()
   typingStep = top()
 }
 
+/** The text element `id` in a deck, on any slide or the master. */
+function textIn(deck: Presentation, id: string): TextElement | undefined {
+  const all = [...deck.master.elements, ...deck.slides.flatMap((x) => x.elements)]
+  return all.find((e): e is TextElement => e.id === id && e.type === "text")
+}
+
+/**
+ * The same text box. Text written back as paragraphs, with each run's style
+ * spelled out, matches the same text held plain or with fewer overrides.
+ */
+function sameText(a: TextElement, b: TextElement): boolean {
+  const sorted = (_: string, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : 1)))
+      : v
+  const look = (e: TextElement) =>
+    JSON.stringify(
+      {
+        ...e,
+        paragraphs: effectiveParagraphs(e).map((p) => ({
+          align: p.align ?? e.align,
+          runs: mergeRuns(
+            p.runs.map((r) => ({
+              text: r.text,
+              ...Object.fromEntries(RUN_STYLE_KEYS.map((k) => [k, r[k] ?? e[k]])),
+            })),
+          ),
+        })),
+      },
+      sorted,
+    )
+  return look(a) === look(b)
+}
+
+/**
+ * Typing that ended with the box as it was takes back its undo step, so the
+ * next undo undoes something and the redo steps it cleared come back.
+ */
+function dropEmptyTyping(id: string) {
+  const { past } = ps()
+  if (!typingStep || past[past.length - 1] !== typingStep) return
+  const was = textIn(typingStep, id)
+  const now = currentElements().find((e): e is TextElement => e.id === id && e.type === "text")
+  if (!was || !now || !sameText(was, now)) return
+  ps().commitElements((els) => els.map((e) => (e.id === id ? was : e)), false)
+  usePresentationStore.setState({ past: past.slice(0, -1), future: typingFuture })
+}
+
 export function stopEditing() {
+  const id = studioUi.get().editingTextId
+  if (id) dropEmptyTyping(id)
   typingStep = undefined
+  typingFuture = []
   studioUi.set({ editingTextId: null, inline: null })
 }
 

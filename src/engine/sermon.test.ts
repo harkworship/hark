@@ -324,6 +324,45 @@ describe("sermon.present", () => {
       }
     })
 
+    it("a refresh that rewords the live last point and adds one: Next airs the reworded point", () => {
+      const stop = bOnAir()
+      try {
+        scheduleActions.nextSlide()
+        expect(onAir()).toBe("c")
+        useSermonSummaryStore
+          .getState()
+          .applyResult("a\n\nb\n\nc more\n\nd", ["a", "b", "c more", "d"], 0, 2)
+        sermon.present()
+        expect(onAir()).toBe("c")
+        scheduleActions.nextSlide()
+        expect(onAir()).toBe("c more")
+        scheduleActions.nextSlide()
+        expect(onAir()).toBe("d")
+      } finally {
+        stop()
+      }
+    })
+
+    it("a one-point summary reworded with a point added: Next airs the reworded point", () => {
+      const stop = startDeckFollow()
+      try {
+        useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+        useBroadcastStore.getState().clearProgram()
+        useSermonSummaryStore.getState().reset()
+        useSermonSummaryStore.getState().applyResult("a", ["a"], 0, 1)
+        sermon.present()
+        scheduleActions.commitLive()
+        expect(onAir()).toBe("a")
+        useSermonSummaryStore.getState().applyResult("a more\n\nb", ["a more", "b"], 0, 2)
+        sermon.present()
+        expect(onAir()).toBe("a")
+        scheduleActions.nextSlide()
+        expect(onAir()).toBe("a more")
+      } finally {
+        stop()
+      }
+    })
+
     it("dropping the live point leaves Program alone, and Next airs the point after it", () => {
       const stop = bOnAir()
       try {

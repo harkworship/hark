@@ -273,6 +273,62 @@ describe("live deck edited in the Studio", () => {
       expect(onAir()).toBe("s1")
     })
 
+    it("deleting the live s4 and adding s5 in one save: Next airs s5", async () => {
+      await s3OnAir()
+      await act(async () => scheduleActions.nextSlide())
+      expect(onAir()).toBe("s4")
+      const [s1, s2, s3] = DECK.slides
+      await act(async () => saveInStudio([s1, s2, s3, slide("s5")]))
+      expect(onAir()).toBe("s4")
+      await act(async () => scheduleActions.nextSlide())
+      expect(onAir()).toBe("s5")
+    })
+
+    it("deleting the live s4, then adding s5 in a later save: Next airs s5", async () => {
+      await s3OnAir()
+      await act(async () => scheduleActions.nextSlide())
+      const [s1, s2, s3] = DECK.slides
+      await act(async () => saveInStudio([s1, s2, s3]))
+      await act(async () => saveInStudio([s1, s2, s3, slide("s5")]))
+      await act(async () => scheduleActions.nextSlide())
+      expect(onAir()).toBe("s5")
+    })
+
+    it("deleting the live s3 and adding x in its place: Next airs x, not s4", async () => {
+      await s3OnAir()
+      const [s1, s2, , s4] = DECK.slides
+      await act(async () => saveInStudio([s1, s2, slide("x"), s4]))
+      await act(async () => scheduleActions.nextSlide())
+      expect(onAir()).toBe("x")
+    })
+
+    it("the Program counter shows no place while the gap is open, and Next is open to the slide after it", async () => {
+      await s3OnAir()
+      await act(async () => scheduleActions.nextSlide())
+      await act(async () => root.render(<ProgramPanel />))
+      const [s1, s2, s3] = DECK.slides
+      await act(async () => saveInStudio([s1, s2, s3, slide("s5")]))
+      expect(onAir()).toBe("s4")
+      expect(host.textContent).toContain("–/4")
+      const next = host.querySelector<HTMLButtonElement>('button[title^="Next slide"]')!
+      expect(next.disabled).toBe(false)
+      await act(async () => next.click())
+      expect(onAir()).toBe("s5")
+      expect(host.textContent).toContain("4/4")
+    })
+
+    it("the Program counter shows no place when the live first slide is hidden", async () => {
+      usePresentationStore.getState().upsert(DECK)
+      useScheduleStore.getState().addPresentation(DECK)
+      scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+      await act(async () => root.render(<ProgramPanel />))
+      const [s1, s2, s3, s4] = DECK.slides
+      await act(async () => saveInStudio([{ ...s1, hidden: true }, s2, s3, s4]))
+      expect(onAir()).toBe("s1")
+      expect(host.textContent).toContain("–/3")
+      expect(host.textContent).not.toContain("0/3")
+    })
+
     it("hiding one slide before the live s3 keeps s3 live and red", async () => {
       await s3OnAir()
       const [s1, s2, s3, s4] = DECK.slides

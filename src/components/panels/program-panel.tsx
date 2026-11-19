@@ -41,8 +41,11 @@ export function ProgramPanel() {
   // Lets ◀ ▶ step through a multi-slide item such as a song.
   const liveItem = useScheduleStore((s) => s.liveItem)
   const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
-  // A live slide the deck no longer shows leaves a gap, and Back airs the
-  // slide before it, which may sit at the cursor.
+  // A live slide the deck no longer shows leaves a gap. The counter then names
+  // no place, since the cursor is not on air. Back airs the slide before the
+  // gap, which may sit at the cursor. The cursor sits just before the slide
+  // Next airs, so Next still reads it.
+  const inGap = useScheduleStore((s) => s.liveGap !== null)
   const backToGap = useScheduleStore((s) => s.liveGap?.before != null)
   const liveSlideCount =
     liveItem?.kind === "song"
@@ -78,7 +81,7 @@ export function ProgramPanel() {
                 <ChevronLeftIcon className="size-3.5" />
               </Button>
               <span className="px-0.5 text-[0.625rem] text-muted-foreground tabular-nums">
-                {liveSlideIndex + 1}/{liveSlideCount}
+                {inGap ? "–" : liveSlideIndex + 1}/{liveSlideCount}
                 {totalBuilds > 0 ? ` · ${programBuildStep}/${totalBuilds}` : ""}
               </span>
               <Button
