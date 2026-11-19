@@ -356,6 +356,31 @@ describe("remote control switches", () => {
     stop()
   })
 
+  it("keeps phone control on when an address lookup from a replaced start fails late", async () => {
+    let fail: (e: Error) => void = () => {}
+    let lookups = 0
+    answer({
+      get_remote_address: () =>
+        ++lookups === 1 ? new Promise((_, reject) => (fail = reject)) : address,
+    })
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+    useSettingsStore.setState({ remoteControl: false })
+    await flush()
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+    expect(servers()).toMatchObject({ running: true, phoneUrl: address.phoneUrl })
+
+    fail(new Error("no network"))
+    await flush()
+
+    expect(settings().remoteControl).toBe(true)
+    expect(servers()).toMatchObject({ running: true, phoneUrl: address.phoneUrl })
+    expect(servers().error ?? null).toBeNull()
+    stop()
+  })
+
   /** The backend emits a remote command, tagged with the server run it came through. */
   const command = (name: string, data: string, transport: string, generation: number) =>
     handlers.get(`remote:${name}`)!({ payload: { transport, generation, data } })
