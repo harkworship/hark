@@ -5,12 +5,15 @@ import { BUILTIN_THEMES } from "./builtin-themes"
 import {
   colourLuminance,
   contrastRatio,
+  judgeReadability,
   luminance,
   measureReadability,
   parseColour,
   pixelsContrast,
   READABLE_RATIO,
+  sampleRect,
   verdict,
+  type PixelImage,
 } from "./readability"
 import {
   adjustOf,
@@ -83,6 +86,72 @@ describe("readability maths", () => {
     expect(verdict(READABLE_RATIO)).toEqual({ ratio: 4.5, ok: true })
     expect(verdict(4.49)).toEqual({ ratio: 4.5, ok: false })
     expect(verdict(12.345).ratio).toBe(12.3)
+  })
+})
+
+describe("readability on a photo", () => {
+  // A made-up 40 x 20 photo with the words over its middle 20 x 10.
+  const W = 40
+  const H = 20
+  const words = { x: 10, y: 5, width: 20, height: 10 }
+  function photo(at: (x: number, y: number) => number): PixelImage {
+    const data = new Uint8ClampedArray(W * H * 4)
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        const v = at(x, y)
+        data.set([v, v, v, 255], (y * W + x) * 4)
+      }
+    return { data, width: W, height: H }
+  }
+  const white = [{ rect: words, colour: "#ffffff" }]
+
+  it("fails a bright photo under white words", () => {
+    const r = judgeReadability(
+      photo(() => 235),
+      white,
+    )
+    expect(r.ok).toBe(false)
+    expect(r.ratio).toBeLessThan(1.5)
+  })
+
+  it("passes the same photo darkened", () => {
+    // Darken at 70 % leaves 30 % of each channel.
+    const r = judgeReadability(
+      photo(() => Math.round(235 * 0.3)),
+      white,
+    )
+    expect(r.ok).toBe(true)
+    expect(r.ratio).toBeGreaterThan(READABLE_RATIO)
+  })
+
+  it("fails a dark, busy photo when a tenth of it under the words is bright", () => {
+    // Every tenth pixel under the words is bright sky.
+    const busy = (share: number) =>
+      photo((x, y) => {
+        const i = (y - words.y) * words.width + (x - words.x)
+        return i % Math.round(1 / share) === 0 ? 250 : 20
+      })
+    expect(judgeReadability(busy(0.1), white).ok).toBe(false)
+    // The average of that photo would pass, which is why the check uses the worst tenth.
+    expect(judgeReadability(busy(0.05), white).ok).toBe(true)
+  })
+
+  it("only reads the pixels under the words", () => {
+    const sky = photo((_x, y) => (y < words.y ? 255 : 10))
+    expect(sampleRect(sky, words)).toHaveLength(words.width * words.height * 4)
+    expect(judgeReadability(sky, white).ok).toBe(true)
+    // A box that runs off the photo is clipped, not wrapped.
+    expect(sampleRect(sky, { x: 30, y: 15, width: 50, height: 50 })).toHaveLength(10 * 5 * 4)
+    expect(sampleRect(sky, { x: 50, y: 0, width: 5, height: 5 })).toEqual([])
+  })
+
+  it("rests on the hardest area to read", () => {
+    const img = photo(() => 20)
+    const r = judgeReadability(img, [
+      { rect: words, colour: "#ffffff" },
+      { rect: { x: 0, y: 0, width: 5, height: 5 }, colour: "#222222" },
+    ])
+    expect(r.ok).toBe(false)
   })
 })
 
