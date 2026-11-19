@@ -317,7 +317,7 @@ export const currentPreviewRevision = (): number => previewRevision
  * An empty Black snapshot. New content on Program replaces what Black was
  * holding, so a later `B` can't bring back an item the operator moved past.
  */
-const NO_BLACK_SNAPSHOT = {
+export const NO_BLACK_SNAPSHOT = {
   preBlackProgram: null,
   preBlackMedia: null,
   preBlackSlide: null,

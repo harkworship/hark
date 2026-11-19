@@ -17,11 +17,15 @@
 //! Each imported deck has a folder `<app_local_data>/pptx/<id>/`. It holds the
 //! original `source.pptx`, kept so the deck can be opened and rendered again.
 //! Each render writes its `slideNNN.png` frames into a new `r<millis>/` folder
-//! there. The two newest finished folders stay when the next render starts.
+//! there. A new render deletes the older folders the deck no longer uses.
+//!
+//! The commands that run PowerPoint are async, so an export never holds the
+//! main thread. A lock per deck keeps two renders of one deck, or a render
+//! and its delete, from running at once.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use base64::Engine;
@@ -74,18 +78,15 @@ fn render_stamp(name: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
-/// Finished renders kept when a new render starts. The page shows the newest
-/// until the new render's paths arrive. The one before it stays too, because
-/// the library saves new paths after a short delay: if Hark closes inside it,
-/// the saved deck still points at the older render.
-const KEPT_RENDERS: usize = 2;
-
-/// What to delete before a new render of `deck_dir`. Keep the newest
-/// `KEPT_RENDERS` finished renders. Decks rendered before render folders
-/// existed hold their frames at the top level. Those count as the oldest
-/// render, so they stay while fewer finished folders exist. Unfinished folders
-/// always go.
-fn stale_renders(deck_dir: &Path) -> Vec<PathBuf> {
+/// What to delete before a new render of `deck_dir`. `keep` names the render
+/// folders the deck still uses: the saved library, the schedule and the
+/// screens point at them. An empty name stands for the deck folder itself,
+/// where decks rendered before render folders existed hold their frames. The
+/// newest finished render stays too, because the page shows it until the new
+/// render's paths arrive. Every other finished render goes, and so does every
+/// unfinished folder.
+fn stale_renders(deck_dir: &Path, keep: &[String]) -> Vec<PathBuf> {
+    let kept = |name: &str| keep.iter().any(|k| k == name);
     let mut finished: Vec<(u64, PathBuf)> = Vec::new();
     let mut legacy = Vec::new();
     let mut stale = Vec::new();
@@ -103,11 +104,21 @@ fn stale_renders(deck_dir: &Path) -> Vec<PathBuf> {
             legacy.push(path);
         }
     }
-    finished.sort_by_key(|(stamp, _)| std::cmp::Reverse(*stamp));
-    if finished.len() >= KEPT_RENDERS {
+    // With no finished render folder yet, the top-level frames are the newest render.
+    let Some(newest) = finished.iter().map(|(stamp, _)| *stamp).max() else {
+        return stale;
+    };
+    if !kept("") {
         stale.extend(legacy);
     }
-    stale.extend(finished.into_iter().skip(KEPT_RENDERS).map(|(_, path)| path));
+    stale.extend(
+        finished
+            .into_iter()
+            .filter(|(stamp, path)| {
+                *stamp != newest && !path.file_name().and_then(|n| n.to_str()).is_some_and(kept)
+            })
+            .map(|(_, path)| path),
+    );
     stale
 }
 
@@ -148,7 +159,8 @@ where
 /// Render the `source.pptx` in `deck_dir` into a new folder of `slideNNN.png`
 /// frames and return the finished `RenderedDeck`. A failed render removes its
 /// own folder and leaves the previous render on disk, so the deck still shows.
-fn render_dir<E>(id: &str, deck_dir: &Path, export: E) -> Result<RenderedDeck, String>
+/// `keep` names the older render folders that stay, as in `stale_renders`.
+fn render_dir<E>(id: &str, deck_dir: &Path, keep: &[String], export: E) -> Result<RenderedDeck, String>
 where
     E: FnOnce(&Path, &Path, u32) -> Result<(usize, u32, u32), String>,
 {
@@ -156,7 +168,7 @@ where
     if !source.exists() {
         return Err(format!("source.pptx missing in {}", deck_dir.display()));
     }
-    for path in stale_renders(deck_dir) {
+    for path in stale_renders(deck_dir, keep) {
         let _ = if path.is_dir() {
             std::fs::remove_dir_all(&path)
         } else {
@@ -182,15 +194,47 @@ where
     })
 }
 
+/// Run blocking export or file work off the main thread.
+async fn blocking<T, F>(work: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|e| e.to_string())?
+}
+
+/// One lock per deck id. A render and a delete of the same deck hold it, so a
+/// delete waits for a running render and two renders of one deck never overlap.
+static DECK_LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+
+fn deck_lock(id: &str) -> Arc<Mutex<()>> {
+    let mut locks = DECK_LOCKS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    Arc::clone(locks.entry(id.to_string()).or_default())
+}
+
+/// Run `work` while holding the lock of deck `id`.
+fn with_deck_lock<T>(id: &str, work: impl FnOnce() -> T) -> T {
+    let lock = deck_lock(id);
+    let _held = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    work()
+}
+
 /// Import and render a `.pptx` from a path. Copies it into a new deck folder,
 /// then exports its slides.
 #[tauri::command]
-pub fn render_pptx(app: AppHandle, path: String) -> Result<RenderedDeck, String> {
-    let id = new_id();
-    let deck_dir = pptx_root(&app)?.join(&id);
-    std::fs::create_dir_all(&deck_dir).map_err(|e| e.to_string())?;
-    std::fs::copy(&path, deck_dir.join("source.pptx")).map_err(|e| format!("copy {path}: {e}"))?;
-    render_dir(&id, &deck_dir, export_slides)
+pub async fn render_pptx(app: AppHandle, path: String) -> Result<RenderedDeck, String> {
+    let root = pptx_root(&app)?;
+    blocking(move || {
+        let id = new_id();
+        let deck_dir = root.join(&id);
+        std::fs::create_dir_all(&deck_dir).map_err(|e| e.to_string())?;
+        std::fs::copy(&path, deck_dir.join("source.pptx")).map_err(|e| format!("copy {path}: {e}"))?;
+        with_deck_lock(&id, || render_dir(&id, &deck_dir, &[], export_slides))
+    })
+    .await
 }
 
 /// One `.pptx` dragged in from the OS. There is no real path, so the bytes
@@ -204,31 +248,48 @@ pub struct PptxUpload {
 
 /// Import and render `.pptx` files dropped from the OS.
 #[tauri::command]
-pub fn render_pptx_bytes(app: AppHandle, files: Vec<PptxUpload>) -> Result<Vec<RenderedDeck>, String> {
+pub async fn render_pptx_bytes(app: AppHandle, files: Vec<PptxUpload>) -> Result<Vec<RenderedDeck>, String> {
     let root = pptx_root(&app)?;
-    let mut out = Vec::with_capacity(files.len());
-    for f in files {
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(f.data.as_bytes())
-            .map_err(|e| format!("decode {}: {e}", f.name))?;
-        let id = new_id();
-        let deck_dir = root.join(&id);
-        std::fs::create_dir_all(&deck_dir).map_err(|e| e.to_string())?;
-        std::fs::write(deck_dir.join("source.pptx"), &bytes)
-            .map_err(|e| format!("write {}: {e}", f.name))?;
-        out.push(render_dir(&id, &deck_dir, export_slides)?);
-    }
-    Ok(out)
+    blocking(move || {
+        let mut out = Vec::with_capacity(files.len());
+        for f in files {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(f.data.as_bytes())
+                .map_err(|e| format!("decode {}: {e}", f.name))?;
+            let id = new_id();
+            let deck_dir = root.join(&id);
+            std::fs::create_dir_all(&deck_dir).map_err(|e| e.to_string())?;
+            std::fs::write(deck_dir.join("source.pptx"), &bytes)
+                .map_err(|e| format!("write {}: {e}", f.name))?;
+            out.push(with_deck_lock(&id, || render_dir(&id, &deck_dir, &[], export_slides))?);
+        }
+        Ok(out)
+    })
+    .await
 }
 
-/// Re-render an existing deck after it was edited in PowerPoint.
+/// Re-render deck `id` in `root` under its lock. `keep` names the render
+/// folders the deck still uses.
+fn rerender_in<E>(root: &Path, id: &str, keep: &[String], export: E) -> Result<RenderedDeck, String>
+where
+    E: FnOnce(&Path, &Path, u32) -> Result<(usize, u32, u32), String>,
+{
+    with_deck_lock(id, || {
+        let deck_dir = root.join(id);
+        if !deck_dir.exists() {
+            return Err(format!("deck {id} not found"));
+        }
+        render_dir(id, &deck_dir, keep, export)
+    })
+}
+
+/// Re-render an existing deck after it was edited in PowerPoint. `keep` names
+/// the render folders the library, the schedule and the screens still show,
+/// with an empty name for frames at the top of the deck folder. Those stay.
 #[tauri::command]
-pub fn rerender_pptx(app: AppHandle, id: String) -> Result<RenderedDeck, String> {
-    let deck_dir = pptx_root(&app)?.join(&id);
-    if !deck_dir.exists() {
-        return Err(format!("deck {id} not found"));
-    }
-    render_dir(&id, &deck_dir, export_slides)
+pub async fn rerender_pptx(app: AppHandle, id: String, keep: Vec<String>) -> Result<RenderedDeck, String> {
+    let root = pptx_root(&app)?;
+    blocking(move || rerender_in(&root, &id, &keep, export_slides)).await
 }
 
 /// Open a deck's kept `source.pptx` in PowerPoint for editing, then watch the
@@ -311,15 +372,23 @@ pub fn cleanup_pptx(app: AppHandle, keep_ids: Vec<String>) -> Result<(), String>
     Ok(())
 }
 
+/// Delete deck `id` in `root` under its lock, so a running render finishes first.
+fn delete_in(root: &Path, id: &str) -> Result<(), String> {
+    with_deck_lock(id, || {
+        let deck_dir = root.join(id);
+        // Only remove folders inside our pptx root.
+        if deck_dir.starts_with(root) && deck_dir.exists() {
+            std::fs::remove_dir_all(&deck_dir).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+}
+
 /// Delete a deck's folder, with its source and rendered frames.
 #[tauri::command]
-pub fn delete_pptx(app: AppHandle, id: String) -> Result<(), String> {
-    let deck_dir = pptx_root(&app)?.join(&id);
-    // Only remove folders inside our pptx root.
-    if deck_dir.starts_with(pptx_root(&app)?) && deck_dir.exists() {
-        std::fs::remove_dir_all(&deck_dir).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+pub async fn delete_pptx(app: AppHandle, id: String) -> Result<(), String> {
+    let root = pptx_root(&app)?;
+    blocking(move || delete_in(&root, &id)).await
 }
 
 // ── Windows: PowerPoint COM via PowerShell ───────────────────────────────────
@@ -474,7 +543,7 @@ mod tests {
     #[test]
     fn renders_into_a_new_folder_and_returns_its_paths() {
         let dir = deck();
-        let r = render_dir("d", &dir, writes(2)).unwrap();
+        let r = render_dir("d", &dir, &[], writes(2)).unwrap();
         let out = folder(&r);
         assert_eq!(out.parent(), Some(dir.as_path()));
         assert!(render_stamp(out.file_name().unwrap().to_str().unwrap()).is_some());
@@ -486,10 +555,10 @@ mod tests {
     #[test]
     fn a_failed_render_keeps_the_old_one_and_removes_its_folder() {
         let dir = deck();
-        let old = render_dir("d", &dir, writes(2)).unwrap();
+        let old = render_dir("d", &dir, &[], writes(2)).unwrap();
         let before = names(&dir);
 
-        let err = render_dir("d", &dir, |_, out: &Path, _| {
+        let err = render_dir("d", &dir, &[], |_, out: &Path, _| {
             std::fs::write(out.join("slide001.png"), b"png").unwrap();
             Err("PowerPoint export failed".to_string())
         });
@@ -502,10 +571,10 @@ mod tests {
     #[test]
     fn zero_slides_is_a_failure() {
         let dir = deck();
-        let old = render_dir("d", &dir, writes(1)).unwrap();
+        let old = render_dir("d", &dir, &[], writes(1)).unwrap();
         let before = names(&dir);
 
-        let err = render_dir("d", &dir, |_, _: &Path, w| Ok((0, w, 1080)));
+        let err = render_dir("d", &dir, &[], |_, _: &Path, w| Ok((0, w, 1080)));
 
         assert_eq!(err.err().as_deref(), Some("PowerPoint exported no slides"));
         assert_eq!(names(&dir), before);
@@ -516,7 +585,7 @@ mod tests {
     fn a_missing_frame_is_a_failure() {
         let dir = deck();
         let before = names(&dir);
-        let err = render_dir("d", &dir, |_, out: &Path, w| {
+        let err = render_dir("d", &dir, &[], |_, out: &Path, w| {
             std::fs::write(out.join("slide001.png"), b"png").unwrap();
             Ok((2, w, 1080))
         });
@@ -527,78 +596,164 @@ mod tests {
     #[test]
     fn a_missing_source_touches_nothing() {
         let dir = deck();
-        let old = render_dir("d", &dir, writes(1)).unwrap();
+        let old = render_dir("d", &dir, &[], writes(1)).unwrap();
         std::fs::remove_file(dir.join("source.pptx")).unwrap();
         let before = names(&dir);
 
-        assert!(render_dir("d", &dir, writes(1)).is_err());
+        assert!(render_dir("d", &dir, &[], writes(1)).is_err());
         assert_eq!(names(&dir), before);
         assert!(Path::new(&old.slide_paths[0]).exists());
     }
 
+    /// The folder name of a render, as the frontend names it in `keep`.
+    fn name(r: &RenderedDeck) -> String {
+        folder(r).file_name().unwrap().to_string_lossy().into_owned()
+    }
+
     #[test]
-    fn a_render_keeps_the_two_newest_previous_renders() {
+    fn a_folder_the_deck_still_uses_survives_any_number_of_renders() {
+        // The saved library names `saved`. Two later renders never reached
+        // it, for example because Hark closed inside the save delay twice.
         let dir = deck();
-        let first = render_dir("d", &dir, writes(1)).unwrap();
-        let second = render_dir("d", &dir, writes(1)).unwrap();
-        let third = render_dir("d", &dir, writes(1)).unwrap();
-        assert!(folder(&first).exists());
+        let saved = render_dir("d", &dir, &[], writes(1)).unwrap();
+        let keep = vec![name(&saved)];
+        render_dir("d", &dir, &keep, writes(1)).unwrap();
+        render_dir("d", &dir, &keep, writes(1)).unwrap();
 
-        let fourth = render_dir("d", &dir, writes(1)).unwrap();
+        // The next render fails, so the saved deck is all there is to show.
+        let err = render_dir("d", &dir, &keep, |_, _: &Path, _| Err("PowerPoint export failed".to_string()));
 
-        let mut want = vec!["source.pptx".to_string()];
-        for r in [&second, &third, &fourth] {
-            want.push(folder(r).file_name().unwrap().to_string_lossy().into_owned());
-        }
+        assert!(err.is_err());
+        assert!(Path::new(&saved.slide_paths[0]).exists());
+    }
+
+    #[test]
+    fn an_older_folder_nothing_uses_goes_and_the_newest_stays() {
+        let dir = deck();
+        let used = render_dir("d", &dir, &[], writes(1)).unwrap();
+        let keep = vec![name(&used)];
+        let unused = render_dir("d", &dir, &keep, writes(1)).unwrap();
+        let newest = render_dir("d", &dir, &keep, writes(1)).unwrap();
+
+        let next = render_dir("d", &dir, &keep, writes(1)).unwrap();
+
+        let mut want = vec!["source.pptx".to_string(), name(&used), name(&newest), name(&next)];
         want.sort();
         assert_eq!(names(&dir), want);
-        assert!(Path::new(&second.slide_paths[0]).exists());
+        assert!(!folder(&unused).exists());
     }
 
     #[test]
-    fn a_render_the_library_never_saved_does_not_cost_the_shown_one() {
-        // The library shows `shown`. Hark closed before it saved `unsaved`, so
-        // after a restart the deck still points at `shown`.
-        let dir = deck();
-        let shown = render_dir("d", &dir, writes(1)).unwrap();
-        let unsaved = render_dir("d", &dir, writes(1)).unwrap();
-
-        let next = render_dir("d", &dir, writes(1)).unwrap();
-
-        assert!(Path::new(&shown.slide_paths[0]).exists());
-        assert!(folder(&unsaved).exists());
-        assert!(folder(&next).exists());
-    }
-
-    #[test]
-    fn top_level_frames_stay_for_two_renders_then_go() {
+    fn top_level_frames_the_deck_still_uses_survive() {
         let dir = deck();
         std::fs::write(dir.join("slide001.png"), b"png").unwrap();
         std::fs::write(dir.join("slide002.png"), b"png").unwrap();
+        let keep = vec![String::new()];
 
-        let next = render_dir("d", &dir, writes(1)).unwrap();
-        let after = render_dir("d", &dir, writes(1)).unwrap();
+        render_dir("d", &dir, &keep, writes(1)).unwrap();
+        render_dir("d", &dir, &keep, writes(1)).unwrap();
+        render_dir("d", &dir, &keep, writes(1)).unwrap();
+
         assert!(dir.join("slide001.png").exists());
         assert!(dir.join("slide002.png").exists());
+    }
 
-        let last = render_dir("d", &dir, writes(1)).unwrap();
+    #[test]
+    fn top_level_frames_stay_as_the_newest_render_then_go_once_unused() {
+        let dir = deck();
+        std::fs::write(dir.join("slide001.png"), b"png").unwrap();
+
+        // No render folder yet, so the top-level frames are the newest render.
+        render_dir("d", &dir, &[], writes(1)).unwrap();
+        assert!(dir.join("slide001.png").exists());
+
+        render_dir("d", &dir, &[], writes(1)).unwrap();
         assert!(!dir.join("slide001.png").exists());
-        assert!(!dir.join("slide002.png").exists());
-        for r in [&next, &after, &last] {
-            assert!(folder(r).exists());
+    }
+
+    #[test]
+    fn a_delete_waits_for_a_running_render_of_the_same_deck() {
+        use std::sync::mpsc;
+        let dir = deck();
+        let root = dir.parent().unwrap().to_path_buf();
+        let id = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let (started_tx, started) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel::<()>();
+
+        let render = {
+            let (root, id) = (root.clone(), id.clone());
+            std::thread::spawn(move || {
+                rerender_in(&root, &id, &[], move |_, out: &Path, w| {
+                    started_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    std::fs::write(out.join("slide001.png"), b"png").unwrap();
+                    Ok((1, w, 1080))
+                })
+            })
+        };
+        started.recv().unwrap();
+        let (deleted_tx, deleted) = mpsc::channel();
+        let delete = {
+            let (root, id) = (root.clone(), id.clone());
+            std::thread::spawn(move || {
+                delete_in(&root, &id).unwrap();
+                deleted_tx.send(()).unwrap();
+            })
+        };
+
+        // The delete blocks while the render holds the deck.
+        assert!(deleted.recv_timeout(Duration::from_millis(300)).is_err());
+        assert!(dir.join("source.pptx").exists());
+
+        release.send(()).unwrap();
+        assert!(render.join().unwrap().is_ok());
+        deleted.recv_timeout(Duration::from_secs(5)).unwrap();
+        delete.join().unwrap();
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn two_renders_of_one_deck_never_overlap() {
+        use std::sync::atomic::AtomicBool;
+        let dir = deck();
+        let root = dir.parent().unwrap().to_path_buf();
+        let id = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let busy = Arc::new(AtomicBool::new(false));
+        let overlapped = Arc::new(AtomicBool::new(false));
+
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let (root, id) = (root.clone(), id.clone());
+                let (busy, overlapped) = (Arc::clone(&busy), Arc::clone(&overlapped));
+                std::thread::spawn(move || {
+                    rerender_in(&root, &id, &[], move |_, out: &Path, w| {
+                        if busy.swap(true, Ordering::SeqCst) {
+                            overlapped.store(true, Ordering::SeqCst);
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                        std::fs::write(out.join("slide001.png"), b"png").unwrap();
+                        busy.store(false, Ordering::SeqCst);
+                        Ok((1, w, 1080))
+                    })
+                })
+            })
+            .collect();
+        for t in threads {
+            assert!(t.join().unwrap().is_ok());
         }
+        assert!(!overlapped.load(Ordering::SeqCst));
     }
 
     #[test]
     fn an_unfinished_folder_is_not_kept_as_the_current_render() {
         let dir = deck();
-        let good = render_dir("d", &dir, writes(1)).unwrap();
+        let good = render_dir("d", &dir, &[], writes(1)).unwrap();
         // A render cut off by a crash: newer stamp, frames, no done marker.
         let cut = dir.join("r99999999999999");
         std::fs::create_dir(&cut).unwrap();
         std::fs::write(cut.join("slide001.png"), b"png").unwrap();
 
-        render_dir("d", &dir, writes(1)).unwrap();
+        render_dir("d", &dir, &[], writes(1)).unwrap();
 
         assert!(!cut.exists());
         assert!(Path::new(&good.slide_paths[0]).exists());

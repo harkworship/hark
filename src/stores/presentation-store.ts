@@ -888,7 +888,9 @@ let libHydration: Promise<void> | null = null
 let themeHydration: Promise<void> | null = null
 let libTimer: ReturnType<typeof setTimeout> | null = null
 let themeTimer: ReturnType<typeof setTimeout> | null = null
-let libPending: Promise<void> = Promise.resolve()
+let libPending: Promise<unknown> = Promise.resolve()
+/** The library as the file last held it. Null until hydration reads it. */
+let savedItems: Presentation[] | null = null
 let themePending: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 500
 
@@ -913,6 +915,7 @@ export function hydratePresentations(): Promise<void> {
       if (bad !== -1) throw new Error(`Presentation ${bad + 1} is not a valid deck`)
     }
     const saved = raw as Presentation[] | undefined
+    savedItems = Array.isArray(saved) ? saved : []
     if (saved && Array.isArray(saved)) {
       const ids = new Set(saved.map((p) => p.id))
       const withSample = ids.has(SAMPLE_PRESENTATION.id) ? saved : [...saved, SAMPLE_PRESENTATION]
@@ -980,12 +983,36 @@ export function hydratePresentationThemes(): Promise<void> {
   return themeHydration
 }
 
-function persistItems(items: Presentation[]): Promise<void> {
-  return saveOrReport("presentations-library.json", "presentations", async () => {
+/** Save the library. Resolves true once the file holds `items`. */
+async function persistItems(items: Presentation[]): Promise<boolean> {
+  let saved = false
+  await saveOrReport("presentations-library.json", "presentations", async () => {
     const store = await getLibStore()
     await store.set("items", items)
     await store.save()
+    savedItems = items
+    saved = true
   })
+  return saved
+}
+
+/**
+ * Save the library now instead of after the delay. Resolves false when the
+ * save failed or the library never loaded, so the file was not written.
+ */
+export function saveLibraryNow(): Promise<boolean> {
+  if (savedItems === null) return Promise.resolve(false)
+  if (libTimer) clearTimeout(libTimer)
+  libTimer = null
+  const run = libPending.then(() => persistItems(usePresentationStore.getState().items))
+  libPending = run
+  return run
+}
+
+/** The slide paths the library file holds for PowerPoint deck `id`. */
+export function savedSlidePaths(id: string): string[] {
+  const deck = savedItems?.find((p) => p.id === id)
+  return deck?.source?.kind === "pptx" ? deck.source.slidePaths : []
 }
 
 function persistThemes(state: ThemesTrigger): Promise<void> {

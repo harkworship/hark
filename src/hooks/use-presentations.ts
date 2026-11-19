@@ -2,13 +2,20 @@ import { useCallback } from "react"
 import { invoke, convertFileSrc } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
 import { notify } from "@/engine/notify"
-import { usePresentationStore, defaultMaster } from "@/stores/presentation-store"
-import { useBroadcastStore } from "@/stores/broadcast-store"
+import {
+  usePresentationStore,
+  defaultMaster,
+  saveLibraryNow,
+  savedSlidePaths,
+} from "@/stores/presentation-store"
+import { NO_BLACK_SNAPSHOT, useBroadcastStore } from "@/stores/broadcast-store"
 import {
   scheduleActions,
   holdForBlack,
   programShows,
   programSourceKey,
+  saveScheduleNow,
+  savedScheduleItems,
   useScheduleStore,
 } from "@/stores/schedule-store"
 import { slidesForItem } from "@/lib/schedule-slides"
@@ -107,21 +114,75 @@ function isDeck(item: ScheduleItem | null, deckId: string): boolean {
   return item?.kind === "presentation" && item.presentationId === deckId
 }
 
+/** Rendered slide ids are `${deckId}-${index}`, and every copy keeps them. */
+function ofDeck(slide: Slide | null, deckId: string): slide is Slide {
+  return slide !== null && slide.id.startsWith(`${deckId}-`)
+}
+
 /**
- * The new render of a slide that a monitor still shows. Slide ids survive
- * re-renders, so match by id. A schedule item's slides carry its master and
- * transition, so take them from the item when it holds this deck.
+ * The new render of a slide that a monitor still shows. The slide's id names
+ * its deck and index, so this works with no schedule row behind it. A slide
+ * past the new last one moves to the last one. A schedule item's slides carry
+ * its master and transition, so take them from the item when it holds this
+ * deck.
  */
 function refreshedSlide(
   old: Slide | null,
   item: ScheduleItem | null,
   deck: Presentation,
 ): Slide | null {
-  if (!old) return null
+  if (!ofDeck(old, deck.id)) return null
   const slides = isDeck(item, deck.id)
     ? slidesForItem(item!).flatMap((s) => (s.slide ? [s.slide] : []))
     : deck.slides
-  return slides.find((s) => s.id === old.id) ?? null
+  const index = Number(old.id.slice(deck.id.length + 1))
+  return (
+    slides.find((s) => s.id === old.id) ??
+    (Number.isInteger(index) ? slides[Math.min(index, slides.length - 1)] : undefined) ??
+    null
+  )
+}
+
+/**
+ * The render folder of deck `deckId` that a slide path or image URL points
+ * into: `r<millis>`, or "" for frames at the top of the deck folder. Null
+ * when it is not one of this deck's frames.
+ */
+function renderFolder(deckId: string, pathOrSrc: string): string | null {
+  let text = pathOrSrc
+  try {
+    text = decodeURIComponent(pathOrSrc)
+  } catch {
+    // Not URL-encoded. Read it as it is.
+  }
+  const id = deckId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const frame = new RegExp(`[\\\\/]${id}[\\\\/](?:(r\\d+)[\\\\/])?slide\\d+\\.png`)
+  const m = frame.exec(text)
+  return m ? (m[1] ?? "") : null
+}
+
+/**
+ * The render folders deck `id` still uses: the library in memory and on disk,
+ * the schedule in memory and on disk, the live and cued items, and Program,
+ * Preview and the Black snapshot. A re-render keeps these.
+ */
+function foldersInUse(id: string): string[] {
+  const sources: string[] = [...savedSlidePaths(id)]
+  const deck = usePresentationStore.getState().items.find((p) => p.id === id)
+  if (deck?.source?.kind === "pptx") sources.push(...deck.source.slidePaths)
+  const srcOf = (slide: Slide | null | undefined) => slide?.background.image?.src ?? ""
+  const sched = useScheduleStore.getState()
+  for (const item of [...sched.items, ...savedScheduleItems(), sched.liveItem, sched.cuedItem]) {
+    if (isDeck(item, id) && item?.kind === "presentation") sources.push(...item.slides.map(srcOf))
+  }
+  const b = useBroadcastStore.getState()
+  sources.push(srcOf(b.programSlide), srcOf(b.previewSlide), srcOf(b.preBlackSlide))
+  const folders = new Set<string>()
+  for (const source of sources) {
+    const folder = renderFolder(id, source)
+    if (folder !== null) folders.add(folder)
+  }
+  return [...folders]
 }
 
 /**
@@ -131,39 +192,63 @@ function refreshedSlide(
  * longer point at it.
  */
 function clearDeckEverywhere(id: string, title: string): void {
-  // Rendered slide ids are `${deckId}-${index}`, and every copy keeps them.
-  const ofDeck = (slide: Slide | null) => slide !== null && slide.id.startsWith(`${id}-`)
   const sched = useScheduleStore.getState()
   const b = useBroadcastStore.getState()
   sched.updatePresentationItem(id, [], title)
   if (isDeck(sched.liveItem, id)) sched.setLive(null, 0)
   if (isDeck(sched.cuedItem, id)) sched.setCued(null, 0)
-  // Clearing Program also empties the Black snapshot.
-  if (ofDeck(b.programSlide) || ofDeck(b.preBlackSlide)) b.clearProgram()
-  if (ofDeck(b.previewSlide)) b.setPreview(null)
+  // Clearing Program also empties the Black snapshot. When Program shows
+  // something else, such as a countdown, only the snapshot goes.
+  if (ofDeck(b.programSlide, id)) b.clearProgram()
+  else if (ofDeck(b.preBlackSlide, id)) useBroadcastStore.setState(NO_BLACK_SNAPSHOT)
+  if (ofDeck(b.previewSlide, id)) b.setPreview(null)
 }
+
+/** Re-renders that are running, by deck id. */
+const rendering = new Map<string, Promise<void>>()
 
 /**
  * Re-render a PowerPoint deck from its just-saved source and swap in the new
- * slides. Both the manual refresh and the file watcher call this. Each render
- * writes to a new folder and keeps the one before it, so a failed render
- * leaves the deck, its schedule copies and every monitor on the last good
- * render.
+ * slides. Both the manual refresh and the file watcher call this. A call for
+ * a deck that is already rendering gets the running render. Each render
+ * writes to a new folder and keeps the folders the deck still uses, so a
+ * failed render leaves the deck, its schedule copies and every monitor on
+ * the last good render.
  */
-export async function refreshRenderedDeck(id: string): Promise<void> {
+export function refreshRenderedDeck(id: string): Promise<void> {
+  const running = rendering.get(id)
+  if (running) return running
+  const run = rerenderDeck(id).finally(() => rendering.delete(id))
+  rendering.set(id, run)
+  return run
+}
+
+/** The library's PowerPoint deck `id`, as it is now. */
+function pptxDeck(id: string): Presentation | null {
   const deck = usePresentationStore.getState().items.find((p) => p.id === id)
-  if (!deck || deck.source?.kind !== "pptx") return
+  return deck?.source?.kind === "pptx" ? deck : null
+}
+
+async function rerenderDeck(id: string): Promise<void> {
+  if (!pptxDeck(id)) return
   let r: RenderedDeck
   try {
-    r = await invoke<RenderedDeck>("rerender_pptx", { id })
+    r = await invoke<RenderedDeck>("rerender_pptx", { id, keep: foldersInUse(id) })
     if (r.slidePaths.length === 0) throw new Error("PowerPoint exported no slides")
   } catch (err) {
     console.error("[pptx] re-render failed", err)
+    const deck = pptxDeck(id)
+    // A deck deleted while it rendered needs no warning.
+    if (!deck) return
     notify.warn(`Couldn't re-render ${deck.title} from PowerPoint`, {
       detail: `Showing the last good render. Save it again or press its refresh button to try. ${String(err)}`,
     })
     return
   }
+  // The deck may have been renamed or deleted while it rendered. A deleted
+  // deck stays deleted, so drop the reply.
+  const deck = pptxDeck(id)
+  if (!deck) return
   const now = Date.now()
   const updated: Presentation = {
     ...deck,
@@ -235,6 +320,9 @@ export async function refreshRenderedDeck(id: string): Promise<void> {
     if (staged) before.setPreview(before.preview, before.previewMedia, staged, before.previewKind)
   }
 
+  // Save the new paths now, so the files on disk name this render at once.
+  void saveLibraryNow()
+  void saveScheduleNow()
   notify.success("Slides updated from PowerPoint")
 }
 
@@ -246,14 +334,19 @@ export function usePresentations() {
     scheduleActions.cuePresentation(presentation, 0)
   }, [])
 
-  const remove = useCallback((id: string) => {
+  const remove = useCallback(async (id: string) => {
     const deck = usePresentationStore.getState().items.find((p) => p.id === id)
-    if (deck?.source?.kind === "pptx") {
-      // Deleting the deck folder removes its slide images, so nothing may show them.
-      clearDeckEverywhere(id, deck.title)
-      void invoke("delete_pptx", { id }).catch((e) => console.error("[pptx] cleanup failed", e))
-    }
+    // Deleting the deck folder removes its slide images, so nothing may show them.
+    if (deck?.source?.kind === "pptx") clearDeckEverywhere(id, deck.title)
     usePresentationStore.getState().removeItem(id)
+    if (deck?.source?.kind !== "pptx") return
+    // The saved library and schedule drop the deck before its folder goes, so
+    // a restart never brings back a deck without slides. When a save fails
+    // the folder stays. The boot cleanup removes it once the library is saved
+    // without the deck.
+    const saved = await Promise.all([saveLibraryNow(), saveScheduleNow()])
+    if (!saved.every(Boolean)) return
+    await invoke("delete_pptx", { id }).catch((e) => console.error("[pptx] cleanup failed", e))
   }, [])
 
   /** Create a blank deck and open it in the object editor. */

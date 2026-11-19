@@ -1,28 +1,57 @@
 // @vitest-environment jsdom
 import { createElement, act } from "react"
 import { createRoot } from "react-dom/client"
-import { describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { invokeMock, warnMock } = vi.hoisted(() => ({ invokeMock: vi.fn(), warnMock: vi.fn() }))
+const { invokeMock, warnMock, successMock, files } = vi.hoisted(() => {
+  /** A saved data file. `save` copies what was `set` into `disk`. */
+  const file = () => {
+    const f = {
+      pending: {} as Record<string, unknown>,
+      disk: {} as Record<string, unknown>,
+      get: async (key: string) => f.disk[key],
+      set: async (key: string, value: unknown) => {
+        f.pending[key] = value
+      },
+      save: vi.fn(async () => {
+        f.disk = { ...f.disk, ...f.pending }
+      }),
+    }
+    return f
+  }
+  return {
+    invokeMock: vi.fn(),
+    warnMock: vi.fn(),
+    successMock: vi.fn(),
+    files: { "presentations-library.json": file(), "schedule.json": file() },
+  }
+})
 vi.mock("@/engine/notify", () => ({
-  notify: { warn: warnMock, success: vi.fn(), error: vi.fn(), info: vi.fn() },
+  notify: { warn: warnMock, success: successMock, error: vi.fn(), info: vi.fn() },
 }))
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: invokeMock,
   convertFileSrc: (p: string) => `asset://${p}`,
 }))
 vi.mock("@tauri-apps/plugin-store", () => ({
-  load: vi.fn().mockResolvedValue({ get: vi.fn(), set: vi.fn(), save: vi.fn() }),
+  load: vi.fn(async (name: keyof typeof files) => files[name]),
 }))
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }))
 
 import { refreshRenderedDeck, renderedSlides, usePresentations } from "./use-presentations"
-import { usePresentationStore, defaultMaster } from "@/stores/presentation-store"
+import {
+  usePresentationStore,
+  defaultMaster,
+  hydratePresentations,
+  saveLibraryNow,
+} from "@/stores/presentation-store"
 import {
   useScheduleStore,
   scheduleActions,
   programShows,
   programHasSlide,
+  hydrateSchedule,
+  saveScheduleNow,
 } from "@/stores/schedule-store"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -30,14 +59,33 @@ import type { Presentation, Slide } from "@/types"
 
 const paths = ["/r/1.png", "/r/2.png", "/r/3.png"]
 
-function seedDeck(): Presentation {
+const libraryFile = files["presentations-library.json"]
+const scheduleFile = files["schedule.json"]
+
+beforeAll(async () => {
+  await hydratePresentations()
+  await hydrateSchedule()
+})
+
+beforeEach(() => {
+  libraryFile.save.mockClear()
+  scheduleFile.save.mockClear()
+  libraryFile.save.mockImplementation(async () => {
+    libraryFile.disk = { ...libraryFile.disk, ...libraryFile.pending }
+  })
+  scheduleFile.save.mockImplementation(async () => {
+    scheduleFile.disk = { ...scheduleFile.disk, ...scheduleFile.pending }
+  })
+})
+
+function seedDeck(slidePaths = paths): Presentation {
   const deck: Presentation = {
     id: "deck",
     title: "Deck",
     size: { w: 1920, h: 1080 },
     master: defaultMaster(),
-    slides: renderedSlides(paths, "deck", 1),
-    source: { kind: "pptx", path: "/deck.pptx", slidePaths: paths, renderedAt: 1 },
+    slides: renderedSlides(slidePaths, "deck", 1),
+    source: { kind: "pptx", path: "/deck.pptx", slidePaths, renderedAt: 1 },
     createdAt: 1,
     updatedAt: 1,
   }
@@ -304,5 +352,308 @@ describe("programHasSlide", () => {
 
     expect(programHasSlide(useBroadcastStore.getState(), slidesForItem(liveItem!)[0])).toBe(true)
     expect(programHasSlide(useBroadcastStore.getState(), slidesForItem(newer)[0])).toBe(false)
+  })
+})
+
+// The real deck folder layout: `<root>/<id>/r<millis>/slideNNN.png`, or the
+// frames at the top of `<root>/<id>/` for decks rendered before folders.
+const frames = (folder: string, n = 3) =>
+  Array.from(
+    { length: n },
+    (_, i) => `/data/pptx/deck/${folder ? `${folder}/` : ""}slide00${i + 1}.png`,
+  )
+
+const reply = (slidePaths: string[]) => ({
+  id: "deck",
+  sourcePath: "/data/pptx/deck/source.pptx",
+  slidePaths,
+  width: 1,
+  height: 1,
+})
+
+function renderTo(slidePaths: string[]) {
+  invokeMock.mockImplementation(async (cmd: string) =>
+    cmd === "rerender_pptx" ? reply(slidePaths) : undefined,
+  )
+}
+
+/** Hold `rerender_pptx` until `finish` or `fail` is called. */
+function renderLater() {
+  let settle: { ok: (v: unknown) => void; err: (e: unknown) => void } | null = null
+  invokeMock.mockImplementation((cmd: string) =>
+    cmd === "rerender_pptx"
+      ? new Promise((ok, err) => (settle = { ok, err }))
+      : Promise.resolve(undefined),
+  )
+  return {
+    finish: (slidePaths: string[]) => settle!.ok(reply(slidePaths)),
+    fail: () => settle!.err("PowerPoint export failed"),
+  }
+}
+
+const renderCalls = () => invokeMock.mock.calls.filter((c) => c[0] === "rerender_pptx")
+const lastKeep = () => (renderCalls().at(-1)![1] as { keep: string[] }).keep
+/** Let the saves that run without a delay finish. The delayed ones take 500 ms. */
+const settle = () => new Promise((r) => setTimeout(r, 0))
+
+function clearStage() {
+  useScheduleStore.setState({ items: [], liveItem: null, cuedItem: null })
+  useBroadcastStore.getState().clearProgram()
+  useBroadcastStore.getState().setPreview(null)
+  invokeMock.mockClear()
+  successMock.mockClear()
+  warnMock.mockClear()
+}
+
+async function mountApi() {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  let api: ReturnType<typeof usePresentations> | null = null
+  const Probe = ({ onApi }: { onApi: (a: ReturnType<typeof usePresentations>) => void }) => {
+    onApi(usePresentations())
+    return null
+  }
+  const root = createRoot(document.createElement("div"))
+  await act(async () => root.render(createElement(Probe, { onApi: (a) => (api = a) })))
+  return { api: api!, unmount: () => act(() => root.unmount()) }
+}
+
+const savedLibraryDeck = () =>
+  (libraryFile.disk.items as Presentation[] | undefined)?.find((p) => p.id === "deck")
+const savedScheduleSrcs = () =>
+  ((scheduleFile.disk.items ?? []) as { slides?: Slide[] }[]).flatMap((i) =>
+    (i.slides ?? []).map(srcOf),
+  )
+
+describe("a re-render keeps the render folders the deck still uses", () => {
+  it("keeps the folder the saved library names while its save keeps failing", async () => {
+    clearStage()
+    seedDeck(frames("r1"))
+    expect(await saveLibraryNow()).toBe(true)
+    libraryFile.save.mockRejectedValue(new Error("disk full"))
+
+    renderTo(frames("r2"))
+    await refreshRenderedDeck("deck")
+    renderTo(frames("r3"))
+    await refreshRenderedDeck("deck")
+
+    expect(savedLibraryDeck()?.source).toMatchObject({ slidePaths: frames("r1") })
+    expect(lastKeep()).toEqual(expect.arrayContaining(["r1", "r2"]))
+  })
+
+  it("keeps the folder the saved schedule names while its save keeps failing", async () => {
+    clearStage()
+    const deck = seedDeck(frames("r1"))
+    useScheduleStore.getState().addPresentation(deck)
+    expect(await saveLibraryNow()).toBe(true)
+    expect(await saveScheduleNow()).toBe(true)
+    scheduleFile.save.mockRejectedValue(new Error("disk full"))
+
+    renderTo(frames("r2"))
+    await refreshRenderedDeck("deck")
+    renderTo(frames("r3"))
+    await refreshRenderedDeck("deck")
+
+    expect(savedLibraryDeck()?.source).toMatchObject({ slidePaths: frames("r2") })
+    expect(savedScheduleSrcs()[0]).toMatch(/r1\/slide001\.png/)
+    expect(lastKeep()).toEqual(expect.arrayContaining(["r1", "r2"]))
+  })
+
+  it("keeps the folder only Program still shows, and the legacy top level", async () => {
+    clearStage()
+    const deck = seedDeck(frames(""))
+    scheduleActions.cuePresentation(deck, 1)
+    scheduleActions.commitLive()
+    // The library has moved on to another folder. Program has not.
+    seedDeck(frames("r2"))
+    useScheduleStore.setState({ liveItem: null, cuedItem: null })
+    renderTo(frames("r3"))
+
+    await refreshRenderedDeck("deck")
+
+    expect(lastKeep()).toEqual(expect.arrayContaining(["", "r2"]))
+  })
+
+  it("saves the library and the schedule straight after a re-render", async () => {
+    clearStage()
+    const deck = seedDeck(frames("r1"))
+    useScheduleStore.getState().addPresentation(deck)
+    renderTo(frames("r2"))
+
+    await refreshRenderedDeck("deck")
+    await settle()
+
+    expect(savedLibraryDeck()?.source).toMatchObject({ slidePaths: frames("r2") })
+    expect(savedScheduleSrcs()).toEqual(
+      frames("r2").map((p) => expect.stringMatching(new RegExp(`^asset://${p}\\?v=`))),
+    )
+  })
+})
+
+describe("refreshRenderedDeck with no schedule row behind the screens", () => {
+  /** Put the deck's last slide live from its schedule row, then remove the row. */
+  function lastSlideLiveThenRowRemoved() {
+    clearStage()
+    const deck = seedDeck(frames("r1"))
+    useScheduleStore.getState().addPresentation(deck)
+    const row = useScheduleStore.getState().items[0]
+    scheduleActions.selectItem(row.id)
+    scheduleActions.commitLive()
+    scheduleActions.selectSlide(2)
+    return row
+  }
+
+  it("moves Program to the new last slide of a shorter deck", async () => {
+    const row = lastSlideLiveThenRowRemoved()
+    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/r1\/slide003\.png/)
+    useScheduleStore.getState().removeItem(row.id)
+    renderTo(frames("r2", 2))
+
+    await refreshRenderedDeck("deck")
+
+    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(
+      /^asset:\/\/\/data\/pptx\/deck\/r2\/slide002\.png\?v=/,
+    )
+  })
+
+  it("moves the Black snapshot to the new last slide of a shorter deck", async () => {
+    const row = lastSlideLiveThenRowRemoved()
+    useBroadcastStore.getState().toggleBlack()
+    useScheduleStore.getState().removeItem(row.id)
+    renderTo(frames("r2", 2))
+
+    await refreshRenderedDeck("deck")
+
+    expect(srcOf(useBroadcastStore.getState().preBlackSlide)).toMatch(/r2\/slide002\.png\?v=/)
+    useBroadcastStore.getState().toggleBlack()
+    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/r2\/slide002\.png\?v=/)
+  })
+})
+
+describe("refreshRenderedDeck when the deck changes while it renders", () => {
+  it("drops the reply for a deck deleted while it rendered", async () => {
+    clearStage()
+    const deck = seedDeck(frames("r1"))
+    useScheduleStore.getState().addPresentation(deck)
+    const render = renderLater()
+    const refresh = refreshRenderedDeck("deck")
+    const { api, unmount } = await mountApi()
+
+    await act(async () => api.remove("deck"))
+    render.finish(frames("r2"))
+    await refresh
+    await settle()
+
+    expect(usePresentationStore.getState().items.some((p) => p.id === "deck")).toBe(false)
+    const item = useScheduleStore.getState().items[0]
+    expect(item.kind === "presentation" && item.slides).toEqual([])
+    expect(savedLibraryDeck()).toBeUndefined()
+    expect(successMock).not.toHaveBeenCalled()
+    unmount()
+  })
+
+  it("does not warn when a deck deleted while it rendered fails to render", async () => {
+    clearStage()
+    seedDeck(frames("r1"))
+    const render = renderLater()
+    const refresh = refreshRenderedDeck("deck")
+    const { api, unmount } = await mountApi()
+
+    await act(async () => api.remove("deck"))
+    render.fail()
+    await refresh
+
+    expect(warnMock).not.toHaveBeenCalled()
+    unmount()
+  })
+
+  it("keeps a title the operator gave the deck while it rendered", async () => {
+    clearStage()
+    const deck = seedDeck(frames("r1"))
+    useScheduleStore.getState().addPresentation(deck)
+    const render = renderLater()
+    const refresh = refreshRenderedDeck("deck")
+
+    usePresentationStore.getState().renameDeck("deck", "Renamed")
+    render.finish(frames("r2"))
+    await refresh
+
+    const lib = usePresentationStore.getState().items.find((p) => p.id === "deck")!
+    expect(lib.title).toBe("Renamed")
+    expect(lib.source).toMatchObject({ slidePaths: frames("r2") })
+    expect(useScheduleStore.getState().items[0].kind === "presentation").toBe(true)
+    expect((useScheduleStore.getState().items[0] as { title: string }).title).toBe("Renamed")
+  })
+
+  it("runs one render for refreshes that arrive while one is running", async () => {
+    clearStage()
+    seedDeck(frames("r1"))
+    const render = renderLater()
+
+    const first = refreshRenderedDeck("deck")
+    const second = refreshRenderedDeck("deck")
+    const third = refreshRenderedDeck("deck")
+    render.finish(frames("r2"))
+    await Promise.all([first, second, third])
+
+    expect(renderCalls()).toHaveLength(1)
+    expect(successMock).toHaveBeenCalledTimes(1)
+
+    // A refresh after it finished renders again.
+    renderTo(frames("r3"))
+    await refreshRenderedDeck("deck")
+    expect(renderCalls()).toHaveLength(2)
+  })
+})
+
+describe("removing a PowerPoint deck", () => {
+  it("saves the library and the schedule without it before its folder is deleted", async () => {
+    clearStage()
+    const deck = seedDeck(frames("r1"))
+    useScheduleStore.getState().addPresentation(deck)
+    expect(await saveLibraryNow()).toBe(true)
+    expect(await saveScheduleNow()).toBe(true)
+    let onDisk: { deck: unknown; schedule: string[] } | null = null
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "delete_pptx")
+        onDisk = { deck: savedLibraryDeck(), schedule: savedScheduleSrcs() }
+    })
+    const { api, unmount } = await mountApi()
+
+    await act(async () => api.remove("deck"))
+
+    expect(invokeMock).toHaveBeenCalledWith("delete_pptx", { id: "deck" })
+    expect(onDisk).toEqual({ deck: undefined, schedule: [] })
+    unmount()
+  })
+
+  it("keeps the folder when the library save fails", async () => {
+    clearStage()
+    seedDeck(frames("r1"))
+    libraryFile.save.mockRejectedValue(new Error("disk full"))
+    const { api, unmount } = await mountApi()
+
+    await act(async () => api.remove("deck"))
+
+    expect(invokeMock).not.toHaveBeenCalledWith("delete_pptx", expect.anything())
+    unmount()
+  })
+
+  it("leaves a countdown on Program when only Black holds the deck", async () => {
+    clearStage()
+    const deck = seedDeck(frames("r1"))
+    scheduleActions.cuePresentation(deck, 1)
+    scheduleActions.commitLive()
+    useBroadcastStore.getState().toggleBlack()
+    const countdown = { endsAtEpochMs: Date.now() + 60_000, message: "", onZero: "black" as const }
+    useBroadcastStore.getState().startCountdown(countdown)
+    const { api, unmount } = await mountApi()
+
+    await act(async () => api.remove("deck"))
+
+    const bs = useBroadcastStore.getState()
+    expect(bs.programCountdown).toEqual(countdown)
+    expect(bs.preBlackSlide).toBeNull()
+    expect(bs.preBlackSource).toBeNull()
+    unmount()
   })
 })

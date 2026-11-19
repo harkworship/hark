@@ -651,7 +651,9 @@ export const scheduleActions = {
 let tauriStore: Store | null = null
 let hydrationPromise: Promise<void> | null = null
 let saveTimer: ReturnType<typeof setTimeout> | null = null
-let pendingSave: Promise<void> = Promise.resolve()
+let pendingSave: Promise<unknown> = Promise.resolve()
+/** The schedule as the file last held it. Null until hydration reads it. */
+let savedItems: ScheduleItem[] | null = null
 const SAVE_DEBOUNCE_MS = 500
 
 async function getScheduleStore(): Promise<Store> {
@@ -727,6 +729,7 @@ export function hydrateSchedule(): Promise<void> {
       const items = migrateScheduleItems(saved)
       const bad = items.findIndex((item) => !isScheduleItem(item))
       if (bad !== -1) throw new Error(`Schedule item ${bad + 1} is not a valid item`)
+      savedItems = items
       if (items.length > 0)
         useScheduleStore.setState({
           items: items.map((item) =>
@@ -736,6 +739,7 @@ export function hydrateSchedule(): Promise<void> {
           ),
         })
     }
+    savedItems ??= []
     useScheduleStore.subscribe((state, prev) => {
       if (state.items === prev.items) return
       if (saveTimer) clearTimeout(saveTimer)
@@ -748,10 +752,33 @@ export function hydrateSchedule(): Promise<void> {
   return hydrationPromise
 }
 
-function persistSchedule(items: ScheduleItem[]): Promise<void> {
-  return saveOrReport("schedule.json", "service plan", async () => {
+/** Save the schedule. Resolves true once the file holds `items`. */
+async function persistSchedule(items: ScheduleItem[]): Promise<boolean> {
+  let saved = false
+  await saveOrReport("schedule.json", "service plan", async () => {
     const store = await getScheduleStore()
     await store.set("items", items)
     await store.save()
+    savedItems = items
+    saved = true
   })
+  return saved
+}
+
+/**
+ * Save the schedule now instead of after the delay. Resolves false when the
+ * save failed or the schedule never loaded, so the file was not written.
+ */
+export function saveScheduleNow(): Promise<boolean> {
+  if (savedItems === null) return Promise.resolve(false)
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = null
+  const run = pendingSave.then(() => persistSchedule(useScheduleStore.getState().items))
+  pendingSave = run
+  return run
+}
+
+/** The items the schedule file last held. */
+export function savedScheduleItems(): readonly ScheduleItem[] {
+  return savedItems ?? []
 }
