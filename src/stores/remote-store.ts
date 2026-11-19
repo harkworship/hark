@@ -19,11 +19,15 @@ export interface RemoteServers {
   ip: string | null
   phoneUrl: string | null
   qrSvg: string | null
+  /** The phone server runs and its link is still being read. */
+  finding: boolean
   /** The control pad server is being started or stopped. */
   oscBusy: boolean
   /** Set while the control pad server runs. */
   oscPort: number | null
   oscError: string | null
+  /** The control pad server runs and the address is still being read. */
+  oscFinding: boolean
 }
 
 export const SERVERS_OFF: RemoteServers = {
@@ -34,9 +38,11 @@ export const SERVERS_OFF: RemoteServers = {
   ip: null,
   phoneUrl: null,
   qrSvg: null,
+  finding: false,
   oscBusy: false,
   oscPort: null,
   oscError: null,
+  oscFinding: false,
 }
 
 interface RemoteState {

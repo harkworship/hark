@@ -72,7 +72,7 @@ interface RemoteAddress {
 const setServers = (patch: Partial<RemoteServers>) =>
   useRemoteStore.setState((s) => ({ servers: { ...s.servers, ...patch } }))
 
-const PHONE_OFF = { running: false, httpPort: null, phoneUrl: null, qrSvg: null }
+const PHONE_OFF = { running: false, httpPort: null, phoneUrl: null, qrSvg: null, finding: false }
 
 type Transport = "http" | "osc"
 
@@ -137,6 +137,7 @@ function applyHttp(on: boolean): Promise<void> {
         setServers({ running: true, httpPort: port })
         if (current()) {
           live.http = generation
+          setServers({ finding: true })
           lookUpPhoneAddress(req)
         }
       } catch (e) {
@@ -160,13 +161,14 @@ function applyOsc(on: boolean): Promise<void> {
   return queue(async () => {
     setServers(on ? { oscBusy: true, oscError: null } : { oscBusy: true })
     await invoke("stop_osc").catch(() => {})
-    setServers({ oscPort: null })
+    setServers({ oscPort: null, oscFinding: false })
     if (on) {
       try {
         const { port, generation } = await invoke<RemoteStart>("start_osc", { port: OSC_PORT })
         setServers({ oscPort: port })
         if (current()) {
           live.osc = generation
+          setServers({ oscFinding: true })
           lookUpPadAddress(req)
         }
       } catch (e) {
@@ -195,11 +197,11 @@ function applyOsc(on: boolean): Promise<void> {
 function lookUpPhoneAddress(req: number): void {
   invoke<RemoteAddress>("get_remote_address").then(
     (address) => {
-      if (latest.http === req) setServers(address)
+      if (latest.http === req) setServers({ ...address, finding: false })
     },
     (e: unknown) => {
       if (latest.http !== req) return
-      setServers({ error: String(e) })
+      setServers({ error: String(e), finding: false })
       useSettingsStore.getState().setRemoteControl(false)
     },
   )
@@ -207,33 +209,36 @@ function lookUpPhoneAddress(req: number): void {
 
 /**
  * Pads need the address too. Without one, Settings says to connect. The
- * reply carries the phone link as well, which it keeps only while the phone
- * switch is as it was.
+ * reply also carries a phone link, but it may have been read before the
+ * phone server started or after it stopped, so only the address is kept.
  */
 function lookUpPadAddress(req: number): void {
-  const http = latest.http
   invoke<RemoteAddress>("get_remote_address").then(
-    (address) => {
-      if (latest.osc === req) setServers(latest.http === http ? address : { ip: address.ip })
+    ({ ip }) => {
+      if (latest.osc === req) setServers({ ip, oscFinding: false })
     },
-    () => {},
+    () => {
+      if (latest.osc === req) setServers({ oscFinding: false })
+    },
   )
 }
 
 /**
  * Read the network address again, in case the computer moved networks. It
  * stays out of the start and stop queue, so a switch turned off meanwhile
- * stops its server without waiting for the lookup. A switch change while it
- * is out decides the address, so its reply is dropped.
+ * stops its server without waiting for the lookup. The phone link is kept
+ * only when the phone server run it was read from is still the one running.
+ * Otherwise the address is kept unless the pad switch changed meanwhile.
  */
 function refreshAddress(): void {
   const { running, oscPort } = useRemoteStore.getState().servers
   if (!running && oscPort === null) return
-  const http = latest.http
+  const http = live.http
   const osc = latest.osc
   invoke<RemoteAddress>("get_remote_address").then(
     (address) => {
-      if (latest.http === http && latest.osc === osc) setServers(address)
+      if (http !== null && live.http === http) setServers(address)
+      else if (latest.osc === osc) setServers({ ip: address.ip })
     },
     // On failure the old address stays.
     () => {},

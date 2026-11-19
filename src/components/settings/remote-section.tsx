@@ -46,14 +46,18 @@ export function RemoteSection() {
             </span>
           ) : servers.busy ? (
             <span className="text-text-2">{on ? "Turning on…" : "Turning off…"}</span>
-          ) : servers.running ? (
+          ) : servers.finding ? (
+            <span className="text-text-2">Finding the phone address…</span>
+          ) : servers.running && servers.phoneUrl ? (
             <span className="text-action">On. Scan the code below to connect a phone.</span>
+          ) : servers.running ? (
+            <span className="text-text-2">On, but phones can't reach this computer yet.</span>
           ) : (
             <span className="text-text-2">Off. Phones and tablets can't control Hark.</span>
           )}
         </p>
       </Card>
-      {servers.running && <PhoneAddress />}
+      {servers.running && !servers.finding && <PhoneAddress />}
       <ControlPads />
       <Commands />
     </>
@@ -109,7 +113,7 @@ function PhoneAddress() {
 function ControlPads() {
   const on = useSettingsStore((s) => s.oscControl)
   const setOn = useSettingsStore((s) => s.setOscControl)
-  const { ip, oscBusy, oscPort, oscError } = useRemoteStore((s) => s.servers)
+  const { ip, oscBusy, oscPort, oscError, oscFinding } = useRemoteStore((s) => s.servers)
 
   return (
     <Card>
@@ -148,13 +152,17 @@ function ControlPads() {
           </span>
         ) : oscBusy ? (
           <span className="text-text-2">{on ? "Turning on…" : "Turning off…"}</span>
-        ) : oscPort !== null ? (
+        ) : oscPort !== null && !ip && oscFinding ? (
+          <span className="text-text-2">Finding the address…</span>
+        ) : oscPort !== null && ip ? (
           <span className="text-action">On. Point your pad at the address below.</span>
+        ) : oscPort !== null ? (
+          <span className="text-text-2">On, but control pads can't reach this computer yet.</span>
         ) : (
           <span className="text-text-2">Off. Control pads can't reach Hark.</span>
         )}
       </p>
-      {oscPort !== null && (
+      {oscPort !== null && (ip || !oscFinding) && (
         <>
           <Rule />
           {ip ? (

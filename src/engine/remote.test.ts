@@ -381,6 +381,152 @@ describe("remote control switches", () => {
     stop()
   })
 
+  /**
+   * Address lookups that wait until the test answers them. Each reply is what
+   * the backend would say when the lookup was sent: the phone link only while
+   * the phone server runs, with the key of that run.
+   */
+  function heldLookups() {
+    const pending: (() => void)[] = []
+    let key: string | null = null
+    let keys = 0
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "start_http") {
+        key = `key${++keys}`
+        return Promise.resolve(started(8080))
+      }
+      if (cmd === "stop_http") key = null
+      if (cmd === "start_osc") return Promise.resolve(started(8000))
+      if (cmd === "get_remote_address") {
+        const phoneUrl = key ? `http://192.168.1.20:8080/#key=${key}` : null
+        const reply = { ip: address.ip, phoneUrl, qrSvg: phoneUrl && `<svg>${key}</svg>` }
+        return new Promise((r) => pending.push(() => r(reply)))
+      }
+      return Promise.resolve(undefined)
+    })
+    return pending
+  }
+
+  it.each([
+    ["the pad lookup lands after the phone lookup", [1, 0]],
+    ["the pad lookup lands first", [0, 1]],
+  ])("keeps the phone link when control pads go on just before phones and %s", async (_, order) => {
+    const lookups = heldLookups()
+    const stop = startRemote()
+    await flush()
+    // Pads first, then phones before the pad server has started.
+    useSettingsStore.setState({ oscControl: true })
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+    // The pad lookup went out before the phone server started.
+    expect(lookups).toHaveLength(2)
+
+    for (const i of order) {
+      lookups[i]()
+      await flush()
+    }
+
+    expect(settings().remoteControl).toBe(true)
+    expect(servers()).toMatchObject({
+      running: true,
+      ip: address.ip,
+      phoneUrl: "http://192.168.1.20:8080/#key=key1",
+      qrSvg: "<svg>key1</svg>",
+      oscPort: 8000,
+    })
+    stop()
+  })
+
+  it("takes the phone link from a fresh lookup only while the phone server it read still runs", async () => {
+    const lookups = heldLookups()
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true, oscControl: true })
+    await flush()
+    lookups.splice(0).forEach((reply) => reply())
+    await flush()
+    expect(servers().phoneUrl).toBe("http://192.168.1.20:8080/#key=key1")
+
+    // Settings opens Remote control, and its lookup reads the first run.
+    useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
+    await flush()
+    expect(lookups).toHaveLength(1)
+    const fresh = lookups.shift()!
+
+    // Phones go off and on, with a new key, before that lookup replies.
+    useSettingsStore.setState({ remoteControl: false })
+    await flush()
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+    lookups.shift()!()
+    await flush()
+    expect(servers().phoneUrl).toBe("http://192.168.1.20:8080/#key=key2")
+
+    fresh()
+    await flush()
+    expect(servers()).toMatchObject({
+      running: true,
+      phoneUrl: "http://192.168.1.20:8080/#key=key2",
+      qrSvg: "<svg>key2</svg>",
+    })
+
+    // A fresh lookup of the run that is still on is taken.
+    useSettingsDialogStore.setState({ isOpen: false })
+    await flush()
+    useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
+    await flush()
+    useRemoteStore.setState((s) => ({ servers: { ...s.servers, phoneUrl: null, qrSvg: null } }))
+    lookups.shift()!()
+    await flush()
+    expect(servers().phoneUrl).toBe("http://192.168.1.20:8080/#key=key2")
+    stop()
+  })
+
+  it("keeps the phone link when a fresh lookup sent before the phone server started lands last", async () => {
+    const lookups = heldLookups()
+    const stop = startRemote()
+    useSettingsStore.setState({ oscControl: true })
+    await flush()
+    lookups.shift()!()
+    await flush()
+
+    // Phones go on, and Settings opens Remote control before the phone server starts.
+    useSettingsStore.setState({ remoteControl: true })
+    useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
+    await flush()
+    expect(lookups).toHaveLength(2)
+    const [fresh, phone] = lookups
+    phone()
+    await flush()
+    fresh()
+    await flush()
+
+    expect(servers()).toMatchObject({
+      running: true,
+      phoneUrl: "http://192.168.1.20:8080/#key=key1",
+      qrSvg: "<svg>key1</svg>",
+      ip: address.ip,
+    })
+    stop()
+  })
+
+  it("says it is finding the phone address until the lookup replies", async () => {
+    const lookups = heldLookups()
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+    expect(servers()).toMatchObject({ running: true, busy: false, finding: true })
+
+    lookups.shift()!()
+    await flush()
+    expect(servers()).toMatchObject({ running: true, finding: false })
+
+    // A failed lookup settles it too.
+    useSettingsStore.setState({ remoteControl: false })
+    await flush()
+    expect(servers().finding).toBe(false)
+    stop()
+  })
+
   /** The backend emits a remote command, tagged with the server run it came through. */
   const command = (name: string, data: string, transport: string, generation: number) =>
     handlers.get(`remote:${name}`)!({ payload: { transport, generation, data } })
