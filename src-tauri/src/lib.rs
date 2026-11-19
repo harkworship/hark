@@ -172,7 +172,7 @@ pub fn run() {
 
                 let managed_state = app.state::<Mutex<state::AppState>>();
                 let mut state = managed_state.lock().unwrap();
-                state.bible_db = Some(bible_db);
+                state.bible_db = Some(std::sync::Arc::new(bible_db));
                 drop(state);
             } else {
                 log::warn!("Bible database not found at {}", db_path.display());

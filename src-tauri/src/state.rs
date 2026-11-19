@@ -13,8 +13,18 @@ pub fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The Bible database, taken out so the caller reads it after the lock is
+/// released. A slow query then holds only the database, not `AppState`.
+pub fn bible_db(state: &Mutex<AppState>) -> Result<Arc<BibleDb>, String> {
+    lock_or_recover(state)
+        .bible_db
+        .clone()
+        .ok_or_else(|| "Bible database not loaded".to_string())
+}
+
 pub struct AppState {
-    pub bible_db: Option<BibleDb>,
+    /// Shared so a long query can hold the database without holding this lock.
+    pub bible_db: Option<Arc<BibleDb>>,
     pub active_translation_id: i64,
     /// Hymnal slug that spoken hymn numbers like "hymn 250" resolve against.
     /// Titles search every hymnal, but a number needs one fixed target.

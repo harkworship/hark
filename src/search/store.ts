@@ -2,9 +2,9 @@ import { useSyncExternalStore } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { useBibleStore } from "@/stores/bible-store"
 import { searchContextWithFuse } from "@/lib/context-search"
-import type { SemanticSearchResult, SongHit, Verse } from "@/types"
+import type { Book, SemanticSearchResult, SongHit, Verse } from "@/types"
 import { booksOf } from "./data"
-import { referenceText, verseTextQuery } from "./reference"
+import { pickerStep, referenceText, verseTextQuery } from "./reference"
 import { answerKey } from "./rows"
 
 /** What the finder looks through. */
@@ -56,15 +56,22 @@ let acts = 0
 let opener: HTMLElement | null = null
 /** Stops watching the active Bible. Set while a window is open. */
 let unwatch: (() => void) | undefined
+/** Bumped when a window opens or closes, so a picker still loading its books opens only if no other open or close came since. */
+let opens = 0
+/** The Bible whose book names the picker's field is written in. It trails the active Bible while the new books load. */
+let namesIn = 0
 
 const bible = () => useBibleStore.getState().activeTranslationId
 
 /**
  * A search window opens. Note where focus was, and watch the active Bible:
  * a switch drops every action on its way, since each one read the old Bible,
- * and asks the finder's text again in the new one.
+ * asks the finder's text again in the new one, and writes the picker's field
+ * in the new book names. The switch may come from the picker, a voice command
+ * or anywhere else.
  */
 function opening() {
+  opens++
   if (state.open === null) {
     const el = document.activeElement
     opener = el instanceof HTMLElement && el !== document.body ? el : null
@@ -73,6 +80,38 @@ function opening() {
     if (now.activeTranslationId === before.activeTranslationId) return
     acts++
     if (state.open === "finder") void lookUp()
+    rename()
+  })
+}
+
+/** A reference written in one Bible's book names, written in another's from the book number. */
+function renamed(reference: string, before: Book[], after: Book[]): string {
+  const step = pickerStep(reference, before)
+  // A few letters of a book name stay as typed. They filter the new list.
+  if (step.kind === "books") return reference
+  const book = after.find((b) => b.book_number === step.book.book_number)
+  if (!book) return ""
+  return step.kind === "chapters"
+    ? referenceText(book)
+    : referenceText(book, step.chapter, step.from, step.to)
+}
+
+/**
+ * Write the picker's field in the active Bible's book names once both lists
+ * of books are in. The field is read then, so a reference typed while they
+ * load is written in the new names too. A rename that a newer switch has
+ * overtaken does nothing. The newer one renames from the same names.
+ */
+function rename() {
+  // The finder's field is not a reference. The picker writes its own when it opens.
+  if (state.open !== "picker") return
+  const from = namesIn
+  const to = bible()
+  if (from === to) return
+  void Promise.all([booksOf(from), booksOf(to)]).then(([before, after]) => {
+    if (namesIn !== from || bible() !== to) return
+    namesIn = to
+    search.setReference(renamed(state.reference, before, after))
   })
 }
 
@@ -202,13 +241,17 @@ async function ask(id: number) {
     wantMeaning ? byMeaning(q, translationId) : [],
   ])
   if (id !== asked) return
-  let extra = meaning.map((h) => h.verse)
+  const weak = meaning.map((h) => h.verse)
   if (wantMeaning && verses.length === 0 && !meaning.some((h) => h.score > MEANING_FLOOR)) {
-    // The weak meaning hits stay, after the fuzzy ones.
-    extra = merge(await byLikeness(q, translationId), extra)
+    // The fuzzy match can take a while, longer when it loads the translation
+    // first. The weak meaning hits show meanwhile and stay, after the fuzzy ones.
+    set({ songs, verses: weak, answered })
+    const likeness = await byLikeness(q, translationId)
     if (id !== asked) return
+    set({ verses: merge(likeness, weak), loading: false })
+    return
   }
-  set({ songs, verses: merge(verses, extra), answered, loading: false })
+  set({ songs, verses: merge(verses, weak), answered, loading: false })
 }
 
 export const search = {
@@ -246,20 +289,26 @@ export const search = {
   /**
    * Open the Bible picker at a reference, or at the last verse picked. That
    * verse may come from another translation, so its place is written in the
-   * active translation's book names, once they load.
+   * active translation's book names, once they load. If the Bible changes
+   * meanwhile, the picker still opens and the place is written again.
    */
   openPicker(reference?: string) {
-    const { selectedVerse: last, activeTranslationId } = useBibleStore.getState()
+    const { selectedVerse: last, activeTranslationId: id } = useBibleStore.getState()
     opening()
-    const live = search.begin()
+    acts++
     if (reference != null || !last) {
+      namesIn = id
       set({ open: "picker", reference: reference ?? "" })
       return
     }
-    void booksOf(activeTranslationId).then((books) => {
-      if (!live()) return
+    const mine = opens
+    void booksOf(id).then((books) => {
+      // Closed, or the finder opened instead.
+      if (mine !== opens) return
       const book = books.find((b) => b.book_number === last.book_number)
+      namesIn = id
       set({ open: "picker", reference: book ? referenceText(book, last.chapter, last.verse) : "" })
+      rename()
     })
   },
 
@@ -268,6 +317,7 @@ export const search = {
     timer = undefined
     asked++
     acts++
+    opens++
     closing()
     set({ open: null, loading: false })
   },
@@ -342,6 +392,8 @@ export const search = {
     timer = undefined
     asked++
     acts++
+    opens++
+    namesIn = 0
     closing()
     opener = null
     state = INITIAL

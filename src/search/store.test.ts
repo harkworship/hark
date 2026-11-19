@@ -142,6 +142,29 @@ describe("search store", () => {
     expect(search.get().verses.map((v) => v.text)).toEqual(["shepherd", "weak"])
   })
 
+  it("shows the weak meaning hits while the fuzzy match runs", async () => {
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) =>
+      cmd === "semantic_search"
+        ? [{ ...verse(1, 1, 2), verse_ref: "", verse_text: "weak", similarity: 0.6 }]
+        : answer(cmd, args),
+    )
+    let release!: () => void
+    fuzzy.mockImplementation(
+      () =>
+        new Promise((r) => {
+          release = () => r([{ ...verse(1, 1, 1), verse_ref: "", verse_text: "shepherd" }])
+        }),
+    )
+    search.openFinder({ scope: "bible", query: "lord is my shepard" })
+    await vi.waitFor(() => expect(fuzzy).toHaveBeenCalled())
+    expect(search.get().verses.map((v) => v.text)).toEqual(["weak"])
+    expect(search.get().loading).toBe(true)
+    release()
+    await search.settle()
+    expect(search.get().verses.map((v) => v.text)).toEqual(["shepherd", "weak"])
+    expect(search.get().loading).toBe(false)
+  })
+
   it("drops actions on their way and asks again when the Bible changes", async () => {
     const { useBibleStore } = await import("@/stores/bible-store")
     const was = useBibleStore.getState().activeTranslationId
@@ -202,6 +225,35 @@ describe("search store", () => {
       await search.settle()
       expect(asked("semantic_search")[0]![1]).toMatchObject({ translationId: 7 })
     } finally {
+      useBibleStore.setState({ activeTranslationId: was })
+    }
+  })
+
+  it("still opens the picker when the Bible changes while its books load", async () => {
+    const { useBibleStore } = await import("@/stores/bible-store")
+    const was = useBibleStore.getState().activeTranslationId
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd === "list_books" && args.translationId === 21) await gate
+      if (cmd === "list_books" && args.translationId === 22)
+        return BOOKS.map((b) => ({
+          ...b,
+          translation_id: 22,
+          name: b.name === "John" ? "Juan" : b.name,
+        }))
+      return answer(cmd, args)
+    })
+    useBibleStore.setState({ selectedVerse: verse(43, 3, 16), activeTranslationId: 21 })
+    try {
+      search.openPicker()
+      useBibleStore.setState({ activeTranslationId: 22 })
+      release()
+      await vi.waitFor(() =>
+        expect(search.get()).toMatchObject({ open: "picker", reference: "Juan 3:16" }),
+      )
+    } finally {
+      search.close()
       useBibleStore.setState({ activeTranslationId: was })
     }
   })

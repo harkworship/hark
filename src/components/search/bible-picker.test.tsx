@@ -417,4 +417,164 @@ describe("Bible picker", () => {
     expect(useBibleStore.getState().activeTranslationId).toBe(5)
     expect(field().value).toBe("Juan 3:16")
   })
+
+  it("does not act on the grid while it lags behind the field", async () => {
+    const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "get_chapter" && args.bookNumber === 2 && args.chapter === 34) await gate
+      return answer(cmd, args)
+    })
+    await open("Exodus 33:3")
+    await type("Exodus 34:3")
+    // Exodus 33 is still up while 34 loads. Its button and tiles do nothing.
+    const stale = button("Send Exodus 33:3 to Preview")
+    expect(stale.disabled).toBe(true)
+    expect(button("Add to schedule").disabled).toBe(true)
+    await act(async () => stale.click())
+    await act(async () => (tiles().find((t) => t.textContent === "5") as HTMLElement).click())
+    await act(async () => button("Chapters").click())
+    await settle()
+    expect(cue).not.toHaveBeenCalled()
+    expect(field().value).toBe("Exodus 34:3")
+    release()
+    await settle()
+    await act(async () => button("Send Exodus 34:3 to Preview").click())
+    await settle()
+    expect(cue).toHaveBeenCalledWith(
+      expect.objectContaining({ chapter: 34, verse: 3 }),
+      "Exodus 34:3",
+    )
+  })
+
+  it("writes the field in the new names when a voice command switches the Bible", async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "list_books" && args.translationId === 31) {
+        await gate
+        return BOOKS.map((b) => ({
+          ...b,
+          translation_id: 31,
+          name: b.book_number === 43 ? "Jean" : b.name,
+        }))
+      }
+      if (cmd === "list_books" && args.translationId === 32)
+        return BOOKS.map((b) => ({
+          ...b,
+          translation_id: 32,
+          name: b.book_number === 43 ? "Juan" : b.name,
+        }))
+      return answer(cmd, args)
+    })
+    await open("John 3:16")
+    // The transcription engine sets the store when it hears "read in RVR".
+    await act(async () => useBibleStore.getState().setActiveTranslation(32))
+    await settle()
+    expect(field().value).toBe("Juan 3:16")
+    expect(tileText(true)).toEqual(["16"])
+    // A slow switch is overtaken by a quick one. The slow one lands last and changes nothing.
+    await act(async () => useBibleStore.getState().setActiveTranslation(31))
+    await act(async () => useBibleStore.getState().setActiveTranslation(1))
+    await settle()
+    expect(field().value).toBe("John 3:16")
+    release()
+    await settle()
+    expect(field().value).toBe("John 3:16")
+    expect(tileText(true)).toEqual(["16"])
+  })
+
+  it("lets a voice switch made while the picker's switch loads stand", async () => {
+    const named = (id: number, john: string) =>
+      BOOKS.map((b) => ({ ...b, translation_id: id, name: b.book_number === 43 ? john : b.name }))
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    useBibleStore.setState({
+      translations: [
+        ...useBibleStore.getState().translations,
+        {
+          id: 41,
+          abbreviation: "RVR",
+          title: "RVR",
+          language: "es",
+          is_copyrighted: false,
+          is_downloaded: true,
+        },
+      ],
+    })
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "list_books" && args.translationId === 41) {
+        await gate
+        return named(41, "Juan")
+      }
+      if (cmd === "list_books" && args.translationId === 42) return named(42, "Yohana")
+      return answer(cmd, args)
+    })
+    await open("John 3:16")
+    const rvr = [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+      (b) => b.textContent === "RVR",
+    )!
+    await act(async () => rvr.click())
+    await act(async () => useBibleStore.getState().setActiveTranslation(42))
+    await settle()
+    release()
+    await settle()
+    expect(useBibleStore.getState().activeTranslationId).toBe(42)
+    expect(field().value).toBe("Yohana 3:16")
+  })
+
+  it("goes back to the last chapter from one past the end of the book", async () => {
+    await open("John 99")
+    await act(async () => button("Chapters").click())
+    await settle()
+    expect(tileText(true)).toEqual(["21"])
+    expect(document.querySelector('[aria-label="Chapter preview"]')!.textContent).toContain(
+      "John 21",
+    )
+    await press("Enter")
+    expect(field().value).toBe("John 21")
+  })
+
+  it("moves two translations on for two quick arrow presses", async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    useBibleStore.setState({
+      translations: [
+        ...useBibleStore.getState().translations,
+        ...[51, 52].map((id) => ({
+          id,
+          abbreviation: `T${id}`,
+          title: String(id),
+          language: "xx",
+          is_copyrighted: false,
+          is_downloaded: true,
+        })),
+      ],
+    })
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "list_books" && args.translationId === 51) await gate
+      return answer(cmd, args)
+    })
+    await open("John 3:16")
+    const kjv = [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+      (b) => b.textContent === "KJV",
+    )!
+    kjv.focus()
+    const right = () =>
+      act(async () => {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+        )
+      })
+    await right()
+    expect(document.activeElement?.textContent).toBe("T51")
+    await right()
+    expect(document.activeElement?.textContent).toBe("T52")
+    release()
+    await settle()
+    const switches = invoke.mock.calls.filter(([c]) => c === "set_active_translation")
+    expect(switches.map(([, a]) => a)).toEqual([{ translationId: 51 }, { translationId: 52 }])
+    expect(useBibleStore.getState().activeTranslationId).toBe(52)
+  })
 })

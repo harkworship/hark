@@ -82,12 +82,8 @@ function PickerHead() {
 let switching: Promise<void> = Promise.resolve()
 
 /**
- * Switch the Bible and keep the place. Another translation may name its books
- * differently, so the field is written again from the book number. The new
- * Bible and the new field are set together, once the backend has switched,
- * from what the field says then. A reference typed while the books loaded is
- * written in the new names too, and one whose book the new Bible lacks is
- * cleared.
+ * Switch the Bible. The search store keeps the place, writing the field again
+ * in the new book names, as it does for a switch from anywhere.
  */
 function chooseTranslation(id: number): Promise<void> {
   switching = switching.then(() => switchTo(id))
@@ -99,19 +95,10 @@ async function switchTo(id: number) {
   if (id === was) return
   try {
     await invoke("set_active_translation", { translationId: id })
-    const [before, after] = await Promise.all([booksOf(was), booksOf(id)])
-    // A few letters of a book name stay as typed. They filter the new list.
-    const step = pickerStep(search.get().reference, before)
-    if (step.kind !== "books") {
-      const book = after.find((b) => b.book_number === step.book.book_number)
-      search.setReference(
-        !book
-          ? ""
-          : step.kind === "chapters"
-            ? referenceText(book)
-            : referenceText(book, step.chapter, step.from, step.to),
-      )
-    }
+    // The books load first, so the new Bible and its names show together.
+    await Promise.all([booksOf(was), booksOf(id)])
+    // A switch from elsewhere, such as a voice command, came in meanwhile. It is newer.
+    if (useBibleStore.getState().activeTranslationId !== was) return
     useBibleStore.getState().setActiveTranslation(id)
   } catch (err) {
     console.error(err)
@@ -173,7 +160,10 @@ function PickerBody() {
   const nt = step.kind === "books" ? step.books.filter((b) => b.testament === "NT") : []
   const tiles = [...ot, ...nt]
 
+  // The grid and its buttons show the field as it was a beat ago. Acting on
+  // them now would act on that, not on what the field says.
   function goTo(text: string, next?: { key: string; i: number }) {
+    if (pending) return
     search.setReference(text)
     if (next) setCursor(next)
   }
@@ -189,12 +179,14 @@ function PickerBody() {
     goTo("", { key: "b|", i: Math.max(i, 0) })
   }
   function backToChapters(book: Book, chapter: number) {
-    goTo(referenceText(book), { key: `c|${book.book_number}`, i: chapter - 1 })
+    // A typed chapter may be past the end of the book.
+    const i = Math.max(Math.min(chapter, book.chapters) - 1, 0)
+    goTo(referenceText(book), { key: `c|${book.book_number}`, i })
   }
 
   /** Pick verse n alone, or stretch the pick to it with Shift. */
   function pickVerse(n: number, extend: boolean) {
-    if (step.kind !== "verses") return
+    if (step.kind !== "verses" || pending) return
     const key = stepKey
     if (extend && step.from != null && moving != null) {
       const to = step.to ?? step.from
@@ -375,6 +367,7 @@ function PickerBody() {
           step.kind !== "books" && "scroll-pb-64",
           pending && "opacity-70 delay-150",
         )}
+        inert={pending}
       >
         {step.kind === "books" && (
           <BooksGrid
@@ -430,11 +423,11 @@ function PickerBody() {
         <Button variant="secondary" onClick={() => search.close()}>
           Cancel
         </Button>
-        <Button variant="secondary" disabled={!pickName} onClick={() => void add()}>
+        <Button variant="secondary" disabled={!pickName || pending} onClick={() => void add()}>
           <PlusIcon />
           Add to schedule
         </Button>
-        <Button disabled={!pickName} onClick={() => void send()}>
+        <Button disabled={!pickName || pending} onClick={() => void send()}>
           <ArrowUpRightIcon />
           {pickName ? `Send ${pickName} to Preview` : "Send to Preview"}
           <CornerDownLeftIcon aria-hidden className="size-4" />

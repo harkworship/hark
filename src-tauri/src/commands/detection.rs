@@ -1,11 +1,12 @@
 #![expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
 
 use std::collections::HashSet;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
+use hark_bible::BibleDb;
 use hark_detection::{DetectionPipeline, MergedDetection, ReadingMode};
 
 use crate::state::{lock_or_recover, AppState};
@@ -238,64 +239,88 @@ fn search_by_meaning(
         pipeline.semantic_search(query, k)
     }; // Pipeline lock dropped
 
-    // Lock AppState only for the DB lookups, which are fast.
-    let app_state = lock_or_recover(state);
-    let translation_id = translation_id.unwrap_or(app_state.active_translation_id);
+    meaning_hits(state, vector_results, query, k, translation_id)
+}
 
+/// Read the vector hits and add the word hits. `AppState` is locked only to
+/// reach the database, so the BM25 scan never blocks a Bible switch.
+fn meaning_hits(
+    state: &Mutex<AppState>,
+    vector_results: Vec<(i64, f64)>,
+    query: &str,
+    k: usize,
+    translation_id: Option<i64>,
+) -> Result<Vec<SemanticSearchResult>, String> {
+    let (db, translation_id) = reach_bible(state, translation_id)?;
+    Ok(rank_meaning_hits(&db, vector_results, query, k, translation_id))
+}
+
+/// The database and the translation to read in.
+fn reach_bible(
+    state: &Mutex<AppState>,
+    translation_id: Option<i64>,
+) -> Result<(Arc<BibleDb>, i64), String> {
+    let app_state = lock_or_recover(state);
+    let db = app_state
+        .bible_db
+        .clone()
+        .ok_or_else(|| "Bible database not loaded".to_string())?;
+    Ok((db, translation_id.unwrap_or(app_state.active_translation_id)))
+}
+
+/// Read the vector hits in the translation asked for and add the BM25 word hits.
+fn rank_meaning_hits(
+    db: &BibleDb,
+    vector_results: Vec<(i64, f64)>,
+    query: &str,
+    k: usize,
+    translation_id: i64,
+) -> Vec<SemanticSearchResult> {
     // The embeddings cover one translation. Each hit is read again in the
     // translation asked for, and a verse that translation lacks is dropped.
     let mut results: Vec<SemanticSearchResult> = vector_results
         .into_iter()
         .filter_map(|(verse_id, similarity)| {
-            if let Some(ref db) = app_state.bible_db {
-                if let Ok(Some(v)) = db.same_verse_in(verse_id, translation_id) {
-                    return Some(SemanticSearchResult {
-                        verse_ref: format!("{} {}:{}", v.book_name, v.chapter, v.verse),
-                        verse_text: v.text,
-                        book_name: v.book_name,
-                        book_number: v.book_number,
-                        chapter: v.chapter,
-                        verse: v.verse,
-                        similarity,
-                    });
-                }
-            }
-            None
+            let v = db.same_verse_in(verse_id, translation_id).ok()??;
+            Some(SemanticSearchResult {
+                verse_ref: format!("{} {}:{}", v.book_name, v.chapter, v.verse),
+                verse_text: v.text,
+                book_name: v.book_name,
+                book_number: v.book_number,
+                chapter: v.chapter,
+                verse: v.verse,
+                similarity,
+            })
         })
         .collect();
 
     // FTS5 BM25 searches every English translation. Hits are shown in the
     // translation asked for.
-    if let Some(ref db) = app_state.bible_db {
-        let fts_results = db.search_verses_bm25(query, k).unwrap_or_default();
-        let seen: HashSet<(i32, i32, i32)> = results
-            .iter()
-            .map(|r| (r.book_number, r.chapter, r.verse))
-            .collect();
+    let fts_results = db.search_verses_bm25(query, k).unwrap_or_default();
+    let seen: HashSet<(i32, i32, i32)> = results
+        .iter()
+        .map(|r| (r.book_number, r.chapter, r.verse))
+        .collect();
 
-        for (rank, fts) in fts_results.iter().enumerate() {
-            if !seen.contains(&(fts.book_number, fts.chapter, fts.verse)) {
-                #[expect(clippy::cast_precision_loss, reason = "rank is small")]
-                let similarity = FTS5_RANK0_CONFIDENCE - (rank as f64 * FTS5_CONFIDENCE_DECAY);
-                if similarity < FTS5_MIN_CONFIDENCE {
-                    break;
-                }
-                if let Ok(Some(v)) = db.get_verse(
-                    translation_id,
-                    fts.book_number,
-                    fts.chapter,
-                    fts.verse,
-                ) {
-                    results.push(SemanticSearchResult {
-                        verse_ref: format!("{} {}:{}", v.book_name, v.chapter, v.verse),
-                        verse_text: v.text,
-                        book_name: v.book_name,
-                        book_number: v.book_number,
-                        chapter: v.chapter,
-                        verse: v.verse,
-                        similarity,
-                    });
-                }
+    for (rank, fts) in fts_results.iter().enumerate() {
+        if !seen.contains(&(fts.book_number, fts.chapter, fts.verse)) {
+            #[expect(clippy::cast_precision_loss, reason = "rank is small")]
+            let similarity = FTS5_RANK0_CONFIDENCE - (rank as f64 * FTS5_CONFIDENCE_DECAY);
+            if similarity < FTS5_MIN_CONFIDENCE {
+                break;
+            }
+            if let Ok(Some(v)) =
+                db.get_verse(translation_id, fts.book_number, fts.chapter, fts.verse)
+            {
+                results.push(SemanticSearchResult {
+                    verse_ref: format!("{} {}:{}", v.book_name, v.chapter, v.verse),
+                    verse_text: v.text,
+                    book_name: v.book_name,
+                    book_number: v.book_number,
+                    chapter: v.chapter,
+                    verse: v.verse,
+                    similarity,
+                });
             }
         }
     }
@@ -303,7 +328,7 @@ fn search_by_meaning(
     // Highest similarity first.
     results.sort_by(|a, b| b.similarity.partial_cmp(&a.similarity).unwrap_or(std::cmp::Ordering::Equal));
 
-    Ok(results)
+    results
 }
 
 /// Get reading mode status
@@ -338,8 +363,10 @@ pub fn stop_reading_mode(
 
 #[cfg(test)]
 mod tests {
-    use super::source_to_string;
+    use super::*;
     use hark_detection::DetectionSource;
+    use std::sync::mpsc;
+    use std::time::Duration;
 
     #[test]
     fn source_labels_are_direct_quote_vector() {
@@ -352,5 +379,32 @@ mod tests {
             source_to_string(&DetectionSource::Semantic { similarity: 0.7 }),
             "vector"
         );
+    }
+
+
+    #[test]
+    fn a_meaning_search_reads_the_bible_without_holding_app_state() {
+        let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV"), (2, "NIV")]);
+        let kjv = db.get_verse(1, 43, 3, 16).unwrap().unwrap();
+        let db = Arc::new(db);
+        let state = Arc::new(Mutex::new(AppState::new()));
+        state.lock().unwrap().bible_db = Some(Arc::clone(&db));
+
+        // The database is busy, so the search stalls in the middle of reading it.
+        let scan = db.hold_connection();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn({
+            let state = Arc::clone(&state);
+            move || {
+                let _ = tx.send(meaning_hits(&state, vec![(kjv.id, 0.9)], "loved", 5, Some(2)));
+            }
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        // A Bible switch heard now gets AppState at once.
+        state.try_lock().expect("AppState is free while the search reads").active_translation_id = 2;
+        drop(scan);
+        let hits = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(hits[0].verse_ref, "John 3:16");
+        assert_eq!(hits[0].verse_text, "For God so loved the world (NIV)");
     }
 }

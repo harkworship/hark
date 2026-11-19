@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input"
 import { useSongStore } from "@/stores/song-store"
 import { useSongs } from "@/hooks/use-songs"
 import type { HymnalInfo } from "@/types"
+import { forgetSongs } from "@/search/data"
 
 interface ImportResult {
   slug: string
@@ -406,6 +407,8 @@ export function ManageHymnalsDialog({
         notify.warn(extra > 0 ? `${first} (+${extra} more)` : first)
       }
 
+      // A re-imported hymnal has new sections. The finder reads them again.
+      forgetSongs()
       // Select the new hymnal and browse it with an empty query so the song
       // list shows it right away.
       await loadHymnals()
@@ -473,6 +476,7 @@ export function ManageHymnalsDialog({
       setBusy(true)
       try {
         await invoke("rename_hymnal", { slug, name })
+        forgetSongs()
         notify.success(`Renamed to "${name}"`)
         await loadHymnals()
       } catch (err) {
@@ -490,6 +494,7 @@ export function ManageHymnalsDialog({
         setBusy(true)
         try {
           await invoke("delete_hymnal", { slug })
+          forgetSongs()
           notify.success(`Deleted "${name}"`)
           await loadHymnals()
           // If the deleted hymnal was selected, fall back to "sda" and browse

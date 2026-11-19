@@ -18,10 +18,10 @@ export function Hints({ items }: { items: [keys: string, label: string][] }) {
 }
 
 /**
- * A row of pill choices, one picked. Arrow keys move the pick, as in any radio
- * group. The picked pill is solid white, the Mono selection. With `keepFocus`,
- * a click leaves focus where it was, so the operator can carry on typing in
- * the field above.
+ * A row of pill choices, one picked. Arrow keys move the pick from the pill
+ * with focus, as in any radio group. The picked pill is solid white, the Mono
+ * selection. With `keepFocus`, a click leaves focus where it was, so the
+ * operator can carry on typing in the field above.
  */
 export function Choice<T extends string | number>({
   label,
@@ -50,7 +50,11 @@ export function Choice<T extends string | number>({
         if (!d) return
         e.preventDefault()
         e.stopPropagation()
-        const at = options.findIndex((o) => o.value === value)
+        // Move from the pill with focus. A choice may take a moment to land in
+        // `value`, and a second press must not count from the old one again.
+        const focused = (e.target as HTMLElement).dataset.value
+        const held = options.findIndex((o) => String(o.value) === focused)
+        const at = held >= 0 ? held : options.findIndex((o) => o.value === value)
         const next = options[(at + d + options.length) % options.length]!
         onChange(next.value)
         ref.current?.querySelector<HTMLElement>(`[data-value="${next.value}"]`)?.focus()

@@ -1205,43 +1205,70 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
     false
 }
 
+/// A Bible switch the voice asked for, as the frontend hears it.
+#[derive(serde::Serialize, Clone)]
+struct TranslationSwitch {
+    abbreviation: String,
+    translation_id: i64,
+}
+
+/// Spoken Bible switches wait here and apply in order on one thread of their
+/// own. The transcript loop hands a switch over and moves on, so it never
+/// waits on `AppState`, and a switch is never dropped because something else
+/// holds that lock.
+static VOICE_SWITCHES: std::sync::OnceLock<std::sync::mpsc::Sender<String>> =
+    std::sync::OnceLock::new();
+
+/// Start the thread that applies queued switches with `apply`, one at a time.
+fn start_switcher(apply: impl Fn(&str) + Send + 'static) -> std::sync::mpsc::Sender<String> {
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    std::thread::Builder::new()
+        .name("voice-bible-switch".into())
+        .spawn(move || {
+            for abbrev in rx {
+                apply(&abbrev);
+            }
+        })
+        .expect("spawn the voice Bible switch thread");
+    tx
+}
+
+/// Make the translation with this abbreviation the active one, waiting for
+/// `AppState` if it is busy. Returns its id, or `None` if there is no such
+/// translation. The database is read with the lock released.
+fn apply_translation_switch(state: &Mutex<AppState>, abbrev: &str) -> Option<i64> {
+    let db = lock_or_recover(state).bible_db.clone()?;
+    let id = db
+        .list_translations()
+        .ok()?
+        .into_iter()
+        .find(|t| t.abbreviation == abbrev)?
+        .id;
+    lock_or_recover(state).active_translation_id = id;
+    Some(id)
+}
+
 /// Handle voice translation commands like "read in NIV" or "switch to ESV".
 fn check_translation_command(app: &AppHandle, transcript: &str) {
-    #[derive(serde::Serialize, Clone)]
-    struct TranslationSwitch {
-        abbreviation: String,
-        translation_id: i64,
-    }
-
     let detector_state: State<'_, Mutex<hark_detection::DirectDetector>> = app.state();
-    let detector = lock_or_recover(&detector_state);
-
-    if let Some(abbrev) = detector.detect_translation_command(transcript) {
-        drop(detector);
-
-        // Look up the translation ID for this abbreviation.
-        let managed: State<'_, Mutex<AppState>> = app.state();
-        let mut app_state = match managed.try_lock() {
-            Ok(guard) => guard,
-            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-            Err(TryLockError::WouldBlock) => return,
-        };
-
-        if let Some(ref db) = app_state.bible_db {
-            if let Ok(translations) = db.list_translations() {
-                if let Some(t) = translations.iter().find(|t| t.abbreviation == abbrev) {
-                    app_state.active_translation_id = t.id;
-                    log::info!("[STT] Voice command: switched to {abbrev} (id={})", t.id);
-                    drop(app_state);
-
-                    let _ = app.emit("translation_command", TranslationSwitch {
-                        abbreviation: abbrev,
-                        translation_id: t.id,
-                    });
-                }
+    let Some(abbrev) = lock_or_recover(&detector_state).detect_translation_command(transcript)
+    else {
+        return;
+    };
+    let switches = VOICE_SWITCHES.get_or_init(|| {
+        let app = app.clone();
+        start_switcher(move |abbrev| {
+            let managed: State<'_, Mutex<AppState>> = app.state();
+            if let Some(id) = apply_translation_switch(&managed, abbrev) {
+                log::info!("[STT] Voice command: switched to {abbrev} (id={id})");
+                let _ = app.emit("translation_command", TranslationSwitch {
+                    abbreviation: abbrev.to_string(),
+                    translation_id: id,
+                });
             }
-        }
-    }
+        })
+    });
+    let _ = switches.send(abbrev);
 }
 
 /// Stop the transcription pipeline, both audio capture and the STT provider.
@@ -1288,6 +1315,36 @@ mod tests {
         })
         .unwrap();
         assert_eq!(json, serde_json::json!({ "session": 7, "data": [1, 2] }));
+    }
+
+    #[test]
+    fn a_voice_switch_waits_for_a_busy_state_instead_of_dropping() {
+        let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV"), (2, "NIV")]);
+        let state = Arc::new(Mutex::new(AppState::new()));
+        state.lock().unwrap().bible_db = Some(Arc::new(db));
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let switches = start_switcher({
+            let state = Arc::clone(&state);
+            move |abbrev| {
+                let _ = done_tx.send(apply_translation_switch(&state, abbrev));
+            }
+        });
+        // Something else, such as a search, holds AppState when the switch is heard.
+        let busy = state.lock().unwrap();
+        switches.send("NIV".into()).unwrap();
+        assert!(done_rx.recv_timeout(Duration::from_millis(100)).is_err());
+        drop(busy);
+        assert_eq!(done_rx.recv_timeout(Duration::from_secs(5)).unwrap(), Some(2));
+        assert_eq!(state.lock().unwrap().active_translation_id, 2);
+        // Switches apply in the order they were heard.
+        switches.send("KJV".into()).unwrap();
+        switches.send("NIV".into()).unwrap();
+        switches.send("XYZ".into()).unwrap();
+        let got: Vec<_> = (0..3)
+            .map(|_| done_rx.recv_timeout(Duration::from_secs(5)).unwrap())
+            .collect();
+        assert_eq!(got, [Some(1), Some(2), None]);
+        assert_eq!(state.lock().unwrap().active_translation_id, 2);
     }
 
     #[test]

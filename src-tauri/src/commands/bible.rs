@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use serde::Serialize;
 use tauri::State;
 
-use crate::state::AppState;
+use crate::state::{bible_db, AppState};
 use hark_bible::{Book, CrossReference, Translation, Verse};
 
 #[tauri::command]
@@ -65,19 +65,17 @@ pub fn get_verse(
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+/// Runs off the main thread, so a Take pressed while the finder types never
+/// waits behind a query.
+#[tauri::command(async)]
 pub fn search_verses(
     state: State<'_, Mutex<AppState>>,
     query: String,
     translation_id: i64,
     limit: usize,
 ) -> Result<Vec<Verse>, String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
-    db.search_verses(&query, translation_id, limit)
+    bible_db(&state)?
+        .search_verses(&query, translation_id, limit)
         .map_err(|e| e.to_string())
 }
 

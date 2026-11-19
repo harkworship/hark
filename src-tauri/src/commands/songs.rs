@@ -13,7 +13,7 @@ use std::sync::Mutex;
 
 use tauri::State;
 
-use crate::state::AppState;
+use crate::state::{bible_db, AppState};
 use serde::Serialize;
 
 use hark_bible::{HymnalInfo, Song, SongSummary};
@@ -118,18 +118,16 @@ pub struct SongHit {
 }
 
 /// Search songs like [`search_songs`], adding each hit's first line and section count.
-#[tauri::command]
+/// Runs off the main thread, so a Take pressed while the finder types never
+/// waits behind a query.
+#[tauri::command(async)]
 pub fn find_songs(
     state: State<'_, Mutex<AppState>>,
     query: String,
     hymnal: Option<String>,
     limit: usize,
 ) -> Result<Vec<SongHit>, String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
+    let db = bible_db(&state)?;
     let found = db
         .search_songs(&query, hymnal.as_deref(), limit)
         .map_err(|e| e.to_string())?;

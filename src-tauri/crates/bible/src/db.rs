@@ -95,6 +95,12 @@ impl std::fmt::Debug for BibleDb {
 }
 
 impl BibleDb {
+    /// Hold the connection, as a long query would. Needs the `testing` feature.
+    #[cfg(feature = "testing")]
+    pub fn hold_connection(&self) -> impl Sized + '_ {
+        self.conn.lock().unwrap()
+    }
+
     /// Open the bundled, read-only database.
     ///
     /// Song and hymnal queries all reference `userdb.*`, so this attaches an
