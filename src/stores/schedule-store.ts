@@ -449,6 +449,23 @@ export function programSourceKey(item: ScheduleItem, index: number): string {
 type ProgramState = ReturnType<typeof useBroadcastStore.getState>
 
 /**
+ * Point Black's held frame at a slide of the live item. Black keeps the
+ * slide and its source key to restore later. The key names the item's
+ * content, so a refreshed item needs a new snapshot, or B restores the old
+ * slide without its on-air mark.
+ */
+export function holdForBlack(item: ScheduleItem, index: number, buildStep: number): void {
+  const held = slidesForItem(item, scriptureTheme())[index]
+  useBroadcastStore.setState({
+    preBlackProgram: held.render,
+    preBlackMedia: held.media ?? null,
+    preBlackSlide: held.slide ?? null,
+    preBlackSource: programSourceKey(item, index),
+    preBlackBuildStep: buildStep,
+  })
+}
+
+/**
  * Whether Program is showing this exact item, content and slide right now.
  * Black, Clear and a countdown keep the live item as the strip's cursor but
  * take it off air, so the red on-air markers follow this and not `liveItem`

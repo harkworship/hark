@@ -1,6 +1,12 @@
+// @vitest-environment jsdom
+import { createElement, act } from "react"
+import { createRoot } from "react-dom/client"
 import { describe, expect, it, vi } from "vitest"
 
-const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }))
+const { invokeMock, warnMock } = vi.hoisted(() => ({ invokeMock: vi.fn(), warnMock: vi.fn() }))
+vi.mock("@/engine/notify", () => ({
+  notify: { warn: warnMock, success: vi.fn(), error: vi.fn(), info: vi.fn() },
+}))
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: invokeMock,
   convertFileSrc: (p: string) => `asset://${p}`,
@@ -10,7 +16,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 }))
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }))
 
-import { refreshRenderedDeck, renderedSlides } from "./use-presentations"
+import { refreshRenderedDeck, renderedSlides, usePresentations } from "./use-presentations"
 import { usePresentationStore, defaultMaster } from "@/stores/presentation-store"
 import {
   useScheduleStore,
@@ -152,19 +158,21 @@ describe("refreshRenderedDeck on a shorter deck", () => {
   })
 })
 
-describe("refreshRenderedDeck on a deck saved with no slides", () => {
-  const empty = () =>
-    invokeMock.mockImplementation(async (cmd: string) =>
-      cmd === "rerender_pptx"
-        ? { id: "deck", sourcePath: "/deck.pptx", slidePaths: [], width: 1, height: 1 }
-        : undefined,
-    )
+describe("refreshRenderedDeck when PowerPoint fails to render", () => {
+  // `export_slides` rejects with this when the saved deck has no slides, after
+  // `render_dir` has already deleted the old slide images.
+  const reject = () =>
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "rerender_pptx") throw "PowerPoint exported no slides"
+    })
 
-  it("takes the live slide off Program and clears the live cursor", async () => {
+  it("takes the live slide off Program, clears the cue and warns once", async () => {
     const deck = seedDeck()
     scheduleActions.cuePresentation(deck, 1)
     scheduleActions.commitLive()
-    empty()
+    scheduleActions.cuePresentation(deck, 2)
+    reject()
+    warnMock.mockClear()
 
     await refreshRenderedDeck("deck")
 
@@ -174,6 +182,11 @@ describe("refreshRenderedDeck on a deck saved with no slides", () => {
     expect(s.cuedItem).toBeNull()
     expect(bs.programSlide).toBeNull()
     expect(bs.previewSlide).toBeNull()
+    expect(warnMock).toHaveBeenCalledTimes(1)
+    // The library no longer lists the deleted images.
+    const lib = usePresentationStore.getState().items[0]
+    expect(lib.slides).toEqual([])
+    expect(lib.source?.kind === "pptx" && lib.source.slidePaths).toEqual([])
     // Take and B have nothing of the deck left to air.
     scheduleActions.commitLive()
     useBroadcastStore.getState().toggleBlack()
@@ -185,7 +198,7 @@ describe("refreshRenderedDeck on a deck saved with no slides", () => {
     scheduleActions.cuePresentation(deck, 2)
     scheduleActions.commitLive()
     useBroadcastStore.getState().toggleBlack()
-    empty()
+    reject()
 
     await refreshRenderedDeck("deck")
     useBroadcastStore.getState().toggleBlack()
@@ -195,13 +208,25 @@ describe("refreshRenderedDeck on a deck saved with no slides", () => {
     expect(useScheduleStore.getState().liveItem).toBeNull()
   })
 
+  it("empties the deck's schedule copy", async () => {
+    const deck = seedDeck()
+    useScheduleStore.setState({ items: [] })
+    useScheduleStore.getState().addPresentation(deck)
+    reject()
+
+    await refreshRenderedDeck("deck")
+
+    const item = useScheduleStore.getState().items[0]
+    expect(item.kind === "presentation" && item.slides).toEqual([])
+  })
+
   it("leaves a different item on Program alone", async () => {
     const deck = seedDeck()
     const other: Presentation = { ...deck, id: "other", slides: renderedSlides(paths, "other", 1) }
     scheduleActions.cuePresentation(other, 0)
     scheduleActions.commitLive()
     scheduleActions.cuePresentation(deck, 1)
-    empty()
+    reject()
 
     await refreshRenderedDeck("deck")
 
@@ -210,6 +235,29 @@ describe("refreshRenderedDeck on a deck saved with no slides", () => {
     expect(useScheduleStore.getState().liveItem?.id).toBe("p-other")
     expect(useScheduleStore.getState().cuedItem).toBeNull()
     expect(bs.previewSlide).toBeNull()
+  })
+})
+
+describe("removing a live PowerPoint deck", () => {
+  it("takes it off Program before its folder is deleted", async () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    const deck = seedDeck()
+    scheduleActions.cuePresentation(deck, 1)
+    scheduleActions.commitLive()
+    let api: ReturnType<typeof usePresentations> | null = null
+    const Probe = ({ onApi }: { onApi: (a: ReturnType<typeof usePresentations>) => void }) => {
+      onApi(usePresentations())
+      return null
+    }
+    const root = createRoot(document.createElement("div"))
+    await act(async () => root.render(createElement(Probe, { onApi: (a) => (api = a) })))
+
+    await act(async () => api!.remove("deck"))
+
+    expect(invokeMock).toHaveBeenCalledWith("delete_pptx", { id: "deck" })
+    expect(useBroadcastStore.getState().programSlide).toBeNull()
+    expect(useScheduleStore.getState().liveItem).toBeNull()
+    act(() => root.unmount())
   })
 })
 

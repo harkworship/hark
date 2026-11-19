@@ -6,6 +6,7 @@ import { usePresentationStore, defaultMaster } from "@/stores/presentation-store
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import {
   scheduleActions,
+  holdForBlack,
   programShows,
   programSourceKey,
   useScheduleStore,
@@ -103,11 +104,6 @@ function announce(decks: Presentation[], note: string) {
   })
 }
 
-/**
- * Re-render a PowerPoint deck from its just-saved source and swap in the new
- * slides. Both the manual refresh and the file watcher call this. It fails
- * quietly because a save lock clears by the next change.
- */
 function isDeck(item: ScheduleItem | null, deckId: string): boolean {
   return item?.kind === "presentation" && item.presentationId === deckId
 }
@@ -130,118 +126,132 @@ function refreshedSlide(
 }
 
 /**
- * PowerPoint saved the deck with no slides. The re-render has already deleted
- * the old slide images, so the old render cannot stay up. Take the deck off
- * Program, Preview and the Black snapshot together, and clear the live and
- * cued cursors so the strip and Take no longer point at it.
+ * Take a deck whose slide images are gone off every monitor and cursor. Empty
+ * its copies in the schedule, take it off Program, Preview and the Black
+ * snapshot, and clear the live and cued cursors so the strip and Take no
+ * longer point at it.
  */
-function dropEmptyDeck(id: string): void {
+function clearDeckEverywhere(id: string, title: string): void {
   // Rendered slide ids are `${deckId}-${index}`, and every copy keeps them.
   const ofDeck = (slide: Slide | null) => slide !== null && slide.id.startsWith(`${id}-`)
   const sched = useScheduleStore.getState()
   const b = useBroadcastStore.getState()
+  sched.updatePresentationItem(id, [], title)
   if (isDeck(sched.liveItem, id)) sched.setLive(null, 0)
   if (isDeck(sched.cuedItem, id)) sched.setCued(null, 0)
   // Clearing Program also empties the Black snapshot.
   if (ofDeck(b.programSlide) || ofDeck(b.preBlackSlide)) b.clearProgram()
   if (ofDeck(b.previewSlide)) b.setPreview(null)
-  notify.warn("PowerPoint saved this deck with no slides", {
-    detail: "Add a slide in PowerPoint and save to show the deck again.",
+}
+
+/**
+ * The re-render failed. PowerPoint exports no slides for an empty deck, and
+ * the Rust side deletes the old slide images before it exports, so the old
+ * render cannot stay up. Empty the deck in the library and clear it
+ * everywhere else. The next save or refresh renders it again.
+ */
+function dropLostDeck(id: string, title: string, err: unknown): void {
+  // The deck may have changed or been removed while PowerPoint ran.
+  const deck = usePresentationStore.getState().items.find((p) => p.id === id)
+  if (deck?.source?.kind === "pptx") {
+    const source = { ...deck.source, slidePaths: [] }
+    usePresentationStore.getState().upsert({ ...deck, slides: [], source, updatedAt: Date.now() })
+  }
+  clearDeckEverywhere(id, title)
+  notify.warn(`Couldn't re-render ${title} from PowerPoint`, {
+    detail: `Its slides are cleared. Save it in PowerPoint or press its refresh button to try again. ${String(err)}`,
   })
 }
 
+/**
+ * Re-render a PowerPoint deck from its just-saved source and swap in the new
+ * slides. Both the manual refresh and the file watcher call this. A failed
+ * render takes the deck off air, because its old slide images are gone.
+ */
 export async function refreshRenderedDeck(id: string): Promise<void> {
   const deck = usePresentationStore.getState().items.find((p) => p.id === id)
   if (!deck || deck.source?.kind !== "pptx") return
+  let r: RenderedDeck
   try {
-    const r = await invoke<RenderedDeck>("rerender_pptx", { id })
-    const now = Date.now()
-    const updated: Presentation = {
-      ...deck,
-      slides: renderedSlides(r.slidePaths, r.id, now),
-      source: { kind: "pptx", path: r.sourcePath, slidePaths: r.slidePaths, renderedAt: now },
-      updatedAt: now,
-    }
-    usePresentationStore.getState().upsert(updated)
-
-    // The live and cued items hold their own copy of the deck's slides. Swap
-    // the new ones in, then re-air the live slide from that copy, so the strip,
-    // Program and the next advance all use the new render.
-    const sched = useScheduleStore.getState()
-    const before = useBroadcastStore.getState()
-    const onAir =
-      isDeck(sched.liveItem, id) && programShows(before, sched.liveItem, sched.liveSlideIndex)
-    sched.updatePresentationItem(id, updated.slides, updated.title)
-    if (updated.slides.length === 0) {
-      dropEmptyDeck(id)
-      return
-    }
-    const { liveItem, cuedItem } = useScheduleStore.getState()
-    if (onAir) {
-      scheduleActions.selectSlide(Math.min(sched.liveSlideIndex, updated.slides.length - 1))
-    } else {
-      const live = refreshedSlide(before.programSlide, liveItem, updated)
-      if (live) {
-        before.setProgram(
-          before.program,
-          before.programMedia,
-          live,
-          before.programKind,
-          before.programSource,
-        )
-      }
-    }
-    // A shorter deck can drop the cued or live slide. Clamp both cursors to
-    // the last slide so Take and the strip still point at a real slide.
-    const last = updated.slides.length - 1
-    const slideAt = (item: ScheduleItem, index: number) => slidesForItem(item)[index]
-
-    // Black keeps the live slide and its source key to restore later. The key
-    // names the item's content, so rebuild it from the refreshed item, or B
-    // restores the slide without its on-air mark.
-    const heldLive =
-      isDeck(sched.liveItem, id) &&
-      before.preBlackSource !== null &&
-      before.preBlackSource === programSourceKey(sched.liveItem!, sched.liveSlideIndex)
-    if (isDeck(liveItem, id) && last >= 0 && sched.liveSlideIndex > last) {
-      useScheduleStore.getState().setLive(liveItem, last)
-    }
-    if (heldLive && last >= 0) {
-      const index = Math.min(sched.liveSlideIndex, last)
-      const held = slideAt(liveItem!, index)
-      useBroadcastStore.setState({
-        preBlackProgram: held.render,
-        preBlackMedia: held.media ?? null,
-        preBlackSlide: held.slide ?? null,
-        preBlackSource: programSourceKey(liveItem!, index),
-        preBlackBuildStep: index === sched.liveSlideIndex ? before.preBlackBuildStep : 0,
-      })
-    } else {
-      const blacked = refreshedSlide(before.preBlackSlide, liveItem, updated)
-      if (blacked) useBroadcastStore.setState({ preBlackSlide: blacked })
-    }
-
-    // Preview shows the cued slide. Re-cue it from the new render, clamped.
-    const cuedShown =
-      isDeck(sched.cuedItem, id) &&
-      before.previewSlide !== null &&
-      before.previewSlide.id === slideAt(sched.cuedItem!, sched.cuedIndex)?.slide?.id
-    if (isDeck(cuedItem, id) && last >= 0) {
-      const index = Math.min(sched.cuedIndex, last)
-      if (index !== sched.cuedIndex) useScheduleStore.getState().setCued(cuedItem, index)
-      if (cuedShown) {
-        const cued = slideAt(cuedItem!, index)
-        before.setPreview(cued.render, cued.media ?? null, cued.slide ?? null, before.previewKind)
-      }
-    } else {
-      const staged = refreshedSlide(before.previewSlide, cuedItem, updated)
-      if (staged) before.setPreview(before.preview, before.previewMedia, staged, before.previewKind)
-    }
-
-    notify.success("Slides updated from PowerPoint")
+    r = await invoke<RenderedDeck>("rerender_pptx", { id })
+    if (r.slidePaths.length === 0) throw new Error("PowerPoint exported no slides")
   } catch (err) {
     console.error("[pptx] re-render failed", err)
+    dropLostDeck(id, deck.title, err)
+    return
   }
+  const now = Date.now()
+  const updated: Presentation = {
+    ...deck,
+    slides: renderedSlides(r.slidePaths, r.id, now),
+    source: { kind: "pptx", path: r.sourcePath, slidePaths: r.slidePaths, renderedAt: now },
+    updatedAt: now,
+  }
+  usePresentationStore.getState().upsert(updated)
+
+  // The live and cued items hold their own copy of the deck's slides. Swap
+  // the new ones in, then re-air the live slide from that copy, so the strip,
+  // Program and the next advance all use the new render.
+  const sched = useScheduleStore.getState()
+  const before = useBroadcastStore.getState()
+  const onAir =
+    isDeck(sched.liveItem, id) && programShows(before, sched.liveItem, sched.liveSlideIndex)
+  sched.updatePresentationItem(id, updated.slides, updated.title)
+  const { liveItem, cuedItem } = useScheduleStore.getState()
+  if (onAir) {
+    scheduleActions.selectSlide(Math.min(sched.liveSlideIndex, updated.slides.length - 1))
+  } else {
+    const live = refreshedSlide(before.programSlide, liveItem, updated)
+    if (live) {
+      before.setProgram(
+        before.program,
+        before.programMedia,
+        live,
+        before.programKind,
+        before.programSource,
+      )
+    }
+  }
+  // A shorter deck can drop the cued or live slide. Clamp both cursors to
+  // the last slide so Take and the strip still point at a real slide.
+  const last = updated.slides.length - 1
+  const slideAt = (item: ScheduleItem, index: number) => slidesForItem(item)[index]
+
+  // Black holds the live slide by a key that names the item's content, so
+  // re-hold it from the refreshed item.
+  const heldLive =
+    isDeck(sched.liveItem, id) &&
+    before.preBlackSource !== null &&
+    before.preBlackSource === programSourceKey(sched.liveItem!, sched.liveSlideIndex)
+  if (isDeck(liveItem, id) && sched.liveSlideIndex > last) {
+    useScheduleStore.getState().setLive(liveItem, last)
+  }
+  if (heldLive) {
+    const index = Math.min(sched.liveSlideIndex, last)
+    holdForBlack(liveItem!, index, index === sched.liveSlideIndex ? before.preBlackBuildStep : 0)
+  } else {
+    const blacked = refreshedSlide(before.preBlackSlide, liveItem, updated)
+    if (blacked) useBroadcastStore.setState({ preBlackSlide: blacked })
+  }
+
+  // Preview shows the cued slide. Re-cue it from the new render, clamped.
+  const cuedShown =
+    isDeck(sched.cuedItem, id) &&
+    before.previewSlide !== null &&
+    before.previewSlide.id === slideAt(sched.cuedItem!, sched.cuedIndex)?.slide?.id
+  if (isDeck(cuedItem, id)) {
+    const index = Math.min(sched.cuedIndex, last)
+    if (index !== sched.cuedIndex) useScheduleStore.getState().setCued(cuedItem, index)
+    if (cuedShown) {
+      const cued = slideAt(cuedItem!, index)
+      before.setPreview(cued.render, cued.media ?? null, cued.slide ?? null, before.previewKind)
+    }
+  } else {
+    const staged = refreshedSlide(before.previewSlide, cuedItem, updated)
+    if (staged) before.setPreview(before.preview, before.previewMedia, staged, before.previewKind)
+  }
+
+  notify.success("Slides updated from PowerPoint")
 }
 
 export function usePresentations() {
@@ -255,6 +265,8 @@ export function usePresentations() {
   const remove = useCallback((id: string) => {
     const deck = usePresentationStore.getState().items.find((p) => p.id === id)
     if (deck?.source?.kind === "pptx") {
+      // Deleting the deck folder removes its slide images, so nothing may show them.
+      clearDeckEverywhere(id, deck.title)
       void invoke("delete_pptx", { id }).catch((e) => console.error("[pptx] cleanup failed", e))
     }
     usePresentationStore.getState().removeItem(id)
