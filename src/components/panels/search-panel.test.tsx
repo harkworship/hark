@@ -2,7 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { Book, Verse } from "@/types"
+import type { Book, Song, Verse } from "@/types"
 
 const john: Book = {
   id: 43,
@@ -75,6 +75,8 @@ describe("Bible panel navigation", () => {
       currentChapter: [],
       pendingNavigation: null,
     })
+    useScheduleStore.setState({ cuedItem: null, cuedIndex: 0 })
+    useBroadcastStore.setState({ preview: null })
     document.body.innerHTML = ""
     field = document.body.appendChild(document.createElement("input"))
     root = createRoot(document.body.appendChild(document.createElement("div")))
@@ -190,4 +192,58 @@ describe("Bible panel navigation", () => {
     const cued = useScheduleStore.getState().cuedItem
     expect(cued?.kind === "scripture" && cued.verses[0]?.translation_id).toBe(1)
   })
+
+  it("leaves a heard verse previewed before the new translation's chapter lands", async () => {
+    await hearThenPickNiv(1, 5)
+    // Back to KJV John 1 with the panel's own 1:1 in Preview.
+    act(() => useBibleStore.getState().setActiveTranslation(1))
+    await settle()
+    expect(preview()).toBe("KJV 1:1")
+
+    held.chapter = 1
+    act(() => useBibleStore.getState().setActiveTranslation(2))
+    await settle()
+    act(() => island.previewHeard())
+    await settle()
+    expect(preview()).toBe("KJV 1:5")
+
+    held.release()
+    await settle()
+    expect(useBibleStore.getState().currentChapter[0]?.translation_id).toBe(2)
+    expect(preview()).toBe("KJV 1:5")
+    act(() => scheduleActions.commitLive())
+    expect(useBroadcastStore.getState().program?.segments[0]?.text).toBe("KJV 1:5")
+  })
+
+  const song: Song = {
+    id: 7,
+    number: 7,
+    title: "Test Hymn",
+    collection: "SDA Hymnal",
+    hymnalSlug: "sda",
+    sections: [{ position: 0, label: "Verse 1", kind: "verse", text: "line a" }],
+  }
+
+  it.each([
+    ["a song", () => scheduleActions.cueSong(song, 0), "line a"],
+    ["nothing", () => {}, undefined],
+  ])(
+    "keeps %s in Preview when the panel's uncued verse changes translation",
+    async (_, cue, shown) => {
+      act(() =>
+        useBibleStore
+          .getState()
+          .setPendingNavigation({ bookNumber: 43, chapter: 1, verse: 1, cue: false }),
+      )
+      await settle()
+      expect(useBibleStore.getState().selectedVerse?.text).toBe("KJV 1:1")
+      act(cue)
+      expect(preview()).toBe(shown)
+
+      act(() => useBibleStore.getState().setActiveTranslation(2))
+      await settle()
+      expect(useBibleStore.getState().selectedVerse?.text).toBe("NIV 1:1")
+      expect(preview()).toBe(shown)
+    },
+  )
 })

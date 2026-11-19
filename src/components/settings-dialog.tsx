@@ -44,7 +44,7 @@ import {
   HelpCircleIcon,
   BrainCircuitIcon,
 } from "lucide-react"
-import { useSettingsStore } from "@/stores"
+import { useBibleStore, useSettingsStore } from "@/stores"
 import { useUiStore } from "@/stores/ui-store"
 import { useRemoteStore } from "@/stores/remote-store"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
@@ -575,20 +575,17 @@ interface TranslationInfo {
   language: string
 }
 
-function BibleSection() {
+export function BibleSection() {
   const [translations, setTranslations] = useState<TranslationInfo[]>([])
-  const [activeId, setActiveId] = useState<number>(1)
+  // The store applies picks and voice switches by revision, so a late reply
+  // cannot show an older translation here than the rest of the app uses.
+  const activeId = useBibleStore((s) => s.activeTranslationId)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     async function load() {
       try {
-        const [trans, active] = await Promise.all([
-          invoke<TranslationInfo[]>("list_translations"),
-          invoke<number>("get_active_translation"),
-        ])
-        setTranslations(trans)
-        setActiveId(active)
+        setTranslations(await invoke<TranslationInfo[]>("list_translations"))
       } catch (e) {
         console.error("Failed to load translations:", e)
       } finally {
@@ -604,9 +601,7 @@ function BibleSection() {
       const active = await invoke<ActiveTranslation>("set_active_translation", {
         translationId: id,
       })
-      setActiveId(id)
       // Update the frontend store so every panel switches translation.
-      const { useBibleStore } = await import("@/stores")
       useBibleStore.getState().followTranslation(active)
     } catch (e) {
       console.error("Failed to set translation:", e)

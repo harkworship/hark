@@ -11,6 +11,8 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { HEARD_MS, island, SETTLE_MS, type Heard } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
+import { startTranscriptionEvents, transcription } from "@/engine/transcription"
+import { listen } from "@tauri-apps/api/event"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -126,6 +128,33 @@ describe("Island", () => {
     )
     expect(text()).not.toContain("Listening")
     expect(button("Start listening")).toBeDefined()
+  })
+
+  it("says Connecting until the speech provider reports it is connected", async () => {
+    const handlers = new Map<string, (e: { payload: unknown }) => void>()
+    vi.mocked(listen).mockImplementation((event, handler) => {
+      handlers.set(event, handler as (e: { payload: unknown }) => void)
+      return Promise.resolve(() => {})
+    })
+    const stop = startTranscriptionEvents()
+    act(() =>
+      useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" }),
+    )
+    // The start reply lands before a slow Deepgram connection does.
+    await act(async () => button("Start listening")!.click())
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    expect(text()).toContain("Connecting…")
+    expect(text()).not.toContain("Listening")
+
+    act(() =>
+      handlers.get("stt_connected")!({
+        payload: { session: transcription.session(), data: null },
+      }),
+    )
+    expect(text()).toContain("Listening")
+    stop()
+    await act(() => transcription.stop())
+    vi.mocked(listen).mockImplementation(() => Promise.resolve(() => {}))
   })
 
   it("says Reconnecting, not Listening, while the speech provider is down", () => {
@@ -538,6 +567,14 @@ describe("Island", () => {
     expect(page().querySelectorAll('[role="alert"]')).toHaveLength(1)
   })
 
+  it("reads a lost mic out from the alarm line, once", () => {
+    const alert = page().querySelector('[data-slot="island"] [role="alert"]')!
+    act(() => island.setProblem({ title: "Hark can't hear the sermon", detail: "Nothing heard." }))
+    expect(text()).toContain("Hark can't hear the sermon")
+    expect(alert.textContent).toBe("Hark can't hear the sermon. Nothing heard.")
+    expect(page().querySelectorAll('[role="alert"]')).toHaveLength(1)
+  })
+
   it("drains the countdown bar from the time left, even after the card mounts again", () => {
     act(() => island.hear(item("John 3:16", 1)))
     const bar = () => page().querySelector<HTMLElement>('[data-slot="island"] .bg-hear')!
@@ -662,9 +699,15 @@ describe("Island", () => {
     act(() => button("Fix mic")!.click())
     expect(fix).toHaveBeenCalledOnce()
 
+    // What is on screen, without the screen reader lines.
+    const seen = () => {
+      const copy = page().cloneNode(true) as HTMLElement
+      for (const line of copy.querySelectorAll(".sr-only")) line.remove()
+      return copy.textContent ?? ""
+    }
     act(() => button("Hide")!.click())
-    expect(text()).not.toContain("Hark can't hear the sermon")
+    expect(seen()).not.toContain("Hark can't hear the sermon")
     act(() => button("Details")!.click())
-    expect(text()).toContain("Hark can't hear the sermon")
+    expect(seen()).toContain("Hark can't hear the sermon")
   })
 })

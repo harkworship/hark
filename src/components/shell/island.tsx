@@ -220,7 +220,8 @@ function Hearing() {
   }
 
   // The speech provider dropped and is retrying. The mic still moves the
-  // meter, so hide it: nothing is being heard.
+  // meter, so hide it: nothing is being heard. Until the provider reports it
+  // is connected, the start reply alone does not make it Listening.
   const dropped = listening && (status === "disconnected" || status === "error")
 
   return (
@@ -234,7 +235,7 @@ function Hearing() {
         <>
           <LevelMeter tone="hear" bars={10} className="items-center" />
           <span className="text-sm font-semibold whitespace-nowrap">
-            {listening ? "Listening" : "Connecting…"}
+            {status === "connecting" ? "Connecting…" : "Listening"}
           </span>
         </>
       ) : (
@@ -361,7 +362,8 @@ function ProblemCard() {
   if (!problem) return null
 
   return (
-    <div role="alert" className="mx-4 flex items-center gap-4 border-t border-hairline py-4">
+    // The alarm line reads it out, so this is not an alert of its own.
+    <div className="mx-4 flex items-center gap-4 border-t border-hairline py-4">
       <AlertCircleIcon aria-hidden className="size-5 shrink-0 self-start text-warning" />
       <div className="min-w-0 flex-1">
         <p className="font-display text-lg leading-tight font-semibold text-warning">

@@ -397,6 +397,36 @@ describe("notice announcements", () => {
     expect(island.get().said).toBe("Mic is back")
   })
 
+  it("reads the same notice out again while the first is still up", () => {
+    island.notify({ tone: "success", title: "Mic is back" })
+    vi.advanceTimersByTime(1000)
+    // The line is cleared, then the words go back on the next task, so a
+    // screen reader hears a change and reads them again.
+    island.notify({ tone: "success", title: "Mic is back" })
+    expect(island.get().said).toBe("")
+    vi.advanceTimersByTime(0)
+    expect(island.get().said).toBe("Mic is back")
+    vi.advanceTimersByTime(4000)
+    expect(island.get().said).toBe("")
+  })
+
+  it("reads the same warning out again while the first is still up", () => {
+    island.notify({ tone: "warn", title: "Slow disk" })
+    island.notify({ tone: "warn", title: "Slow disk" })
+    expect(island.get().alarm).toBe("")
+    vi.advanceTimersByTime(0)
+    expect(island.get().alarm).toBe("Slow disk")
+  })
+
+  it("does not put words back once their notice is gone", () => {
+    const first = island.notify({ tone: "info", title: "Saved" })
+    const again = island.notify({ tone: "info", title: "Saved" })
+    expect(first).not.toBe(again)
+    island.clearNotice(again)
+    vi.advanceTimersByTime(0)
+    expect(island.get().said).toBe("")
+  })
+
   it("leaves a newer message on the status line when a notice runs out", () => {
     island.notify({ tone: "success", title: "Mic is back" })
     island.hear(heard("John 3:16", 1))
@@ -419,6 +449,21 @@ describe("problem", () => {
     expect(island.get().problem?.open).toBe(false)
     island.setProblem(null)
     expect(island.get().problem).toBeNull()
+  })
+
+  it("reads a lost mic out on the alarm line, and again if it is lost again", () => {
+    const lost = { title: "Hark can't hear the sermon", detail: "Check the mic cable." }
+    island.setProblem(lost)
+    expect(island.get().alarm).toBe("Hark can't hear the sermon. Check the mic cable.")
+    island.setProblem(null)
+    expect(island.get().alarm).toBe("")
+    island.setProblem(lost)
+    expect(island.get().alarm).toBe("Hark can't hear the sermon. Check the mic cable.")
+    // Lost again while the first is still up: cleared, then read again.
+    island.setProblem(lost)
+    expect(island.get().alarm).toBe("")
+    vi.advanceTimersByTime(0)
+    expect(island.get().alarm).toBe("Hark can't hear the sermon. Check the mic cable.")
   })
 })
 
