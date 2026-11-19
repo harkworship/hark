@@ -53,6 +53,7 @@ import {
   useSetup,
 } from "@/lib/first-launch"
 import { tour, useTour } from "@/lib/tour"
+import { useAudioStore } from "@/stores/audio-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -83,6 +84,7 @@ beforeEach(() => {
     return Promise.resolve(null)
   }
   useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
+  useAudioStore.setState({ sourceLost: false })
   useSettingsStore.setState({
     setupDone: false,
     tourOffered: false,
@@ -338,6 +340,23 @@ describe("first launch setup", () => {
     expect(useSettingsStore.getState().setupDone).toBe(true)
   })
 
+  it("isn't done when the mic drops before the speech service connects", async () => {
+    // Listening starts from the island. The mic sends a level, then drops.
+    act(() => button("Hide for now")!.click())
+    starts.next = () => {
+      heard()
+      return Promise.resolve(null)
+    }
+    await act(async () => void (await transcription.start()))
+    await act(async () => emit("audio_source_lost"))
+    await act(async () => emit("stt_connected"))
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+
+    // Once the mic is back, Hark is listening and setup is done.
+    await act(async () => emit("audio_source_recovered"))
+    expect(useSettingsStore.getState().setupDone).toBe(true)
+  })
+
   it("isn't done when the Whisper model fails to load after the start returns", async () => {
     starts.next = () => Promise.resolve(null)
     readyOffline()
@@ -525,6 +544,24 @@ describe("the tour offer after setup", () => {
     expect(offerCard()?.textContent).toContain("The tour can start once nothing is on air.")
     expect(button("Take the tour")!.disabled).toBe(true)
     expect(useSettingsStore.getState().tourOffered).toBe(false)
+  })
+
+  it("is offered when the island's Start listening finishes setup while the card shows", async () => {
+    act(() => button("Choose microphone")!.click())
+    act(() => button("Use this mic")!.click())
+    act(() => button("No key? Try speech on this computer")!.click())
+    // Step 3 says "Press Start listening", but the operator uses the island's.
+    await act(async () => void (await transcription.start()))
+    expect(useSettingsStore.getState().setupDone).toBe(true)
+    expect(setupCard()).toBeNull()
+    expect(offerCard()?.textContent).toContain("Hark is set up")
+  })
+
+  it("isn't offered when setup finishes elsewhere after Hide for now", async () => {
+    act(() => button("Hide for now")!.click())
+    await act(async () => void (await transcription.start()))
+    expect(useSettingsStore.getState().setupDone).toBe(true)
+    expect(offerCard()).toBeNull()
   })
 
   it("starts the tour and counts as the offer", async () => {

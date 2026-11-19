@@ -375,6 +375,37 @@ describe("the tour and the operator keys", () => {
     expect(useBroadcastStore.getState().program).toBeNull()
   })
 
+  it("never Takes after an automatic end when the tour was driven by keyboard", () => {
+    // Started with a click, then stepped with the arrow keys.
+    act(() => void tour.start(settings()))
+    key("ArrowRight")
+    act(() => island.setProblem({ title: "Mic lost", detail: "Check the cable." }))
+    expect(useTour.getState().steps).toBeNull()
+    expect(document.activeElement).toBe(settings())
+    enterAndSpace()
+    expect(useBroadcastStore.getState().program).toBeNull()
+  })
+
+  it("never Takes after an automatic end when the tour was started by keyboard", () => {
+    act(() => void tour.start(settings(), true))
+    act(() =>
+      island.setScreenLost([{ screen: "live", name: "Projector", onScreen: null, why: "missing" }]),
+    )
+    expect(useTour.getState().steps).toBeNull()
+    expect(document.activeElement).toBe(settings())
+    enterAndSpace()
+    expect(useBroadcastStore.getState().program).toBeNull()
+  })
+
+  it("follows the click rule after an automatic end of a tour run by mouse: Space Takes", () => {
+    act(() => void tour.start(settings()))
+    act(() => button("Next")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })))
+    act(() => island.setProblem({ title: "Mic lost", detail: "Check the cable." }))
+    expect(document.activeElement).toBe(settings())
+    key(" ", { code: "Space" })
+    expect(useBroadcastStore.getState().program).toEqual(next)
+  })
+
   it("follows the click rule after Skip tour is clicked: Space Takes", () => {
     act(() => void tour.start(settings()))
     act(() =>

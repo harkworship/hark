@@ -80,7 +80,7 @@ function TourStepView({ step, at, count }: { step: TourStep; at: number; count: 
       const keys = (e: KeyboardEvent) => {
         if (e.key === "Escape") tour.end(true)
         else if (e.key === "ArrowRight") tour.next(true)
-        else if (e.key === "ArrowLeft") tour.back()
+        else if (e.key === "ArrowLeft") tour.back(true)
         else if (e.key === "Tab") {
           // Tab goes round the card's buttons and never leaves it.
           const all = Array.from(card.querySelectorAll<HTMLElement>(FOCUSABLE))
@@ -161,7 +161,7 @@ function TourStepView({ step, at, count }: { step: TourStep; at: number; count: 
           </Button>
           <span className="flex-1" />
           {at > 0 && (
-            <Button variant="outline" onClick={() => tour.back()}>
+            <Button variant="outline" onClick={(e) => tour.back(e.detail === 0)}>
               <ChevronLeftIcon />
               Back
             </Button>

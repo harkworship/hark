@@ -133,6 +133,8 @@ export function useTourBlocked(): string | null {
 
 let returnTo: HTMLElement | null = null
 let stopWatching: (() => void) | null = null
+/** The tour was started or stepped from the keyboard, so its end hands keys back too. */
+let byKeyboard = false
 
 export const tour = {
   /**
@@ -140,22 +142,25 @@ export const tour = {
    * island has a warning, since the operator needs the whole screen then.
    * Focus goes back to `from`, or to what had it, when the tour ends. Setup's
    * mic list closes, so its mic check doesn't keep capturing under the tour.
+   * `byKey`: started from the keyboard, see `end`.
    */
-  start(from?: HTMLElement | null): boolean {
+  start(from?: HTMLElement | null, byKey = false): boolean {
     if (roomBusy() || urgent()) return false
     const steps = TOUR_STEPS.filter((s) => s.keep || shown(s.target))
     if (steps.length === 0) return false
     const active = document.activeElement
     returnTo = from ?? (active instanceof HTMLElement && active !== document.body ? active : null)
+    byKeyboard = byKey
     stopWatching?.()
+    // Ended from here, focus goes back the way the operator was working.
     const offAir = useBroadcastStore.subscribe(() => {
-      if (roomBusy()) tour.end()
+      if (roomBusy()) tour.end(byKeyboard)
     })
     const offRoom = useOutputStore.subscribe(() => {
-      if (roomBusy()) tour.end()
+      if (roomBusy()) tour.end(byKeyboard)
     })
     const offIsland = island.subscribe(() => {
-      if (urgent()) tour.end()
+      if (urgent()) tour.end(byKeyboard)
     })
     stopWatching = () => {
       offAir()
@@ -171,12 +176,14 @@ export const tour = {
   next(byKey = false) {
     const { steps, at } = useTour.getState()
     if (!steps) return
+    if (byKey) byKeyboard = true
     if (at >= steps.length - 1) tour.end(byKey)
     else useTour.setState({ at: at + 1 })
   },
 
-  back() {
+  back(byKey = false) {
     const { steps, at } = useTour.getState()
+    if (steps && byKey) byKeyboard = true
     if (steps && at > 0) useTour.setState({ at: at - 1 })
   },
 
@@ -184,12 +191,15 @@ export const tour = {
    * Finish or skip. Either way focus goes back where it was. Ended from the
    * keyboard, that control keeps Space and Enter, so the next key presses it
    * rather than Take. Ended by a click, it follows the click rule in keymap.ts.
+   * Ended because something went on air or the island warned, it goes back
+   * as the keyboard does if the tour was started or stepped from the keyboard.
    */
   end(byKey = false) {
     if (!useTour.getState().steps) return
     stopWatching?.()
     stopWatching = null
     useTour.setState({ steps: null, at: 0 })
+    byKeyboard = false
     const el = returnTo
     returnTo = null
     const to = el?.isConnected ? el : document.querySelector<HTMLElement>('[data-tour="settings"]')

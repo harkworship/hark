@@ -40,12 +40,13 @@ export function HelpSection() {
 /** Settings closes first, so the tour can point at the live screen. */
 function TourCard() {
   const blocked = useTourBlocked()
-  const start = () => {
+  /** `byKey`: pressed from the keyboard, so the tour's end hands the keys back. */
+  const start = (byKey: boolean) => {
     useSettingsDialogStore.getState().closeSettings()
     // Wait a frame for the dialog to let go of focus, then focus goes back to
     // the Settings button when the tour ends.
     requestAnimationFrame(() =>
-      tour.start(document.querySelector<HTMLElement>('[data-tour="settings"]')),
+      tour.start(document.querySelector<HTMLElement>('[data-tour="settings"]'), byKey),
     )
   }
   return (
@@ -54,7 +55,12 @@ function TourCard() {
         title="Take the tour again"
         detail={`A short walk around the live screen. ${blocked ?? "About two minutes."}`}
         aside={
-          <Button variant="outline" size="sm" disabled={blocked !== null} onClick={start}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={blocked !== null}
+            onClick={(e) => start(e.detail === 0)}
+          >
             <PlayIcon />
             Start tour
           </Button>

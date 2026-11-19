@@ -51,10 +51,18 @@ function answerWaiting(error: string | null): void {
 const PROVIDER_CLOSED = "The speech provider closed the connection."
 const MIC_FAILED = "Hark can't open the microphone. Check that it's plugged in, or choose another."
 
-/** The session is listening: the speech service connected and the mic sent audio. */
+/**
+ * The session is listening: the speech service connected, the mic sent audio,
+ * and the mic hasn't been lost since.
+ */
 function isReady(): boolean {
   const t = useTranscriptStore.getState()
-  return t.isTranscribing && t.connectionStatus === "connected" && micFor === session
+  return (
+    t.isTranscribing &&
+    t.connectionStatus === "connected" &&
+    micFor === session &&
+    !useAudioStore.getState().sourceLost
+  )
 }
 
 /**
@@ -242,6 +250,7 @@ export function startTranscriptionEvents(): () => void {
       useAudioStore.getState().setSourceLost(false)
       island.setProblem(null)
       notify.success("Mic is back")
+      answerIfReady()
     }),
 
     on<AudioLevel>("audio_level", (level) => {

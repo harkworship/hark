@@ -16,6 +16,7 @@ import { tour, useTour, useTourBlocked } from "@/lib/tour"
 import { cn } from "@/lib/utils"
 import { useAudioStore } from "@/stores/audio-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { useTranscriptStore } from "@/stores/transcript-store"
 
 /**
  * First launch: a card over the desk with the three things Hark needs before
@@ -34,9 +35,12 @@ export function FirstLaunch() {
   return <Setup />
 }
 
-/** Starts the tour from a setup button. Taking it counts as the one offer. */
-function startTour() {
-  if (tour.start()) useSettingsStore.getState().setTourOffered(true)
+/**
+ * Starts the tour from a setup button. Taking it counts as the one offer. A
+ * button pressed with Enter or Space clicks with detail 0.
+ */
+function startTour(e: { detail: number }) {
+  if (tour.start(null, e.detail === 0)) useSettingsStore.getState().setTourOffered(true)
 }
 
 /**
@@ -50,11 +54,29 @@ function takeFocus(heading: HTMLHeadingElement | null) {
   if (heading && (active === null || active === document.body)) heading.focus()
 }
 
+/**
+ * Hark started listening from somewhere else, such as the island, while the
+ * card showed. That finishes setup as much as Start listening would, so the
+ * tour is still offered. Settings loading with setup already done, as for a
+ * copy of Hark from before setup, isn't listening, so it offers nothing.
+ */
+function finishFromElsewhere(card: HTMLElement | null) {
+  if (!card) return
+  return useSettingsStore.subscribe((s, prev) => {
+    const t = useTranscriptStore.getState()
+    const listening = t.isTranscribing && t.connectionStatus === "connected"
+    if (s.setupDone && !prev.setupDone && listening) {
+      useSetup.setState({ choosingMic: false, finished: true })
+    }
+  })
+}
+
 function Setup() {
   const blocked = useTourBlocked()
   return (
     <div className="pointer-events-none absolute inset-x-0 top-16 bottom-0 z-30 flex justify-center overflow-y-auto p-6">
       <section
+        ref={finishFromElsewhere}
         aria-labelledby="setup-title"
         data-slot="first-launch"
         className="pointer-events-auto flex h-fit w-[min(780px,100%)] flex-col gap-6 rounded-card border border-card-edge bg-ink p-8 text-text shadow-[0_12px_32px_#00000066]"

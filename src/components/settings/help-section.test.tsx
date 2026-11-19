@@ -18,6 +18,8 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 
+import { island } from "@/engine/island"
+import { startKeymap } from "@/engine/keymap"
 import { startMicWatch } from "@/engine/mic"
 import { setup, useSetup } from "@/lib/first-launch"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
@@ -62,6 +64,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => tour.end())
   act(() => root.unmount())
+  island.reset()
   stopMic()
   host.remove()
   top.remove()
@@ -86,5 +89,40 @@ describe("Start tour in Settings Help", () => {
     expect(useTour.getState().steps).not.toBeNull()
     expect(useSetup.getState().choosingMic).toBe(false)
     expect(calls).toContain("stop_mic_check")
+  })
+
+  it("never Takes on the next Enter or Space after the tour ends on its own, started by keyboard", async () => {
+    const settings = top.appendChild(document.createElement("button"))
+    settings.dataset.tour = "settings"
+    settings.textContent = "Settings"
+    const cued = { reference: "John 3:16", segments: [] }
+    useBroadcastStore.setState({ preview: cued })
+    const stopKeys = startKeymap()
+    try {
+      act(() => root.render(<HelpSection />))
+      const start = [...host.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Start tour"),
+      )!
+      // A button pressed with Enter or Space clicks with detail 0.
+      await act(async () => {
+        start.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }))
+        await new Promise((r) => requestAnimationFrame(() => r(null)))
+      })
+      expect(useTour.getState().steps).not.toBeNull()
+
+      // The mic drops mid-tour, so the island warns and the tour ends.
+      act(() => island.setProblem({ title: "Mic lost", detail: "Check the cable." }))
+      expect(useTour.getState().steps).toBeNull()
+      expect(document.activeElement).toBe(settings)
+      for (const init of [{ key: "Enter" }, { key: " ", code: "Space" }]) {
+        act(() => {
+          settings.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...init }))
+        })
+      }
+      expect(useBroadcastStore.getState().program).toBeNull()
+    } finally {
+      stopKeys()
+      settings.remove()
+    }
   })
 })
