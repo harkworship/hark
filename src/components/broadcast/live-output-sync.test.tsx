@@ -338,6 +338,22 @@ describe("program video and output player together", () => {
     expect(play().mock.contexts).toContain(player)
   })
 
+  it("keeps a held last frame paused when the volume changes", async () => {
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "hold", outPoint: 9 }))
+    await deliver()
+    const player = output()
+    player.dispatchEvent(new Event("playing"))
+    set(player, { paused: false })
+    player.currentTime = 9
+    player.dispatchEvent(new Event("timeupdate"))
+    set(player, { paused: true })
+
+    play().mockClear()
+    useBroadcastStore.getState().setProgramMedia({ volume: 0.5 })
+    await deliver()
+    expect(play().mock.contexts).not.toContain(player)
+  })
+
   it("keeps a held last frame paused when the operator paused before seeking back", async () => {
     useBroadcastStore.getState().setProgram(null, clip({ onEnd: "hold", outPoint: 9 }))
     await deliver()
