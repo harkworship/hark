@@ -34,6 +34,20 @@ impl BibleDb {
         }
     }
 
+    /// The verse with this id, read in `translation_id`. Embedding hits name a
+    /// verse by its id in the translation it was indexed in, so this gives the
+    /// same reference in the translation on screen. None when that
+    /// translation lacks the verse.
+    pub fn get_verse_in(&self, id: i64, translation_id: i64) -> Result<Option<Verse>, BibleError> {
+        let Some(v) = self.get_verse_by_id(id)? else {
+            return Ok(None);
+        };
+        if v.translation_id == translation_id {
+            return Ok(Some(v));
+        }
+        self.get_verse(translation_id, v.book_number, v.chapter, v.verse)
+    }
+
     pub fn get_verse(
         &self,
         translation_id: i64,

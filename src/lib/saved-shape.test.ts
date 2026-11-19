@@ -26,6 +26,17 @@ describe("saved shape checks", () => {
     ).toBe(false)
   })
 
+  it("rejects a theme background with a bad gradient stop", () => {
+    const theme = structuredClone(BUILTIN_THEMES[0])
+    const withStops = (stops: unknown[]) => ({
+      ...theme,
+      background: { ...theme.background, gradient: { type: "linear", angle: 90, stops } },
+    })
+    expect(isBroadcastTheme(withStops([{ position: 0, color: "#000" }]))).toBe(true)
+    expect(isBroadcastTheme(withStops([null]))).toBe(false)
+    expect(isBroadcastTheme(withStops([{ position: 0 }]))).toBe(false)
+  })
+
   it("rejects a deck with a gradient stop the shape view cannot read", () => {
     const deck = structuredClone(SAMPLE_PRESENTATION) as Presentation
     const withStops = (stops: unknown[]) => ({

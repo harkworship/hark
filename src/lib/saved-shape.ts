@@ -114,6 +114,7 @@ export const isBroadcastTheme = (x: unknown): boolean =>
   isSize(x.resolution.width) &&
   isSize(x.resolution.height) &&
   isObject(x.background) &&
+  optional(x.background.gradient, isGradient) &&
   isObject(x.textBox) &&
   isObject(x.verseText) &&
   isObject(x.verseNumbers) &&

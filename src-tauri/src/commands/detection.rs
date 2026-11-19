@@ -214,7 +214,8 @@ pub fn semantic_search(
         .into_iter()
         .filter_map(|(verse_id, similarity)| {
             if let Some(ref db) = app_state.bible_db {
-                if let Ok(Some(v)) = db.get_verse_by_id(verse_id) {
+                // Read each hit in the active translation, as the BM25 hits below are.
+                if let Ok(Some(v)) = db.get_verse_in(verse_id, app_state.active_translation_id) {
                     return Some(SemanticSearchResult {
                         verse_ref: format!("{} {}:{}", v.book_name, v.chapter, v.verse),
                         verse_text: v.text,
