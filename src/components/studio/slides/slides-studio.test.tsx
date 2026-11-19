@@ -586,6 +586,18 @@ describe("SlidesStudio", () => {
         expect(disk.writes).toBe(writes + 1)
       })
 
+      it("saves a new deck as it opens, and says Saving until it is on disk", async () => {
+        act(() => usePresentationStore.setState({ isEditorOpen: false, draft: null }))
+        const release = hold()
+        act(() => openDeck())
+        const id = ps().draft!.id
+        expect(ps().items.some((p) => p.id === id)).toBe(true)
+        expect(saveLabel()).toBe("Saving")
+        await release()
+        expect(saveLabel()).toBe("All changes saved")
+        expect(onDisk()).toBeDefined()
+      })
+
       it("says not saved when the write fails", async () => {
         disk.fail = true
         nudge()
@@ -725,6 +737,23 @@ describe("SlidesStudio", () => {
   })
 
   describe("focus", () => {
+    it("lands on the canvas when the studio opens from a button outside it", () => {
+      act(() => usePresentationStore.setState({ isEditorOpen: false, draft: null }))
+      const opener = document.createElement("button")
+      document.body.appendChild(opener)
+      try {
+        act(() => opener.focus())
+        act(() => openDeck())
+        expect(document.activeElement).toBe(canvas())
+        act(() => ps().setSelection([shape().id]))
+        const { x } = shape()
+        key(document.activeElement!, "ArrowRight")
+        expect(shape().x).toBe(x + 1)
+      } finally {
+        opener.remove()
+      }
+    })
+
     it("lands on the canvas after deleting from the More menu", async () => {
       const c = focusCanvas()
       key(c, "Tab")
@@ -854,6 +883,76 @@ describe("SlidesStudio", () => {
       expect(shape().x).toBe(x + 1)
       // The hint row no longer offers typing keys.
       expect(studio().querySelector("[data-hint-row]")!.textContent).not.toContain("Stop typing")
+    })
+
+    describe("once focus has passed through a side panel", () => {
+      const hints = () => studio().querySelector("[data-hint-row]")!.textContent
+      const editors = () => all("textbox", "Text box. Esc to finish.")
+      /** A real click: the control takes focus, then the click lands. */
+      function press(el: HTMLElement) {
+        act(() => el.focus())
+        click(el)
+      }
+      /** Type in the box, open Position and put focus in its X field. */
+      function typeThenX() {
+        const before = structuredClone(text()!)
+        startTyping()
+        click(get("button", "Position"))
+        act(() => document.querySelector<HTMLInputElement>('input[aria-label="X"]')!.focus())
+        expect(studioUi.get().editingTextId).toBe(before.id)
+        return before
+      }
+
+      it("Undo on the top bar ends the edit, so the box shows the old text", () => {
+        const before = typeThenX()
+        press(get("button", "Undo"))
+        expect(text()).toEqual(before)
+        expect(studioUi.get().editingTextId).toBeNull()
+        expect(editors()).toHaveLength(0)
+        expect(hints()).not.toContain("Stop typing")
+      })
+
+      it("Ctrl Z on a panel button, then Esc, lands on the canvas and keeps the redo", async () => {
+        const before = typeThenX()
+        const close = get("button", "Close Position")
+        act(() => close.focus())
+        key(close, "z", { ctrlKey: true })
+        expect(text()).toEqual(before)
+        expect(studioUi.get().editingTextId).toBeNull()
+        key(close, "Escape")
+        await frames(3)
+        // Not the old box, which would write its typed text back on the next key.
+        expect(editors()).toHaveLength(0)
+        expect(document.activeElement).toBe(canvas())
+        expect(ps().past).toHaveLength(0)
+        expect(ps().future).toHaveLength(1)
+        key(canvas(), "y", { ctrlKey: true })
+        expect(text()).not.toEqual(before)
+        expect(ps().past).toHaveLength(1)
+      })
+
+      it("Elements > Add square ends the edit, and the square takes handles", () => {
+        typeThenX()
+        press(get("button", "Elements"))
+        press(get("button", "Add square"))
+        expect(studioUi.get().editingTextId).toBeNull()
+        const [picked] = ps().selectedIds
+        expect(els().find((e) => e.id === picked)?.type).toBe("shape")
+        expect(handles()).toBeGreaterThan(0)
+        expect(hints()).not.toContain("Stop typing")
+      })
+    })
+
+    it("Ctrl Z on the Position button while typing ends the edit with the old text", () => {
+      const before = structuredClone(text()!)
+      startTyping()
+      const position = get("button", "Position")
+      act(() => position.focus())
+      expect(studioUi.get().editingTextId).toBe(before.id)
+      key(position, "z", { ctrlKey: true })
+      expect(text()).toEqual(before)
+      expect(studioUi.get().editingTextId).toBeNull()
+      expect(all("textbox", "Text box. Esc to finish.")).toHaveLength(0)
     })
   })
 
@@ -1165,6 +1264,22 @@ describe("SlidesStudio", () => {
       expect(ps().future).toHaveLength(2)
     })
 
+    it("a text box opened, then deleted from More without typing, is one undo step", () => {
+      const c = focusCanvas()
+      const text = els().find((e) => e.type === "text")!
+      act(() => ps().setSelection([text.id]))
+      key(c, "Enter")
+      expect(studioUi.get().editingTextId).toBe(text.id)
+      const more = get("button", "More")
+      act(() => more.focus())
+      key(more, "Enter")
+      click(get("menuitem", /^Delete/))
+      expect(ps().past).toHaveLength(1)
+      key(canvas(), "z", { ctrlKey: true })
+      expect(els().find((e) => e.id === text.id)).toEqual(text)
+      expect(ps().past).toHaveLength(0)
+    })
+
     it("a text box with typing in it is one undo step", () => {
       const c = threeRedos()
       const text = els().find((e) => e.type === "text")!
@@ -1377,6 +1492,17 @@ describe("SlidesStudio", () => {
       key(c, "Enter")
       expect(studioUi.get().crop).not.toBeNull()
       key(c, "y", { ctrlKey: true })
+      expect(studioUi.get().crop).toBeNull()
+    })
+
+    it("Crop on the photo bar puts focus on the canvas, so Enter applies it", () => {
+      act(() => ps().addImage("photo.png", 1600, 900))
+      const crop = get("button", "Crop")
+      act(() => crop.focus())
+      click(crop)
+      expect(studioUi.get().crop).not.toBeNull()
+      expect(document.activeElement).toBe(canvas())
+      key(document.activeElement!, "Enter")
       expect(studioUi.get().crop).toBeNull()
     })
 

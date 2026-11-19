@@ -309,6 +309,21 @@ describe("sermon.present", () => {
       }
     })
 
+    it("a rolling refresh that adds a point before the live one keeps Program on it", () => {
+      const stop = bOnAir()
+      try {
+        const live = useScheduleStore.getState().liveSlideId
+        useSermonSummaryStore.getState().applyResult("a\n\nx\n\nb\n\nc", ["a", "x", "b", "c"], 0, 2)
+        sermon.present()
+        expect(onAir()).toBe("b")
+        expect(useScheduleStore.getState().liveSlideId).toBe(live)
+        scheduleActions.nextSlide()
+        expect(onAir()).toBe("c")
+      } finally {
+        stop()
+      }
+    })
+
     it("dropping the live point leaves Program alone, and Next airs the point after it", () => {
       const stop = bOnAir()
       try {

@@ -72,14 +72,31 @@ function joined(paragraphs: string[]): string {
 
 /**
  * Lay a rewrite over the points, keeping the operator's wording. A point they
- * edited keeps its place. If the rewrite came back shorter, their points go
- * on the end, so their words are never lost. A rewritten point keeps the id
- * of the point at its place.
+ * edited keeps its place and its id. If the rewrite came back shorter, their
+ * points go on the end, so their words are never lost.
+ *
+ * A rewritten point keeps the id of the old point with the same words, so a
+ * point that only moved keeps its slide. Words that are new, or that more than
+ * one point shares, take a new id. An id never passes to different words, so a
+ * point on air never changes under the room.
  */
 export function keepMine(rewrite: string[], old: Points): Points {
   const paragraphs = rewrite.map((p, i) => (old.mine[i] ? old.paragraphs[i]! : p))
   const mine = rewrite.map((_, i) => old.mine[i] === true)
-  const ids = rewrite.map((_, i) => old.ids[i] ?? newId())
+  const tally = (texts: string[], skip: boolean[]) => {
+    const n = new Map<string, number>()
+    texts.forEach((t, i) => skip[i] || n.set(t.trim(), (n.get(t.trim()) ?? 0) + 1))
+    return n
+  }
+  const before = tally(old.paragraphs, old.mine)
+  const after = tally(paragraphs, mine)
+  const idOf = new Map<string, string>()
+  old.paragraphs.forEach((t, i) => old.mine[i] || idOf.set(t.trim(), old.ids[i]!))
+  const ids = paragraphs.map((p, i) => {
+    if (mine[i]) return old.ids[i]!
+    const t = p.trim()
+    return before.get(t) === 1 && after.get(t) === 1 ? idOf.get(t)! : newId()
+  })
   for (let i = rewrite.length; i < old.paragraphs.length; i++) {
     if (!old.mine[i]) continue
     paragraphs.push(old.paragraphs[i]!)

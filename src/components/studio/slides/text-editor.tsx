@@ -9,7 +9,7 @@ import { effectiveParagraphs } from "@/lib/rich-text"
 import { buildHtml, serialize } from "@/lib/rich-text-dom"
 import { textEffectStyle } from "@/lib/element-look"
 import { usePresentationStore } from "@/stores/presentation-store"
-import { currentElements, focusCanvas, liveText, stopEditing } from "./actions"
+import { beforeTyping, currentElements, focusCanvas, liveText, stopEditing } from "./actions"
 import { studioUi } from "./studio-ui"
 
 export function TextEditor({ el, k }: { el: TextElement; k: number }) {
@@ -30,8 +30,8 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
       sel?.removeAllRanges()
       sel?.addRange(range)
 
-      // What the box last wrote back. Leaving a box untouched writes nothing,
-      // so it takes no undo step.
+      // What the box last wrote back. A box left as it was writes nothing, so
+      // it takes no undo step.
       let written = node.innerHTML
       const flush = () => {
         const cur = read()
@@ -42,6 +42,7 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
         // The box grows to fit what is typed, the way a page would.
         const need = Math.ceil(node.scrollHeight)
         if (need > cur.h + 1) patch.h = need
+        beforeTyping()
         usePresentationStore.getState().updateElement(cur.id, patch, false)
       }
       const readInline = () => {
@@ -107,20 +108,13 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
         focus: restore,
       }
 
-      const onBlur = (e: FocusEvent) => {
-        // Toolbar and side panel clicks keep the box open.
-        const to = e.relatedTarget as HTMLElement | null
-        if (to?.closest("[data-studio-keep-text]")) return
-        flush()
-        stopEditing()
-      }
+      // The studio ends the edit when focus lands outside the box and its
+      // toolbars and panels. See endEditOnFocus in slides-studio.tsx.
       node.addEventListener("input", flush)
-      node.addEventListener("blur", onBlur)
       document.addEventListener("selectionchange", remember)
       readInline()
       return () => {
         node.removeEventListener("input", flush)
-        node.removeEventListener("blur", onBlur)
         document.removeEventListener("selectionchange", remember)
         if (liveText.current) liveText.current = null
         // The box went (deleted, hidden, or off this slide) while it was open,
@@ -165,6 +159,7 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
   return (
     <div
       ref={attach}
+      data-studio-text-editor
       role="textbox"
       aria-multiline
       aria-label="Text box. Esc to finish."

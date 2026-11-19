@@ -204,10 +204,31 @@ describe("the operator's points", () => {
     store().addPoint("Last")
     const last = store().ids[2]
     expect([one, two, three]).not.toContain(last)
-    // A rewrite keeps ids by place, and a kept point of the operator's keeps its own.
-    store().applyResult("x", ["TWO"], 500, 2)
-    expect(store().paragraphs).toEqual(["TWO", "Third, mine", "Last"])
+    // A rewrite keeps the id of a point with the same words, and a kept point
+    // of the operator's keeps its own.
+    store().applyResult("x", ["two"], 500, 2)
+    expect(store().paragraphs).toEqual(["two", "Third, mine", "Last"])
     expect(store().ids).toEqual([two, three, last])
+  })
+
+  it("matches ids to points by their words, not their place", () => {
+    const [one, two, three] = store().ids
+    store().applyResult("x", ["one", "new", "two", "three"], 500, 2)
+    const ids = store().ids
+    expect([ids[0], ids[2], ids[3]]).toEqual([one, two, three])
+    expect([one, two, three]).not.toContain(ids[1])
+    // Reworded words take a new id rather than the old one at their place.
+    store().applyResult("x", ["one", "new", "Two, reworded", "three"], 700, 3)
+    expect(store().ids[2]).not.toBe(two)
+  })
+
+  it("gives words more than one point shares a new id", () => {
+    const [one, , three] = store().ids
+    store().applyResult("x", ["one", "one", "three"], 500, 2)
+    const ids = store().ids
+    expect(ids).not.toContain(one)
+    expect(ids[0]).not.toBe(ids[1])
+    expect(ids[2]).toBe(three)
   })
 
   it("will not undo over a rewrite that landed since", () => {

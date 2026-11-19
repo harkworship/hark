@@ -41,6 +41,9 @@ export function ProgramPanel() {
   // Lets ◀ ▶ step through a multi-slide item such as a song.
   const liveItem = useScheduleStore((s) => s.liveItem)
   const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
+  // A live slide the deck no longer shows leaves a gap, and Back airs the
+  // slide before it, which may sit at the cursor.
+  const backToGap = useScheduleStore((s) => s.liveGap?.before != null)
   const liveSlideCount =
     liveItem?.kind === "song"
       ? liveItem.sections.length
@@ -69,7 +72,7 @@ export function ProgramPanel() {
                 variant="outline"
                 size="icon-xs"
                 onClick={() => scheduleActions.liveAdvance(-1)}
-                disabled={liveSlideIndex <= 0 && programBuildStep <= 0}
+                disabled={liveSlideIndex <= 0 && !backToGap && programBuildStep <= 0}
                 title="Previous slide (PageUp)"
               >
                 <ChevronLeftIcon className="size-3.5" />

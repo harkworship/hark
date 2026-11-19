@@ -90,39 +90,48 @@ export function refocusIfLost() {
 }
 
 /**
- * The undo step a typing session opened, with the redo steps it cleared, so
- * a session that changed nothing can give both back.
+ * The undo step the open text box's typing took. Typing joins it while it is
+ * still the newest step.
  */
-let typing: { id: string; step: Presentation; future: Presentation[] } | null = null
-
-function elementIn(deck: Presentation, id: string): SlideElement | undefined {
-  for (const els of [deck.master.elements, ...deck.slides.map((x) => x.elements)]) {
-    const el = els.find((e) => e.id === id)
-    if (el) return el
-  }
-  return undefined
-}
+let typingStep: Presentation | undefined
 
 export function editText(id: string) {
   const el = currentElements().find((e) => e.id === id)
   if (!el || el.type !== "text" || el.locked) return
-  // One undo step for the whole typing session.
-  const { future } = ps()
-  ps().snapshot()
-  typing = { id, step: ps().past[ps().past.length - 1], future }
+  typingStep = undefined
   ps().setSelection([id])
   studioUi.set({ editingTextId: id })
 }
 
+/**
+ * The open text box calls this before it writes a change. The first change
+ * opens the typing's undo step, so a box left as it was takes no step. If
+ * anything else took a step since, the typing opens a new one.
+ */
+export function beforeTyping() {
+  const top = () => ps().past[ps().past.length - 1]
+  if (typingStep && top() === typingStep) return
+  ps().snapshot()
+  typingStep = top()
+}
+
 export function stopEditing() {
+  typingStep = undefined
   studioUi.set({ editingTextId: null, inline: null })
-  const t = typing
-  typing = null
-  const { past, draft } = ps()
-  // Nothing else took a step since, and the box is as it was: drop the empty step.
-  if (!t || !draft || past[past.length - 1] !== t.step) return
-  if (JSON.stringify(elementIn(draft, t.id)) !== JSON.stringify(elementIn(t.step, t.id))) return
-  usePresentationStore.setState({ past: past.slice(0, -1), future: t.future })
+}
+
+/**
+ * Undo and redo end any text edit first. The open box holds its own copy of
+ * the text, which would put the old text back on the next key.
+ */
+export function undo() {
+  if (studioUi.get().editingTextId) stopEditing()
+  ps().undo()
+}
+
+export function redo() {
+  if (studioUi.get().editingTextId) stopEditing()
+  ps().redo()
 }
 
 /**
@@ -290,6 +299,8 @@ export const act = {
       panel: null,
       editingTextId: null,
     })
+    // The crop keys work on the canvas, wherever the crop started.
+    focusCanvas()
   },
   applyCrop() {
     const crop = studioUi.get().crop
@@ -358,10 +369,10 @@ export function runCanvasCommand(cmd: CanvasCommand, repeat = false): boolean {
       act.paste()
       return true
     case "undo":
-      ps().undo()
+      undo()
       return true
     case "redo":
-      ps().redo()
+      redo()
       return true
     case "group":
       act.group()

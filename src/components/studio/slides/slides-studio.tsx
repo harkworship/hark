@@ -3,7 +3,12 @@
  * bar, the library rail and drawer, the stage with its floating toolbar and
  * page strip, and a side panel for deep settings.
  */
-import { useCallback, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
+import {
+  useCallback,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import {
   ImageIcon,
@@ -24,7 +29,7 @@ import { StudioSidePanel } from "./panels"
 import { StudioLibrary } from "./library"
 import { keepTemplate, leaveTemplate } from "./template-preview"
 import { PageStrip } from "./page-strip"
-import { act, refocusIfLost } from "./actions"
+import { act, redo, refocusIfLost, stopEditing, undo } from "./actions"
 import { SlideGrid } from "./grid"
 import { DeckPreview } from "./preview"
 import { useFirstSelectedType } from "./hooks"
@@ -63,6 +68,7 @@ function isTextField(t: EventTarget | null): boolean {
  * Runs while the studio is open and starts a pending save on close.
  */
 function startStudio(): () => void {
+  studioUi.reset()
   let timer: ReturnType<typeof setTimeout> | null = null
   // Bumped on every change, so a write that finishes late can't claim a newer change.
   let edits = 0
@@ -102,6 +108,13 @@ function startStudio(): () => void {
       timer = setTimeout(save, SAVE_AFTER_MS)
     }
   })
+  // A new deck goes into the library when the studio closes, even untouched,
+  // so it saves now and the bar says Saving until it is on disk.
+  const { draft, items } = ps()
+  if (draft && !items.some((p) => p.id === draft.id)) {
+    studioUi.set({ saveState: "saving" })
+    save()
+  }
   return () => {
     unsubDeck()
     if (timer) save()
@@ -163,11 +176,11 @@ function onStudioKey(e: ReactKeyboardEvent<HTMLDivElement>) {
   const ui = studioUi.get()
   if (mod && (key === "z" || e.code === "KeyZ")) {
     e.preventDefault()
-    if (e.shiftKey) ps().redo()
-    else ps().undo()
+    if (e.shiftKey) redo()
+    else undo()
   } else if (mod && (key === "y" || e.code === "KeyY")) {
     e.preventDefault()
-    ps().redo()
+    redo()
   } else if (mod && (key === "=" || key === "+")) {
     e.preventDefault()
     studioUi.set({ zoom: stepZoom(ui.zoom ?? ui.fitScale, 1) })
@@ -178,6 +191,25 @@ function onStudioKey(e: ReactKeyboardEvent<HTMLDivElement>) {
     e.preventDefault()
     studioUi.set({ zoom: null })
   }
+}
+
+/**
+ * A text edit lasts while focus stays in its box or in a toolbar, menu or
+ * panel marked to keep it. Focus that lands anywhere else in the studio ends
+ * it. React events reach here from menus in portals too.
+ */
+function endEditOnFocus(e: FocusEvent<HTMLDivElement>) {
+  if (!studioUi.get().editingTextId) return
+  const to = e.target as HTMLElement
+  if (to.closest("[data-studio-text-editor], [data-studio-keep-text]")) return
+  // When the focused control goes, such as a side panel closing, the dialog
+  // puts focus on itself from nowhere. That focus is lost, not moved, so it
+  // goes back to the box once the dialog is done with it.
+  if (to === e.currentTarget && !e.relatedTarget) {
+    refocusIfLost()
+    return
+  }
+  stopEditing()
 }
 
 type Hint = [string, string]
@@ -387,10 +419,9 @@ export function SlidesStudio() {
           data-studio-root
           aria-describedby={undefined}
           className="fixed inset-0 z-50 flex flex-col bg-canvas text-text outline-none"
-          onOpenAutoFocus={(e) => {
-            e.preventDefault()
-            studioUi.reset()
-          }}
+          // The canvas takes focus once it is measured. See attachPage in canvas.tsx.
+          onOpenAutoFocus={(e) => e.preventDefault()}
+          onFocusCapture={endEditOnFocus}
           onEscapeKeyDown={(e) => e.preventDefault()}
           onKeyDown={onStudioKey}
         >
@@ -402,8 +433,8 @@ export function SlidesStudio() {
             onBack={back}
             canUndo={canUndo}
             canRedo={canRedo}
-            onUndo={() => ps().undo()}
-            onRedo={() => ps().redo()}
+            onUndo={undo}
+            onRedo={redo}
             saveState={previewing ? "trial" : saveState}
             onPreview={() => setPlaying(true)}
             onDone={close}

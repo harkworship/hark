@@ -54,7 +54,6 @@ import {
   scaleText,
   select,
   SLIDE,
-  stopEditing,
 } from "./actions"
 import { elementMenu, emptyMenu } from "./menus"
 import { elementLabel, focusStops, withGroups } from "./ops"
@@ -199,11 +198,14 @@ export function SlidesCanvas() {
   const sizerH = Math.max(size.h, pageH + PAD * 2)
 
   const pageRef = useRef<HTMLDivElement>(null)
-  // The page appears once the stage is measured, which can be after the grid
-  // or a panel that held focus has gone. A focus left on nothing comes here.
+  // The page appears once the stage is measured: as the studio opens, with
+  // focus still on the button behind it that opened it, or after the grid or
+  // a panel that held focus has gone. Focus that is lost or outside the
+  // studio comes here.
   const attachPage = useCallback((node: HTMLDivElement | null) => {
     pageRef.current = node
-    if (node && focusLost()) node.focus({ preventScroll: true })
+    const outside = !document.activeElement?.closest("[data-studio-root]")
+    if (node && (outside || focusLost())) node.focus({ preventScroll: true })
   }, [])
   const nodes = useRef(new Map<string, HTMLDivElement>())
   const frameRef = useRef<HTMLDivElement>(null)
@@ -600,10 +602,6 @@ export function SlidesCanvas() {
               aria-roledescription="slide canvas"
               aria-label={`Slide canvas. ${elements.length} items. Arrows move, Tab picks the next item, Enter edits.`}
               onKeyDown={onKeyDown}
-              onFocus={(e) => {
-                // Focus on the canvas itself means typing is over, so the keys move the box.
-                if (e.target === e.currentTarget && studioUi.get().editingTextId) stopEditing()
-              }}
               className="absolute rounded-[4px] shadow-lifted outline-none focus-visible:shadow-focus"
               style={{
                 left: (sizerW - pageW) / 2,

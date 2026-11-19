@@ -219,6 +219,50 @@ describe("live deck edited in the Studio", () => {
       expect(onAir()).toBe("n1")
     })
 
+    it("the gap outlives later saves: delete the live s3, then s1 and s2, and Next airs s4", async () => {
+      await s3OnAir()
+      const [s1, s2, s3, s4] = DECK.slides
+      const s5 = slide("s5")
+      await act(async () => saveInStudio([s1, s2, s3, s4, s5]))
+      expect(onAir()).toBe("s3")
+      await act(async () => saveInStudio([s1, s2, s4, s5]))
+      await act(async () => saveInStudio([s4, s5]))
+      expect(tileText()).toEqual(["s4", "s5"])
+      await act(async () => scheduleActions.nextSlide())
+      expect(onAir()).toBe("s4")
+    })
+
+    it("the gap outlives later saves: delete the live s3, then s4, and Back airs s2", async () => {
+      await s3OnAir()
+      const [s1, s2, , s4] = DECK.slides
+      await act(async () => saveInStudio([s1, s2, s4]))
+      await act(async () => saveInStudio([s1, s2]))
+      await act(async () => scheduleActions.prevSlide())
+      expect(onAir()).toBe("s2")
+    })
+
+    it("Back after hiding the live s3 airs s2, the slide before it", async () => {
+      await s3OnAir()
+      const [s1, s2, s3, s4] = DECK.slides
+      await act(async () => saveInStudio([s1, s2, { ...s3, hidden: true }, s4]))
+      await act(async () => scheduleActions.prevSlide())
+      expect(onAir()).toBe("s2")
+    })
+
+    it("Back on the Program panel is open when the gap follows the first slide", async () => {
+      usePresentationStore.getState().upsert(DECK)
+      useScheduleStore.getState().addPresentation(DECK)
+      scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+      scheduleActions.selectSlide(1)
+      await act(async () => root.render(<ProgramPanel />))
+      const [s1, s2, s3, s4] = DECK.slides
+      await act(async () => saveInStudio([s1, { ...s2, hidden: true }, s3, s4]))
+      const back = host.querySelector<HTMLButtonElement>('button[title^="Previous slide"]')!
+      expect(back.disabled).toBe(false)
+      await act(async () => back.click())
+      expect(onAir()).toBe("s1")
+    })
+
     it("hiding one slide before the live s3 keeps s3 live and red", async () => {
       await s3OnAir()
       const [s1, s2, s3, s4] = DECK.slides
