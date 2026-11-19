@@ -2,14 +2,16 @@
  * The library drawers: Looks, Text, Background, Brand and Layers. The Song
  * designer adds Layouts and Sections from ./song-drawers.
  */
-import { useMemo, useState } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import {
   ArrowDownIcon,
   ArrowUpIcon,
   CheckIcon,
+  EllipsisIcon,
   EyeIcon,
   EyeOffIcon,
   FilmIcon,
+  FolderOpenIcon,
   ImagePlusIcon,
   LockIcon,
   LockOpenIcon,
@@ -34,15 +36,7 @@ import { SliderRow, SwitchRow } from "../fields"
 import { ColourPicker } from "../colour-picker"
 import { DEFAULT_SWATCHES } from "../colour"
 import { themeUi, useThemeUi, type ThemeTab } from "./studio-ui"
-import {
-  applyLook,
-  applySongLook,
-  matchingLook,
-  ownLooks,
-  STOCK_LOOKS,
-  type Look,
-  type LookFeel,
-} from "./looks"
+import { draftLookKey, lookKey, ownLooks, STOCK_LOOKS, type Look, type LookFeel } from "./looks"
 import { SONG_LOOKS } from "./song-looks"
 import { LayoutsDrawer, SectionsDrawer, SongTextDrawer } from "./song-drawers"
 import { BUNDLED_FONTS, FONT_PAIRS } from "./fonts"
@@ -61,7 +55,10 @@ import {
   logoOf,
   placeLogo,
   addLabel,
+  askToLeave,
   hoverLook,
+  newTheme,
+  openTheme,
   removeOverlay,
   setBackground,
   setLayer,
@@ -98,7 +95,18 @@ const LOOK_CHIPS: { id: LookFeel | "all"; label: string }[] = [
 const tileVerse = (s: ReturnType<typeof themeUi.get>) =>
   s.mode === "song" ? s.samples[0].verse : SAMPLES[0].verse
 
-function LookTile({ look, on, trying }: { look: Look; on: boolean; trying: boolean }) {
+function LookTile({
+  look,
+  on,
+  trying,
+  menu,
+}: {
+  look: Look
+  on: boolean
+  trying: boolean
+  /** A menu button beside the name, for your own themes. */
+  menu?: ReactNode
+}) {
   const verse = useThemeUi(tileVerse)
   const song = useThemeUi((s) => s.mode === "song")
   // A song look tile shows one hymn line big enough to read, and its chorus line.
@@ -108,7 +116,7 @@ function LookTile({ look, on, trying }: { look: Look; on: boolean; trying: boole
     [song, look],
   )
   const picked = on || trying
-  return (
+  const tile = (
     <button
       type="button"
       aria-pressed={picked}
@@ -148,10 +156,77 @@ function LookTile({ look, on, trying }: { look: Look; on: boolean; trying: boole
           </span>
         )}
       </span>
-      <span className="text-[14px] leading-5 font-semibold text-text">{look.name}</span>
-      <span className="-mt-1.5 text-[13px] leading-5 text-text-2">{look.feel}</span>
+      <span className={cn("text-[14px] leading-5 font-semibold text-text", menu && "pr-9")}>
+        {look.name}
+      </span>
+      <span className={cn("-mt-1.5 text-[13px] leading-5 text-text-2", menu && "pr-9")}>
+        {look.feel}
+      </span>
     </button>
   )
+  if (!menu) return tile
+  return (
+    <div className="relative">
+      {tile}
+      <span className="absolute right-0 bottom-1">{menu}</span>
+    </div>
+  )
+}
+
+/** Open, make the default or delete one of your own themes. */
+function OwnThemeMenu({ look }: { look: Look }) {
+  const song = useThemeUi((s) => s.mode === "song")
+  const kind = song ? "song" : "scripture"
+  return (
+    <StudioMenu
+      align="end"
+      onOpenChange={menuOpen}
+      trigger={
+        <button
+          type="button"
+          aria-label={`${look.name} options`}
+          className="flex size-8 items-center justify-center rounded-full text-text-2 outline-none hover:bg-control-hover hover:text-text focus-visible:shadow-focus"
+        >
+          <EllipsisIcon className="size-4" aria-hidden />
+        </button>
+      }
+      spec={() => {
+        const s = useBroadcastStore.getState()
+        const isDefault = (song ? s.songThemeId : s.scriptureThemeId) === look.id
+        return [
+          {
+            label: "Open in the studio",
+            icon: FolderOpenIcon,
+            onSelect: () => askToLeave(() => openTheme(look.id)),
+          },
+          {
+            label: song ? "Use for all hymns" : "Use for Scripture",
+            checked: isDefault,
+            onSelect: () => !isDefault && s.setDefaultTheme(kind, look.id),
+          },
+          "separator",
+          {
+            label: "Delete theme",
+            icon: Trash2Icon,
+            onSelect: () => themeUi.set({ deleting: look.id }),
+          },
+        ]
+      }}
+    />
+  )
+}
+
+/** The look the draft wears, as an id. Each look's key is made once per list. */
+function useCurrentLook(looks: Look[], song: boolean): string | null {
+  const keys = useMemo(
+    () => looks.map((l) => [l.id, lookKey(l.source, song)] as const),
+    [looks, song],
+  )
+  return useBroadcastStore((s) => {
+    if (!s.draftTheme) return null
+    const key = draftLookKey(s.draftTheme, song)
+    return keys.find(([, k]) => k === key)?.[0] ?? null
+  })
 }
 
 function LooksDrawer() {
@@ -164,18 +239,13 @@ function LooksDrawer() {
   const stock = song ? SONG_LOOKS : STOCK_LOOKS
   const own = useMemo(() => ownLooks(themes, editingId), [themes, editingId])
   const all = useMemo(() => [...own, ...stock], [own, stock])
-  const apply = song ? applySongLook : applyLook
-  const current = useBroadcastStore((s) =>
-    s.draftTheme ? matchingLook(s.draftTheme, all, apply) : null,
-  )
+  const current = useCurrentLook(all, song)
   const q = query.trim().toLowerCase()
   const keep = (l: Look) =>
     (!q || `${l.name} ${l.feel}`.toLowerCase().includes(q)) &&
     (chip === "all" || l.tags.includes(chip))
-  const groups = [
-    { title: "Your themes", looks: own.filter(keep) },
-    { title: song ? "Song looks" : "All looks", looks: stock.filter(keep) },
-  ]
+  const mine = own.filter(keep)
+  const theirs = stock.filter(keep)
   return (
     <>
       {song && (
@@ -201,18 +271,45 @@ function LooksDrawer() {
           </Chip>
         ))}
       </div>
-      {groups
-        .filter((g) => g.looks.length > 0)
-        .map((g) => (
-          <Section key={g.title} title={g.title}>
-            <div className="grid grid-cols-2 gap-x-3 gap-y-4">
-              {g.looks.map((l) => (
-                <LookTile key={l.id} look={l} on={l.id === current} trying={l.id === trialId} />
-              ))}
-            </div>
-          </Section>
-        ))}
-      {groups.every((g) => g.looks.length === 0) && <Helper>No look matches.</Helper>}
+      <Section
+        title="Your themes"
+        action={
+          <Button variant="secondary" size="sm" onClick={newTheme}>
+            <PlusIcon />
+            New theme
+          </Button>
+        }
+      >
+        {mine.length > 0 ? (
+          <div className="grid grid-cols-2 gap-x-3 gap-y-4">
+            {mine.map((l) => (
+              <LookTile
+                key={l.id}
+                look={l}
+                on={l.id === current}
+                trying={l.id === trialId}
+                menu={<OwnThemeMenu look={l} />}
+              />
+            ))}
+          </div>
+        ) : (
+          <Helper>
+            {own.length > 0
+              ? "None of your themes match."
+              : "New theme saves a copy of this look as your own."}
+          </Helper>
+        )}
+      </Section>
+      {theirs.length > 0 && (
+        <Section title={song ? "Song looks" : "All looks"}>
+          <div className="grid grid-cols-2 gap-x-3 gap-y-4">
+            {theirs.map((l) => (
+              <LookTile key={l.id} look={l} on={l.id === current} trying={l.id === trialId} />
+            ))}
+          </div>
+        </Section>
+      )}
+      {mine.length === 0 && theirs.length === 0 && <Helper>No look matches.</Helper>}
     </>
   )
 }
@@ -730,16 +827,51 @@ interface LayerRow {
   id: string
   /** The key in theme.layers. */
   layer: string
-  sel: string
+  /** What a click on the row picks, or null for a row that can't be picked. */
+  sel: string | null
   name: string
   fixed?: boolean
+  /** Set on the logo row: true when it sits in front of the words. */
+  front?: boolean
+  /** A shape or a second picture from an older theme. It can be hidden or removed. */
+  extra?: boolean
+}
+
+const SHAPE_NAMES = { rect: "Rectangle", ellipse: "Ellipse", line: "Line" } as const
+
+/** Rows for the overlays that are not the logo, top first, numbered when names repeat. */
+function extraRows(t: BroadcastTheme, logoId: string | null): { row: LayerRow; front: boolean }[] {
+  const others = (t.overlays ?? []).filter((o) => o.id !== logoId)
+  const seen = new Map<string, number>()
+  return [...others]
+    .sort((a, b) => b.zIndex - a.zIndex)
+    .map((o) => {
+      const base = o.type === "shape" ? SHAPE_NAMES[o.shape] : "Picture"
+      const n = (seen.get(base) ?? 0) + 1
+      seen.set(base, n)
+      const count = others.filter((x) =>
+        x.type === "shape" ? SHAPE_NAMES[x.shape] === base : base === "Picture",
+      ).length
+      return {
+        row: {
+          id: o.id,
+          layer: o.id,
+          sel: null,
+          name: count > 1 ? `${base} ${n}` : base,
+          extra: true,
+        },
+        front: o.layer === "front",
+      }
+    })
 }
 
 function layerRows(t: BroadcastTheme, song: boolean): LayerRow[] {
   const logo = logoOf(t)
+  const front = logo?.layer !== "behind"
   const logoRow: LayerRow[] = logo
-    ? [{ id: "logo", layer: logo.id, sel: "logo", name: "Logo" }]
+    ? [{ id: "logo", layer: logo.id, sel: "logo", name: "Logo", front }]
     : []
+  const extras = extraRows(t, logo?.id ?? null)
   const words: LayerRow[] = [
     ...(t.label
       ? [{ id: "label", layer: "label", sel: "label", name: t.label.text || "Label", fixed: true }]
@@ -763,29 +895,60 @@ function layerRows(t: BroadcastTheme, song: boolean): LayerRow[] {
     { id: "shade", layer: "shade", sel: "shade", name: "Shade" },
     { id: "background", layer: "background", sel: "background", name: "Background" },
   ]
-  // A logo behind the words still sits over the shade, as the output draws it.
-  return logo?.layer === "behind"
-    ? [...words, ...logoRow, ...under]
-    : [...logoRow, ...words, ...under]
+  // Overlays behind the words still sit over the shade, as the output draws them.
+  return [
+    ...(front ? logoRow : []),
+    ...extras.filter((e) => e.front).map((e) => e.row),
+    ...words,
+    ...(front ? [] : logoRow),
+    ...extras.filter((e) => !e.front).map((e) => e.row),
+    ...under,
+  ]
 }
 
+/**
+ * What the layer rows show, as a string. A drag moves an overlay or the label
+ * without changing it, so the drawer does not render on each pointer move.
+ */
+function rowsSignature(t: BroadcastTheme): string {
+  return JSON.stringify([
+    (t.overlays ?? []).map((o) => [
+      o.id,
+      o.type,
+      o.type === "shape" ? o.shape : (o.role ?? ""),
+      o.layer,
+      o.zIndex,
+    ]),
+    t.label ? t.label.text : null,
+  ])
+}
+
+const ROW_BUTTON =
+  "flex size-9 items-center justify-center rounded-full text-text-2 outline-none hover:bg-control-hover focus-visible:shadow-focus"
+
 function LayersDrawer() {
-  const theme = useBroadcastStore((s) => s.draftTheme)
+  const signature = useBroadcastStore((s) => (s.draftTheme ? rowsSignature(s.draftTheme) : null))
+  const states = useBroadcastStore((s) => s.draftTheme?.layers)
+  const logoOpacity = useBroadcastStore((s) => logoOf(s.draftTheme)?.opacity ?? null)
   const sel = useThemeUi((s) => s.sel)
   const song = useThemeUi((s) => s.mode === "song")
-  if (!theme) return null
-  const rows = layerRows(theme, song)
-  const logo = logoOf(theme)
-  const hidden = rows.filter((r) => theme.layers?.[r.layer]?.hidden)
+  const rows = useMemo(() => {
+    const t = draft()
+    return signature && t ? layerRows(t, song) : []
+  }, [signature, song])
+  if (!signature) return null
+  const logoRow = rows.find((r) => r.id === "logo")
+  const hidden = rows.filter((r) => states?.[r.layer]?.hidden)
   return (
     <>
       <p className="text-[13px] text-text-2">
         Top sits in front. The logo can go in front of the words or behind them.
       </p>
       <ul className="mt-3 flex flex-col gap-1.5" aria-label="Layers">
-        {rows.map((r, i) => {
-          const state = theme.layers?.[r.layer] ?? {}
-          const on = sel === r.sel
+        {rows.map((r) => {
+          const state = states?.[r.layer] ?? {}
+          const on = r.sel !== null && sel === r.sel
+          const moveLabel = r.front ? "Move behind the words" : "Move in front of the words"
           return (
             <li
               key={r.id}
@@ -795,28 +958,32 @@ function LayersDrawer() {
                 state.hidden && "opacity-60",
               )}
             >
-              <button
-                type="button"
-                aria-pressed={on}
-                onClick={() => themeUi.set({ sel: r.sel })}
-                className="flex h-12 min-w-0 flex-1 items-center rounded-[12px] px-3 text-left text-[14px] text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
-              >
-                <span className="truncate">{r.name}</span>
-                {state.locked && (
-                  <LockIcon className="ml-2 size-3.5 text-text-3" aria-label="Locked" />
-                )}
-              </button>
-              {r.id === "logo" && logo && (
-                <Tip label={i === 0 ? "Move behind the words" : "Move in front of the words"}>
+              {r.sel !== null ? (
+                <button
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => themeUi.set({ sel: r.sel })}
+                  className="flex h-12 min-w-0 flex-1 items-center rounded-[12px] px-3 text-left text-[14px] text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
+                >
+                  <span className="truncate">{r.name}</span>
+                  {state.locked && (
+                    <LockIcon className="ml-2 size-3.5 text-text-3" aria-label="Locked" />
+                  )}
+                </button>
+              ) : (
+                <span className="flex h-12 min-w-0 flex-1 items-center px-3 text-[14px] text-text">
+                  <span className="truncate">{r.name}</span>
+                </span>
+              )}
+              {r.id === "logo" && (
+                <Tip label={moveLabel}>
                   <button
                     type="button"
-                    aria-label={i === 0 ? "Move behind the words" : "Move in front of the words"}
-                    onClick={() =>
-                      updateOverlay(logo.id, { layer: logo.layer === "front" ? "behind" : "front" })
-                    }
-                    className="flex size-9 items-center justify-center rounded-full text-text-2 outline-none hover:bg-control-hover focus-visible:shadow-focus"
+                    aria-label={moveLabel}
+                    onClick={() => updateOverlay(r.layer, { layer: r.front ? "behind" : "front" })}
+                    className={ROW_BUTTON}
                   >
-                    {i === 0 ? (
+                    {r.front ? (
                       <ArrowDownIcon className="size-4" />
                     ) : (
                       <ArrowUpIcon className="size-4" />
@@ -829,7 +996,7 @@ function LayersDrawer() {
                   type="button"
                   aria-label={state.hidden ? `Show ${r.name}` : `Hide ${r.name}`}
                   onClick={() => setLayer(r.layer, { hidden: !state.hidden })}
-                  className="flex size-9 items-center justify-center rounded-full text-text-2 outline-none hover:bg-control-hover focus-visible:shadow-focus"
+                  className={ROW_BUTTON}
                 >
                   {state.hidden ? (
                     <EyeOffIcon className="size-4" />
@@ -838,28 +1005,30 @@ function LayersDrawer() {
                   )}
                 </button>
               </Tip>
-              <Tip label={state.locked ? `Unlock ${r.name}` : `Lock ${r.name}`}>
-                <button
-                  type="button"
-                  aria-label={state.locked ? `Unlock ${r.name}` : `Lock ${r.name}`}
-                  aria-pressed={!!state.locked}
-                  onClick={() => setLayer(r.layer, { locked: !state.locked })}
-                  className="flex size-9 items-center justify-center rounded-full text-text-2 outline-none hover:bg-control-hover focus-visible:shadow-focus"
-                >
-                  {state.locked ? (
-                    <LockIcon className="size-4" />
-                  ) : (
-                    <LockOpenIcon className="size-4" />
-                  )}
-                </button>
-              </Tip>
-              {r.id === "logo" && logo && (
-                <Tip label="Remove logo">
+              {!r.extra && (
+                <Tip label={state.locked ? `Unlock ${r.name}` : `Lock ${r.name}`}>
                   <button
                     type="button"
-                    aria-label="Remove logo"
-                    onClick={() => removeOverlay(logo.id)}
-                    className="flex size-9 items-center justify-center rounded-full text-text-2 outline-none hover:bg-control-hover focus-visible:shadow-focus"
+                    aria-label={state.locked ? `Unlock ${r.name}` : `Lock ${r.name}`}
+                    aria-pressed={!!state.locked}
+                    onClick={() => setLayer(r.layer, { locked: !state.locked })}
+                    className={ROW_BUTTON}
+                  >
+                    {state.locked ? (
+                      <LockIcon className="size-4" />
+                    ) : (
+                      <LockOpenIcon className="size-4" />
+                    )}
+                  </button>
+                </Tip>
+              )}
+              {(r.id === "logo" || r.extra) && (
+                <Tip label={`Remove ${r.id === "logo" ? "logo" : r.name}`}>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${r.id === "logo" ? "logo" : r.name}`}
+                    onClick={() => removeOverlay(r.layer)}
+                    className={ROW_BUTTON}
                   >
                     <Trash2Icon className="size-4" />
                   </button>
@@ -890,15 +1059,15 @@ function LayersDrawer() {
           </>
         )}
       </div>
-      {logo && (
+      {logoRow && logoOpacity !== null && (
         <SliderRow
           label="Logo see-through"
-          value={Math.round((1 - logo.opacity) * 100)}
+          value={Math.round((1 - logoOpacity) * 100)}
           min={0}
           max={90}
           unit="%"
           onStart={step}
-          onChange={(v) => updateOverlay(logo.id, { opacity: 1 - v / 100 }, false)}
+          onChange={(v) => updateOverlay(logoRow.layer, { opacity: 1 - v / 100 }, false)}
         />
       )}
       {hidden.length > 0 && (

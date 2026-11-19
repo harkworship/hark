@@ -80,22 +80,56 @@ export function edit(recipe: (t: BroadcastTheme) => BroadcastTheme, record = tru
   bs().replaceDraft({ ...recipe(d), updatedAt: Date.now() })
 }
 
+/**
+ * A history step's look with the current draft's identity. Saving a built-in
+ * makes a copy with a new id, and a rename changes the name. Undo and redo
+ * change the look only, so they never undo either.
+ */
+function restoreLook(look: BroadcastTheme, d: BroadcastTheme): BroadcastTheme {
+  const same =
+    look.id === d.id &&
+    look.name === d.name &&
+    look.builtin === d.builtin &&
+    look.createdAt === d.createdAt
+  // The same object when nothing changes, so undoing back to the save is clean.
+  return same
+    ? look
+    : { ...look, id: d.id, name: d.name, builtin: d.builtin, createdAt: d.createdAt }
+}
+
 export function undo(): void {
+  // During a trial, undo only ends it. The draft under it stays as it is.
+  if (themeUi.get().trial) return leaveLook()
   const { past, future } = themeUi.get()
   const d = draft()
   const prev = past.at(-1)
   if (!d || !prev) return
   themeUi.set({ past: past.slice(0, -1), future: [d, ...future], brandApplied: false })
-  bs().replaceDraft(prev)
+  bs().replaceDraft(restoreLook(prev, d))
 }
 
 export function redo(): void {
+  leaveLook()
   const { past, future } = themeUi.get()
   const d = draft()
   const next = future[0]
   if (!d || !next) return
   themeUi.set({ past: [...past, d], future: future.slice(1), brandApplied: false })
-  bs().replaceDraft(next)
+  bs().replaceDraft(restoreLook(next, d))
+}
+
+/**
+ * Take an undo step for a drag, and a way to take it back. Esc on a drag puts
+ * the draft, the steps and the redo steps back as they were.
+ */
+export function stepForDrag(): () => void {
+  const d = draft()
+  const { past, future, brandApplied } = themeUi.get()
+  step()
+  return () => {
+    themeUi.set({ past, future, brandApplied })
+    if (d) bs().replaceDraft(d)
+  }
 }
 
 // Field helpers
@@ -472,6 +506,76 @@ export function isDirty(): boolean {
   return !!d && d !== themeUi.get().savedDraft
 }
 
+/** Run `go` now, or once the leave question is answered when there are unsaved changes. */
+export function askToLeave(go: () => void): void {
+  if (isDirty()) themeUi.set({ confirm: "leave", afterLeave: go })
+  else go()
+}
+
+/**
+ * Open a saved theme in the studio. Its defaults stay as they are. The
+ * history starts again, since its steps belong to the theme left behind.
+ */
+export function openTheme(id: string): void {
+  leaveLook()
+  unhoverLook()
+  stopPlay()
+  bs().startEditing(id)
+  themeUi.set({
+    savedDraft: draft(),
+    past: [],
+    future: [],
+    sel: null,
+    panel: null,
+    compare: false,
+    movePhoto: false,
+    brandApplied: false,
+  })
+  // An unsaved draft may have been on the output. Put the saved theme back.
+  bs().syncProgramToOutput()
+}
+
+/** A free name for a new theme: "New theme", then "New theme 2" and on. */
+function newThemeName(themes: readonly BroadcastTheme[]): string {
+  const taken = new Set(themes.map((t) => t.name))
+  let name = "New theme"
+  for (let n = 2; taken.has(name); n++) name = `New theme ${n}`
+  return name
+}
+
+/**
+ * Save a copy of the look on show as a new theme of your own, and open it.
+ * The copy takes the draft as it is now, unsaved changes and all.
+ */
+export function newTheme(): void {
+  const look = draft()
+  if (!look) return
+  leaveLook()
+  askToLeave(() => {
+    const now = Date.now()
+    const theme: BroadcastTheme = {
+      ...look,
+      id: crypto.randomUUID(),
+      name: newThemeName(bs().themes),
+      builtin: false,
+      pinned: false,
+      createdAt: now,
+      updatedAt: now,
+    }
+    bs().saveTheme(theme)
+    openTheme(theme.id)
+  })
+}
+
+/**
+ * Delete one of your themes. A default it held goes back to the first
+ * built-in theme. The theme open here has no tile, so it is never this one.
+ */
+export function deleteTheme(id: string): void {
+  themeUi.set({ deleting: null })
+  bs().deleteTheme(id)
+}
+
 /** Save the draft through the store. A look on trial is never saved. */
 export function save(): boolean {
   if (themeUi.get().trial || !draft()) return false
@@ -512,11 +616,20 @@ const readCache = new Map<string, HTMLImageElement>()
 export function measureAll(): void {
   const t = shown()
   if (!t) return
+  const { samples } = themeUi.get()
+  // The check draws the theme without its video, so a verdict would be about
+  // black, not the video. Say it was not checked instead.
+  if (t.background.type === "video") {
+    themeUi.set({ readability: samples.map(() => null), readSkipped: true })
+    return
+  }
   const ready = ensureThemeImages(t, readCache, () => scheduleMeasure())
   // An image still loading would read as black and pass. Wait for it.
   if (!ready) return
-  const { samples } = themeUi.get()
-  themeUi.set({ readability: samples.map((s) => measureReadability(t, s.verse, readCache)) })
+  themeUi.set({
+    readability: samples.map((s) => measureReadability(t, s.verse, readCache)),
+    readSkipped: false,
+  })
 }
 
 let measureTimer: ReturnType<typeof setTimeout> | null = null

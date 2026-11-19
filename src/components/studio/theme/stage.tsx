@@ -45,7 +45,7 @@ import {
   setLayer,
   setLayout,
   startPlay,
-  step,
+  stepForDrag,
   updateOverlay,
 } from "./actions"
 
@@ -238,7 +238,10 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
 /** The video behind the canvas, for a video background. */
 function StageVideo() {
   const theme = useThemeUi((s) => s.hover?.theme ?? s.trial?.theme) ?? null
-  const draftTheme = useBroadcastStore((s) => s.draftTheme)
+  // Only a video draft: a drag changes the draft on each move.
+  const draftTheme = useBroadcastStore((s) =>
+    s.draftTheme?.background.type === "video" ? s.draftTheme : null,
+  )
   const t = theme ?? draftTheme
   if (!t || t.background.type !== "video") return null
   return <ThemeVideoBackground theme={t} className="absolute inset-0" />
@@ -333,20 +336,19 @@ function startMove(e: ReactPointerEvent<HTMLElement>, id: string, k: number) {
   const x0 = e.clientX
   const y0 = e.clientY
   const start = m.at
-  let moved = false
+  let undoStep: (() => void) | null = null
   track(
     e.pointerId,
     (ev) => {
       const dx = (ev.clientX - x0) / k
       const dy = (ev.clientY - y0) / k
-      if (!moved && Math.hypot(dx * k, dy * k) < 3) return
-      if (!moved) step()
-      moved = true
+      if (!undoStep && Math.hypot(dx * k, dy * k) < 3) return
+      undoStep ??= stepForDrag()
       m.set(Math.round(start.x + dx), Math.round(start.y + dy), false)
     },
     (end) => {
-      // Esc puts it back where it was.
-      if (!end && moved) m.set(start.x, start.y, false)
+      // Esc puts it back where it was, with the undo and redo steps it had.
+      if (!end) undoStep?.()
     },
   )
 }
@@ -365,15 +367,14 @@ function startLogoResize(e: ReactPointerEvent<HTMLElement>, handle: Handle, k: n
   const start = { x: logo.x, y: logo.y, w: logo.w, h: logo.h }
   const x0 = e.clientX
   const y0 = e.clientY
-  let moved = false
+  let undoStep: (() => void) | null = null
   track(
     e.pointerId,
     (ev) => {
       const dx = (ev.clientX - x0) / k
       const dy = (ev.clientY - y0) / k
-      if (!moved && Math.hypot(dx * k, dy * k) < 3) return
-      if (!moved) step()
-      moved = true
+      if (!undoStep && Math.hypot(dx * k, dy * k) < 3) return
+      undoStep ??= stepForDrag()
       const b = resizeBox(start, handle, dx, dy, { keepAspect: ev.shiftKey, min: 24 })
       updateOverlay(
         logo.id,
@@ -382,7 +383,7 @@ function startLogoResize(e: ReactPointerEvent<HTMLElement>, handle: Handle, k: n
       )
     },
     (end) => {
-      if (!end && moved) updateOverlay(logo.id, start, false)
+      if (!end) undoStep?.()
     },
   )
 }

@@ -200,28 +200,43 @@ export function applySongLook(draft: BroadcastTheme, look: BroadcastTheme): Broa
   }
 }
 
-/** Visual fields that a look sets, for telling which look the draft wears. */
-function visualKey(t: BroadcastTheme): string {
+/**
+ * The fields a look sets, as a string, for telling which look the draft
+ * wears. A song look leaves the layout to the theme and brings its chorus
+ * style. A scripture look sets the layout and leaves the chorus alone.
+ */
+export function lookKey(t: BroadcastTheme, song: boolean): string {
   return JSON.stringify([
     t.background,
     t.textBox,
     t.verseText,
     t.verseNumbers,
     t.reference,
-    t.layout,
+    song ? null : t.layout,
     t.textEffect ?? null,
-    t.song?.chorus ?? null,
+    song ? (t.song?.chorus ?? null) : null,
   ])
 }
 
-type Apply = (draft: BroadcastTheme, look: BroadcastTheme) => BroadcastTheme
+let last: { fields: unknown[]; key: string } = { fields: [], key: "" }
 
-/** The id of the look the draft matches exactly, or null. */
-export function matchingLook(
-  draft: BroadcastTheme,
-  looks: Look[],
-  apply: Apply = applyLook,
-): string | null {
-  const key = visualKey(apply(draft, draft))
-  return looks.find((l) => visualKey(apply(draft, l.source)) === key)?.id ?? null
+/**
+ * `lookKey` for the draft. It is made again only when a field a look sets is
+ * a new object, so a drag that moves the logo or the label costs a few
+ * compares, not a string of the whole look.
+ */
+export function draftLookKey(t: BroadcastTheme, song: boolean): string {
+  const fields = [
+    song,
+    t.background,
+    t.textBox,
+    t.verseText,
+    t.verseNumbers,
+    t.reference,
+    song ? null : t.layout,
+    t.textEffect,
+    song ? t.song?.chorus : null,
+  ]
+  if (fields.some((f, i) => f !== last.fields[i])) last = { fields, key: lookKey(t, song) }
+  return last.key
 }

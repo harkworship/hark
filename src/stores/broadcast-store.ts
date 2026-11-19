@@ -272,7 +272,18 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
         ? s.themes.map((t) => (t.id === theme.id ? theme : t))
         : [...s.themes, theme],
     })),
-  deleteTheme: (id) => set((s) => ({ themes: s.themes.filter((t) => t.id !== id || t.builtin) })),
+  deleteTheme: (id) => {
+    const s = get()
+    if (!s.themes.some((t) => t.id === id && !t.builtin)) return
+    // A default that goes with the theme falls back to the first built-in.
+    const fallback = BUILTIN_THEMES[0].id
+    set({
+      themes: s.themes.filter((t) => t.id !== id),
+      ...(s.scriptureThemeId === id && { scriptureThemeId: fallback }),
+      ...(s.songThemeId === id && { songThemeId: fallback }),
+    })
+    get().syncProgramToOutput()
+  },
   renameTheme: (id, name) =>
     set((s) => ({
       themes: s.themes.map((t) =>

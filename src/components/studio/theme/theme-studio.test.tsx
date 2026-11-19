@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react"
+import { act, Profiler } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -831,5 +831,405 @@ describe("Theme Studio", () => {
     })
     await settle()
     expect(get("dialog", "Theme Designer")).toBeTruthy()
+  })
+
+  describe("undo keeps the theme it belongs to", () => {
+    const own = () => bs().themes.filter((t) => !t.builtin)
+
+    it("makes one copy of a built-in when undo comes between two saves", () => {
+      click(get("button", "Text"))
+      click(get("button", "Smaller"))
+      click(saveButton())
+      expect(own()).toHaveLength(1)
+      const copy = own()[0]
+      click(get("button", "Undo"))
+      // Undo changed the look, not which theme is open.
+      expect(d().id).toBe(copy.id)
+      expect(d().builtin).toBe(false)
+      click(saveButton())
+      expect(own()).toHaveLength(1)
+      expect(own()[0].reference.fontSize).toBe(BUILTIN_THEMES[0].reference.fontSize)
+      // Redo keeps it too.
+      click(get("button", "Redo"))
+      expect(d().id).toBe(copy.id)
+    })
+
+    it("keeps a new name through undo", () => {
+      click(get("button", "Text"))
+      click(get("button", "Smaller"))
+      click(get("button", /^Name: .*Rename$/))
+      const field = get("textbox", "Name") as HTMLInputElement
+      act(() => {
+        field.value = "Easter"
+      })
+      key(field, "Enter")
+      expect(d().name).toBe("Easter")
+      click(get("button", "Undo"))
+      expect(d().name).toBe("Easter")
+      expect(d().reference.fontSize).toBe(BUILTIN_THEMES[0].reference.fontSize)
+    })
+
+    it("ends a trial on Ctrl+Z and leaves the draft under it alone", () => {
+      click(get("button", "Text"))
+      click(get("button", "Smaller"))
+      const edited = d()
+      click(get("button", "Looks"))
+      click(lookTile("Parchment"))
+      expect(get("toolbar", "Look preview")).toBeTruthy()
+      key(slide(), "z", { ctrlKey: true })
+      expect(all("toolbar", "Look preview")).toHaveLength(0)
+      expect(themeUi.get().trial).toBeNull()
+      expect(d()).toBe(edited)
+      expect(themeUi.get().past.length).toBeGreaterThan(0)
+    })
+
+    it("puts the undo and redo steps back when Esc cancels a move", () => {
+      click(get("button", "Text"))
+      click(get("button", "Add a label"))
+      click(get("button", "Smaller"))
+      click(get("button", "Undo"))
+      const { past, future } = themeUi.get()
+      expect(future).toHaveLength(1)
+      const before = d()
+      const label = slide().querySelector<HTMLElement>('button[aria-label="Label"]')!
+      pointer(label, "pointerdown", { clientX: 100, clientY: 100 })
+      pointer(window, "pointermove", { clientX: 160, clientY: 100 })
+      expect(d().label!.x).not.toBe(before.label!.x)
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }))
+      })
+      expect(d()).toBe(before)
+      expect(themeUi.get().past).toBe(past)
+      expect(themeUi.get().future).toBe(future)
+      // Redo still has the step Esc would have wiped.
+      click(get("button", "Redo"))
+      expect(d().reference.fontSize).toBeLessThan(before.reference.fontSize)
+    })
+
+    it("puts the steps back when Esc cancels a logo resize", async () => {
+      picked.image = PHOTO
+      click(get("button", "Text"))
+      await act(async () => {
+        get("button", "Add the logo").click()
+        await Promise.resolve()
+      })
+      const before = d()
+      const { past, future } = themeUi.get()
+      const handle = document.querySelector("[data-handle=se]")!
+      pointer(handle, "pointerdown", { clientX: 100, clientY: 100 })
+      pointer(window, "pointermove", { clientX: 180, clientY: 110 })
+      expect(d()).not.toBe(before)
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }))
+      })
+      expect(d()).toBe(before)
+      expect(themeUi.get().past).toBe(past)
+      expect(themeUi.get().future).toBe(future)
+    })
+  })
+
+  describe("leave dialog", () => {
+    it("saves the draft under a trial on Save and leave", () => {
+      click(get("button", "Text"))
+      click(get("button", "Smaller"))
+      click(get("button", "Looks"))
+      click(lookTile("Parchment"))
+      click(get("button", "Back"))
+      click(get("button", "Save and leave"))
+      expect(bs().isDesignerOpen).toBe(false)
+      const saved = bs().themes.find((t) => !t.builtin)!
+      // The draft is saved, not the look that was on trial.
+      expect(saved.reference.fontSize).toBeLessThan(BUILTIN_THEMES[0].reference.fontSize)
+      expect(saved.background).toEqual(BUILTIN_THEMES[0].background)
+    })
+
+    it("is modal: focus stays in it and the studio behind is hidden", () => {
+      click(get("button", "Text"))
+      click(get("button", "Smaller"))
+      click(get("button", "Back"))
+      const dialog = get("alertdialog", /Save changes/)
+      expect(dialog.getAttribute("aria-modal")).toBe("true")
+      expect(document.activeElement).toBe(get("button", "Save and leave"))
+      // The studio is hidden from assistive tech while the question is up.
+      expect(studio().closest("[aria-hidden=true]")).not.toBeNull()
+      // Tab from the last button comes back to the first.
+      key(get("button", "Save and leave"), "Tab")
+      expect(document.activeElement).toBe(get("button", "Keep editing"))
+      key(get("button", "Keep editing"), "Tab", { shiftKey: true })
+      expect(document.activeElement).toBe(get("button", "Save and leave"))
+      // Focus can't be moved behind it.
+      const back = studio().querySelector<HTMLElement>('button[aria-label="Back"]')!
+      act(() => back.focus())
+      expect(dialog.contains(document.activeElement)).toBe(true)
+    })
+  })
+
+  describe("your themes", () => {
+    const own = { ...BUILTIN_THEMES[1], id: "own-1", name: "Sunday night", builtin: false }
+    beforeEach(() => {
+      act(() => useBroadcastStore.setState({ themes: [...BUILTIN_THEMES, own] }))
+    })
+    const menu = (name: string) => key(get("button", `${name} options`), "Enter")
+
+    it("opens one of your themes without making it the default", () => {
+      menu("Sunday night")
+      click(get("menuitem", "Open in the studio"))
+      expect(d().id).toBe("own-1")
+      expect(bs().editingThemeId).toBe("own-1")
+      expect(bs().scriptureThemeId).toBe(BUILTIN_THEMES[0].id)
+      expect(get("status", /All changes saved/)).toBeTruthy()
+      expect(studio().textContent).toContain("Not the default")
+      expect(themeUi.get().past).toEqual([])
+    })
+
+    it("asks first when there are unsaved changes", () => {
+      click(get("button", "Text"))
+      click(get("button", "Smaller"))
+      click(get("button", "Looks"))
+      menu("Sunday night")
+      click(get("menuitem", "Open in the studio"))
+      expect(d().id).toBe(BUILTIN_THEMES[0].id)
+      click(get("button", "Don't save"))
+      expect(d().id).toBe("own-1")
+    })
+
+    it("deletes one of your themes after asking, and a default falls back", () => {
+      act(() => bs().setDefaultTheme("scripture", "own-1"))
+      // Built-in looks have no menu, so they can't be deleted.
+      expect(all("button", /options$/).map(nameOf)).toEqual(["Sunday night options"])
+      menu("Sunday night")
+      click(get("menuitem", "Delete theme"))
+      const ask = get("alertdialog", /Delete Sunday night/)
+      expect(ask.textContent).toContain("first built-in theme takes its place")
+      click(get("button", "Keep it"))
+      expect(bs().themes.some((t) => t.id === "own-1")).toBe(true)
+
+      menu("Sunday night")
+      click(get("menuitem", "Delete theme"))
+      click(get("button", "Delete theme"))
+      expect(bs().themes.some((t) => t.id === "own-1")).toBe(false)
+      expect(bs().scriptureThemeId).toBe(BUILTIN_THEMES[0].id)
+      expect(all("button", /^Sunday night, /)).toHaveLength(0)
+      // The studio stays on the theme it had open.
+      expect(d().id).toBe(BUILTIN_THEMES[0].id)
+      expect(all("alertdialog", /./)).toHaveLength(0)
+    })
+
+    it("makes a new theme from the look on show", () => {
+      click(get("button", "New theme"))
+      const made = bs().themes.filter((t) => !t.builtin && t.id !== "own-1")
+      expect(made).toHaveLength(1)
+      expect(made[0].name).toBe("New theme")
+      expect(d().id).toBe(made[0].id)
+      expect(bs().scriptureThemeId).toBe(BUILTIN_THEMES[0].id)
+      click(get("button", "New theme"))
+      expect(d().name).toBe("New theme 2")
+      // The first one is now a tile, since the second is open.
+      expect(lookTile("New theme")).toBeTruthy()
+    })
+  })
+
+  it("says the readability check does not cover a video, and offers no fix", async () => {
+    click(get("button", "Background"))
+    click(get("button", "Colour #ffffff"))
+    await settle()
+    expect(get("status", /^Hard to read/)).toBeTruthy()
+    useVideo()
+    await settle()
+    expect(get("status", "Not checked · The readability check does not cover video")).toBeTruthy()
+    expect(all("button", "Darken photo")).toHaveLength(0)
+    expect(all("button", /hard to read$/)).toHaveLength(0)
+    expect(studio().textContent).not.toContain("hard-to-read")
+  })
+
+  it("lists shapes and pictures from older themes in Layers, to hide or remove", () => {
+    const base = { x: 10, y: 10, w: 100, h: 100, rotation: 0, opacity: 1, zIndex: 1 }
+    act(() =>
+      bs().updateDraft({
+        overlays: [
+          {
+            ...base,
+            id: "box",
+            type: "shape",
+            shape: "rect",
+            fill: "#ffffff",
+            stroke: "#000000",
+            strokeWidth: 0,
+            radius: 0,
+            layer: "behind",
+          },
+          {
+            ...base,
+            id: "pic",
+            type: "image",
+            src: PHOTO,
+            fit: "cover",
+            layer: "front",
+            zIndex: 2,
+          },
+          {
+            ...base,
+            id: "logo",
+            type: "image",
+            role: "logo",
+            src: PHOTO,
+            fit: "contain",
+            layer: "front",
+            zIndex: 3,
+          },
+        ],
+      }),
+    )
+    click(get("button", "Layers"))
+    const rows = [...document.querySelectorAll('ul[aria-label="Layers"] > li')].map(
+      (li) => li.querySelector("span.truncate")?.textContent,
+    )
+    // The logo, then the picture in front of the words; the shape behind them, over the shade.
+    expect(rows).toEqual([
+      "Logo",
+      "Picture",
+      "Reference",
+      "Verse text",
+      "Rectangle",
+      "Shade",
+      "Background",
+    ])
+    click(get("button", "Hide Rectangle"))
+    expect(d().layers?.box?.hidden).toBe(true)
+    click(get("button", "Remove Picture"))
+    expect(d().overlays!.map((o) => o.id)).toEqual(["box", "logo"])
+  })
+
+  describe("render cost", () => {
+    /** Wrap the studio in a Profiler and return a counter of its commits. */
+    function profile(): { n: number } {
+      const count = { n: 0 }
+      act(() =>
+        root.render(
+          <Profiler id="studio" onRender={() => count.n++}>
+            <TooltipProvider>
+              <ThemeDesigner />
+            </TooltipProvider>
+          </Profiler>,
+        ),
+      )
+      return count
+    }
+
+    /** Press on `el`, make the first move, then count commits over the rest. */
+    function commitsOverDrag(el: Element, count: { n: number }): number {
+      pointer(el, "pointerdown", { clientX: 100, clientY: 100 })
+      // The first move takes the undo step, which turns Undo on. That one renders.
+      pointer(window, "pointermove", { clientX: 104, clientY: 102 })
+      count.n = 0
+      for (let i = 2; i <= 6; i++)
+        pointer(window, "pointermove", { clientX: 100 + i * 8, clientY: 100 + i * 2 })
+      const n = count.n
+      pointer(window, "pointerup", { clientX: 148, clientY: 112 })
+      return n
+    }
+
+    it("renders nothing while the words move with Layers, Effects or Looks open", () => {
+      const count = profile()
+      const words = () => slide().querySelector('button[aria-label="Verse text"]')!
+      const before = d()
+      // A drawer and a panel never show together, so each gets its own drag.
+      click(get("button", "Layers"))
+      act(() => themeUi.set({ sel: "verse" }))
+      expect(document.querySelector('ul[aria-label="Layers"]')).not.toBeNull()
+      expect(commitsOverDrag(words(), count)).toBe(0)
+      expect(d()).not.toBe(before)
+
+      act(() => themeUi.set({ sel: "verse", panel: "effects" }))
+      expect(get("complementary", "Effects")).toBeTruthy()
+      expect(commitsOverDrag(words(), count)).toBe(0)
+
+      act(() => themeUi.set({ panel: null }))
+      click(get("button", "Looks"))
+      act(() => themeUi.set({ sel: "verse" }))
+      expect(get("region", "Looks")).toBeTruthy()
+      expect(commitsOverDrag(words(), count)).toBe(0)
+    })
+
+    it("renders nothing while the label or logo moves", async () => {
+      picked.image = PHOTO
+      click(get("button", "Text"))
+      click(get("button", "Add a label"))
+      await act(async () => {
+        get("button", "Add the logo").click()
+        await Promise.resolve()
+      })
+      const count = profile()
+      act(() => themeUi.set({ sel: "label" }))
+      expect(commitsOverDrag(slide().querySelector('button[aria-label="Label"]')!, count)).toBe(0)
+      act(() => themeUi.set({ sel: "logo" }))
+      expect(commitsOverDrag(slide().querySelector('button[aria-label="Logo"]')!, count)).toBe(0)
+      expect(commitsOverDrag(document.querySelector("[data-handle=se]")!, count)).toBe(0)
+    })
+
+    it("does not string every look on each move of the logo", async () => {
+      picked.image = PHOTO
+      click(get("button", "Text"))
+      await act(async () => {
+        get("button", "Add the logo").click()
+        await Promise.resolve()
+      })
+      click(get("button", "Looks"))
+      act(() => themeUi.set({ sel: "logo" }))
+      const logo = slide().querySelector('button[aria-label="Logo"]')!
+      pointer(logo, "pointerdown", { clientX: 100, clientY: 100 })
+      pointer(window, "pointermove", { clientX: 104, clientY: 102 })
+      const before = d()
+      const strings = vi.spyOn(JSON, "stringify")
+      for (let i = 2; i <= 6; i++)
+        pointer(window, "pointermove", { clientX: 100 + i * 8, clientY: 100 + i * 2 })
+      const n = strings.mock.calls.length
+      strings.mockRestore()
+      pointer(window, "pointerup", { clientX: 148, clientY: 112 })
+      expect(d()).not.toBe(before)
+      // The logo is not part of a look, so which look the draft wears is not worked out again.
+      expect(n).toBe(0)
+    })
+  })
+
+  describe("toolbar width", () => {
+    it("folds Position and Effects under 1200px, and Align under 640px, into More", () => {
+      click(get("button", "Text"))
+      act(() => themeUi.set({ sel: "verse" }))
+      const wide = document.querySelector("[data-folds=wide]")!
+      const mid = document.querySelector("[data-folds=mid]")!
+      expect(wide.className).toContain("@min-[1200px]/stage:flex")
+      expect(mid.className).toContain("@min-[640px]/stage:flex")
+      expect(wide.querySelector('[aria-label="Position"]')).not.toBeNull()
+      expect(wide.querySelector('[aria-label="Effects"]')).not.toBeNull()
+      expect(mid.querySelector('[aria-label="Align left"], [aria-label^="Align"]')).not.toBeNull()
+      // Spacing keeps its icon and drops its word when narrow.
+      const spacing = get("button", "Spacing")
+      expect(spacing.querySelector("svg")).not.toBeNull()
+      expect(spacing.querySelector("span")!.className).toContain("hidden")
+      // The top row drops its caption and the guide's words under 1200px.
+      const row = document.querySelector("[data-testid=stage-top-row]")!
+      expect(row.textContent).toContain("Main screen")
+      expect(row.querySelector("span")!.className).toMatch(/(^| )hidden( |$)/)
+
+      // jsdom lays nothing out, so every fold reads as folded and More holds them all.
+      key(get("button", "More options"), "Enter")
+      expect(get("menuitem", "Align")).toBeTruthy()
+      expect(get("menuitem", "Position")).toBeTruthy()
+      click(get("menuitem", "Effects"))
+      expect(get("complementary", "Effects")).toBeTruthy()
+    })
+
+    it("moves the words from the folded Position menu", () => {
+      act(() => themeUi.set({ sel: "verse" }))
+      const before = d().layout
+      key(get("button", "More options"), "Enter")
+      key(get("menuitem", "Position"), "ArrowRight")
+      const items = all("menuitem", /./).filter((el) => el.closest("[data-side]"))
+      expect(items.length).toBeGreaterThan(1)
+      const top = all("menuitem", /^Top/)[0]
+      click(top)
+      expect(d().layout).not.toEqual(before)
+    })
   })
 })

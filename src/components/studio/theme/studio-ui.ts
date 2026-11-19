@@ -81,6 +81,12 @@ interface ThemeStudioUi {
   sample: number
   /** Readability of each sample. Null when it can't be measured. */
   readability: (Readability | null)[]
+  /**
+   * True when the theme on show has a video background. The check reads a
+   * still drawing of the theme, which has no video frame, so it says it did
+   * not check rather than give a verdict.
+   */
+  readSkipped: boolean
   compare: boolean
   /** Where the Before and After split sits, 0 to 1 across the slide. */
   compareAt: number
@@ -92,7 +98,11 @@ interface ThemeStudioUi {
   savedDraft: BroadcastTheme | null
   past: BroadcastTheme[]
   future: BroadcastTheme[]
-  confirm: "save" | "leave" | null
+  confirm: "leave" | null
+  /** What to do once the leave question is answered: leave, switch kind or open another theme. */
+  afterLeave: (() => void) | null
+  /** The saved theme the delete question is about. */
+  deleting: string | null
   /** True while a menu or popover is open, so the hint row shows only Esc. */
   menuOpen: boolean
   /** The Play transition run, or null when it is not playing. */
@@ -120,6 +130,7 @@ const initial: ThemeStudioUi = {
   hover: null,
   sample: 0,
   readability: [null, null, null],
+  readSkipped: false,
   compare: false,
   compareAt: 0.4,
   edgeGuide: true,
@@ -129,6 +140,8 @@ const initial: ThemeStudioUi = {
   past: [],
   future: [],
   confirm: null,
+  afterLeave: null,
+  deleting: null,
   menuOpen: false,
   play: null,
   movePhoto: false,

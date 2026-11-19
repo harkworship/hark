@@ -4,7 +4,7 @@
  * and its toolbar, the side panels, the hint row and the readability line.
  * The Song designer adds a page strip of the hymn's slides.
  */
-import { useCallback, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react"
+import { useCallback, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import {
@@ -19,6 +19,7 @@ import {
   PaletteIcon,
   PlayIcon,
   PlusIcon,
+  ScanIcon,
   SparklesIcon,
   TypeIcon,
 } from "lucide-react"
@@ -31,7 +32,7 @@ import { cn } from "@/lib/utils"
 import type { SongSummary } from "@/types"
 import { hydrateBrandKit } from "@/stores/brand-store"
 import { usePresentationStore } from "@/stores/presentation-store"
-import { Chip, HintRow, StudioMenu, StudioRail, StudioTopBar, type RailTab } from "../shell"
+import { Chip, HintRow, StudioMenu, StudioRail, StudioTopBar, Tip, type RailTab } from "../shell"
 import { stepZoom } from "../slides/studio-ui"
 import { ThemeStage } from "./stage"
 import { ThemeToolbar } from "./toolbars"
@@ -49,10 +50,11 @@ import {
 } from "./studio-ui"
 import { HymnPicker } from "./hymn-picker"
 import {
+  askToLeave,
   cancelMeasure,
   darkenPhoto,
+  deleteTheme,
   hasPicture,
-  isDirty,
   leaveLook,
   onStage,
   playTransition,
@@ -173,7 +175,7 @@ function startStudio(mode: ThemeMode): () => void {
  */
 function backOut(): boolean {
   const ui = themeUi.get()
-  if (ui.confirm) themeUi.set({ confirm: null })
+  if (ui.confirm || ui.deleting) themeUi.set({ confirm: null, afterLeave: null, deleting: null })
   else if (ui.play) stopPlay()
   else if (ui.movePhoto) themeUi.set({ movePhoto: false })
   else if (ui.hover) unhoverLook()
@@ -331,9 +333,17 @@ function StageHints() {
 function ReadabilityLine() {
   const name = useThemeUi((s) => (s.samples[s.sample] ?? s.samples[0])?.name ?? "")
   const result = useThemeUi((s) => s.readability[s.sample] ?? null)
+  const skipped = useThemeUi((s) => s.readSkipped)
   const picture = useBroadcastStore((s) => hasPicture(s.draftTheme))
   const previewing = useThemeUi((s) => !!s.trial)
   const shadeOn = useBroadcastStore((s) => !!s.draftTheme?.textBox.enabled)
+  if (skipped) {
+    return (
+      <p className="text-[13px] text-text-2" role="status">
+        Not checked · The readability check does not cover video
+      </p>
+    )
+  }
   if (!result) {
     return (
       <p className="text-[13px] text-text-2" role="status">
@@ -666,18 +676,28 @@ function Stage({ kind }: { kind: ThemeMode }) {
           <HymnPicker />
         </div>
       ) : (
-        <div className="grid h-[72px] shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4">
-          <span className="truncate pl-2 text-[13px] text-text-2">Main screen · 16:9</span>
+        // Under 1200px the toolbar narrows, the screen name goes and the edge
+        // guide keeps its box and an icon, with its name in a tooltip.
+        <div
+          data-testid="stage-top-row"
+          className="flex h-[72px] shrink-0 items-center justify-between gap-3 px-4 @min-[1200px]/stage:grid @min-[1200px]/stage:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]"
+        >
+          <span className="hidden truncate pl-2 text-[13px] text-text-2 @min-[1200px]/stage:block">
+            Main screen · 16:9
+          </span>
           <ThemeToolbar />
-          <label className="flex items-center justify-end gap-2 text-[13px] text-text-2">
-            <input
-              type="checkbox"
-              checked={edgeGuide}
-              onChange={(e) => themeUi.set({ edgeGuide: e.target.checked })}
-              className="size-4 accent-[var(--color-action)] outline-none focus-visible:shadow-focus"
-            />
-            Screen edge guide
-          </label>
+          <Tip label="Screen edge guide" side="bottom">
+            <label className="flex shrink-0 items-center justify-end gap-2 text-[13px] text-text-2">
+              <input
+                type="checkbox"
+                checked={edgeGuide}
+                onChange={(e) => themeUi.set({ edgeGuide: e.target.checked })}
+                className="size-4 accent-[var(--color-action)] outline-none focus-visible:shadow-focus"
+              />
+              <ScanIcon className="size-4 @min-[1200px]/stage:hidden" aria-hidden />
+              <span className="@max-[1200px]/stage:sr-only">Screen edge guide</span>
+            </label>
+          </Tip>
         </div>
       )}
       <ThemeStage toolbar={song ? <ThemeToolbar /> : undefined} />
@@ -748,49 +768,109 @@ function KindSwitch({ kind, onSwitch }: { kind: ThemeMode; onSwitch: (to: Design
   )
 }
 
-/** Asks before leaving with unsaved changes. */
-function LeaveConfirm({ onLeave }: { onLeave: () => void }) {
-  const open = useThemeUi((s) => s.confirm === "leave")
-  if (!open) return null
+/**
+ * A question over the studio. It is modal: focus stays inside, the studio
+ * behind it is hidden from assistive tech and takes no clicks, and Esc
+ * answers no. The button marked `data-autofocus` takes focus when it opens.
+ */
+function StudioConfirm({
+  open,
+  title,
+  body,
+  onCancel,
+  children,
+}: {
+  open: boolean
+  title: string
+  body: string
+  onCancel: () => void
+  children: ReactNode
+}) {
   return (
-    <div className="absolute inset-0 z-20 flex items-center justify-center bg-ink/60">
-      <div
-        role="alertdialog"
-        aria-labelledby="theme-leave-title"
-        className="w-[420px] rounded-card bg-surface p-6 text-text shadow-lifted"
-      >
-        <h2 id="theme-leave-title" className="font-display text-[22px] font-semibold">
-          Save changes to this theme?
-        </h2>
-        <p className="mt-2 text-[14px] text-text-2">
-          Leaving without saving puts the theme back as it was.
-        </p>
-        <div className="mt-6 flex justify-end gap-2">
-          <Button variant="ghost" onClick={() => themeUi.set({ confirm: null })}>
-            Keep editing
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => {
-              themeUi.set({ confirm: null })
-              onLeave()
-            }}
-          >
-            Don&apos;t save
-          </Button>
-          <Button
-            // The studio's only way out with changes, so it takes focus.
-            autoFocus
-            onClick={() => {
-              themeUi.set({ confirm: null })
-              if (save()) onLeave()
-            }}
-          >
-            Save and leave
-          </Button>
-        </div>
-      </div>
-    </div>
+    <DialogPrimitive.Root open={open} onOpenChange={(o) => !o && onCancel()}>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className="fixed inset-0 z-[60] bg-ink/60" />
+        <DialogPrimitive.Content
+          role="alertdialog"
+          aria-modal="true"
+          onOpenAutoFocus={(e) => {
+            const first = e.currentTarget as HTMLElement | null
+            const pick = first?.querySelector<HTMLElement>("[data-autofocus]")
+            if (!pick) return
+            e.preventDefault()
+            pick.focus()
+          }}
+          className="fixed top-1/2 left-1/2 z-[60] w-[420px] max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-card bg-surface p-6 text-text shadow-lifted outline-none"
+        >
+          <DialogPrimitive.Title className="font-display text-[22px] font-semibold">
+            {title}
+          </DialogPrimitive.Title>
+          <DialogPrimitive.Description className="mt-2 text-[14px] text-text-2">
+            {body}
+          </DialogPrimitive.Description>
+          <div className="mt-6 flex justify-end gap-2">{children}</div>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
+  )
+}
+
+/** Asks before leaving with unsaved changes, then does what was asked. */
+function LeaveConfirm() {
+  const open = useThemeUi((s) => s.confirm === "leave")
+  const answer = (saveFirst: boolean) => {
+    const go = themeUi.get().afterLeave
+    themeUi.set({ confirm: null, afterLeave: null })
+    if (saveFirst) {
+      // A look on trial is never saved, so end it and save the draft under it.
+      leaveLook()
+      if (!save()) return
+    }
+    go?.()
+  }
+  return (
+    <StudioConfirm
+      open={open}
+      title="Save changes to this theme?"
+      body="Leaving without saving puts the theme back as it was."
+      onCancel={() => themeUi.set({ confirm: null, afterLeave: null })}
+    >
+      <Button variant="ghost" onClick={() => themeUi.set({ confirm: null, afterLeave: null })}>
+        Keep editing
+      </Button>
+      <Button variant="outline" onClick={() => answer(false)}>
+        Don&apos;t save
+      </Button>
+      {/* The studio's only way out with changes, so it takes focus. */}
+      <Button data-autofocus onClick={() => answer(true)}>
+        Save and leave
+      </Button>
+    </StudioConfirm>
+  )
+}
+
+/** Asks before deleting a saved theme. */
+function DeleteConfirm() {
+  const id = useThemeUi((s) => s.deleting)
+  const theme = useBroadcastStore((s) => s.themes.find((t) => t.id === id) ?? null)
+  const inUse = useBroadcastStore(
+    (s) => !!id && (s.scriptureThemeId === id || s.songThemeId === id),
+  )
+  const body = inUse
+    ? "It is a default now, so the first built-in theme takes its place. This can't be undone."
+    : "This can't be undone."
+  return (
+    <StudioConfirm
+      open={!!theme}
+      title={`Delete ${theme?.name ?? "this theme"}?`}
+      body={body}
+      onCancel={() => themeUi.set({ deleting: null })}
+    >
+      <Button variant="ghost" data-autofocus onClick={() => themeUi.set({ deleting: null })}>
+        Keep it
+      </Button>
+      <Button onClick={() => theme && deleteTheme(theme.id)}>Delete theme</Button>
+    </StudioConfirm>
   )
 }
 
@@ -821,6 +901,9 @@ export function ThemeStudio({ kind = "scripture" }: { kind?: ThemeMode }) {
   const saved = useThemeUi((s) => s.savedDraft)
   // A boolean, so a slider drag doesn't re-render the whole studio.
   const dirty = useBroadcastStore((s) => !!s.draftTheme && s.draftTheme !== saved)
+  const isDefault = useBroadcastStore(
+    (s) => !!s.draftTheme && s.draftTheme.id === (song ? s.songThemeId : s.scriptureThemeId),
+  )
 
   // On our own element, not the Radix content: Radix rebuilds its composed ref
   // on each render, which would stop Play and the hover every time.
@@ -831,38 +914,25 @@ export function ThemeStudio({ kind = "scripture" }: { kind?: ThemeMode }) {
     },
     [kind],
   )
-  // Where to go once the leave question is answered: another kind, or out.
-  const leaveTo = useRef<DesignerTab | null>(null)
-
   const leave = () => {
     leaveLook()
     bs().setDesignerOpen(false)
     usePresentationStore.getState().closeThemeDesigner()
   }
-  const back = () => {
-    leaveTo.current = null
-    if (isDirty()) themeUi.set({ confirm: "leave" })
-    else leave()
-  }
-  const askSwitch = (to: DesignerTab) => {
-    leaveTo.current = to
-    if (isDirty()) themeUi.set({ confirm: "leave" })
-    else switchKind(to)
-  }
-  const afterConfirm = () => {
-    const to = leaveTo.current
-    leaveTo.current = null
-    if (to) switchKind(to)
-    else leave()
-  }
+  const back = () => askToLeave(leave)
+  const askSwitch = (to: DesignerTab) => askToLeave(() => switchKind(to))
 
   const doneWhy = previewing ? "Use or go back first" : !dirty ? "No changes to save" : null
   const kindName = song ? "Song theme" : "Scripture theme"
+  // Saving a built-in makes the copy the default, so it is used too.
+  const used = builtin || isDefault
   const status = builtin
     ? `${kindName} · Saving makes your own copy`
-    : song
-      ? "Song theme · Used for all hymns"
-      : kindName
+    : !isDefault
+      ? `${kindName} · Not the default`
+      : song
+        ? "Song theme · Used for all hymns"
+        : kindName
 
   return (
     <DialogPrimitive.Root open={isOpen} onOpenChange={(open) => !open && back()}>
@@ -890,7 +960,7 @@ export function ThemeStudio({ kind = "scripture" }: { kind?: ThemeMode }) {
             onRedo={redo}
             saveState={previewing ? "trial" : dirty ? "unsaved" : "saved"}
             onDone={save}
-            doneLabel={song ? "Save for all hymns" : "Save theme"}
+            doneLabel={song && used ? "Save for all hymns" : "Save theme"}
             doneDisabledReason={doneWhy}
             warning={warning}
           >
@@ -907,7 +977,8 @@ export function ThemeStudio({ kind = "scripture" }: { kind?: ThemeMode }) {
             <Stage kind={kind} />
             <ThemeSidePanel />
           </div>
-          <LeaveConfirm onLeave={afterConfirm} />
+          <LeaveConfirm />
+          <DeleteConfirm />
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

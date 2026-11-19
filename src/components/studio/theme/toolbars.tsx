@@ -14,9 +14,12 @@ import {
   SlidersHorizontalIcon,
   SparklesIcon,
   SplitIcon,
+  TypeIcon,
   UnderlineIcon,
+  UnfoldVerticalIcon,
   type LucideIcon,
 } from "lucide-react"
+import type { ReactNode } from "react"
 import type { BroadcastTheme } from "@/types/broadcast"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -29,6 +32,7 @@ import {
   StudioMenu,
   StudioPopover,
   ToolButton,
+  type MenuEntry,
   type MenuSpec,
 } from "../shell"
 import { SliderRow, Stepper } from "../fields"
@@ -92,7 +96,63 @@ function ColourButton({
   )
 }
 
-function LayerMenu({ layer, extra = [] }: { layer: string; extra?: MenuSpec }) {
+/*
+ * The bars fit the stage at three widths. The stage is 564px at the smallest
+ * window (1024px) with a drawer open, 820px at 1280px and 1460px at 1920px.
+ * The Scripture bar sits in a row with the edge guide; the Song bar gets the
+ * stage less 64px.
+ *
+ * - 1200px and wider: every tool shows with its words. The text bar is about
+ *   830px.
+ * - Under 1200px: Position and Effects move into More, buttons with words
+ *   show only their icon and keep their name, and the font picker narrows.
+ *   The text bar is then about 555px.
+ * - Under 640px: Align moves into More too and the font picker shows only an
+ *   icon. The text bar is then about 440px.
+ */
+
+/** Words on a bar button. Under 1200px the button shows only its icon. */
+function Words({ children }: { children: ReactNode }) {
+  return <span className="hidden @min-[1200px]/stage:inline">{children}</span>
+}
+/** Makes a button with Words round once its words hide. */
+const ICON_WHEN_NARROW = "@max-[1200px]/stage:w-10 @max-[1200px]/stage:px-0"
+
+/** Folded tools showing in the bar right now. Each is null or hidden once its tools fold. */
+const shown: { wide: HTMLElement | null; mid: HTMLElement | null } = { wide: null, mid: null }
+const isFolded = (at: "wide" | "mid") => {
+  const node = shown[at]
+  return !node || node.getClientRects().length === 0
+}
+
+/** Tools that sit in the bar on a wide stage and move into More when it narrows. */
+function Folds({ at, children }: { at: "wide" | "mid"; children: ReactNode }) {
+  return (
+    <span
+      ref={(node) => {
+        shown[at] = node
+      }}
+      data-folds={at}
+      className={cn(
+        "hidden items-center gap-0.5",
+        at === "wide" ? "@min-[1200px]/stage:flex" : "@min-[640px]/stage:flex",
+      )}
+    >
+      {children}
+    </span>
+  )
+}
+
+function LayerMenu({
+  layer,
+  extra = [],
+  folds,
+}: {
+  layer: string
+  extra?: MenuSpec
+  /** The tools folded out of the bar, read when the menu opens. */
+  folds?: () => MenuSpec
+}) {
   return (
     <StudioMenu
       onOpenChange={menuOpen}
@@ -100,7 +160,10 @@ function LayerMenu({ layer, extra = [] }: { layer: string; extra?: MenuSpec }) {
       trigger={<ToolButton label="More options" icon={EllipsisIcon} />}
       spec={() => {
         const locked = !!draft()?.layers?.[layer]?.locked
+        const folded = folds?.() ?? []
         return [
+          ...folded,
+          ...(folded.length ? (["separator"] as MenuSpec) : []),
           ...extra,
           ...(extra.length ? (["separator"] as MenuSpec) : []),
           { label: "Hide", onSelect: () => setLayer(layer, { hidden: true }) },
@@ -130,13 +193,15 @@ function TextBar({ role }: { role: TextRole }) {
   const verseText = useVerseText()
   const reference = useBroadcastStore((s) => s.draftTheme?.reference)
   const style = role === "verse" ? verseText : reference
-  const layout = useBroadcastStore((s) => s.draftTheme?.layout)
+  // Only the fields shown: a drag moves the words through the layout's offsets.
+  const textAlign = useBroadcastStore((s) => s.draftTheme?.layout.textAlign)
+  const referenceGap = useBroadcastStore((s) => s.draftTheme?.layout.referenceGap)
   const panel = useThemeUi((s) => s.panel)
   const song = useSongMode()
   const verseName = useVerseName()
   const layoutAlign = useLayoutAlign()
-  if (!style || !layout) return null
-  const align = style.horizontalAlign ?? layoutAlign ?? layout.textAlign
+  if (!style || !textAlign) return null
+  const align = style.horizontalAlign ?? layoutAlign ?? textAlign
   const AlignIcon = ALIGNS.find((a) => a.id === align)?.icon ?? AlignCenterIcon
   const bold = style.fontWeight >= 600
   const italic = style.fontStyle === "italic"
@@ -144,6 +209,59 @@ function TextBar({ role }: { role: TextRole }) {
   const name = role === "verse" ? verseName : song ? "Title" : "Reference"
   // A hymn's title sits where its layout puts it: it has no align or position of its own.
   const placed = !(song && role === "reference")
+  const alignSpec = () =>
+    ALIGNS.map((a) => ({
+      label: a.label,
+      icon: a.icon,
+      checked: a.id === align,
+      onSelect: () => setRole(role, { horizontalAlign: a.id }),
+    }))
+  const positionSpec = (): MenuSpec => [
+    ...POSITIONS.map((p) => ({
+      label: p.label,
+      checked: draft()?.layout.anchor === p.anchor,
+      onSelect: () => setLayout({ anchor: p.anchor, offsetX: 0, offsetY: 0 }),
+    })),
+    // Hymn slides put the title in the footer, so only scripture has these.
+    ...(song
+      ? []
+      : ([
+          "separator",
+          {
+            label: "Reference above",
+            checked: draft()?.reference.position === "above",
+            onSelect: () => setRole("reference", { position: "above" }),
+          },
+          {
+            label: "Reference below",
+            checked: draft()?.reference.position === "below",
+            onSelect: () => setRole("reference", { position: "below" }),
+          },
+        ] as MenuSpec)),
+  ]
+  // What More holds once the bar folds: a submenu has no separators.
+  const folds = (): MenuSpec => [
+    ...(placed && isFolded("mid") ? [{ label: "Align", icon: AlignIcon, items: alignSpec() }] : []),
+    ...(placed && isFolded("wide")
+      ? [
+          {
+            label: "Position",
+            icon: MoveIcon,
+            items: positionSpec().filter((e): e is MenuEntry => e !== "separator"),
+          },
+        ]
+      : []),
+    ...(isFolded("wide")
+      ? [
+          {
+            label: "Effects",
+            icon: SparklesIcon,
+            checked: themeUi.get().panel === "effects",
+            onSelect: () => themeUi.togglePanel("effects"),
+          },
+        ]
+      : []),
+  ]
   return (
     <FloatingBar label={`${name} tools`}>
       <ToolButton
@@ -151,12 +269,19 @@ function TextBar({ role }: { role: TextRole }) {
         tip="Fonts"
         pressed={panel === "fonts"}
         onClick={() => themeUi.togglePanel("fonts")}
-        className="w-44 justify-between px-3"
+        className="w-10 px-0 @min-[640px]/stage:w-28 @min-[640px]/stage:justify-between @min-[640px]/stage:px-3 @min-[1200px]/stage:w-44"
       >
-        <span className="truncate" style={{ fontFamily: style.fontFamily }}>
+        <TypeIcon className="size-[18px] @min-[640px]/stage:hidden" aria-hidden />
+        <span
+          className="hidden truncate @min-[640px]/stage:block"
+          style={{ fontFamily: style.fontFamily }}
+        >
           {familyName(style.fontFamily)}
         </span>
-        <ChevronDownIcon className="size-4 shrink-0 opacity-70" aria-hidden />
+        <ChevronDownIcon
+          className="hidden size-4 shrink-0 opacity-70 @min-[640px]/stage:block"
+          aria-hidden
+        />
       </ToolButton>
       <Stepper
         label="Font size"
@@ -166,7 +291,7 @@ function TextBar({ role }: { role: TextRole }) {
         max={240}
         onChange={(fontSize) => setRole(role, { fontSize })}
       />
-      <span className="px-1 text-[13px] text-text-3" aria-hidden>
+      <span className="hidden px-1 text-[13px] text-text-3 @min-[1200px]/stage:inline" aria-hidden>
         pt
       </span>
       <BarDivider />
@@ -194,21 +319,22 @@ function TextBar({ role }: { role: TextRole }) {
         onClick={() => setRole(role, { textDecoration: underline ? "none" : "underline" })}
       />
       {placed && (
-        <StudioMenu
-          onOpenChange={menuOpen}
-          trigger={<ToolButton label="Align" icon={AlignIcon} />}
-          spec={ALIGNS.map((a) => ({
-            label: a.label,
-            icon: a.icon,
-            checked: a.id === align,
-            onSelect: () => setRole(role, { horizontalAlign: a.id }),
-          }))}
-        />
+        <Folds at="mid">
+          <StudioMenu
+            onOpenChange={menuOpen}
+            trigger={<ToolButton label="Align" icon={AlignIcon} />}
+            spec={alignSpec}
+          />
+        </Folds>
       )}
       <StudioPopover
         label="Spacing"
         onOpenChange={menuOpen}
-        trigger={<ToolButton label="Spacing">Spacing</ToolButton>}
+        trigger={
+          <ToolButton label="Spacing" icon={UnfoldVerticalIcon} className={ICON_WHEN_NARROW}>
+            <Words>Spacing</Words>
+          </ToolButton>
+        }
       >
         {role === "verse" && "lineHeight" in style && (
           <SliderRow
@@ -233,7 +359,7 @@ function TextBar({ role }: { role: TextRole }) {
         {role === "verse" && !song && (
           <SliderRow
             label="Gap to reference"
-            value={layout.referenceGap ?? 30}
+            value={referenceGap ?? 30}
             min={0}
             max={120}
             unit=" px"
@@ -242,45 +368,25 @@ function TextBar({ role }: { role: TextRole }) {
           />
         )}
       </StudioPopover>
-      {placed && (
-        <StudioMenu
-          onOpenChange={menuOpen}
-          trigger={<ToolButton label="Position" icon={MoveIcon} />}
-          spec={() => [
-            ...POSITIONS.map((p) => ({
-              label: p.label,
-              checked: layout.anchor === p.anchor,
-              onSelect: () => setLayout({ anchor: p.anchor, offsetX: 0, offsetY: 0 }),
-            })),
-            // Hymn slides put the title in the footer, so only scripture has these.
-            ...(song
-              ? []
-              : ([
-                  "separator",
-                  {
-                    label: "Reference above",
-                    checked: draft()?.reference.position === "above",
-                    onSelect: () => setRole("reference", { position: "above" }),
-                  },
-                  {
-                    label: "Reference below",
-                    checked: draft()?.reference.position === "below",
-                    onSelect: () => setRole("reference", { position: "below" }),
-                  },
-                ] as MenuSpec)),
-          ]}
-        />
-      )}
-      <BarDivider />
-      <ToolButton
-        label="Effects"
-        icon={SparklesIcon}
-        pressed={panel === "effects"}
-        onClick={() => themeUi.togglePanel("effects")}
-      >
-        Effects
-      </ToolButton>
-      <LayerMenu layer={role} />
+      <Folds at="wide">
+        {placed && (
+          <StudioMenu
+            onOpenChange={menuOpen}
+            trigger={<ToolButton label="Position" icon={MoveIcon} />}
+            spec={positionSpec}
+          />
+        )}
+        <BarDivider />
+        <ToolButton
+          label="Effects"
+          icon={SparklesIcon}
+          pressed={panel === "effects"}
+          onClick={() => themeUi.togglePanel("effects")}
+        >
+          Effects
+        </ToolButton>
+      </Folds>
+      <LayerMenu layer={role} folds={folds} />
     </FloatingBar>
   )
 }
@@ -295,12 +401,13 @@ function BackgroundBar() {
       <ToolButton
         label={type === "image" ? "Replace photo" : "Add a photo"}
         icon={RefreshCwIcon}
+        className={ICON_WHEN_NARROW}
         onClick={async () => {
           const src = await pickPhoto()
           if (src) setPhoto(src)
         }}
       >
-        {type === "image" ? "Replace" : "Add a photo"}
+        <Words>{type === "image" ? "Replace" : "Add a photo"}</Words>
       </ToolButton>
       <ToolButton
         label="Filters"
@@ -309,8 +416,9 @@ function BackgroundBar() {
         disabled={!picture}
         pressed={panel === "filters"}
         onClick={() => themeUi.togglePanel("filters")}
+        className={ICON_WHEN_NARROW}
       >
-        Filters
+        <Words>Filters</Words>
       </ToolButton>
       <ToolButton
         label="Adjust"
@@ -319,8 +427,9 @@ function BackgroundBar() {
         disabled={!picture}
         pressed={panel === "adjust"}
         onClick={() => themeUi.togglePanel("adjust")}
+        className={ICON_WHEN_NARROW}
       >
-        Adjust
+        <Words>Adjust</Words>
       </ToolButton>
       <StudioMenu
         onOpenChange={menuOpen}
@@ -348,9 +457,15 @@ function BackgroundBar() {
         disabled={type !== "image"}
         pressed={compare}
         onClick={() => themeUi.set({ compare: !compare })}
+        className={ICON_WHEN_NARROW}
       >
-        Compare
-        {compare && <span aria-hidden className="size-1.5 rounded-full bg-action" />}
+        <Words>Compare</Words>
+        {compare && (
+          <span
+            aria-hidden
+            className="size-1.5 rounded-full bg-action @max-[1200px]/stage:hidden"
+          />
+        )}
       </ToolButton>
       <LayerMenu
         layer="background"
@@ -394,10 +509,35 @@ const CORNERS: {
   },
 ]
 
+/** The logo's size slider. Only mounted while its popover is open. */
+function LogoSize({ id }: { id: string }) {
+  const w = useBroadcastStore((s) => logoOf(s.draftTheme)?.w)
+  if (w === undefined) return null
+  return (
+    <SliderRow
+      label="Size"
+      value={w}
+      min={60}
+      max={600}
+      unit=" px"
+      onStart={step}
+      onChange={(next) => {
+        const logo = logoOf(draft())
+        if (!logo) return
+        const h = Math.round((logo.h / logo.w) * next)
+        updateOverlay(id, { w: Math.round(next), h }, false)
+      }}
+    />
+  )
+}
+
 function LogoBar() {
-  const logo = useBroadcastStore((s) => logoOf(s.draftTheme))
-  if (!logo) return null
-  const seeThrough = Math.round((1 - logo.opacity) * 100)
+  // Only the fields shown: a drag moves or resizes the logo without changing these.
+  const id = useBroadcastStore((s) => logoOf(s.draftTheme)?.id)
+  const opacity = useBroadcastStore((s) => logoOf(s.draftTheme)?.opacity ?? 1)
+  const flip = useBroadcastStore((s) => !!logoOf(s.draftTheme)?.flip)
+  if (!id) return null
+  const seeThrough = Math.round((1 - opacity) * 100)
   return (
     <FloatingBar label="Logo tools">
       <ToolButton
@@ -424,26 +564,15 @@ function LogoBar() {
           max={90}
           unit="%"
           onStart={step}
-          onChange={(v) => updateOverlay(logo.id, { opacity: 1 - v / 100 }, false)}
+          onChange={(v) => updateOverlay(id, { opacity: 1 - v / 100 }, false)}
         />
-        <SliderRow
-          label="Size"
-          value={logo.w}
-          min={60}
-          max={600}
-          unit=" px"
-          onStart={step}
-          onChange={(w) => {
-            const h = Math.round((logo.h / logo.w) * w)
-            updateOverlay(logo.id, { w: Math.round(w), h }, false)
-          }}
-        />
+        <LogoSize id={id} />
       </StudioPopover>
       <ToolButton
         label="Flip"
         icon={FlipHorizontal2Icon}
-        pressed={!!logo.flip}
-        onClick={() => updateOverlay(logo.id, { flip: !logo.flip })}
+        pressed={flip}
+        onClick={() => updateOverlay(id, { flip: !flip })}
       >
         Flip
       </ToolButton>
@@ -452,59 +581,64 @@ function LogoBar() {
         trigger={<ToolButton label="Position" icon={MoveIcon} />}
         spec={() => {
           const t = draft()
-          if (!t) return []
+          const logo = logoOf(t)
+          if (!t || !logo) return []
           return CORNERS.map((c) => ({
             label: c.label,
             onSelect: () => {
               const [x, y] = c.at(t, logo.w, logo.h)
-              updateOverlay(logo.id, { x, y })
+              updateOverlay(id, { x, y })
             },
           }))
         }}
       />
       <LayerMenu
-        layer={logo.id}
-        extra={[{ label: "Remove logo", hint: "Del", onSelect: () => removeOverlay(logo.id) }]}
+        layer={id}
+        extra={[{ label: "Remove logo", hint: "Del", onSelect: () => removeOverlay(id) }]}
       />
     </FloatingBar>
   )
 }
 
 function LabelBar() {
-  const label = useBroadcastStore((s) => s.draftTheme?.label)
-  if (!label) return null
+  // Only the fields shown: a drag moves the label without changing these.
+  const text = useBroadcastStore((s) => s.draftTheme?.label?.text)
+  const fontSize = useBroadcastStore((s) => s.draftTheme?.label?.fontSize ?? 0)
+  const color = useBroadcastStore((s) => s.draftTheme?.label?.color ?? "")
+  const bold = useBroadcastStore((s) => (s.draftTheme?.label?.fontWeight ?? 0) >= 600)
+  if (text === undefined) return null
   return (
     <FloatingBar label="Label tools">
       <input
         aria-label="Label text"
-        value={label.text}
+        value={text}
         maxLength={120}
         onFocus={step}
         onChange={(e) => setLabel({ text: e.target.value }, false)}
-        className="h-10 w-48 rounded-full border border-control-line bg-inset px-4 text-[14px] text-text outline-none focus-visible:shadow-focus"
+        className="h-10 w-32 rounded-full border border-control-line bg-inset px-4 text-[14px] text-text outline-none focus-visible:shadow-focus @min-[1200px]/stage:w-48"
       />
       <Stepper
         label="Label size"
-        value={label.fontSize}
+        value={fontSize}
         step={2}
         min={12}
         max={160}
         onChange={(fontSize) => setLabel({ fontSize })}
       />
-      <span className="px-1 text-[13px] text-text-3" aria-hidden>
+      <span className="hidden px-1 text-[13px] text-text-3 @min-[1200px]/stage:inline" aria-hidden>
         pt
       </span>
       <BarDivider />
       <ColourButton
         label="Label colour"
-        value={label.color}
+        value={color}
         onChange={colourEdit((color) => setLabel({ color }, false))}
       />
       <ToolButton
         label="Bold"
         icon={BoldIcon}
-        pressed={label.fontWeight >= 600}
-        onClick={() => setLabel({ fontWeight: label.fontWeight >= 600 ? 400 : 600 })}
+        pressed={bold}
+        onClick={() => setLabel({ fontWeight: bold ? 400 : 600 })}
       />
       <StudioMenu
         onOpenChange={menuOpen}
@@ -527,7 +661,7 @@ function LabelBar() {
                   y:
                     t.resolution.height -
                     inset(t.resolution.height) -
-                    Math.round(label.fontSize * 1.25),
+                    Math.round((t.label?.fontSize ?? fontSize) * 1.25),
                 }),
             },
           ]

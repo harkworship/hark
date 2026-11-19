@@ -66,7 +66,9 @@ export function makeEffect(kind: TextEffectKind, prev?: ThemeTextEffect | null):
 }
 
 /** The effect the operator sees picked. Older themes map their shadow or outline. */
-export function effectKindOf(theme: BroadcastTheme): TextEffectKind {
+export function effectKindOf(
+  theme: Pick<BroadcastTheme, "textEffect" | "verseText">,
+): TextEffectKind {
   if (theme.textEffect) return theme.textEffect.kind
   if (theme.verseText.outline) return "outline"
   if (theme.verseText.shadow) return "shadow"

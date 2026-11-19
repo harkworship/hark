@@ -186,14 +186,19 @@ function setEffect(patch: Partial<ThemeTextEffect>, record = true) {
   }, record)
 }
 
+/** Each effect at its defaults, made once so the thumbs keep the same object between renders. */
+const STOCK_EFFECTS = Object.fromEntries(EFFECT_KINDS.map((k) => [k, makeEffect(k)])) as Record<
+  TextEffectKind,
+  ThemeTextEffect
+>
+
 function EffectsPanel() {
-  const theme = useBroadcastStore((s) => s.draftTheme)
   const verseText = useVerseText()
   const textEffect = useTextEffect()
   const song = useSongMode()
-  if (!theme || !verseText) return null
-  const kind = effectKindOf({ ...theme, verseText, textEffect })
-  const fx = textEffect ?? makeEffect(kind)
+  if (!verseText) return null
+  const kind = effectKindOf({ verseText, textEffect })
+  const fx = textEffect ?? STOCK_EFFECTS[kind]
   const controls = EFFECT_CONTROLS[kind]
   const pick = (k: TextEffectKind) => {
     if (k === kind && textEffect) return
@@ -217,7 +222,7 @@ function EffectsPanel() {
               )}
             >
               <EffectThumb
-                effect={k === kind ? fx : makeEffect(k)}
+                effect={k === kind ? fx : STOCK_EFFECTS[k]}
                 size={84}
                 font={verseText.fontFamily}
                 colour="#ffffff"
