@@ -194,6 +194,27 @@ describe("SummaryPiece", () => {
     )
   })
 
+  it("asks again when a second rewrite rewords the point after the first Save", () => {
+    land(["Grace comes first."])
+    act(() => button("Edit point 1")!.click())
+    type(host.querySelector("textarea")!, "Grace, always first.")
+    land(["Grace comes first, the preacher says."])
+    act(() => button("Save")!.click())
+    expect(button("Replace point")).toBeDefined()
+    // Another rewrite lands before the operator replaces it.
+    land(["Grace comes first, the preacher says again."])
+    expect(button("Replace point")).toBeUndefined()
+    const note = host.querySelector("[data-part=confirm]")!.textContent
+    expect(note).toContain("It now reads:")
+    expect(note).not.toContain("Replace it with your wording?")
+    expect(note).toContain("Grace comes first, the preacher says again.")
+    // Save asks once more and replaces nothing.
+    act(() => button("Save")!.click())
+    expect(store().paragraphs).toEqual(["Grace comes first, the preacher says again."])
+    act(() => button("Replace point")!.click())
+    expect(store().paragraphs).toEqual(["Grace, always first."])
+  })
+
   it("opens the editor on the copy of a repeated point that was picked", () => {
     land(["Grace.", "Faith.", "Grace."])
     act(() => button("Edit point 3")!.click())
