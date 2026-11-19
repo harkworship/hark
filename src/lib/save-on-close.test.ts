@@ -11,6 +11,8 @@ const disk = vi.hoisted(() => ({
   schedule: null as unknown,
   /** How many library writes have started. */
   libraryWrites: 0,
+  /** How many schedule writes have started. */
+  scheduleWrites: 0,
   /** The schedule on disk when the library last landed. */
   scheduleAtLibrary: null as unknown,
   fail: false,
@@ -35,6 +37,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
       save: vi.fn(async () => {
         const staged = disk.staged[file]
         if (file !== "schedule.json") disk.libraryWrites++
+        else disk.scheduleWrites++
         await new Promise((resolve) => setTimeout(resolve, 20))
         await disk.hold
         if (disk.fail || disk.failFile === file) throw new Error("disk full")
@@ -226,19 +229,29 @@ describe("saveOnClose", () => {
     disk.failFile = null
     expect(await saveLatest()).toBe(true)
     expect((disk.schedule as ScheduleItem[] | null)?.at(-1)?.id).toBe(row.id)
+    // Once it is on disk, a save with nothing new writes nothing.
+    const writes = disk.scheduleWrites
+    expect(await saveLatest()).toBe(true)
+    expect(disk.scheduleWrites).toBe(writes)
   })
 
   it("writes the library again on the next try after its write failed", async () => {
     const ps = usePresentationStore.getState
     ps().setTitle("Failed once")
     const id = ps().draft!.id
+    // Done with the editor closed, so the retry has no draft to publish.
     disk.failFile = "presentations-library.json"
+    ps().saveEditor()
+    ps().closeEditor()
     expect(await saveLatest()).toBe(false)
     expect(onDisk(disk.items, id)).toBeUndefined()
 
     disk.failFile = null
     expect(await saveLatest()).toBe(true)
     expect(onDisk(disk.items, id)?.title).toBe("Failed once")
+    const writes = disk.libraryWrites
+    expect(await saveLatest()).toBe(true)
+    expect(disk.libraryWrites).toBe(writes)
   })
 
   it("waits for a schedule change still in its pause", async () => {
