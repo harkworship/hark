@@ -125,6 +125,7 @@ export const sermon = {
     const deck = summaryToPresentation(
       s.presentationId,
       s.paragraphs,
+      s.ids,
       master,
       Date.now(),
       new Date().toLocaleDateString(),
@@ -137,10 +138,12 @@ export const sermon = {
     }
 
     // Updating the schedule item never re-publishes the program, so re-air the
-    // current slide when this deck is live.
+    // live point when this deck is live and that point is still in it. A
+    // dropped live point stays on air until Next, which airs the point after it.
     const after = useScheduleStore.getState()
     if (after.liveItem?.kind === "presentation" && after.liveItem.presentationId === deck.id) {
-      scheduleActions.selectSlide(Math.min(after.liveSlideIndex, deck.slides.length - 1))
+      const at = deck.slides.findIndex((x) => x.id === after.liveSlideId)
+      if (at >= 0) scheduleActions.selectSlide(at)
     }
 
     // Cue it so the points wait in Preview for the operator to take.

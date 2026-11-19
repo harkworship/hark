@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions, startDeckFollow, useScheduleStore } from "@/stores/schedule-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -269,9 +270,56 @@ describe("sermon.present", () => {
       sermon.present()
       const s = useScheduleStore.getState()
       expect(s.liveSlideIndex).toBe(1)
-      expect(s.liveSlideId).toBe(`${useSermonSummaryStore.getState().presentationId}-1`)
+      const { presentationId, ids } = useSermonSummaryStore.getState()
+      expect(s.liveSlideId).toBe(`${presentationId}-${ids[1]}`)
     } finally {
       stop()
     }
+  })
+
+  describe("a point dropped while the summary is live", () => {
+    /** Point b on air out of a, b, c, with deck follow running as in the app. */
+    function bOnAir() {
+      const stop = startDeckFollow()
+      useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+      useBroadcastStore.getState().clearProgram()
+      useSermonSummaryStore.getState().reset()
+      useSermonSummaryStore.getState().applyResult("a\n\nb\n\nc", ["a", "b", "c"], 0, 1)
+      sermon.present()
+      scheduleActions.commitLive()
+      scheduleActions.nextSlide()
+      return stop
+    }
+    const onAir = () => {
+      const el = useBroadcastStore.getState().programSlide?.elements[0]
+      return el?.type === "text" ? el.text : undefined
+    }
+
+    it("dropping a point before the live one keeps Program on the live point", () => {
+      const stop = bOnAir()
+      try {
+        expect(onAir()).toBe("b")
+        useSermonSummaryStore.getState().dropPoint(0, "a")
+        sermon.present()
+        expect(onAir()).toBe("b")
+        scheduleActions.nextSlide()
+        expect(onAir()).toBe("c")
+      } finally {
+        stop()
+      }
+    })
+
+    it("dropping the live point leaves Program alone, and Next airs the point after it", () => {
+      const stop = bOnAir()
+      try {
+        useSermonSummaryStore.getState().dropPoint(1, "b")
+        sermon.present()
+        expect(onAir()).toBe("b")
+        scheduleActions.nextSlide()
+        expect(onAir()).toBe("c")
+      } finally {
+        stop()
+      }
+    })
   })
 })

@@ -183,7 +183,7 @@ describe("the operator's points", () => {
 
   it("drops a point and puts it back on Undo", () => {
     store().editPoint(2, "three", "Third, mine")
-    const before = { paragraphs: store().paragraphs, mine: store().mine }
+    const before = { paragraphs: store().paragraphs, mine: store().mine, ids: store().ids }
     expect(store().dropPoint(0, "one")).toBe(true)
     expect(store().paragraphs).toEqual(["two", "Third, mine"])
     expect(store().mine).toEqual([false, true])
@@ -191,10 +191,27 @@ describe("the operator's points", () => {
     expect(store().restorePoints(before, store().paragraphs)).toBe(true)
     expect(store().paragraphs).toEqual(["one", "two", "Third, mine"])
     expect(store().mine).toEqual([false, false, true])
+    expect(store().ids).toEqual(before.ids)
+  })
+
+  it("keeps each point's id through edits, drops, adds and rewrites", () => {
+    const [one, two, three] = store().ids
+    expect(new Set([one, two, three]).size).toBe(3)
+    store().editPoint(2, "three", "Third, mine")
+    expect(store().ids).toEqual([one, two, three])
+    store().dropPoint(0, "one")
+    expect(store().ids).toEqual([two, three])
+    store().addPoint("Last")
+    const last = store().ids[2]
+    expect([one, two, three]).not.toContain(last)
+    // A rewrite keeps ids by place, and a kept point of the operator's keeps its own.
+    store().applyResult("x", ["TWO"], 500, 2)
+    expect(store().paragraphs).toEqual(["TWO", "Third, mine", "Last"])
+    expect(store().ids).toEqual([two, three, last])
   })
 
   it("will not undo over a rewrite that landed since", () => {
-    const before = { paragraphs: store().paragraphs, mine: store().mine }
+    const before = { paragraphs: store().paragraphs, mine: store().mine, ids: store().ids }
     store().dropPoint(0, "one")
     const after = store().paragraphs
     store().applyResult("x", ["NEW"], 500, 2)

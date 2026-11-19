@@ -34,7 +34,7 @@ function plural(n: number, one: string, many: string) {
 
 function dropPoint(index: number, was: string) {
   const store = useSermonSummaryStore.getState()
-  const before = { paragraphs: store.paragraphs, mine: store.mine }
+  const before = { paragraphs: store.paragraphs, mine: store.mine, ids: store.ids }
   if (!store.dropPoint(index, was)) return
   const after = useSermonSummaryStore.getState().paragraphs
   notify.info("Point dropped", {

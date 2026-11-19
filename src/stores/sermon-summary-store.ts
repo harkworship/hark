@@ -13,6 +13,12 @@ interface SermonSummaryState {
   paragraphs: string[]
   /** Which points hold the operator's own wording. Lines up with `paragraphs`. */
   mine: boolean[]
+  /**
+   * Each point's id, lined up with `paragraphs`. It stays with the point
+   * through edits, drops and rewrites, so its slide keeps its id when the
+   * summary is presented again.
+   */
+  ids: string[]
   /** Epoch ms of the last successful refresh; null before the first. */
   lastUpdatedAt: number | null
   /** Final-transcript word count at the last successful refresh. */
@@ -50,11 +56,14 @@ interface SermonSummaryState {
   restorePoints: (before: Points, after: string[]) => boolean
 }
 
-/** The points and which of them are the operator's, as one snapshot. */
+/** The points, which of them are the operator's, and their ids, as one snapshot. */
 export interface Points {
   paragraphs: string[]
   mine: boolean[]
+  ids: string[]
 }
+
+const newId = () => crypto.randomUUID()
 
 /** The summary text the model gets back as its prior summary, rebuilt from the points. */
 function joined(paragraphs: string[]): string {
@@ -64,17 +73,20 @@ function joined(paragraphs: string[]): string {
 /**
  * Lay a rewrite over the points, keeping the operator's wording. A point they
  * edited keeps its place. If the rewrite came back shorter, their points go
- * on the end, so their words are never lost.
+ * on the end, so their words are never lost. A rewritten point keeps the id
+ * of the point at its place.
  */
 export function keepMine(rewrite: string[], old: Points): Points {
   const paragraphs = rewrite.map((p, i) => (old.mine[i] ? old.paragraphs[i]! : p))
   const mine = rewrite.map((_, i) => old.mine[i] === true)
+  const ids = rewrite.map((_, i) => old.ids[i] ?? newId())
   for (let i = rewrite.length; i < old.paragraphs.length; i++) {
     if (!old.mine[i]) continue
     paragraphs.push(old.paragraphs[i]!)
     mine.push(true)
+    ids.push(old.ids[i]!)
   }
-  return { paragraphs, mine }
+  return { paragraphs, mine, ids }
 }
 
 const initialPresentationId = crypto.randomUUID()
@@ -85,6 +97,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
   summaryText: "",
   paragraphs: [],
   mine: [],
+  ids: [],
   lastUpdatedAt: null,
   wordCountAtLastRun: 0,
   errorMessage: null,
@@ -112,6 +125,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       summaryText: "",
       paragraphs: [],
       mine: [],
+      ids: [],
       lastUpdatedAt: null,
       wordCountAtLastRun: 0,
       errorMessage: null,
@@ -121,29 +135,35 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       generation: state.generation + 1,
     })),
   editPoint: (index, was, text) => {
-    const { paragraphs, mine } = get()
+    const { paragraphs, mine, ids } = get()
     const next = text.trim()
     if (paragraphs[index] !== was || !next) return false
     if (next === was) return true
     commit(set, {
       paragraphs: paragraphs.map((p, i) => (i === index ? next : p)),
       mine: mine.map((m, i) => i === index || m),
+      ids,
     })
     return true
   },
   addPoint: (text) => {
-    const { paragraphs, mine } = get()
+    const { paragraphs, mine, ids } = get()
     const next = text.trim()
     if (!next) return false
-    commit(set, { paragraphs: [...paragraphs, next], mine: [...mine, true] })
+    commit(set, {
+      paragraphs: [...paragraphs, next],
+      mine: [...mine, true],
+      ids: [...ids, newId()],
+    })
     return true
   },
   dropPoint: (index, was) => {
-    const { paragraphs, mine } = get()
+    const { paragraphs, mine, ids } = get()
     if (paragraphs[index] !== was) return false
     commit(set, {
       paragraphs: paragraphs.filter((_, i) => i !== index),
       mine: mine.filter((_, i) => i !== index),
+      ids: ids.filter((_, i) => i !== index),
     })
     return true
   },
