@@ -116,6 +116,66 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
     }
   })
 
+  // Each parses as JSON but holds an item a panel would crash on.
+  it.each([
+    ["presentations-library.json", "items", [{ id: "d1", title: "Deck" }], "presentations"],
+    ["media-library.json", "items", [{ id: "m1", kind: "image", path: "/a.png" }], "media library"],
+    [
+      "broadcast-themes.json",
+      "customThemes",
+      [{ id: "t1", name: "Mine", background: {} }],
+      "scripture and song themes",
+    ],
+  ])("reports %s with an invalid item and never saves over it", async (file, key, items, part) => {
+    saved[file] = { [key]: items }
+    const saves: string[] = []
+    mockLoad.mockImplementation((name: string) => {
+      const values = saved[name] ?? {}
+      return Promise.resolve({
+        get: (k: string) => Promise.resolve(values[k]),
+        set: () => Promise.resolve(),
+        save: () => {
+          saves.push(name)
+          return Promise.resolve()
+        },
+      })
+    })
+
+    try {
+      const { failed } = await start()
+      expect(failed).toEqual([part])
+
+      // A change this session must not write over the saved file.
+      const [{ usePresentationStore }, { useMediaStore }, { useBroadcastStore }] =
+        await Promise.all([
+          import("@/stores/presentation-store"),
+          import("@/stores/media-store"),
+          import("@/stores/broadcast-store"),
+        ])
+      usePresentationStore.setState({ items: [] })
+      useMediaStore.setState({ items: [] })
+      useBroadcastStore.setState({ themes: [...useBroadcastStore.getState().themes] })
+      await new Promise((r) => setTimeout(r, 600))
+      expect(saves).not.toContain(file)
+    } finally {
+      delete saved[file]
+    }
+  })
+
+  it("loads saved items that have the fields the panels read", async () => {
+    saved["media-library.json"] = {
+      items: [{ id: "m1", kind: "image", path: "/a.png", name: "a", fit: "cover" }],
+    }
+    try {
+      const { failed } = await start()
+      const { useMediaStore } = await import("@/stores/media-store")
+      expect(failed).toEqual([])
+      expect(useMediaStore.getState().items.map((m) => m.name)).toEqual(["a"])
+    } finally {
+      delete saved["media-library.json"]
+    }
+  })
+
   it("reports nothing when everything loads", async () => {
     const { failed } = await start()
     expect(failed).toEqual([])

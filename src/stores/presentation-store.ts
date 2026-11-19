@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import type { Store } from "@tauri-apps/plugin-store"
 import { openStore, saveOrReport } from "@/lib/saved-store"
+import { firstBad, isPresentation } from "@/lib/saved-shape"
 import { convertFileSrc, invoke } from "@tauri-apps/api/core"
 import type {
   Presentation,
@@ -899,7 +900,14 @@ export function hydratePresentations(): Promise<void> {
   if (libHydration) return libHydration
   libHydration = (async () => {
     const store = await getLibStore()
-    const saved = (await store.get("items")) as Presentation[] | undefined
+    const raw = await store.get("items")
+    if (raw !== undefined && raw !== null) {
+      // A bad deck rejects before anything is published or saved, so startup
+      // reports the library and its file stays as it was.
+      const bad = firstBad(raw, "presentations", isPresentation)
+      if (bad !== -1) throw new Error(`Presentation ${bad + 1} is not a valid deck`)
+    }
+    const saved = raw as Presentation[] | undefined
     if (saved && Array.isArray(saved)) {
       const ids = new Set(saved.map((p) => p.id))
       const withSample = ids.has(SAMPLE_PRESENTATION.id) ? saved : [...saved, SAMPLE_PRESENTATION]

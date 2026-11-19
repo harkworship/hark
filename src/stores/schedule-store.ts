@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import type { Store } from "@tauri-apps/plugin-store"
 import { openStore, saveOrReport } from "@/lib/saved-store"
+import { arrayOf, isObject } from "@/lib/saved-shape"
 import type {
   ScheduleItem,
   ScheduleSource,
@@ -549,8 +550,6 @@ export function migrateScheduleItems(items: readonly unknown[]): ScheduleItem[] 
   })
 }
 
-const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null
-const arrayOf = (x: unknown, check: (y: unknown) => boolean) => Array.isArray(x) && x.every(check)
 const isVerse = (v: unknown) =>
   isObject(v) &&
   typeof v.book_number === "number" &&

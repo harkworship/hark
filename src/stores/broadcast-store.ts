@@ -2,6 +2,7 @@ import { create } from "zustand"
 import { invoke } from "@tauri-apps/api/core"
 import type { Store } from "@tauri-apps/plugin-store"
 import { openStore, saveOrReport } from "@/lib/saved-store"
+import { firstBad, isBroadcastTheme } from "@/lib/saved-shape"
 import type {
   BroadcastTheme,
   VerseRenderData,
@@ -726,7 +727,14 @@ export function hydrateBroadcastThemes(): Promise<void> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
     const store = await getThemeStore()
-    const customThemes = (await store.get("customThemes")) as BroadcastTheme[] | undefined
+    const rawThemes = await store.get("customThemes")
+    if (rawThemes !== undefined && rawThemes !== null) {
+      // A bad theme rejects before anything is published or saved, so startup
+      // reports the themes and their file stays as it was.
+      const bad = firstBad(rawThemes, "themes", isBroadcastTheme)
+      if (bad !== -1) throw new Error(`Theme ${bad + 1} is not a valid theme`)
+    }
+    const customThemes = rawThemes as BroadcastTheme[] | undefined
     const scriptureId = (await store.get("scriptureThemeId")) as string | undefined
     const songId = (await store.get("songThemeId")) as string | undefined
     // Older saves had one active theme. It seeds both per-type defaults.

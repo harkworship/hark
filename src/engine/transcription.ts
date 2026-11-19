@@ -33,6 +33,19 @@ let stopping: Promise<void> | null = null
 let lastStart = 0
 
 /**
+ * The session whose mic levels the meter shows. The capture can send a level
+ * after a stop, and the meter would stay lit as if the mic were open, so a
+ * level only counts while its session is still the current one.
+ */
+let metered: number | null = null
+
+/** Stop showing levels and drop the meter to zero. */
+function quietMeter(): void {
+  metered = null
+  useAudioStore.getState().setLevel({ rms: 0, peak: 0 })
+}
+
+/**
  * Subscribe to a backend event tagged with the session it came from. An event
  * can still reach the webview after its session stopped, even after the next
  * one started, so any other session is dropped before it touches a store.
@@ -56,6 +69,7 @@ export const transcription = {
     if (transcript.isTranscribing || transcript.connectionStatus === "connecting") return
     const id = ++session
     lastStart = id
+    metered = id
     transcript.setConnectionStatus("connecting")
 
     const settings = useSettingsStore.getState()
@@ -72,6 +86,7 @@ export const transcription = {
       if (id === session) transcript.setTranscribing(true)
     } catch (e) {
       if (id !== session) return
+      quietMeter()
       const msg = String(e)
       transcript.setConnectionStatus("error")
       if (msg.includes(MISSING_DEEPGRAM_KEY_MARKER)) {
@@ -94,6 +109,7 @@ async function stopSession(): Promise<void> {
   // The start being stopped may not have reached the backend yet. Sending
   // the id makes the backend refuse it when it does, so the mic stays shut.
   const id = ++session
+  quietMeter()
   let translation: number | null = null
   let error: string | null = null
   try {
@@ -131,6 +147,7 @@ export function startTranscriptionEvents(): () => void {
     // The provider ended without a stop from here, so nothing is listening now.
     onSession<string | null>("stt_ended", (error) => {
       session++
+      quietMeter()
       const t = transcript()
       t.setTranscribing(false)
       t.setPartial("")
@@ -158,7 +175,9 @@ export function startTranscriptionEvents(): () => void {
       notify.success("Audio source reconnected", { id: "audio-source-status" })
     }),
 
-    on<AudioLevel>("audio_level", (level) => useAudioStore.getState().setLevel(level)),
+    on<AudioLevel>("audio_level", (level) => {
+      if (metered === session) useAudioStore.getState().setLevel(level)
+    }),
 
     onSession<TranscriptPayload>("transcript_partial", (p) => transcript().setPartial(p.text)),
     onSession<TranscriptPayload>("transcript_final", (p) =>

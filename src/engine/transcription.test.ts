@@ -392,3 +392,46 @@ describe("backend events", () => {
     expect(transcript.getState().connectionStatus).toBe("disconnected")
   })
 })
+
+describe("mic meter", () => {
+  const loud = { rms: 0.6, peak: 0.9 }
+  const level = (payload: unknown) => handlers.get("audio_level")!({ payload })
+
+  async function listening() {
+    mockInvoke.mockResolvedValue(undefined)
+    const loaded = await load()
+    const { useAudioStore } = await import("@/stores/audio-store")
+    loaded.startEvents()
+    await loaded.transcription.start()
+    level(loud)
+    expect(useAudioStore.getState().level).toEqual(loud)
+    return { ...loaded, audio: useAudioStore }
+  }
+
+  it("drops to zero on Stop and ignores levels the capture sends after it", async () => {
+    const { transcription, audio } = await listening()
+    mockInvoke.mockResolvedValue(1)
+    await transcription.stop()
+    expect(audio.getState().level).toEqual({ rms: 0, peak: 0 })
+
+    level(loud)
+    expect(audio.getState().level).toEqual({ rms: 0, peak: 0 })
+  })
+
+  it("drops to zero when the provider ends on its own", async () => {
+    const { transcription, audio } = await listening()
+    emit("stt_ended", transcription.session(), "socket closed")
+    expect(audio.getState().level).toEqual({ rms: 0, peak: 0 })
+
+    level(loud)
+    expect(audio.getState().level).toEqual({ rms: 0, peak: 0 })
+  })
+
+  it("shows no level before a start", async () => {
+    const { startEvents } = await load()
+    const { useAudioStore } = await import("@/stores/audio-store")
+    startEvents()
+    level(loud)
+    expect(useAudioStore.getState().level).toEqual({ rms: 0, peak: 0 })
+  })
+})

@@ -2,6 +2,7 @@ import { create } from "zustand"
 import { invoke, convertFileSrc } from "@tauri-apps/api/core"
 import type { Store } from "@tauri-apps/plugin-store"
 import { openStore, saveOrReport } from "@/lib/saved-store"
+import { firstBad, isSavedMedia } from "@/lib/saved-shape"
 import type { MediaItem } from "@/types"
 
 interface MediaState {
@@ -77,8 +78,15 @@ export function hydrateMedia(): Promise<void> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
     const store = await getMediaStore()
-    const saved = (await store.get("items")) as PersistedMedia[] | undefined
-    if (saved && Array.isArray(saved) && saved.length > 0) {
+    const raw = await store.get("items")
+    if (raw !== undefined && raw !== null) {
+      // A bad entry rejects before anything is published or saved, so startup
+      // reports the library and its file stays as it was.
+      const bad = firstBad(raw, "media items", isSavedMedia)
+      if (bad !== -1) throw new Error(`Media item ${bad + 1} is not a valid item`)
+    }
+    const saved = raw as PersistedMedia[] | undefined
+    if (saved && saved.length > 0) {
       const items: MediaItem[] = saved.map((m) => ({
         ...m,
         src: convertFileSrc(m.path),
