@@ -169,6 +169,19 @@ describe("transcription.stop", () => {
 })
 
 describe("backend events", () => {
+  it("reads a recovered mic out on the problem's line, not the status line", async () => {
+    const { startEvents } = await load()
+    const { island } = await import("./island")
+    startEvents()
+    emit("audio_source_lost", null)
+    expect(island.get().problemSaid).toContain("Hark can't hear the sermon")
+
+    emit("audio_source_recovered", null)
+    expect(island.get().problem).toBeNull()
+    expect(island.get().problemSaid).toBe("Mic is back")
+    expect(island.get().said).toBe("")
+  })
+
   it("stt_error sets the error state and reports it", async () => {
     const { transcript, startEvents } = await load()
     startEvents()
