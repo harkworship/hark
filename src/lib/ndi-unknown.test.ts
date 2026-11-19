@@ -154,3 +154,74 @@ it("keeps a feed on or unknown when a stop asked for during the boot read fails 
     expect(useNdiFeeds.getState().audience).toMatchObject({ unknown: true, busy: false })
   }
 })
+
+it("keeps the switch off when a read after a failed stop finds the feed still on", async () => {
+  const { readNdiFeeds, readNdiFeed, applyNdiOutput, useNdiFeeds, useNdiStore } = await boot()
+  invoke.mockImplementation((cmd: string) =>
+    cmd === "get_ndi_status" || cmd === "stop_ndi"
+      ? Promise.reject("NDI runtime busy")
+      : Promise.resolve(),
+  )
+  await readNdiFeeds()
+  useNdiStore.getState().setOutput("audience", { enabled: false })
+  await applyNdiOutput("audience")
+  expect(useNdiFeeds.getState().audience).toMatchObject({ on: false, unknown: true })
+
+  // Read again: the backend answers, and the feed still runs.
+  invoke.mockImplementation((cmd: string) =>
+    cmd === "get_ndi_status" ? Promise.resolve({ active: true }) : Promise.resolve(),
+  )
+  await readNdiFeed("audience")
+  expect(useNdiFeeds.getState().audience).toEqual({
+    on: true,
+    unknown: false,
+    error: "NDI runtime busy",
+    busy: false,
+  })
+  // The Off that was asked for stands, so Hark offers the stop again.
+  expect(useNdiStore.getState().audience.enabled).toBe(false)
+})
+
+it("reads a feed only after the stop still out has replied", async () => {
+  const { applyNdiOutput, readNdiFeed, useNdiFeeds, useNdiStore } = await boot()
+  // The backend: the feed runs until a stop reaches it. A status read
+  // answers for the moment it arrives, and its reply waits for the test.
+  let sending = true
+  let finishStop: () => void = () => {}
+  const replies: (() => void)[] = []
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "stop_ndi") {
+      return new Promise<void>((r) => {
+        finishStop = () => {
+          sending = false
+          r()
+        }
+      })
+    }
+    if (cmd === "get_ndi_status") {
+      const reply = { active: sending }
+      return new Promise((r) => replies.push(() => r(reply)))
+    }
+    return Promise.resolve()
+  })
+  const tick = () => new Promise((r) => setTimeout(r, 0))
+
+  useNdiStore.getState().setOutput("audience", { enabled: false })
+  const stopping = applyNdiOutput("audience")
+  // Read again while the stop is out.
+  const read = readNdiFeed("audience")
+  await tick()
+  expect(invoke).toHaveBeenCalledWith("stop_ndi", { outputId: "hark-audience" })
+  expect(invoke).not.toHaveBeenCalledWith("get_ndi_status", expect.anything())
+
+  finishStop()
+  await tick()
+  replies.splice(0).forEach((reply) => reply())
+  await Promise.all([stopping, read])
+  expect(useNdiFeeds.getState().audience).toEqual({
+    on: false,
+    unknown: false,
+    error: null,
+    busy: false,
+  })
+})

@@ -182,3 +182,98 @@ it("says phones may still control Hark after a failed stop, locks the switch and
   expect(document.body.textContent).not.toContain("Try stopping again")
   expect(document.activeElement).toBe(toggle)
 })
+
+/** Click the switch as a mouse does, then as Space does once it has focus. */
+function clickAndPress(toggle: HTMLElement, after: () => void) {
+  act(() => toggle.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })))
+  after()
+  toggle.focus()
+  // jsdom does not turn a key press on a button into a click, so fire the
+  // click a browser sends for Space.
+  act(() => {
+    toggle.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }))
+    toggle.dispatchEvent(new KeyboardEvent("keyup", { key: " ", bubbles: true }))
+    toggle.click()
+  })
+  after()
+}
+
+/** The starts and stops sent since `from`. */
+const serverCalls = (from: number) =>
+  invoke.mock.calls
+    .slice(from)
+    .map(([cmd]) => cmd as string)
+    .filter((cmd) => cmd.startsWith("start_") || cmd.startsWith("stop_"))
+
+/**
+ * A backend whose stops fail while `reachable` is false. A server runs until
+ * a stop reaches it.
+ */
+function backend() {
+  const state = { reachable: true, http: false, osc: false }
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "start_http" || cmd === "start_osc") {
+      state[cmd === "start_http" ? "http" : "osc"] = true
+      return Promise.resolve({ port: cmd === "start_http" ? 8080 : 8000, generation: 1 })
+    }
+    if (cmd === "stop_http" || cmd === "stop_osc") {
+      const t = cmd === "stop_http" ? "http" : "osc"
+      if (!state.reachable) return Promise.reject("IPC bridge closed")
+      if (!state[t]) {
+        return Promise.reject(
+          t === "http" ? "HTTP API server is not running" : "OSC listener is not running",
+        )
+      }
+      state[t] = false
+    }
+    if (cmd === "get_remote_address")
+      return Promise.resolve({ ip: "192.168.1.20", phoneUrl: "http://x/#key=a", qrSvg: null })
+    return Promise.resolve()
+  })
+  return state
+}
+
+it("ignores a click or key on the phone switch while its stop is unconfirmed, even once a stop could go through", async () => {
+  const rust = backend()
+  stopRemote = startRemote()
+  act(() => root.render(<RemoteSection />))
+  act(() => useSettingsStore.getState().setRemoteControl(true))
+  await settle()
+  rust.reachable = false
+  act(() => useSettingsStore.getState().setRemoteControl(false))
+  await settle()
+  expect(useRemoteStore.getState().servers.stopError).toBe("IPC bridge closed")
+
+  // The bridge is back, but only Try stopping again sends the stop.
+  rust.reachable = true
+  const from = invoke.mock.calls.length
+  const toggle = document.getElementById("remote-control")!
+  clickAndPress(toggle, () => expect(useSettingsStore.getState().remoteControl).toBe(false))
+  await settle()
+  expect(serverCalls(from)).toEqual([])
+  expect(rust.http).toBe(true)
+  expect(status()).toContain("Phones may still be able to control Hark.")
+})
+
+it("ignores a click or key on the pad switch while its stop is unconfirmed, even once a stop could go through", async () => {
+  const rust = backend()
+  stopRemote = startRemote()
+  act(() => root.render(<RemoteSection />))
+  act(() => useSettingsStore.getState().setOscControl(true))
+  await settle()
+  rust.reachable = false
+  act(() => useSettingsStore.getState().setOscControl(false))
+  await settle()
+  expect(useRemoteStore.getState().servers.oscStopError).toBe("IPC bridge closed")
+
+  rust.reachable = true
+  const from = invoke.mock.calls.length
+  const toggle = document.getElementById("osc-control")!
+  clickAndPress(toggle, () => expect(useSettingsStore.getState().oscControl).toBe(false))
+  await settle()
+  expect(serverCalls(from)).toEqual([])
+  expect(rust.osc).toBe(true)
+  expect(document.querySelectorAll('[role="status"]')[1].textContent).toContain(
+    "Control pads may still be able to control Hark.",
+  )
+})

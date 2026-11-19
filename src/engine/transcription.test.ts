@@ -203,6 +203,23 @@ describe("transcription.stop", () => {
     expect(mockInvoke).toHaveBeenCalledWith("start_transcription", expect.anything())
   })
 
+  it("says again that the stop failed when Start or Test mic is tried", async () => {
+    mockInvoke.mockRejectedValue("IPC bridge closed")
+    const { transcription } = await load()
+    await transcription.stop()
+
+    // The operator closed the notice, then pressed Start and Test mic.
+    mockError.mockClear()
+    await transcription.start()
+    await transcription.startTest()
+    expect(mockError).toHaveBeenCalledTimes(2)
+    expect(mockError).toHaveBeenLastCalledWith("Hark couldn't stop listening", {
+      detail: "IPC bridge closed",
+      id: "stop-failed",
+    })
+    expect(mockInvoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
+  })
+
   it("refuses a start after a failed stop without showing it connecting or taking it over", async () => {
     mockInvoke.mockRejectedValue("IPC bridge closed")
     const { transcript, transcription } = await load()
@@ -330,6 +347,33 @@ describe("transcription.stopAll", () => {
 
     await transcription.start()
     expect(mockInvoke).toHaveBeenCalledWith("start_transcription", expect.anything())
+  })
+
+  it("keeps Start locked when a numbered stop goes through while the failed boot stop was out", async () => {
+    let fail: (e: string) => void = () => {}
+    mockInvoke.mockImplementation((cmd: string, args?: { session?: number }) => {
+      if (cmd !== "stop_transcription") return Promise.resolve(undefined)
+      if (args?.session === undefined) return new Promise((_, reject) => (fail = reject))
+      // The old webview's session 57 still listens, so a numbered stop from here finds nothing.
+      return Promise.reject("Transcription is not running")
+    })
+    const { transcript, transcription } = await load()
+    const boot = transcription.stopAll()
+
+    // Sermon is pressed and stopped again before the boot stop replies.
+    const started = transcription.start()
+    await transcription.stop()
+    expect(mockInvoke).toHaveBeenLastCalledWith("stop_transcription", {
+      session: expect.any(Number),
+    })
+    fail("IPC bridge closed")
+    await Promise.all([boot, started])
+
+    expect(transcription.unconfirmed()).toBe(true)
+    expect(transcript.getState().stopError).toBe("IPC bridge closed")
+    await transcription.start()
+    await transcription.startTest()
+    expect(mockInvoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
   })
 
   it("keeps Start locked when the retry fails too", async () => {

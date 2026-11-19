@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
@@ -849,6 +849,50 @@ describe("remote control switches", () => {
       rust.reachable = true
       stop()
       await flush()
+    })
+
+    it("keeps saying the phone server may run when a failed start's cleanup stop fails too", async () => {
+      let down = false
+      let stopsSinceDown = 0
+      let finish: () => void = () => {}
+      answer({
+        // The start fails partway, and the bridge goes down with it.
+        start_http: () => {
+          down = true
+          throw "port 8080 is in use"
+        },
+        stop_http: () => {
+          if (!down) throw "HTTP API server is not running"
+          // The start's own cleanup stop fails at once. The stop the switch
+          // sends as it goes back off is still out when the test looks.
+          if (++stopsSinceDown === 1) throw "IPC bridge closed"
+          return new Promise<void>((_, reject) => (finish = () => reject("IPC bridge closed")))
+        },
+      })
+      const stop = startRemote()
+      // Later tests share the start and stop queue, so it drains even if this fails.
+      onTestFinished(async () => {
+        finish()
+        down = false
+        stop()
+        await flush()
+      })
+      useSettingsStore.setState({ remoteControl: true })
+      await flush()
+
+      expect(order().slice(-3)).toEqual(["start_http", "stop_http", "stop_http"])
+      expect(settings().remoteControl).toBe(false)
+      // The cleanup stop failed, so the switch stays locked while the next stop is out.
+      expect(servers()).toMatchObject({
+        running: false,
+        busy: true,
+        error: "port 8080 is in use",
+        stopError: "IPC bridge closed",
+      })
+
+      finish()
+      await flush()
+      expect(servers()).toMatchObject({ busy: false, stopError: "IPC bridge closed" })
     })
 
     it("says the control pad server may still run, and stops it on the retry", async () => {
