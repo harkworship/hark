@@ -25,6 +25,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -375,11 +376,36 @@ fn spawn_watcher(app: AppHandle, id: String, source: PathBuf) {
     });
 }
 
-/// Remove render folders for decks that are no longer in the library. Runs at
-/// boot with the ids to keep.
+/// Set by the first boot cleanup of this process. The store plugin keeps each
+/// file in memory, and a reloaded window reads that copy, not the file. When a
+/// save failed the two differ, so only the first boot, which read the files,
+/// may remove folders.
+static BOOT_CLEANUP: AtomicBool = AtomicBool::new(false);
+
+/// Remove render folders for decks that are no longer in the library. Every
+/// boot calls this. `keep_ids` is the decks to keep, or null when the boot
+/// cannot tell which folders are unused. Only the first call in this process
+/// removes anything.
 #[tauri::command]
-pub fn cleanup_pptx(app: AppHandle, keep_ids: Vec<String>) -> Result<(), String> {
-    let root = pptx_root(&app)?;
+pub fn cleanup_pptx(app: AppHandle, keep_ids: Option<Vec<String>>) -> Result<(), String> {
+    cleanup_once(&BOOT_CLEANUP, keep_ids, || pptx_root(&app))
+}
+
+/// Remove the folders in `root` outside `keep_ids`, unless `done` says an
+/// earlier boot already came here. The first call sets `done` even when it
+/// removes nothing.
+fn cleanup_once(
+    done: &AtomicBool,
+    keep_ids: Option<Vec<String>>,
+    root: impl FnOnce() -> Result<PathBuf, String>,
+) -> Result<(), String> {
+    if done.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    let Some(keep_ids) = keep_ids else {
+        return Ok(());
+    };
+    let root = root()?;
     let keep: HashSet<String> = keep_ids.into_iter().collect();
     if let Ok(entries) = std::fs::read_dir(&root) {
         for e in entries.flatten() {
@@ -415,8 +441,10 @@ pub async fn delete_pptx(app: AppHandle, id: String) -> Result<(), String> {
 
 /// PowerShell script that drives PowerPoint to export every slide to a PNG.
 /// Paths go in through environment variables so quoting and escaping can't
-/// break them.
-#[cfg(target_os = "windows")]
+/// break them. Before it changes PowerPoint it writes what it found to
+/// `export-state.txt`, so `CLEANUP_SCRIPT` can put PowerPoint back when Hark
+/// stops this script part way.
+#[cfg(any(target_os = "windows", test))]
 const RENDER_SCRIPT: &str = r#"
 $ErrorActionPreference = 'Stop'
 try {
@@ -425,6 +453,8 @@ try {
   Write-Output 'POWERPOINT_UNAVAILABLE'
   exit 2
 }
+$out = $env:HARK_PPTX_OUT
+$state = Join-Path $out 'export-state.txt'
 $pres = $null
 $copy = $null
 $alerts = $null
@@ -433,10 +463,14 @@ try {
   # PowerPoint may stay open for the operator, so put these back after.
   try { $alerts = $pp.DisplayAlerts } catch {}
   try { $security = $pp.AutomationSecurity } catch {}
+  $empty = $false
+  try { $empty = $pp.Presentations.Count -eq 0 } catch {}
+  $a = if ($null -ne $alerts) { [int]$alerts } else { '' }
+  $s = if ($null -ne $security) { [int]$security } else { '' }
+  Set-Content -LiteralPath $state -Value @("$a", "$s", "$empty")
   try { $pp.DisplayAlerts = 1 } catch {}
   try { $pp.AutomationSecurity = 3 } catch {}
   $in = $env:HARK_PPTX_IN
-  $out = $env:HARK_PPTX_OUT
   $w = [int]$env:HARK_PPTX_WIDTH
   # The operator may have source.pptx open from Edit in PowerPoint. Export
   # from a private copy, so closing it below can never close their window.
@@ -462,13 +496,66 @@ try {
   # The operator may have PowerPoint open on their own decks, so quit only
   # when nothing else is open.
   try { if ($pp.Presentations.Count -eq 0) { $pp.Quit() } } catch {}
+  Remove-Item -LiteralPath $state -ErrorAction SilentlyContinue
 }
 "#;
+
+/// PowerShell script that puts PowerPoint back after Hark stopped
+/// `RENDER_SCRIPT` before its `finally` ran. It closes the export copy,
+/// restores the two settings from `export-state.txt`, and quits PowerPoint
+/// when it had no decks open before the export and has none now. It prints
+/// QUIT, RESTORED, GONE or UNCHANGED for `cleanup_note`.
+#[cfg(any(target_os = "windows", test))]
+const CLEANUP_SCRIPT: &str = r"
+$ErrorActionPreference = 'Stop'
+$out = $env:HARK_PPTX_OUT
+$statePath = Join-Path $out 'export-state.txt'
+# The export writes this file before it changes PowerPoint.
+if (-not (Test-Path -LiteralPath $statePath)) { Write-Output 'UNCHANGED'; exit 0 }
+$state = @(Get-Content -LiteralPath $statePath)
+# Attach to the PowerPoint the export used. Start none when it has gone.
+if (-not (Get-Process -Name POWERPNT -ErrorAction SilentlyContinue)) { Write-Output 'GONE'; exit 0 }
+$pp = New-Object -ComObject PowerPoint.Application
+$copy = Join-Path $out 'export.pptx'
+foreach ($p in @($pp.Presentations)) {
+  if ($p.FullName -eq $copy) { $p.Close() }
+}
+if ($state[0]) { $pp.DisplayAlerts = [int]$state[0] }
+if ($state[1]) { $pp.AutomationSecurity = [int]$state[1] }
+if ($state[2] -eq 'True' -and $pp.Presentations.Count -eq 0) {
+  $pp.Quit()
+  Write-Output 'QUIT'
+} else {
+  Write-Output 'RESTORED'
+}
+";
 
 /// How long one export may run. PowerPoint stuck on a dialog would otherwise
 /// hold `EXPORTS`, and with it every later import and refresh.
 #[cfg(target_os = "windows")]
 const EXPORT_LIMIT: Duration = Duration::from_secs(5 * 60);
+
+/// How long putting PowerPoint back after a stopped export may run. A
+/// PowerPoint still stuck on a dialog does not answer it either.
+#[cfg(target_os = "windows")]
+const CLEANUP_LIMIT: Duration = Duration::from_secs(30);
+
+/// What to tell the operator after a stopped export, from what
+/// `CLEANUP_SCRIPT` printed. Empty output means it failed or ran too long.
+#[cfg(any(target_os = "windows", test))]
+fn cleanup_note(stdout: &str) -> &'static str {
+    let word = stdout.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    match word {
+        "QUIT" => "Hark stopped the export and closed PowerPoint.",
+        "RESTORED" => "Hark stopped the export and closed its copy of the deck. PowerPoint stays open.",
+        "GONE" => "Hark stopped the export. PowerPoint is no longer running.",
+        "UNCHANGED" => "Hark stopped the export. PowerPoint may be showing a dialog. Close it if it is open.",
+        _ => {
+            "Hark stopped the export but could not close PowerPoint. It may still run in the \
+             background. Close it in Task Manager before you import again."
+        }
+    }
+}
 
 /// Read a child's pipe to the end on its own thread, so a full pipe never
 /// blocks the child.
@@ -483,10 +570,14 @@ fn read_all(pipe: Option<impl std::io::Read + Send + 'static>) -> std::thread::J
     })
 }
 
-/// Run `command` and collect its output. Kill it and return an error when it
-/// runs longer than `limit`.
+/// Run `command` and collect its output. When it runs longer than `limit`,
+/// kill it, call `on_timeout` and return an error that ends with its note.
 #[cfg(any(target_os = "windows", test))]
-fn output_within(mut command: std::process::Command, limit: Duration) -> Result<std::process::Output, String> {
+fn output_within(
+    mut command: std::process::Command,
+    limit: Duration,
+    on_timeout: impl FnOnce() -> String,
+) -> Result<std::process::Output, String> {
     use std::process::Stdio;
     use std::time::Instant;
 
@@ -507,8 +598,9 @@ fn output_within(mut command: std::process::Command, limit: Duration) -> Result<
             let _ = child.kill();
             let _ = child.wait();
             return Err(format!(
-                "PowerPoint did not finish within {} seconds. It may be showing a dialog.",
-                limit.as_secs()
+                "PowerPoint did not finish within {} seconds. {}",
+                limit.as_secs(),
+                on_timeout()
             ));
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -527,18 +619,14 @@ fn export_slides(source: &Path, out_dir: &Path, width: u32) -> Result<(usize, u3
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-    // -EncodedCommand takes the UTF-16LE script as base64, so quoting can't break it.
-    let utf16: Vec<u8> = RENDER_SCRIPT.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    let encoded = base64::engine::general_purpose::STANDARD.encode(utf16);
-
     let mut command = Command::new("powershell");
     command
-        .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encoded])
+        .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encode_script(RENDER_SCRIPT)])
         .env("HARK_PPTX_IN", source)
         .env("HARK_PPTX_OUT", out_dir)
         .env("HARK_PPTX_WIDTH", width.to_string())
         .creation_flags(CREATE_NO_WINDOW);
-    let output = output_within(command, EXPORT_LIMIT)?;
+    let output = output_within(command, EXPORT_LIMIT, || restore_after_timeout(out_dir))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     if stdout.contains(UNAVAILABLE) {
@@ -559,6 +647,35 @@ fn export_slides(source: &Path, out_dir: &Path, width: u32) -> Result<(usize, u3
         return Err("PowerPoint exported no slides".to_string());
     }
     Ok((count, w, h))
+}
+
+/// A script for -EncodedCommand, which takes it as UTF-16LE in base64, so
+/// quoting can't break it.
+#[cfg(target_os = "windows")]
+fn encode_script(script: &str) -> String {
+    let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    base64::engine::general_purpose::STANDARD.encode(utf16)
+}
+
+/// Put PowerPoint back after the export in `out_dir` was killed, and say
+/// what the operator still has to do.
+#[cfg(target_os = "windows")]
+fn restore_after_timeout(out_dir: &Path) -> String {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let mut command = Command::new("powershell");
+    command
+        .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encode_script(CLEANUP_SCRIPT)])
+        .env("HARK_PPTX_OUT", out_dir)
+        .creation_flags(CREATE_NO_WINDOW);
+    let stdout = output_within(command, CLEANUP_LIMIT, String::new)
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    cleanup_note(&stdout).to_string()
 }
 
 #[cfg(target_os = "windows")]
@@ -884,31 +1001,111 @@ mod tests {
         assert!(!root.join("d").exists());
     }
 
+    /// A command that waits about 30 seconds.
+    fn slow_command() -> std::process::Command {
+        if cfg!(windows) {
+            let mut c = std::process::Command::new("powershell");
+            c.args(["-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 30"]);
+            c
+        } else {
+            let mut c = std::process::Command::new("sleep");
+            c.arg("30");
+            c
+        }
+    }
+
+    /// A command that prints `OK 2 1920 1080` and writes `warn` to stderr.
+    fn quick_command() -> std::process::Command {
+        if cfg!(windows) {
+            let mut c = std::process::Command::new("cmd");
+            c.args(["/C", "echo OK 2 1920 1080& echo warn 1>&2"]);
+            c
+        } else {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-c", "echo OK 2 1920 1080; echo warn >&2"]);
+            c
+        }
+    }
+
     #[test]
-    fn an_export_that_runs_too_long_is_killed_and_fails() {
-        use std::process::Command;
+    fn an_export_that_runs_too_long_is_killed_cleaned_up_and_fails() {
         use std::time::Instant;
-        let mut slow = Command::new("sleep");
-        slow.arg("30");
         let started = Instant::now();
+        let mut cleanups = 0;
 
-        let err = output_within(slow, Duration::from_millis(300)).unwrap_err();
+        let err = output_within(slow_command(), Duration::from_millis(300), || {
+            cleanups += 1;
+            cleanup_note("QUIT").to_string()
+        })
+        .unwrap_err();
 
+        assert_eq!(cleanups, 1);
         assert!(err.starts_with("PowerPoint did not finish"), "{err}");
+        assert!(err.ends_with("closed PowerPoint."), "{err}");
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]
-    fn an_export_that_finishes_returns_its_output() {
-        use std::process::Command;
-        let mut quick = Command::new("sh");
-        quick.args(["-c", "echo OK 2 1920 1080; echo warn >&2"]);
+    fn an_export_that_finishes_returns_its_output_without_cleanup() {
+        let mut cleanups = 0;
 
-        let out = output_within(quick, Duration::from_secs(30)).unwrap();
+        let out = output_within(quick_command(), Duration::from_secs(30), || {
+            cleanups += 1;
+            String::new()
+        })
+        .unwrap();
 
+        assert_eq!(cleanups, 0);
         assert!(out.status.success());
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "OK 2 1920 1080");
         assert_eq!(String::from_utf8_lossy(&out.stderr).trim(), "warn");
+    }
+
+    #[test]
+    fn a_stopped_export_says_whether_powerpoint_was_closed() {
+        assert!(cleanup_note("QUIT\r\n").contains("closed PowerPoint"));
+        assert!(cleanup_note("RESTORED").contains("PowerPoint stays open"));
+        assert!(cleanup_note("GONE").contains("no longer running"));
+        assert!(cleanup_note("UNCHANGED").contains("Close it if it is open"));
+        // The cleanup failed, ran too long or printed nothing.
+        assert!(cleanup_note("").contains("Close it in Task Manager"));
+        assert!(cleanup_note("noise").contains("Close it in Task Manager"));
+    }
+
+    /// Where `needle` sits in `script`. Panics when it is missing.
+    fn at(script: &str, needle: &str) -> usize {
+        script.find(needle).unwrap_or_else(|| panic!("missing: {needle}"))
+    }
+
+    #[test]
+    fn the_export_records_powerpoint_before_it_changes_it() {
+        let s = RENDER_SCRIPT;
+        let write = at(s, "Set-Content -LiteralPath $state");
+        assert!(at(s, "$alerts = $pp.DisplayAlerts") < write);
+        assert!(at(s, "$security = $pp.AutomationSecurity") < write);
+        assert!(at(s, "$empty = $pp.Presentations.Count -eq 0") < write);
+        assert!(write < at(s, "$pp.DisplayAlerts = 1"));
+        assert!(write < at(s, "$pp.AutomationSecurity = 3"));
+        assert!(write < at(s, "Presentations.Open("));
+        // A finished export removes the record in its finally.
+        assert!(at(s, "} finally {") < at(s, "Remove-Item -LiteralPath $state"));
+    }
+
+    #[test]
+    fn the_cleanup_restores_powerpoint_from_the_record() {
+        let s = CLEANUP_SCRIPT;
+        assert!(s.contains("Join-Path $out 'export-state.txt'"));
+        // It closes only the export copy, never the operator's decks.
+        assert!(s.contains("if ($p.FullName -eq $copy) { $p.Close() }"));
+        assert!(s.contains("$pp.DisplayAlerts = [int]$state[0]"));
+        assert!(s.contains("$pp.AutomationSecurity = [int]$state[1]"));
+        // It quits only a PowerPoint that had no decks before and has none now.
+        assert!(s.contains("$state[2] -eq 'True' -and $pp.Presentations.Count -eq 0"));
+        // It never starts PowerPoint to clean up.
+        assert!(at(s, "Get-Process -Name POWERPNT") < at(s, "New-Object -ComObject"));
+        for word in ["QUIT", "RESTORED", "GONE", "UNCHANGED"] {
+            assert!(s.contains(&format!("'{word}'")), "{word}");
+        }
     }
 
     #[test]
@@ -924,5 +1121,53 @@ mod tests {
 
         assert!(!cut.exists());
         assert!(Path::new(&good.slide_paths[0]).exists());
+    }
+
+    /// A pptx root holding deck folders `a` and `b`.
+    fn root_with_decks() -> PathBuf {
+        let root = deck();
+        for id in ["a", "b"] {
+            std::fs::create_dir(root.join(id)).unwrap();
+        }
+        root
+    }
+
+    #[test]
+    fn the_first_boot_cleanup_removes_unused_folders() {
+        let root = root_with_decks();
+        let done = AtomicBool::new(false);
+
+        cleanup_once(&done, Some(vec!["a".to_string()]), || Ok(root.clone())).unwrap();
+
+        assert!(root.join("a").exists());
+        assert!(!root.join("b").exists());
+    }
+
+    // A reloaded window reads the store the plugin holds in memory. After a
+    // failed save it no longer names a deck the file still names.
+    #[test]
+    fn a_later_boot_in_the_same_process_removes_nothing() {
+        let root = root_with_decks();
+        let done = AtomicBool::new(false);
+        cleanup_once(&done, Some(vec!["a".to_string(), "b".to_string()]), || Ok(root.clone())).unwrap();
+
+        cleanup_once(&done, Some(vec!["a".to_string()]), || Ok(root.clone())).unwrap();
+
+        assert!(root.join("a").exists());
+        assert!(root.join("b").exists());
+    }
+
+    // The first boot could not tell which folders are unused, so a reload
+    // after it may not decide either.
+    #[test]
+    fn a_first_boot_that_keeps_everything_stops_later_boots_too() {
+        let root = root_with_decks();
+        let done = AtomicBool::new(false);
+        cleanup_once(&done, None, || Ok(root.clone())).unwrap();
+
+        cleanup_once(&done, Some(Vec::new()), || Ok(root.clone())).unwrap();
+
+        assert!(root.join("a").exists());
+        assert!(root.join("b").exists());
     }
 }

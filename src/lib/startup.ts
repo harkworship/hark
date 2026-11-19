@@ -51,9 +51,9 @@ export async function loadSavedData(): Promise<string[]> {
   // Saving the translation would overwrite the one that failed to load.
   if (!failed.includes(BIBLE)) await initBiblePersistence()
   // A deck folder is safe to delete only when both saved files are known.
-  if (!failed.includes(SCHEDULE) && !failed.includes(PRESENTATIONS)) {
-    void cleanupRenderedDecks(savedScheduleItems())
-  }
+  // The call still runs without them, so a reload cannot decide in their place.
+  const known = !failed.includes(SCHEDULE) && !failed.includes(PRESENTATIONS)
+  void cleanupRenderedDecks(known ? savedScheduleItems() : null)
   initStageSync()
   return failed
 }

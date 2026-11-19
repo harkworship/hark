@@ -370,6 +370,14 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       expect([...cleanups()[0][1].keepIds].sort()).toEqual(["gone", "kept", "onair"])
     })
 
+    // Rust removes folders only at the first boot of the process. A boot
+    // that cannot decide still calls, with null, so a reload that reads the
+    // store plugin's copy in memory never decides in its place.
+    const keptAll = async () => {
+      await vi.waitFor(() => expect(cleanups()).toHaveLength(1))
+      expect(cleanups()[0][1]).toEqual({ keepIds: null })
+    }
+
     // No library file yet, or one that never saved a list, names no decks,
     // so it cannot say which folders are unused.
     it("removes nothing when the library file holds no list", async () => {
@@ -378,8 +386,7 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       const { failed } = await start()
 
       expect(failed).toEqual([])
-      await new Promise((r) => setTimeout(r, 50))
-      expect(cleanups()).toEqual([])
+      await keptAll()
     })
 
     it.each([
@@ -391,7 +398,17 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       const { failed } = await start()
 
       expect(failed).toEqual([part])
-      expect(cleanups()).toEqual([])
+      await keptAll()
+    })
+
+    it("removes nothing when the outputs' frame cannot be read", async () => {
+      mockInvoke.mockImplementation((cmd: string) =>
+        cmd === "get_live_output" ? Promise.reject(new Error("no outputs")) : Promise.resolve(),
+      )
+
+      await start()
+
+      await keptAll()
     })
   })
 

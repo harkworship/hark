@@ -1034,22 +1034,35 @@ export function savedSlidePaths(id: string): string[] {
 
 /**
  * Remove the folders of PowerPoint decks that neither saved file uses.
- * Startup calls this once the library and the schedule have both loaded,
- * with the saved schedule. A schedule row shows frames from its deck's
- * folder, so the folder stays while a saved row names the deck, even after
- * the library dropped it.
+ * Startup calls this at every boot, with the saved schedule, or with null
+ * when the library or the schedule did not load. A schedule row shows frames
+ * from its deck's folder, so the folder stays while a saved row names the
+ * deck, even after the library dropped it. Rust removes folders only at the
+ * first boot of the process. A reloaded window reads the store plugin's copy
+ * in memory, which can differ from the file after a failed save. A boot that
+ * cannot tell which folders are unused passes null and still counts as that
+ * first boot.
  */
-export async function cleanupRenderedDecks(schedule: readonly ScheduleItem[]): Promise<void> {
-  if (!savedItems || !fileHadItems) return
-  const keepIds = new Set(savedItems.filter((p) => p.source?.kind === "pptx").map((p) => p.id))
-  for (const item of schedule) if (item.kind === "presentation") keepIds.add(item.presentationId)
+export async function cleanupRenderedDecks(
+  schedule: readonly ScheduleItem[] | null,
+): Promise<void> {
+  let keepIds: string[] | null = null
+  if (schedule && savedItems && fileHadItems) {
+    const keep = new Set(savedItems.filter((p) => p.source?.kind === "pptx").map((p) => p.id))
+    for (const item of schedule) if (item.kind === "presentation") keep.add(item.presentationId)
+    try {
+      // After the operator window reloads, the outputs can still show a frame
+      // from a deck that was removed while it was live. Keep that folder.
+      const live = await invoke<{ slide?: Slide | null } | null>("get_live_output")
+      const held = heldDeckId(live?.slide?.background.image?.src ?? "")
+      if (held) keep.add(held)
+      keepIds = [...keep]
+    } catch {
+      // Without the outputs' frame, no folder is known to be unused.
+    }
+  }
   try {
-    // After the operator window reloads, the outputs can still show a frame
-    // from a deck that was removed while it was live. Keep that folder.
-    const live = await invoke<{ slide?: Slide | null } | null>("get_live_output")
-    const held = heldDeckId(live?.slide?.background.image?.src ?? "")
-    if (held) keepIds.add(held)
-    await invoke("cleanup_pptx", { keepIds: [...keepIds] })
+    await invoke("cleanup_pptx", { keepIds })
   } catch {
     // Folders that stay are removed at a later boot.
   }
