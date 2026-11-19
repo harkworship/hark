@@ -7,6 +7,7 @@ import { normalizeLegacyTransition, resolveTransition } from "@/lib/transition"
 import { nextBuildStep } from "@/lib/element-builds"
 import { slideFrameKeys } from "@/lib/slide-frame"
 import { normalizeTheme } from "@/lib/theme-normalize"
+import { keepOwnArea } from "@/lib/song-style"
 import { useSettingsStore } from "@/stores/settings-store"
 import { BLACK_TRANSITION, DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
@@ -180,7 +181,9 @@ function deriveProgramFrame(
       transition: resolveTransition({ slide: s.programSlide.transition, global: globalDefault }),
     }
   }
-  const hasVerseText = !!s.program && s.program.segments.length > 0
+  // A hymn's title slide has no lyric lines, but its number and title are words on the slide.
+  const hasVerseText =
+    !!s.program && (s.program.segments.length > 0 || s.program.song?.kind === "title")
   if (s.programMedia && !hasVerseText) {
     return {
       backgroundKey: `media:${s.programMedia.id}`,
@@ -536,14 +539,21 @@ export function hydrateBroadcastThemes(): Promise<void> {
       const songId = (await store.get("songThemeId")) as string | undefined
       // Older saves had one active theme. It seeds both per-type defaults.
       const legacyId = (await store.get("activeThemeId")) as string | undefined
+      // Saves from before the Song designer have no format. Their hymns keep
+      // the text area they were made with.
+      const format = (await store.get("themeFormat")) as number | undefined
 
       const patch: Partial<BroadcastState> = {}
       if (customThemes && Array.isArray(customThemes) && customThemes.length > 0) {
         // Older saves stored the transition as `{type:"scale", duration}`.
         // Coerce it into the current TransitionSpec shape.
-        const migrated = customThemes.map((t) =>
-          normalizeTheme({ ...t, transition: normalizeLegacyTransition(t.transition) }),
-        )
+        const migrated = customThemes.map((t) => {
+          const theme = normalizeTheme({
+            ...t,
+            transition: normalizeLegacyTransition(t.transition),
+          })
+          return (format ?? 1) < THEME_FORMAT ? keepOwnArea(theme) : theme
+        })
         patch.themes = [...BUILTIN_THEMES, ...migrated]
       }
       if (scriptureId ?? legacyId) patch.scriptureThemeId = (scriptureId ?? legacyId)!
@@ -576,16 +586,35 @@ export function hydrateBroadcastThemes(): Promise<void> {
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let pendingSave: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 500
+/** 2: themes saved with the Song designer. */
+const THEME_FORMAT = 2
+
+async function writeBroadcastThemes(state: BroadcastState): Promise<void> {
+  const store = await getThemeStore()
+  const customThemes = state.themes.filter((t) => !t.builtin)
+  await store.set("customThemes", customThemes)
+  await store.set("scriptureThemeId", state.scriptureThemeId)
+  await store.set("songThemeId", state.songThemeId)
+  await store.set("themeFormat", THEME_FORMAT)
+  await store.save()
+}
 
 async function persistBroadcastThemes(state: BroadcastState): Promise<void> {
   try {
-    const store = await getThemeStore()
-    const customThemes = state.themes.filter((t) => !t.builtin)
-    await store.set("customThemes", customThemes)
-    await store.set("scriptureThemeId", state.scriptureThemeId)
-    await store.set("songThemeId", state.songThemeId)
-    await store.save()
+    await writeBroadcastThemes(state)
   } catch {
     console.warn("[broadcast] Failed to persist themes")
   }
+}
+
+/**
+ * Write the themes to disk now, after any write already under way. Rejects
+ * when the write fails, so the Studio can say so.
+ */
+export function saveBroadcastThemes(): Promise<void> {
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = null
+  const write = pendingSave.then(() => writeBroadcastThemes(useBroadcastStore.getState()))
+  pendingSave = write.catch(() => undefined)
+  return write
 }

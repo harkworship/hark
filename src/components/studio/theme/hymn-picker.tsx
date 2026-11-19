@@ -19,7 +19,11 @@ const SEARCH_LIMIT = 100
 /** A pause in typing before the search runs. */
 const SEARCH_DELAY = 150
 
-type ListState = { kind: "loading" } | { kind: "rows"; rows: SongSummary[] } | { kind: "error" }
+/** `query` is what the rows were found for. */
+type ListState =
+  | { kind: "loading" }
+  | { kind: "rows"; rows: SongSummary[]; query: string }
+  | { kind: "error" }
 
 /** Fetch hymns from all loaded hymnals. An empty query lists them in order. */
 async function fetchHymns(query: string): Promise<SongSummary[]> {
@@ -54,7 +58,7 @@ export function HymnPicker() {
     fetchHymns(q).then(
       (rows) => {
         if (mine !== ticket.current) return
-        setList({ kind: "rows", rows })
+        setList({ kind: "rows", rows, query: q })
         setActive(0)
       },
       () => {
@@ -79,6 +83,9 @@ export function HymnPicker() {
   const onType = (q: string) => {
     setQuery(q)
     if (timer.current) clearTimeout(timer.current)
+    // The rows on show and any search under way are for the old words. Drop them.
+    ticket.current++
+    setList({ kind: "loading" })
     timer.current = setTimeout(() => load(q), SEARCH_DELAY)
   }
 
@@ -105,7 +112,8 @@ export function HymnPicker() {
       document.getElementById(`${listId}-${next}`)?.scrollIntoView({ block: "nearest" })
     } else if (e.key === "Enter") {
       e.preventDefault()
-      pick(rows[active])
+      // Only a row found for the words in the box.
+      if (list.kind === "rows" && list.query === query) pick(rows[active])
     }
   }
 

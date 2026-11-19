@@ -52,7 +52,7 @@ import {
 } from "./tiles"
 import { BUNDLED_FONTS } from "./fonts"
 import { colourLuminance, contrastRatio } from "@/lib/readability"
-import { HOVER_DELAY_MS } from "./actions"
+import { HOVER_DELAY_MS, setPhoto } from "./actions"
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
@@ -785,6 +785,32 @@ describe("Song theme studio hymns and slides", () => {
     expect(search.className).not.toMatch(/shadow-focus|ring-/)
   })
 
+  it("waits for the search on the words typed before Enter picks", async () => {
+    hymnal.songs = [HYMN, GRACE]
+    open()
+    await settle()
+    click(picker())
+    await settle()
+    const search = get("combobox", "Search hymns by number or title") as HTMLInputElement
+    act(() => search.focus())
+    type(search, "108")
+    await settle()
+    expect(all("option", /./).map((o) => o.textContent)).toEqual(["108Amazing GraceSDA Hymnal"])
+    // New words, and Enter before their search runs. The row on show was
+    // found for "108", so Enter picks nothing.
+    type(search, "great")
+    key(search, "Enter")
+    await settle()
+    expect(hymnName()).toBe("Great Is Thy Faithfulness")
+    expect(themeUi.get().menuOpen).toBe(true)
+    // Once the rows for the words in the box are in, Enter picks.
+    type(search, "108")
+    await settle()
+    key(search, "Enter")
+    await settle()
+    expect(hymnName()).toBe("Amazing Grace")
+  })
+
   it("closes the hymn list with Esc and keeps the hymn", async () => {
     hymnal.songs = [HYMN, GRACE]
     open()
@@ -1094,5 +1120,141 @@ describe("Song theme studio looks drawer", () => {
     expect(picked.querySelector("[data-testid=look-check]")).not.toBeNull()
     expect(picked.querySelector(".ring-chalk")).not.toBeNull()
     expect(lookTile("Bold").querySelector("[data-testid=look-check]")).toBeNull()
+  })
+})
+
+describe("Song theme studio thumbs", () => {
+  /** Pictures in jsdom never load. These are solid canvases that arrive when the test says. */
+  const pending: (() => void)[] = []
+  const RealImage = globalThis.Image
+  function fakeImages(colour: string) {
+    globalThis.Image = class {
+      constructor() {
+        const el = document.createElement("canvas")
+        el.width = 8
+        el.height = 8
+        const g = el.getContext("2d")!
+        g.fillStyle = colour
+        g.fillRect(0, 0, 8, 8)
+        let loaded = false
+        let src = ""
+        Object.defineProperties(el, {
+          complete: { get: () => loaded },
+          naturalWidth: { get: () => (loaded ? 8 : 0) },
+          naturalHeight: { get: () => (loaded ? 8 : 0) },
+          src: {
+            get: () => src,
+            set: (v: string) => {
+              src = v
+              pending.push(() => {
+                loaded = true
+                el.dispatchEvent(new Event("load"))
+              })
+            },
+          },
+        })
+        return el
+      }
+    } as unknown as typeof Image
+  }
+  afterEach(() => {
+    globalThis.Image = RealImage
+    pending.length = 0
+  })
+
+  it("draws a photo uploaded with the strip open on every strip thumb", async () => {
+    open()
+    await settle()
+    await frames()
+    fakeImages("#00ff00")
+    act(() => {
+      setPhoto("data:image/png;base64,c3RyaXA=")
+      bs().updateDraft({
+        background: { ...d().background, adjust: null, filter: null },
+        textBox: { ...d().textBox, enabled: false },
+      })
+    })
+    await frames()
+    await act(async () => {
+      for (const load of pending.splice(0)) load()
+    })
+    await frames()
+    const thumbs = [...get("group", "Slides").querySelectorAll("canvas")]
+    expect(thumbs.length).toBeGreaterThan(1)
+    for (const c of thumbs)
+      expect([...c.getContext("2d")!.getImageData(1, 1, 1, 1).data]).toEqual([0, 255, 0, 255])
+  })
+
+  it("redraws no layout tile for a new label, logo or shape, and redraws them for a new look", async () => {
+    open()
+    await settle()
+    click(get("button", "Layouts"))
+    await settle()
+    await frames()
+    const tiles = get("group", "Layouts")
+    let draws = 0
+    const drawn = new Set<HTMLCanvasElement>()
+    const real = HTMLCanvasElement.prototype.getContext
+    const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
+      this: HTMLCanvasElement,
+      ...args: unknown[]
+    ) {
+      if (tiles.contains(this)) {
+        draws++
+        drawn.add(this)
+      }
+      return (real as (...a: unknown[]) => RenderingContext | null).apply(this, args)
+    } as typeof real)
+    try {
+      act(() =>
+        bs().updateDraft({
+          label: {
+            text: "Advent",
+            fontFamily: "Inter",
+            fontSize: 40,
+            fontWeight: 600,
+            color: "#ffffff",
+            x: 80,
+            y: 60,
+          },
+        }),
+      )
+      act(() =>
+        bs().updateDraft({
+          overlays: [
+            {
+              id: "bar",
+              type: "shape",
+              shape: "rect",
+              fill: "#ff0000",
+              stroke: "#000000",
+              strokeWidth: 0,
+              radius: 0,
+              x: 0,
+              y: 0,
+              w: 400,
+              h: 40,
+              rotation: 0,
+              opacity: 1,
+              layer: "front",
+              zIndex: 1,
+            },
+          ],
+        }),
+      )
+      act(() => bs().updateDraft({ layers: { verse: { locked: true } } }))
+      await settle()
+      await frames()
+      expect(draws).toBe(0)
+
+      // A new text colour is part of the look, so every tile redraws.
+      act(() => bs().updateDraft({ verseText: { ...d().verseText, color: "#fefefe" } }))
+      await settle()
+      await frames()
+      expect(drawn.size).toBe(tiles.querySelectorAll("canvas").length)
+      expect(drawn.size).toBe(6)
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

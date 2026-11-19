@@ -182,7 +182,7 @@ export interface SongRect {
 export interface SongBoxes {
   /** The words sit inside this box. */
   lyrics: SongRect
-  align: "left" | "center"
+  align: "left" | "center" | "right"
   /** How much bigger than the verse size the words start, before fitting. */
   sizeFactor: number
   /** Two columns of lines instead of one. */
@@ -284,6 +284,44 @@ export function songBoxes(
 }
 
 /**
+ * Where a theme saved before the Song designer put the words: its own text
+ * area, placed by its anchor, inside its padding. The offsets are added when
+ * the slide draws, as for every layout.
+ */
+export function ownAreaBox(theme: BroadcastTheme): SongRect {
+  const { width: W, height: H } = theme.resolution
+  const L = theme.layout
+  const w = (L.textAreaWidth / 100) * (L.backgroundWidth / 100) * W
+  const h = (L.textAreaHeight / 100) * (L.backgroundHeight / 100) * H
+  const a = L.anchor
+  const x = a.endsWith("left") ? 0 : a.endsWith("right") ? W - w : (W - w) / 2
+  const y = a.startsWith("top") ? 0 : a.startsWith("bottom") ? H - h : (H - h) / 2
+  const p = L.padding
+  return {
+    x: x + p.left,
+    y: y + p.top,
+    width: Math.max(1, w - p.left - p.right),
+    height: Math.max(1, h - p.top - p.bottom),
+  }
+}
+
+/**
+ * Where a slide's words sit with this theme: the layout's boxes, or the
+ * theme's own text area while it keeps one. The footer stays where every
+ * layout puts it.
+ */
+export function songBoxesFor(theme: BroadcastTheme, verse: VerseRenderData | null): SongBoxes {
+  const design = songDesignOf(theme)
+  const { width, height } = theme.resolution
+  if (!design.ownArea) return songBoxes(layoutFor(design, verse), width, height, design.footer)
+  return {
+    ...songBoxes("centred", width, height, design.footer),
+    lyrics: ownAreaBox(theme),
+    align: theme.layout.textAlign,
+  }
+}
+
+/**
  * Split a stanza's lines into two columns: the first half on the left. An odd
  * line goes to the left.
  */
@@ -347,6 +385,15 @@ export function footerText(info: SongSlideInfo): string {
 
 // Saved themes
 
+/**
+ * A theme saved before the Song designer, loaded from disk. Its hymns keep
+ * the text area and padding it was made with until a layout is picked.
+ */
+export function keepOwnArea(theme: BroadcastTheme): BroadcastTheme {
+  if (theme.song || theme.builtin) return theme
+  return { ...theme, song: { ...defaultSongDesign(theme), ownArea: true } }
+}
+
 function bool(v: unknown, fallback: boolean): boolean {
   return typeof v === "boolean" ? v : fallback
 }
@@ -396,5 +443,6 @@ export function normalizeSongDesign(
     chorus,
     titleSlide: bool(v.titleSlide, d.titleSlide),
     linesPerSlide: lineLimit(v.linesPerSlide),
+    ...(v.ownArea === true && { ownArea: true }),
   }
 }

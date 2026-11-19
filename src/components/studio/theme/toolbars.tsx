@@ -97,18 +97,20 @@ function ColourButton({
 }
 
 /*
- * The bars fit the stage at three widths. The stage is 564px at the smallest
- * window (1024px) with a drawer open, 820px at 1280px and 1460px at 1920px.
- * The Scripture bar sits in a row with the edge guide; the Song bar gets the
- * stage less 64px.
+ * The bars fit the stage at three widths. Measured in Chromium, the stage is
+ * 564px at 1024 x 600 with the drawer or any side panel open (894px with both
+ * shut), 820px at 1280 x 800 (1150px shut) and 1460px at 1920 x 1080.
  *
- * - 1200px and wider: every tool shows with its words. The text bar is about
- *   830px.
+ * - 1200px and wider: every tool shows with its words. The text bar is 855px.
+ *   The Scripture row also holds the screen name and the 144px edge guide,
+ *   so it needs 1199px with its padding and gaps.
  * - Under 1200px: Position and Effects move into More, buttons with words
  *   show only their icon and keep their name, and the font picker narrows.
- *   The text bar is then about 555px.
- * - Under 640px: Align moves into More too and the font picker shows only an
- *   icon. The text bar is then about 440px.
+ *   The text bar is then 557px. With the 44px edge guide, the row needs 645px.
+ * - Under 648px: Align moves into More too and the font picker shows only an
+ *   icon. The text bar is then 443px.
+ *
+ * The Song bar has the stage less 64px, so these points fit it too.
  */
 
 /** Words on a bar button. Under 1200px the button shows only its icon. */
@@ -135,7 +137,7 @@ function Folds({ at, children }: { at: "wide" | "mid"; children: ReactNode }) {
       data-folds={at}
       className={cn(
         "hidden items-center gap-0.5",
-        at === "wide" ? "@min-[1200px]/stage:flex" : "@min-[640px]/stage:flex",
+        at === "wide" ? "@min-[1200px]/stage:flex" : "@min-[648px]/stage:flex",
       )}
     >
       {children}
@@ -269,17 +271,17 @@ function TextBar({ role }: { role: TextRole }) {
         tip="Fonts"
         pressed={panel === "fonts"}
         onClick={() => themeUi.togglePanel("fonts")}
-        className="w-10 px-0 @min-[640px]/stage:w-28 @min-[640px]/stage:justify-between @min-[640px]/stage:px-3 @min-[1200px]/stage:w-44"
+        className="w-10 px-0 @min-[648px]/stage:w-28 @min-[648px]/stage:justify-between @min-[648px]/stage:px-3 @min-[1200px]/stage:w-44"
       >
-        <TypeIcon className="size-[18px] @min-[640px]/stage:hidden" aria-hidden />
+        <TypeIcon className="size-[18px] @min-[648px]/stage:hidden" aria-hidden />
         <span
-          className="hidden truncate @min-[640px]/stage:block"
+          className="hidden truncate @min-[648px]/stage:block"
           style={{ fontFamily: style.fontFamily }}
         >
           {familyName(style.fontFamily)}
         </span>
         <ChevronDownIcon
-          className="hidden size-4 shrink-0 opacity-70 @min-[640px]/stage:block"
+          className="hidden size-4 shrink-0 opacity-70 @min-[648px]/stage:block"
           aria-hidden
         />
       </ToolButton>

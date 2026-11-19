@@ -33,11 +33,15 @@ const LOOK_CHORUS_PT = 96
 
 /**
  * A layout tile's theme: the look with big words on a dark patch, so the
- * line reads at tile size. The words shrink to fit their box.
+ * line reads at tile size. The words shrink to fit their box. Logos, shapes
+ * and the label are too small to read on a tile, so they go.
  */
 export function layoutTileTheme(t: BroadcastTheme): BroadcastTheme {
   return {
     ...t,
+    overlays: [],
+    label: null,
+    layers: undefined,
     verseText: { ...t.verseText, fontSize: 150 },
     textBox: t.textBox.enabled
       ? { ...t.textBox, opacity: Math.max(t.textBox.opacity, 0.45) }
@@ -64,6 +68,7 @@ export function lookTileTheme(t: BroadcastTheme): BroadcastTheme {
       verseTag: false,
       chorusTag: false,
       autoFit: true,
+      ownArea: undefined,
     },
   }
 }

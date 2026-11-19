@@ -96,6 +96,8 @@ interface ThemeStudioUi {
   fitScale: number
   /** The draft as it was last saved, so the top bar knows about unsaved changes. */
   savedDraft: BroadcastTheme | null
+  /** A save on its way to disk, or one that did not land. Null otherwise. */
+  saving: "saving" | "failed" | null
   past: BroadcastTheme[]
   future: BroadcastTheme[]
   confirm: "leave" | null
@@ -137,6 +139,7 @@ const initial: ThemeStudioUi = {
   zoom: null,
   fitScale: 0.5,
   savedDraft: null,
+  saving: null,
   past: [],
   future: [],
   confirm: null,

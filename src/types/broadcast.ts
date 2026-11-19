@@ -118,6 +118,12 @@ export interface ThemeSongDesign {
   titleSlide: boolean
   /** Split a section into slides of at most this many lines. Null keeps it whole. */
   linesPerSlide: number | null
+  /**
+   * The words sit in the theme's own text area and padding, as hymns did
+   * before the Song designer. Set on themes saved before it. Picking a layout
+   * clears it.
+   */
+  ownArea?: boolean
 }
 
 export interface RenderOptions {

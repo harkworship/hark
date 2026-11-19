@@ -17,7 +17,7 @@ import type {
 import { slidesForItem } from "@/lib/schedule-slides"
 import { songSlideRules } from "@/lib/song-slides"
 import { useBroadcastStore } from "@/stores/broadcast-store"
-import type { BroadcastTheme } from "@/types/broadcast"
+import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
 import { pairSections, type HymnDisplayMode } from "@/lib/hymn-pairing"
 import { visibleSlides } from "@/lib/presentation-migrate"
 import { notify } from "@/engine/notify"
@@ -525,15 +525,23 @@ function followSong(
   index: number,
   before: BroadcastTheme | undefined,
   after: BroadcastTheme | undefined,
-): number | null {
+): { index: number; was: ScheduleSlide; now: ScheduleSlide | undefined } | null {
   if (item?.kind !== "song") return null
-  const old = slidesForItem(item, undefined, before)[index]
-  if (!old) return null
+  const was = slidesForItem(item, undefined, before)[index]
+  if (!was) return null
   const slides = slidesForItem(item, undefined, after)
-  const same = slides.findIndex((x) => x.id === old.id)
-  if (same >= 0) return same
-  const section = slides.findIndex((x) => x.section === old.section)
-  return section >= 0 ? section : 0
+  const same = slides.findIndex((x) => x.id === was.id)
+  const section = slides.findIndex((x) => x.section === was.section)
+  const to = same >= 0 ? same : section >= 0 ? section : 0
+  return { index: to, was, now: slides[to] }
+}
+
+/** Whether Preview shows these words: the same reference, lines and slide. */
+function previewShows(
+  preview: VerseRenderData | null,
+  render: VerseRenderData | null | undefined,
+): boolean {
+  return !!preview && !!render && JSON.stringify(preview) === JSON.stringify(render)
 }
 
 /**
@@ -554,9 +562,15 @@ export function startSongFollow(): () => void {
     const cued = followSong(st.cuedItem, st.cuedIndex, before, after)
     if (live === null && cued === null) return
     useScheduleStore.setState({
-      ...(live !== null && { liveSlideIndex: live }),
-      ...(cued !== null && { cuedIndex: cued }),
+      ...(live !== null && { liveSlideIndex: live.index }),
+      ...(cued !== null && { cuedIndex: cued.index }),
     })
+    // Preview follows the cue while it still shows the cued slide, so Take
+    // airs the words Preview shows.
+    const bs = useBroadcastStore.getState()
+    if (cued?.now && previewShows(bs.preview, cued.was.render)) {
+      bs.setPreview(cued.now.render, null, null, "song")
+    }
   })
 }
 

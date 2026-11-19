@@ -32,6 +32,7 @@ import {
   layoutFor,
   SONG_MIN_PT,
   songBoxes,
+  songBoxesFor,
   songDesignOf,
   songSlideTheme,
   splitColumns,
@@ -1585,7 +1586,7 @@ function computeSongMetrics(
   const layout = layoutFor(design, verse)
   const k = options?.scale ?? 1
   const { width: W, height: H } = theme.resolution
-  const boxes = songBoxes(layout, W, H, design.footer)
+  const boxes = songBoxesFor(theme, verse)
   const lyrics = songLyrics(verse, boxes.columns)
   const align = theme.verseText.horizontalAlign ?? boxes.align
   const placed: BroadcastTheme = {
@@ -1620,14 +1621,22 @@ function computeSongMetrics(
   const block = measureVerseHeight(ctx, scaledTheme, lyrics, area.width)
   const anchor = theme.layout.anchor
   const room = area.height - block.height
+  // The theme's own area places the words the way it always did.
   const top =
     room <= 0
       ? area.y
-      : anchor.startsWith("top")
-        ? area.y
-        : anchor.startsWith("bottom")
-          ? area.y + room
-          : area.y + room / 2
+      : design.ownArea
+        ? alignY(
+            resolveVerticalAlign(theme.verseText.verticalAlign ?? theme.reference.verticalAlign),
+            area.y,
+            area.height,
+            block.height,
+          )
+        : anchor.startsWith("top")
+          ? area.y
+          : anchor.startsWith("bottom")
+            ? area.y + room
+            : area.y + room / 2
   const blockW = Math.min(area.width, block.maxLineWidth)
   const left =
     align === "center"

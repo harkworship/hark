@@ -219,17 +219,23 @@ export function CanvasFrame({
 
   useEffect(() => {
     let alive = true
+    const repaint = () => {
+      if (alive) draw()
+    }
     // A web font the theme uses may still be loading. Paint again once it
     // arrives, unless this frame has moved on to other props.
-    ensureThemeFonts(theme, () => {
-      if (alive) draw()
-    })
+    ensureThemeFonts(theme, repaint)
+    // Load this layer's images into its cache: the background and overlays
+    // behind, or the logos and shapes in front. Paint again as they arrive.
+    ensureThemeImages(
+      theme,
+      imageCacheRef.current,
+      repaint,
+      layer === "foreground" ? "foreground" : "all",
+    )
     if (!revealActive) {
       progressRef.current = 1
       draw()
-      // Load background and overlay images into this frame's cache. The
-      // callback repaints when they arrive and does nothing after unmount.
-      if (layer !== "foreground") ensureThemeImages(theme, imageCacheRef.current, draw)
       return () => {
         alive = false
       }

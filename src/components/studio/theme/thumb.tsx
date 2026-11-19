@@ -109,6 +109,7 @@ export function LiveThumb({
     (canvas: HTMLCanvasElement | null) => {
       if (!canvas) return
       let frame = 0
+      let alive = true
       let drawn: BroadcastTheme | null = null
       let deps: unknown[] | null = null
       const draw = () => {
@@ -116,6 +117,8 @@ export function LiveThumb({
         const theme = current()
         if (!theme) return
         drawn = theme
+        // A photo or logo added since the last draw loads, then draws again.
+        ensureThemeImages(theme, tileImages, later)
         deps = depsOf ? depsOf(theme, verse) : null
         const ctx = sizeCanvas(canvas, width, height)
         if (!ctx) return
@@ -129,7 +132,7 @@ export function LiveThumb({
         })
       }
       const later = () => {
-        if (!frame) frame = requestAnimationFrame(draw)
+        if (alive && !frame) frame = requestAnimationFrame(draw)
       }
       const onChange = () => {
         const theme = current()
@@ -142,12 +145,10 @@ export function LiveThumb({
       }
       draw()
       const first = current()
-      if (first) {
-        ensureThemeImages(first, tileImages, later)
-        void loadThemeFonts(first).then(later)
-      }
+      if (first) void loadThemeFonts(first).then(later)
       const stop = subscribe(onChange)
       return () => {
+        alive = false
         stop()
         if (frame) cancelAnimationFrame(frame)
       }

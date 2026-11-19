@@ -11,8 +11,10 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
 }))
+// The themes file on disk. A test can make a write wait or fail.
+const disk = vi.hoisted(() => ({ save: vi.fn(() => Promise.resolve()) }))
 vi.mock("@tauri-apps/plugin-store", () => ({
-  load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
+  load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: disk.save })),
 }))
 
 // The file dialogs hand back whatever the test sets here.
@@ -39,6 +41,10 @@ import { HOVER_DELAY_MS, playLength } from "./actions"
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
 }
+
+// Each test mounts the whole studio and draws real canvases, which takes a
+// few seconds when the full suite shares the machine.
+vi.setConfig({ testTimeout: 15_000 })
 
 const bs = () => useBroadcastStore.getState()
 const d = () => bs().draftTheme!
@@ -171,6 +177,11 @@ async function frames(n = 2) {
 /** Let the readability check run; it waits for changes to settle. */
 async function settle() {
   await act(() => new Promise<void>((r) => setTimeout(r, 200)))
+}
+
+/** Let a save reach the disk and come back. */
+async function written() {
+  await act(() => new Promise<void>((r) => setTimeout(r, 0)))
 }
 
 const PHOTO =
@@ -452,17 +463,54 @@ describe("Theme Studio", () => {
     expect(studio()).toBeTruthy()
   })
 
-  it("saves a builtin as a new theme through the store", () => {
+  it("saves a builtin as a new theme through the store", async () => {
     click(get("button", "Text"))
     click(get("button", "Smaller"))
     expect(get("status", /Unsaved changes/)).toBeTruthy()
     click(saveButton())
+    await written()
 
     const saved = bs().themes.find((t) => !t.builtin)!
     expect(saved).toBeTruthy()
     expect(saved.reference.fontSize).toBe(d().reference.fontSize)
     expect(bs().scriptureThemeId).toBe(saved.id)
     expect(bs().editingThemeId).toBe(saved.id)
+    expect(get("status", /All changes saved/)).toBeTruthy()
+  })
+
+  it("says saved only once the theme is on disk, and says so when the write fails", async () => {
+    click(get("button", "Text"))
+    click(get("button", "Smaller"))
+    // The write is slow: the top bar says Saving, not saved.
+    let land: () => void = () => {}
+    disk.save.mockImplementationOnce(() => new Promise<void>((r) => (land = r)))
+    click(saveButton())
+    await written()
+    expect(get("status", /^Saving$/)).toBeTruthy()
+    expect(document.body.textContent).not.toContain("All changes saved")
+    await act(async () => land())
+    await written()
+    expect(get("status", /All changes saved/)).toBeTruthy()
+
+    // The disk refuses the next write. The changes stay unsaved and the bar says so.
+    click(get("button", "Smaller"))
+    disk.save.mockImplementationOnce(() => Promise.reject(new Error("No space left on device")))
+    click(saveButton())
+    await written()
+    expect(get("status", /Not saved/)).toBeTruthy()
+    expect((saveButton() as HTMLButtonElement).disabled).toBe(false)
+
+    // Leaving with Save and leave on a failed write keeps the Studio open.
+    disk.save.mockImplementationOnce(() => Promise.reject(new Error("No space left on device")))
+    click(get("button", "Back"))
+    click(get("button", "Save and leave"))
+    await written()
+    expect(bs().isDesignerOpen).toBe(true)
+    expect(get("status", /Not saved/)).toBeTruthy()
+
+    // A save that lands clears it.
+    click(saveButton())
+    await written()
     expect(get("status", /All changes saved/)).toBeTruthy()
   })
 
@@ -836,10 +884,11 @@ describe("Theme Studio", () => {
   describe("undo keeps the theme it belongs to", () => {
     const own = () => bs().themes.filter((t) => !t.builtin)
 
-    it("makes one copy of a built-in when undo comes between two saves", () => {
+    it("makes one copy of a built-in when undo comes between two saves", async () => {
       click(get("button", "Text"))
       click(get("button", "Smaller"))
       click(saveButton())
+      await written()
       expect(own()).toHaveLength(1)
       const copy = own()[0]
       click(get("button", "Undo"))
@@ -847,6 +896,7 @@ describe("Theme Studio", () => {
       expect(d().id).toBe(copy.id)
       expect(d().builtin).toBe(false)
       click(saveButton())
+      await written()
       expect(own()).toHaveLength(1)
       expect(own()[0].reference.fontSize).toBe(BUILTIN_THEMES[0].reference.fontSize)
       // Redo keeps it too.
@@ -929,13 +979,14 @@ describe("Theme Studio", () => {
   })
 
   describe("leave dialog", () => {
-    it("saves the draft under a trial on Save and leave", () => {
+    it("saves the draft under a trial on Save and leave", async () => {
       click(get("button", "Text"))
       click(get("button", "Smaller"))
       click(get("button", "Looks"))
       click(lookTile("Parchment"))
       click(get("button", "Back"))
       click(get("button", "Save and leave"))
+      await written()
       expect(bs().isDesignerOpen).toBe(false)
       const saved = bs().themes.find((t) => !t.builtin)!
       // The draft is saved, not the look that was on trial.
@@ -1193,13 +1244,22 @@ describe("Theme Studio", () => {
   })
 
   describe("toolbar width", () => {
-    it("folds Position and Effects under 1200px, and Align under 640px, into More", () => {
+    it("folds Position and Effects under 1200px, and Align under 648px, into More", () => {
       click(get("button", "Text"))
       act(() => themeUi.set({ sel: "verse" }))
       const wide = document.querySelector("[data-folds=wide]")!
       const mid = document.querySelector("[data-folds=mid]")!
       expect(wide.className).toContain("@min-[1200px]/stage:flex")
-      expect(mid.className).toContain("@min-[640px]/stage:flex")
+      expect(mid.className).toContain("@min-[648px]/stage:flex")
+      // Widths measured in Chromium (see toolbars.tsx). The top row has 16px
+      // padding each side and 12px gaps. Each fold point leaves room for its row.
+      const at = (el: Element) => Number(/@min-\[(\d+)px\]\/stage:flex/.exec(el.className)![1])
+      const WIDE_BAR = 855
+      const MID_BAR = 557
+      const GUIDE_WORDS = 144
+      const GUIDE_ICON = 44
+      expect(at(wide)).toBeGreaterThanOrEqual(32 + WIDE_BAR + 2 * 12 + 2 * GUIDE_WORDS)
+      expect(at(mid)).toBeGreaterThanOrEqual(32 + MID_BAR + 12 + GUIDE_ICON)
       expect(wide.querySelector('[aria-label="Position"]')).not.toBeNull()
       expect(wide.querySelector('[aria-label="Effects"]')).not.toBeNull()
       expect(mid.querySelector('[aria-label="Align left"], [aria-label^="Align"]')).not.toBeNull()

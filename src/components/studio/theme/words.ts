@@ -5,7 +5,7 @@
  */
 import type { BroadcastTheme } from "@/types/broadcast"
 import { useBroadcastStore } from "@/stores"
-import { layoutFor, songBoxes, songDesignOf } from "@/lib/song-style"
+import { songBoxesFor } from "@/lib/song-style"
 import { chorusOnShow, sampleOf, useThemeUi } from "./studio-ui"
 
 /** True when the text tools edit the chorus style. */
@@ -41,11 +41,11 @@ export function useVerseName(): string {
 }
 
 /** The alignment a hymn slide's layout gives the words, or null outside the Song designer. */
-export function useLayoutAlign(): "left" | "center" | null {
+export function useLayoutAlign(): "left" | "center" | "right" | null {
   const verse = useThemeUi((s) => (s.mode === "song" ? sampleOf(s) : null))
   return useBroadcastStore((s) => {
     const t = s.draftTheme
     if (!t || !verse) return null
-    return songBoxes(layoutFor(songDesignOf(t), verse), 1, 1, false).align
+    return songBoxesFor(t, verse).align
   })
 }

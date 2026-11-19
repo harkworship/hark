@@ -172,6 +172,42 @@ describe("buildSongSlides", () => {
     ])
   })
 
+  it("splits by the language on show, with no blank slide either way round", () => {
+    const rules = { titleSlide: false, linesPerSlide: 2 }
+    const words = (s: { render: { segments: { text: string }[] } }) =>
+      s.render.segments.map((g) => g.text).join("\n")
+    const two: SongSection[] = [{ position: 1, label: "Verse 1", kind: "verse", text: "a\nb" }]
+    const five: SongSection[] = [{ ...two[0], text: "1\n2\n3\n4\n5" }]
+
+    // A five-line translation under a two-line primary: three slides, none over two lines.
+    const long = buildSongSlides(
+      { song: SONG, id: "s", sections: two, mode: "secondary", paired: five },
+      rules,
+    )
+    expect(long.map(words)).toEqual(["1\n2", "3\n4", "5"])
+
+    // Reversed: a two-line translation under a five-line primary is one slide, not a blank one.
+    const short = buildSongSlides(
+      { song: SONG, id: "s", sections: five, mode: "secondary", paired: two },
+      rules,
+    )
+    expect(short.map(words)).toEqual(["a\nb"])
+    expect(short.map((s) => s.label)).toEqual(["Verse 1"])
+
+    // Both languages: the longer column sets the count, and each column keeps to two lines.
+    const both = buildSongSlides(
+      { song: SONG, id: "s", sections: five, mode: "both", paired: two },
+      rules,
+    )
+    expect(both).toHaveLength(3)
+    for (const s of both) {
+      expect(words(s).split("\n").length).toBeLessThanOrEqual(2)
+      const other = s.render.secondary?.segments[0].text ?? ""
+      expect(other.split("\n").length).toBeLessThanOrEqual(2)
+      expect(words(s) || other).not.toBe("")
+    }
+  })
+
   it("skips parts with nothing to show", () => {
     // Blank lines inside a section, one line a slide.
     const gappy: SongSection[] = [

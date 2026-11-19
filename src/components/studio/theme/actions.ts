@@ -19,6 +19,8 @@ import type {
 import type { Song } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
 import { useBroadcastStore } from "@/stores"
+import { saveBroadcastThemes } from "@/stores/broadcast-store"
+import { notify } from "@/engine/notify"
 import { useSettingsStore } from "@/stores/settings-store"
 import { brandKit, isKitEmpty, useBrandStore } from "@/stores/brand-store"
 import { NO_ADJUST } from "@/lib/background-adjust"
@@ -576,11 +578,27 @@ export function deleteTheme(id: string): void {
   bs().deleteTheme(id)
 }
 
-/** Save the draft through the store. A look on trial is never saved. */
-export function save(): boolean {
+/**
+ * Save the draft through the store and write it to disk. A look on trial is
+ * never saved. The draft counts as saved only once the write lands. When the
+ * write fails, the changes stay unsaved and the top bar says so.
+ */
+export async function save(): Promise<boolean> {
   if (themeUi.get().trial || !draft()) return false
   bs().saveDraft()
-  themeUi.set({ savedDraft: draft() })
+  const saved = draft()
+  themeUi.set({ saving: "saving" })
+  try {
+    await saveBroadcastThemes()
+  } catch (e) {
+    themeUi.set({ saving: "failed" })
+    notify.error("Theme not saved", {
+      id: "theme-save",
+      detail: `Hark could not write it to disk. Your changes are still here. ${String(e)}`,
+    })
+    return false
+  }
+  themeUi.set({ saving: null, savedDraft: saved })
   return true
 }
 
@@ -685,7 +703,7 @@ export function withSongLayout(t: BroadcastTheme, layout: SongLayoutId): Broadca
   }
   return {
     ...t,
-    song: { ...d, layout, chorus },
+    song: { ...d, layout, chorus, ownArea: undefined },
     layout: { ...t.layout, anchor: "center", offsetX: 0, offsetY: 0 },
     verseText: { ...t.verseText, horizontalAlign: undefined },
   }

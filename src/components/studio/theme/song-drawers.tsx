@@ -87,6 +87,7 @@ export function LayoutBar() {
   const show = useThemeUi((s) => s.mode === "song" && s.tab === "layouts")
   const layout = useSong("layout")
   const chorusLayout = useSong("chorusLayout")
+  const ownArea = useSong("ownArea")
   const id = useId()
   if (!show || !layout) return null
   const withChoruses = chorusLayout === null
@@ -98,7 +99,9 @@ export function LayoutBar() {
       className="pointer-events-auto flex h-14 min-w-0 items-center gap-4 rounded-full border border-hairline bg-control py-1.5 pr-4 pl-5 text-text shadow-lifted"
     >
       <span className="flex min-w-0 flex-col leading-5">
-        <span className="truncate text-[14px] font-semibold">{layoutName(layout)}</span>
+        <span className="truncate text-[14px] font-semibold">
+          {ownArea ? OWN_AREA : layoutName(layout)}
+        </span>
         <span className="truncate text-[13px] text-text-2" data-testid="layout-scope">
           {scopeLine(withChoruses)}
         </span>
@@ -116,9 +119,9 @@ export function LayoutBar() {
 // Layouts
 
 /**
- * The draft with only its look, for the layout tiles. Moving the words makes
- * a new layout object and nothing else, and the tiles reset the move anyway,
- * so a drag on the slide keeps the same theme here and redraws no tile.
+ * The draft with only what a layout tile shows. The tiles leave out logos,
+ * shapes and the label and reset any move, so a drag on the slide or a new
+ * label keeps the same theme here and redraws no tile.
  */
 let tileLook: BroadcastTheme | null = null
 function lookOf(t: BroadcastTheme): BroadcastTheme {
@@ -127,13 +130,11 @@ function lookOf(t: BroadcastTheme): BroadcastTheme {
     p &&
     p.background === t.background &&
     p.verseText === t.verseText &&
+    p.verseNumbers === t.verseNumbers &&
     p.reference === t.reference &&
     p.textBox === t.textBox &&
     p.textEffect === t.textEffect &&
     p.song === t.song &&
-    p.overlays === t.overlays &&
-    p.label === t.label &&
-    p.layers === t.layers &&
     p.resolution === t.resolution &&
     p.layout.anchor === t.layout.anchor
   )
@@ -194,9 +195,13 @@ function fitLine(fit: ReturnType<typeof themeUi.get>["fit"]): string {
   return "This slide: no shrink needed."
 }
 
+/** What the layout bar calls a theme that keeps its own text area. */
+const OWN_AREA = "Theme's own text area"
+
 export function LayoutsDrawer() {
   const look = useBroadcastStore((s) => (s.draftTheme ? lookOf(s.draftTheme) : null))
   const layout = useSong("layout")
+  const ownArea = useSong("ownArea")
   const autoFit = useSong("autoFit")
   const footer = useSong("footer")
   const chorusLayout = useSong("chorusLayout")
@@ -212,9 +217,18 @@ export function LayoutsDrawer() {
         <p className="mb-3 text-[13px] text-text-2">Title slide keeps its own layout.</p>
         <div className="grid grid-cols-2 gap-x-3 gap-y-4" role="group" aria-label="Layouts">
           {SONG_LAYOUTS.map((l) => (
-            <LayoutTile key={l.id} id={l.id} name={l.name} look={look} on={l.id === layout} />
+            <LayoutTile
+              key={l.id}
+              id={l.id}
+              name={l.name}
+              look={look}
+              on={!ownArea && l.id === layout}
+            />
           ))}
         </div>
+        {ownArea && (
+          <Helper>Hymns use this theme's own text area. Pick a layout to use it instead.</Helper>
+        )}
         {chorusLayout !== null && <Helper>Choruses keep {layoutName(chorusLayout)}.</Helper>}
       </Section>
       <div className="mt-5 border-t border-hairline" />

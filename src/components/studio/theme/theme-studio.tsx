@@ -208,7 +208,7 @@ function onStudioKey(e: ReactKeyboardEvent<HTMLDivElement>) {
     redo()
   } else if (mod && key === "s") {
     e.preventDefault()
-    save()
+    void save()
   } else if (mod && (key === "=" || key === "+")) {
     e.preventDefault()
     themeUi.set({ zoom: stepZoom(ui.zoom ?? ui.fitScale, 1) })
@@ -824,7 +824,9 @@ function LeaveConfirm() {
     if (saveFirst) {
       // A look on trial is never saved, so end it and save the draft under it.
       leaveLook()
-      if (!save()) return
+      // Leave only once the theme is on disk. A failed write keeps the Studio open.
+      void save().then((ok) => ok && go?.())
+      return
     }
     go?.()
   }
@@ -899,6 +901,7 @@ export function ThemeStudio({ kind = "scripture" }: { kind?: ThemeMode }) {
   const previewing = useThemeUi((s) => !!s.trial)
   const warning = useThemeUi((s) => hardCount(s.readability, song))
   const saved = useThemeUi((s) => s.savedDraft)
+  const saving = useThemeUi((s) => s.saving)
   // A boolean, so a slider drag doesn't re-render the whole studio.
   const dirty = useBroadcastStore((s) => !!s.draftTheme && s.draftTheme !== saved)
   const isDefault = useBroadcastStore(
@@ -922,7 +925,13 @@ export function ThemeStudio({ kind = "scripture" }: { kind?: ThemeMode }) {
   const back = () => askToLeave(leave)
   const askSwitch = (to: DesignerTab) => askToLeave(() => switchKind(to))
 
-  const doneWhy = previewing ? "Use or go back first" : !dirty ? "No changes to save" : null
+  const doneWhy = previewing
+    ? "Use or go back first"
+    : saving === "saving"
+      ? "Saving"
+      : !dirty
+        ? "No changes to save"
+        : null
   const kindName = song ? "Song theme" : "Scripture theme"
   // Saving a built-in makes the copy the default, so it is used too.
   const used = builtin || isDefault
@@ -958,8 +967,18 @@ export function ThemeStudio({ kind = "scripture" }: { kind?: ThemeMode }) {
             canRedo={canRedo}
             onUndo={undo}
             onRedo={redo}
-            saveState={previewing ? "trial" : dirty ? "unsaved" : "saved"}
-            onDone={save}
+            saveState={
+              previewing
+                ? "trial"
+                : saving === "saving"
+                  ? "saving"
+                  : !dirty
+                    ? "saved"
+                    : saving === "failed"
+                      ? "failed"
+                      : "unsaved"
+            }
+            onDone={() => void save()}
             doneLabel={song && used ? "Save for all hymns" : "Save theme"}
             doneDisabledReason={doneWhy}
             warning={warning}
