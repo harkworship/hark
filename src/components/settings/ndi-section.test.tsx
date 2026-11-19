@@ -98,6 +98,8 @@ it("keeps Screens and Video locked after On then Off until the stop replies", as
   expect(size().disabled).toBe(true)
   // The stop has not failed, so there is nothing to try again yet.
   expect(document.body.textContent).not.toContain("Try stopping again")
+  expect(document.body.textContent).toContain("It is stopping now.")
+  expect(document.body.textContent).not.toContain("turn the feed off in Screens")
 
   expect(invoke).toHaveBeenLastCalledWith("stop_ndi", expect.anything())
   finishStop()
