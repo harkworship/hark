@@ -198,10 +198,11 @@ function PickerBody() {
    * Enter and the buttons read the live field, not the grid a beat behind, so
    * "John 3:16" then a quick Enter sends verse 16 and not verse 1. The chapter
    * may still be loading, so the pick returns nothing once `live` says the
-   * window closed, the field changed or a newer action began.
+   * window closed, the field changed or a newer action began. `names` are the
+   * book names the field is read in.
    */
-  async function livePick(live: () => boolean): Promise<Verse[]> {
-    const at = pickerStep(reference, books)
+  async function livePick(live: () => boolean, names: Book[]): Promise<Verse[]> {
+    const at = pickerStep(reference, names)
     if (at.kind !== "verses" || at.from == null) return []
     const all = await chapterOf(liveTranslation, at.book.book_number, at.chapter)
     if (!live()) return []
@@ -216,16 +217,35 @@ function PickerBody() {
     return got
   }
 
-  async function send() {
-    const live = search.begin()
-    const got = await livePick(live)
+  async function send(live = search.begin(), names = books) {
+    const got = await livePick(live, names)
     if (got.length === 0) return
     sendVerses(got)
     search.close()
   }
 
-  async function add() {
-    addVerses(await livePick(search.begin()))
+  async function add(live = search.begin(), names = books) {
+    addVerses(await livePick(live, names))
+  }
+
+  /**
+   * After a Bible switch, the field may be written in the new Bible's book
+   * names while they load. Enter waits for them and then reads the field,
+   * unless it changed, the window closed or a newer action began meanwhile.
+   */
+  async function enterOnceNamed(adding: boolean) {
+    const live = search.begin()
+    const names = await booksOf(liveTranslation)
+    if (!live()) return
+    const at = pickerStep(reference, names)
+    if (at.kind === "verses" && at.from != null)
+      void (adding ? add(live, names) : send(live, names))
+    else if (adding) return
+    else if (at.kind === "chapters") search.setReference(referenceText(at.book, 1))
+    else if (at.kind === "books") {
+      const first = at.books.find((b) => b.testament === "OT") ?? at.books[0]
+      if (first) search.setReference(referenceText(first))
+    }
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -233,12 +253,11 @@ function PickerBody() {
     if (e.key === "Enter") {
       e.preventDefault()
       const hasPick = live.kind === "verses" && live.from != null
+      const adding = e.metaKey || e.ctrlKey
       // The add key only adds. With no verse picked it does nothing.
-      if (e.metaKey || e.ctrlKey) {
-        if (hasPick) void add()
-      } else if (hasPick) {
-        void send()
-      } else if (pending) {
+      if (hasPick) void (adding ? add() : send())
+      else if (translationId !== liveTranslation) void enterOnceNamed(adding)
+      else if (adding || pending) {
         return
       } else if (step.kind === "books" && tiles[at]) openBook(tiles[at])
       else if (step.kind === "chapters" && at < step.book.chapters) openChapter(step.book, at + 1)
@@ -302,10 +321,12 @@ function PickerBody() {
       : step.kind === "verses" && verses.length === 0
         ? `${bookLabel(step.book.name)} has ${step.book.chapters} ${step.book.chapters === 1 ? "chapter" : "chapters"} in ${abbreviation || "this Bible"}.`
         : null
-  // While the grid lags behind the field it is inert, so the field neither
-  // says it is open nor points at it, and the status line says which chapter
-  // is on its way.
-  const gridUp = empty == null && !pending
+  // A grid is open whenever one is on screen, so the field's expanded state
+  // changes only when the grid shows or goes. While it lags behind the field
+  // it is inert, so the field does not point into it, and the status line
+  // says which chapter is on its way.
+  const listOpen = empty == null
+  const gridUp = listOpen && !pending
   const ahead = pending ? pickerStep(reference, books) : step
   const loadingChapter =
     pending &&
@@ -330,8 +351,8 @@ function PickerBody() {
             autoFocus
             role="combobox"
             aria-label="Reference"
-            aria-expanded={gridUp}
-            aria-controls={gridUp ? "picker-grid" : undefined}
+            aria-expanded={listOpen}
+            aria-controls={listOpen ? "picker-grid" : undefined}
             aria-activedescendant={gridUp ? activeTile : undefined}
             aria-autocomplete="list"
             value={reference}

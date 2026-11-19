@@ -185,8 +185,9 @@ function FinderList({
     () => buildRows({ query, scope, books, songs, verses, answered, translationId, media, decks }),
     [query, scope, books, songs, verses, answered, translationId, media, decks],
   )
-  // The cursor belongs to one text and scope. New text starts it at the top.
-  const listKey = `${scope}|${query}`
+  // The cursor belongs to one text, scope and Bible. New text or a Bible
+  // switch starts it at the top.
+  const listKey = `${scope}|${translationId}|${query}`
   // A typed reference always comes first, so what the lookups bring cannot
   // change the top row. The rows count as answered once it shows. While the
   // active Bible's book names load, a reference typed in them has no row yet.
@@ -196,9 +197,10 @@ function FinderList({
   const settled = answered === answerKey(scope, query, translationId) || top?.kind === "reference"
   // The row on top once the answer is in. Rows that land above it later, such
   // as fuzzy hits, leave the cursor on it. The Bible picker is only a way in,
-  // so the first real hit takes its place.
+  // so the first real hit takes its place. While the book names load, a
+  // reference typed in them may still go on top, so there is no lead yet.
   const [lead, setLead] = useState({ key: "", row: "" })
-  if (lead.key !== listKey && settled && top && top.kind !== "picker") {
+  if (lead.key !== listKey && settled && !namesDue && top && top.kind !== "picker") {
     setLead({ key: listKey, row: top.key })
   }
   // Until the rows answer the text, Enter waits for the answer and sends its
@@ -290,21 +292,21 @@ function FinderList({
   }
 
   /**
-   * Enter acts on the row the operator sees. Text typed faster than the
-   * lookup has no answer on screen yet, so Enter waits for the first one and
-   * takes its top row, or the row the operator moved to. A typed reference
-   * on top acts at once, since nothing the lookups bring goes above it. While
-   * the active Bible's book names load, Enter waits for them, so a reference
-   * typed in those names is read. It does not wait for the meaning search or
-   * the fuzzy match unless the first answer has no row this key can act on:
-   * then they are the only way to the verse, so Enter waits for them and
-   * takes the top row. A Bible picker row the operator moved to opens at
-   * once. Typing on, closing, a Bible switch or a newer action drops it.
+   * Enter acts on the row the operator sees. A marked row acts at once, and
+   * lookups still on their way only add rows. Text typed faster
+   * than the lookup has no answer on screen yet and no row marked, so Enter
+   * waits for the first answer and takes its top row, or the row the
+   * operator moved to. While the active Bible's book names load, Enter waits
+   * for them, so a reference typed in those names is read. It does not wait
+   * for the meaning search or the fuzzy match unless the first answer has no
+   * row this key can act on: then they are the only way to the verse, so
+   * Enter waits for them and takes the top row. Typing on, closing, a Bible
+   * switch or a newer action drops it.
    */
   async function enter(adding: boolean) {
     const live = search.begin()
     const act = (r: Row) => (adding ? add(r, live) : send(r, live))
-    if (!namesDue && (!loading || top?.kind === "reference")) return row && act(row)
+    if (!namesDue && (!loading || row)) return row && act(row)
     const pointed = cursor.key === listKey ? row?.key : lead.key === listKey ? lead.row : undefined
     const names = namesDue ? await booksOf(translationId) : books
     const now = (): Row[] | null => {

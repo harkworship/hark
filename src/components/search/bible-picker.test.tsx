@@ -312,6 +312,80 @@ describe("Bible picker", () => {
     expect(field().value).toBe("")
   })
 
+  describe("Enter typed while a switched Bible's book names load", () => {
+    /** Translation `id` calls John "Juan", and its books wait for the returned release. */
+    function slowBooks(id: number) {
+      let release!: () => void
+      const gate = new Promise<void>((r) => (release = r))
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "list_books" && args.translationId === id) {
+          await gate
+          return BOOKS.map((b) => ({
+            ...b,
+            translation_id: id,
+            name: b.book_number === 43 ? "Juan" : b.name,
+          }))
+        }
+        return answer(cmd, args)
+      })
+      return release
+    }
+
+    it("sends the reference once the names arrive", async () => {
+      const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
+      const release = slowBooks(81)
+      await open("John 3:16")
+      // A spoken "read in RVR" switches the Bible with the picker open.
+      await act(async () => useBibleStore.setState({ activeTranslationId: 81 }))
+      await type("Juan 3:17")
+      await press("Enter")
+      expect(cue).not.toHaveBeenCalled()
+      release()
+      await settle()
+      expect(cue).toHaveBeenCalledTimes(1)
+      expect(cue).toHaveBeenCalledWith(
+        expect.objectContaining({ book_number: 43, chapter: 3, verse: 17 }),
+        expect.any(String),
+      )
+      expect(search.get().open).toBeNull()
+    })
+
+    it("drops it if the operator types on before they arrive", async () => {
+      const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
+      const release = slowBooks(82)
+      await open("John 3:16")
+      await act(async () => useBibleStore.setState({ activeTranslationId: 82 }))
+      await type("Juan 3:17")
+      await press("Enter")
+      await type("Juan 3:18")
+      release()
+      await settle()
+      expect(cue).not.toHaveBeenCalled()
+      expect(search.get()).toMatchObject({ open: "picker", reference: "Juan 3:18" })
+    })
+  })
+
+  it("says the list is open only when it opens or closes, not on each key", async () => {
+    await open()
+    const field0 = field()
+    const flips: (string | null)[] = []
+    const note = (records: MutationRecord[]) =>
+      flips.push(...records.map((r) => (r.target as Element).getAttribute("aria-expanded")))
+    const watch = new MutationObserver(note)
+    watch.observe(field0, { attributes: true, attributeFilter: ["aria-expanded"] })
+    for (const text of ["J", "Jo", "Joh", "John", "John 3", "John 3:1", "John 3:16"]) {
+      await type(text)
+    }
+    note(watch.takeRecords())
+    expect(flips).toEqual([])
+    expect(field0.getAttribute("aria-expanded")).toBe("true")
+    await type("Johz")
+    note(watch.takeRecords())
+    watch.disconnect()
+    expect(field0.getAttribute("aria-expanded")).toBe("false")
+    expect(flips.length).toBeGreaterThan(0)
+  })
+
   it("keeps the place in the book's own name when the translation changes", async () => {
     useBibleStore.setState({
       translations: [
@@ -479,8 +553,9 @@ describe("Bible picker", () => {
     expect(field().getAttribute("aria-controls")).toBe("picker-grid")
     expect(field().getAttribute("aria-activedescendant")).not.toBeNull()
     await type("Exodus 36:3")
-    expect(field().getAttribute("aria-expanded")).toBe("false")
-    expect(field().getAttribute("aria-controls")).toBeNull()
+    // The old chapter's grid stays on screen, inert, so the list stays open.
+    expect(field().getAttribute("aria-expanded")).toBe("true")
+    expect(field().getAttribute("aria-controls")).toBe("picker-grid")
     expect(field().getAttribute("aria-activedescendant")).toBeNull()
     expect(status().textContent).toBe("Loading Exodus 36")
     release()
