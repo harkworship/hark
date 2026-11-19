@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react"
+import { act, StrictMode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -33,6 +33,8 @@ import { SummaryPiece } from "./summary-piece"
 
 let root: Root
 let host: HTMLElement
+/** Render inside StrictMode, as main.tsx does in development. */
+let strict = false
 const store = () => useSermonSummaryStore.getState()
 
 beforeAll(() => {
@@ -47,7 +49,17 @@ beforeEach(() => {
   useTranscriptStore.setState({ isTranscribing: true, segments: [] })
   host = document.body.appendChild(document.createElement("div"))
   root = createRoot(host)
-  act(() => root.render(<SummaryPiece />))
+  act(() =>
+    root.render(
+      strict ? (
+        <StrictMode>
+          <SummaryPiece />
+        </StrictMode>
+      ) : (
+        <SummaryPiece />
+      ),
+    ),
+  )
 })
 
 afterEach(() => {
@@ -73,7 +85,13 @@ function land(paragraphs: string[]) {
   act(() => store().applyResult(paragraphs.join("\n\n"), paragraphs, 200, Date.now()))
 }
 
-describe("SummaryPiece", () => {
+// StrictMode lets go of each ref and sets it again on mount. A production
+// build does not, so every test runs both ways.
+describe.each([
+  ["SummaryPiece", false],
+  ["SummaryPiece under StrictMode", true],
+])("%s", (_, mode) => {
+  beforeAll(() => void (strict = mode))
   it("offers to turn Sermon on when it is off", () => {
     act(() => useSermonSummaryStore.setState({ enabled: false }))
     expect(host.textContent).toContain("Sermon is off")
@@ -317,7 +335,7 @@ describe("SummaryPiece", () => {
     ])
   })
 
-  it("keeps the editor open when a rewrite takes its point away, and adds the words on Save", () => {
+  it("keeps the editor open when a rewrite takes its point away, and adds the words on Save", async () => {
     land(["One.", "Two.", "Three."])
     act(() => button("Edit point 3")!.click())
     type(host.querySelector("textarea")!, "Three, in my words.")
@@ -328,7 +346,7 @@ describe("SummaryPiece", () => {
     expect(host.textContent).toContain("this point is gone")
     expect(button("Cancel")).toBeDefined()
 
-    act(() => button("Save")!.click())
+    await act(async () => button("Save")!.click())
     expect(store().paragraphs).toEqual(["One.", "Two.", "Three, in my words."])
     expect(document.activeElement).toBe(button("Edit point 3"))
   })
@@ -375,16 +393,16 @@ describe("SummaryPiece", () => {
     expect(document.activeElement?.textContent).toBe("Sermon summary")
   })
 
-  it("puts focus back on the point after Save or Escape, never on the page", () => {
+  it("puts focus back on the point after Save or Escape, never on the page", async () => {
     land(["One.", "Two."])
     act(() => button("Edit point 2")!.click())
     type(host.querySelector("textarea")!, "Two, reworded.")
-    act(() => button("Save")!.click())
+    await act(async () => button("Save")!.click())
     expect(document.activeElement).toBe(button("Edit point 2"))
 
     act(() => button("Edit point 1")!.click())
     const field = host.querySelector<HTMLTextAreaElement>("textarea")!
-    act(() => {
+    await act(async () => {
       field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
     })
     expect(document.activeElement).toBe(button("Edit point 1"))
@@ -477,12 +495,12 @@ describe("SummaryPiece", () => {
       expect(take).not.toHaveBeenCalled()
     })
 
-    it("keeps the keys on Edit after Escape or Ctrl+Enter closes the editor", () => {
+    it("keeps the keys on Edit after Escape or Ctrl+Enter closes the editor", async () => {
       land(["One.", "Two."])
       tabAndPress(button("Edit point 1")!)
       const field = host.querySelector("textarea")!
       expect(document.activeElement).toBe(field)
-      act(() => void key(field, { key: "Escape" }))
+      await act(async () => void key(field, { key: "Escape" }))
       expect(document.activeElement).toBe(button("Edit point 1"))
       press({ code: "Enter", key: "Enter" })
       expect(take).not.toHaveBeenCalled()
@@ -490,7 +508,9 @@ describe("SummaryPiece", () => {
       // Enter on the focused Edit opens it again. Save with Ctrl+Enter.
       act(() => button("Edit point 1")!.click())
       type(host.querySelector("textarea")!, "One, mine.")
-      act(() => void key(host.querySelector("textarea")!, { key: "Enter", ctrlKey: true }))
+      await act(
+        async () => void key(host.querySelector("textarea")!, { key: "Enter", ctrlKey: true }),
+      )
       expect(store().paragraphs[0]).toBe("One, mine.")
       expect(document.activeElement).toBe(button("Edit point 1"))
       space()
@@ -526,6 +546,29 @@ describe("SummaryPiece", () => {
       // The editor stays with what was typed, and the confirmation goes.
       expect(host.querySelector("[data-part=confirm]")).toBeNull()
       const field = host.querySelector("textarea")!
+      expect(field.value).toBe("Grace, always first.")
+      expect(document.activeElement).toBe(field)
+      space()
+      press({ code: "Enter", key: "Enter" })
+      expect(take).not.toHaveBeenCalled()
+    })
+
+    it("keeps focus and the keys in the field when a rewrite moves the editor's row to the end", async () => {
+      land(["Grace comes first.", "Then we answer it."])
+      tabAndPress(button("Edit point 1")!)
+      type(host.querySelector("textarea")!, "Grace, always first.")
+      land(["Grace comes first, the preacher says.", "Then we answer it."])
+      tabAndPress(button("Save")!)
+      expect(document.activeElement).toBe(host.querySelector("[data-part=confirm]"))
+
+      // The reworded point goes and the second stays, so the editor's row
+      // moves from first to last.
+      await act(async () => {
+        store().applyResult("Then we answer it.", ["Then we answer it."], 300, Date.now())
+      })
+      const rows = host.querySelectorAll("ol > li")
+      const field = host.querySelector("textarea")!
+      expect(rows[rows.length - 1]!.contains(field)).toBe(true)
       expect(field.value).toBe("Grace, always first.")
       expect(document.activeElement).toBe(field)
       space()

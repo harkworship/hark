@@ -39,13 +39,47 @@ function plural(n: number, one: string, many: string) {
   return `${n.toLocaleString()} ${n === 1 ? one : many}`
 }
 
+/** Counts focus moves, so only the latest looks again. */
+let moves = 0
+
+/**
+ * A ref's part is going with focus in it: move focus to `to`, keeping the
+ * keys if the part had them. Two cases show only once React's commit is
+ * done, so look again after it. StrictMode lets go of a ref and sets it
+ * again on mount, with the part still in the page: put focus back where it
+ * was. React can move `to` within the page after this, as when the editor's
+ * row goes from first to last, which drops focus to the page: focus `to`
+ * again.
+ */
+function moveFocus(part: HTMLElement, to: HTMLElement) {
+  const was = document.activeElement
+  const held = focusHoldsKeys()
+  const move = ++moves
+  keepFocus(to, held)
+  queueMicrotask(() => {
+    // A later move knows better where focus goes.
+    if (move !== moves) return
+    const now = document.activeElement
+    if (
+      now === to &&
+      part.isConnected &&
+      was instanceof HTMLElement &&
+      part.contains(was) &&
+      !was.matches(":disabled")
+    ) {
+      keepFocus(was, held)
+    } else if (to.isConnected && (now === null || now === document.body)) {
+      keepFocus(to, held)
+    }
+  })
+}
+
 /**
  * A rewrite or a new sermon can take a row away while focus is on its Edit,
  * its Drop or its editor, and Try again goes once the rewrite it asks for
  * starts. Put focus on the heading rather than let it fall to the page,
- * where Space is Take. It keeps Space and Enter if the part had them.
- * Stable, so React calls it only when the part goes, while it is still in
- * the page.
+ * where Space is Take. Stable, so React calls it only when the part goes,
+ * while it is still in the page.
  *
  * A button that turns disabled loses focus to the page too. Such a button
  * takes this ref only while it is enabled: React lets go of the old ref
@@ -57,7 +91,7 @@ function holdFocus(part: HTMLElement | null) {
     const heading = part
       .closest("[data-slot=summary-piece]")
       ?.querySelector<HTMLElement>("[data-part=heading]")
-    if (heading) keepFocus(heading)
+    if (heading) moveFocus(part, heading)
   }
 }
 
@@ -71,10 +105,10 @@ function holdFocus(part: HTMLElement | null) {
  */
 function backToField(part: HTMLElement | null) {
   return () => {
-    const confirm = part?.closest("[data-part=confirm]")
+    const confirm = part?.closest<HTMLElement>("[data-part=confirm]")
     if (!confirm?.contains(document.activeElement)) return
     const field = confirm.closest("form")?.querySelector("textarea")
-    if (field) keepFocus(field)
+    if (field) moveFocus(confirm, field)
   }
 }
 
