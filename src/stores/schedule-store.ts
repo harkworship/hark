@@ -423,9 +423,10 @@ export function currentItem(item: ScheduleItem): ScheduleItem {
 /**
  * The item and cursor after its deck changed in the library, or null when the
  * item is not a deck or its deck did not change. The cursor follows `anchor`,
- * then the slide at the cursor, to its new place. When neither is left, the
- * cursor sits just before the gap (-1 at the start), so Next airs the slide
- * that came after it, and `kept` is false.
+ * then the slide at the cursor, to its new place. When neither is shown any
+ * more, the cursor sits just before the gap (-1 at the start), so Next airs
+ * the first shown slide that came after it in the saved order, and `kept` is
+ * false.
  */
 function followDeck(
   item: ScheduleItem | null,
@@ -436,14 +437,28 @@ function followDeck(
 ): { item: ScheduleItem; index: number; kept: boolean } | null {
   if (item?.kind !== "presentation") return null
   const deck = decks.find((p) => p.id === item.presentationId)
-  if (!deck || deck === before.find((p) => p.id === item.presentationId)) return null
+  const old = before.find((p) => p.id === item.presentationId)
+  if (!deck || deck === old) return null
   const slideId = deckSlideId(item, index)
   const next = currentItem(item)
   const slides = slidesForItem(next)
   const at = (id: string | null) => (id ? slides.findIndex((s) => s.slide?.id === id) : -1)
   const moved = at(anchor) >= 0 ? at(anchor) : at(slideId)
   if (moved >= 0) return { item: next, index: moved, kept: true }
-  return { item: next, index: clamp(index - 1, -1, slides.length - 1), kept: false }
+  // The gap: the slides after the lost one in the saved order, read from the
+  // deck that still holds it (the new one if it was hidden, the old one if it
+  // was deleted). The first of them still shown airs next.
+  const lost = anchor ?? slideId
+  const order = [deck, old]
+    .map((d) => d?.slides.map((x) => x.id) ?? [])
+    .find((ids) => lost !== null && ids.includes(lost))
+  if (!lost || !order)
+    return { item: next, index: clamp(index - 1, -1, slides.length - 1), kept: false }
+  const after = order
+    .slice(order.indexOf(lost) + 1)
+    .map(at)
+    .find((i) => i >= 0)
+  return { item: next, index: (after ?? slides.length) - 1, kept: false }
 }
 
 /**

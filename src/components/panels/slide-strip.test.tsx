@@ -176,6 +176,60 @@ describe("live deck edited in the Studio", () => {
     expect(redTile()).toBe(1)
   })
 
+  describe("the gap a live slide leaves is found by its place in the saved deck", () => {
+    const NEXT: Presentation = { ...DECK, id: "d2", title: "After", slides: [slide("n1")] }
+    /** s3 on air in s1 s2 s3 s4, with another deck after it in the schedule. */
+    async function s3OnAir() {
+      usePresentationStore.getState().upsert(DECK)
+      usePresentationStore.getState().upsert(NEXT)
+      useScheduleStore.getState().addPresentation(DECK)
+      useScheduleStore.getState().addPresentation(NEXT)
+      scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+      scheduleActions.selectSlide(2)
+      expect(onAir()).toBe("s3")
+      await act(async () => root.render(<SlideStrip />))
+    }
+
+    it("hiding s1 and the live s3 together: Next airs s4", async () => {
+      await s3OnAir()
+      const [s1, s2, s3, s4] = DECK.slides
+      await act(async () =>
+        saveInStudio([{ ...s1, hidden: true }, s2, { ...s3, hidden: true }, s4]),
+      )
+      expect(tileText()).toEqual(["s2", "s4"])
+      await act(async () => scheduleActions.nextSlide())
+      expect(onAir()).toBe("s4")
+    })
+
+    it("deleting s1 and the live s3 together: Next airs s4", async () => {
+      await s3OnAir()
+      const [, s2, , s4] = DECK.slides
+      await act(async () => saveInStudio([s2, s4]))
+      await act(async () => scheduleActions.nextSlide())
+      expect(onAir()).toBe("s4")
+    })
+
+    it("hiding the live s3 when it was last of the shown slides: Next goes on to the next item", async () => {
+      await s3OnAir()
+      const [s1, s2, s3, s4] = DECK.slides
+      await act(async () =>
+        saveInStudio([s1, s2, { ...s3, hidden: true }, { ...s4, hidden: true }]),
+      )
+      await act(async () => scheduleActions.nextSlide())
+      expect(onAir()).toBe("n1")
+    })
+
+    it("hiding one slide before the live s3 keeps s3 live and red", async () => {
+      await s3OnAir()
+      const [s1, s2, s3, s4] = DECK.slides
+      await act(async () => saveInStudio([s1, { ...s2, hidden: true }, s3, s4]))
+      expect(onAir()).toBe("s3")
+      expect(redTile()).toBe(1)
+      await act(async () => scheduleActions.nextSlide())
+      expect(onAir()).toBe("s4")
+    })
+  })
+
   it("a live slide hidden and shown again is red again, and the cursor returns to it", async () => {
     usePresentationStore.getState().upsert(DECK)
     useScheduleStore.getState().addPresentation(DECK)
