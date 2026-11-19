@@ -82,7 +82,7 @@ export function SongsTab() {
   const pickerHymnals = visibleHymnals(hymnals)
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-auto flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
         <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
         <Input
@@ -139,7 +139,7 @@ export function SongsTab() {
       <ManageHymnalsDialog open={manageOpen} onOpenChange={setManageOpen} />
 
       {selectedSong ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-h-0 grow basis-12 overflow-y-auto">
           <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-border bg-card px-3 py-2">
             <Button
               variant="ghost"
@@ -285,7 +285,7 @@ export function SongsTab() {
           </div>
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-h-0 grow basis-12 overflow-y-auto">
           {results.length === 0 ? (
             <p className="p-4 text-center text-xs text-muted-foreground">No hymns found</p>
           ) : (

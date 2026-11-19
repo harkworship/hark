@@ -32,6 +32,7 @@ import { useBibleStore, useBroadcastStore, useScheduleStore, scheduleActions } f
 import type { Book, Verse, SemanticSearchResult } from "@/types"
 import type { Landing } from "@/stores/bible-store"
 import { Input } from "@/components/ui/input"
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import { searchContextWithFuse } from "@/lib/context-search"
 import { formatPassageReference, parseReference } from "@/lib/reference-parser"
 
@@ -79,6 +80,18 @@ const NO_VERSES = new Set<number>()
  */
 const FIELD_ROW =
   "flex min-w-0 flex-1 basis-56 items-center gap-2 px-3 py-1.5 @max-3xs:flex-col @max-3xs:items-stretch"
+
+/**
+ * The desk hides a piece in an Activity, which hides the piece but not a
+ * portal from it. Refs detach when the piece is hidden, so the quick list
+ * hides with it here.
+ */
+function hideWithPiece(el: HTMLDivElement) {
+  el.style.display = ""
+  return () => {
+    el.style.display = "none"
+  }
+}
 
 function isTextField(el: Element | null): boolean {
   if (!(el instanceof HTMLElement)) return false
@@ -542,17 +555,18 @@ export function SearchPanel() {
     <div
       ref={follow}
       data-slot="search-panel"
-      className="flex min-h-48 flex-1 flex-col overflow-hidden rounded-lg border border-card-edge bg-card outline-none"
+      className="flex min-h-min flex-1 flex-col overflow-hidden rounded-lg border border-card-edge bg-card outline-none"
       onKeyDown={activeTab === "book" ? handleKeyDown : undefined}
       tabIndex={-1}
     >
-      {/* In a narrow piece the field and the tabs wrap onto more lines rather than clip.
-          Below 12 rem, room for them and a verse or two, the piece scrolls as a
-          whole (desk-view.tsx). A five-row piece at 1024x600 is about 210 px, so
-          it does not. */}
+      {/* Below 48 rem the tabs show only their icons, so in a six-column piece at
+          1024x600 the tabs and the field share one line. Narrower, they wrap
+          rather than clip. The panel is never shorter than its header and a
+          48 px list, and a shorter piece scrolls as a whole (desk-view.tsx). */}
       <div className="@container flex min-h-11 shrink-0 flex-wrap items-center border-b border-border">
         <div className="flex flex-wrap items-center gap-1 py-1.5 pl-3">
           <button
+            title="Book search"
             onClick={() => setActiveTab("book")}
             className={cn(
               "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
@@ -567,9 +581,10 @@ export function SearchPanel() {
                 activeTab === "book" ? "text-sel-text" : "text-muted-foreground",
               )}
             />
-            Book search
+            <span className="@max-3xl:sr-only">Book search</span>
           </button>
           <button
+            title="Context search"
             onClick={() => {
               setActiveTab("context")
               setContextQuery("")
@@ -587,9 +602,10 @@ export function SearchPanel() {
                 activeTab === "context" ? "text-sel-text" : "text-muted-foreground",
               )}
             />
-            Context search
+            <span className="@max-3xl:sr-only">Context search</span>
           </button>
           <button
+            title="Hymns"
             onClick={() => {
               // The Hymns tab opens with an empty field, so show the browse list.
               if (activeTab !== "songs") void songActions.search("")
@@ -608,9 +624,10 @@ export function SearchPanel() {
                 activeTab === "songs" ? "text-sel-text" : "text-muted-foreground",
               )}
             />
-            Hymns
+            <span className="@max-3xl:sr-only">Hymns</span>
           </button>
           <button
+            title="Media"
             onClick={() => setActiveTab("media")}
             className={cn(
               "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
@@ -625,9 +642,10 @@ export function SearchPanel() {
                 activeTab === "media" ? "text-sel-text" : "text-muted-foreground",
               )}
             />
-            Media
+            <span className="@max-3xl:sr-only">Media</span>
           </button>
           <button
+            title="Slides"
             onClick={() => setActiveTab("presentations")}
             className={cn(
               "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
@@ -642,65 +660,77 @@ export function SearchPanel() {
                 activeTab === "presentations" ? "text-sel-text" : "text-muted-foreground",
               )}
             />
-            Slides
+            <span className="@max-3xl:sr-only">Slides</span>
           </button>
         </div>
 
         {activeTab === "book" ? (
           <div className={FIELD_ROW}>
-            <div className="relative flex-1">
-              {/* Ghost text for the suggestion, drawn over a transparent input */}
-              {quickSuggestion && quickSuggestion !== quickInput && (
-                <div className="pointer-events-none absolute inset-0 z-10 flex items-center px-3">
-                  <span className="text-xs font-normal">
-                    <span className="text-foreground">{quickInput}</span>
-                    <span className="text-text-dim">
-                      {quickSuggestion.slice(quickInput.length)}
+            <Popover open={shouldShowVerseDropdown && quickVersesList.length > 0}>
+              <PopoverAnchor asChild>
+                <div className="relative flex-1">
+                  {/* Ghost text for the suggestion, drawn over a transparent input */}
+                  {quickSuggestion && quickSuggestion !== quickInput && (
+                    <div className="pointer-events-none absolute inset-0 z-10 flex items-center px-3">
+                      <span className="text-xs font-normal">
+                        <span className="text-foreground">{quickInput}</span>
+                        <span className="text-text-dim">
+                          {quickSuggestion.slice(quickInput.length)}
+                        </span>
+                      </span>
+                    </div>
+                  )}
+
+                  <Input
+                    ref={quickInputRef}
+                    value={quickInput}
+                    onChange={(e) => changeQuickInput(e.target.value)}
+                    onKeyDown={handleQuickKeyDown}
+                    placeholder="Type: J → John 3:16"
+                    className={cn(
+                      "relative h-7 bg-background text-xs",
+                      quickSuggestion && quickSuggestion !== quickInput ? "text-transparent" : "",
+                    )}
+                    style={
+                      quickSuggestion && quickSuggestion !== quickInput
+                        ? {
+                            caretColor: "var(--foreground)",
+                          }
+                        : undefined
+                    }
+                  />
+                </div>
+              </PopoverAnchor>
+              {/* In a portal, so a short piece does not clip it, and never taller
+                  than the room left in the window. */}
+              <PopoverContent
+                ref={hideWithPiece}
+                data-slot="quick-verses"
+                side="bottom"
+                align="start"
+                collisionPadding={8}
+                onOpenAutoFocus={(e) => e.preventDefault()}
+                onCloseAutoFocus={(e) => e.preventDefault()}
+                // It stays up until the field's Enter or Esc or a pick closes
+                // it, as it did inline.
+                onEscapeKeyDown={(e) => e.preventDefault()}
+                onInteractOutside={(e) => e.preventDefault()}
+                className="max-h-[min(16rem,var(--radix-popover-content-available-height))] w-(--radix-popover-trigger-width) gap-0 overflow-y-auto border border-border p-1 shadow-lg ring-0"
+              >
+                {quickVersesList.map((verse) => (
+                  <button
+                    key={verse.id}
+                    onClick={() => handleQuickVerseClick(verse)}
+                    className="flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground"
+                  >
+                    <span className="w-6 shrink-0 text-right font-semibold text-text-3">
+                      {verse.verse}
                     </span>
-                  </span>
-                </div>
-              )}
-
-              <Input
-                ref={quickInputRef}
-                value={quickInput}
-                onChange={(e) => changeQuickInput(e.target.value)}
-                onKeyDown={handleQuickKeyDown}
-                placeholder="Type: J → John 3:16"
-                className={cn(
-                  "relative h-7 bg-background text-xs",
-                  quickSuggestion && quickSuggestion !== quickInput ? "text-transparent" : "",
-                )}
-                style={
-                  quickSuggestion && quickSuggestion !== quickInput
-                    ? {
-                        caretColor: "var(--foreground)",
-                      }
-                    : undefined
-                }
-              />
-
-              {shouldShowVerseDropdown && quickVersesList.length > 0 && (
-                <div className="absolute top-full right-0 left-0 z-50 mt-1 max-h-64 overflow-y-auto rounded-md border border-border bg-popover shadow-lg">
-                  <div className="p-1">
-                    {quickVersesList.map((verse) => (
-                      <button
-                        key={verse.id}
-                        onClick={() => handleQuickVerseClick(verse)}
-                        className="flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground"
-                      >
-                        <span className="w-6 shrink-0 text-right font-semibold text-text-3">
-                          {verse.verse}
-                        </span>
-                        <span className="line-clamp-1 flex-1 text-muted-foreground">
-                          {verse.text}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
+                    <span className="line-clamp-1 flex-1 text-muted-foreground">{verse.text}</span>
+                  </button>
+                ))}
+              </PopoverContent>
+            </Popover>
 
             <Select value={String(activeTranslationId)} onValueChange={pickTranslation}>
               <SelectTrigger size="sm" className="h-7 w-[72px] shrink-0 text-xs">
@@ -776,7 +806,7 @@ export function SearchPanel() {
             </div>
           )}
 
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="min-h-0 grow basis-12 overflow-y-auto">
             <div className="flex flex-col gap-0 p-2">
               {currentChapter.map((verse) => (
                 <div
@@ -882,7 +912,7 @@ export function SearchPanel() {
       )}
 
       {activeTab === "context" && (
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-h-0 grow basis-12 overflow-y-auto">
           <div className="flex flex-col gap-0 p-2">
             {contextQuery.length < 5 && (
               <p className="p-4 text-center text-xs text-muted-foreground">

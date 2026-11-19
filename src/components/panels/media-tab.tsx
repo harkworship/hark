@@ -137,7 +137,7 @@ export function MediaTab() {
 
   return (
     <div
-      className="relative flex min-h-0 flex-1 flex-col"
+      className="relative flex min-h-0 flex-auto flex-col"
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
@@ -220,7 +220,7 @@ export function MediaTab() {
           No {filter === "video" ? "videos" : "images"} in the library yet.
         </p>
       ) : view === "list" || view === "tiles" ? (
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        <div className="min-h-0 grow basis-12 overflow-y-auto p-2">
           <div className={cn("grid gap-1.5", view === "tiles" ? GRID_COLS.tiles : "grid-cols-1")}>
             {shown.map((media) => (
               <MediaRow key={media.id} big={view === "tiles"} {...itemProps(media)} />
@@ -228,7 +228,7 @@ export function MediaTab() {
           </div>
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        <div className="min-h-0 grow basis-12 overflow-y-auto p-2">
           <div className={cn("grid gap-2", GRID_COLS[view])}>
             {shown.map((media) => (
               <MediaTile key={media.id} dense={view === "small"} {...itemProps(media)} />

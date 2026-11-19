@@ -1,8 +1,11 @@
 #![expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
-use tauri::AppHandle;
+use tauri::{AppHandle, State};
+use tauri_plugin_store::StoreExt;
 
 /// Check that a saved data file parses before tauri-plugin-store opens it.
 ///
@@ -31,6 +34,51 @@ fn store_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
 #[tauri::command]
 pub fn keep_saved_copy(app: AppHandle, name: String) -> Result<(), String> {
     copy_file(&store_path(&app, &name)?, now_ms())
+}
+
+/// The order number of the last value written to each key of each store.
+#[derive(Default)]
+pub struct SaveOrder(Mutex<HashMap<(String, String), f64>>);
+
+impl SaveOrder {
+    /// Run `write` only when `order` is above the last one written to this
+    /// key, so an older value that lands late never replaces a newer one.
+    /// Returns whether it ran.
+    fn write_if_newer(&self, name: &str, key: &str, order: f64, write: impl FnOnce()) -> bool {
+        let mut last = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let slot = (name.to_owned(), key.to_owned());
+        if last.get(&slot).is_some_and(|&l| order <= l) {
+            return false;
+        }
+        write();
+        last.insert(slot, order);
+        true
+    }
+}
+
+/// Set one key in a store the frontend has open, unless a value with a
+/// higher `order` was already written to it.
+///
+/// The store plugin runs each set as its own async command, so two sets can
+/// land in either order, and a set sent just before a reload can land after
+/// the reloaded page's set. The frontend numbers each value with a number
+/// that only grows, across reloads too, and this drops the older one.
+/// Returns false when the value was dropped.
+#[tauri::command]
+pub fn set_saved_value(
+    app: AppHandle,
+    order_state: State<'_, SaveOrder>,
+    name: String,
+    key: String,
+    value: serde_json::Value,
+    order: f64,
+) -> Result<bool, String> {
+    store_path(&app, &name)?;
+    if !order.is_finite() {
+        return Err(format!("Not a save order: {order}"));
+    }
+    let store = app.get_store(&name).ok_or_else(|| format!("{name} is not open"))?;
+    Ok(order_state.write_if_newer(&name, &key, order, || store.set(key.clone(), value)))
 }
 
 fn copy_file(path: &Path, now: u128) -> Result<(), String> {
@@ -129,6 +177,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn an_older_value_never_replaces_a_newer_one() {
+        let order = SaveOrder::default();
+        let mut written = Vec::new();
+        assert!(order.write_if_newer("desks.json", "saved", 20.0, || written.push("new")));
+        // Sent before the one above, but landed after it.
+        assert!(!order.write_if_newer("desks.json", "saved", 10.0, || written.push("old")));
+        assert!(!order.write_if_newer("desks.json", "saved", 20.0, || written.push("same")));
+        // Other keys and files keep their own order.
+        assert!(order.write_if_newer("desks.json", "other", 5.0, || written.push("other key")));
+        assert!(order.write_if_newer("settings.json", "saved", 5.0, || written.push("other file")));
+        assert!(order.write_if_newer("desks.json", "saved", 20.5, || written.push("newer")));
+        assert_eq!(written, ["new", "other key", "other file", "newer"]);
     }
 
     #[test]

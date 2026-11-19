@@ -26,6 +26,7 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .manage(commands::saved_data::SaveOrder::default())
         .manage(Mutex::new(state::AppState::new()))
         .manage(Mutex::new(hark_detection::DetectionPipeline::new()))
         .manage(Mutex::new(hark_broadcast::ndi::NdiRuntime::default()))
@@ -41,6 +42,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::saved_data::check_saved_file,
             commands::saved_data::keep_saved_copy,
+            commands::saved_data::set_saved_value,
             commands::bible::list_translations,
             commands::bible::list_books,
             commands::bible::get_chapter,

@@ -89,6 +89,8 @@ import { bibleActions } from "@/hooks/use-bible"
 import { currentTranslationAbbrev } from "@/hooks/use-broadcast"
 import { useBibleStore } from "@/stores/bible-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { useMediaStore } from "@/stores/media-store"
+import { blankPresentation, usePresentationStore } from "@/stores/presentation-store"
 import { useSongStore } from "@/stores/song-store"
 import { DeskView } from "./desk-view"
 
@@ -111,6 +113,12 @@ const settle = async () => {
 beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   Element.prototype.scrollIntoView = () => {}
+  // The media and slide tiles watch their size. jsdom has no ResizeObserver.
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
 })
 
 beforeEach(() => {
@@ -173,15 +181,22 @@ const tab = (name: string) =>
   [...host.querySelectorAll("button")].find((b) => b.textContent === name)!
 
 describe("Search in a short piece", () => {
-  // jsdom has no layout, so this works out the heights from the grid's own
-  // row math. Tailwind's spacing step is 4 px, so min-h-130 is 520 px.
+  // jsdom has no layout, so this works out sizes from the classes and the
+  // grid's own row math. Tailwind's spacing step is 4 px, so min-h-130 is 520 px.
   const px = (el: Element, prefix: string) => {
-    const hit = [...el.classList].find((c) => new RegExp(`^${prefix}-\\d+$`).test(c))
+    const hit = [...el.classList].find((c) => new RegExp(`^${prefix}-[\\d.]+$`).test(c))
     expect(hit, `${prefix} on ${el.getAttribute("data-slot") ?? el.className}`).toBeDefined()
     return Number(hit!.slice(prefix.length + 1)) * 4
   }
+  /** A piece's size along one axis, from the number of cells it spans. */
+  const span = (total: number, gap: number, cells: number, n: number) =>
+    ((total - gap * (cells - 1)) / cells) * n + gap * (n - 1)
+  const lists = () =>
+    [...host.querySelectorAll('[data-slot="search-panel"] .overflow-y-auto')].filter(
+      (el) => !el.parentElement?.closest(".overflow-y-auto:not([data-slot=search-scroll])"),
+    )
 
-  it("fits the panel's minimum in a five-row Search at 1024x600", async () => {
+  it("keeps the header and a 48 px list in a five-row piece, and scrolls a shorter one whole", async () => {
     await open()
     const piece = host.querySelector('[data-piece="search"]')!
     const grid = piece.parentElement!
@@ -190,25 +205,118 @@ describe("Search in a short piece", () => {
     const panel = scroll.firstElementChild!
     expect(panel.getAttribute("data-slot")).toBe("search-panel")
 
+    // The panel is never shorter than what is in it, with each tab's list at
+    // its 48 px basis. A fixed floor taller than that would cut narrow pieces.
+    expect(panel.classList).toContain("min-h-min")
+    expect([...panel.classList].some((c) => /^min-h-\d/.test(c))).toBe(false)
+    const header = panel.firstElementChild!
+    const chapterBar = header.nextElementSibling!
+    // One item each, so Media and Slides show their lists.
+    act(() => {
+      useMediaStore.setState({
+        items: [
+          {
+            id: "m",
+            kind: "image",
+            src: "",
+            path: "/m.png",
+            name: "m",
+            fit: "cover",
+            loop: false,
+            mute: false,
+          },
+        ],
+      })
+      usePresentationStore.setState({ items: [blankPresentation()] })
+    })
+    for (const name of ["Book search", "Context search", "Hymns", "Media", "Slides"]) {
+      act(() => tab(name).click())
+      await settle()
+      const shown = lists()
+      expect(shown.length, name).toBeGreaterThan(0)
+      for (const list of shown) {
+        expect(list.classList, name).toContain("grow")
+        expect(px(list, "basis"), name).toBe(48)
+        expect(list.classList, name).not.toContain("flex-1")
+      }
+    }
+    act(() => tab("Book search").click())
+    await settle()
+
     // The desk is at its 520 px floor in the 1024x600 window.
     const deskHeight = px(desk, "min-h")
     expect(deskHeight).toBe(520)
     const gap = px(grid, "gap")
-    const row = (deskHeight - gap * (ROWS - 1)) / ROWS
-    const pieceHeight = (h: number) => h * row + gap * (h - 1)
-
-    const panelMin = px(panel, "min-h")
-    // Room for the tabs, the field and the chapter bar, with a verse or two under them.
-    expect(panelMin).toBeGreaterThanOrEqual(160)
+    const pieceHeight = (h: number) => span(deskHeight, gap, ROWS, h)
+    // One line of tabs and field (see the next test), the chapter bar, a list.
+    const panelMin = px(header, "min-h") + px(chapterBar, "min-h") + 48
     for (const t of ["main", "worship", "sermon"] as const) {
       const h = templateLayout(t).search!.h
-      // Fits, so the piece does not scroll the tabs and field out of sight.
       expect(panelMin, t).toBeLessThanOrEqual(pieceHeight(h))
     }
+    // Main's verse list gets the rest of its five rows.
+    expect(pieceHeight(5) - panelMin + 48).toBeGreaterThanOrEqual(120)
     // A two-row piece is shorter, so there the piece scrolls as a whole.
     expect(panelMin).toBeGreaterThan(pieceHeight(2))
     expect(scroll.classList).toContain("overflow-y-auto")
     expect(scroll.classList).toContain("min-h-0")
+  })
+
+  it("puts the tabs and the field on one line in Main at 1024x600", async () => {
+    await open()
+    const tabs = tab("Book search").parentElement!
+    const header = tabs.parentElement!
+    const fields = tabs.nextElementSibling!
+    expect(header.classList).toContain("@container")
+
+    // The desk is the 1024 px window less its side padding, in 12 columns.
+    const piece = host.querySelector('[data-piece="search"]')!
+    const grid = piece.parentElement!
+    const main = host.querySelector('[data-slot="desk"]')!
+    const width = span(
+      1024 - 2 * px(main, "px"),
+      px(grid, "gap"),
+      12,
+      templateLayout("main").search!.w,
+    )
+    // Under 48 rem the labels are for screen readers only, so a tab is its icon.
+    expect(width).toBeLessThan(48 * 16)
+    const buttons = [...tabs.querySelectorAll("button")]
+    expect(buttons).toHaveLength(5)
+    let row = px(tabs, "pl") + px(tabs, "gap") * (buttons.length - 1)
+    for (const b of buttons) {
+      const label = b.querySelector("span")!
+      expect(label.classList).toContain("@max-3xl:sr-only")
+      expect(b.title).toBe(label.textContent)
+      // Border, padding and the icon.
+      row += 2 + 2 * px(b, "px") + px(b.querySelector("svg")!, "size")
+    }
+    row += px(fields, "basis") + 2 * px(fields, "px")
+    expect(row).toBeLessThanOrEqual(width)
+  })
+
+  it("shows the quick verse list outside the piece, capped to the window, and hides it with the piece", async () => {
+    await open()
+    const field = host.querySelector<HTMLInputElement>('input[placeholder^="Type:"]')!
+    act(() => field.focus())
+    type(field, "John 3")
+    await settle()
+    const list = document.querySelector<HTMLElement>('[data-slot="quick-verses"]')!
+    expect(list.textContent).toContain("John 3:16")
+    // In a portal, so the piece's overflow does not clip it.
+    expect(host.querySelector('[data-piece="search"]')!.contains(list)).toBe(false)
+    expect(document.body.contains(list)).toBe(true)
+    expect(list.classList).toContain(
+      "max-h-[min(16rem,var(--radix-popover-content-available-height))]",
+    )
+    expect(list.classList).toContain("overflow-y-auto")
+    expect(document.activeElement).toBe(field)
+
+    // A desk without Search hides the piece, and the list with it.
+    goPlain()
+    expect(list.style.display).toBe("none")
+    act(() => desks.switchTo("main"))
+    expect(list.style.display).toBe("")
   })
 })
 
@@ -455,7 +563,7 @@ describe("Search off the desk", () => {
     await open()
     const quick = host.querySelector<HTMLInputElement>('input[placeholder^="Type: J"]')!
     // The quick list under the box, not the Book search verses.
-    const listed = () => host.querySelectorAll(".top-full button").length
+    const listed = () => document.querySelectorAll('[data-slot="quick-verses"] button').length
     // "John 3" also points the Bible at John 3:1, which loads the chapter once more.
     const johnLoads = () => calls.filter((c) => c === "get_chapter 43:3").length
     type(quick, "John 3")

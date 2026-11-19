@@ -33,6 +33,11 @@ import { cn } from "@/lib/utils"
 import { Said } from "./said"
 import { DeskKey, DeskThumb } from "./thumb"
 
+/** How near the list's top or bottom edge a drag scrolls it, in px. */
+const DRAG_EDGE = 32
+/** How far a drag scrolls the list each frame, in px. */
+const DRAG_STEP = 8
+
 /** Rename, reorder, duplicate and delete desks. The order sets the ⌥ keys. */
 export function ManageDesksDialog({
   open,
@@ -51,28 +56,53 @@ export function ManageDesksDialog({
   const [drag, setDrag] = useState<{ id: string; to: number } | null>(null)
   const listRef = useRef<HTMLOListElement>(null)
 
-  /** Drag a row by its grip. The drop line shows where it will go. */
+  /**
+   * Drag a row by its grip. The drop line shows where it will go. Near the
+   * list's top or bottom edge the list scrolls, so a far row can be reached.
+   */
   function beginDrag(e: React.PointerEvent, id: string) {
-    if (e.button !== 0 || !listRef.current) return
+    const list = listRef.current
+    if (e.button !== 0 || !list) return
     e.preventDefault()
     const el = e.currentTarget as HTMLElement
     el.setPointerCapture(e.pointerId)
-    const rows = [...listRef.current.querySelectorAll<HTMLElement>("[data-desk-row]")]
-    const mids = rows.map((r) => {
+    // Row middles from the top of the list's content, so a scroll does not move them.
+    const top = list.getBoundingClientRect().top - list.scrollTop
+    const mids = [...list.querySelectorAll<HTMLElement>("[data-desk-row]")].map((r) => {
       const b = r.getBoundingClientRect()
-      return b.top + b.height / 2
+      return b.top + b.height / 2 - top
     })
     const from = all.findIndex((d) => d.id === id)
     let to = from
-    const move = (ev: PointerEvent) => {
-      const below = mids.filter((m) => ev.clientY > m).length
+    let y = e.clientY
+    let frame = 0
+    const place = () => {
+      const at = y - list.getBoundingClientRect().top + list.scrollTop
+      const below = mids.filter((m) => at > m).length
       // Past its own row, a row lands one slot earlier, since it leaves its old place.
       const next = below > from ? below - 1 : below
       if (next === to) return
       to = next
       setDrag({ id, to })
     }
+    // One step a frame while the pointer is in an edge band and the list can go further.
+    const scroll = () => {
+      frame = 0
+      const box = list.getBoundingClientRect()
+      const way = y < box.top + DRAG_EDGE ? -1 : y > box.bottom - DRAG_EDGE ? 1 : 0
+      const before = list.scrollTop
+      if (way) list.scrollTop = before + way * DRAG_STEP
+      if (list.scrollTop === before) return
+      place()
+      frame = requestAnimationFrame(scroll)
+    }
+    const move = (ev: PointerEvent) => {
+      y = ev.clientY
+      place()
+      if (!frame) frame = requestAnimationFrame(scroll)
+    }
     const end = (ev: PointerEvent) => {
+      cancelAnimationFrame(frame)
       el.removeEventListener("pointermove", move)
       el.removeEventListener("pointerup", end)
       el.removeEventListener("pointercancel", end)

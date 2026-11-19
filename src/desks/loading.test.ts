@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-// A model of the files on disk, the check_saved_file and keep_saved_copy
-// commands and tauri-plugin-store 2.4. The plugin swallows a parse error and
+// A model of the files on disk, the check_saved_file, keep_saved_copy and
+// set_saved_value commands and tauri-plugin-store 2.4. The plugin swallows a parse error and
 // opens an empty store (store.rs), and on exit it saves every store it has
 // open (lib.rs). Loading a file that is open hands back that store, and
 // closing one takes it out of the list a moment later. The check is the
@@ -40,7 +40,13 @@ vi.mock("./said", async (real) => ({
   say: (text: string) => spoken.push(text),
 }))
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string, args: { name: string }) => {
+  invoke: (cmd: string, args: { name: string; key: string; value: unknown }) => {
+    if (cmd === "set_saved_value") {
+      // Writes to the store Hark has open, as the plugin's own set does.
+      const entries = open.get(args.name)
+      if (!entries) return Promise.reject(new Error(`${args.name} is not open`))
+      return Promise.resolve(void entries.set(args.key, args.value))
+    }
     const text = disk.get(args.name)
     if (cmd === "keep_saved_copy") {
       if (text !== undefined) disk.set(`${args.name}.corrupt`, text)

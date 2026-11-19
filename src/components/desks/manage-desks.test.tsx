@@ -284,4 +284,88 @@ describe("ManageDesksDialog", () => {
     act(() => button("Done").click())
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
+
+  // Last, since the reorders here say things, and the status test above counts on
+  // what was said before it.
+  describe("dragging in a list taller than its box", () => {
+    // Ten 40 px rows in a 120 px box at y 100, so three show at a time.
+    const ROW = 40
+    const TOP = 100
+    const BOX = 120
+    let list: HTMLOListElement
+
+    beforeEach(() => {
+      act(() => {
+        for (let n = 4; n <= 10; n++) desks.create(`Desk ${n}`, "empty")
+      })
+      list = document.querySelector("ol")!
+      let scroll = 0
+      const most = 10 * ROW - BOX
+      Object.defineProperty(list, "scrollTop", {
+        configurable: true,
+        get: () => scroll,
+        set: (v: number) => (scroll = Math.min(most, Math.max(0, v))),
+      })
+      list.getBoundingClientRect = () => new DOMRect(0, TOP, 300, BOX)
+      list.querySelectorAll<HTMLElement>("[data-desk-row]").forEach((row) => {
+        row.getBoundingClientRect = () => {
+          const i = desks.get().desks.findIndex((d) => d.id === row.dataset.deskRow)
+          return new DOMRect(0, TOP + i * ROW - scroll, 300, ROW)
+        }
+      })
+      Element.prototype.setPointerCapture = () => {}
+      vi.useFakeTimers()
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    const pointer = (el: Element, type: string, clientY: number) =>
+      act(() => {
+        el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientY }))
+      })
+
+    it("scrolls near the bottom edge, so the last slot can be reached", async () => {
+      const grip = byLabel("Move Main")
+      pointer(grip, "pointerdown", TOP + 20)
+      // Inside the bottom edge band.
+      pointer(grip, "pointermove", TOP + BOX - 5)
+      await act(() => vi.advanceTimersByTimeAsync(2000))
+      expect(list.scrollTop).toBe(10 * ROW - BOX)
+      pointer(grip, "pointerup", TOP + BOX - 5)
+      expect(names().at(-1)).toBe("Main")
+      expect(names()).toHaveLength(10)
+    })
+
+    it("scrolls back up near the top edge, and stops in the middle", async () => {
+      list.scrollTop = 10 * ROW - BOX
+      const grip = byLabel("Move Desk 10")
+      pointer(grip, "pointerdown", TOP + BOX - 20)
+      pointer(grip, "pointermove", TOP + 5)
+      await act(() => vi.advanceTimersByTimeAsync(2000))
+      expect(list.scrollTop).toBe(0)
+      // Out of the band, a scroll by the wheel stays put.
+      pointer(grip, "pointermove", TOP + BOX / 2)
+      list.scrollTop = 80
+      await act(() => vi.advanceTimersByTimeAsync(1000))
+      expect(list.scrollTop).toBe(80)
+      pointer(grip, "pointermove", TOP + 5)
+      await act(() => vi.advanceTimersByTimeAsync(2000))
+      expect(list.scrollTop).toBe(0)
+      pointer(grip, "pointerup", TOP + 5)
+      expect(names()[0]).toBe("Desk 10")
+    })
+
+    it("drops where the pointer is in the list as it is scrolled now", () => {
+      const grip = byLabel("Move Main")
+      pointer(grip, "pointerdown", TOP + 20)
+      // A wheel scroll during the drag, then the pointer in the middle of the box.
+      list.scrollTop = 200
+      pointer(grip, "pointermove", TOP + 50)
+      // 250 px into the list is past six row middles, so Main goes to slot 6.
+      pointer(grip, "pointerup", TOP + 50)
+      expect(names().indexOf("Main")).toBe(5)
+    })
+  })
 })

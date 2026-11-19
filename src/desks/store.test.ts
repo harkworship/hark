@@ -5,7 +5,11 @@ const { saved, save } = vi.hoisted(() => ({
   save: vi.fn(() => Promise.resolve()),
 }))
 // desks.json parses, so the check before the store opens passes.
-vi.mock("@tauri-apps/api/core", () => ({ invoke: () => Promise.resolve() }))
+// set_saved_value writes to the open store.
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (cmd: string, a: { key: string; value: unknown }) =>
+    Promise.resolve(void (cmd === "set_saved_value" && saved.set(a.key, a.value))),
+}))
 vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() =>
     Promise.resolve({
@@ -19,7 +23,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 
 import { island } from "@/engine/island"
 import { shortcutFor, templateLayout } from "./model"
-import { activeDesk, cleanDesks, desks, hydrateDesks, shownLayout } from "./store"
+import { activeDesk, cleanDesks, desks, hydrateDesks, NAME_MAX, shownLayout } from "./store"
 
 const ids = () => desks.get().desks.map((d) => d.id)
 const names = () => desks.get().desks.map((d) => d.name)
@@ -140,6 +144,22 @@ describe("desks", () => {
     desks.duplicate("main")
     desks.duplicate("main")
     expect(names()).toEqual(["Main", "Main copy 2", "Main copy", "Worship", "Sermon"])
+  })
+
+  it("keeps copies of a full-length name apart after a reload", () => {
+    const long = "A".repeat(NAME_MAX)
+    desks.rename("main", long)
+    desks.duplicate("main")
+    desks.duplicate("main")
+    const copies = names().slice(0, 3)
+    expect(copies).toEqual([
+      long,
+      `${"A".repeat(NAME_MAX - 7)} copy 2`,
+      `${"A".repeat(NAME_MAX - 5)} copy`,
+    ])
+    // A reload cleans each name, which cuts it at NAME_MAX.
+    const reloaded = cleanDesks(desks.get().desks)!.map((d) => d.name)
+    expect(reloaded.slice(0, 3)).toEqual(copies)
   })
 
   it("reorders, which moves the ⌥ keys", () => {

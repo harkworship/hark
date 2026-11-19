@@ -94,13 +94,15 @@ function cleanName(name: string): string {
   return name.trim().slice(0, NAME_MAX)
 }
 
-/** "Main copy", then "Main copy 2" and so on, so names stay apart. */
+/**
+ * "Main copy", then "Main copy 2" and so on, so names stay apart. A long name
+ * is cut first, so the ending always fits in NAME_MAX.
+ */
 function copyName(name: string): string {
-  const base = `${name} copy`.slice(0, NAME_MAX)
   const taken = new Set(state.desks.map((d) => d.name))
-  if (!taken.has(base)) return base
-  for (let n = 2; ; n++) {
-    const next = `${base} ${n}`
+  for (let n = 1; ; n++) {
+    const end = n === 1 ? " copy" : ` copy ${n}`
+    const next = `${name.slice(0, NAME_MAX - end.length).trimEnd()}${end}`
     if (!taken.has(next)) return next
   }
 }
@@ -309,11 +311,11 @@ function commitDraft(draft: Layout) {
 // is up are saved, together under one key, so a save is one snapshot. An open
 // edit is not saved.
 //
-// Each change goes to the store at once. The store writes itself to disk a
-// moment later, and the store plugin saves every open store when Hark exits,
-// so a quit the page never hears of (the Dock, a logout) still keeps the last
-// change. The page's own save, after a pause or on close, confirms the write
-// and warns when it fails.
+// Each change goes to the store at once, through set_saved_value. The store
+// writes itself to disk a moment later, and the store plugin saves every open
+// store when Hark exits, so a quit the page never hears of (the Dock, a
+// logout) still keeps the last change. The page's own save, after a pause or
+// on close, confirms the write and warns when it fails.
 
 const SAVE_DEBOUNCE_MS = 500
 /** The store writes itself to disk this long after a set, without the page. */
@@ -338,12 +340,8 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined
 let pendingSave: Promise<boolean> = Promise.resolve(true)
 /** The last snapshot handed to the store, which may still be on its way. */
 let sent: Saved | null = null
-/**
- * Settles once every set handed to the store so far has landed. The store
- * plugin runs each set as its own async command, so they can land in any
- * order.
- */
-let lastSet: Promise<unknown> = Promise.resolve()
+/** The order number of the last snapshot handed to the store. */
+let order = 0
 /**
  * The last snapshot a save confirmed on disk. Cleared when a set goes out,
  * since the store writes that set to disk itself once it lands.
@@ -419,16 +417,25 @@ function warn(title: string, detail: string) {
   island.notify({ id: FILE_NOTICE, tone: "warn", title, detail })
 }
 
+/**
+ * Hand a snapshot to the open store. Each set runs as its own async command,
+ * so sets can land in any order, and one sent before a reload can land after
+ * the reloaded page's. Each snapshot gets a number that only grows, across
+ * reloads too, and set_saved_value drops a snapshot older than the last one
+ * it wrote.
+ */
+function setSaved(snap: Saved): Promise<unknown> {
+  order = Math.max(order + 0.001, performance.timeOrigin + performance.now())
+  return invoke("set_saved_value", { name: FILE, key: KEY, value: snap, order })
+}
+
 /** Hand what is on screen to the store now, with no await. */
 function send() {
-  const store = tauriStore
-  if (!store || unread || isShown(sent)) return
+  if (!tauriStore || unread || isShown(sent)) return
   const snap = snapshot()
   sent = snap
   written = null
-  const set = store.set(KEY, snap)
-  lastSet = Promise.allSettled([lastSet, set])
-  set.catch((e: unknown) => {
+  setSaved(snap).catch((e: unknown) => {
     console.warn("[desks] could not save", e)
     // The next save sends it again.
     if (sent === snap) sent = null
@@ -559,16 +566,11 @@ async function persist(): Promise<boolean> {
   try {
     if (unread && (await reread())) return true
     const store = await getStore()
-    // An earlier set can land after a later one, so once they have all
-    // landed, set what is on screen again and save that. Sets sent during
-    // the wait count too, so wait until no new one has been sent.
-    for (let seen: Promise<unknown> | null = null; seen !== lastSet; ) {
-      seen = lastSet
-      await seen
-    }
+    // Set what is on screen again, with the newest number, so the save below
+    // writes it however the sets before it land.
     const snap = snapshot()
     sent = snap
-    await store.set(KEY, snap).catch((e: unknown) => {
+    await setSaved(snap).catch((e: unknown) => {
       if (sent === snap) sent = null
       throw e
     })
