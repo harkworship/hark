@@ -466,6 +466,16 @@ describe("problem", () => {
     expect(island.get().problemSaid).toBe("Hark can't hear the sermon. Check the mic cable.")
   })
 
+  it("keeps a warning up and its alert when the mic comes back with it", () => {
+    island.setProblem({ title: "Hark can't hear the sermon", detail: "Check the mic cable." })
+    island.notify({ tone: "warn", title: "Imported 40 hymns. 2 errors" })
+    island.fixProblem("Mic is back")
+    expect(island.get().problem).toBeNull()
+    expect(island.get().notice?.title).toBe("Imported 40 hymns. 2 errors")
+    expect(island.get().alarm).toBe("Imported 40 hymns. 2 errors")
+    expect(island.get().problemSaid).toBe("Mic is back")
+  })
+
   it("keeps a lost mic and its fix on their line when other notices land in the same turn", () => {
     const lost = { title: "Hark can't hear the sermon", detail: "Check the mic cable." }
     island.setProblem(lost)

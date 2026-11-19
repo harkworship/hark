@@ -501,9 +501,13 @@ export const island = {
     set({ problem: open, ...speak("problemSaid", spoken(problem), () => state.problem === open) })
   },
 
-  /** The problem is fixed. A short notice shows `words`, and the problem's line reads them. */
+  /**
+   * The problem is fixed. A short notice shows `words`, and the problem's line
+   * reads them. A warning on show stays up, with its alert, and the problem's
+   * line alone says it.
+   */
   fixProblem(words: string) {
-    island.notify({ tone: "success", title: words, quiet: true })
+    if (timed?.tone !== "warn") island.notify({ tone: "success", title: words, quiet: true })
     set({ problem: null, ...speak("problemSaid", words, () => state.problem === null) })
   },
 
