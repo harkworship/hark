@@ -6,6 +6,7 @@ import { shouldRefresh, useSermonSummaryStore } from "@/stores/sermon-summary-st
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
+import { micRestarting } from "./mic"
 import { notify } from "./notify"
 import { transcription } from "./transcription"
 
@@ -89,10 +90,12 @@ export const sermon = {
       return
     }
     setEnabled(false)
-    // Stop the session Sermon started, even while it is still connecting, or
-    // the late start would leave the microphone on with Sermon off. Once that
+    // Stop the session Sermon started, even while it is still connecting or a
+    // mic change is starting it again, or the late start would leave the
+    // microphone on with Sermon off. A mic change keeps the origin. Once that
     // session has ended, any transcription running now was started by hand.
-    if (listening && owned !== null && owned === transcription.origin()) void transcription.stop()
+    const live = listening || micRestarting()
+    if (live && owned !== null && owned === transcription.origin()) void transcription.stop()
     owned = null
   },
 

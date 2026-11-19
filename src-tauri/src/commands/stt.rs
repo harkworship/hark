@@ -173,10 +173,66 @@ struct Live {
 /// from. An event can still be on its way to the webview when that session
 /// stops, so the frontend checks the id before it acts. An `stt_ended` from
 /// an old run can land after a new start, and must not end the new one.
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 struct Tagged<T> {
     session: u64,
     data: T,
+}
+
+/// The status event a provider event becomes, tagged with the run's session.
+/// Words and speech start are not status events.
+fn provider_status(
+    session: u64,
+    event: &TranscriptEvent,
+) -> Option<(&'static str, Tagged<Option<String>>)> {
+    let (name, data) = match event {
+        TranscriptEvent::Error(msg) => {
+            log::error!("[STT] Error: {msg}");
+            ("stt_error", Some(msg.clone()))
+        }
+        TranscriptEvent::Connected => {
+            log::info!("[STT] Connected");
+            ("stt_connected", None)
+        }
+        TranscriptEvent::Disconnected => {
+            log::warn!("[STT] Disconnected");
+            ("stt_disconnected", None)
+        }
+        _ => return None,
+    };
+    Some((name, Tagged { session, data }))
+}
+
+/// Whether a run told the frontend its mic is gone. The lost and back events
+/// carry the run's session, so a late one from a run a mic change replaced
+/// does not touch the new run.
+struct SourceWatch {
+    session: u64,
+    lost: bool,
+}
+
+impl SourceWatch {
+    fn new(session: u64) -> Self {
+        Self { session, lost: false }
+    }
+
+    /// The lost event, the first time the mic goes.
+    fn lost(&mut self) -> Option<Tagged<()>> {
+        if self.lost {
+            return None;
+        }
+        self.lost = true;
+        Some(Tagged { session: self.session, data: () })
+    }
+
+    /// The back event, once the mic returns after a loss.
+    fn recovered(&mut self) -> Option<Tagged<()>> {
+        if !self.lost {
+            return None;
+        }
+        self.lost = false;
+        Some(Tagged { session: self.session, data: () })
+    }
 }
 
 /// Start the audio capture to transcription pipeline.
@@ -369,7 +425,7 @@ pub async fn start_transcription(
             // and rebuild capture once the device is back.
             let device_lost = Arc::new(AtomicBool::new(false));
             let mut frame_count: u64 = 0;
-            let mut announced_lost = false;
+            let mut source = SourceWatch::new(session);
 
             // Outer loop: rebuild `AudioCapture` each time the device is lost and comes
             // back. It exits only when `stop_transcription` clears `fan_active`.
@@ -393,20 +449,18 @@ pub async fn start_transcription(
                     device_lost.clone(),
                 ) {
                     Ok(c) => {
-                        if announced_lost {
+                        if let Some(back) = source.recovered() {
                             log::info!("[AUDIO] Source recovered, capture rebuilt");
-                            let _ = fan_app.emit(EVENT_AUDIO_SOURCE_RECOVERED, ());
-                            announced_lost = false;
+                            let _ = fan_app.emit(EVENT_AUDIO_SOURCE_RECOVERED, back);
                         }
                         c
                     }
                     Err(e) => {
-                        if !announced_lost {
+                        if let Some(lost) = source.lost() {
                             log::warn!(
                                 "[AUDIO] Source unavailable: {e}. Waiting for reconnect"
                             );
-                            let _ = fan_app.emit(EVENT_AUDIO_SOURCE_LOST, ());
-                            announced_lost = true;
+                            let _ = fan_app.emit(EVENT_AUDIO_SOURCE_LOST, lost);
                             // Zero the level meter so the UI shows the gap.
                             let _ = fan_app.emit(
                                 EVENT_AUDIO_LEVEL,
@@ -439,13 +493,12 @@ pub async fn start_transcription(
                             device_lost.load(Ordering::SeqCst),
                             last_frame_at.elapsed()
                         );
-                        if !announced_lost {
-                            let _ = fan_app.emit(EVENT_AUDIO_SOURCE_LOST, ());
+                        if let Some(lost) = source.lost() {
+                            let _ = fan_app.emit(EVENT_AUDIO_SOURCE_LOST, lost);
                             let _ = fan_app.emit(
                                 EVENT_AUDIO_LEVEL,
                                 AudioLevelPayload { rms: 0.0, peak: 0.0 },
                             );
-                            announced_lost = true;
                         }
                         break; // drop `capture`, outer loop rebuilds
                     }
@@ -736,17 +789,12 @@ pub async fn start_transcription(
                         TranscriptEvent::SpeechStarted => {
                             let _ = event_app.emit("stt_speech_started", ());
                         }
-                        TranscriptEvent::Error(msg) => {
-                            log::error!("[STT] Error: {msg}");
-                            let _ = event_app.emit("stt_error", Tagged { session, data: msg });
-                        }
-                        TranscriptEvent::Connected => {
-                            log::info!("[STT] Connected");
-                            let _ = event_app.emit("stt_connected", Tagged { session, data: () });
-                        }
-                        TranscriptEvent::Disconnected => {
-                            log::warn!("[STT] Disconnected");
-                            let _ = event_app.emit("stt_disconnected", Tagged { session, data: () });
+                        status @ (TranscriptEvent::Error(_)
+                        | TranscriptEvent::Connected
+                        | TranscriptEvent::Disconnected) => {
+                            if let Some((name, payload)) = provider_status(session, &status) {
+                                let _ = event_app.emit(name, payload);
+                            }
                         }
                     }
                 }
@@ -1373,8 +1421,39 @@ mod tests {
         })
         .unwrap();
         assert_eq!(ended, serde_json::json!({ "session": 3, "data": "socket closed" }));
-        let connected = serde_json::to_value(Tagged { session: 4, data: () }).unwrap();
-        assert_eq!(connected, serde_json::json!({ "session": 4, "data": null }));
+
+        let status = |event: &TranscriptEvent| {
+            provider_status(4, event).map(|(name, payload)| {
+                (name, serde_json::to_value(payload).unwrap())
+            })
+        };
+        assert_eq!(
+            status(&TranscriptEvent::Connected),
+            Some(("stt_connected", serde_json::json!({ "session": 4, "data": null })))
+        );
+        assert_eq!(
+            status(&TranscriptEvent::Disconnected),
+            Some(("stt_disconnected", serde_json::json!({ "session": 4, "data": null })))
+        );
+        assert_eq!(
+            status(&TranscriptEvent::Error("bad key".into())),
+            Some(("stt_error", serde_json::json!({ "session": 4, "data": "bad key" })))
+        );
+        assert_eq!(status(&TranscriptEvent::SpeechStarted), None);
+    }
+
+    #[test]
+    fn mic_lost_and_back_carry_the_run_session_once_each() {
+        let mut source = SourceWatch::new(6);
+        // Back without a loss says nothing.
+        assert_eq!(source.recovered(), None);
+        assert_eq!(source.lost(), Some(Tagged { session: 6, data: () }));
+        // The capture retries while the mic is gone, and says it once.
+        assert_eq!(source.lost(), None);
+        assert_eq!(source.recovered(), Some(Tagged { session: 6, data: () }));
+        assert_eq!(source.recovered(), None);
+        let json = serde_json::to_value(SourceWatch::new(8).lost()).unwrap();
+        assert_eq!(json, serde_json::json!({ "session": 8, "data": null }));
     }
 
     #[test]

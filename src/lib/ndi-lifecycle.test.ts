@@ -34,6 +34,8 @@ describe("applyNdiOutput", () => {
 
     expect(invoke.mock.calls.map(([cmd]) => cmd as string)).toEqual([
       "start_ndi",
+      // The failed start asks what is running.
+      "get_ndi_status",
       "stop_ndi",
       "start_ndi",
     ])
@@ -70,6 +72,21 @@ describe("applyNdiOutput", () => {
     await Promise.all(applied)
 
     expect(useNdiFeeds.getState().audience).toEqual({ on: true, error: "NDI runtime busy" })
+  })
+
+  it("asks the backend after a failed start, and says a feed it left running is on", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    useNdiFeeds.setState({ audience: NDI_FEED_OFF })
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "start_ndi") return Promise.reject("lock poisoned")
+      if (cmd === "get_ndi_status") return Promise.resolve({ active: true })
+      return Promise.resolve()
+    })
+    useNdiStore.getState().setOutput("audience", { enabled: true })
+    await applyNdiOutput("audience")
+
+    expect(invoke).toHaveBeenCalledWith("get_ndi_status", { outputId: expect.any(String) })
+    expect(useNdiFeeds.getState().audience).toEqual({ on: true, error: "lock poisoned" })
   })
 
   it("falls back to the last confirmed state when the status cannot be read", async () => {

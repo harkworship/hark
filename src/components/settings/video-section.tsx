@@ -38,7 +38,9 @@ export function VideoSection() {
   const setOutput = useNdiStore((s) => s.setOutput)
   // What the backend reported, not the switch: a start can fail.
   const { on, error } = useNdiFeeds((s) => s.audience)
-  const locked = feed.enabled
+  // Changes reach a feed only when it starts, so they lock while one runs,
+  // even one a failed stop left on.
+  const locked = feed.enabled || on
 
   return (
     <>
@@ -58,7 +60,12 @@ export function VideoSection() {
           {error ? (
             <p className="flex items-start gap-2 text-[13px] font-medium text-warning">
               <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
-              {feed.enabled ? "The feed didn't start" : "The feed didn't stop"}: {error}
+              {feed.enabled
+                ? on
+                  ? "The feed didn't restart"
+                  : "The feed didn't start"
+                : "The feed didn't stop"}
+              : {error}
             </p>
           ) : (
             <p className="text-[13px] text-text-2">

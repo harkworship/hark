@@ -260,8 +260,10 @@ export function startTranscriptionEvents(): () => void {
     }),
 
     // The Rust fanout watchdog reports when the OS device disappears and comes
-    // back. The STT provider stays alive across the gap.
-    on("audio_source_lost", () => {
+    // back. The STT provider stays alive across the gap. A late report from a
+    // run a mic change replaced says nothing about the mic in use now.
+    on<Status<null>>("audio_source_lost", (e) => {
+      if (e.session !== session) return
       useAudioStore.getState().setSourceLost(true)
       island.setProblem({
         title: "Hark can't hear the sermon",
@@ -269,7 +271,8 @@ export function startTranscriptionEvents(): () => void {
         action: { label: "Fix mic", run: () => openSettings("audio") },
       })
     }),
-    on("audio_source_recovered", () => {
+    on<Status<null>>("audio_source_recovered", (e) => {
+      if (e.session !== session) return
       useAudioStore.getState().setSourceLost(false)
       island.setProblem(null)
       notify.success("Mic is back")

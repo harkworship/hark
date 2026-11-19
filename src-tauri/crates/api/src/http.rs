@@ -68,6 +68,9 @@ impl Gate {
 pub struct HttpHandle {
     shutdown_tx: Option<watch::Sender<bool>>,
     gate: Gate,
+    /// Tests wait on it for a request to get past the key check.
+    #[cfg(test)]
+    admitted: Arc<tokio::sync::Notify>,
 }
 
 impl HttpHandle {
@@ -153,9 +156,13 @@ where
         gate: gate.clone(),
     });
 
+    #[cfg(test)]
+    let admitted = Arc::new(tokio::sync::Notify::new());
     let key = Key {
         secret: config.key.into(),
         gate: gate.clone(),
+        #[cfg(test)]
+        admitted: admitted.clone(),
     };
     let guarded = Router::new()
         .route("/api/v1/status", get(status_handler::<S>))
@@ -198,6 +205,8 @@ where
         handle: HttpHandle {
             shutdown_tx: Some(shutdown_tx),
             gate,
+            #[cfg(test)]
+            admitted,
         },
         bound_port,
     })
@@ -210,6 +219,8 @@ where
 struct Key {
     secret: Arc<str>,
     gate: Gate,
+    #[cfg(test)]
+    admitted: Arc<tokio::sync::Notify>,
 }
 
 /// Let a request through only when it carries the server's key, and only
@@ -219,6 +230,8 @@ async fn require_key(AxumState(key): AxumState<Key>, request: Request, next: Nex
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     if key_matches(request.headers(), &key.secret) {
+        #[cfg(test)]
+        key.admitted.notify_one();
         next.run(request).await
     } else {
         StatusCode::UNAUTHORIZED.into_response()
@@ -604,7 +617,6 @@ mod tests {
             .await
             .expect("should bind");
         let port = result.bound_port;
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 
         // A phone with the right key sends Show, but the body is still on its way.
         let body = r#"{"command":"show"}"#;
@@ -617,7 +629,9 @@ mod tests {
             body.len()
         );
         stream.write_all(request.as_bytes()).await.expect("write");
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        // The request is past the key check. The test runtime has one thread,
+        // so this runs once the handler is waiting for the body.
+        result.handle.admitted.notified().await;
 
         // Remote turns off. Then the rest of the body arrives.
         result.handle.stop();
@@ -638,14 +652,14 @@ mod tests {
                 .await
                 .expect("should bind");
         let port = result.bound_port;
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 
         // The frontend is writing the snapshot, so the request passes the key
-        // check and waits for the lock.
+        // check and waits for the lock. The test runtime has one thread, so
+        // this goes on once the handler is waiting for the lock.
         let writing = status.write().await;
         let request =
             tokio::spawn(async move { raw_http_request(port, "GET", "/api/v1/status", None).await });
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        result.handle.admitted.notified().await;
 
         // Remote turns off. Then the write finishes.
         result.handle.stop();

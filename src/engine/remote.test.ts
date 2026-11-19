@@ -284,6 +284,32 @@ describe("remote control switches", () => {
     stop()
   })
 
+  it("stops the phone server at once when Remote goes off while the address is read again", async () => {
+    answer()
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+    expect(servers().running).toBe(true)
+
+    let lookup: (a: typeof address) => void = () => {}
+    answer({ get_remote_address: () => new Promise((r) => (lookup = r)) })
+    useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
+    await flush()
+    mockInvoke.mockClear()
+    useSettingsStore.setState({ remoteControl: false })
+    await flush()
+
+    // The stop did not wait for the lookup.
+    expect(order()).toEqual(["stop_http"])
+    expect(servers()).toMatchObject({ running: false, phoneUrl: null, busy: false })
+
+    // The lookup's late reply does not bring the old address back.
+    lookup(address)
+    await flush()
+    expect(servers()).toMatchObject({ running: false, phoneUrl: null, qrSvg: null })
+    stop()
+  })
+
   /** The backend emits a remote command, tagged with the server run it came through. */
   const command = (name: string, data: string, transport: string, generation: number) =>
     handlers.get(`remote:${name}`)!({ payload: { transport, generation, data } })

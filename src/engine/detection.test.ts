@@ -1,5 +1,7 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { DetectionResult, ReadingAdvance, Song, SongDetectionResult, Verse } from "@/types"
+import type { Slide } from "@/types/presentation"
 import { useBibleStore } from "@/stores/bible-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
@@ -13,6 +15,7 @@ import {
   startDetectionEvents,
 } from "./detection"
 import { island } from "./island"
+import { startKeymap } from "./keymap"
 import { transcription } from "./transcription"
 
 const pending = new Map<number, (v: Verse | null) => void>()
@@ -350,6 +353,47 @@ describe("reading mode in hands-off mode", () => {
       expect(onAir()).toBe("John 3:16")
       wait(5000)
       expect(onAir()).toBe("John 3:16")
+    })
+
+    it("does not air the held verse over a build slide the operator steps with Next", () => {
+      const bullet = {
+        id: "bullet",
+        type: "shape",
+        shape: "rect",
+        fill: "#fff",
+        stroke: "#000",
+        strokeWidth: 0,
+        radius: 0,
+        x: 0,
+        y: 0,
+        w: 100,
+        h: 100,
+        rotation: 0,
+        opacity: 1,
+        zIndex: 1,
+        animation: { type: "fade", durationMs: 300, delayMs: 0, trigger: "click" },
+      } as const
+      const slide: Slide = {
+        id: "points",
+        background: { type: "solid", color: "#000" },
+        elements: [bullet],
+      }
+      // 16 is live. The operator takes a build slide, which drops the held 17.
+      useBroadcastStore
+        .getState()
+        .setProgram({ reference: "Three points", segments: [] }, null, slide)
+      // Reading mode moves on inside the cooldown, so 18 waits.
+      handleReadingAdvance(advance(18))
+      const stopKeys = startKeymap()
+      try {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown", cancelable: true }))
+      } finally {
+        stopKeys()
+      }
+      expect(useBroadcastStore.getState().programBuildStep).toBe(1)
+      wait(5000)
+      expect(onAir()).toBe("Three points")
+      expect(useBroadcastStore.getState().programSlide).toBe(slide)
     })
 
     it("does not air the held verse after Preview was changed and put back", () => {

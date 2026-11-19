@@ -181,14 +181,24 @@ function applyOsc(on: boolean): Promise<void> {
   })
 }
 
-/** Read the network address again, in case the computer moved networks. */
-function refreshAddress(): Promise<void> {
-  return queue(async () => {
-    const { running, oscPort } = useRemoteStore.getState().servers
-    if (!running && oscPort === null) return
-    // On failure the old address stays. The next switch change starts over.
-    await readAddress().catch(() => {})
-  })
+/**
+ * Read the network address again, in case the computer moved networks. It
+ * stays out of the start and stop queue, so a switch turned off meanwhile
+ * stops its server without waiting for the lookup. A switch change while it
+ * is out decides the address, so its reply is dropped.
+ */
+function refreshAddress(): void {
+  const { running, oscPort } = useRemoteStore.getState().servers
+  if (!running && oscPort === null) return
+  const http = latest.http
+  const osc = latest.osc
+  invoke<RemoteAddress>("get_remote_address").then(
+    (address) => {
+      if (latest.http === http && latest.osc === osc) setServers(address)
+    },
+    // On failure the old address stays.
+    () => {},
+  )
 }
 
 const viewingRemote = () => {
@@ -259,7 +269,7 @@ export function startRemote(): () => void {
     }),
     useSettingsDialogStore.subscribe(() => {
       const now = viewingRemote()
-      if (now && !viewing) void refreshAddress()
+      if (now && !viewing) refreshAddress()
       viewing = now
     }),
     // Queued behind any start still in flight, so that start cannot leave a server on.

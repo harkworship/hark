@@ -360,6 +360,32 @@ describe("SettingsDialog", () => {
     expect(dialog().textContent).toContain("Video feed is off")
   })
 
+  it("keeps the picture settings locked while a feed whose stop failed is still on", async () => {
+    useNdiFeeds.setState({ audience: NDI_FEED_OFF })
+    let feedRunning = false
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "start_ndi") {
+        feedRunning = true
+        return Promise.resolve()
+      }
+      if (cmd === "stop_ndi") return Promise.reject("NDI runtime busy")
+      if (cmd === "get_ndi_status") return Promise.resolve(feedRunning ? { active: true } : null)
+      return Promise.resolve()
+    })
+    useNdiStore.getState().setOutput("audience", { enabled: true })
+    open("ndi")
+    await act(() => applyNdiOutput("audience"))
+    const size = () => document.getElementById("feed-size") as HTMLButtonElement
+    expect(size().disabled).toBe(true)
+
+    act(() => useNdiStore.getState().setOutput("audience", { enabled: false }))
+    await act(() => applyNdiOutput("audience"))
+    expect(dialog().textContent).toContain("Video feed is on")
+    expect(dialog().textContent).toContain("The feed didn't stop: NDI runtime busy")
+    expect(size().disabled).toBe(true)
+    expect(dialog().textContent).toContain("These settings lock while the feed is on.")
+  })
+
   it("closes and opens Screens on the video feed tab", () => {
     open("ndi")
     act(() => button("Open Screens").click())

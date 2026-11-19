@@ -267,7 +267,7 @@ let cancelHeld: (() => void) | undefined
 /**
  * Hold a take until `ms` from now. Any write to Live or Preview in that time
  * cancels it, even one that is put back before the timer ends, like blanking
- * the screens and restoring them.
+ * the screens and restoring them. Stepping a build on the live slide counts.
  */
 function holdTake(ms: number, take: () => void): void {
   const timer = setTimeout(() => {
@@ -280,6 +280,7 @@ function holdTake(ms: number, take: () => void): void {
       s.programMedia !== p.programMedia ||
       s.programSlide !== p.programSlide ||
       s.programCountdown !== p.programCountdown ||
+      s.programBuildStep !== p.programBuildStep ||
       s.preview !== p.preview ||
       s.previewMedia !== p.previewMedia ||
       s.previewSlide !== p.previewSlide

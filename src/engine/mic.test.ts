@@ -3,13 +3,15 @@ import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useDetectionStore } from "@/stores/detection-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
+import { useAudioStore } from "@/stores/audio-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { DetectionResult } from "@/types"
 import { startDetectionEvents } from "./detection"
 import { island } from "./island"
 import { micTest, startMicWatch, switchToDefaultMic, useMicCheck, useMicTest } from "./mic"
-import { startSermonLoop } from "./sermon"
+import { notify } from "./notify"
+import { sermon, startSermonLoop } from "./sermon"
 import { startTranscriptionEvents, transcription } from "./transcription"
 
 const calls: Array<[string, Record<string, unknown> | undefined]> = []
@@ -612,6 +614,44 @@ describe("mic watch", () => {
     expect(useSermonSummaryStore.getState().summaryText).toBe("")
   })
 
+  describe("mic lost and back from the run a mic change replaced", () => {
+    let old = 0
+    beforeEach(async () => {
+      useSettingsDialogStore.setState({ isOpen: false })
+      useAudioStore.setState({ sourceLost: false })
+      vi.mocked(notify.success).mockClear()
+      cleanups.push(startTranscriptionEvents(), startMicWatch())
+      await transcription.start()
+      old = transcription.session()
+      useSettingsStore.setState({ audioDeviceId: "mic-2" })
+      await tick()
+      expect(mics()).toEqual(["mic-1", "mic-2"])
+      expect(transcription.session()).not.toBe(old)
+    })
+
+    it("leaves the new mic alone when the old run reports its mic lost late", () => {
+      handlers.get("audio_source_lost")!({ payload: { session: old, data: null } })
+
+      expect(useAudioStore.getState().sourceLost).toBe(false)
+      expect(island.get().problem).toBeNull()
+    })
+
+    it("keeps a real loss up when the old run reports its mic back late", () => {
+      emit("audio_source_lost", null)
+      expect(useAudioStore.getState().sourceLost).toBe(true)
+
+      handlers.get("audio_source_recovered")!({ payload: { session: old, data: null } })
+
+      expect(useAudioStore.getState().sourceLost).toBe(true)
+      expect(island.get().problem?.title).toBe("Hark can't hear the sermon")
+      expect(notify.success).not.toHaveBeenCalled()
+
+      emit("audio_source_recovered", null)
+      expect(useAudioStore.getState().sourceLost).toBe(false)
+      expect(notify.success).toHaveBeenCalledWith("Mic is back")
+    })
+  })
+
   it("says when the mic check can't open the mic, and tries again", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     try {
@@ -639,6 +679,48 @@ describe("mic watch", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it("keeps the mic off when Sermon goes off while a mic change restarts its listening", async () => {
+    useSettingsDialogStore.setState({ isOpen: false })
+    cleanups.push(startMicWatch())
+    sermon.toggle()
+    await tick()
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+
+    held.set("stop_transcription", () => {})
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    const micChangeStop = held.get("stop_transcription")!
+    held.delete("stop_transcription")
+    sermon.toggle()
+    micChangeStop()
+    await tick()
+
+    expect(sent("start_transcription")).toHaveLength(1)
+    expect(transcription.listening()).toBe(false)
+    expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+    expect(useSermonSummaryStore.getState().enabled).toBe(false)
+  })
+
+  it("closes a test that joined a mic change when the operator stops listening during it", async () => {
+    useSettingsDialogStore.setState({ isOpen: false })
+    cleanups.push(startMicWatch())
+    await transcription.start()
+
+    held.set("stop_transcription", () => {})
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    const micChangeStop = held.get("stop_transcription")!
+    held.delete("stop_transcription")
+    useSettingsDialogStore.setState({ isOpen: true, activeSection: "audio" })
+    await micTest.start()
+    expect(useMicTest.getState()).toMatchObject({ open: true, ownsListening: false })
+    await transcription.stop()
+    micChangeStop()
+    await tick()
+
+    expect(sent("start_transcription")).toHaveLength(1)
+    expect(transcription.listening()).toBe(false)
+    expect(useMicTest.getState().open).toBe(false)
   })
 
   it("does not start listening again when the operator stops it during a mic change", async () => {
