@@ -1,3 +1,4 @@
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, State};
@@ -415,13 +416,96 @@ fn phone_url(ip: &str, port: u16, key: &str) -> String {
     format!("http://{ip}:{port}/#key={key}")
 }
 
+/// The address phones and pads can reach this computer on.
+fn local_ip() -> Option<String> {
+    pick_ip(routed_ip(), interface_addrs).map(|ip| ip.to_string())
+}
+
+/// The routed address when there is one. With no default route, a network
+/// with no internet still has a private address, so that is used instead.
+fn pick_ip(
+    routed: Option<IpAddr>,
+    interfaces: impl FnOnce() -> Vec<InterfaceAddr>,
+) -> Option<IpAddr> {
+    routed.or_else(|| first_private_ipv4(interfaces()).map(IpAddr::V4))
+}
+
 /// The address the OS would send from to reach another network. Connecting a
 /// UDP socket only picks a route. No packet leaves the computer.
-fn local_ip() -> Option<String> {
+fn routed_ip() -> Option<IpAddr> {
     let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.connect("192.0.2.1:80").ok()?;
     let ip = socket.local_addr().ok()?.ip();
-    (!ip.is_loopback() && !ip.is_unspecified()).then(|| ip.to_string())
+    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+}
+
+/// An address on a network interface, as the OS lists it.
+struct InterfaceAddr {
+    up: bool,
+    loopback: bool,
+    ip: IpAddr,
+}
+
+/// The first private IPv4 address on an interface that is up and not loopback.
+fn first_private_ipv4(addrs: Vec<InterfaceAddr>) -> Option<Ipv4Addr> {
+    addrs.into_iter().find_map(|a| match a.ip {
+        IpAddr::V4(ip) if a.up && !a.loopback && ip.is_private() => Some(ip),
+        _ => None,
+    })
+}
+
+/// Every IPv4 address on the computer's interfaces, in the order the OS lists them.
+#[cfg(unix)]
+fn interface_addrs() -> Vec<InterfaceAddr> {
+    let mut list = Vec::new();
+    let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
+    // SAFETY: getifaddrs fills `head` with a list that only freeifaddrs
+    // releases, and every entry is read before that.
+    unsafe {
+        if libc::getifaddrs(&mut head) != 0 {
+            return list;
+        }
+        let mut entry = head;
+        while let Some(e) = entry.as_ref() {
+            entry = e.ifa_next;
+            let Some(addr) = e.ifa_addr.as_ref() else {
+                continue;
+            };
+            if i32::from(addr.sa_family) != libc::AF_INET {
+                continue;
+            }
+            let ip = (*e.ifa_addr.cast::<libc::sockaddr_in>()).sin_addr.s_addr;
+            let has = |flag| libc::c_uint::try_from(flag).is_ok_and(|f| e.ifa_flags & f != 0);
+            list.push(InterfaceAddr {
+                up: has(libc::IFF_UP) && has(libc::IFF_RUNNING),
+                loopback: has(libc::IFF_LOOPBACK),
+                ip: IpAddr::V4(Ipv4Addr::from(u32::from_be(ip))),
+            });
+        }
+        libc::freeifaddrs(head);
+    }
+    list
+}
+
+/// Every address on the computer's network adapters. sysinfo lists only
+/// adapters that are connected and have a hardware address, so loopback and
+/// adapters that are down are already left out.
+#[cfg(windows)]
+fn interface_addrs() -> Vec<InterfaceAddr> {
+    sysinfo::Networks::new_with_refreshed_list()
+        .values()
+        .flat_map(|data| data.ip_networks().iter())
+        .map(|net| InterfaceAddr {
+            up: true,
+            loopback: net.addr.is_loopback(),
+            ip: net.addr,
+        })
+        .collect()
+}
+
+#[cfg(not(any(unix, windows)))]
+fn interface_addrs() -> Vec<InterfaceAddr> {
+    Vec::new()
 }
 
 fn qr_svg(url: &str) -> Option<String> {
@@ -498,7 +582,65 @@ mod start_tests {
 
 #[cfg(test)]
 mod address_tests {
-    use super::{new_key, phone_url, qr_svg};
+    use super::{first_private_ipv4, new_key, phone_url, pick_ip, qr_svg, InterfaceAddr};
+    use std::net::{IpAddr, Ipv4Addr};
+
+    fn addr(up: bool, loopback: bool, ip: &str) -> InterfaceAddr {
+        InterfaceAddr {
+            up,
+            loopback,
+            ip: ip.parse().unwrap(),
+        }
+    }
+
+    #[test]
+    fn falls_back_to_the_first_private_ipv4_on_an_interface_that_is_up() {
+        let addrs = vec![
+            addr(true, true, "127.0.0.1"),
+            addr(false, false, "192.168.1.9"),
+            addr(true, false, "fd00::1"),
+            addr(true, false, "203.0.113.5"),
+            addr(true, false, "172.16.4.2"),
+            addr(true, false, "10.0.0.7"),
+        ];
+        assert_eq!(
+            first_private_ipv4(addrs),
+            Some(Ipv4Addr::new(172, 16, 4, 2))
+        );
+    }
+
+    #[test]
+    fn finds_nothing_without_a_private_ipv4_that_is_up() {
+        let addrs = vec![
+            addr(true, true, "127.0.0.1"),
+            addr(false, false, "10.0.0.7"),
+            addr(true, false, "172.32.0.1"),
+            addr(true, false, "fe80::1"),
+        ];
+        assert_eq!(first_private_ipv4(addrs), None);
+        assert_eq!(first_private_ipv4(Vec::new()), None);
+    }
+
+    #[test]
+    fn the_routed_address_wins_and_interfaces_are_read_only_without_one() {
+        let routed: IpAddr = "192.168.1.20".parse().unwrap();
+        let unread = || -> Vec<InterfaceAddr> { panic!("interfaces read with a route") };
+        assert_eq!(pick_ip(Some(routed), unread), Some(routed));
+        assert_eq!(
+            pick_ip(None, || vec![addr(true, false, "10.1.2.3")]),
+            Some("10.1.2.3".parse().unwrap())
+        );
+        assert_eq!(pick_ip(None, Vec::new), None);
+    }
+
+    #[test]
+    fn this_computer_lists_its_loopback_as_loopback() {
+        let addrs = super::interface_addrs();
+        let lo = addrs
+            .iter()
+            .find(|a| a.ip == IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert!(lo.is_some_and(|a| a.loopback && a.up));
+    }
 
     #[test]
     fn phone_link_carries_the_key() {
