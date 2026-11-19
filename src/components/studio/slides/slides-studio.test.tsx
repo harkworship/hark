@@ -1250,6 +1250,80 @@ describe("SlidesStudio", () => {
     })
   })
 
+  describe("a font picked for a selection across paragraphs", () => {
+    const text = () => els().find((e) => e.type === "text")!
+    /** Open a box holding two paragraphs, each with its own alignment. */
+    function openTwoParagraphs() {
+      const id = text().id
+      act(() =>
+        ps().updateElement(
+          id,
+          {
+            // jsdom does not inherit font-weight, so the box reads back 400.
+            fontWeight: 400,
+            fontFamily: "Inter",
+            align: "left",
+            paragraphs: [
+              { runs: [{ text: "First" }], align: "center" },
+              { runs: [{ text: "Second" }], align: "right" },
+            ],
+          },
+          false,
+        ),
+      )
+      const c = focusCanvas()
+      act(() => ps().setSelection([id]))
+      key(c, "Enter")
+      return get("textbox", "Text box. Esc to finish.")
+    }
+    function selectText(box: HTMLElement, from: [number, number], to: [number, number]) {
+      const [a, b] = [...box.children].map((d) => d.firstChild!)
+      const nodes = [a, b]
+      const r = document.createRange()
+      r.setStart(nodes[from[0]], from[1])
+      r.setEnd(nodes[to[0]], to[1])
+      act(() => {
+        const s = window.getSelection()!
+        s.removeAllRanges()
+        s.addRange(r)
+        document.dispatchEvent(new Event("selectionchange"))
+      })
+    }
+    function pickFont(font: string) {
+      click(get("button", /^Font: /))
+      click(get("option", font))
+    }
+
+    it("keeps both paragraphs and their alignment when both are selected whole", () => {
+      const box = openTwoParagraphs()
+      selectText(box, [0, 0], [1, 6])
+      pickFont("Georgia")
+      expect(text().paragraphs).toEqual([
+        { runs: [{ text: "First", fontFamily: "Georgia" }], align: "center" },
+        { runs: [{ text: "Second", fontFamily: "Georgia" }], align: "right" },
+      ])
+    })
+
+    it("styles only the selected part of each paragraph", () => {
+      const box = openTwoParagraphs()
+      selectText(box, [0, 2], [1, 3])
+      pickFont("Georgia")
+      expect(text().paragraphs).toEqual([
+        {
+          runs: [{ text: "Fi" }, { text: "rst", fontFamily: "Georgia" }],
+          align: "center",
+        },
+        {
+          runs: [{ text: "Sec", fontFamily: "Georgia" }, { text: "ond" }],
+          align: "right",
+        },
+      ])
+      // The selection still covers what was styled, so a second pick restyles it.
+      const s = window.getSelection()!
+      expect(s.toString()).toBe("rstSec")
+    })
+  })
+
   describe("undo steps", () => {
     /** Three nudges of the shape, all undone, so three redo steps wait. */
     function threeRedos() {
@@ -1337,6 +1411,39 @@ describe("SlidesStudio", () => {
       expect(ps().future).toHaveLength(3)
       key(c, "y", { ctrlKey: true })
       expect(ps().future).toHaveLength(2)
+    })
+
+    it("a text box typed back with a full history keeps the oldest step", () => {
+      const id = els().find((e) => e.type === "text")!.id
+      act(() => ps().updateElement(id, { fontWeight: 400 }, false))
+      // Fifty moves of the shape fill the history.
+      const x = shape().x
+      act(() => {
+        for (let n = 1; n <= 50; n++) ps().updateElement(shape().id, { x: x + n })
+      })
+      expect(ps().past).toHaveLength(50)
+      const oldest = ps().past[0]
+      const c = focusCanvas()
+      act(() => ps().setSelection([id]))
+      key(c, "Enter")
+      const box = get("textbox", "Text box. Esc to finish.")
+      const was = box.innerHTML
+      act(() => {
+        box.textContent = "Typed"
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      act(() => {
+        box.innerHTML = was
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      key(box, "Escape")
+      expect(ps().past).toHaveLength(50)
+      expect(ps().past[0]).toBe(oldest)
+      // All fifty undo back to where the shape started.
+      act(() => {
+        for (let n = 0; n < 50; n++) ps().undo()
+      })
+      expect(shape().x).toBe(x)
     })
 
     it("a text box typed back after another step keeps that step", () => {

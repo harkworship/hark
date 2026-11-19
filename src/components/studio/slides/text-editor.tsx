@@ -93,12 +93,32 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
           const s = window.getSelection()
           if (!s || s.rangeCount === 0 || s.isCollapsed) return false
           const r = s.getRangeAt(0)
-          const span = document.createElement("span")
-          span.style[prop] = value
-          span.appendChild(r.extractContents())
-          r.insertNode(span)
+          // Wrap the selected part of each paragraph on its own, so the
+          // paragraphs and their alignment stay as they were.
+          const blocks = [...node.children].filter((b) => r.intersectsNode(b))
+          const parts = (blocks.length ? blocks : [node]).map((b) => {
+            const part = document.createRange()
+            part.selectNodeContents(b)
+            if (r.compareBoundaryPoints(Range.START_TO_START, part) > 0)
+              part.setStart(r.startContainer, r.startOffset)
+            if (r.compareBoundaryPoints(Range.END_TO_END, part) < 0)
+              part.setEnd(r.endContainer, r.endOffset)
+            return part
+          })
+          const spans = parts
+            .filter((part) => !part.collapsed)
+            .map((part) => {
+              const span = document.createElement("span")
+              span.style[prop] = value
+              span.appendChild(part.extractContents())
+              part.insertNode(span)
+              return span
+            })
+          // Only a paragraph break was selected: there is no text to style.
+          if (spans.length === 0) return true
           const after = document.createRange()
-          after.selectNodeContents(span)
+          after.setStart(spans[0], 0)
+          after.setEnd(spans[spans.length - 1], spans[spans.length - 1].childNodes.length)
           s.removeAllRanges()
           s.addRange(after)
           remember()

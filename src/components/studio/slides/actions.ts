@@ -97,12 +97,15 @@ export function refocusIfLost() {
 let typingStep: Presentation | undefined
 /** The redo steps that opening `typingStep` cleared. */
 let typingFuture: Presentation[] = []
+/** The oldest undo step that opening `typingStep` pushed out of a full history. */
+let typingDropped: Presentation | undefined
 
 export function editText(id: string) {
   const el = currentElements().find((e) => e.id === id)
   if (!el || el.type !== "text" || el.locked) return
   typingStep = undefined
   typingFuture = []
+  typingDropped = undefined
   ps().setSelection([id])
   studioUi.set({ editingTextId: id })
 }
@@ -116,8 +119,10 @@ export function beforeTyping() {
   const top = () => ps().past[ps().past.length - 1]
   if (typingStep && top() === typingStep) return
   typingFuture = ps().future
+  const oldest = ps().past[0]
   ps().snapshot()
   typingStep = top()
+  typingDropped = oldest && ps().past[0] !== oldest ? oldest : undefined
 }
 
 /** The text element `id` in a deck, on any slide or the master. */
@@ -165,7 +170,11 @@ function dropEmptyTyping(id: string) {
   const now = currentElements().find((e): e is TextElement => e.id === id && e.type === "text")
   if (!was || !now || !sameText(was, now)) return
   ps().commitElements((els) => els.map((e) => (e.id === id ? was : e)), false)
-  usePresentationStore.setState({ past: past.slice(0, -1), future: typingFuture })
+  const rest = past.slice(0, -1)
+  usePresentationStore.setState({
+    past: typingDropped ? [typingDropped, ...rest] : rest,
+    future: typingFuture,
+  })
 }
 
 export function stopEditing() {
@@ -173,6 +182,7 @@ export function stopEditing() {
   if (id) dropEmptyTyping(id)
   typingStep = undefined
   typingFuture = []
+  typingDropped = undefined
   studioUi.set({ editingTextId: null, inline: null })
 }
 
