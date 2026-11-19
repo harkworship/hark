@@ -64,6 +64,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { useBibleStore } from "@/stores/bible-store"
+import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import type { SongScheduleItem } from "@/types"
 import { SearchPanel } from "./search-panel"
@@ -332,6 +333,75 @@ describe("Bible panel navigation", () => {
 
     expect(useBibleStore.getState().selectedVerse).toMatchObject({ id: 5316, verse: 16 })
     expect(useScheduleStore.getState().cuedItem).toMatchObject({ id: "s-sda-1" })
+  })
+
+  /** The row for a verse number in the list on screen. */
+  function row(verse: number): HTMLElement {
+    return [...document.querySelectorAll<HTMLElement>('[id^="verse-"]')].find(
+      (el) => el.querySelector("span")?.textContent === String(verse),
+    )!
+  }
+
+  function doubleClick(el: HTMLElement) {
+    act(() => {
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }))
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }))
+      el.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 }))
+    })
+  }
+
+  async function openJohn3() {
+    useBroadcastStore.setState({ program: null, programMedia: null, programSlide: null })
+    act(() =>
+      useBibleStore
+        .getState()
+        .setPendingNavigation({ bookNumber: 43, chapter: 3, verse: 1, cue: false }),
+    )
+    await settle()
+    expect(row(16)).toBeDefined()
+  }
+
+  it("takes a verse to Program on double-click once its chapter has loaded", async () => {
+    await openJohn3()
+    doubleClick(row(16))
+    expect(useBroadcastStore.getState().program?.reference).toMatch(/^John 3:16 /)
+  })
+
+  it("does not take an old row to Program while the next chapter loads", async () => {
+    await openJohn3()
+    holdNextChapter = true
+    const next = document
+      .querySelector<HTMLElement>("h3")!
+      .parentElement!.querySelectorAll("button")[1]
+    act(() => next.click())
+    await settle()
+
+    // John 3 is still on screen while John 4 loads.
+    doubleClick(row(16))
+    expect(useBroadcastStore.getState().program).toBeNull()
+    expect(useScheduleStore.getState().cuedItem).toBeNull()
+
+    release()
+    await settle()
+    doubleClick(row(16))
+    expect(useBroadcastStore.getState().program?.reference).toMatch(/^John 4:16 /)
+  })
+
+  it("does not take an old row to Program while another translation loads", async () => {
+    await openJohn3()
+    holdTranslation = 2
+    act(() => useBibleStore.getState().setActiveTranslation(2))
+    await settle()
+
+    doubleClick(row(16))
+    expect(useBroadcastStore.getState().program).toBeNull()
+
+    releaseTranslation()
+    await settle()
+    doubleClick(row(16))
+    expect(useBroadcastStore.getState().program?.reference).toMatch(/^John 3:16 /)
+    const cued = useScheduleStore.getState().cuedItem
+    expect(cued?.kind === "scripture" && cued.verses[0].translation_id).toBe(2)
   })
 
   it("cues the verse when nothing else was cued while its chapter loaded", async () => {

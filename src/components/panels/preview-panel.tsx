@@ -33,7 +33,7 @@ export function PreviewPanel() {
           variant="ghost"
           size="icon-xs"
           disabled={!hasPreview}
-          onClick={() => useBroadcastStore.getState().setPreview(null)}
+          onClick={scheduleActions.clearPreview}
           title="Clear preview"
         >
           <XIcon className="size-3.5" />

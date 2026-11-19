@@ -255,6 +255,33 @@ describe("transcription.stop", () => {
     expect(bible.getState().activeTranslationId).toBe(3)
   })
 
+  it("takes the translation from a stop that lands after the provider ended", async () => {
+    let replyToStop: (translation: number) => void = () => {}
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription"
+        ? new Promise<number>((r) => (replyToStop = r))
+        : Promise.resolve(undefined),
+    )
+    const { transcript, transcription, startEvents } = await load()
+    const bible = (await import("@/stores/bible-store")).useBibleStore
+    startEvents()
+    await transcription.start()
+    const heardIn = transcription.session()
+    bible.setState({ activeTranslationId: 1 })
+
+    // "read in ESV" is committed, then the provider exits on its own. Stop is
+    // clicked before either event arrives, so both are dropped.
+    const stopping = transcription.stop()
+    emit("translation_command", heardIn, { abbreviation: "ESV", translation_id: 3 })
+    emit("stt_ended", heardIn, null)
+
+    replyToStop(3)
+    await stopping
+    expect(bible.getState().activeTranslationId).toBe(3)
+    expect(transcript.getState().isTranscribing).toBe(false)
+    expect(mockError).not.toHaveBeenCalled()
+  })
+
   it("keeps a translation picked by hand while the stop reply was on its way", async () => {
     let replyToStop: (translation: number) => void = () => {}
     mockInvoke.mockImplementation((cmd: string) =>

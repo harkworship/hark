@@ -40,6 +40,9 @@ function deck(patch: Record<string, unknown>) {
   }
 }
 
+/** A bulleted text element saved without its text. */
+const listWithoutText = { id: "e1", type: "text", list: "bullet" }
+
 const opened = (file: string) => mockLoad.mock.calls.filter(([name]) => name === file).length
 
 beforeEach(() => {
@@ -158,11 +161,51 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
     ],
     // The theme picker reads theme.master.background.
     ["presentation-themes.json", "customThemes", [{}], "presentation themes"],
+    // The slide view splits a list text element's `text` by line.
+    [
+      "presentations-library.json",
+      "items",
+      [deck({ slides: [{ id: "s1", background: {}, elements: [listWithoutText] }] })],
+      "presentations",
+    ],
+    // The thumbnail draws the master's elements the same way.
+    [
+      "presentation-themes.json",
+      "customThemes",
+      [
+        {
+          ...structuredClone(BUILTIN_PRESENTATION_THEMES[0]),
+          id: "p1",
+          builtin: false,
+          master: { background: {}, elements: [listWithoutText] },
+        },
+      ],
+      "presentation themes",
+    ],
+    // The verse canvas scales theme.layout.padding.
+    [
+      "broadcast-themes.json",
+      "customThemes",
+      [{ ...structuredClone(BUILTIN_THEMES[0]), id: "t1", builtin: false, layout: {} }],
+      "scripture and song themes",
+    ],
     // A deck inside a schedule item is drawn by the same thumbnail.
     [
       "schedule.json",
       "items",
       [{ ...deck({ master: {} }), id: "i1", kind: "presentation" }],
+      "schedule",
+    ],
+    [
+      "schedule.json",
+      "items",
+      [
+        {
+          ...deck({ slides: [{ id: "s1", background: {}, elements: [listWithoutText] }] }),
+          id: "i1",
+          kind: "presentation",
+        },
+      ],
       "schedule",
     ],
   ])("reports %s with invalid item %# and never saves over it", async (file, key, items, part) => {
@@ -235,6 +278,40 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       delete saved["presentations-library.json"]
       delete saved["presentation-themes.json"]
       delete saved["broadcast-themes.json"]
+    }
+  })
+
+  it("fills in master text and shape defaults that older saves lack", async () => {
+    const background = { type: "solid", color: "#000000" }
+    const bare = { background, elements: [] }
+    saved["presentations-library.json"] = { items: [deck({ master: bare })] }
+    saved["presentation-themes.json"] = {
+      customThemes: [
+        { ...structuredClone(BUILTIN_PRESENTATION_THEMES[0]), id: "p1", master: bare },
+      ],
+    }
+    saved["schedule.json"] = {
+      items: [{ ...deck({ master: bare }), id: "i1", kind: "presentation" }],
+    }
+    try {
+      const { failed } = await start()
+      expect(failed).toEqual([])
+      const { usePresentationStore } = await import("@/stores/presentation-store")
+      const { useScheduleStore } = await import("@/stores/schedule-store")
+      const deckMaster = usePresentationStore.getState().items.find((p) => p.id === "d1")!.master
+      const theme = usePresentationStore.getState().themes.find((t) => t.id === "p1")!
+      const item = useScheduleStore.getState().items[0]
+      for (const master of [
+        deckMaster,
+        theme.master,
+        item.kind === "presentation" ? item.master : null,
+      ]) {
+        expect(master).toMatchObject({ textDefaults: {}, shapeDefaults: {} })
+      }
+    } finally {
+      delete saved["presentations-library.json"]
+      delete saved["presentation-themes.json"]
+      saved["schedule.json"] = { items: [] }
     }
   })
 

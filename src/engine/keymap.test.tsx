@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { Verse } from "@/types"
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
 vi.mock("@tauri-apps/api/event", () => ({
@@ -7,7 +10,8 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
-import { scheduleActions } from "@/stores/schedule-store"
+import { PreviewPanel } from "@/components/panels/preview-panel"
+import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { startKeymap } from "./keymap"
 
@@ -177,5 +181,61 @@ describe("operator keys", () => {
     press(input, { code: "Space", key: " " })
     expect(black).not.toHaveBeenCalled()
     expect(take).not.toHaveBeenCalled()
+  })
+})
+
+describe("Take after Clear preview", () => {
+  const verse: Verse = {
+    id: 1,
+    translation_id: 1,
+    book_number: 43,
+    book_name: "John",
+    book_abbreviation: "John",
+    chapter: 3,
+    verse: 16,
+    text: "For God so loved the world",
+  }
+  let stop: () => void
+  let root: Root
+  let host: HTMLDivElement
+
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    )
+    document.body.innerHTML = ""
+    useBroadcastStore.setState({ isDesignerOpen: false })
+    useBroadcastStore.getState().clearProgram()
+    useScheduleStore.getState().setLive(null, 0)
+    host = document.createElement("div")
+    document.body.append(host)
+    root = createRoot(host)
+    act(() => root.render(<PreviewPanel />))
+    stop = startKeymap()
+  })
+
+  afterEach(() => {
+    stop()
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
+  })
+
+  it.each([
+    ["Space", { code: "Space", key: " " }],
+    ["Enter", { code: "Enter", key: "Enter" }],
+  ])("airs nothing on %s once the cued verse is cleared", (_, key) => {
+    act(() => scheduleActions.cueVerse(verse, "John 3:16"))
+    expect(useBroadcastStore.getState().preview).not.toBeNull()
+
+    act(() => host.querySelector<HTMLButtonElement>('[title="Clear preview"]')!.click())
+    act(() => press(document.body, key))
+
+    expect(useBroadcastStore.getState().program).toBeNull()
+    expect(useScheduleStore.getState().liveItem).toBeNull()
   })
 })

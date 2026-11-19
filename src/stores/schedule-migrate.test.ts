@@ -179,6 +179,37 @@ describe("isScheduleItem", () => {
     expect(isScheduleItem({ ...item, ...deck, slides: [{ id: "s", elements: [] }] })).toBe(false)
   })
 
+  it("checks each slide and master element by its type", () => {
+    const item = { ...base, kind: "presentation", title: "P", ...deck }
+    const withElement = (el: unknown) => ({
+      ...item,
+      slides: [{ id: "s", background, elements: [el] }],
+    })
+    const text = { id: "e", type: "text", text: "a\nb", list: "bullet" }
+    expect(isScheduleItem(withElement(text))).toBe(true)
+    expect(isScheduleItem(withElement({ ...text, paragraphs: [{ runs: [{ text: "a" }] }] }))).toBe(
+      true,
+    )
+    expect(isScheduleItem(withElement({ id: "e", type: "image" }))).toBe(true)
+    expect(isScheduleItem(withElement({ id: "e", type: "shape", fillGradient: null }))).toBe(true)
+    expect(isScheduleItem(withElement({ id: "e", type: "video", path: "/v.mp4" }))).toBe(true)
+
+    // The list view splits `text` by line.
+    expect(isScheduleItem(withElement({ ...text, text: undefined }))).toBe(false)
+    expect(isScheduleItem(withElement({ ...text, paragraphs: [{ runs: "a" }] }))).toBe(false)
+    expect(
+      isScheduleItem(withElement({ id: "e", type: "shape", fillGradient: { stops: 1 } })),
+    ).toBe(false)
+    expect(isScheduleItem(withElement({ id: "e", type: "video", path: 3 }))).toBe(false)
+    expect(isScheduleItem(withElement({ id: "e", type: "chart" }))).toBe(false)
+    expect(
+      isScheduleItem({ ...item, master: { background, elements: [{ ...text, text: 1 }] } }),
+    ).toBe(false)
+    expect(
+      isScheduleItem({ ...item, master: { background, elements: [], textDefaults: "big" } }),
+    ).toBe(false)
+  })
+
   it("rejects items the panel would crash on", () => {
     expect(isScheduleItem(null)).toBe(false)
     expect(isScheduleItem({ ...base, kind: "song", title: "A" })).toBe(false)

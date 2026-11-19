@@ -1,4 +1,4 @@
-import { useBroadcastStore } from "@/stores/broadcast-store"
+import { mediaTransition, useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import {
   loopFromStart,
@@ -8,9 +8,11 @@ import {
   syncVideo,
   trimStart,
 } from "@/lib/media-trim"
+import { transitionDurationSeconds } from "@/lib/transition"
 import { setProgress } from "./program-progress"
 import { objectFitOf } from "@/types/media"
 import type { MediaItem } from "@/types"
+import type { TransitionSpec } from "@/types/transition"
 
 /**
  * The live video in the main window. It plays muted (the output window plays
@@ -22,6 +24,11 @@ import type { MediaItem } from "@/types"
  * monitor is mounted it waits in a hidden holder, because a browser pauses a
  * video that leaves the document. That way a hidden or closed monitor never
  * stops the end behavior.
+ *
+ * The output window mounts its own player only when the new frame enters,
+ * which with a fade is after the old frame has faded out. So a new clip waits
+ * here on its start frame until the incoming transition has finished. The room
+ * then sees the whole clip before "next" or "black" runs.
  */
 
 let video: HTMLVideoElement | null = null
@@ -30,6 +37,27 @@ let media: MediaItem | null = null
 let applied: ReturnType<typeof syncVideo> | null = null
 /** Set once the end behavior has run, so it runs once per play-through. */
 let finished = false
+/** Releases a new clip once the output has shown it. Null when not holding. */
+let hold: ReturnType<typeof setTimeout> | null = null
+
+function endHold() {
+  if (hold !== null) clearTimeout(hold)
+  hold = null
+}
+
+/** While holding, the clip stays paused whatever the controls say. */
+function sync(v: HTMLVideoElement, next: MediaItem) {
+  applied = syncVideo(v, hold === null ? next : { ...next, paused: true }, applied, false)
+}
+
+/**
+ * Seconds until the output has finished bringing in a new frame: the old
+ * frame's exit, then the media frame's enter. A fade runs them one after the
+ * other. Other transitions overlap, so this is an upper bound for them.
+ */
+function holdSeconds(outgoing: TransitionSpec): number {
+  return transitionDurationSeconds(outgoing) + transitionDurationSeconds(mediaTransition())
+}
 
 function runOnEnd() {
   if (finished || !media) return
@@ -78,10 +106,11 @@ function onSeeking() {
   finished = false
 }
 
-function apply(next: MediaItem | null) {
+function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   const v = video
   if (!v) return
   if (!next || next.kind !== "video") {
+    endHold()
     if (media) {
       v.pause()
       v.removeAttribute("src")
@@ -94,15 +123,23 @@ function apply(next: MediaItem | null) {
     return
   }
   if (!media || media.id !== next.id || media.src !== next.src) {
+    endHold()
     v.src = next.src
     applied = null
     finished = false
     setProgress({ currentTime: 0, duration: 0 })
+    const wait = outgoing ? holdSeconds(outgoing) : 0
+    if (wait > 0) {
+      hold = setTimeout(() => {
+        hold = null
+        if (video && media) sync(video, media)
+      }, wait * 1000)
+    }
   }
   media = next
   v.loop = nativeLoop(next)
   v.style.objectFit = objectFitOf(next.fit)
-  applied = syncVideo(v, next, applied, false)
+  sync(v, next)
 }
 
 /** Start following the live media. Returns the disposer. */
@@ -125,7 +162,7 @@ export function startProgramVideo(): () => void {
 
   apply(useBroadcastStore.getState().programMedia)
   const unsubscribe = useBroadcastStore.subscribe((s, prev) => {
-    if (s.programMedia !== prev.programMedia) apply(s.programMedia)
+    if (s.programMedia !== prev.programMedia) apply(s.programMedia, prev.programTransition)
   })
 
   return () => {

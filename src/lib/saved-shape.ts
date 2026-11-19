@@ -17,13 +17,63 @@ export function firstBad(items: unknown, what: string, check: (x: unknown) => bo
   return items.findIndex((x) => !check(x))
 }
 
+const optional = (x: unknown, check: (y: unknown) => boolean) => x === undefined || check(x)
+const isString = (x: unknown) => typeof x === "string"
+
+/** Rich text as the slide view reads it: every paragraph has a list of runs with text. */
+const isParagraph = (p: unknown) =>
+  isObject(p) && arrayOf(p.runs, (r) => isObject(r) && isString(r.text))
+
+/** A gradient fill whose stops the shape view maps over. */
+const isGradient = (g: unknown) => g === null || (isObject(g) && optional(g.stops, Array.isArray))
+
+/**
+ * A slide element of a known type, with the fields the slide view and the
+ * thumbnails read without a fallback. Text splits `text` by line and maps its
+ * paragraphs, a shape maps its gradient stops and a video turns `path` into a
+ * URL. An image reads nothing that can throw.
+ */
+export function isSlideElement(e: unknown): boolean {
+  if (!isObject(e)) return false
+  switch (e.type) {
+    case "text":
+      return isString(e.text) && (e.paragraphs == null || arrayOf(e.paragraphs, isParagraph))
+    case "shape":
+      return optional(e.fillGradient, isGradient)
+    case "image":
+      return true
+    case "video":
+      return optional(e.src, isString) && optional(e.path, isString)
+    default:
+      return false
+  }
+}
+
 /** A slide as the slide view reads it: the background and the element list have no fallback. */
 export const isSlide = (s: unknown): boolean =>
-  isObject(s) && typeof s.id === "string" && isObject(s.background) && arrayOf(s.elements, isObject)
+  isObject(s) &&
+  typeof s.id === "string" &&
+  isObject(s.background) &&
+  arrayOf(s.elements, isSlideElement)
 
-/** A deck master as the thumbnails and the slide builder read it. */
+/**
+ * A deck master as the thumbnails and the slide builder read it. The text and
+ * shape defaults may be missing: {@link withMasterDefaults} adds them.
+ */
 export const isMaster = (m: unknown): boolean =>
-  isObject(m) && isObject(m.background) && arrayOf(m.elements, isObject)
+  isObject(m) &&
+  isObject(m.background) &&
+  arrayOf(m.elements, isSlideElement) &&
+  optional(m.textDefaults, isObject) &&
+  optional(m.shapeDefaults, isObject)
+
+/** Fill in the text and shape defaults the element inspector reads, for a master that passed {@link isMaster}. */
+export function withMasterDefaults<M extends { textDefaults?: object; shapeDefaults?: object }>(
+  m: M,
+): M {
+  if (m.textDefaults && m.shapeDefaults) return m
+  return { ...m, textDefaults: m.textDefaults ?? {}, shapeDefaults: m.shapeDefaults ?? {} }
+}
 
 /** A deck as the library, the thumbnails and the slide builder read it. The master may be missing: the loader adds one. */
 export const isPresentation = (x: unknown): boolean =>
@@ -37,7 +87,8 @@ export const isPresentation = (x: unknown): boolean =>
 export const isPresentationTheme = (x: unknown): boolean =>
   isObject(x) && typeof x.id === "string" && typeof x.name === "string" && isMaster(x.master)
 
-const isSize = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n > 0
+const isFiniteNumber = (n: unknown) => typeof n === "number" && Number.isFinite(n)
+const isSize = (n: unknown) => isFiniteNumber(n) && (n as number) > 0
 
 /** A media library entry as saved, before its display URL is made from `path`. */
 export const isSavedMedia = (x: unknown): boolean =>
@@ -60,4 +111,9 @@ export const isBroadcastTheme = (x: unknown): boolean =>
   isObject(x.verseText) &&
   isObject(x.verseNumbers) &&
   isObject(x.reference) &&
-  isObject(x.layout)
+  isObject(x.layout) &&
+  isObject(x.layout.padding) &&
+  isFiniteNumber(x.layout.padding.top) &&
+  isFiniteNumber(x.layout.padding.right) &&
+  isFiniteNumber(x.layout.padding.bottom) &&
+  isFiniteNumber(x.layout.padding.left)

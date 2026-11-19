@@ -9,9 +9,11 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions } from "@/stores/schedule-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { mountProgramVideo, startProgramVideo } from "./program-video"
 import { getProgress } from "./program-progress"
 import type { MediaItem } from "@/types"
+import type { TransitionSpec } from "@/types/transition"
 
 const clip = (patch: Partial<MediaItem> = {}): MediaItem => ({
   id: "v1",
@@ -120,6 +122,80 @@ describe("program video", () => {
     expect(v.parentElement).not.toBe(box)
     expect(v.isConnected).toBe(true)
     box.remove()
+  })
+
+  describe("with a fade", () => {
+    const fade: TransitionSpec = {
+      type: "fade",
+      durationMs: 2000,
+      easing: "ease-in-out",
+      direction: "up",
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      useSettingsStore.setState({ defaultTransition: fade })
+      useBroadcastStore.setState({ programTransition: fade })
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it("holds a short clip on its start frame until the output has faded it in", () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const play = vi.mocked(HTMLMediaElement.prototype.play)
+      // A one second clip behind a two second fade out and fade in.
+      useBroadcastStore.getState().setPreview(null, clip({ onEnd: "next" }))
+      useBroadcastStore.getState().take()
+      expect(play).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(3999)
+      expect(play).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1)
+      expect(play).toHaveBeenCalledTimes(1)
+      expect(advance).not.toHaveBeenCalled()
+      el().dispatchEvent(new Event("ended"))
+      el().dispatchEvent(new Event("ended"))
+      expect(advance).toHaveBeenCalledTimes(1)
+    })
+
+    it("keeps holding through a settings change, then plays", () => {
+      const play = vi.mocked(HTMLMediaElement.prototype.play)
+      useBroadcastStore.getState().setProgram(null, clip())
+      useBroadcastStore.getState().setProgramMedia({ volume: 0.5, restartToken: 1 })
+      vi.advanceTimersByTime(1000)
+      expect(play).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(3000)
+      expect(play).toHaveBeenCalledTimes(1)
+    })
+
+    it("stays paused after the hold when the operator paused during it", () => {
+      const play = vi.mocked(HTMLMediaElement.prototype.play)
+      useBroadcastStore.getState().setProgram(null, clip())
+      useBroadcastStore.getState().setProgramMedia({ paused: true })
+      vi.advanceTimersByTime(4000)
+      expect(play).not.toHaveBeenCalled()
+    })
+
+    it("does not let an older clip's hold start a newer clip early", () => {
+      const play = vi.mocked(HTMLMediaElement.prototype.play)
+      useBroadcastStore.getState().setProgram(null, clip())
+      vi.advanceTimersByTime(1000)
+      useBroadcastStore.getState().setProgram(null, clip({ id: "v2", src: "asset://two.mp4" }))
+      vi.advanceTimersByTime(3000)
+      expect(play).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1000)
+      expect(play).toHaveBeenCalledTimes(1)
+      expect(el().getAttribute("src")).toBe("asset://two.mp4")
+    })
+
+    it("starts at once with no transition", () => {
+      const cut: TransitionSpec = { ...fade, type: "none" }
+      useSettingsStore.setState({ defaultTransition: cut })
+      useBroadcastStore.setState({ programTransition: cut })
+      useBroadcastStore.getState().setProgram(null, clip())
+      expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1)
+    })
   })
 
   it("ignores images", () => {

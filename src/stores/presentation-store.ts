@@ -1,7 +1,12 @@
 import { create } from "zustand"
 import type { Store } from "@tauri-apps/plugin-store"
 import { openStore, saveOrReport } from "@/lib/saved-store"
-import { firstBad, isPresentation, isPresentationTheme } from "@/lib/saved-shape"
+import {
+  firstBad,
+  isPresentation,
+  isPresentationTheme,
+  withMasterDefaults,
+} from "@/lib/saved-shape"
 import { convertFileSrc, invoke } from "@tauri-apps/api/core"
 import type {
   Presentation,
@@ -912,8 +917,8 @@ export function hydratePresentations(): Promise<void> {
       const ids = new Set(saved.map((p) => p.id))
       const withSample = ids.has(SAMPLE_PRESENTATION.id) ? saved : [...saved, SAMPLE_PRESENTATION]
       const migrated = withSample
-        // Migrate decks saved before masters existed.
-        .map((p) => (p.master ? p : { ...p, master: defaultMaster() }))
+        // Migrate decks saved before masters existed, or before their defaults.
+        .map((p) => ({ ...p, master: p.master ? withMasterDefaults(p.master) : defaultMaster() }))
         // Rendered-PowerPoint decks store slide PNG paths; recompute their
         // display URLs from disk (asset URLs aren't persisted, like media).
         .map(rehydratePptxDeck)
@@ -944,7 +949,10 @@ export function hydratePresentationThemes(): Promise<void> {
       const bad = firstBad(raw, "presentation themes", isPresentationTheme)
       if (bad !== -1) throw new Error(`Presentation theme ${bad + 1} is not a valid theme`)
     }
-    const custom = raw as PresentationTheme[] | undefined
+    const custom = (raw as PresentationTheme[] | undefined)?.map((t) => ({
+      ...t,
+      master: withMasterDefaults(t.master),
+    }))
     const activeId = (await store.get("activeThemeId")) as string | undefined
     const defaultId = (await store.get("defaultPresentationThemeId")) as string | undefined
     const patch: Partial<PresentationState> = {}

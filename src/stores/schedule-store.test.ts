@@ -90,6 +90,21 @@ describe("schedule live flow", () => {
     expect(useBroadcastStore.getState().program?.reference).toContain("Verse 1")
   })
 
+  it("Clear preview drops the cue along with what Preview shows", () => {
+    scheduleActions.cueSong(SONG, 0)
+    scheduleActions.clearPreview()
+    expect(useScheduleStore.getState().cuedItem).toBeNull()
+    expect(useBroadcastStore.getState().preview).toBeNull()
+  })
+
+  it("Take airs nothing while Preview is empty, even with a cue left over", () => {
+    scheduleActions.cueSong(SONG, 0)
+    useBroadcastStore.getState().setPreview(null)
+    scheduleActions.commitLive()
+    expect(useBroadcastStore.getState().program).toBeNull()
+    expect(useScheduleStore.getState().liveItem).toBeNull()
+  })
+
   it("liveAdvance steps the live song's stanzas", () => {
     scheduleActions.cueSong(SONG, 0)
     scheduleActions.commitLive()

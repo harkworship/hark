@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import type { Store } from "@tauri-apps/plugin-store"
 import { openStore, saveOrReport } from "@/lib/saved-store"
-import { arrayOf, isMaster, isObject, isSlide } from "@/lib/saved-shape"
+import { arrayOf, isMaster, isObject, isSlide, withMasterDefaults } from "@/lib/saved-shape"
 import type {
   ScheduleItem,
   ScheduleSource,
@@ -469,8 +469,17 @@ export const scheduleActions = {
     if (prev) scheduleActions.selectItem(prev.id)
   },
 
+  /** Empty Preview and drop its cue, so Take has nothing left to air. */
+  clearPreview: () => {
+    useScheduleStore.getState().setCued(null, 0)
+    useBroadcastStore.getState().setPreview(null)
+  },
+
   /** Send the cued item to the live program. It becomes the live item. */
   commitLive: () => {
+    const b = useBroadcastStore.getState()
+    // Take airs what Preview shows. With Preview empty there is nothing to air.
+    if (b.preview === null && b.previewMedia === null && b.previewSlide === null) return
     const s = useScheduleStore.getState()
     if (s.cuedItem) {
       liveGoto(s.cuedItem, s.cuedIndex)
@@ -590,7 +599,14 @@ export function hydrateSchedule(): Promise<void> {
       const items = migrateScheduleItems(saved)
       const bad = items.findIndex((item) => !isScheduleItem(item))
       if (bad !== -1) throw new Error(`Schedule item ${bad + 1} is not a valid item`)
-      if (items.length > 0) useScheduleStore.setState({ items })
+      if (items.length > 0)
+        useScheduleStore.setState({
+          items: items.map((item) =>
+            item.kind === "presentation"
+              ? { ...item, master: withMasterDefaults(item.master) }
+              : item,
+          ),
+        })
     }
     useScheduleStore.subscribe((state, prev) => {
       if (state.items === prev.items) return

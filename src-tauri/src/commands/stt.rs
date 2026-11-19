@@ -168,8 +168,13 @@ const STALE_STOP: &str = "This stop is older than the running session";
 /// ignored, and the stopped id only ever moves forward. The webview's boot
 /// stop (`boot`) is the exception: a reloaded webview counts from a new base,
 /// so its id replaces the last webview's and it stops whatever is running.
+///
+/// The provider can end on its own just before the stop lands. That stop is
+/// still the first for the last session, so it gets the translation too: a
+/// spoken switch from that session may be in an event the stop dropped.
 fn stop_session(app_state: &mut AppState, session: u64, boot: bool) -> Result<i64, String> {
     let running = app_state.stt_active.load(Ordering::SeqCst);
+    let last_stopped = app_state.stopped_session;
     if boot {
         app_state.stopped_session = session;
     } else {
@@ -179,6 +184,13 @@ fn stop_session(app_state: &mut AppState, session: u64, boot: bool) -> Result<i6
         app_state.stopped_session = app_state.stopped_session.max(session);
     }
     if !running {
+        let ended_unstopped = !boot
+            && app_state.active_session > 0
+            && session > app_state.active_session
+            && last_stopped < app_state.active_session;
+        if ended_unstopped {
+            return Ok(app_state.active_translation_id);
+        }
         return Err("Transcription is not running".into());
     }
     // Clearing these flags makes the background threads and tasks exit.
@@ -1540,6 +1552,23 @@ mod tests {
         // After the stop, nothing from that session switches it again.
         assert!(!switch_translation_if_live(&mut app_state, &live, 4));
         assert_eq!(app_state.active_translation_id, 3);
+    }
+
+    #[test]
+    fn a_stop_after_the_provider_ended_still_carries_the_translation() {
+        let mut app_state = AppState::new();
+        let (stt, _) = reserve_session(&mut app_state, 2).unwrap();
+        let live = Live { active: stt.clone(), session: 2 };
+        assert!(switch_translation_if_live(&mut app_state, &live, 3));
+        // The provider exits on its own, then the operator's stop lands
+        // before the switch event or stt_ended reached the webview.
+        stt.store(false, Ordering::SeqCst);
+        assert_eq!(stop_session(&mut app_state, 3, false), Ok(3));
+
+        // A second stop, or one for a session that never started, is not
+        // that session's stop.
+        assert!(stop_session(&mut app_state, 4, false).is_err());
+        assert!(stop_session(&mut AppState::new(), 1, false).is_err());
     }
 
     #[test]

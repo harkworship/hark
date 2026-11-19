@@ -203,6 +203,13 @@ function slideBackgroundSig(bg: SlideBackground): string {
   }
 }
 
+/** The transition a media frame enters with. Media always uses the global default. */
+export function mediaTransition(
+  globalDefault: TransitionSpec = useSettingsStore.getState().defaultTransition,
+): TransitionSpec {
+  return resolveTransition({ global: globalDefault })
+}
+
 /**
  * Work out the AnimatePresence frame keys (background plus optional
  * foreground) and the resolved transition for the current program. Keys come
@@ -236,7 +243,7 @@ function deriveProgramFrame(
     return {
       backgroundKey: `media:${s.programMedia.id}`,
       foregroundKey: null,
-      transition: resolveTransition({ global: globalDefault }),
+      transition: mediaTransition(globalDefault),
     }
   }
   if (hasVerseText && s.program) {

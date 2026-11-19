@@ -165,6 +165,16 @@ export function SearchPanel() {
     }
   }, [selectedBookNumber, chapter, activeTranslationId])
 
+  // The rows act only once the chapter asked for has loaded. Until then they
+  // still show the old chapter or translation, and a click or double-click
+  // would cue or take a verse the operator has moved away from.
+  const shownVerse = currentChapter[0]
+  const chapterLoaded =
+    shownVerse !== undefined &&
+    shownVerse.book_number === selectedBookNumber &&
+    shownVerse.chapter === chapter &&
+    shownVerse.translation_id === activeTranslationId
+
   // The selected verse in the chapter on screen. After a translation change
   // the ids differ, so it is found again by reference. Another chapter never
   // matches: John 3:16 selected does not select John 4:16.
@@ -345,7 +355,7 @@ export function SearchPanel() {
         setSelectedVerseId(null)
       } else if (e.key === "ArrowDown") {
         e.preventDefault()
-        if (currentChapter.length === 0) return
+        if (!chapterLoaded) return
         const currentIdx = effectiveSelectedVerseId
           ? currentChapter.findIndex((v) => v.id === effectiveSelectedVerseId)
           : -1
@@ -360,7 +370,7 @@ export function SearchPanel() {
         }
       } else if (e.key === "ArrowUp") {
         e.preventDefault()
-        if (currentChapter.length === 0) return
+        if (!chapterLoaded) return
         const currentIdx = effectiveSelectedVerseId
           ? currentChapter.findIndex((v) => v.id === effectiveSelectedVerseId)
           : currentChapter.length
@@ -375,7 +385,7 @@ export function SearchPanel() {
         }
       }
     },
-    [chapter, currentChapter, effectiveSelectedVerseId],
+    [chapter, chapterLoaded, currentChapter, effectiveSelectedVerseId],
   )
 
   // Context search uses the hybrid backend of vectors plus FTS5 BM25. It falls
@@ -815,12 +825,16 @@ export function SearchPanel() {
           )}
 
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <div className="flex flex-col gap-0 p-2">
+            <div
+              className="flex flex-col gap-0 p-2"
+              inert={!chapterLoaded}
+              aria-busy={!chapterLoaded}
+            >
               {currentChapter.map((verse) => (
                 <div
                   key={verse.id}
                   id={`verse-${verse.id}`}
-                  draggable
+                  draggable={chapterLoaded}
                   onDragStart={(e) =>
                     e.dataTransfer.setData(
                       "application/json",
@@ -831,11 +845,15 @@ export function SearchPanel() {
                       }),
                     )
                   }
-                  onClick={(e) => handleVerseRowClick(e, verse)}
-                  onDoubleClick={() => {
-                    handleVerseClick(verse)
-                    scheduleActions.commitLive()
-                  }}
+                  onClick={chapterLoaded ? (e) => handleVerseRowClick(e, verse) : undefined}
+                  onDoubleClick={
+                    chapterLoaded
+                      ? () => {
+                          handleVerseClick(verse)
+                          scheduleActions.commitLive()
+                        }
+                      : undefined
+                  }
                   className={cn(
                     "group flex cursor-pointer items-center gap-3 rounded-lg p-3 transition-colors",
                     (
