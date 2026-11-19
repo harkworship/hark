@@ -231,6 +231,42 @@ describe("Finder", () => {
     expect(search.get().open).toBeNull()
   })
 
+  it("marks no row and keeps the send button off until the rows answer the text", async () => {
+    const cue = vi.spyOn(scheduleActions, "cueSong").mockImplementation(() => {})
+    const media = vi.spyOn(scheduleActions, "cueMedia").mockImplementation(() => {})
+    useMediaStore.setState({
+      items: [{ id: "m", name: "Amazing sunrise", kind: "image" }] as MediaItem[],
+    })
+    let release = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "find_songs") await gate
+      return answer(cmd, args)
+    })
+    await open()
+    await type("amazing")
+    const sendButton = () =>
+      [...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Send"))
+    // Only the image is listed while the hymn lookup is held.
+    expect(options().map((o) => o.textContent)).toEqual([
+      expect.stringContaining("Amazing sunrise"),
+    ])
+    expect(picked()).toBeNull()
+    expect(field().getAttribute("aria-activedescendant")).toBeNull()
+    expect(sendButton()?.disabled ?? true).toBe(true)
+    await act(async () => release())
+    await settle()
+    expect(picked()?.textContent).toContain("Amazing Grace")
+    await act(async () => sendButton()!.click())
+    await settle()
+    expect(cue).toHaveBeenCalledWith(
+      expect.objectContaining({ id: GRACE.id }),
+      0,
+      expect.anything(),
+    )
+    expect(media).not.toHaveBeenCalled()
+  })
+
   it("keeps focus in the field when a scope is clicked", async () => {
     await open()
     const songs = [...document.querySelectorAll('[role="radio"]')].find(

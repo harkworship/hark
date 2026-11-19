@@ -199,7 +199,12 @@ function FinderList({
   ) {
     setLead({ key: listKey, row: top.key })
   }
-  const at = placeCursor(rows, cursor, lead, listKey)
+  // Until the rows answer the text, Enter waits for the answer and sends its
+  // top row, so mark no row and keep the send button waiting too. A row the
+  // operator moved to stays marked, since Enter sends that one.
+  const unanswered =
+    loading && answered !== answerKey(scope, query, translationId) && cursor.key !== listKey
+  const at = unanswered ? -1 : placeCursor(rows, cursor, lead, listKey)
   const row = rows[at]
 
   function move(i: number) {
