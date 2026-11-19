@@ -428,6 +428,46 @@ describe("offering to save at the end", () => {
     expect(island.get().notice).toBeNull()
   })
 
+  it("keeps the offer for the final points when a save from before the last rewrite lands", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    listen(true)
+    segments("grace comes first")
+    useSermonSummaryStore.getState().applyResult("Earlier.", ["Earlier."], 0, 1)
+    const pending = sermon.refresh()
+
+    // Save from the piece while the rewrite is out. The dialog stays open.
+    let pick: (path: string) => void = () => {}
+    saveDialog.mockReturnValueOnce(new Promise<string>((r) => (pick = r)))
+    writeTextFile.mockClear().mockResolvedValue(undefined)
+    const saving = sermon.exportSummary()
+
+    // Listening ends, then the rewrite finishes: the offer is for its points.
+    listen(false)
+    finishSummary({ text: "Final.", paragraphs: ["Final."] })
+    await pending
+    stop()
+    expect(island.get().notice?.title).toBe("Sermon summary is ready")
+
+    // The operator confirms the dialog, which writes the earlier points.
+    pick("/tmp/summary.md")
+    expect(await saving).toBe(true)
+    expect(writeTextFile.mock.calls[0]![1]).toMatch(/Earlier\.\n$/)
+    expect(island.get().notice?.title).toBe("Summary saved")
+
+    // The offer to save the final points is still there, and saves them.
+    island.clearNotice(island.get().notice!.id)
+    const offer = island.get().notice!
+    expect(offer.title).toBe("Sermon summary is ready")
+    saveDialog.mockResolvedValueOnce("/tmp/summary.md")
+    writeTextFile.mockClear()
+    island.clearNotice(offer.id)
+    offer.action!.run()
+    await tick()
+    expect(writeTextFile.mock.calls[0]![1]).toMatch(/Final\.\n$/)
+  })
+
   it("does not bring back a failed save's error once the summary is saved", async () => {
     const stop = startSermonLoop()
     useSermonSummaryStore.setState({ enabled: true })

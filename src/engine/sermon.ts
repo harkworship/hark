@@ -284,9 +284,14 @@ async function exportSummary(from?: Ended): Promise<boolean> {
     })
     await writeTextFile(picked, text)
     saved = { generation, text: paragraphs.join("\n\n") }
-    // Its offer and any failed save, up or waiting, have nothing left to save.
-    notify.clear(offerId(generation))
-    notify.clear(notSavedId(generation))
+    // Its offer and any failed save, up or waiting, have nothing left to save,
+    // unless a rewrite finished while the dialog was open. Then the offer is
+    // for the newer points, so it stays.
+    const latest = from ? pointsOf(from) : useSermonSummaryStore.getState().paragraphs
+    if (!unsaved(generation, latest)) {
+      notify.clear(offerId(generation))
+      notify.clear(notSavedId(generation))
+    }
     notify.success("Summary saved", { detail: picked })
     return true
   } catch (e) {
@@ -387,13 +392,15 @@ function beginSermon() {
  * The rolling summary loop. The timer only exists while the toggle is on and
  * speech is being transcribed for the service. The sermon timer is told
  * whether the service is really heard: connected, or carrying on after an
- * error, with the mic not lost, and whether the operator stopped it. A
- * new sermon clears the old summary. Test mic in Settings is not the
- * service, so it does none of this.
+ * error once it had connected, with the mic not lost, and whether the
+ * operator stopped it. A new sermon clears the old summary. Test mic in
+ * Settings is not the service, so it does none of this.
  */
 export function startSermonLoop(): () => void {
   let timer: ReturnType<typeof setInterval> | undefined
   let hearing: Hearing = "off"
+  /** The session listening now has connected at least once. A new start clears it. */
+  let connected = false
 
   const sync = () => {
     const t = useTranscriptStore.getState()
@@ -405,9 +412,11 @@ export function startSermonLoop(): () => void {
       timer = undefined
     }
     // A start can succeed while the mic still can't open, so listening alone
-    // is not hearing. An error mid-session is not a drop: Deepgram's fallback
-    // and Whisper carry on sending words after one, with no new "connected".
-    const linked = t.connectionStatus === "connected" || t.connectionStatus === "error"
+    // is not hearing. An error after the session connected is not a drop:
+    // Deepgram's fallback and Whisper carry on sending words after one, with
+    // no new "connected". One before it, as from a key that fails, is.
+    const linked =
+      t.connectionStatus === "connected" || (t.connectionStatus === "error" && connected)
     const heard = want && linked && !useAudioStore.getState().sourceLost
     const next: Hearing = heard
       ? "heard"
@@ -426,6 +435,8 @@ export function startSermonLoop(): () => void {
   // time a stop lands the session count has moved on, so it is noted at the start.
   let service = false
   const offTranscript = useTranscriptStore.subscribe((s, prev) => {
+    if (s.connectionStatus === "connected") connected = true
+    else if (s.connectionStatus === "connecting" || !s.isTranscribing) connected = false
     if (s.isTranscribing === prev.isTranscribing) {
       if (s.connectionStatus !== prev.connectionStatus) sync()
       return

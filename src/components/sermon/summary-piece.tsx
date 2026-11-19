@@ -60,6 +60,19 @@ function holdFocus(part: HTMLElement | null) {
   }
 }
 
+/** The key of the row with the editor open. */
+const EDITING = "editing"
+
+/** A key for each point: its words, and which copy of them it is. */
+function pointKeys(paragraphs: string[]): string[] {
+  const seen = new Map<string, number>()
+  return paragraphs.map((text) => {
+    const n = seen.get(text) ?? 0
+    seen.set(text, n + 1)
+    return `${n}:${text}`
+  })
+}
+
 /** Drop a point, with Undo. Returns false if a rewrite moved it first. */
 function dropPoint(index: number, was: string): boolean {
   const store = useSermonSummaryStore.getState()
@@ -101,6 +114,7 @@ export function SummaryPiece() {
   // Its editor stays open, so the typed words are not lost, and Save adds them.
   const gone = editing !== null && editing.index >= count
   const heading = useRef<HTMLHeadingElement>(null)
+  const keys = pointKeys(sermon.paragraphs)
   // The button to focus once the editor closes or a point goes, so focus
   // never falls to the page, where Space and Enter are Take. `held` says
   // whether the keys were the operator's, as after Tab or while typing.
@@ -256,13 +270,15 @@ export function SummaryPiece() {
             <FirstPoints updating={updating} listening={listening} />
           ) : (
             <ol aria-label="Points" className="flex flex-col gap-2">
-              {/* Keyed by place, so a rewrite under an open editor keeps what was
-                typed. The row for a point that has gone is in the same list with
-                the same key, for the same reason. */}
+              {/* Keyed by point, so focus on a row's Edit or Drop follows its
+                point when a rewrite adds one above. A row whose point is
+                reworded or gone goes, and focus moves to the heading. The
+                editor's row keeps one key, wherever its point went, so a
+                rewrite under it keeps what was typed. */}
               {sermon.paragraphs
                 .map((text, i) => (
                   <li
-                    key={i}
+                    key={editing?.index === i ? EDITING : keys[i]}
                     ref={holdFocus}
                     className="flex items-start gap-3 rounded-md bg-inset px-3 py-2.5"
                   >
@@ -327,7 +343,7 @@ export function SummaryPiece() {
                 .concat(
                   gone ? (
                     <li
-                      key={editing.index}
+                      key={EDITING}
                       ref={holdFocus}
                       className="flex items-start gap-3 rounded-md bg-inset px-3 py-2.5"
                     >

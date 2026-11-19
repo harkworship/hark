@@ -51,15 +51,25 @@ export function useSermonClock(): SermonClock {
 /** The operator set the clock, so the sermon loop leaves it alone. */
 function byHand(next: SermonClock) {
   auto = false
+  undoable = null
   endDrop()
   set(next)
 }
 
-/** A clock from before a Reset, and whether the sermon loop held it. */
+/**
+ * A clock from before a Reset, and whether the sermon loop held it. One the
+ * loop held follows what the loop says while Undo is up, as the clock would
+ * have, so Undo puts back the count as it would stand now.
+ */
 export interface Saved {
   clock: SermonClock
   auto: boolean
+  /** When hearing dropped, for a count that carries on through the drop. */
+  droppedAt: number | null
 }
+
+/** The clock the latest Reset took away, while it is the loop's to follow. */
+let undoable: Saved | null = null
 
 export const sermonTimer = {
   get: (): SermonClock => clock,
@@ -70,20 +80,21 @@ export const sermonTimer = {
   toggle: () => (clock.startedAt === null ? sermonTimer.start() : sermonTimer.pause()),
   /** Back to zero. Returns the clock it had, for Undo. */
   reset: (): Saved => {
-    const was = { clock, auto }
+    const was: Saved = { clock, auto, droppedAt }
     byHand(STOPPED)
+    if (was.auto) undoable = was
     return was
   },
   /**
    * Put back a clock from before a Reset, for Undo. A running one carries on
-   * as if never reset. One the sermon loop held goes back to it, and catches
-   * up with a stop or a drop that came while it was reset.
+   * as if never reset. One the sermon loop held goes back to it, as it stands
+   * after every stop, drop and start that came while it was reset.
    */
   restore: (was: Saved) => {
     byHand(was.clock)
     if (!was.auto) return
     auto = true
-    catchUp()
+    if (was.droppedAt !== null) beginDrop(was.droppedAt)
   },
   /** Add time counted before, for Undo after a new count began. Running or paused stays as it is. */
   addTime: (ms: number) => set({ ...clock, banked: clock.banked + ms }),
@@ -130,23 +141,26 @@ function settleDrop() {
  */
 export type Hearing = "heard" | "dropped" | "stopped" | "off"
 
-/** What the sermon loop last said, and when, for an Undo of a Reset to catch up with. */
-let last: { hearing: Hearing; at: number } = { hearing: "off", at: 0 }
-
 /**
- * A count given back to the loop by Undo of a Reset catches up with what the
- * loop said while it was reset. It runs only while the service is heard, and
- * a drop keeps its ten minutes from when it began.
+ * Move a clock taken away by Reset as the loop would have moved it, on the
+ * same sermon. A drop that ran out before `at` stops the count where it began.
  */
-function catchUp() {
-  if (!isRunning(clock)) {
-    // Sermon came back on for the same sermon while the clock was reset.
-    if (last.hearing === "heard") set(start(clock, last.at))
-    return
+function follow(was: Saved, hearing: Hearing, at: number) {
+  if (was.droppedAt !== null && at - was.droppedAt >= RESUME_WITHIN_MS) {
+    was.clock = pause(was.clock, was.droppedAt)
+    was.droppedAt = null
   }
-  const since = Math.max(last.at, clock.startedAt ?? 0)
-  if (last.hearing === "off" || last.hearing === "stopped") set(pause(clock, since))
-  else if (last.hearing === "dropped") beginDrop(since)
+  if (hearing === "off" || hearing === "stopped") {
+    was.clock = pause(was.clock, at)
+    was.droppedAt = null
+  } else if (hearing === "dropped") {
+    if (isRunning(was.clock) && was.droppedAt === null) was.droppedAt = at
+  } else if (was.droppedAt !== null) {
+    // Back in time. The count never stopped, so the gap is in it.
+    was.droppedAt = null
+  } else {
+    was.clock = start(was.clock, at)
+  }
 }
 
 /** Hearing dropped at `at`. If it is not back ten minutes after, the count stops there. */
@@ -162,11 +176,11 @@ function beginDrop(at: number) {
  * summary. It pauses and resumes only a count it started.
  *
  * Sermon off, or a stop by hand, is the operator stopping, so that count
- * pauses. When hearing drops with Sermon still on, the preacher carries on,
- * so the count does too. If hearing comes back on the same sermon within ten
- * minutes the gap is counted. If not, the count stops at the moment hearing
- * dropped. Sermon on again on the same sermon, as within ten minutes, resumes
- * a paused count.
+ * pauses at once, during a drop too. When hearing drops with Sermon still on,
+ * the preacher carries on, so the count does too. If hearing comes back on
+ * the same sermon within ten minutes the gap is counted. If not, the count
+ * stops at the moment hearing dropped. Sermon on again on the same sermon,
+ * as within ten minutes, resumes a paused count.
  *
  * On a new sermon a fresh clock starts, and a clock with time from an
  * earlier sermon starts a new count, with Undo. A clock the operator
@@ -175,9 +189,11 @@ function beginDrop(at: number) {
  */
 export function followSermon(hearing: Hearing, sermon: number): void {
   const at = now()
-  last = { hearing, at }
+  if (undoable) follow(undoable, hearing, at)
   if (hearing === "off" || hearing === "stopped") {
-    settleDrop()
+    // The face counted on through a drop, so the operator's stop pauses it
+    // where it stands, not back where the drop began.
+    endDrop()
     if (auto) set(pause(clock, at))
     return
   }
@@ -187,6 +203,8 @@ export function followSermon(hearing: Hearing, sermon: number): void {
   }
   const same = countedFor === sermon
   countedFor = sermon
+  // A new sermon starts a new count, so a Reset before it is not undone.
+  if (!same) undoable = null
   if (same && droppedAt !== null && at - droppedAt < RESUME_WITHIN_MS) {
     // Back in time. The count never stopped, so the gap is in it.
     endDrop()

@@ -7,6 +7,7 @@ import { useAudioStore } from "@/stores/audio-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { island } from "./island"
+import { micTest } from "./mic"
 import { notify } from "./notify"
 import { startSermonLoop } from "./sermon"
 import { sermonTimer, subscribeSermonClock } from "./sermon-timer"
@@ -288,6 +289,33 @@ describe("sermon timer", () => {
     expect(time()).toBe(20 * MIN)
   })
 
+  it("leaves out a Sermon off while it was reset when Undo puts the count back", () => {
+    sermonOn(true)
+    vi.advanceTimersByTime(20 * MIN)
+    const was = sermonTimer.reset()
+    sermonOn(false)
+    vi.advanceTimersByTime(10_000)
+    sermonOn(true)
+    vi.advanceTimersByTime(MIN)
+    sermonTimer.restore(was)
+    expect(isRunning(sermonTimer.get())).toBe(true)
+    expect(time()).toBe(21 * MIN)
+  })
+
+  it("counts a drop that came back while it was reset when Undo puts the count back", () => {
+    sermonOn(true)
+    vi.advanceTimersByTime(20 * MIN)
+    const was = sermonTimer.reset()
+    emit("stt_disconnected")
+    vi.advanceTimersByTime(MIN)
+    emit("stt_connected")
+    vi.advanceTimersByTime(15 * MIN)
+    sermonTimer.restore(was)
+    // The preacher carried on through the drop, and it came back in time.
+    expect(isRunning(sermonTimer.get())).toBe(true)
+    expect(time()).toBe(36 * MIN)
+  })
+
   it("resumes a paused count on Undo when Sermon came back on while it was reset", () => {
     sermonOn(true)
     vi.advanceTimersByTime(20 * MIN)
@@ -314,14 +342,88 @@ describe("sermon timer", () => {
     expect(time()).toBe(20 * MIN + 30_000)
   })
 
-  it("stops a dropped count where the drop began when Sermon goes off", () => {
+  it("pauses a dropped count where the face stands when Sermon goes off", () => {
     sermonOn(true)
     vi.advanceTimersByTime(20 * MIN)
     useAudioStore.setState({ sourceLost: true })
     vi.advanceTimersByTime(MIN)
     useSermonSummaryStore.setState({ enabled: false })
     expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(21 * MIN)
+    vi.advanceTimersByTime(10 * MIN)
+    expect(time()).toBe(21 * MIN)
+  })
+
+  it("pauses where the face stands when the operator stops listening after the mic is lost", async () => {
+    useSermonSummaryStore.setState({ enabled: true })
+    await transcription.start()
+    emit("stt_connected")
+    vi.advanceTimersByTime(20 * MIN)
+    emit("audio_source_lost")
+    vi.advanceTimersByTime(3 * MIN)
+    await transcription.stop()
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(23 * MIN)
+    vi.advanceTimersByTime(10 * MIN)
+    expect(time()).toBe(23 * MIN)
+  })
+
+  it("pauses where the face stands when the operator stops listening after the connection drops", async () => {
+    useSermonSummaryStore.setState({ enabled: true })
+    await transcription.start()
+    emit("stt_connected")
+    vi.advanceTimersByTime(20 * MIN)
+    emit("stt_disconnected")
+    vi.advanceTimersByTime(45_000)
+    await transcription.stop()
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(20 * MIN + 45_000)
+  })
+
+  it("keeps the ten minute rule when Test mic starts and stops after the provider ended", async () => {
+    useSermonSummaryStore.setState({ enabled: true })
+    await transcription.start()
+    emit("stt_connected")
+    vi.advanceTimersByTime(20 * MIN)
+    emit("stt_ended", "The connection closed")
+    vi.advanceTimersByTime(2 * MIN)
+    await micTest.start()
+    emit("stt_connected")
+    vi.advanceTimersByTime(10_000)
+    await micTest.stop()
+    // Closing the test is not the operator stopping the service.
+    expect(isRunning(sermonTimer.get())).toBe(true)
+    expect(time()).toBe(22 * MIN + 10_000)
+    vi.advanceTimersByTime(8 * MIN)
+    expect(isRunning(sermonTimer.get())).toBe(false)
     expect(time()).toBe(20 * MIN)
+  })
+
+  it("does not count while a start never connected and only reports an error", async () => {
+    useSermonSummaryStore.setState({ enabled: true })
+    await transcription.start()
+    // A Deepgram key that fails: no "connected", only an error.
+    emit("stt_error", "401 Unauthorized")
+    vi.advanceTimersByTime(5 * MIN)
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(0)
+  })
+
+  it("counts an error only for the session that connected, not the next start", async () => {
+    useSermonSummaryStore.setState({ enabled: true })
+    await transcription.start()
+    emit("stt_connected")
+    vi.advanceTimersByTime(5 * MIN)
+    emit("stt_error", "Hybrid mode")
+    vi.advanceTimersByTime(5 * MIN)
+    expect(time()).toBe(10 * MIN)
+
+    await transcription.stop()
+    await transcription.start()
+    emit("stt_error", "401 Unauthorized")
+    vi.advanceTimersByTime(5 * MIN)
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(10 * MIN)
   })
 
   it("keeps counting the same sermon when Sermon goes off and on while listening carries on", () => {

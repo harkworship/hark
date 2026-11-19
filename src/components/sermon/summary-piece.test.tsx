@@ -499,6 +499,30 @@ describe("SummaryPiece", () => {
       expect(take).not.toHaveBeenCalled()
     })
 
+    it("keeps focus on the same point's Drop when a rewrite adds a point above it", () => {
+      land(["One.", "Two.", "Three."])
+      tabTo(button("Drop point 2")!)
+      land(["New.", "One.", "Two.", "Three."])
+      const drop = document.activeElement as HTMLElement
+      expect(drop.getAttribute("aria-label")).toBe("Drop point 3")
+      // Space, as the webview does it: keydown, then a click on the focused button.
+      space()
+      act(() => drop.click())
+      expect(points()).toEqual(["New.", "One.", "Three."])
+      expect(store().dropped).toEqual(["Two."])
+      expect(take).not.toHaveBeenCalled()
+    })
+
+    it("moves focus to the heading when a rewrite rewords the point under Drop", () => {
+      land(["One.", "Two."])
+      tabTo(button("Drop point 2")!)
+      land(["One.", "Two, said again."])
+      expect(document.activeElement).toBe(heading())
+      space()
+      expect(points()).toEqual(["One.", "Two, said again."])
+      expect(take).not.toHaveBeenCalled()
+    })
+
     it("still takes on Space after the operator clicked Drop with the mouse", () => {
       land(["One.", "Two."])
       const drop = button("Drop point 2")!

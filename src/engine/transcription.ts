@@ -28,7 +28,10 @@ let session = 0
 /** The session the mic test started, which only shows words. */
 let testSession: number | null = null
 
-/** The operator stopped listening. A drop or a restart for a new mic is not their stop. */
+/**
+ * The operator stopped listening for the service. A drop, a restart for a new
+ * mic or the end of Test mic is not their stop.
+ */
 let byHand = false
 
 export const transcription = {
@@ -60,15 +63,16 @@ export const transcription = {
   /** Stop so listening can start again at once, as for a new mic. */
   stopToRestart: (): Promise<void> => halt(false),
 
-  /** Listening last ended with the operator's stop, not a drop or a restart. */
+  /** Listening for the service last ended with the operator's stop, not a drop or a restart. */
   stoppedByHand: () => byHand,
 }
 
 /** Stop listening. `hand` says whether it is the operator's stop. */
 async function halt(hand: boolean): Promise<void> {
   const transcript = useTranscriptStore.getState()
+  // Test mic is not the service, so its end says nothing about the service.
+  if (!transcription.testOnly()) byHand = hand
   session++
-  byHand = hand
   try {
     await invoke("stop_transcription")
   } catch (e) {
@@ -96,7 +100,7 @@ async function begin(test: boolean): Promise<void> {
   }
   const transcript = useTranscriptStore.getState()
   const id = ++session
-  byHand = false
+  if (!test) byHand = false
   testSession = test ? id : null
   transcript.setConnectionStatus("connecting")
 
@@ -146,8 +150,8 @@ export function startTranscriptionEvents(): () => void {
     on("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),
     // The provider ended without a stop from here, so nothing is listening now.
     on<string | null>("stt_ended", (error) => {
+      if (!transcription.testOnly()) byHand = false
       session++
-      byHand = false
       const t = transcript()
       t.setTranscribing(false)
       t.setPartial("")
