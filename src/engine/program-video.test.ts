@@ -13,7 +13,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { currentMediaTake, useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
-import { MEDIA_STARTED } from "@/lib/screens"
+import { MEDIA_ENDED, MEDIA_STARTED } from "@/lib/screens"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { mountProgramVideo, startProgramVideo } from "./program-video"
@@ -41,8 +41,13 @@ function el(): HTMLVideoElement {
 }
 
 /** The output window says its player for this take of a clip has started. */
-function outputStarted(id = "v1", take = currentMediaTake()) {
-  handlers.get(MEDIA_STARTED)?.({ payload: { id, take } })
+function outputStarted(id = "v1", take = currentMediaTake(), at = 0) {
+  handlers.get(MEDIA_STARTED)?.({ payload: { id, take, at } })
+}
+
+/** The output window says its player played this take of a clip to the end. */
+function outputEnded(id = "v1", take = currentMediaTake()) {
+  handlers.get(MEDIA_ENDED)?.({ payload: { id, take } })
 }
 
 function playTo(seconds: number, duration = 10) {
@@ -166,8 +171,64 @@ describe("program video", () => {
       expect(play()).toHaveBeenCalledTimes(1)
       expect(advance).not.toHaveBeenCalled()
       el().dispatchEvent(new Event("ended"))
+      outputEnded()
       el().dispatchEvent(new Event("ended"))
+      outputEnded()
       expect(advance).toHaveBeenCalledTimes(1)
+    })
+
+    it("runs the end behavior when the output's player ends, not this copy", () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+      outputStarted()
+      // The output's player buffered on the way, so this copy ends first.
+      el().dispatchEvent(new Event("ended"))
+      vi.advanceTimersByTime(9_999)
+      expect(advance).not.toHaveBeenCalled()
+      outputEnded("v1", currentMediaTake() - 1)
+      outputEnded("other")
+      expect(advance).not.toHaveBeenCalled()
+      outputEnded()
+      expect(advance).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(10_000)
+      expect(advance).toHaveBeenCalledTimes(1)
+    })
+
+    it("falls back to this copy's end when the output's end never comes", () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 5 }))
+      outputStarted()
+      playTo(5)
+      playTo(5.2)
+      vi.advanceTimersByTime(9_999)
+      expect(advance).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1)
+      expect(advance).toHaveBeenCalledTimes(1)
+    })
+
+    it("runs the end behavior at once when the output closes while it waits", () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+      outputStarted()
+      el().dispatchEvent(new Event("ended"))
+      useOutputStore.setState({ outputOpen: false })
+      expect(advance).toHaveBeenCalledTimes(1)
+    })
+
+    it("goes to where the output started when the output starts late", () => {
+      // Taken while the output was hidden, so this copy played at once.
+      useOutputStore.setState({ outputOpen: false })
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", inPoint: 2 }))
+      playTo(7)
+      useOutputStore.setState({ outputOpen: true })
+      play().mockClear()
+      // Shown again, the output's player starts the take at its in-point.
+      outputStarted("v1", currentMediaTake(), 2)
+      expect(el().currentTime).toBe(2)
+      expect(play()).toHaveBeenCalledTimes(1)
+      // A start close to this copy's time leaves it alone.
+      outputStarted("v1", currentMediaTake(), 2.3)
+      expect(el().currentTime).toBe(2)
     })
 
     it("waits for the start event with a cut too", () => {

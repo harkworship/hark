@@ -43,6 +43,31 @@ function deck(patch: Record<string, unknown>) {
 /** A bulleted text element saved without its text. */
 const listWithoutText = { id: "e1", type: "text", list: "bullet" }
 
+/** Theme overlays as the Scripture and Song designer saves them. */
+const box = { x: 10, y: 20, w: 300, h: 200, rotation: 0, opacity: 1, zIndex: 1 }
+const shapeOverlay = {
+  ...box,
+  id: "o1",
+  layer: "behind",
+  type: "shape",
+  shape: "rect",
+  fill: "#3b82f6",
+  fillType: "gradient",
+  fillGradient: { type: "linear", angle: 0, stops: [{ position: 0, color: "#000000" }] },
+  stroke: "#ffffff",
+  strokeWidth: 0,
+  radius: 16,
+  shadow: null,
+}
+const imageOverlay = {
+  ...box,
+  id: "o2",
+  layer: "front",
+  type: "image",
+  src: "data:image/png;base64,AA==",
+  fit: "contain",
+}
+
 const opened = (file: string) => mockLoad.mock.calls.filter(([name]) => name === file).length
 
 beforeEach(() => {
@@ -189,6 +214,46 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       [{ ...structuredClone(BUILTIN_THEMES[0]), id: "t1", builtin: false, layout: {} }],
       "scripture and song themes",
     ],
+    // The image collector and the verse canvas read every overlay entry.
+    [
+      "broadcast-themes.json",
+      "customThemes",
+      [{ ...structuredClone(BUILTIN_THEMES[0]), id: "t1", builtin: false, overlays: [null] }],
+      "scripture and song themes",
+    ],
+    [
+      "broadcast-themes.json",
+      "customThemes",
+      [{ ...structuredClone(BUILTIN_THEMES[0]), id: "t1", builtin: false, overlays: [{}] }],
+      "scripture and song themes",
+    ],
+    // A gradient fill builds a canvas gradient from the box.
+    [
+      "broadcast-themes.json",
+      "customThemes",
+      [
+        {
+          ...structuredClone(BUILTIN_THEMES[0]),
+          id: "t1",
+          builtin: false,
+          overlays: [{ ...shapeOverlay, x: "10" }],
+        },
+      ],
+      "scripture and song themes",
+    ],
+    [
+      "broadcast-themes.json",
+      "customThemes",
+      [
+        {
+          ...structuredClone(BUILTIN_THEMES[0]),
+          id: "t1",
+          builtin: false,
+          overlays: [{ ...shapeOverlay, fillGradient: { type: "linear", stops: [null] } }],
+        },
+      ],
+      "scripture and song themes",
+    ],
     // A deck inside a schedule item is drawn by the same thumbnail.
     [
       "schedule.json",
@@ -264,7 +329,14 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       ],
     }
     saved["broadcast-themes.json"] = {
-      customThemes: [{ ...structuredClone(BUILTIN_THEMES[0]), id: "t1", builtin: false }],
+      customThemes: [
+        {
+          ...structuredClone(BUILTIN_THEMES[0]),
+          id: "t1",
+          builtin: false,
+          overlays: [shapeOverlay, imageOverlay],
+        },
+      ],
     }
     try {
       const { failed } = await start()
@@ -274,9 +346,30 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       expect(usePresentationStore.getState().items.map((p) => p.id)).toContain("d1")
       expect(usePresentationStore.getState().themes.map((t) => t.id)).toContain("p1")
       expect(useBroadcastStore.getState().themes.map((t) => t.id)).toContain("t1")
+      const { collectThemeImageUrls } = await import("./theme-images")
+      expect(useBroadcastStore.getState().themes.flatMap(collectThemeImageUrls)).toContain(
+        imageOverlay.src,
+      )
     } finally {
       delete saved["presentations-library.json"]
       delete saved["presentation-themes.json"]
+      delete saved["broadcast-themes.json"]
+    }
+  })
+
+  it("keeps a theme with an empty overlay entry away from the image collector", async () => {
+    saved["broadcast-themes.json"] = {
+      customThemes: [{ ...structuredClone(BUILTIN_THEMES[0]), id: "t1", overlays: [null] }],
+    }
+    try {
+      const { failed } = await start()
+      expect(failed).toEqual(["scripture and song themes"])
+      const { useBroadcastStore } = await import("@/stores/broadcast-store")
+      const { collectThemeImageUrls } = await import("./theme-images")
+      const themes = useBroadcastStore.getState().themes
+      expect(themes.map((t) => t.id)).not.toContain("t1")
+      expect(() => themes.flatMap(collectThemeImageUrls)).not.toThrow()
+    } finally {
       delete saved["broadcast-themes.json"]
     }
   })

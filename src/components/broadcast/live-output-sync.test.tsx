@@ -30,6 +30,7 @@ import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { startProgramVideo } from "@/engine/program-video"
+import { scheduleActions } from "@/stores/schedule-store"
 import { LiveOutputView } from "./live-output-view"
 import type { MediaItem } from "@/types"
 
@@ -73,6 +74,11 @@ describe("program video and output player together", () => {
     return v
   }
   const enginePlayed = () => play().mock.contexts.includes(engine())
+  /** Set what jsdom's media element cannot change by itself. */
+  const set = (v: HTMLVideoElement, state: Record<string, unknown>) => {
+    for (const [key, value] of Object.entries(state))
+      Object.defineProperty(v, key, { value, configurable: true })
+  }
 
   beforeEach(async () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -187,11 +193,102 @@ describe("program video and output player together", () => {
 
     expect(output()).toBe(player)
     expect(player.currentTime).toBe(2)
-    // No new playing event, yet the engine stops holding at once.
+    // It plays on from the start with no new playing event, so the engine
+    // stops holding once the seek lands.
+    expect(enginePlayed()).toBe(false)
+    player.dispatchEvent(new Event("seeked"))
     expect(enginePlayed()).toBe(true)
     engine().currentTime = 0
     engine().dispatchEvent(new Event("loadedmetadata"))
     expect(engine().currentTime).toBe(2)
+  })
+
+  it("waits for a retaken player to finish buffering at the start", async () => {
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+    await deliver()
+    const player = output()
+    player.dispatchEvent(new Event("playing"))
+    set(player, { paused: false, readyState: 4 })
+    // The start is not buffered, so the rewind has to wait for data.
+    let time = 6
+    Object.defineProperty(player, "currentTime", {
+      configurable: true,
+      get: () => time,
+      set: (t: number) => {
+        time = t
+        set(player, { seeking: true, readyState: 1 })
+      },
+    })
+
+    useBroadcastStore.getState().clearProgram()
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+    play().mockClear()
+    await deliver()
+    expect(output()).toBe(player)
+    expect(enginePlayed()).toBe(false)
+
+    set(player, { seeking: false })
+    player.dispatchEvent(new Event("seeked"))
+    expect(enginePlayed()).toBe(false)
+
+    set(player, { readyState: 4 })
+    player.dispatchEvent(new Event("playing"))
+    expect(enginePlayed()).toBe(true)
+  })
+
+  it("starts a retake of a clip that ended and holds its last frame", async () => {
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "hold" }))
+    await deliver()
+    const player = output()
+    player.dispatchEvent(new Event("playing"))
+    set(player, { paused: false, ended: true, readyState: 4 })
+
+    useBroadcastStore.getState().clearProgram()
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "hold" }))
+    play().mockClear()
+    await deliver()
+    expect(output()).toBe(player)
+    expect(player.currentTime).toBe(2)
+    expect(enginePlayed()).toBe(false)
+
+    // No play or playing event comes, but the rewind lands.
+    set(player, { ended: false })
+    player.dispatchEvent(new Event("seeked"))
+    expect(enginePlayed()).toBe(true)
+  })
+
+  it("ends the clip when the output shown late reaches the end", async () => {
+    vi.useFakeTimers()
+    try {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      // Taken while the output is hidden, so the engine plays at once.
+      useOutputStore.setState({ outputOpen: false })
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 9 }))
+      expect(enginePlayed()).toBe(true)
+      engine().currentTime = 7
+
+      // Shown again: the same frame is sent and the output's player starts it.
+      useOutputStore.setState({ outputOpen: true })
+      useBroadcastStore.getState().syncProgramToOutput()
+      await deliver()
+      const player = output()
+      player.dispatchEvent(new Event("loadedmetadata"))
+      player.dispatchEvent(new Event("playing"))
+      expect(engine().currentTime).toBe(2)
+
+      // The engine's copy reaches the out point a little before the room.
+      engine().currentTime = 9
+      engine().dispatchEvent(new Event("timeupdate"))
+      vi.advanceTimersByTime(1000)
+      expect(advance).not.toHaveBeenCalled()
+
+      set(player, { paused: false })
+      player.currentTime = 9
+      player.dispatchEvent(new Event("timeupdate"))
+      expect(advance).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("waits for a retaken player that is still loading to start", async () => {

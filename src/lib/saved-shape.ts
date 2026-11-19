@@ -104,6 +104,21 @@ const isSize = (n: unknown) => isFiniteNumber(n) && (n as number) > 0
 const isThemeGradient = (g: unknown) =>
   g === null || (isObject(g) && arrayOf(g.stops, isStop) && isFiniteNumber(g.angle))
 
+/**
+ * A theme overlay of a known type. The image collector and both renderers
+ * read every entry, and a gradient fill builds a canvas gradient from the
+ * box, which throws on a value that is not a finite number.
+ */
+const isThemeOverlay = (o: unknown) =>
+  isObject(o) &&
+  isFiniteNumber(o.x) &&
+  isFiniteNumber(o.y) &&
+  isFiniteNumber(o.w) &&
+  isFiniteNumber(o.h) &&
+  (o.type === "image"
+    ? optional(o.src, isString)
+    : o.type === "shape" && optional(o.fillGradient, isGradient))
+
 /** A media library entry as saved, before its display URL is made from `path`. */
 export const isSavedMedia = (x: unknown): boolean =>
   isObject(x) &&
@@ -122,6 +137,7 @@ export const isBroadcastTheme = (x: unknown): boolean =>
   isSize(x.resolution.height) &&
   isObject(x.background) &&
   optional(x.background.gradient, isThemeGradient) &&
+  optional(x.overlays, (o) => arrayOf(o, isThemeOverlay)) &&
   isObject(x.textBox) &&
   isObject(x.verseText) &&
   isObject(x.verseNumbers) &&

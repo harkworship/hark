@@ -16,7 +16,14 @@ import {
   syncVideo,
   trimStart,
 } from "@/lib/media-trim"
-import { followState, hideSelf, MEDIA_STARTED, type MediaStarted } from "@/lib/screens"
+import {
+  followState,
+  hideSelf,
+  MEDIA_ENDED,
+  MEDIA_STARTED,
+  type MediaEnded,
+  type MediaStarted,
+} from "@/lib/screens"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { CountdownView } from "@/components/broadcast/countdown-view"
 import {
@@ -247,26 +254,23 @@ function BlackFrame() {
 }
 
 /** Tell the main window this take of a clip has started, once per take. */
-function tellStarted(told: { current: number | null }, id: string, take: number | undefined) {
+function tellStarted(
+  told: { current: number | null },
+  id: string,
+  take: number | undefined,
+  at: number,
+) {
   if (take === undefined || told.current === take) return
   told.current = take
-  void emit<MediaStarted>(MEDIA_STARTED, { id, take }).catch(() => {})
+  void emit<MediaStarted>(MEDIA_STARTED, { id, take, at }).catch(() => {})
 }
 
-/**
- * Fullscreen image or video layer. The media settings drive playback
- * imperatively. `paused` toggles playback and `restartToken` seeks to 0, so
- * the operator's controls steer the live video without remounting it.
- *
- * When a take of a clip first starts playing, it tells the main window, whose
- * copy of the clip waits for that to stay in step with the room. A seek the
- * operator made before this player mounted belongs to this take, so it is
- * applied at mount.
- *
- * A clip taken again while its last take is still leaving comes back to this
- * same player, which is still playing and so fires no new `playing` event. It
- * goes back to the start and tells the main window at once.
- */
+/** Tell the main window this take of a clip has played to its end. */
+function tellEnded(id: string, take: number | undefined) {
+  if (take === undefined) return
+  void emit<MediaEnded>(MEDIA_ENDED, { id, take }).catch(() => {})
+}
+
 /**
  * Put a player that has just loaded its clip where the take is. A seek that
  * reached the output is always this take's (the store strips older ones), and
@@ -277,28 +281,44 @@ function startAt(v: HTMLVideoElement, media: MediaItem): void {
   else seekToStart(v, media)
 }
 
+/**
+ * Fullscreen image or video layer. The media settings drive playback
+ * imperatively. `paused` toggles playback and `restartToken` seeks to 0, so
+ * the operator's controls steer the live video without remounting it.
+ *
+ * When a take of a clip first plays, it tells the main window, whose copy of
+ * the clip waits for that to stay in step with the room. A seek the operator
+ * made before this player mounted belongs to this take, so it is applied at
+ * mount. When the clip plays to its end it tells the main window again, which
+ * runs the end behavior then.
+ *
+ * A clip taken again while its last take is still leaving, or holding its last
+ * frame, comes back to this same player. It goes back to the start, and the
+ * take counts as started once that seek has landed and the player is playing:
+ * on `seeked` if it plays on from there, or on `playing` if it had to buffer.
+ */
 function OutputMedia({ media, take }: { media: MediaItem; take?: number }) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const startedTake = useRef<number | null>(null)
   const applied = useRef<ReturnType<typeof syncVideo> | null>(null)
   const syncedTake = useRef(take)
 
-  const onPlaying = () => tellStarted(startedTake, media.id, take)
+  /** Report the take once the player is playing where it was put. */
+  const report = (v: HTMLVideoElement, playing: boolean) => {
+    if (v.seeking) return
+    if (!playing && (v.paused || v.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)) return
+    tellStarted(startedTake, media.id, take, v.currentTime)
+  }
 
   useEffect(() => {
     const v = videoRef.current
     if (!v) return
-    const retake = take !== syncedTake.current
-    // A player still loading its first frames has play() pending but has not
-    // started. Its playing event reports the take then.
-    const wasPlaying = !v.paused && !v.ended && v.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA
-    if (retake) {
+    if (take !== syncedTake.current) {
       syncedTake.current = take
       applied.current = null
       v.currentTime = trimStart(media)
     }
     applied.current = syncVideo(v, media, applied.current, true, true)
-    if (retake && wasPlaying && !v.paused) tellStarted(startedTake, media.id, take)
   }, [media, take])
 
   // Keep playback inside [inPoint, outPoint] and loop the trimmed segment by hand.
@@ -306,9 +326,10 @@ function OutputMedia({ media, take }: { media: MediaItem; take?: number }) {
     const v = videoRef.current
     if (!v || !reachedOut(v, media)) return
     if (media.loop) v.currentTime = trimStart(media)
-    else {
+    else if (!v.paused) {
       v.pause()
       if (media.outPoint != null) v.currentTime = media.outPoint
+      tellEnded(media.id, take)
     }
   }
 
@@ -332,8 +353,11 @@ function OutputMedia({ media, take }: { media: MediaItem; take?: number }) {
       playsInline
       onLoadedMetadata={(e) => startAt(e.currentTarget, media)}
       onTimeUpdate={onTimeUpdate}
-      onPlaying={onPlaying}
-      onEnded={(e) => loopFromStart(e.currentTarget, media)}
+      onPlaying={(e) => report(e.currentTarget, true)}
+      onSeeked={(e) => report(e.currentTarget, false)}
+      onEnded={(e) => {
+        if (!loopFromStart(e.currentTarget, media)) tellEnded(media.id, take)
+      }}
       style={style}
     />
   )

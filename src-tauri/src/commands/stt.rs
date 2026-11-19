@@ -900,7 +900,8 @@ fn run_direct_detection(app: &AppHandle, live: &Live, transcript: &str) -> bool 
 /// live. The worst case is a wait of a few ms. Only this function takes
 /// `AppState` and then `SongCooldown`, so the blocking lock can't deadlock.
 /// The cooldown guard is taken only while `AppState` is held, and both drop
-/// before the emit.
+/// before the emit. The cooldown belongs to one session: a lookup from a
+/// session that has stopped and been replaced returns without touching it.
 fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
     use hark_detection::SongSpotter;
 
@@ -927,6 +928,9 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
         };
         let cooldown_state: State<'_, Mutex<super::song_detection::SongCooldown>> = app.state();
         let mut cooldown = lock_or_recover(&cooldown_state);
+        if !cooldown.enter_session(live.session) {
+            return;
+        }
         super::song_detection::resolve_queries(db, &app_state.number_hymnal, &queries, &mut cooldown)
     }; // app_state and cooldown guards drop here
 

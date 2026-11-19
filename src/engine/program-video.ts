@@ -10,7 +10,7 @@ import {
   trimStart,
 } from "@/lib/media-trim"
 import { transitionDurationSeconds } from "@/lib/transition"
-import { MEDIA_STARTED, type MediaStarted } from "@/lib/screens"
+import { MEDIA_ENDED, MEDIA_STARTED, type MediaEnded, type MediaStarted } from "@/lib/screens"
 import { setProgress } from "./program-progress"
 import { all, on } from "./tauri"
 import { objectFitOf } from "@/types/media"
@@ -35,15 +35,26 @@ import type { TransitionSpec } from "@/types/transition"
  * it waited, and end together, so "next" or "black" runs when the room has
  * seen the whole clip. With no output open there is nothing to wait for and
  * the clip plays at once.
+ *
+ * The output's player can still start after this copy, for example when the
+ * output is shown again while its frame was waiting on a fade. Its start event
+ * then moves this copy to where the output started. While the output is open,
+ * the end behavior waits for the output to say its player reached the end,
+ * so a player that buffered on the way still shows the room the whole clip.
+ * This copy's own end is the fallback.
  */
 
 /**
  * Seconds added to the transition times before a hold stops waiting for the
  * output, in case its start event never comes (for example the clip failed to
  * load there). It covers an older exit of up to 5 s still running, plus load
- * time.
+ * time. It is also how long the end behavior waits for the output's end after
+ * this copy has ended.
  */
 const HOLD_MARGIN_SECONDS = 10
+
+/** How far this copy may be from where the output started before it follows. */
+const DRIFT_SECONDS = 0.5
 
 let video: HTMLVideoElement | null = null
 let holder: HTMLDivElement | null = null
@@ -53,10 +64,17 @@ let applied: ReturnType<typeof syncVideo> | null = null
 let finished = false
 /** The fallback timer for a held clip. Null when not holding. */
 let hold: ReturnType<typeof setTimeout> | null = null
+/** The fallback timer while this copy has ended and waits for the output's end. */
+let ending: ReturnType<typeof setTimeout> | null = null
 
 function endHold() {
   if (hold !== null) clearTimeout(hold)
   hold = null
+}
+
+function endEnding() {
+  if (ending !== null) clearTimeout(ending)
+  ending = null
 }
 
 /** Stop holding and play the clip if the controls say so. */
@@ -66,9 +84,23 @@ function release() {
   if (video && media) sync(video, media)
 }
 
-/** The output's player for this take of this clip has started. */
-function onOutputStarted({ id, take }: MediaStarted) {
-  if (media?.id === id && take === currentMediaTake()) release()
+/**
+ * The output's player for this take of this clip has started. If this copy
+ * was already playing, the output started late, so go to where it started.
+ */
+function onOutputStarted({ id, take, at }: MediaStarted) {
+  if (media?.id !== id || take !== currentMediaTake()) return
+  if (hold !== null) return release()
+  if (!video || Math.abs(video.currentTime - at) <= DRIFT_SECONDS) return
+  video.currentTime = at
+  if (!media.paused) void video.play().catch(() => {})
+}
+
+/** The output's player played this take of this clip to its end. */
+function onOutputEnded({ id, take }: MediaEnded) {
+  if (media?.id !== id || take !== currentMediaTake()) return
+  endEnding()
+  runOnEnd()
 }
 
 /** While holding, the clip stays paused whatever the controls say. */
@@ -97,6 +129,19 @@ function runOnEnd() {
   }
 }
 
+/**
+ * This copy reached the end. With the output open, wait for the output's end,
+ * which can come later if its player started late or buffered.
+ */
+function reachEnd() {
+  if (finished || !media || ending !== null) return
+  if (!useOutputStore.getState().outputOpen) return runOnEnd()
+  ending = setTimeout(() => {
+    ending = null
+    runOnEnd()
+  }, HOLD_MARGIN_SECONDS * 1000)
+}
+
 function onTimeUpdate() {
   const v = video
   if (!v || !media) return
@@ -104,7 +149,7 @@ function onTimeUpdate() {
     if (media.loop) v.currentTime = trimStart(media)
     else {
       v.pause()
-      runOnEnd()
+      reachEnd()
     }
   }
   if (!media) return
@@ -117,7 +162,7 @@ function onTimeUpdate() {
 /** A clip trimmed only at the start plays to its real end, then wraps. */
 function onEnded() {
   if (video && media && loopFromStart(video, media)) return
-  runOnEnd()
+  reachEnd()
 }
 
 function onLoadedMetadata() {
@@ -127,6 +172,7 @@ function onLoadedMetadata() {
 /** A seek or restart back before the end lets the end behavior run again. */
 function onSeeking() {
   finished = false
+  endEnding()
 }
 
 function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
@@ -134,6 +180,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   if (!v) return
   if (!next || next.kind !== "video") {
     endHold()
+    endEnding()
     if (media) {
       v.pause()
       v.removeAttribute("src")
@@ -147,6 +194,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   }
   if (!media || media.id !== next.id || media.src !== next.src) {
     endHold()
+    endEnding()
     v.src = next.src
     applied = null
     finished = false
@@ -184,11 +232,17 @@ export function startProgramVideo(): () => void {
     useBroadcastStore.subscribe((s, prev) => {
       if (s.programMedia !== prev.programMedia) apply(s.programMedia, prev.programTransition)
     }),
-    // A closed output will never start the clip.
+    // A closed output will never start or end the clip.
     useOutputStore.subscribe((s) => {
-      if (!s.outputOpen) release()
+      if (s.outputOpen) return
+      release()
+      if (ending !== null) {
+        endEnding()
+        runOnEnd()
+      }
     }),
     on<MediaStarted>(MEDIA_STARTED, onOutputStarted),
+    on<MediaEnded>(MEDIA_ENDED, onOutputEnded),
   ])
 
   return () => {

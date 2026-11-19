@@ -82,10 +82,10 @@ describe("live output media", () => {
     playing()
     playing()
     const started = emit.mock.calls.filter(([event]) => event === MEDIA_STARTED)
-    expect(started).toEqual([[MEDIA_STARTED, { id: "v1", take: 7 }]])
+    expect(started).toEqual([[MEDIA_STARTED, { id: "v1", take: 7, at: 0 }]])
 
     await push({ ...clip, src: "asset://other.mp4" }, 8)
     playing()
-    expect(emit).toHaveBeenLastCalledWith(MEDIA_STARTED, { id: "v1", take: 8 })
+    expect(emit).toHaveBeenLastCalledWith(MEDIA_STARTED, { id: "v1", take: 8, at: 0 })
   })
 })

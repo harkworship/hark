@@ -26,6 +26,20 @@ export const MEDIA_STARTED = "output-media-started"
 export interface MediaStarted {
   id: string
   take: number
+  /** Where the output's player started, in seconds. */
+  at: number
+}
+
+/**
+ * Sent by the output window when its player plays a clip to the end (or its
+ * out point) without looping. The main window runs the clip's end behavior
+ * then, since that is when the room has seen the end.
+ */
+export const MEDIA_ENDED = "output-media-ended"
+
+export interface MediaEnded {
+  id: string
+  take: number
 }
 
 /**
