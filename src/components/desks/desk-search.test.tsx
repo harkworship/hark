@@ -99,8 +99,13 @@ let root: Root
 let host: HTMLElement
 let stop: () => void
 
-// Chapter loads, then the frame Search scrolls in.
-const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 20)))
+// Let chapter loads finish, then wait out the frame the panel scrolls and
+// takes focus in. A frame asked for earlier runs before this one, so the
+// wait does not depend on how fast the machine is.
+const settle = async () => {
+  await act(() => new Promise<void>((r) => setTimeout(r, 0)))
+  await act(() => new Promise<void>((r) => requestAnimationFrame(() => r())))
+}
 
 beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -165,6 +170,22 @@ const searchShown = () =>
   getComputedStyle(host.querySelector<HTMLElement>('[data-piece="search"]')!).display !== "none"
 const tab = (name: string) =>
   [...host.querySelectorAll("button")].find((b) => b.textContent === name)!
+
+describe("Search in a short piece", () => {
+  // jsdom has no layout, so this checks the classes that make a two-row
+  // Search at 1024x600 scroll as a whole rather than clip.
+  it("keeps a usable height and lets the piece scroll", async () => {
+    await open()
+    const piece = host.querySelector('[data-piece="search"]')!
+    const scroll = piece.firstElementChild!
+    const panel = scroll.firstElementChild!
+    expect(scroll.classList).toContain("overflow-y-auto")
+    expect(scroll.classList).toContain("min-h-0")
+    expect(panel.getAttribute("data-slot")).toBe("search-panel")
+    expect(panel.classList).toContain("min-h-96")
+    expect(panel.classList).not.toContain("min-h-0")
+  })
+})
 
 describe("Search off the desk", () => {
   it("still has the Bible lists when Hark opens on a desk without it", async () => {

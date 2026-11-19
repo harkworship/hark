@@ -39,7 +39,13 @@ const CONTENT: Record<PieceId, ReactElement> = {
   transcript: <TranscriptPanel />,
   preview: <PreviewPanel />,
   program: <ProgramPanel />,
-  search: <SearchPanel />,
+  // In a short piece, such as two rows at 1024x600, Search scrolls as a whole
+  // rather than clip its wrapped tabs, translation picker and results.
+  search: (
+    <div data-slot="search-scroll" className="flex min-h-0 flex-col overflow-y-auto rounded-lg">
+      <SearchPanel />
+    </div>
+  ),
   slides: <SlideStrip />,
   heard: <DetectionsPanel />,
 }

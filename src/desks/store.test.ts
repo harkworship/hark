@@ -12,6 +12,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
       get: (k: string) => Promise.resolve(saved.get(k)),
       set: (k: string, v: unknown) => Promise.resolve(void saved.set(k, v)),
       save,
+      length: () => Promise.resolve(saved.size),
     }),
   ),
 }))

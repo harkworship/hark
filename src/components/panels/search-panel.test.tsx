@@ -74,8 +74,13 @@ import { useBibleStore } from "@/stores/bible-store"
 import { scheduleActions, useBroadcastStore, useScheduleStore } from "@/stores"
 import { SearchPanel } from "./search-panel"
 
-// A chapter load, then the frame the panel scrolls and takes focus in.
-const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 20)))
+// Let chapter loads finish, then wait out the frame the panel scrolls and
+// takes focus in. A frame asked for earlier runs before this one, so the
+// wait does not depend on how fast the machine is.
+const settle = async () => {
+  await act(() => new Promise<void>((r) => setTimeout(r, 0)))
+  await act(() => new Promise<void>((r) => requestAnimationFrame(() => r())))
+}
 
 describe("Bible panel navigation", () => {
   let root: Root
@@ -307,6 +312,64 @@ describe("a translation picked while a turned chapter loads", () => {
 
     expect(heading()).toBe("John 2")
     expect(shownChapter()).toBe("t2 2")
+  })
+})
+
+describe("a hand turn while a navigation to the same chapter loads", () => {
+  let root: Root
+  let stop: () => void
+
+  beforeEach(async () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    Element.prototype.scrollIntoView = () => {}
+    useBibleStore.setState({
+      activeTranslationId: 1,
+      selectedVerse: null,
+      currentChapter: [],
+      pendingNavigation: null,
+      landed: null,
+    })
+    useScheduleStore.setState({ cuedItem: null, cuedIndex: 0 })
+    document.body.innerHTML = ""
+    root = createRoot(document.body.appendChild(document.createElement("div")))
+    await act(async () => root.render(<SearchPanel />))
+    stop = startBible()
+    await settle()
+    act(() =>
+      useBibleStore
+        .getState()
+        .setPendingNavigation({ bookNumber: 43, chapter: 1, verse: 1, cue: false }),
+    )
+    await settle()
+  })
+
+  afterEach(() => {
+    for (const q of gate.queue ?? []) q.answer()
+    gate.queue = null
+    stop()
+    act(() => root.unmount())
+  })
+
+  it("does not cue the navigation's verse once the operator turned to its chapter", async () => {
+    const queue: { name: string; answer: () => void }[] = []
+    gate.queue = queue
+    // A detection asks for John 2:16. While it loads, the operator turns
+    // from John 1 to John 2 by hand.
+    act(() =>
+      useBibleStore.getState().setPendingNavigation({ bookNumber: 43, chapter: 2, verse: 16 }),
+    )
+    const next = document.querySelector("h3")!.nextElementSibling!.querySelectorAll("button")[1]!
+    act(() => next.click())
+    await settle()
+    // Both share the one request.
+    expect(queue.map((q) => q.name)).toEqual(["t1 2"])
+    queue[0]!.answer()
+    await settle()
+
+    expect(document.querySelector("h3")!.textContent).toBe("John 2")
+    expect(useScheduleStore.getState().cuedItem).toBeNull()
+    expect(useBibleStore.getState().selectedVerse?.verse).not.toBe(16)
+    expect(useBibleStore.getState().pendingNavigation).toBeNull()
   })
 })
 

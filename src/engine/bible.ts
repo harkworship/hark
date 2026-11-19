@@ -34,7 +34,10 @@ export function startBible(): () => void {
       .then((verses) => {
         const store = useBibleStore.getState()
         // A newer navigation, or a chapter picked by hand, owns the panel now.
-        if (stopped || id !== latest || store.currentChapter !== verses) return
+        // A hand turn to the same chapter shares this load, so check what was
+        // asked for last too, not only the chapter on screen.
+        if (stopped || id !== latest || bibleActions.wantedChapter() !== navWant) return
+        if (store.currentChapter !== verses) return
         const target = verses.find((v) => v.verse === verse) ?? null
         if (target) {
           if (cue) bibleActions.selectVerse(target)

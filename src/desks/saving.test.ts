@@ -19,6 +19,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
       get: (k: string) => Promise.resolve(saved.get(k)),
       set,
       save,
+      length: () => Promise.resolve(saved.size),
       close: () => Promise.resolve(),
     }),
   ),
@@ -179,6 +180,63 @@ describe("saving desks as the window goes", () => {
     await vi.advanceTimersByTimeAsync(500)
     expect(save).toHaveBeenCalledTimes(1)
     expect(onDisk).toEqual(["Front", "Songs", "Sermon"])
+  })
+
+  // A set that lands only when the test says so.
+  function holdNextSet() {
+    let land = () => {}
+    set.mockImplementationOnce(
+      (k: string, v: unknown) => new Promise<void>((r) => (land = () => r(void saved.set(k, v)))),
+    )
+    return () => land()
+  }
+
+  it("corrects the store when the set for a desk left behind lands last", async () => {
+    expect(await flushDesks()).toBe("saved")
+    save.mockClear()
+    // Main, Worship, Main, with Worship's set slow.
+    const land = holdNextSet()
+    desks.switchTo("worship")
+    desks.switchTo("main")
+    expect(one().activeId).toBe("main")
+
+    let result: string | null = null
+    void flushDesks().then((r) => (result = r))
+    await vi.advanceTimersByTimeAsync(0)
+    // Worship could still land over Main, so the flush is not done.
+    expect(result).toBeNull()
+    land()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(result).toBe("saved")
+    expect(one().activeId).toBe("main")
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not count a save as the last word when a set sent during it lands later", async () => {
+    expect(await flushDesks()).toBe("saved")
+    save.mockClear()
+    desks.rename("main", "Front")
+    let finish = () => {}
+    save.mockImplementationOnce(() => new Promise<void>((r) => (finish = r)))
+    let result: string | null = null
+    void flushDesks().then((r) => (result = r))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save).toHaveBeenCalledTimes(1)
+
+    // While that save is on disk: Worship, with a slow set, then back to Main.
+    const land = holdNextSet()
+    desks.switchTo("worship")
+    desks.switchTo("main")
+    finish()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(result).toBeNull()
+
+    land()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(result).toBe("saved")
+    expect(one().activeId).toBe("main")
+    expect(savedNames()).toEqual(["Front", "Worship", "Sermon"])
+    expect(save).toHaveBeenCalledTimes(2)
   })
 
   it("waits for a set still on its way before it saves", async () => {

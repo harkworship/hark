@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 // closing one takes it out of the list a moment later. The check is the
 // real command's rule: a store file must parse as one JSON object, and a file
 // that does not is copied to <file>.corrupt.
-const { disk, open, handles, quit, isStoreFile } = vi.hoisted(() => {
+const { disk, open, handles, quit, isStoreFile, spoken, broken } = vi.hoisted(() => {
   const disk = new Map<string, string>()
   const open = new Map<string, Map<string, unknown>>()
   const handles = new Map<string, unknown>()
@@ -23,8 +23,22 @@ const { disk, open, handles, quit, isStoreFile } = vi.hoisted(() => {
   const quit = () => {
     for (const [name, entries] of open) disk.set(name, JSON.stringify(Object.fromEntries(entries)))
   }
-  return { disk, open, handles, quit, isStoreFile }
+  return {
+    disk,
+    open,
+    handles,
+    quit,
+    isStoreFile,
+    spoken: [] as string[],
+    /** Makes a read of the store fail, as a plugin error would. */
+    broken: { get: false },
+  }
 })
+// What the store tells a screen reader, in order.
+vi.mock("./said", async (real) => ({
+  ...(await real<typeof import("./said")>()),
+  say: (text: string) => spoken.push(text),
+}))
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args: { name: string }) => {
     const text = disk.get(args.name)
@@ -49,8 +63,12 @@ vi.mock("@tauri-apps/plugin-store", () => ({
     const entries = new Map(Object.entries(data))
     open.set(name, entries)
     const handle = {
-      get: (k: string) => Promise.resolve(entries.get(k)),
+      get: (k: string) =>
+        broken.get
+          ? Promise.reject(new Error("store read failed"))
+          : Promise.resolve(entries.get(k)),
       set: (k: string, v: unknown) => Promise.resolve(void entries.set(k, v)),
+      length: () => Promise.resolve(entries.size),
       save: () => Promise.resolve(void disk.set(name, JSON.stringify(Object.fromEntries(entries)))),
       close: () =>
         new Promise<void>((r) =>
@@ -88,6 +106,8 @@ describe("loading desks.json", () => {
     disk.clear()
     open.clear()
     handles.clear()
+    spoken.length = 0
+    broken.get = false
     vi.spyOn(console, "warn").mockImplementation(() => {})
   })
 
@@ -180,6 +200,55 @@ describe("loading desks.json", () => {
     expect(savedOnDisk().desks[0]!.name).toBe("Teens")
   })
 
+  it("says an edit was not kept when Done loads desks restored while Hark is open", async () => {
+    disk.set("desks.json", BAD)
+    const { desks, hydrateDesks } = await freshStore()
+    await hydrateDesks()
+
+    // The operator puts a good backup back, then edits Main and presses Done.
+    disk.set("desks.json", GOOD)
+    desks.startEdit()
+    desks.removePiece("heard")
+    desks.finishEdit()
+    await new Promise((r) => setTimeout(r, 0))
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(desks.get().activeId).toBe("youth")
+    expect(spoken.at(-1)).toBe("Main changes not kept. Hark loaded the desks saved in desks.json.")
+    expect(spoken).not.toContain("Main saved")
+  })
+
+  it("tells a file from an older Hark, with no desks in it, from no file", async () => {
+    const OLD = JSON.stringify({ desks: [{ id: "main", name: "Front" }] })
+    disk.set("desks.json", OLD)
+    const { desks, flushDesks, hydrateDesks } = await freshStore()
+    const { island } = await import("@/engine/island")
+    await hydrateDesks()
+    expect(island.get().notice?.title).toBe("Saved desks did not load")
+
+    desks.rename("main", "Lobby")
+    await flushDesks()
+    expect(disk.get("desks.json.corrupt")).toBe(OLD)
+    expect(savedOnDisk().desks[0]!.name).toBe("Lobby")
+  })
+
+  it("lets go of the store when reading it fails, so the exit save can not write it back", async () => {
+    disk.set("desks.json", GOOD)
+    broken.get = true
+    const { desks, hydrateDesks } = await freshStore()
+    const { island } = await import("@/engine/island")
+    await hydrateDesks()
+    expect(desks.get().activeId).toBe("main")
+    expect(island.get().notice?.title).toBe("Saved desks did not load")
+
+    await new Promise((r) => setTimeout(r, 0))
+    // The operator fixes the file by hand. A quit leaves it as they made it.
+    const FIXED = GOOD.replace("Youth", "Teens")
+    disk.set("desks.json", FIXED)
+    quit()
+    expect(disk.get("desks.json")).toBe(FIXED)
+  })
+
   it("warns about desks of the wrong shape and keeps a copy before the first write", async () => {
     disk.set("desks.json", WRONG_SHAPE)
     const { desks, flushDesks, hydrateDesks } = await freshStore()
@@ -231,7 +300,7 @@ describe("loading desks.json", () => {
     island.reset()
 
     desks.rename("main", "Front")
-    expect(await flushDesks()).toBe(false)
+    expect(await flushDesks()).toBe("failed")
     expect(island.get().notice?.title).toBe("Desks were not saved")
     expect(island.get().notice?.id).toBe("desks-file")
 

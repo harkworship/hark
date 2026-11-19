@@ -542,11 +542,13 @@ export function SearchPanel() {
     <div
       ref={follow}
       data-slot="search-panel"
-      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-card-edge bg-card outline-none"
+      className="flex min-h-96 flex-1 flex-col overflow-hidden rounded-lg border border-card-edge bg-card outline-none"
       onKeyDown={activeTab === "book" ? handleKeyDown : undefined}
       tabIndex={-1}
     >
-      {/* In a narrow piece the field and the tabs wrap onto more lines rather than clip. */}
+      {/* In a narrow piece the field and the tabs wrap onto more lines rather than clip.
+          Below 24 rem the piece scrolls as a whole (desk-view.tsx), so the lists
+          under them keep room. */}
       <div className="@container flex min-h-11 shrink-0 flex-wrap items-center border-b border-border">
         <div className="flex flex-wrap items-center gap-1 py-1.5 pl-3">
           <button

@@ -229,7 +229,15 @@ export const desks = {
     })
     // Said once the file has it. A failed save puts up its own warning.
     const name = activeDesk(state).name
-    void flushDesks().then((ok) => say(ok ? `${name} saved` : `${name} changed but not saved`))
+    void flushDesks().then((result) =>
+      say(
+        result === "saved"
+          ? `${name} saved`
+          : result === "reloaded"
+            ? `${name} changes not kept. Hark loaded the desks saved in ${FILE}.`
+            : `${name} changed but not saved`,
+      ),
+    )
   },
 
   cancelEdit() {
@@ -336,8 +344,13 @@ let sent: Saved | null = null
  * order.
  */
 let lastSet: Promise<unknown> = Promise.resolve()
-/** The last snapshot a save confirmed on disk. */
+/**
+ * The last snapshot a save confirmed on disk. Cleared when a set goes out,
+ * since the store writes that set to disk itself once it lands.
+ */
 let written: Saved | null = null
+/** Counts loads of desks restored while Hark was open, which drop what was on screen. */
+let reloads = 0
 /**
  * The load did not give the operator's desks: desks.json was refused, could
  * not be read, or held no desks. The store is not kept open then, and nothing
@@ -412,6 +425,7 @@ function send() {
   if (!store || unread || isShown(sent)) return
   const snap = snapshot()
   sent = snap
+  written = null
   const set = store.set(KEY, snap)
   lastSet = Promise.allSettled([lastSet, set])
   set.catch((e: unknown) => {
@@ -438,19 +452,26 @@ function scheduleSave() {
 }
 
 /**
+ * "reloaded" when Hark took desks restored to desks.json in place of the ones
+ * on screen, so the change that led to the save was not kept.
+ */
+export type FlushResult = "saved" | "reloaded" | "failed"
+
+/**
  * Save now, and keep saving until the file has the latest desks. A change
  * made while a save is in flight is saved before this resolves. Resolves
- * false, early, if a save fails, or before the desks have loaded.
+ * "failed", early, if a save fails, or before the desks have loaded.
  */
-export async function flushDesks(): Promise<boolean> {
-  if (!hydrated) return false
+export async function flushDesks(): Promise<FlushResult> {
+  if (!hydrated) return "failed"
+  const loads = reloads
   do {
     clearTimeout(saveTimer)
     saveTimer = undefined
     pendingSave = pendingSave.then(persist)
-    if (!(await pendingSave)) return false
+    if (!(await pendingSave)) return "failed"
   } while (saveTimer !== undefined || !isShown(written))
-  return true
+  return reloads === loads ? "saved" : "reloaded"
 }
 
 /**
@@ -504,12 +525,12 @@ export function startDeskSaving(): () => void {
  */
 async function reread(): Promise<boolean> {
   const store = await getStore()
-  const raw = await store.get<unknown>(KEY)
-  const saved = readSaved(raw)
+  const { saved, held } = await readFile(store)
   if (saved) {
     state = { ...state, ...saved, edit: null }
     written = sent = snapshot()
     unread = false
+    reloads++
     for (const l of listeners) l()
     warnedAbout = null
     island.notify({
@@ -520,7 +541,7 @@ async function reread(): Promise<boolean> {
     })
     return true
   }
-  if (raw !== undefined) {
+  if (held) {
     try {
       await invoke("keep_saved_copy", { name: FILE })
     } catch (e) {
@@ -548,7 +569,9 @@ async function persist(): Promise<boolean> {
       throw e
     })
     await store.save()
-    written = snap
+    // A set sent since can land after this one. Then this save is not the
+    // last word, and the flush saves again once that set is in.
+    if (sent === snap) written = snap
     warnedAbout = null
     return true
   } catch (e) {
@@ -556,6 +579,17 @@ async function persist(): Promise<boolean> {
     if (state.desks !== warnedAbout) warn("Desks were not saved", String(e))
     return false
   }
+}
+
+/**
+ * The desks in the store, and whether the file held anything at all. A file
+ * from an older Hark can hold other keys and no desks, which is not the same
+ * as no file.
+ */
+async function readFile(store: Store): Promise<{ saved: Saved | null; held: boolean }> {
+  const raw = await store.get<unknown>(KEY)
+  const saved = readSaved(raw)
+  return { saved, held: saved !== null || raw !== undefined || (await store.length()) > 0 }
 }
 
 /** Turn saved desks into ones Hark can trust. Null when nothing usable was saved. */
@@ -576,8 +610,7 @@ export function hydrateDesks(): Promise<void> {
   hydration ??= (async () => {
     try {
       const store = await getStore()
-      const raw = await store.get<unknown>(KEY)
-      const saved = readSaved(raw)
+      const { saved, held } = await readFile(store)
       if (saved) {
         state = { ...state, ...saved }
         for (const l of listeners) l()
@@ -586,7 +619,7 @@ export function hydrateDesks(): Promise<void> {
       }
       unread = true
       closeStore()
-      if (raw !== undefined) {
+      if (held) {
         warn(
           "Saved desks did not load",
           `${FILE} holds no desks Hark can read. Hark keeps a copy of it before saving a change.`,
@@ -595,6 +628,8 @@ export function hydrateDesks(): Promise<void> {
     } catch (e) {
       console.warn("[desks] could not load, using the first-run desks", e)
       unread = true
+      // A store that opened but could not be read must not save itself at exit.
+      closeStore()
       // Each save checks the file again, so a refused file stops saves until
       // it is moved away or fixed.
       warn(
