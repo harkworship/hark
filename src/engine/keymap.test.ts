@@ -189,6 +189,22 @@ describe("operator keys", () => {
     expect(take).toHaveBeenCalledTimes(1)
   })
 
+  it("forgets a lost home once Tab moves on to the page", () => {
+    const opener = button()
+    tabTo(opener)
+    const d = dialog()
+    d.appendChild(document.createElement("button")).focus()
+    // The dialog's action removes its opener, then the dialog closes.
+    opener.remove()
+    d.remove()
+    tabTo(button())
+    // Later, code moves focus to another button.
+    const other = button()
+    other.focus()
+    press(other, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
   it("leaves arrows to an open menu", () => {
     const menu = document.createElement("div")
     menu.setAttribute("role", "menu")

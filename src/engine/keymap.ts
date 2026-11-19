@@ -56,6 +56,11 @@ let homeLost = false
 function onFocusIn(e: FocusEvent): void {
   const target = e.target instanceof Element ? e.target : null
   const onPage = !!target && !target.closest(OWNS_KEYS)
+  for (const home of keyboardHomes) {
+    if (home.isConnected) continue
+    keyboardHomes.delete(home)
+    homeLost = true
+  }
   if (tabPending) {
     tabbedTo = target
     if (onPage) homeLost = false
@@ -63,11 +68,6 @@ function onFocusIn(e: FocusEvent): void {
     tabbedTo = target
     homeLost = false
   } else {
-    for (const home of keyboardHomes) {
-      if (home.isConnected) continue
-      keyboardHomes.delete(home)
-      homeLost = true
-    }
     if (tabbedTo && tabbedTo !== target && tabbedTo.isConnected && !tabbedTo.closest(OWNS_KEYS)) {
       keyboardHomes.add(tabbedTo)
     }
