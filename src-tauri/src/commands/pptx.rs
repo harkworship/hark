@@ -24,7 +24,7 @@
 //! and its delete, from running at once.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -207,9 +207,10 @@ where
     tauri::async_runtime::spawn_blocking(work).await.map_err(|e| e.to_string())?
 }
 
-/// PowerPoint runs as one instance that every export shares, and each export
-/// quits it when done. Exports of different decks therefore run one at a time,
-/// as they did when these commands ran on the main thread.
+/// PowerPoint runs as one instance that every export shares. An export quits
+/// it only when no other presentation is open, so it can stay open for the
+/// operator's own decks. Exports of different decks run one at a time, as they
+/// did when these commands ran on the main thread.
 static EXPORTS: Mutex<()> = Mutex::new(());
 
 /// One lock per deck id. A render and a delete of the same deck hold it, so a
@@ -277,14 +278,25 @@ pub async fn render_pptx_bytes(app: AppHandle, files: Vec<PptxUpload>) -> Result
     .await
 }
 
+/// The folder of deck `id` in `root`. The id comes from the page, so it must
+/// be one plain folder name. An empty id, `..` or a path would point at the
+/// root or outside it.
+fn deck_dir(root: &Path, id: &str) -> Result<PathBuf, String> {
+    let mut parts = Path::new(id).components();
+    match (parts.next(), parts.next()) {
+        (Some(Component::Normal(name)), None) if name == id => Ok(root.join(id)),
+        _ => Err(format!("invalid deck id {id:?}")),
+    }
+}
+
 /// Re-render deck `id` in `root` under its lock. `keep` names the render
 /// folders the deck still uses.
 fn rerender_in<E>(root: &Path, id: &str, keep: &[String], export: E) -> Result<RenderedDeck, String>
 where
     E: FnOnce(&Path, &Path, u32) -> Result<(usize, u32, u32), String>,
 {
+    let deck_dir = deck_dir(root, id)?;
     with_deck_lock(id, || {
-        let deck_dir = root.join(id);
         if !deck_dir.exists() {
             return Err(format!("deck {id} not found"));
         }
@@ -305,7 +317,7 @@ pub async fn rerender_pptx(app: AppHandle, id: String, keep: Vec<String>) -> Res
 /// file so the deck refreshes as soon as PowerPoint saves.
 #[tauri::command]
 pub fn open_in_powerpoint(app: AppHandle, id: String) -> Result<(), String> {
-    let source = pptx_root(&app)?.join(&id).join("source.pptx");
+    let source = deck_dir(&pptx_root(&app)?, &id)?.join("source.pptx");
     if !source.exists() {
         return Err(format!("deck {id} source not found"));
     }
@@ -383,10 +395,9 @@ pub fn cleanup_pptx(app: AppHandle, keep_ids: Vec<String>) -> Result<(), String>
 
 /// Delete deck `id` in `root` under its lock, so a running render finishes first.
 fn delete_in(root: &Path, id: &str) -> Result<(), String> {
+    let deck_dir = deck_dir(root, id)?;
     with_deck_lock(id, || {
-        let deck_dir = root.join(id);
-        // Only remove folders inside our pptx root.
-        if deck_dir.starts_with(root) && deck_dir.exists() {
+        if deck_dir.exists() {
             std::fs::remove_dir_all(&deck_dir).map_err(|e| e.to_string())?;
         }
         Ok(())
@@ -415,14 +426,24 @@ try {
   exit 2
 }
 $pres = $null
+$copy = $null
+$alerts = $null
+$security = $null
 try {
+  # PowerPoint may stay open for the operator, so put these back after.
+  try { $alerts = $pp.DisplayAlerts } catch {}
+  try { $security = $pp.AutomationSecurity } catch {}
   try { $pp.DisplayAlerts = 1 } catch {}
   try { $pp.AutomationSecurity = 3 } catch {}
   $in = $env:HARK_PPTX_IN
   $out = $env:HARK_PPTX_OUT
   $w = [int]$env:HARK_PPTX_WIDTH
+  # The operator may have source.pptx open from Edit in PowerPoint. Export
+  # from a private copy, so closing it below can never close their window.
+  $copy = Join-Path $out 'export.pptx'
+  Copy-Item -LiteralPath $in -Destination $copy
   # Open: ReadOnly, Untitled=false, WithWindow=false
-  $pres = $pp.Presentations.Open($in, $true, $false, $false)
+  $pres = $pp.Presentations.Open($copy, $true, $false, $false)
   $sw = [double]$pres.PageSetup.SlideWidth
   $sh = [double]$pres.PageSetup.SlideHeight
   $h = [int][math]::Round($w * $sh / $sw)
@@ -435,11 +456,69 @@ try {
   Write-Output ("OK {0} {1} {2}" -f $i, $w, $h)
 } finally {
   if ($pres) { try { $pres.Close() } catch {} }
+  if ($copy) { Remove-Item -LiteralPath $copy -ErrorAction SilentlyContinue }
+  if ($null -ne $alerts) { try { $pp.DisplayAlerts = $alerts } catch {} }
+  if ($null -ne $security) { try { $pp.AutomationSecurity = $security } catch {} }
   # The operator may have PowerPoint open on their own decks, so quit only
   # when nothing else is open.
   try { if ($pp.Presentations.Count -eq 0) { $pp.Quit() } } catch {}
 }
 "#;
+
+/// How long one export may run. PowerPoint stuck on a dialog would otherwise
+/// hold `EXPORTS`, and with it every later import and refresh.
+#[cfg(target_os = "windows")]
+const EXPORT_LIMIT: Duration = Duration::from_secs(5 * 60);
+
+/// Read a child's pipe to the end on its own thread, so a full pipe never
+/// blocks the child.
+#[cfg(any(target_os = "windows", test))]
+fn read_all(pipe: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    })
+}
+
+/// Run `command` and collect its output. Kill it and return an error when it
+/// runs longer than `limit`.
+#[cfg(any(target_os = "windows", test))]
+fn output_within(mut command: std::process::Command, limit: Duration) -> Result<std::process::Output, String> {
+    use std::process::Stdio;
+    use std::time::Instant;
+
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("launch powershell: {e}"))?;
+    let stdout = read_all(child.stdout.take());
+    let stderr = read_all(child.stderr.take());
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "PowerPoint did not finish within {} seconds. It may be showing a dialog.",
+                limit.as_secs()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
+}
 
 #[cfg(target_os = "windows")]
 fn export_slides(source: &Path, out_dir: &Path, width: u32) -> Result<(usize, u32, u32), String> {
@@ -452,14 +531,14 @@ fn export_slides(source: &Path, out_dir: &Path, width: u32) -> Result<(usize, u3
     let utf16: Vec<u8> = RENDER_SCRIPT.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let encoded = base64::engine::general_purpose::STANDARD.encode(utf16);
 
-    let output = Command::new("powershell")
+    let mut command = Command::new("powershell");
+    command
         .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encoded])
         .env("HARK_PPTX_IN", source)
         .env("HARK_PPTX_OUT", out_dir)
         .env("HARK_PPTX_WIDTH", width.to_string())
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("launch powershell: {e}"))?;
+        .creation_flags(CREATE_NO_WINDOW);
+    let output = output_within(command, EXPORT_LIMIT)?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     if stdout.contains(UNAVAILABLE) {
@@ -782,6 +861,54 @@ mod tests {
             assert!(t.join().unwrap().is_ok());
         }
         assert!(!overlapped.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_deck_id_that_is_not_one_folder_name_touches_nothing() {
+        // `outer` holds a source of its own, and `root` holds deck `d`.
+        let outer = deck();
+        let root = outer.join("root");
+        std::fs::create_dir_all(root.join("d")).unwrap();
+        std::fs::write(root.join("d").join("source.pptx"), b"pptx").unwrap();
+        let absolute = outer.to_string_lossy().into_owned();
+
+        for id in ["", ".", "..", "../root", "d/..", "d/", "./d", "a/b", absolute.as_str()] {
+            assert!(delete_in(&root, id).is_err(), "delete {id:?}");
+            assert!(rerender_in(&root, id, &[], writes(1)).is_err(), "render {id:?}");
+        }
+
+        assert_eq!(names(&outer), vec!["root".to_string(), "source.pptx".to_string()]);
+        assert_eq!(names(&root), vec!["d".to_string()]);
+        assert_eq!(names(&root.join("d")), vec!["source.pptx".to_string()]);
+        delete_in(&root, "d").unwrap();
+        assert!(!root.join("d").exists());
+    }
+
+    #[test]
+    fn an_export_that_runs_too_long_is_killed_and_fails() {
+        use std::process::Command;
+        use std::time::Instant;
+        let mut slow = Command::new("sleep");
+        slow.arg("30");
+        let started = Instant::now();
+
+        let err = output_within(slow, Duration::from_millis(300)).unwrap_err();
+
+        assert!(err.starts_with("PowerPoint did not finish"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn an_export_that_finishes_returns_its_output() {
+        use std::process::Command;
+        let mut quick = Command::new("sh");
+        quick.args(["-c", "echo OK 2 1920 1080; echo warn >&2"]);
+
+        let out = output_within(quick, Duration::from_secs(30)).unwrap();
+
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "OK 2 1920 1080");
+        assert_eq!(String::from_utf8_lossy(&out.stderr).trim(), "warn");
     }
 
     #[test]
