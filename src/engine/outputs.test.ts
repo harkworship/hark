@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { SHOWN_AS_ASKED, useOutputStore } from "@/stores/output-store"
+import { island } from "./island"
 import { APPLY_WAIT_MS, outputs, startOutputEvents } from "./outputs"
 
 const replies = new Map<string, (answer: unknown) => void>()
+const refusals = new Map<string, (error: unknown) => void>()
 const handlers = new Map<string, (e: { payload: unknown }) => void>()
 /** Every command asked for, in order, with its arguments. */
 const asked: { cmd: string; args: unknown }[] = []
@@ -10,7 +12,10 @@ const asked: { cmd: string; args: unknown }[] = []
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: unknown) => {
     asked.push({ cmd, args })
-    return new Promise((resolve) => replies.set(cmd, resolve))
+    return new Promise((resolve, reject) => {
+      replies.set(cmd, resolve)
+      refusals.set(cmd, reject)
+    })
   },
 }))
 
@@ -22,6 +27,13 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 const flush = () => new Promise<void>((r) => setTimeout(r, 0))
+
+/** The room window answers the last push, as it does once it puts a cut up. */
+function answer() {
+  const push = asked.filter((a) => a.cmd === "set_live_output").at(-1)!
+  const { cut } = (push.args as { payload: { cut: number } }).payload
+  handlers.get("live-output-applied")!({ payload: cut })
+}
 
 beforeEach(() => {
   replies.clear()
@@ -127,6 +139,8 @@ describe("output visibility", () => {
     // A hidden room window gets Program first.
     replies.get("set_live_output")?.(undefined)
     await flush()
+    answer()
+    await flush()
     handlers.get("screen-hidden")!({ payload: "live" })
     const display = {
       name: "Built-in",
@@ -153,6 +167,11 @@ describe("showing a hidden room window", () => {
     await flush()
     expect(asked.map((a) => a.cmd)).toEqual(["set_live_output"])
     replies.get("set_live_output")!(undefined)
+    await flush()
+    // Even with nothing held, the window may still hold what it had when it
+    // was hidden, so the show waits for its answer.
+    expect(asked.map((a) => a.cmd)).toEqual(["set_live_output"])
+    answer()
     await flush()
     expect(asked.map((a) => a.cmd)).toEqual(["set_live_output", "show_live_output"])
     replies.get("show_live_output")!({ chosen: true, display: laptop, index: 0, on: laptop })
@@ -189,22 +208,72 @@ describe("showing a hidden room window", () => {
     }
   })
 
-  it("shows anyway when the window never answers", async () => {
+  it("waits for the answer when Show comes before the kept frame after a reload", async () => {
     vi.useFakeTimers()
     try {
-      useOutputStore.setState({ retainedOnAir: true })
-      const shown = outputs.show("live", undefined, true)
+      // This window reloaded. The backend hasn't said yet what it kept, so
+      // nothing here knows the room window holds an old verse.
+      const stop = startOutputEvents()
+      replies.get("live_output_is_open")!(false)
       await vi.advanceTimersByTimeAsync(0)
+      expect(useOutputStore.getState().retainedOnAir).toBe(false)
+      const shown = outputs.show("live")
+      await vi.advanceTimersByTimeAsync(0)
+      const push = asked.find((a) => a.cmd === "set_live_output")!
+      expect((push.args as { payload: { cut?: number } }).payload.cut).toEqual(expect.any(Number))
       replies.get("set_live_output")!(undefined)
-      await vi.advanceTimersByTimeAsync(APPLY_WAIT_MS - 1)
+      await vi.advanceTimersByTimeAsync(0)
       expect(asked.some((a) => a.cmd === "show_live_output")).toBe(false)
-      await vi.advanceTimersByTimeAsync(1)
+      answer()
+      await vi.advanceTimersByTimeAsync(0)
       expect(asked.some((a) => a.cmd === "show_live_output")).toBe(true)
-      replies.get("show_live_output")!({ chosen: true, display: laptop, index: 0, on: laptop })
+      replies.get("show_live_output")!({ chosen: true, display: laptop, index: 0, on: null })
       await shown
+      stop()
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it("keeps the window hidden, and says so, when the window never answers", async () => {
+    vi.useFakeTimers()
+    try {
+      useOutputStore.setState({ retainedOnAir: true })
+      const shown = outputs.toggle("live")
+      await vi.advanceTimersByTimeAsync(0)
+      replies.get("set_live_output")!(undefined)
+      await vi.advanceTimersByTimeAsync(APPLY_WAIT_MS)
+      await shown
+      expect(asked.some((a) => a.cmd === "show_live_output")).toBe(false)
+      expect(useOutputStore.getState().outputOpen).toBe(false)
+      const notice = island.get().notice!
+      expect(notice).toMatchObject({ tone: "warn", title: "The room screen stays hidden" })
+
+      // Retry sends Program again and shows the window once it answers.
+      notice.action!.run()
+      await vi.advanceTimersByTimeAsync(0)
+      replies.get("set_live_output")!(undefined)
+      await vi.advanceTimersByTimeAsync(0)
+      answer()
+      await vi.advanceTimersByTimeAsync(0)
+      replies.get("show_live_output")!({ chosen: true, display: laptop, index: 0, on: null })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(useOutputStore.getState().outputOpen).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("keeps the window hidden, and says so, when the push fails", async () => {
+    island.clearNotice(island.get().notice?.id ?? "")
+    const shown = outputs.toggle("live")
+    await flush()
+    refusals.get("set_live_output")!("The backend didn't take the frame.")
+    await shown
+    expect(asked.map((a) => a.cmd)).toEqual(["set_live_output"])
+    expect(useOutputStore.getState().outputOpen).toBe(false)
+    expect(island.get().notice).toMatchObject({ title: "The room screen stays hidden" })
+    expect(island.get().notice?.action?.label).toBe("Retry")
   })
 })
 
@@ -214,6 +283,8 @@ describe("pressing Show again while a show is out", () => {
     const second = outputs.toggle("live")
     await flush()
     replies.get("set_live_output")!(undefined)
+    await flush()
+    answer()
     await flush()
     expect(asked.map((a) => a.cmd)).toEqual(["set_live_output", "show_live_output"])
     replies.get("show_live_output")!({ chosen: true, display: laptop, index: 0, on: laptop })

@@ -112,7 +112,13 @@ describe("the crash card", () => {
     useOutputStore.setState({ outputOpen: true })
     useBroadcastStore.setState({ program: { reference: "Romans 8:28", segments: [] } })
     island.setScreenLost([
-      { screen: "live", name: "Epson Projector", onScreen: "Romans 8:28", why: "missing" },
+      {
+        screen: "live",
+        name: "Epson Projector",
+        onScreen: "Romans 8:28",
+        kept: false,
+        why: "missing",
+      },
     ])
     try {
       crash()
@@ -136,7 +142,9 @@ describe("the crash card", () => {
     ],
   ])("says why it can't vouch for the room screen when it is %s", (why, line) => {
     useOutputStore.setState({ outputOpen: true })
-    island.setScreenLost([{ screen: "live", name: "Epson Projector", onScreen: null, why }])
+    island.setScreenLost([
+      { screen: "live", name: "Epson Projector", onScreen: null, kept: false, why },
+    ])
     try {
       crash()
       expect(host.textContent).toContain(line)

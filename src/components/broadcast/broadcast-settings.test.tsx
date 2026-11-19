@@ -81,7 +81,7 @@ const roomPicker = () =>
 describe("the Screens dialog", () => {
   it("shows a lost display as not found, not the one in its old place", async () => {
     island.setScreenLost([
-      { screen: "live", name: "Epson Projector", onScreen: null, why: "missing" },
+      { screen: "live", name: "Epson Projector", onScreen: null, kept: false, why: "missing" },
     ])
     await openScreens()
     expect(roomPicker().textContent).toContain("Epson Projector not found")

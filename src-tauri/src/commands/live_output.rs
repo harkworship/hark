@@ -247,6 +247,9 @@ pub struct Shown {
     /// The show read the window's display back. False until the read-back
     /// ends, so a control window that reloads during it isn't warned.
     checked: bool,
+    /// The read-back is still running. A control window that reloads then
+    /// asks again once it ends, rather than take the show as unchecked.
+    pending: bool,
     /// The display the window reported after the move. None until the
     /// read-back ends, when there was none, or when the system never says.
     on: Option<Display>,
@@ -258,6 +261,7 @@ fn confirm_shown(slot: &mut Option<Shown>, sent: &Display, on: Option<Display>, 
     if let Some(shown) = slot.as_mut().filter(|s| &s.display == sent) {
         shown.on = on;
         shown.checked = checked;
+        shown.pending = false;
     }
 }
 
@@ -508,6 +512,7 @@ fn show_fullscreen_window(
             display,
             chosen,
             checked: false,
+            pending: confirm,
             on: None,
         });
     }
@@ -902,6 +907,7 @@ mod tests {
             display: d.clone(),
             chosen: true,
             checked: true,
+            pending: false,
             on,
         }
     }
@@ -933,11 +939,14 @@ mod tests {
         // still reports the laptop.
         let laptop = display(Some("Built-in"), 0);
         let projector = display(Some("Epson"), 1920);
-        // While the read-back runs, the show isn't checked yet.
+        // While the read-back runs, the show isn't checked yet, and says
+        // the check is still to come.
         let mut slot = Some(Shown {
             checked: false,
+            pending: true,
             ..shown(&projector, None)
         });
+        assert_eq!(serde_json::to_value(&slot).unwrap()["pending"], true);
         confirm_shown(&mut slot, &projector, Some(laptop.clone()), true);
         assert_eq!(slot, Some(shown(&projector, Some(laptop))));
         // The control window reads both, under these names.

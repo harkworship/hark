@@ -109,18 +109,18 @@ export function hideSelf(screen: Screen) {
 export function followState<T>(
   event: string,
   command: string,
-  apply: (value: T | null) => void,
+  apply: (value: T | null, changed: boolean) => void,
 ): () => void {
   let heard = false
   let disposed = false
   const unlisten = listen<T>(event, (e) => {
     heard = true
-    apply(e.payload ?? null)
+    apply(e.payload ?? null, true)
   })
   unlisten
     .then(() => invoke<T | null>(command))
     .then((value) => {
-      if (!heard && !disposed) apply(value ?? null)
+      if (!heard && !disposed) apply(value ?? null, false)
     })
     .catch(() => {})
   return () => {

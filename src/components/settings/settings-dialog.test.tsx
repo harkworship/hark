@@ -220,7 +220,9 @@ describe("Help", () => {
 
   it("holds the tour back while the island has a warning, and says why", () => {
     act(() =>
-      island.setScreenLost([{ screen: "live", name: "Projector", onScreen: null, why: "missing" }]),
+      island.setScreenLost([
+        { screen: "live", name: "Projector", onScreen: null, kept: false, why: "missing" },
+      ]),
     )
     open("help")
     expect(button("Start tour").disabled).toBe(true)

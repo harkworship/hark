@@ -35,7 +35,7 @@ describe("followState", () => {
 
     answer("snapshot")
     await settle()
-    expect(apply).toHaveBeenCalledWith("snapshot")
+    expect(apply).toHaveBeenCalledWith("snapshot", false)
   })
 
   it("ignores a snapshot that lands after a newer change", async () => {
@@ -46,7 +46,7 @@ describe("followState", () => {
     fire("newer")
     answer("older")
     await settle()
-    expect(apply.mock.calls).toEqual([["newer"]])
+    expect(apply.mock.calls).toEqual([["newer", true]])
   })
 
   it("applies nothing once disposed", async () => {

@@ -275,7 +275,9 @@ describe("the tour", () => {
     const { from } = startFrom("Settings")
     key("ArrowRight")
     act(() =>
-      island.setScreenLost([{ screen: "live", name: "Projector", onScreen: null, why: "missing" }]),
+      island.setScreenLost([
+        { screen: "live", name: "Projector", onScreen: null, kept: false, why: "missing" },
+      ]),
     )
     expect(card()).toBeNull()
     expect(useTour.getState().steps).toBeNull()
@@ -290,7 +292,9 @@ describe("the tour", () => {
 
   it("won't start while the island has a warning", () => {
     act(() =>
-      island.setScreenLost([{ screen: "live", name: "Projector", onScreen: null, why: "missing" }]),
+      island.setScreenLost([
+        { screen: "live", name: "Projector", onScreen: null, kept: false, why: "missing" },
+      ]),
     )
     const { started } = startFrom("Settings")
     expect(started).toBe(false)
@@ -389,7 +393,9 @@ describe("the tour and the operator keys", () => {
   it("never Takes after an automatic end when the tour was started by keyboard", () => {
     act(() => void tour.start(settings(), true))
     act(() =>
-      island.setScreenLost([{ screen: "live", name: "Projector", onScreen: null, why: "missing" }]),
+      island.setScreenLost([
+        { screen: "live", name: "Projector", onScreen: null, kept: false, why: "missing" },
+      ]),
     )
     expect(useTour.getState().steps).toBeNull()
     expect(document.activeElement).toBe(settings())

@@ -23,6 +23,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import type { MediaItem } from "@/types/media"
+import type { Slide } from "@/types"
 import { LiveOutputView } from "./live-output-view"
 
 const images = () => [...document.querySelectorAll("img")].map((i) => i.getAttribute("src")!)
@@ -57,6 +58,19 @@ let root: Root
 
 beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  // Slides lay out at the room window's size.
+  globalThis.ResizeObserver ??= class {
+    report: ResizeObserverCallback
+    constructor(report: ResizeObserverCallback) {
+      this.report = report
+    }
+    observe() {
+      const contentRect = { width: 1920, height: 1080 } as DOMRectReadOnly
+      this.report([{ contentRect } as ResizeObserverEntry], this as unknown as ResizeObserver)
+    }
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver
 })
 
 beforeEach(async () => {
@@ -126,5 +140,57 @@ describe("a cut while a video is on air", () => {
     expect(document.querySelectorAll("video")).toHaveLength(1)
     expect(videoEl()).not.toBe(before)
     expect(videoEl()?.getAttribute("src")).toBe("next.mp4")
+  })
+})
+
+describe("a cut on a slide over a video background", () => {
+  const videoEl = () => document.querySelector("video")
+  /** A slide with a video background and one picture in front of it. */
+  const slide = (picture: string): Slide => ({
+    id: picture,
+    background: {
+      type: "video",
+      color: "#000",
+      video: { src: "loop.mp4", fit: "cover", loop: true, mute: true },
+    },
+    elements: [
+      {
+        id: picture,
+        type: "image",
+        src: `${picture}.png`,
+        fit: "cover",
+        x: 0,
+        y: 0,
+        w: 1920,
+        h: 1080,
+        rotation: 0,
+        opacity: 1,
+        zIndex: 1,
+      },
+    ],
+  })
+  beforeEach(() => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue()
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
+  })
+
+  it("puts up a new foreground at once over the same background", () => {
+    push({ slide: slide("one"), backgroundKey: "loop", foregroundKey: "one" })
+    expect(images()).toEqual(["one.png"])
+
+    push({ slide: slide("two"), backgroundKey: "loop", foregroundKey: "two", cut: 11 })
+    // A crossfade would keep the old picture going out. A cut drops it.
+    expect(images()).toEqual(["two.png"])
+    expect(emitted).toEqual([{ event: "live-output-applied", payload: 11, images: ["two.png"] }])
+  })
+
+  it("keeps the background video when the cut brings the same frame", () => {
+    push({ slide: slide("one"), backgroundKey: "loop", foregroundKey: "one" })
+    const before = videoEl()
+    expect(before).not.toBeNull()
+
+    push({ slide: slide("one"), backgroundKey: "loop", foregroundKey: "one", cut: 12 })
+    expect(videoEl()).toBe(before)
+    expect(images()).toEqual(["one.png"])
   })
 })

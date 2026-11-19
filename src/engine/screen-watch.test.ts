@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { monitors, show, follow, success, error } = vi.hoisted(() => ({
+const { monitors, held, show, follow, success, error } = vi.hoisted(() => ({
   monitors: { list: [] as unknown[] },
+  /** The frame the backend holds: Program, as last sent, unless a test says. */
+  held: { keys: JSON.stringify(["__black__", null]), kept: false },
   show: vi.fn<(screen: string, display?: unknown) => Promise<unknown>>(),
   follow: vi.fn(),
   success: vi.fn(),
@@ -20,7 +22,11 @@ vi.mock("@tauri-apps/api/window", () => ({
   availableMonitors: () => Promise.resolve(monitors.list),
   primaryMonitor: () => Promise.resolve(monitors.list[0] ?? null),
 }))
-vi.mock("./outputs", () => ({ outputs: { show, follow } }))
+vi.mock("./outputs", () => ({
+  outputs: { show, follow },
+  heldFrame: () => held,
+  frameKeys: (b?: string, f?: string | null) => JSON.stringify([b ?? "__black__", f ?? null]),
+}))
 vi.mock("./notify", () => ({ notify: { success, error } }))
 
 import { isOwnName, type Display } from "@/lib/screens"
@@ -81,6 +87,8 @@ function placed(screen: string, want?: unknown) {
 let stop: () => void
 
 beforeEach(() => {
+  held.keys = JSON.stringify(["__black__", null])
+  held.kept = false
   vi.useFakeTimers()
   island.reset()
   show.mockReset()
@@ -129,6 +137,7 @@ describe("screen watch", () => {
       screen: "live",
       name: "Epson Projector",
       onScreen: "Psalm 23:1",
+      kept: false,
       why: "missing",
       open: true,
     })
@@ -151,6 +160,7 @@ describe("screen watch", () => {
     const TV = display("Samsung TV", 3840)
     monitors.list = [LAPTOP, PROJECTOR, TV]
     useBroadcastStore.setState({ program: null })
+    held.kept = true
     useOutputStore.setState({
       stageMonitorIndex: 2,
       retainedOnAir: false,
@@ -163,9 +173,9 @@ describe("screen watch", () => {
     expect(island.get().screenLost?.screens.map((l) => l.onScreen)).toEqual([null, null])
 
     useOutputStore.setState({ retainedOnAir: true, retainedTitle: "John 3:16" })
-    expect(island.get().screenLost?.screens.map((l) => [l.screen, l.onScreen])).toEqual([
-      ["live", "John 3:16"],
-      ["stage", "John 3:16"],
+    expect(island.get().screenLost?.screens.map((l) => [l.screen, l.onScreen, l.kept])).toEqual([
+      ["live", "John 3:16", true],
+      ["stage", "John 3:16", true],
     ])
   })
 

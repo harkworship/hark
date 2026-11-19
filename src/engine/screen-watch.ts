@@ -5,7 +5,7 @@ import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { island, type LostScreen, type LostWhy } from "./island"
 import { notify } from "./notify"
-import { outputs } from "./outputs"
+import { frameKeys, heldFrame, outputs } from "./outputs"
 
 /**
  * Notices when the display under an open screen window goes away, such as a
@@ -49,8 +49,10 @@ interface Watched {
   why: LostWhy
   /** Moving the window back failed, so the watch waits for the operator. */
   failed: boolean
-  /** What On screen held when the loss was noticed. */
+  /** What the backend last took for the room screen when the loss was noticed. */
   onScreen: string | null
+  /** That was the frame the room kept from before this window loaded. */
+  kept: boolean
 }
 
 function sizeOf(m: Display): string {
@@ -120,6 +122,7 @@ function watch(monitors: Display[], m: Display, index: number, keep: boolean): W
     why: "missing",
     failed: false,
     onScreen: null,
+    kept: false,
   }
 }
 
@@ -145,13 +148,31 @@ export function findDisplay(
 }
 
 /**
- * What is on air, said the way the island's on-air pill says it. After this
- * window reloads, Program is empty while the room keeps the backend's frame,
- * so that frame names it.
+ * The frame the backend last took for the room screen, said the way the
+ * island's on-air pill says it. A Take the backend refused changed Program
+ * but not that frame. With `kept`, it is the frame the room kept from before
+ * this window loaded, which is up on the room screen.
  */
-export function onAirTitle(): string | null {
+export function lastSent(): { title: string | null; kept: boolean } {
+  const held = heldFrame()
+  if (held.kept) return { title: keptTitle(), kept: true }
   const s = useBroadcastStore.getState()
-  if (!isOnAir(s)) return keptTitle()
+  const sent = held.keys === frameKeys(s.programBackgroundKey, s.programForegroundKey)
+  return {
+    title: isOnAir(s) && sent ? programTitle() : useOutputStore.getState().retainedTitle,
+    kept: false,
+  }
+}
+
+/** What the island's card names as on screen when a loss is noticed. */
+function noticed(): Pick<Watched, "onScreen" | "kept"> {
+  const { title, kept } = lastSent()
+  return { onScreen: title, kept }
+}
+
+/** What Program shows, said the way the island's on-air pill says it. */
+function programTitle(): string {
+  const s = useBroadcastStore.getState()
   if (s.programCountdown) return "Countdown"
   const named = s.program?.reference ?? s.programMedia?.name
   if (named) return named
@@ -161,7 +182,7 @@ export function onAirTitle(): string | null {
   return item?.title ?? "A slide"
 }
 
-/** What the frame the room kept shows, while Program here is empty. */
+/** What the frame the room kept shows, while the room screen is up. */
 function keptTitle(): string | null {
   const out = useOutputStore.getState()
   return roomShowsRetained(out) ? out.retainedTitle : null
@@ -394,7 +415,9 @@ export function startScreenWatch(): () => void {
     const lost: LostScreen[] = []
     for (const screen of SCREENS) {
       const w = watched[screen]
-      if (w?.lost) lost.push({ screen, name: w.label, onScreen: w.onScreen, why: w.why })
+      if (w?.lost) {
+        lost.push({ screen, name: w.label, onScreen: w.onScreen, kept: w.kept, why: w.why })
+      }
     }
     island.setScreenLost(lost)
   }
@@ -509,19 +532,25 @@ export function startScreenWatch(): () => void {
               isChoice(screen, monitors, at),
             )
             watched[screen] = fresh
+            // A choice whose name was shared at the pick is never found by
+            // that name, even with only one of the two connected now.
+            const was = chosenDisplay(screen)
+            if (was && !was.nameUnique && sameDisplay(was, now)) {
+              fresh.twins = Math.max(fresh.twins, 2)
+            }
             countTwins(monitors, fresh, twinsSeen)
             if (shown && at === -1) {
               // Its display went before the watch saw it, as when the
               // projector is unplugged while this window reloads.
               fresh.lost = true
-              fresh.onScreen = onAirTitle()
+              Object.assign(fresh, noticed())
             } else if (shown && useOutputStore.getState().shownAs[screen].unconfirmed) {
               // The backend sent it there but read it back elsewhere, before
               // this window reloaded. Try again sends it there once more.
               fresh.lost = true
               fresh.failed = true
               fresh.why = "unconfirmed"
-              fresh.onScreen = onAirTitle()
+              Object.assign(fresh, noticed())
             } else if (shown) {
               outputs.follow(screen, now)
               // Keep the display it went to, which also names the display
@@ -539,7 +568,7 @@ export function startScreenWatch(): () => void {
           // Still at its place under its name, so a look-alike went and the
           // watch can't tell which.
           const unsure = monitors.some((m) => m.name === w.name && placeOf(m) === w.place)
-          if (!w.lost) w.onScreen = onAirTitle()
+          if (!w.lost) Object.assign(w, noticed())
           w.lost = true
           w.failed = false
           w.why = unsure ? "unsure" : "missing"
@@ -583,13 +612,25 @@ export function startScreenWatch(): () => void {
       if (s.stageMonitorIndex !== prev.stageMonitorIndex && s.stageOpen) void move("stage")
     }
     if (s.outputOpen !== prev.outputOpen || s.stageOpen !== prev.stageOpen) follow()
+    // A read-back that was still running when this window reloaded ended
+    // with the window on another display.
+    for (const screen of SCREENS) {
+      const w = watched[screen]
+      if (!s.shownAs[screen].unconfirmed || prev.shownAs[screen].unconfirmed) continue
+      if (!w || w.lost || moving.has(screen)) continue
+      w.lost = true
+      w.failed = true
+      w.why = "unconfirmed"
+      Object.assign(w, noticed())
+      publish()
+    }
     // After a reload, the room's kept frame can arrive after the watch saw
     // a loss. It was on screen then too, on the room and the stage alike.
-    if (s.retainedTitle !== prev.retainedTitle && !isOnAir(useBroadcastStore.getState())) {
+    if (s.retainedTitle !== prev.retainedTitle && heldFrame().kept) {
       const title = keptTitle()
       const late = SCREENS.flatMap((screen) => {
         const w = watched[screen]
-        return title && w?.lost && w.onScreen === null ? [w] : []
+        return title && w?.lost && w.kept && w.onScreen === null ? [w] : []
       })
       for (const w of late) w.onScreen = title
       if (late.length) publish()

@@ -17,6 +17,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { LevelMeter } from "@/components/ui/level-meter"
 import { activeDesk, desks, useDesks } from "@/desks/store"
+import { keepFocus } from "@/engine/keymap"
 import { elapsed, HEARD_MS, island, useIsland, type LostScreen, type Notice } from "@/engine/island"
 import { retryScreen } from "@/engine/screen-watch"
 import { transcription } from "@/engine/transcription"
@@ -437,13 +438,26 @@ function ScreenLostCard() {
           <TvIcon />
           Choose screen
         </Button>
-        <Button variant="secondary" onClick={island.toggleScreenLost}>
+        <Button variant="secondary" onClick={(e) => hideLostDetails(e.currentTarget)}>
           <ChevronUpIcon />
           Hide details
         </Button>
       </div>
     </div>
   )
+}
+
+/**
+ * Hide the lost-screen card. Its Hide details button goes with it, so focus
+ * moves to the lost pill that stays. Without this it drops to the page,
+ * where the next Space is Take.
+ */
+function hideLostDetails(from: HTMLElement) {
+  const pill = from
+    .closest('[data-slot="island"]')
+    ?.querySelector<HTMLElement>("button[aria-expanded]")
+  if (pill) keepFocus(pill, from)
+  island.toggleScreenLost()
 }
 
 /** What the card says about one screen, by why it is in trouble. */
@@ -500,7 +514,9 @@ function LostPart({ lost }: { lost: LostScreen }) {
                 <span className="h-0.5 w-3/4 rounded-full bg-text-3" />
               </span>
               <span className="flex min-w-0 flex-col leading-tight">
-                <span className="text-xs text-text-2">On screen when Hark noticed</span>
+                <span className="text-xs text-text-2">
+                  {lost.kept ? "On screen when Hark noticed" : "Last sent"}
+                </span>
                 <span className="truncate text-sm font-semibold" title={lost.onScreen}>
                   {lost.onScreen}
                 </span>

@@ -6,9 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
  * real app does. The fake backend places windows as the Rust show command
  * does: on the named display, or on the index when none is named.
  */
-const { backend, disk, invoke } = vi.hoisted(() => {
+const { backend, disk, invoke, heard } = vi.hoisted(() => {
   const backend = { list: [] as unknown[] }
   const disk = new Map<string, unknown>()
+  const heard = new Map<string, (e: { payload: unknown }) => void>()
   type D = { name: string | null; position: { x: number }; size: { width: number } }
   const key = (d: D) => `${d.name}@${d.position.x} ${d.size.width}`
   type Args = { monitorIndex: number; display: D | null; confirm: boolean }
@@ -28,14 +29,26 @@ const { backend, disk, invoke } = vi.hoisted(() => {
     if (cmd === "live_output_is_open" || cmd === "stage_display_is_open") {
       return Promise.resolve(false)
     }
+    if (cmd === "set_live_output") {
+      // The room window answers a push with a cut once it puts it up.
+      const { cut } = (args as unknown as { payload: { cut?: number } }).payload
+      if (cut !== undefined) {
+        void Promise.resolve().then(() => heard.get("live-output-applied")?.({ payload: cut }))
+      }
+    }
     return Promise.resolve(null)
   })
-  return { backend, disk, invoke }
+  return { backend, disk, invoke, heard }
 })
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(() => Promise.resolve(() => {})),
+  listen: vi.fn((event: string, handler: (e: { payload: unknown }) => void) => {
+    heard.set(event, handler)
+    return Promise.resolve(() => {
+      if (heard.get(event) === handler) heard.delete(event)
+    })
+  }),
   emit: vi.fn(() => Promise.resolve()),
 }))
 vi.mock("@tauri-apps/plugin-store", () => {

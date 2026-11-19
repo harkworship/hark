@@ -66,6 +66,11 @@ export interface LostScreen {
    * tell what the display itself shows.
    */
   onScreen: string | null
+  /**
+   * `onScreen` is the frame the room kept from before Hark loaded, which is
+   * up on the room screen. Otherwise it is the last frame Hark sent.
+   */
+  kept: boolean
   why: LostWhy
 }
 
@@ -221,7 +226,7 @@ export const island = {
     // The watch reports the same losses every few seconds. Leave them as they
     // are, so nothing re-renders and the operator's choice to hide them stays.
     // What was on screen can arrive late, after a reload, so it counts.
-    const key = (x: LostScreen) => `${x.screen} ${x.name} ${x.why} ${x.onScreen}`
+    const key = (x: LostScreen) => `${x.screen} ${x.name} ${x.why} ${x.kept} ${x.onScreen}`
     const before = new Set(was?.screens.map(key))
     if (before.size === screens.length && screens.every((x) => before.has(key(x)))) return
     // Only a screen fixed or closed keeps Hide details. Anything new opens the card.
