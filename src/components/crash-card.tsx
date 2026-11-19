@@ -10,7 +10,7 @@ import {
   TriangleAlertIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { island } from "@/engine/island"
+import { island, type LostScreen } from "@/engine/island"
 import { crashDetails } from "@/lib/crash"
 import { cn } from "@/lib/utils"
 import { useOutputStore } from "@/stores/output-store"
@@ -25,9 +25,24 @@ function whatStillRuns() {
   const lost = island.get().screenLost
   return {
     screenOpen: useOutputStore.getState().outputOpen,
-    lost: lost?.screens.find((l) => l.screen === "live")?.name ?? null,
+    lost: lost?.screens.find((l) => l.screen === "live") ?? null,
     listening: useTranscriptStore.getState().isTranscribing,
   }
+}
+
+/**
+ * Why Hark can't vouch for the room screen, said the way the island said it.
+ * When one of two look-alike displays went, the one left may be the room's.
+ */
+function lostLine({ name, why }: Pick<LostScreen, "name" | "why">): string {
+  const sees = "so Hark can't tell what the room sees."
+  if (why === "unsure") {
+    return `One of the two ${name} displays went before this, and they look the same, ${sees}`
+  }
+  if (why === "unconfirmed") {
+    return `Hark couldn't confirm the room screen was on ${name} before this, ${sees}`
+  }
+  return `${name} was disconnected before this, ${sees}`
 }
 
 /**
@@ -84,9 +99,7 @@ export function CrashCard({
         <ul className="flex flex-col gap-4 rounded-tile bg-control p-5">
           {still.screenOpen && (
             <Fact icon={MonitorIcon} title="Room screens">
-              {still.lost
-                ? `${still.lost} was disconnected before this, so Hark can't tell what the room sees. `
-                : ""}
+              {still.lost ? `${lostLine(still.lost)} ` : ""}
               They run separately, so this did not reach them.
             </Fact>
           )}

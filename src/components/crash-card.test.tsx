@@ -125,6 +125,27 @@ describe("the crash card", () => {
     }
   })
 
+  it.each([
+    [
+      "unsure" as const,
+      "One of the two Epson Projector displays went before this, and they look the same, so Hark can't tell what the room sees.",
+    ],
+    [
+      "unconfirmed" as const,
+      "Hark couldn't confirm the room screen was on Epson Projector before this, so Hark can't tell what the room sees.",
+    ],
+  ])("says why it can't vouch for the room screen when it is %s", (why, line) => {
+    useOutputStore.setState({ outputOpen: true })
+    island.setScreenLost([{ screen: "live", name: "Epson Projector", onScreen: null, why }])
+    try {
+      crash()
+      expect(host.textContent).toContain(line)
+      expect(host.textContent).not.toContain("was disconnected")
+    } finally {
+      island.reset()
+    }
+  })
+
   it("copies the error, stack, version and OS", async () => {
     crash()
     await act(async () => button("Copy details")!.click())
