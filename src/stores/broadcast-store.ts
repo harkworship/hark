@@ -165,9 +165,23 @@ let takenMedia: string | null = null
 /** Counts each new clip or image sent to the output. Sent with the frame. */
 let mediaTake = 0
 
+/**
+ * The seek token the output's player must not apply when it mounts: one that
+ * came with the media from an earlier take, or one a restart has replaced.
+ */
+let staleSeek: number | undefined
+/** The restart token last sent, to spot a restart. */
+let sentRestart: number | undefined
+
 /** The take number of the media now on the output. */
 export function currentMediaTake(): number {
   return mediaTake
+}
+
+/** The media as the output gets it, without a seek that is not this take's. */
+function outputMedia(media: MediaItem | null): MediaItem | null {
+  if (!media || media.seekToken === undefined || media.seekToken !== staleSeek) return media
+  return { ...media, seekToken: undefined, seekTime: undefined }
 }
 
 /** Push the live frame (content, transition keys, build cursor) to Rust, which owns it and forwards it to the live-output window. */
@@ -186,12 +200,17 @@ function pushToOutput(
   if (key !== takenMedia) {
     takenMedia = key
     if (key) mediaTake++
+    staleSeek = media?.seekToken
+    sentRestart = media?.restartToken
+  } else if (media && media.restartToken !== sentRestart) {
+    sentRestart = media.restartToken
+    staleSeek = media.seekToken
   }
   void invoke("set_live_output", {
     payload: {
       theme,
       verse,
-      media,
+      media: outputMedia(media),
       mediaTake,
       slide,
       countdown,

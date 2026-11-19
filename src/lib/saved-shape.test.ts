@@ -37,6 +37,19 @@ describe("saved shape checks", () => {
     expect(isBroadcastTheme(withStops([{ position: 0 }]))).toBe(false)
   })
 
+  it("rejects a theme gradient with no stops or no angle", () => {
+    const theme = structuredClone(BUILTIN_THEMES[0])
+    const withGradient = (gradient: unknown) => ({
+      ...theme,
+      background: { ...theme.background, type: "gradient", gradient },
+    })
+    expect(isBroadcastTheme(withGradient({ type: "linear", angle: 90, stops: [] }))).toBe(true)
+    expect(isBroadcastTheme(withGradient(null))).toBe(true)
+    expect(isBroadcastTheme(withGradient({ type: "linear", angle: 90 }))).toBe(false)
+    expect(isBroadcastTheme(withGradient({ type: "linear", angle: "90", stops: [] }))).toBe(false)
+    expect(isBroadcastTheme(withGradient({ type: "radial", stops: [] }))).toBe(false)
+  })
+
   it("rejects a deck with a gradient stop the shape view cannot read", () => {
     const deck = structuredClone(SAMPLE_PRESENTATION) as Presentation
     const withStops = (stops: unknown[]) => ({

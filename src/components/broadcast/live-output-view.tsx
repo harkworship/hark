@@ -8,8 +8,14 @@ import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
 import { buildStartDelaySeconds } from "@/lib/transition"
 import { objectFitOf } from "@/types/media"
-import { loopFromStart, nativeLoop, reachedOut, seekToStart, trimStart } from "@/lib/media-trim"
-import { useVideoSync } from "@/hooks/use-video-sync"
+import {
+  loopFromStart,
+  nativeLoop,
+  reachedOut,
+  seekToStart,
+  syncVideo,
+  trimStart,
+} from "@/lib/media-trim"
 import { followState, hideSelf, MEDIA_STARTED, type MediaStarted } from "@/lib/screens"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { CountdownView } from "@/components/broadcast/countdown-view"
@@ -240,25 +246,48 @@ function BlackFrame() {
   return <div style={{ position: "absolute", inset: 0, background: "#000" }} />
 }
 
+/** Tell the main window this take of a clip has started, once per take. */
+function tellStarted(told: { current: number | null }, id: string, take: number | undefined) {
+  if (take === undefined || told.current === take) return
+  told.current = take
+  void emit<MediaStarted>(MEDIA_STARTED, { id, take }).catch(() => {})
+}
+
 /**
  * Fullscreen image or video layer. The media settings drive playback
  * imperatively. `paused` toggles playback and `restartToken` seeks to 0, so
  * the operator's controls steer the live video without remounting it.
  *
  * When a take of a clip first starts playing, it tells the main window, whose
- * copy of the clip waits for that to stay in step with the room.
+ * copy of the clip waits for that to stay in step with the room. A seek the
+ * operator made before this player mounted belongs to this take, so it is
+ * applied at mount.
+ *
+ * A clip taken again while its last take is still leaving comes back to this
+ * same player, which is still playing and so fires no new `playing` event. It
+ * goes back to the start and tells the main window at once.
  */
 function OutputMedia({ media, take }: { media: MediaItem; take?: number }) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const startedTake = useRef<number | null>(null)
+  const applied = useRef<ReturnType<typeof syncVideo> | null>(null)
+  const syncedTake = useRef(take)
 
-  const onPlaying = () => {
-    if (take === undefined || startedTake.current === take) return
-    startedTake.current = take
-    void emit<MediaStarted>(MEDIA_STARTED, { id: media.id, take }).catch(() => {})
-  }
+  const onPlaying = () => tellStarted(startedTake, media.id, take)
 
-  useVideoSync(videoRef, media, true)
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v) return
+    const retake = take !== syncedTake.current
+    const wasPlaying = !v.paused && !v.ended
+    if (retake) {
+      syncedTake.current = take
+      applied.current = null
+      v.currentTime = trimStart(media)
+    }
+    applied.current = syncVideo(v, media, applied.current, true, true)
+    if (retake && wasPlaying && !v.paused) tellStarted(startedTake, media.id, take)
+  }, [media, take])
 
   // Keep playback inside [inPoint, outPoint] and loop the trimmed segment by hand.
   const onTimeUpdate = () => {

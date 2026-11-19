@@ -421,9 +421,12 @@ export function SearchPanel() {
     const requestId = ++contextSearchRequestIdRef.current
     const isStale = () => requestId !== contextSearchRequestIdRef.current
 
+    // Rust reads the hits in this translation, so a Bible switch during the
+    // search cannot put another translation's text under this id.
     const hybridResults = await invoke<SemanticSearchResult[]>("semantic_search", {
       query,
       limit: 15,
+      translationId,
     }).catch(() => null)
 
     if (isStale()) return

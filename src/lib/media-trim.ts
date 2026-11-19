@@ -57,16 +57,23 @@ interface Applied {
  * Bring a mounted video in line with its media settings. Only fields that
  * changed since the last call act, so a volume change never re-seeks and a
  * pause never rewinds. Tokens present at mount were already handled by
- * whoever sent them, so they do not fire again.
+ * whoever sent them, so they do not fire again. The exception is
+ * `seekAtMount`: the output's player passes it because it can mount after a
+ * seek in the same take, and the main window never sends it a seek from an
+ * earlier take.
  */
 export function syncVideo(
   v: HTMLVideoElement,
   media: MediaItem,
   applied: Applied | null,
   withVolume: boolean,
+  seekAtMount = false,
 ): Applied {
   const first = applied === null
-  const prev = applied ?? { restartToken: media.restartToken, seekToken: media.seekToken }
+  const prev = applied ?? {
+    restartToken: media.restartToken,
+    seekToken: seekAtMount ? undefined : media.seekToken,
+  }
 
   if (first || media.paused !== prev.paused) {
     if (media.paused) v.pause()

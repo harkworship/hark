@@ -97,6 +97,13 @@ export const isPresentationTheme = (x: unknown): boolean =>
 const isFiniteNumber = (n: unknown) => typeof n === "number" && Number.isFinite(n)
 const isSize = (n: unknown) => isFiniteNumber(n) && (n as number) > 0
 
+/**
+ * A theme background gradient. Unlike a slide's, the theme renderer and the
+ * theme editor read its stops and angle with no fallback.
+ */
+const isThemeGradient = (g: unknown) =>
+  g === null || (isObject(g) && arrayOf(g.stops, isStop) && isFiniteNumber(g.angle))
+
 /** A media library entry as saved, before its display URL is made from `path`. */
 export const isSavedMedia = (x: unknown): boolean =>
   isObject(x) &&
@@ -114,7 +121,7 @@ export const isBroadcastTheme = (x: unknown): boolean =>
   isSize(x.resolution.width) &&
   isSize(x.resolution.height) &&
   isObject(x.background) &&
-  optional(x.background.gradient, isGradient) &&
+  optional(x.background.gradient, isThemeGradient) &&
   isObject(x.textBox) &&
   isObject(x.verseText) &&
   isObject(x.verseNumbers) &&

@@ -480,7 +480,7 @@ function drawBackground(
       }
 
       for (const stop of bg.gradient.stops) {
-        grad.addColorStop(stop.position / 100, stop.color)
+        grad.addColorStop(Math.min(1, Math.max(0, stop.position / 100)), stop.color)
       }
 
       ctx.fillStyle = grad

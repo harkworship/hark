@@ -31,9 +31,10 @@ import type { TransitionSpec } from "@/types/transition"
  * The output window mounts its own player when the new frame enters, which
  * can be seconds after the take. So while the output is open, a new clip waits
  * here on its start frame until the output says its player has started. Both
- * then play from the start and end together, so "next" or "black" runs when
- * the room has seen the whole clip. With no output open there is nothing to
- * wait for and the clip plays at once.
+ * then play from the same point, the start or a seek the operator made while
+ * it waited, and end together, so "next" or "black" runs when the room has
+ * seen the whole clip. With no output open there is nothing to wait for and
+ * the clip plays at once.
  */
 
 /**

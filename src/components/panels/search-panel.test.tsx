@@ -35,7 +35,11 @@ let release: () => void = () => {}
 let holdTranslation: number | null = null
 let held: Array<() => void> = []
 // The Context tab's search hits, each with text from the translation searched.
+// Like Rust, that is the id the panel sent, or the active one without it.
 let semanticHits = false
+// With holdSemantic set, the next semantic_search reply waits for releaseSemantic().
+let holdSemantic = false
+let releaseSemantic: () => void = () => {}
 const releaseTranslation = () => {
   holdTranslation = null
   held.forEach((reply) => reply())
@@ -55,13 +59,13 @@ vi.mock("@tauri-apps/api/core", () => ({
         release = () => resolve(verses)
       })
     }
-    if (cmd === "semantic_search")
-      return Promise.resolve(
+    if (cmd === "semantic_search") {
+      const reply = () =>
         semanticHits
           ? [
               {
                 verse_ref: "John 3:16",
-                verse_text: `God so loved, in ${useBibleStore.getState().activeTranslationId}`,
+                verse_text: `God so loved, in ${args?.translationId ?? useBibleStore.getState().activeTranslationId}`,
                 book_name: "John",
                 book_number: 43,
                 chapter: 3,
@@ -69,8 +73,13 @@ vi.mock("@tauri-apps/api/core", () => ({
                 similarity: 0.9,
               },
             ]
-          : null,
-      )
+          : null
+      if (!holdSemantic) return Promise.resolve(reply())
+      holdSemantic = false
+      return new Promise((resolve) => {
+        releaseSemantic = () => resolve(reply())
+      })
+    }
     if (cmd === "list_translations") return Promise.resolve([])
     return Promise.resolve(null)
   },
@@ -139,6 +148,7 @@ describe("Bible panel navigation", () => {
     holdTranslation = null
     held = []
     semanticHits = false
+    holdSemantic = false
     useBibleStore.setState({
       activeTranslationId: 1,
       selectedVerse: null,
@@ -510,6 +520,40 @@ describe("Bible panel navigation", () => {
     expect(useBibleStore.getState().selectedVerse).toMatchObject({
       translation_id: 2,
       text: "God so loved, in 2",
+    })
+  })
+
+  it("files Context hits under the translation their text is in", async () => {
+    semanticHits = true
+    holdSemantic = true
+    const contextTab = [...document.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Context search"),
+    )!
+    act(() => contextTab.click())
+    const search = document.querySelector<HTMLInputElement>(
+      'input[placeholder="Search verse text..."]',
+    )!
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+    act(() => {
+      setValue.call(search, "so loved")
+      search.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    await act(() => new Promise<void>((r) => setTimeout(r, 300)))
+
+    // The search in translation 1 is running when a spoken switch makes 2
+    // active. The reply lands, then the operator switches back to 1 before
+    // the next search runs.
+    act(() => useBibleStore.getState().setActiveTranslation(2))
+    await act(async () => releaseSemantic())
+    act(() => useBibleStore.getState().setActiveTranslation(1))
+
+    const result = [...document.querySelectorAll<HTMLElement>("p")].find((p) =>
+      p.textContent?.startsWith("God so loved"),
+    )!.parentElement!
+    act(() => result.click())
+    expect(useBibleStore.getState().selectedVerse).toMatchObject({
+      translation_id: 1,
+      text: "God so loved, in 1",
     })
   })
 
