@@ -31,6 +31,9 @@ interface Status<T> {
 const MISSING_DEEPGRAM_KEY_MARKER = "No Deepgram API key"
 const NOT_RUNNING_ERROR = "Transcription is not running"
 
+/** The notice for a failed stop, taken down once a stop goes through. */
+const STOP_FAILED = "stop-failed"
+
 /**
  * Bumped by every start, stop and stt_ended from the current run. A start
  * reply that lands after the session already ended (or was stopped) must not
@@ -58,6 +61,17 @@ let device: string | null = null
  * reaches the backend after the session it replaces has stopped.
  */
 const stops = new Set<Promise<void>>()
+
+/**
+ * The newest session a stop was confirmed for, and the newest a stop failed
+ * for. A failed stop can leave the backend listening. A later confirmed stop
+ * covers every session before it.
+ */
+let stoppedThrough = -1
+let failedThrough = -1
+
+/** A stop failed and no later stop has been confirmed. */
+const unconfirmed = () => failedThrough > stoppedThrough
 
 /**
  * Every session Test mic started. Words heard in one can still arrive after
@@ -112,6 +126,12 @@ export const transcription = {
    */
   listening: () => useTranscriptStore.getState().isTranscribing || pending === session,
 
+  /**
+   * A stop failed, so the backend may still be listening. Nothing starts
+   * until a stop is confirmed. See `stopError` in the transcript store.
+   */
+  unconfirmed,
+
   /** The mic the current session opened, or is opening. Null is the system default. */
   device: () => device,
 
@@ -130,7 +150,8 @@ export const transcription = {
   /**
    * Stop listening. Hark stops counting it as listening right away, so the
    * backend's reply has nothing left to change. A later reply cannot undo a
-   * session started since.
+   * session started since. When the stop fails, the backend may still be
+   * listening, so `unconfirmed` holds until a stop goes through.
    */
   async stop(): Promise<void> {
     const transcript = useTranscriptStore.getState()
@@ -139,11 +160,15 @@ export const transcription = {
     // Sent first, so a mic check that starts when listening ends reaches the
     // backend after it.
     const reply = invoke("stop_transcription", { session: stopping }).then(
-      () => {},
+      () => confirmStop(stopping),
       (e: unknown) => {
-        if (String(e) !== NOT_RUNNING_ERROR) {
-          notify.error("Could not stop transcription", { detail: String(e) })
-        }
+        const msg = String(e)
+        // Nothing was running, so nothing is left listening.
+        if (msg === NOT_RUNNING_ERROR) return confirmStop(stopping)
+        failedThrough = Math.max(failedThrough, stopping)
+        if (!unconfirmed()) return
+        useTranscriptStore.setState({ stopError: msg })
+        notify.error("Hark couldn't stop listening", { detail: msg, id: STOP_FAILED })
       },
     )
     stops.add(reply)
@@ -156,9 +181,22 @@ export const transcription = {
   },
 }
 
+/** The backend stopped every session up to `stopped`. */
+function confirmStop(stopped: number): void {
+  stoppedThrough = Math.max(stoppedThrough, stopped)
+  if (unconfirmed()) return
+  useTranscriptStore.setState({ stopError: null })
+  island.clearNotice(STOP_FAILED)
+}
+
 /** Start a session, for the service or for Test mic. */
 async function begin(kind: "service" | "test" | "resume"): Promise<void> {
   const test = kind === "test"
+  // The backend may still be listening after a failed stop. Try stopping again first.
+  if (unconfirmed()) {
+    if (test) closeMicTest()
+    return
+  }
   if (transcription.listening()) {
     // A second click while one start is in flight would race it.
     if (test || !transcription.testOnly()) return
@@ -179,8 +217,13 @@ async function begin(kind: "service" | "test" | "resume"): Promise<void> {
   // A stop still out goes first. Otherwise this start could find the old
   // session still running. A stop or a newer start while it waits ends it.
   while (stops.size > 0) await Promise.all(stops)
-  if (id !== session) {
+  if (id !== session || unconfirmed()) {
     if (pending === id) pending = null
+    // The stop it waited for failed, so this start does not go out.
+    if (id === session) {
+      transcript.setConnectionStatus("disconnected")
+      if (test) closeMicTest()
+    }
     return
   }
 

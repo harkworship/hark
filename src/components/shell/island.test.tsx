@@ -3,13 +3,17 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
+const { invoke } = vi.hoisted(() => ({
+  invoke: vi.fn<(cmd: string) => Promise<unknown>>(() => Promise.resolve(null)),
+}))
+vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
 }))
 
 import { island } from "@/engine/island"
+import { transcription } from "@/engine/transcription"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { VerseRenderData } from "@/types"
@@ -62,6 +66,29 @@ describe("Island", () => {
     )
     expect(host.textContent).not.toContain("Listening")
     expect(button("Start listening")).toBeDefined()
+  })
+
+  it("says listening may still be on after a failed stop, and keeps focus on its retry", async () => {
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription" ? Promise.reject("IPC bridge closed") : Promise.resolve(null),
+    )
+    await act(() => transcription.stop())
+    expect(host.textContent).toContain("Listening may still be on")
+    expect(host.textContent).toContain("Hark couldn't stop listening")
+    expect(button("Start listening")).toBeUndefined()
+    const retry = button("Try stopping again")!
+    retry.focus()
+
+    // The retry goes through, and the same button now offers to start.
+    invoke.mockImplementation(() => Promise.resolve(null))
+    await act(async () => {
+      retry.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(host.textContent).not.toContain("Listening may still be on")
+    expect(host.textContent).not.toContain("couldn't stop listening")
+    expect(button("Start listening")).toBe(retry)
+    expect(document.activeElement).toBe(retry)
   })
 
   it("names what is on air, and what is held while the screens are blank", () => {

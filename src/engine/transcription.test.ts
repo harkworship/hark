@@ -172,10 +172,87 @@ describe("transcription.stop", () => {
 
     await transcription.stop()
 
-    expect(mockError).toHaveBeenCalledWith("Could not stop transcription", {
+    expect(mockError).toHaveBeenCalledWith("Hark couldn't stop listening", {
       detail: "Audio device disappeared",
+      id: "stop-failed",
     })
     expect(transcript.getState().isTranscribing).toBe(false)
+  })
+
+  it("keeps Start locked after a failed stop until a stop goes through", async () => {
+    mockInvoke.mockRejectedValue("IPC bridge closed")
+    const { transcript, transcription } = await load()
+    await transcription.start()
+    await transcription.stop()
+
+    expect(transcription.unconfirmed()).toBe(true)
+    expect(transcript.getState().stopError).toBe("IPC bridge closed")
+
+    // Start does nothing while the backend may still be listening.
+    mockInvoke.mockReset().mockResolvedValue(undefined)
+    await transcription.start()
+    await transcription.startTest()
+    expect(mockInvoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
+    expect(transcript.getState().connectionStatus).toBe("disconnected")
+
+    // Trying the stop again and having it go through unlocks Start.
+    await transcription.stop()
+    expect(transcription.unconfirmed()).toBe(false)
+    expect(transcript.getState().stopError).toBeNull()
+    await transcription.start()
+    expect(mockInvoke).toHaveBeenCalledWith("start_transcription", expect.anything())
+  })
+
+  it("counts a retry the backend says found nothing running as a confirmed stop", async () => {
+    mockInvoke.mockRejectedValue("IPC bridge closed")
+    const { transcript, transcription } = await load()
+    await transcription.stop()
+    expect(transcription.unconfirmed()).toBe(true)
+
+    mockInvoke.mockRejectedValue("Transcription is not running")
+    await transcription.stop()
+    expect(transcription.unconfirmed()).toBe(false)
+    expect(transcript.getState().stopError).toBeNull()
+  })
+
+  it("does not send a start that waited on a stop that then failed", async () => {
+    let fail: (e: string) => void = () => {}
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription"
+        ? new Promise((_, reject) => (fail = reject))
+        : Promise.resolve(undefined),
+    )
+    const { transcript, transcription } = await load()
+    const stopped = transcription.stop()
+    const started = transcription.start()
+    fail("IPC bridge closed")
+    await Promise.all([stopped, started])
+
+    expect(mockInvoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
+    expect(transcription.listening()).toBe(false)
+    expect(transcript.getState()).toMatchObject({
+      isTranscribing: false,
+      connectionStatus: "disconnected",
+      stopError: "IPC bridge closed",
+    })
+  })
+
+  it("stays unlocked when an older stop fails after a newer one went through", async () => {
+    let fail: (e: string) => void = () => {}
+    let stops = 0
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription" && ++stops === 1
+        ? new Promise((_, reject) => (fail = reject))
+        : Promise.resolve(undefined),
+    )
+    const { transcript, transcription } = await load()
+    const first = transcription.stop()
+    await transcription.stop()
+    fail("IPC bridge closed")
+    await first
+
+    expect(transcription.unconfirmed()).toBe(false)
+    expect(transcript.getState().stopError).toBeNull()
   })
 })
 
