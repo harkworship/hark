@@ -903,14 +903,16 @@ fn run_direct_detection(app: &AppHandle, live: &Live, transcript: &str) -> bool 
 /// before the emit. The cooldown belongs to one session: a lookup from a
 /// session that has stopped and been replaced returns without touching it.
 fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
-    use hark_detection::SongSpotter;
+    use super::song_detection::SessionSpotter;
 
     let t0 = std::time::Instant::now();
 
-    // 1. Spotting is pure and cheap, with its own mutex.
-    let spotter_state: State<'_, Mutex<SongSpotter>> = app.state();
+    // 1. Spotting is pure and cheap, with its own mutex. Like the cooldown, the
+    //    spotter belongs to one session, so a hymn word heard before Stop does
+    //    not pair with a number heard after the next start.
+    let spotter_state: State<'_, Mutex<SessionSpotter>> = app.state();
     let mut spotter = lock_or_recover(&spotter_state);
-    let queries = spotter.spot(transcript);
+    let queries = spotter.spot(live.session, transcript);
     drop(spotter);
     if queries.is_empty() {
         return;

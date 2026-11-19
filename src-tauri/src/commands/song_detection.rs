@@ -222,6 +222,52 @@ impl Default for SongCooldown {
     }
 }
 
+/// The hymn spotter for one transcription session. A hymn word heard just
+/// before Stop arms a hold for the number that follows, and that hold must not
+/// pair with a number heard in the next session. So a newer session starts
+/// with a fresh spotter, and a worker from an older one spots nothing.
+pub struct SessionSpotter {
+    session: u64,
+    spotter: hark_detection::SongSpotter,
+}
+
+impl SessionSpotter {
+    pub fn new() -> Self {
+        Self {
+            session: 0,
+            spotter: hark_detection::SongSpotter::new(),
+        }
+    }
+
+    /// Spot songs in a fragment heard in `session`.
+    pub fn spot(&mut self, session: u64, text: &str) -> Vec<hark_detection::SongQuery> {
+        self.spot_at(session, text, std::time::Instant::now())
+    }
+
+    /// [`Self::spot`] with an injected clock, for tests.
+    pub(crate) fn spot_at(
+        &mut self,
+        session: u64,
+        text: &str,
+        now: std::time::Instant,
+    ) -> Vec<hark_detection::SongQuery> {
+        if session > self.session {
+            *self = Self::new();
+            self.session = session;
+        }
+        if session != self.session {
+            return Vec::new();
+        }
+        self.spotter.spot_at(text, now)
+    }
+}
+
+impl Default for SessionSpotter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 // ── Resolver ─────────────────────────────────────────────────────────────────
 
 /// Resolve spotted queries against the hymnal DB. Every match comes back as a
@@ -590,6 +636,44 @@ mod tests {
             cd.recent.is_empty(),
             "pruned entries must be removed from the deque"
         );
+    }
+
+    // ── SessionSpotter ───────────────────────────────────────────────────────
+
+    fn hymn_numbers(queries: &[hark_detection::SongQuery]) -> Vec<i32> {
+        queries
+            .iter()
+            .filter_map(|q| match q {
+                hark_detection::SongQuery::HymnNumber { number, .. } => Some(*number),
+                hark_detection::SongQuery::Title(_) => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_new_session_does_not_finish_a_hymn_phrase_from_the_last_one() {
+        let mut spotter = SessionSpotter::new();
+        let clock = FakeClock::new();
+        assert!(hymn_numbers(&spotter.spot_at(1, "our opening hymn is", clock.at(0))).is_empty());
+        // Stop, start again, and "86" comes 5 s later in the new session.
+        assert!(hymn_numbers(&spotter.spot_at(2, "86", clock.at(5_000))).is_empty());
+    }
+
+    #[test]
+    fn a_session_finishes_its_own_hymn_phrase() {
+        let mut spotter = SessionSpotter::new();
+        let clock = FakeClock::new();
+        assert!(hymn_numbers(&spotter.spot_at(1, "our opening hymn is", clock.at(0))).is_empty());
+        assert_eq!(hymn_numbers(&spotter.spot_at(1, "86", clock.at(5_000))), vec![86]);
+    }
+
+    #[test]
+    fn an_older_session_neither_spots_nor_clears_the_current_hold() {
+        let mut spotter = SessionSpotter::new();
+        let clock = FakeClock::new();
+        spotter.spot_at(2, "our opening hymn is", clock.at(0));
+        assert!(spotter.spot_at(1, "hymn 12", clock.at(100)).is_empty());
+        assert_eq!(hymn_numbers(&spotter.spot_at(2, "86", clock.at(200))), vec![86]);
     }
 
     // ── DB integration tests ─────────────────────────────────────────────────
