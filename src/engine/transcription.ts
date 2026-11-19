@@ -58,6 +58,18 @@ export function onSession<T>(event: string, handler: (data: T) => void): () => v
 }
 
 /**
+ * Rust replies to a start or a stop with its active translation. A voice
+ * command's event that arrives after its session ended is dropped, so the
+ * picker takes the translation from the reply instead. A pick made while the
+ * reply was on its way is newer, and stays.
+ */
+function followTranslation(before: number, active: unknown): void {
+  const bible = useBibleStore.getState()
+  if (typeof active !== "number" || bible.activeTranslationId !== before) return
+  bible.setActiveTranslation(active)
+}
+
+/**
  * Start capture with the current settings. The reply only counts if no stop,
  * end or newer start came in meanwhile.
  */
@@ -68,8 +80,9 @@ async function open(): Promise<void> {
 
   const settings = useSettingsStore.getState()
   device = settings.audioDeviceId
+  const before = useBibleStore.getState().activeTranslationId
   try {
-    await invoke("start_transcription", {
+    const active = await invoke<number>("start_transcription", {
       apiKey: settings.sttProvider === "deepgram" ? (settings.deepgramApiKey ?? "") : "",
       deviceId: device,
       gain: settings.gain,
@@ -79,6 +92,7 @@ async function open(): Promise<void> {
       session: id,
     })
     if (id === session) {
+      followTranslation(before, active)
       transcript.setTranscribing(true)
       island.startService()
     }
@@ -101,8 +115,9 @@ async function open(): Promise<void> {
 async function close(): Promise<void> {
   const transcript = useTranscriptStore.getState()
   session++
+  const before = useBibleStore.getState().activeTranslationId
   try {
-    await invoke("stop_transcription")
+    followTranslation(before, await invoke<number>("stop_transcription"))
   } catch (e) {
     if (String(e) !== NOT_RUNNING_ERROR) {
       notify.error("Could not stop transcription", { detail: String(e) })
@@ -266,7 +281,8 @@ export function startTranscriptionEvents(): () => void {
     }),
 
     // "read in NIV", "switch to ESV". A command from a session already
-    // stopped, by a mic switch say, is dropped.
+    // stopped, by a mic switch say, is dropped here. The stop's reply carries
+    // the translation it switched to (see followTranslation).
     onSession<{ abbreviation: string; translation_id: number }>("translation_command", (data) =>
       useBibleStore.getState().setActiveTranslation(data.translation_id),
     ),

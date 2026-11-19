@@ -40,16 +40,23 @@ function DialogOverlay({
   )
 }
 
-/** The notice slot sits left of the close button, which takes the top 48 px on the right. */
-const CLEAR_OF_CLOSE = "top-2 left-2 w-[min(640px,calc(100%-72px))] translate-x-0"
+/**
+ * The notice slot is a row of its own at the end of the dialog, so it never
+ * covers the form. Its height is capped and it scrolls inside, so a pile of
+ * errors leaves the form in view. It sticks to the bottom of a dialog that
+ * scrolls.
+ */
+const NOTICE_ROW = "sticky bottom-0 max-h-36 shrink-0"
 
 function DialogContent({
   className,
   children,
   showCloseButton = true,
+  noticesClassName,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
+  noticesClassName?: string
 }) {
   return (
     <DialogPortal>
@@ -64,8 +71,8 @@ function DialogContent({
       >
         {children}
         {/* After the content, so opening the dialog never focuses a notice's
-            button. It floats over the top edge, clear of the close button. */}
-        <DialogNotices className={showCloseButton ? CLEAR_OF_CLOSE : "top-2"} />
+            button, and Tab reaches it in the order it is seen. */}
+        <DialogNotices className={cn(NOTICE_ROW, noticesClassName)} />
         {showCloseButton && (
           <DialogPrimitive.Close data-slot="dialog-close" asChild>
             <Button variant="ghost" className="absolute top-4 right-4" size="icon-sm">

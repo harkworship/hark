@@ -954,12 +954,15 @@ export function SettingsDialog({ triggerClassName }: { triggerClassName?: string
           <SettingsIcon />
         </Button>
       </DialogTrigger>
-      <DialogContent className="overflow-hidden p-0 md:max-h-[600px] md:max-w-[800px] lg:max-w-[900px]">
+      <DialogContent
+        className="flex flex-col gap-0 overflow-hidden p-0 md:h-[min(600px,calc(100dvh-2rem))] md:max-w-[800px] lg:max-w-[900px]"
+        noticesClassName="m-2"
+      >
         <DialogTitle className="sr-only">Settings</DialogTitle>
         <DialogDescription className="sr-only">
           Configure audio, display mode, and API keys.
         </DialogDescription>
-        <SidebarProvider className="items-start">
+        <SidebarProvider className="min-h-0 flex-1 items-start">
           <Sidebar collapsible="none" className="hidden md:flex">
             <div className="flex h-14 items-center border-r border-b border-border px-4">
               Settings
@@ -984,7 +987,7 @@ export function SettingsDialog({ triggerClassName }: { triggerClassName?: string
               </SidebarGroup>
             </SidebarContent>
           </Sidebar>
-          <main className="flex h-[580px] flex-1 flex-col overflow-hidden">
+          <main className="flex h-[580px] max-h-full flex-1 flex-col overflow-hidden">
             <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border">
               <div className="flex items-center gap-2 px-4">{sectionTitles[activeSection]}</div>
             </header>

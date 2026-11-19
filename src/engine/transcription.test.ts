@@ -261,24 +261,51 @@ describe("backend events", () => {
     )
   })
 
-  it("drops a voice translation command from the capture a mic switch stopped", async () => {
-    mockInvoke.mockResolvedValue(undefined)
+  it("follows a voice translation switch whose event a mic switch dropped", async () => {
+    // Rust's active translation, which the stop and start replies carry.
+    let active = 1
+    mockInvoke.mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "stop_transcription" || cmd === "start_transcription" ? active : null,
+      ),
+    )
     const { settings, transcription, startEvents } = await load()
     const { useBibleStore } = await import("@/stores/bible-store")
+    useBibleStore.setState({ activeTranslationId: 1 })
     startEvents()
     settings.setState({ audioDeviceId: "usb-1" })
     await transcription.start()
     const old = transcription.session()
 
+    // "read in NIV": Rust switches just before the mic switch stops the old capture.
+    active = 3
     settings.getState().setAudioDeviceId("usb-2")
     await vi.waitFor(() => expect(transcription.session()).not.toBe(old))
-    useBibleStore.setState({ activeTranslationId: 1 })
-
-    // "read in NIV", heard by the old capture and sent as the switch landed.
+    // Its event reaches the webview only after the switch, and is dropped.
     emit("translation_command", { abbreviation: "NIV", translation_id: 3 }, old)
-    expect(useBibleStore.getState().activeTranslationId).toBe(1)
-    emit("translation_command", { abbreviation: "NIV", translation_id: 3 })
-    expect(useBibleStore.getState().activeTranslationId).toBe(3)
+
+    await vi.waitFor(() =>
+      expect(mockInvoke).toHaveBeenLastCalledWith("start_transcription", expect.anything()),
+    )
+    await vi.waitFor(() => expect(useBibleStore.getState().activeTranslationId).toBe(3))
+  })
+
+  it("keeps a translation picked while a stop's reply was on its way", async () => {
+    let reply: (id: number) => void = () => {}
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription" ? new Promise<number>((r) => (reply = r)) : Promise.resolve(1),
+    )
+    const { transcription } = await load()
+    const { useBibleStore } = await import("@/stores/bible-store")
+    useBibleStore.setState({ activeTranslationId: 1 })
+    await transcription.start()
+
+    const stopping = transcription.stop()
+    // The operator picks ESV in Settings before the stop's reply lands.
+    useBibleStore.setState({ activeTranslationId: 5 })
+    reply(1)
+    await stopping
+    expect(useBibleStore.getState().activeTranslationId).toBe(5)
   })
 
   it("moves a start still in flight to a mic picked meanwhile", async () => {

@@ -104,4 +104,30 @@ describe("PresentationEditor", () => {
     expect(shown(naming)).toBe(true)
     expect(shown(editor)).toBe(false)
   })
+  it("keeps the theme name and buttons in view under several errors", () => {
+    act(() => usePresentationStore.getState().openNew())
+    act(() => button("Save as theme").click())
+    act(() => {
+      for (let n = 1; n <= 3; n++)
+        island.notify({ tone: "error", title: `Could not save ${n}`, detail: "Disk full" })
+    })
+
+    const naming = [...document.querySelectorAll('[data-slot="dialog-content"]')].find((d) =>
+      d.textContent?.includes("Save theme"),
+    )!
+    const slot = naming.querySelector<HTMLElement>('[data-slot="dialog-notices"]')!
+    expect(slot.querySelectorAll('[data-slot="notice"]')).toHaveLength(3)
+    const classes = slot.className.split(/\s+/)
+    // A row in the dialog's flow, not a layer over the form.
+    expect(classes).not.toContain("absolute")
+    expect(classes).not.toContain("fixed")
+    // Its height is capped and it scrolls inside, so the form keeps its room.
+    expect(classes).toEqual(expect.arrayContaining(["max-h-36", "shrink-0", "overflow-y-auto"]))
+    // It comes after the name field and the buttons, on screen and for Tab.
+    const name = naming.querySelector('input[placeholder="Theme name"]')!
+    const save = button("Save theme")
+    for (const el of [name, save])
+      expect(el.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(naming.lastElementChild).toBe(slot)
+  })
 })

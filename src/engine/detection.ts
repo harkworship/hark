@@ -298,14 +298,15 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
 /**
  * Reading mode moved to the next verse. Hands-off mode takes it live. Otherwise
  * it goes to the heard card like any other hit, so it never replaces what the
- * operator cued in Preview.
+ * operator cued in Preview. The text is from the chapter reading mode loaded,
+ * so it keeps that chapter's translation even after the picker moves on.
  */
 function handleReadingAdvance(advance: ReadingAdvance): void {
   if (advance.book_number <= 0) return
   const batch = ++heard
   const verse: Verse = {
     id: 0,
-    translation_id: useBibleStore.getState().activeTranslationId,
+    translation_id: advance.translation_id,
     book_number: advance.book_number,
     book_name: advance.book_name,
     book_abbreviation: "",

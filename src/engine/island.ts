@@ -141,6 +141,8 @@ let until = 0
 let paused = false
 let pausedSince = 0
 let pausedFor = 0
+/** The item on screen when the card was last hidden. */
+let pausedOn: Heard | undefined
 
 /** Milliseconds the heard card has been in view. It stands still while paused. */
 function clock(): number {
@@ -266,6 +268,22 @@ function spoken(n: Notice): string {
   return n.detail ? `${n.title}. ${n.detail}` : n.title
 }
 
+/**
+ * The card is in view again. Drop items heard more than two minutes ago by
+ * the wall clock, and restart the time of the item on screen.
+ */
+function resume(now: number) {
+  if (state.heard.length === 0) return
+  const heard = state.heard.filter((h) => now - (heardWall.get(h.key) ?? now) <= STALE_MS)
+  if (heard.length === state.heard.length) return set({ hidesAt: arm() })
+  if (heard.length === 0) return keepOnly(heard, {})
+  const at = heard.findIndex((h) => h.key === onScreen(state))
+  if (at !== -1) return keepOnly(heard, { page: at, hidesAt: arm() })
+  // The item on screen was stale. Move to the newest of the rest.
+  until = Math.max((heardAt.get(heard[0].key) ?? 0) + HEARD_MS, clock() + MIN_SHOWN_MS)
+  keepOnly(heard, { page: 0, hidesAt: arm(), said: onCard(heard[0], 0, heard.length) })
+}
+
 export const island = {
   get: (): IslandState => state,
 
@@ -359,6 +377,11 @@ export const island = {
     return true
   },
 
+  /** Whether the card still shows this item, with the same words and translation. */
+  stillShows(item: Heard | undefined): boolean {
+    return !changed(item, state.heard[state.page])
+  },
+
   /**
    * Put up a notice. One with the same id is replaced. Errors pile up until
    * dismissed, busy notices wait under short ones, and a short notice replaces
@@ -401,28 +424,24 @@ export const island = {
    * Stop or restart the heard card's time. While a dialog covers the island
    * the card can't be seen, so its items must not run out. Items heard more
    * than two minutes ago by the wall clock drop off when it restarts, since
-   * the sermon has moved on.
+   * the sermon has moved on. An item that came onto the card out of sight is
+   * new to the operator when it shows, so Show waits from then.
    */
   pauseHeard(pause: boolean) {
     if (pause === paused) return
     if (pause) {
       pausedSince = Date.now()
       paused = true
+      pausedOn = state.heard[state.page]
       clearTimeout(heardTimer)
       return
     }
     const now = Date.now()
     pausedFor += now - pausedSince
     paused = false
-    if (state.heard.length === 0) return
-    const heard = state.heard.filter((h) => now - (heardWall.get(h.key) ?? now) <= STALE_MS)
-    if (heard.length === state.heard.length) return set({ hidesAt: arm() })
-    if (heard.length === 0) return keepOnly(heard, {})
-    const at = heard.findIndex((h) => h.key === onScreen(state))
-    if (at !== -1) return keepOnly(heard, { page: at, hidesAt: arm() })
-    // The item on screen was stale. Move to the newest of the rest.
-    until = Math.max((heardAt.get(heard[0].key) ?? 0) + HEARD_MS, clock() + MIN_SHOWN_MS)
-    keepOnly(heard, { page: 0, hidesAt: arm(), said: onCard(heard[0], 0, heard.length) })
+    resume(now)
+    if (changed(pausedOn, state.heard[state.page])) shownAt = Date.now()
+    pausedOn = undefined
   },
 
   setProblem(problem: Omit<Problem, "open"> | null) {
@@ -455,6 +474,7 @@ export const island = {
     paused = false
     pausedSince = 0
     pausedFor = 0
+    pausedOn = undefined
     state = EMPTY
     for (const l of listeners) l()
   },

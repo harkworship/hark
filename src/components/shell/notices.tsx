@@ -46,14 +46,18 @@ export function Notices({ inDialog = false }: { inDialog?: boolean }) {
 /**
  * A dialog covers the island, notices and all, and its focus trap keeps Tab
  * from reaching them there. This slot shows the same notices inside the
- * dialog, over the top of it, so they are seen and their buttons can be
- * reached. It floats, so it never pushes the dialog's own content down. With
- * one dialog open over another, only the top one shows it. The slot has no
- * live region: the island's status lines read each notice out once.
+ * dialog, so they are seen and their buttons can be reached. With one dialog
+ * open over another, only the top one shows it. The slot has no live region:
+ * the island's status lines read each notice out once.
  *
- * `className` places it. Shared dialogs put it at their top edge, and the
- * full-screen editors put it under their toolbar.
+ * `className` places it. Shared dialogs give it a bounded row of its own, so
+ * it never covers their form. The full-screen editors float it under their
+ * toolbar with FLOATING_NOTICES.
  */
+/** Floats the slot over a full-screen editor, under its 56 px toolbar. */
+export const FLOATING_NOTICES =
+  "absolute top-16 left-1/2 max-h-[calc(100%-72px)] w-[min(640px,calc(100%-16px))] -translate-x-1/2 shadow-[0_8px_24px_#0000004d]"
+
 export function DialogNotices({ className }: { className?: string }) {
   const has = useIsland((s) => s.errors.length > 0 || s.notice !== null)
   if (!has) return null
@@ -62,7 +66,7 @@ export function DialogNotices({ className }: { className?: string }) {
       ref={onlyOnTop}
       data-slot="dialog-notices"
       className={cn(
-        "absolute left-1/2 z-10 max-h-[calc(100%-16px)] w-[min(640px,calc(100%-16px))] -translate-x-1/2 overflow-y-auto overscroll-contain rounded-3xl border border-card-edge bg-ink text-left text-text shadow-[0_8px_24px_#0000004d]",
+        "z-10 overflow-y-auto overscroll-contain rounded-3xl border border-card-edge bg-ink text-left text-text",
         className,
       )}
     >

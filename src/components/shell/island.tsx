@@ -1,4 +1,4 @@
-import type { KeyboardEvent as ReactKeyboardEvent } from "react"
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react"
 import { createPortal } from "react-dom"
 import {
   AlertCircleIcon,
@@ -11,7 +11,7 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { LevelMeter } from "@/components/ui/level-meter"
-import { elapsed, HEARD_MS, island, useIsland } from "@/engine/island"
+import { elapsed, HEARD_MS, island, useIsland, type Heard } from "@/engine/island"
 import { transcription } from "@/engine/transcription"
 import { cn } from "@/lib/utils"
 import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
@@ -384,13 +384,36 @@ function ProblemCard() {
 }
 
 /**
+ * The item on screen when a press on the card's buttons began, or null with
+ * no press under way. Space clicks when the key comes up and a pointer when
+ * it lifts, so the card can move on to the next item during a held press.
+ * The click then does nothing, and the operator presses again for the new
+ * item. A press that never clicked, dragged off say, is replaced by the next.
+ */
+let pressedOn: Heard | undefined | null = null
+
+/**
  * A held Enter repeats its keydown, and each one presses the focused button
  * again. Show keeps focus as the card moves to the next item, so a held Enter
  * would put that one on air too once its settle time passes. Only the first
- * keydown of a press counts here.
+ * keydown of a press counts here, and it marks the item that press is for.
  */
-function oncePerPress(e: ReactKeyboardEvent) {
-  if (e.repeat && (e.key === "Enter" || e.code === "Space")) e.preventDefault()
+function onPressKey(e: ReactKeyboardEvent) {
+  if (e.key !== "Enter" && e.code !== "Space") return
+  if (e.repeat) e.preventDefault()
+  else onPressStart()
+}
+
+function onPressStart() {
+  const { heard, page } = island.get()
+  pressedOn = heard[page]
+}
+
+/** A click for an item the card no longer shows goes nowhere. */
+function onPressClick(e: ReactMouseEvent) {
+  const seen = pressedOn
+  pressedOn = null
+  if (seen !== null && !island.stillShows(seen)) e.stopPropagation()
 }
 
 /** A pager button at its end stays focusable, so Enter on it never falls through to Take. */
@@ -454,7 +477,12 @@ function HeardCard({ below }: { below: boolean }) {
       <p className="line-clamp-3 self-center text-[15px] leading-snug whitespace-pre-line text-text-2">
         {item.text}
       </p>
-      <div className="col-span-2 mt-3 flex items-center gap-2" onKeyDown={oncePerPress}>
+      <div
+        className="col-span-2 mt-3 flex items-center gap-2"
+        onKeyDown={onPressKey}
+        onPointerDown={onPressStart}
+        onClickCapture={onPressClick}
+      >
         <HidesIn key={hidesAt} at={hidesAt} />
         <Button variant="secondary" size="sm" className="ml-auto" onClick={island.dismissHeard}>
           Not now

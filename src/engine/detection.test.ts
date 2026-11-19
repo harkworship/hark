@@ -323,7 +323,8 @@ describe("handleSongDetections", () => {
 })
 
 describe("reading mode", () => {
-  const advance = (verse: number) => ({
+  const advance = (verse: number, translation_id = 1) => ({
+    translation_id,
     book_number: 43,
     book_name: "John",
     chapter: 3,
@@ -331,14 +332,40 @@ describe("reading mode", () => {
     verse_text: `verse ${verse}`,
   })
 
-  async function readOn(verse: number) {
+  async function readOn(verse: number, translationId?: number) {
     const stop = startDetectionEvents()
     await transcription.start()
     handlers.get("reading_mode_verse")!({
-      payload: { session: transcription.session(), data: advance(verse) },
+      payload: { session: transcription.session(), data: advance(verse, translationId) },
     })
     stop()
   }
+
+  it("labels the next verse with the translation its chapter was read in, on the card and on air", async () => {
+    const translation = (id: number, abbreviation: string) => ({
+      id,
+      abbreviation,
+      title: abbreviation,
+      language: "en",
+      is_copyrighted: false,
+      is_downloaded: true,
+    })
+    useBibleStore.setState({
+      translations: [translation(1, "KJV"), translation(3, "NIV")],
+      // The operator switched to NIV after reading mode loaded John 3 in KJV.
+      activeTranslationId: 3,
+    })
+    await readOn(17, 1)
+
+    expect(island.get().heard[0]?.tag).toBe("KJV")
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(Date.now() + SETTLE_MS)
+    // The real Take: Program shows the KJV words, labelled KJV.
+    expect(island.showHeard()).toBe(true)
+    const program = useBroadcastStore.getState().program
+    expect(program?.segments[0]?.text).toBe("verse 17")
+    expect(program?.reference).toBe("John 3:17 (KJV)")
+  })
 
   it("offers the next verse on the heard card and leaves Preview to the operator", async () => {
     const cue = vi.spyOn(scheduleActions, "cueVerse")
@@ -395,7 +422,14 @@ describe("detection events", () => {
     handlers.get("reading_mode_verse")!({
       payload: {
         session: heardIn,
-        data: { book_number: 43, book_name: "John", chapter: 3, verse: 17, verse_text: "" },
+        data: {
+          translation_id: 1,
+          book_number: 43,
+          book_name: "John",
+          chapter: 3,
+          verse: 17,
+          verse_text: "",
+        },
       },
     })
     stop()

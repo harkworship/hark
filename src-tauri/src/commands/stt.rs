@@ -144,6 +144,10 @@ struct Tagged<T> {
 ///
 /// `session` is the frontend's id for this start. Every event from this
 /// session carries it, so one that arrives after a stop is dropped there.
+///
+/// Replies with the active translation, so the frontend picks up a voice
+/// command whose event it dropped with the last session (see
+/// [`stop_session`]).
 #[expect(clippy::too_many_lines, reason = "pipeline setup is inherently complex")]
 #[expect(
     clippy::too_many_arguments,
@@ -159,7 +163,7 @@ pub async fn start_transcription(
     provider: Option<String>,
     log_transcripts: Option<bool>,
     session: u64,
-) -> Result<(), String> {
+) -> Result<i64, String> {
     // ── 1. Refuse to start twice ────────────────────────────────────────
     let (stt_active, audio_active, use_gpu_pref) = {
         let mut app_state = lock_or_recover(&state);
@@ -721,7 +725,7 @@ pub async fn start_transcription(
         log::info!("Transcript event consumer task exited");
     });
 
-    Ok(())
+    Ok(lock_or_recover(&state).active_translation_id)
 }
 
 /// Emit an event tagged with the session it came from.
@@ -1048,12 +1052,13 @@ fn reading_if_live<'a>(rm: &'a Mutex<ReadingMode>, live: &Live) -> Option<MutexG
 
 /// Move the reading cursor to the chapter a spoken command asked for and
 /// return the verse to show. `verses` is the whole chapter as
-/// `(verse_number, text)`. Returns `None`, with the cursor unchanged, when the
-/// chapter is empty or `live` has stopped.
+/// `(verse_number, text)`, in `translation_id`. Returns `None`, with the
+/// cursor unchanged, when the chapter is empty or `live` has stopped.
 fn enter_chapter(
     rm: &Mutex<ReadingMode>,
     live: &Live,
     change: &ChapterChange,
+    translation_id: i64,
     verses: Vec<(i32, String)>,
 ) -> Option<ReadingAdvance> {
     let first = verses.first()?;
@@ -1066,6 +1071,7 @@ fn enter_chapter(
         .clone();
     let mut cursor = reading_if_live(rm, live)?;
     cursor.start(
+        translation_id,
         change.book_number,
         &change.book_name,
         change.new_chapter,
@@ -1073,6 +1079,7 @@ fn enter_chapter(
         verses,
     );
     Some(ReadingAdvance {
+        translation_id,
         book_number: change.book_number,
         book_name: change.book_name.clone(),
         chapter: change.new_chapter,
@@ -1140,15 +1147,19 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
                     let app_managed: State<'_, Mutex<crate::state::AppState>> = app.state();
                     // A blocking lock is fine inside spawn_blocking.
                     let app_state = lock_or_recover(&app_managed);
+                    let translation_id = app_state.active_translation_id;
                     let result = match &app_state.bible_db {
-                        Some(db) => db.get_chapter(app_state.active_translation_id, recent.book_number, recent.chapter).ok(),
+                        Some(db) => db
+                            .get_chapter(translation_id, recent.book_number, recent.chapter)
+                            .ok()
+                            .map(|verses| (translation_id, verses)),
                         None => None,
                     };
                     log::info!("[READING] get_chapter took {:?}", t_db.elapsed());
                     result
                 };
 
-                if let Some(chapter_verses) = chapter_data {
+                if let Some((translation_id, chapter_verses)) = chapter_data {
                     let verses: Vec<(i32, String)> = chapter_verses
                         .into_iter()
                         .map(|v| (v.verse, v.text))
@@ -1159,6 +1170,7 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
                         return false;
                     };
                     rm.start(
+                        translation_id,
                         recent.book_number,
                         &recent.book_name,
                         recent.chapter,
@@ -1199,21 +1211,21 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
                 let app_managed: State<'_, Mutex<crate::state::AppState>> = app.state();
                 // A blocking lock is fine inside spawn_blocking.
                 let app_state = lock_or_recover(&app_managed);
+                let translation_id = app_state.active_translation_id;
                 let result = match &app_state.bible_db {
-                    Some(db) => db.get_chapter(
-                        app_state.active_translation_id,
-                        change.book_number,
-                        change.new_chapter,
-                    ).ok(),
+                    Some(db) => db
+                        .get_chapter(translation_id, change.book_number, change.new_chapter)
+                        .ok()
+                        .map(|verses| (translation_id, verses)),
                     None => None,
                 };
                 log::info!("[READING] get_chapter (nav) took {:?}", t_db.elapsed());
                 result
             };
 
-            if let Some(chapter_verses) = chapter_data {
+            if let Some((translation_id, chapter_verses)) = chapter_data {
                 let verses = chapter_verses.into_iter().map(|v| (v.verse, v.text)).collect();
-                if let Some(advance) = enter_chapter(rm_managed, live, &change, verses) {
+                if let Some(advance) = enter_chapter(rm_managed, live, &change, translation_id, verses) {
                     // Emit the first verse of the new chapter.
                     emit_if_live(app, live, "reading_mode_verse", &advance);
                     return true;
@@ -1302,12 +1314,23 @@ fn switch_translation(app_state: &mut AppState, live: &Live, id: i64) -> bool {
 }
 
 /// Stop the transcription pipeline, both audio capture and the STT provider.
+/// Replies with the active translation (see [`stop_session`]).
 #[tauri::command]
 pub fn stop_transcription(
     state: State<'_, Mutex<AppState>>,
-) -> Result<(), String> {
-    let app_state = lock_or_recover(&state);
+) -> Result<i64, String> {
+    stop_session(&lock_or_recover(&state))
+}
 
+/// Clear the running session's flags and return the active translation.
+///
+/// A voice command from this session may have switched the translation just
+/// before, and its event may reach the webview only after the webview moved
+/// on to the next session, which drops it. The flag is cleared under the
+/// state lock, which [`switch_translation`] also takes, so no command from
+/// this session can switch after this. The translation returned is final for
+/// it, and the webview sets its picker from it.
+fn stop_session(app_state: &AppState) -> Result<i64, String> {
     if !app_state.stt_active.load(Ordering::Relaxed) {
         return Err("Transcription is not running".into());
     }
@@ -1317,7 +1340,7 @@ pub fn stop_transcription(
     app_state.audio_active.store(false, Ordering::SeqCst);
 
     log::info!("Transcription stop requested");
-    Ok(())
+    Ok(app_state.active_translation_id)
 }
 
 
@@ -1349,7 +1372,7 @@ mod tests {
 
     fn reading_john_3() -> Mutex<ReadingMode> {
         let mut rm = ReadingMode::new();
-        rm.start(43, "John", 3, 1, vec![(1, "a".into()), (2, "b".into())]);
+        rm.start(1, 43, "John", 3, 1, vec![(1, "a".into()), (2, "b".into())]);
         Mutex::new(rm)
     }
 
@@ -1371,10 +1394,11 @@ mod tests {
         let rm = reading_john_3();
         let live = Live { active: Arc::new(AtomicBool::new(true)), session: 1 };
 
-        let advance = enter_chapter(&rm, &live, &to_john_4(), john_4()).unwrap();
+        let advance = enter_chapter(&rm, &live, &to_john_4(), 3, john_4()).unwrap();
 
         assert_eq!(advance.reference, "John 4:2");
         assert_eq!(advance.verse_text, "second");
+        assert_eq!(advance.translation_id, 3);
         assert_eq!(lock_or_recover(&rm).current_chapter(), 4);
     }
 
@@ -1384,7 +1408,7 @@ mod tests {
         // The stop landed while this worker was looking up the chapter.
         let live = Live { active: Arc::new(AtomicBool::new(false)), session: 1 };
 
-        assert!(enter_chapter(&rm, &live, &to_john_4(), john_4()).is_none());
+        assert!(enter_chapter(&rm, &live, &to_john_4(), 3, john_4()).is_none());
         assert_eq!(lock_or_recover(&rm).current_chapter(), 3);
         assert!(reading_if_live(&rm, &live).is_none());
     }
@@ -1429,6 +1453,21 @@ mod tests {
 
         assert!(!switch_translation(&mut app_state, &other, 3));
         assert_eq!(app_state.active_translation_id, 1);
+    }
+
+    #[test]
+    fn a_stop_replies_with_a_translation_its_session_switched_to() {
+        let mut app_state = AppState::new();
+        app_state.stt_active = Arc::new(AtomicBool::new(true));
+        let live = Live { active: app_state.stt_active.clone(), session: 1 };
+
+        // "read in NIV" lands just before the mic switch stops this session.
+        assert!(switch_translation(&mut app_state, &live, 3));
+        assert_eq!(stop_session(&app_state), Ok(3));
+
+        // Nothing from the stopped session can switch after the reply.
+        assert!(!switch_translation(&mut app_state, &live, 5));
+        assert_eq!(app_state.active_translation_id, 3);
     }
 
     #[test]

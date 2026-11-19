@@ -14,6 +14,8 @@ export interface DetectionResult {
 }
 
 export interface ReadingAdvance {
+  /** The translation the text is in: the one its chapter was loaded in. */
+  translation_id: number
   book_number: number
   book_name: string
   chapter: number

@@ -286,6 +286,123 @@ describe("Island", () => {
     }
   })
 
+  it("doesn't put the next verse on air when Space is held on Show while the card moves on", async () => {
+    // The card's own timers run here, so the first verse can run out.
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    const stop = startKeymap()
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    try {
+      const first = item("John 3:16", 1)
+      const second = item("Romans 8:28", 2)
+      act(() => island.hear(first))
+      act(() => vi.advanceTimersByTime(1000))
+      act(() => island.hear(second))
+      expect(card()?.getAttribute("aria-label")).toBe("Heard John 3:16")
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+      const show = button("Show")!
+      show.focus()
+
+      // A native button clicks when Space comes up, if nothing prevented it.
+      const space = (type: "keydown" | "keyup", repeat = false) => {
+        const e = new KeyboardEvent(type, {
+          key: " ",
+          code: "Space",
+          repeat,
+          bubbles: true,
+          cancelable: true,
+        })
+        document.activeElement!.dispatchEvent(e)
+        if (type === "keyup" && !e.defaultPrevented) {
+          act(() => (document.activeElement as HTMLElement).click())
+        }
+      }
+
+      space("keydown")
+      // The first verse runs out under the held key, and the second takes its place.
+      act(() => vi.advanceTimersByTime(HEARD_MS - 1000))
+      expect(card()?.getAttribute("aria-label")).toBe("Heard Romans 8:28")
+      for (let i = 0; i < 20; i++) {
+        act(() => vi.advanceTimersByTime(33))
+        space("keydown", true)
+      }
+      expect(document.activeElement).toBe(show)
+      space("keyup")
+      await flush()
+      expect(first.show).not.toHaveBeenCalled()
+      expect(second.show).not.toHaveBeenCalled()
+      expect(take).not.toHaveBeenCalled()
+
+      // The next press is for the verse on screen, and shows it.
+      space("keydown")
+      space("keyup")
+      expect(second.show).toHaveBeenCalledOnce()
+    } finally {
+      stop()
+    }
+  })
+
+  it("doesn't show a pointer press when the card moved on before it lifted", () => {
+    const first = item("John 3:16", 1)
+    const second = item("Romans 8:28", 2)
+    act(() => {
+      island.hear(first)
+      island.hear(second)
+    })
+    settle()
+    const show = button("Show")!
+    act(() => show.dispatchEvent(new Event("pointerdown", { bubbles: true })))
+    // The pager moves to the newer verse before the pointer lifts.
+    act(() => island.turn(-1))
+    expect(card()?.getAttribute("aria-label")).toBe("Heard Romans 8:28")
+    settle()
+    act(() => show.click())
+    expect(first.show).not.toHaveBeenCalled()
+    expect(second.show).not.toHaveBeenCalled()
+
+    // A fresh click is for the verse on screen.
+    act(() => show.click())
+    expect(second.show).toHaveBeenCalledOnce()
+  })
+
+  it("waits out the Show guard after a dialog closes on a verse that changed under it", async () => {
+    const stop = startKeymap()
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    try {
+      act(() => island.hear(item("John 3:16", 1, { tag: "KJV", text: "For God so loved" })))
+      settle()
+      const dialog = openDialog()
+      await flush()
+      expect(island.get().hidesAt).toBeGreaterThan(0)
+      // A newer lookup swaps the verse for the new translation behind the dialog.
+      const niv = item("John 3:16", 2, { tag: "NIV", text: "For God so loved the world" })
+      act(() => island.hear(niv))
+      vi.setSystemTime(Date.now() + 5000)
+      dialog.close()
+      await flush()
+      expect(card()?.textContent).toContain("NIV")
+
+      const shiftEnter = () =>
+        act(() =>
+          document.body.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "Enter",
+              shiftKey: true,
+              bubbles: true,
+              cancelable: true,
+            }),
+          ),
+        )
+      shiftEnter()
+      expect(niv.show).not.toHaveBeenCalled()
+      settle()
+      shiftEnter()
+      expect(niv.show).toHaveBeenCalledOnce()
+      expect(take).not.toHaveBeenCalled()
+    } finally {
+      stop()
+    }
+  })
+
   it("shows the heard card under an open mic problem, so its time never runs out unseen", () => {
     act(() => {
       island.setProblem({ title: "Hark can't hear the sermon", detail: "Nothing heard." })
@@ -358,7 +475,7 @@ describe("Island", () => {
     expect(section.className).not.toContain("modal-open:")
   })
 
-  it("shows notices at the top of an open dialog, where Tab reaches them, and reads them out once", () => {
+  it("shows notices in a row of an open dialog, where Tab reaches them, and reads them out once", () => {
     act(() => island.notify({ tone: "error", title: "Could not start transcription" }))
     const dialog = openDialog()
     try {
@@ -366,9 +483,12 @@ describe("Island", () => {
       const slot = content.querySelector<HTMLElement>('[data-slot="dialog-notices"]')!
       expect(slot.textContent).toContain("Could not start transcription")
       expect(slot.hidden).toBe(false)
-      // It floats over the top edge, so it doesn't push the dialog's content down.
-      expect(slot.className).toMatch(/(^|\s)absolute(\s|$)/)
-      expect(slot.className).toMatch(/(^|\s)top-2(\s|$)/)
+      // A row of its own after the content, so it covers none of it.
+      expect(slot.className).not.toMatch(/(^|\s)absolute(\s|$)/)
+      expect(slot.className).toMatch(/(^|\s)sticky(\s|$)/)
+      expect(content.querySelector("h2")!.compareDocumentPosition(slot)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      )
       // Its buttons are in the dialog, inside the focus trap.
       const dismiss = slot.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]')!
       expect(dismiss.className).not.toContain("hidden")
