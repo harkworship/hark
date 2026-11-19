@@ -6,6 +6,7 @@
 import type { BroadcastTheme } from "@/types/broadcast"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { makeEffect } from "@/lib/text-effects"
+import { songDesignOf } from "@/lib/song-style"
 
 export type LookFeel = "calm" | "bold" | "classic"
 
@@ -185,6 +186,20 @@ export function applyLook(draft: BroadcastTheme, look: BroadcastTheme): Broadcas
   }
 }
 
+/**
+ * A song theme wearing a look. Placement stays with the Layouts tab, so the
+ * theme keeps its layout and song layout. The chorus style comes with the
+ * look: a look without one makes choruses look like verses again.
+ */
+export function applySongLook(draft: BroadcastTheme, look: BroadcastTheme): BroadcastTheme {
+  const chorus = look.song?.chorus ?? null
+  return {
+    ...applyLook(draft, look),
+    layout: clone(draft.layout),
+    song: { ...songDesignOf(draft), chorus: chorus ? clone(chorus) : null },
+  }
+}
+
 /** Visual fields that a look sets, for telling which look the draft wears. */
 function visualKey(t: BroadcastTheme): string {
   return JSON.stringify([
@@ -195,11 +210,18 @@ function visualKey(t: BroadcastTheme): string {
     t.reference,
     t.layout,
     t.textEffect ?? null,
+    t.song?.chorus ?? null,
   ])
 }
 
+type Apply = (draft: BroadcastTheme, look: BroadcastTheme) => BroadcastTheme
+
 /** The id of the look the draft matches exactly, or null. */
-export function matchingLook(draft: BroadcastTheme, looks: Look[]): string | null {
-  const key = visualKey(applyLook(draft, draft))
-  return looks.find((l) => visualKey(applyLook(draft, l.source)) === key)?.id ?? null
+export function matchingLook(
+  draft: BroadcastTheme,
+  looks: Look[],
+  apply: Apply = applyLook,
+): string | null {
+  const key = visualKey(apply(draft, draft))
+  return looks.find((l) => visualKey(apply(draft, l.source)) === key)?.id ?? null
 }

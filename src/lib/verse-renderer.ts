@@ -7,6 +7,7 @@ import type {
   ThemeShapeOverlay,
   ThemeImageOverlay,
   ThemeLabel,
+  SongLayoutId,
 } from "@/types/broadcast"
 import type { SlideGradient } from "@/types/presentation"
 import {
@@ -24,6 +25,20 @@ import {
   referenceStyleOf,
   verseStyleOf,
 } from "./text-effects"
+import {
+  fitFontSize,
+  footerText,
+  isChorusKind,
+  layoutFor,
+  SONG_MIN_PT,
+  songBoxes,
+  songDesignOf,
+  songSlideTheme,
+  splitColumns,
+  titleCase,
+  type SongFit,
+  type SongRect,
+} from "./song-style"
 
 /** True when the operator hid this layer in the Theme Studio. */
 export function isLayerHidden(theme: BroadcastTheme, id: string): boolean {
@@ -53,6 +68,26 @@ export interface VerseLayoutMetrics {
   textRect: VerseLayoutRect
   referenceRect: VerseLayoutRect | null
   verseRect: VerseLayoutRect | null
+  /** Set on a hymn slide. */
+  song?: SongMetrics
+}
+
+/** Where a hymn slide's parts sit, in render pixels, and how its words were fitted. */
+export interface SongMetrics {
+  layout: SongLayoutId
+  /** Sizes in design points, the same at every render scale. */
+  fit: SongFit
+  /** The words as drawn, with a two column split filled in. */
+  lyrics: VerseRenderData
+  band: VerseLayoutRect | null
+  column: VerseLayoutRect | null
+  bar: VerseLayoutRect | null
+  footer: VerseLayoutRect
+  /** The title, number and section label in the Split with title column. */
+  columnText: { number: string; title: string[]; label: string; x: number; width: number } | null
+  tag: { text: string; rect: VerseLayoutRect } | null
+  /** The theme the slide drew with: the chorus style on a chorus. */
+  theme: BroadcastTheme
 }
 
 // When `VerseRenderData.secondary` is set (an English stanza beside a Twi one,
@@ -203,7 +238,7 @@ function applyTextTransform(
     case "lowercase":
       return text.toLowerCase()
     case "capitalize":
-      return text.replace(/\b\w/g, (char) => char.toUpperCase())
+      return titleCase(text)
     case "none":
     default:
       return text
@@ -687,6 +722,7 @@ function drawVerseText(
   startY: number,
   scaledFontSize?: number,
   reveal?: number,
+  secondaryAlpha = SECONDARY_ALPHA_FACTOR,
 ): number {
   const vt = theme.verseText
   const verseAlign = resolveHorizontalAlign(vt.horizontalAlign, theme.layout.textAlign, true)
@@ -843,7 +879,7 @@ function drawVerseText(
     let secondaryEndY = startY
     if (reveal === undefined || reveal >= 1) {
       ctx.save()
-      ctx.globalAlpha = ctx.globalAlpha * SECONDARY_ALPHA_FACTOR
+      ctx.globalAlpha = ctx.globalAlpha * secondaryAlpha
       secondaryEndY = drawBlock(
         verse.secondary.segments,
         actualFontSize,
@@ -1137,6 +1173,7 @@ export function computeVerseLayoutMetrics(
   verse: VerseRenderData | null,
   options?: RenderOptions,
 ): VerseLayoutMetrics {
+  if (verse?.song) return computeSongMetrics(ctx, theme, verse, options)
   const scale = options?.scale ?? 1
   const scaledTheme = buildScaledTheme(theme, scale)
   const canvasW = scaledTheme.resolution.width
@@ -1317,6 +1354,7 @@ function renderVerseImpl(
   verse: VerseRenderData | null,
   options?: RenderOptions,
 ): VerseLayoutMetrics {
+  if (verse?.song) return renderSong(ctx, theme, verse, options)
   const metrics = computeVerseLayoutMetrics(ctx, theme, verse, options)
   const scaledTheme = metrics.scaledTheme
 
@@ -1423,4 +1461,341 @@ function renderVerseImpl(
 
   ctx.restore()
   return metrics
+}
+
+// Hymn slides
+//
+// A hymn slide draws through the song look in the theme: the layout places
+// the words, a chorus can take its own style, long verses shrink to fit
+// (never below SONG_MIN_PT), and the title runs along the bottom. Fitting is
+// worked out on the design size, so the Song designer and the output pick the
+// same size at any scale.
+
+/** The title line runs at this share of the title size. */
+const FOOTER_SIZE = 0.6
+/** The section tag runs at this share of the title size. */
+const TAG_SIZE = 0.5
+
+function scaleRect(r: SongRect, k: number): VerseLayoutRect {
+  return { x: r.x * k, y: r.y * k, width: r.width * k, height: r.height * k }
+}
+
+/** The words to draw: with Two columns, the second half of the lines becomes the right column. */
+function songLyrics(verse: VerseRenderData, columns: 1 | 2): VerseRenderData {
+  if (columns === 1 || verse.secondary) return verse
+  const text = verse.segments.map((s) => s.text).join("\n")
+  const [left, right] = splitColumns(text)
+  if (!right) return verse
+  return { ...verse, segments: [{ text: left }], secondary: { segments: [{ text: right }] } }
+}
+
+function titleOf(theme: BroadcastTheme, text: string): string {
+  const ref = theme.reference
+  return applyTextTransform(
+    ref.uppercase ? text.toUpperCase() : text,
+    resolveTextTransform(ref.textTransform),
+  )
+}
+
+function computeSongMetrics(
+  ctx: CanvasRenderingContext2D,
+  original: BroadcastTheme,
+  verse: VerseRenderData,
+  options?: RenderOptions,
+): VerseLayoutMetrics {
+  const info = verse.song!
+  const theme = songSlideTheme(original, verse)
+  const design = songDesignOf(theme)
+  const layout = layoutFor(design, verse)
+  const k = options?.scale ?? 1
+  const { width: W, height: H } = theme.resolution
+  const boxes = songBoxes(layout, W, H, design.footer)
+  const lyrics = songLyrics(verse, boxes.columns)
+  const align = theme.verseText.horizontalAlign ?? boxes.align
+  const placed: BroadcastTheme = {
+    ...theme,
+    layout: { ...theme.layout, textAlign: boxes.align },
+    verseText: { ...theme.verseText, horizontalAlign: align },
+  }
+
+  // Fit on the design size.
+  const fits = (size: number) =>
+    measureVerseHeight(
+      ctx,
+      { ...placed, verseText: { ...placed.verseText, fontSize: size } },
+      lyrics,
+      boxes.lyrics.width,
+    ).height <= boxes.lyrics.height
+  const want = theme.verseText.fontSize * boxes.sizeFactor
+  const fit = design.autoFit
+    ? fitFontSize(want, SONG_MIN_PT, fits)
+    : { layout: Math.round(want), size: Math.round(want), overflow: !fits(Math.round(want)) }
+
+  const scaledTheme = buildScaledTheme(
+    { ...placed, verseText: { ...placed.verseText, fontSize: fit.size } },
+    k,
+  )
+  const dx = (options?.offsetX ?? 0) + scaledTheme.layout.offsetX
+  const dy = (options?.offsetY ?? 0) + scaledTheme.layout.offsetY
+  const area = scaleRect(boxes.lyrics, k)
+  area.x += dx
+  area.y += dy
+
+  const block = measureVerseHeight(ctx, scaledTheme, lyrics, area.width)
+  const anchor = theme.layout.anchor
+  const room = area.height - block.height
+  const top =
+    room <= 0
+      ? area.y
+      : anchor.startsWith("top")
+        ? area.y
+        : anchor.startsWith("bottom")
+          ? area.y + room
+          : area.y + room / 2
+  const blockW = Math.min(area.width, block.maxLineWidth)
+  const left =
+    align === "center"
+      ? area.x + (area.width - blockW) / 2
+      : align === "right"
+        ? area.x + area.width - blockW
+        : area.x
+  const verseRect: VerseLayoutRect = { x: left, y: top, width: blockW, height: block.height }
+
+  const ref = scaledTheme.reference
+  const footer = scaleRect(boxes.footer, k)
+  const footerSize = ref.fontSize * FOOTER_SIZE
+  let referenceRect: VerseLayoutRect | null = null
+  let columnText: SongMetrics["columnText"] = null
+  const column = boxes.column ? scaleRect(boxes.column, k) : null
+  ctx.save()
+  if (column) {
+    const pad = W * 0.05 * k
+    const x = column.x + pad
+    const width = column.width - pad * 2
+    ctx.font = fontOf(ref, ref.fontSize, "sans-serif")
+    const title = wrapText(ctx, titleOf(scaledTheme, info.title), width)
+    const lineH = ref.fontSize * 1.2
+    const numberSize = ref.fontSize * TAG_SIZE
+    const titleY = H * 0.05 * k * 2 + numberSize * 1.8
+    columnText = {
+      number: info.number != null ? `HYMN ${info.number}` : "HYMN",
+      title,
+      label: info.label,
+      x,
+      width,
+    }
+    let widest = 1
+    for (const line of title) widest = Math.max(widest, ctx.measureText(line).width)
+    referenceRect = {
+      x,
+      y: titleY,
+      width: Math.min(width, widest),
+      height: title.length * lineH,
+    }
+  } else if (design.footer) {
+    ctx.font = fontOf(ref, footerSize, "sans-serif")
+    const text = titleOf(scaledTheme, footerText(info))
+    const width = Math.min(footer.width * 0.6, Math.max(1, ctx.measureText(text).width))
+    referenceRect = {
+      x: footer.x,
+      y: footer.y + footer.height - footerSize * 1.2,
+      width,
+      height: footerSize * 1.2,
+    }
+  }
+  let tag: SongMetrics["tag"] = null
+  const chorus = isChorusKind(info.kind)
+  if (chorus ? design.chorusTag : design.verseTag) {
+    const size = ref.fontSize * TAG_SIZE
+    ctx.font = fontOf({ ...ref, fontWeight: 600 }, size, "sans-serif")
+    const w = ctx.measureText(info.label).width + size * 1.2
+    const h = size * 1.7
+    tag = {
+      text: info.label,
+      rect: { x: W * k * 0.95 - w, y: H * k * 0.05, width: w, height: h },
+    }
+  }
+  ctx.restore()
+
+  const bar = boxes.bar
+    ? { x: area.x - W * 0.03 * k, y: verseRect.y, width: Math.max(2, 6 * k), height: block.height }
+    : null
+
+  return {
+    scaledTheme,
+    textAreaRect: area,
+    textRect: area,
+    referenceRect,
+    verseRect,
+    song: {
+      layout,
+      fit,
+      lyrics,
+      band: boxes.band ? scaleRect(boxes.band, k) : null,
+      column,
+      bar,
+      footer,
+      columnText,
+      tag,
+      theme,
+    },
+  }
+}
+
+/** The title line, the credit, the split column words and the tag. */
+function drawSongWords(
+  ctx: CanvasRenderingContext2D,
+  t: BroadcastTheme,
+  verse: VerseRenderData,
+  m: VerseLayoutMetrics,
+  reveal: number | undefined,
+): void {
+  const song = m.song!
+  const info = verse.song!
+  const ref = t.reference
+  const titleShown = !isLayerHidden(t, "reference")
+  ctx.save()
+  if (reveal !== undefined) {
+    ctx.globalAlpha = ctx.globalAlpha * Math.min(1, Math.max(0, reveal * 2 - 1))
+  }
+  ctx.textBaseline = "top"
+  ctx.fillStyle = ref.color
+  const style = referenceStyleOf(t, 1)
+  const footerSize = ref.fontSize * FOOTER_SIZE
+  const design = songDesignOf(t)
+  if (song.columnText && titleShown) {
+    const c = song.columnText
+    const small = ref.fontSize * TAG_SIZE
+    ctx.textAlign = "left"
+    ctx.font = fontOf({ ...ref, fontWeight: 600 }, small, "sans-serif")
+    try {
+      ctx.letterSpacing = `${small * 0.12}px`
+    } catch {
+      /* unsupported in some WebViews */
+    }
+    ctx.globalAlpha *= 0.8
+    drawStyledText(ctx, c.number, c.x, t.resolution.height * 0.1, style)
+    ctx.globalAlpha /= 0.8
+    try {
+      ctx.letterSpacing = `${ref.letterSpacing}px`
+    } catch {
+      /* unsupported in some WebViews */
+    }
+    ctx.font = fontOf(ref, ref.fontSize, "sans-serif")
+    const rect = m.referenceRect!
+    c.title.forEach((line, i) =>
+      drawStyledText(ctx, line, c.x, rect.y + i * ref.fontSize * 1.2, style),
+    )
+    ctx.font = fontOf(ref, footerSize, "sans-serif")
+    drawStyledText(ctx, c.label, c.x, song.footer.y + song.footer.height - footerSize * 1.2, style)
+  } else if (m.referenceRect && titleShown) {
+    ctx.textAlign = "left"
+    ctx.font = fontOf(ref, footerSize, "sans-serif")
+    drawStyledText(ctx, titleOf(t, footerText(info)), m.referenceRect.x, m.referenceRect.y, style)
+  }
+  if (info.credit && design.footer && titleShown) {
+    ctx.textAlign = "right"
+    ctx.font = fontOf(
+      { ...ref, fontWeight: 400, fontStyle: "normal" },
+      footerSize * 0.85,
+      "sans-serif",
+    )
+    ctx.globalAlpha *= 0.8
+    drawStyledText(
+      ctx,
+      info.credit,
+      song.footer.x + song.footer.width,
+      song.footer.y + song.footer.height - footerSize * 1.02,
+      style,
+    )
+    ctx.globalAlpha /= 0.8
+  }
+  if (song.tag) {
+    const { rect, text } = song.tag
+    const size = ref.fontSize * TAG_SIZE
+    ctx.fillStyle = "rgba(0,0,0,0.55)"
+    roundRect(ctx, rect.x, rect.y, rect.width, rect.height, rect.height / 2)
+    ctx.fill()
+    ctx.fillStyle = "#ffffff"
+    ctx.textAlign = "center"
+    ctx.font = fontOf({ ...ref, fontWeight: 600, fontStyle: "normal" }, size, "sans-serif")
+    ctx.fillText(text, rect.x + rect.width / 2, rect.y + (rect.height - size) / 2)
+  }
+  ctx.restore()
+}
+
+function renderSong(
+  ctx: CanvasRenderingContext2D,
+  theme: BroadcastTheme,
+  verse: VerseRenderData,
+  options?: RenderOptions,
+): VerseLayoutMetrics {
+  const m = computeSongMetrics(ctx, theme, verse, options)
+  const t = m.scaledTheme
+  const song = m.song!
+  const opacity = options?.opacity ?? 1
+  const layer = options?.layer ?? "all"
+  const drawBg = layer !== "foreground"
+  const drawFg = layer !== "background"
+
+  ctx.save()
+  if (options?.opacity !== undefined) ctx.globalAlpha = options.opacity
+  if (drawBg) drawBackground(ctx, t, options?.imageCache, options?.scale ?? 1)
+
+  // The band, the title column or the text box sit behind the words, with them.
+  if (drawFg && !isLayerHidden(t, "shade")) {
+    const box = t.textBox
+    ctx.save()
+    if (song.band || song.column) {
+      const r = (song.band ?? song.column)!
+      ctx.fillStyle = box.enabled ? box.color : "#000000"
+      ctx.globalAlpha =
+        opacity * (box.enabled ? Math.max(box.opacity, 0.5) : song.column ? 0.9 : 0.6)
+      ctx.fillRect(r.x, r.y, r.width, r.height)
+    } else if (box.enabled && m.verseRect) {
+      const r = m.verseRect
+      ctx.globalAlpha = opacity * box.opacity
+      ctx.fillStyle = box.color
+      roundRect(
+        ctx,
+        r.x - box.padding,
+        r.y - box.padding,
+        r.width + box.padding * 2,
+        r.height + box.padding * 2,
+        box.borderRadius,
+      )
+      ctx.fill()
+    }
+    ctx.restore()
+  }
+
+  if (drawBg) drawOverlays(ctx, t.overlays, "behind", options?.imageCache, opacity, t.layers)
+
+  if (drawFg) {
+    if (m.verseRect && !isLayerHidden(t, "verse")) {
+      if (song.bar) {
+        ctx.save()
+        ctx.fillStyle = t.reference.color
+        ctx.fillRect(song.bar.x, song.bar.y, song.bar.width, song.bar.height)
+        ctx.restore()
+      }
+      drawVerseText(
+        ctx,
+        t,
+        song.lyrics,
+        m.textRect.x,
+        m.textRect.width,
+        m.verseRect.y,
+        t.verseText.fontSize,
+        options?.reveal?.progress,
+        // A real second language is muted. Two columns of one hymn are not.
+        verse.secondary ? SECONDARY_ALPHA_FACTOR : 1,
+      )
+    }
+    drawSongWords(ctx, t, verse, m, options?.reveal?.progress)
+    if (t.label?.text && !isLayerHidden(t, "label")) drawLabel(ctx, t.label)
+    drawOverlays(ctx, t.overlays, "front", options?.imageCache, opacity, t.layers)
+  }
+  ctx.restore()
+  return m
 }

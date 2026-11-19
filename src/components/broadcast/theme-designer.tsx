@@ -10,12 +10,13 @@ const ClassicThemeDesigner = lazy(() =>
 
 /**
  * The theme designer. The store starts editing the tab's default theme as it
- * opens. Scripture themes have the Studio. Song and Presentation keep their
- * older designers, which load only when one of those tabs is picked.
+ * opens. Scripture and Song themes have the Studio, a new session for each.
+ * Presentation keeps its older designer, which loads only when its tab is
+ * picked.
  */
 export function ThemeDesigner() {
   const designerTab = useBroadcastStore((s) => s.designerTab)
-  if (designerTab === "scripture") return <ThemeStudio />
+  if (designerTab !== "presentation") return <ThemeStudio key={designerTab} kind={designerTab} />
   return (
     <Suspense fallback={null}>
       <ClassicThemeDesigner />

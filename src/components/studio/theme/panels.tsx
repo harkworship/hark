@@ -22,7 +22,8 @@ import { Swatch } from "../colour-picker"
 import { themeUi, useThemeUi } from "./studio-ui"
 import { BUNDLED_FONTS, fontKind, type FontInfo } from "./fonts"
 import { EffectThumb } from "./thumb"
-import { edit, setAdjust, setFilter, setRole, step, type TextRole } from "./actions"
+import { edit, editWords, setAdjust, setFilter, setRole, step, type TextRole } from "./actions"
+import { useSongMode, useTextEffect, useVerseName, useVerseText } from "./words"
 
 const close = () => themeUi.set({ panel: null })
 
@@ -32,13 +33,15 @@ function useRole(): TextRole {
 }
 
 function RoleSwitch({ role }: { role: TextRole }) {
+  const song = useSongMode()
+  const verseName = useVerseName()
   return (
     <div className="mb-3 flex gap-2" role="group" aria-label="Text role">
       <Chip on={role === "verse"} onClick={() => themeUi.set({ sel: "verse" })}>
-        Verse text
+        {verseName}
       </Chip>
       <Chip on={role === "reference"} onClick={() => themeUi.set({ sel: "reference" })}>
-        Reference
+        {song ? "Title" : "Reference"}
       </Chip>
     </div>
   )
@@ -71,9 +74,9 @@ const SYSTEM_LIMIT = 150
 
 function FontsPanel() {
   const role = useRole()
-  const current = useBroadcastStore((s) =>
-    role === "verse" ? s.draftTheme?.verseText.fontFamily : s.draftTheme?.reference.fontFamily,
-  )
+  const verseFont = useVerseText()?.fontFamily
+  const referenceFont = useBroadcastStore((s) => s.draftTheme?.reference.fontFamily)
+  const current = role === "verse" ? verseFont : referenceFont
   const recent = useThemeUi((s) => s.recentFonts)
   const brand = useBrandStore((s) => s.fonts)
   const listed = useFonts()
@@ -175,22 +178,26 @@ const SHADOW_COLOURS: { name: string; hex: string }[] = [
   { name: "White", hex: "#ffffff" },
 ]
 
+/** The effect on the words the tools edit: the verses, or a chorus styled apart. */
 function setEffect(patch: Partial<ThemeTextEffect>, record = true) {
-  edit((t) => {
-    const fx = t.textEffect ?? makeEffect(effectKindOf(t))
-    return { ...t, textEffect: { ...fx, ...patch } }
+  editWords((w, t) => {
+    const fx = w.textEffect ?? makeEffect(effectKindOf({ ...t, ...w }))
+    return { textEffect: { ...fx, ...patch } }
   }, record)
 }
 
 function EffectsPanel() {
   const theme = useBroadcastStore((s) => s.draftTheme)
-  if (!theme) return null
-  const kind = effectKindOf(theme)
-  const fx = theme.textEffect ?? makeEffect(kind)
+  const verseText = useVerseText()
+  const textEffect = useTextEffect()
+  const song = useSongMode()
+  if (!theme || !verseText) return null
+  const kind = effectKindOf({ ...theme, verseText, textEffect })
+  const fx = textEffect ?? makeEffect(kind)
   const controls = EFFECT_CONTROLS[kind]
   const pick = (k: TextEffectKind) => {
-    if (k === kind && theme.textEffect) return
-    edit((t) => ({ ...t, textEffect: makeEffect(k, t.textEffect) }))
+    if (k === kind && textEffect) return
+    editWords((w) => ({ textEffect: makeEffect(k, w.textEffect) }))
   }
   return (
     <SidePanel title="Effects" onClose={close}>
@@ -212,7 +219,7 @@ function EffectsPanel() {
               <EffectThumb
                 effect={k === kind ? fx : makeEffect(k)}
                 size={84}
-                font={theme.verseText.fontFamily}
+                font={verseText.fontFamily}
                 colour="#ffffff"
               />
             </span>
@@ -282,9 +289,9 @@ function EffectsPanel() {
         </Section>
       )}
       {kind !== "none" && (
-        <Section title="Reference">
+        <Section title={song ? "Title" : "Reference"}>
           <SwitchRow
-            label="Apply to reference too"
+            label={song ? "Apply to title too" : "Apply to reference too"}
             checked={fx.reference}
             onChange={(reference) => setEffect({ reference })}
             helper="Same effect, a little lighter."

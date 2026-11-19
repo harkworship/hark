@@ -4,7 +4,8 @@
  * adjustments, filter, photo position or label, and they keep drawing as they
  * did: no filter, a centred photo and no label. Values the Studio can't use
  * (an unknown effect, a half-written adjustment, a font style it doesn't know)
- * are dropped or filled in so they can't break the output.
+ * are dropped or filled in so they can't break the output. Themes from before
+ * the Song designer have no song look and draw hymns with the defaults.
  */
 import type {
   BroadcastTheme,
@@ -19,6 +20,7 @@ import type {
 import { EFFECT_DEFAULTS, EFFECT_KINDS } from "./text-effects"
 import { NO_ADJUST } from "./background-adjust"
 import { FILTER_NAMES } from "./element-look"
+import { normalizeSongDesign } from "./song-style"
 
 function num(v: unknown, fallback: number, min: number, max: number): number {
   return typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback
@@ -110,6 +112,19 @@ export function normalizeTheme(theme: BroadcastTheme): BroadcastTheme {
   }
   if ("textEffect" in theme) out.textEffect = normalizeEffect(theme.textEffect)
   if ("label" in theme) out.label = normalizeLabel(theme.label)
+  if ("song" in theme) {
+    const song = normalizeSongDesign(theme.song, out)
+    out.song = song?.chorus
+      ? {
+          ...song,
+          chorus: {
+            ...song.chorus,
+            text: { ...song.chorus.text, fontStyle: fontStyle(song.chorus.text.fontStyle) },
+            effect: normalizeEffect(song.chorus.effect),
+          },
+        }
+      : song
+  }
   const layers = normalizeLayers(theme.layers)
   if (layers) out.layers = layers
   else delete out.layers

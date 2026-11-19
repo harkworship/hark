@@ -1,4 +1,7 @@
-/** The library drawers: Looks, Text, Background, Brand and Layers. */
+/**
+ * The library drawers: Looks, Text, Background, Brand and Layers. The Song
+ * designer adds Layouts and Sections from ./song-drawers.
+ */
 import { useMemo, useState } from "react"
 import {
   ArrowDownIcon,
@@ -31,10 +34,21 @@ import { SliderRow, SwitchRow } from "../fields"
 import { ColourPicker } from "../colour-picker"
 import { DEFAULT_SWATCHES } from "../colour"
 import { themeUi, useThemeUi, type ThemeTab } from "./studio-ui"
-import { matchingLook, ownLooks, STOCK_LOOKS, type Look, type LookFeel } from "./looks"
-import { BUNDLED_FONTS, FONT_PAIRS, familyName } from "./fonts"
+import {
+  applyLook,
+  applySongLook,
+  matchingLook,
+  ownLooks,
+  STOCK_LOOKS,
+  type Look,
+  type LookFeel,
+} from "./looks"
+import { SONG_LOOKS } from "./song-looks"
+import { LayoutsDrawer, SectionsDrawer, SongTextDrawer } from "./song-drawers"
+import { BUNDLED_FONTS, FONT_PAIRS } from "./fonts"
 import { SAMPLES } from "./samples"
 import { ThemeThumb } from "./thumb"
+import { RoleRow } from "./role-row"
 import {
   applyBrandKit,
   colourEdit,
@@ -60,6 +74,8 @@ import {
 
 const TITLES: Record<ThemeTab, string> = {
   looks: "Looks",
+  layouts: "Layouts",
+  sections: "Sections",
   text: "Text",
   background: "Background",
   brand: "Brand",
@@ -77,7 +93,12 @@ const LOOK_CHIPS: { id: LookFeel | "all"; label: string }[] = [
   { id: "classic", label: "Classic" },
 ]
 
+/** The slide a look tile shows: a verse, or a hymn's first slide in the Song designer. */
+const tileVerse = (s: ReturnType<typeof themeUi.get>) =>
+  s.mode === "song" ? s.samples[0].verse : SAMPLES[0].verse
+
 function LookTile({ look, on, trying }: { look: Look; on: boolean; trying: boolean }) {
+  const verse = useThemeUi(tileVerse)
   return (
     <button
       type="button"
@@ -100,7 +121,7 @@ function LookTile({ look, on, trying }: { look: Look; on: boolean; trying: boole
           (on || trying) && "ring-2 ring-chalk group-hover:ring-2 group-hover:ring-chalk",
         )}
       >
-        <ThemeThumb theme={look.source} verse={SAMPLES[0].verse} width={136} />
+        <ThemeThumb theme={look.source} verse={verse} width={136} />
         {(on || trying) && (
           <span className="absolute top-1.5 right-1.5 flex size-6 items-center justify-center rounded-full bg-chalk text-ink">
             <CheckIcon className="size-4" aria-hidden />
@@ -117,18 +138,23 @@ function LooksDrawer() {
   const themes = useBroadcastStore((s) => s.themes)
   const editingId = useBroadcastStore((s) => s.editingThemeId)
   const trialId = useThemeUi((s) => s.trial?.id ?? null)
+  const song = useThemeUi((s) => s.mode === "song")
   const [query, setQuery] = useState("")
   const [chip, setChip] = useState<LookFeel | "all">("all")
+  const stock = song ? SONG_LOOKS : STOCK_LOOKS
   const own = useMemo(() => ownLooks(themes, editingId), [themes, editingId])
-  const all = useMemo(() => [...own, ...STOCK_LOOKS], [own])
-  const current = useBroadcastStore((s) => (s.draftTheme ? matchingLook(s.draftTheme, all) : null))
+  const all = useMemo(() => [...own, ...stock], [own, stock])
+  const apply = song ? applySongLook : applyLook
+  const current = useBroadcastStore((s) =>
+    s.draftTheme ? matchingLook(s.draftTheme, all, apply) : null,
+  )
   const q = query.trim().toLowerCase()
   const keep = (l: Look) =>
     (!q || `${l.name} ${l.feel}`.toLowerCase().includes(q)) &&
     (chip === "all" || l.tags.includes(chip))
   const groups = [
     { title: "Your themes", looks: own.filter(keep) },
-    { title: "All looks", looks: STOCK_LOOKS.filter(keep) },
+    { title: song ? "Song looks" : "All looks", looks: stock.filter(keep) },
   ]
   return (
     <>
@@ -162,41 +188,16 @@ function LooksDrawer() {
           </Section>
         ))}
       {groups.every((g) => g.looks.length === 0) && <Helper>No look matches.</Helper>}
+      {song && (
+        <Helper>
+          A look sets the background, fonts and colours. Layouts set where the words sit.
+        </Helper>
+      )}
     </>
   )
 }
 
 // Text
-
-function RoleRow({
-  role,
-  title,
-  style,
-  children,
-}: {
-  role: "verse" | "reference"
-  title: string
-  style: { fontFamily: string; fontSize: number }
-  children?: React.ReactNode
-}) {
-  const on = useThemeUi((s) => s.sel === role)
-  return (
-    <div className={cn("rounded-[16px] bg-control p-1", on && "ring-2 ring-chalk")}>
-      <button
-        type="button"
-        aria-pressed={on}
-        onClick={() => themeUi.set({ sel: role })}
-        className="flex w-full flex-col items-start rounded-[12px] px-3 py-2 text-left outline-none hover:bg-control-hover focus-visible:shadow-focus"
-      >
-        <span className="text-[14px] font-semibold text-text">{title}</span>
-        <span className="text-[13px] text-text-2" style={{ fontFamily: `"${style.fontFamily}"` }}>
-          {familyName(style.fontFamily)} · {style.fontSize} pt
-        </span>
-      </button>
-      {children}
-    </div>
-  )
-}
 
 /** The reference is "Smaller" at this share of the verse size. */
 const SMALLER = 0.6
@@ -714,7 +715,7 @@ interface LayerRow {
   fixed?: boolean
 }
 
-function layerRows(t: BroadcastTheme): LayerRow[] {
+function layerRows(t: BroadcastTheme, song: boolean): LayerRow[] {
   const logo = logoOf(t)
   const logoRow: LayerRow[] = logo
     ? [{ id: "logo", layer: logo.id, sel: "logo", name: "Logo" }]
@@ -723,8 +724,20 @@ function layerRows(t: BroadcastTheme): LayerRow[] {
     ...(t.label
       ? [{ id: "label", layer: "label", sel: "label", name: t.label.text || "Label", fixed: true }]
       : []),
-    { id: "reference", layer: "reference", sel: "reference", name: "Reference", fixed: true },
-    { id: "verse", layer: "verse", sel: "verse", name: "Verse text", fixed: true },
+    {
+      id: "reference",
+      layer: "reference",
+      sel: "reference",
+      name: song ? "Title" : "Reference",
+      fixed: true,
+    },
+    {
+      id: "verse",
+      layer: "verse",
+      sel: "verse",
+      name: song ? "Lyrics" : "Verse text",
+      fixed: true,
+    },
   ]
   const under: LayerRow[] = [
     { id: "shade", layer: "shade", sel: "shade", name: "Shade" },
@@ -739,8 +752,9 @@ function layerRows(t: BroadcastTheme): LayerRow[] {
 function LayersDrawer() {
   const theme = useBroadcastStore((s) => s.draftTheme)
   const sel = useThemeUi((s) => s.sel)
+  const song = useThemeUi((s) => s.mode === "song")
   if (!theme) return null
-  const rows = layerRows(theme)
+  const rows = layerRows(theme, song)
   const logo = logoOf(theme)
   const hidden = rows.filter((r) => theme.layers?.[r.layer]?.hidden)
   return (
@@ -836,10 +850,25 @@ function LayersDrawer() {
         })}
       </ul>
       <div className="mt-4 rounded-[14px] border border-hairline px-3 py-2.5">
-        <p className="text-[14px] font-semibold text-text">Verse text and Reference fill in live</p>
-        <p className="text-[13px] text-text-2">
-          Hark fills these as it hears. They can be hidden, not removed.
-        </p>
+        {song ? (
+          <>
+            <p className="text-[14px] font-semibold text-text">
+              Lyrics and Title come from the hymn
+            </p>
+            <p className="text-[13px] text-text-2">
+              Each slide fills these from the hymnal. They can be hidden, not removed.
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="text-[14px] font-semibold text-text">
+              Verse text and Reference fill in live
+            </p>
+            <p className="text-[13px] text-text-2">
+              Hark fills these as it hears. They can be hidden, not removed.
+            </p>
+          </>
+        )}
       </div>
       {logo && (
         <SliderRow
@@ -876,10 +905,13 @@ function LayersDrawer() {
 
 export function ThemeDrawer() {
   const tab = useThemeUi((s) => s.tab)
+  const song = useThemeUi((s) => s.mode === "song")
   return (
     <StudioDrawer title={TITLES[tab]} onCollapse={() => themeUi.set({ drawerOpen: false })}>
       {tab === "looks" && <LooksDrawer />}
-      {tab === "text" && <TextDrawer />}
+      {tab === "layouts" && <LayoutsDrawer />}
+      {tab === "sections" && <SectionsDrawer />}
+      {tab === "text" && (song ? <SongTextDrawer /> : <TextDrawer />)}
       {tab === "background" && <BackgroundDrawer />}
       {tab === "brand" && <BrandDrawer />}
       {tab === "layers" && <LayersDrawer />}

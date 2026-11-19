@@ -5,6 +5,8 @@ import type { VerseRenderData } from "@/types/broadcast"
  * Build the renderer payload for one song section. The whole stanza is one
  * segment whose `text` keeps its original `\n` line breaks, which the verse
  * renderer treats as hard breaks (see `wrapText`). Hymns get no verse numbers.
+ * `song` tells the output which section this is, so a chorus can take the
+ * chorus style.
  *
  * This lives in a pure lib instead of `use-songs` so lib code like
  * `schedule-slides` never imports a hook.
@@ -14,6 +16,12 @@ export function sectionToRenderData(song: SongSummary, section: SongSection): Ve
   return {
     reference: `${song.title}${numberPart} · ${section.label}`,
     segments: [{ text: section.text }],
+    song: {
+      kind: String(section.kind),
+      label: section.label,
+      title: song.title,
+      number: song.number,
+    },
   }
 }
 

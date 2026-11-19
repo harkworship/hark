@@ -5,13 +5,18 @@
  */
 import type {
   BroadcastTheme,
+  SongChorusStyle,
+  SongLayoutId,
+  ThemeSongDesign,
   ThemeBackgroundAdjust,
   ThemeBackgroundFilter,
   ThemeBackgroundFocus,
   ThemeImageOverlay,
   ThemeLabel,
   ThemeLayerState,
+  ThemeTextEffect,
 } from "@/types/broadcast"
+import type { Song } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
 import { useBroadcastStore } from "@/stores"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -27,10 +32,11 @@ import {
 import { measureReadability } from "@/lib/readability"
 import { ensureThemeImages } from "@/lib/theme-images"
 import { pickThemeBackgroundImage } from "@/lib/theme-designer-files"
+import { songDesignOf, type SongLetterCase } from "@/lib/song-style"
 import { documentColours } from "../colour"
-import { applyLook, type Look } from "./looks"
-import { SAMPLES } from "./samples"
-import { themeUi } from "./studio-ui"
+import { applyLook, applySongLook, type Look } from "./looks"
+import { chorusOnShow, sampleOf, themeUi } from "./studio-ui"
+import { firstSlide, hymnSlides, SAMPLE_HYMN, SAMPLE_SLIDES } from "./hymn"
 
 const bs = () => useBroadcastStore.getState()
 
@@ -95,8 +101,46 @@ export function redo(): void {
 
 export type TextRole = "verse" | "reference"
 
+/** The verse text and its effect: what the text tools work on. */
+export interface Words {
+  verseText: BroadcastTheme["verseText"]
+  textEffect: ThemeTextEffect | null
+}
+
+/**
+ * True when the text tools edit the chorus style: the Song designer shows a
+ * chorus and choruses are styled apart from verses.
+ */
+export function editsChorus(t: BroadcastTheme | null = draft()): boolean {
+  return chorusOnShow(themeUi.get()) && !!t?.song?.chorus
+}
+
+/** The words the text tools see: the chorus style on a chorus styled apart. */
+export function wordsOf(t: BroadcastTheme, chorus = editsChorus(t)): Words {
+  const c = chorus ? t.song?.chorus : null
+  if (c) return { verseText: c.text, textEffect: c.effect }
+  return { verseText: t.verseText, textEffect: t.textEffect ?? null }
+}
+
+/** Change the words, landing on the chorus style when that is what the tools edit. */
+export function editWords(
+  recipe: (w: Words, t: BroadcastTheme) => Partial<Words>,
+  record = true,
+): void {
+  const chorus = editsChorus()
+  edit((t) => {
+    const c = chorus ? t.song?.chorus : null
+    if (!c) return { ...t, ...recipe(wordsOf(t, false), t) }
+    const w = { verseText: c.text, textEffect: c.effect, ...recipe(wordsOf(t, true), t) }
+    return {
+      ...t,
+      song: { ...songDesignOf(t), chorus: { ...c, text: w.verseText, effect: w.textEffect } },
+    }
+  }, record)
+}
+
 export function setVerse(patch: Partial<BroadcastTheme["verseText"]>, record = true): void {
-  edit((t) => ({ ...t, verseText: { ...t.verseText, ...patch } }), record)
+  editWords((w) => ({ verseText: { ...w.verseText, ...patch } }), record)
 }
 
 export function setReference(patch: Partial<BroadcastTheme["reference"]>, record = true): void {
@@ -296,13 +340,18 @@ export function removeOverlay(id: string): void {
 
 // Looks
 
+/** The draft wearing a look. A song look keeps the layout, which the Layouts tab sets. */
+export function wearLook(d: BroadcastTheme, look: BroadcastTheme): BroadcastTheme {
+  return themeUi.get().mode === "song" ? applySongLook(d, look) : applyLook(d, look)
+}
+
 /** Try a look on the canvas only. The draft and the live output stay as they are. */
 export function tryLook(look: Look): void {
   const d = draft()
   if (!d) return
   cancelHover()
   themeUi.set({
-    trial: { id: look.id, name: look.name, theme: applyLook(d, look.source) },
+    trial: { id: look.id, name: look.name, theme: wearLook(d, look.source) },
     hover: null,
   })
 }
@@ -319,11 +368,16 @@ function cancelHover() {
 
 /** Show a look on the stage after a short rest. No bar, and the draft stays as it is. */
 export function hoverLook(look: Look): void {
+  hoverWith(look.id, (d) => wearLook(d, look.source))
+}
+
+/** Show the draft with a change on the stage after a short rest, without making it. */
+export function hoverWith(id: string, make: (d: BroadcastTheme) => BroadcastTheme): void {
   cancelHover()
   hoverTimer = setTimeout(() => {
     hoverTimer = null
     const d = draft()
-    if (d) themeUi.set({ hover: { id: look.id, theme: applyLook(d, look.source) } })
+    if (d) themeUi.set({ hover: { id, theme: make(d) } })
   }, HOVER_DELAY_MS)
 }
 
@@ -339,7 +393,7 @@ export function keepLook(): void {
   const trial = themeUi.get().trial
   if (!trial) return
   themeUi.set({ trial: null })
-  edit((t) => applyLook(t, trial.theme))
+  edit((t) => wearLook(t, trial.theme))
 }
 
 export function leaveLook(): void {
@@ -389,11 +443,10 @@ export function playTransition(): void {
   const t = onStage()
   if (!t) return
   stopPlay()
-  const { sample } = themeUi.get()
+  const verse = sampleOf(themeUi.get())
+  if (!verse) return
   playRuns += 1
-  themeUi.set({
-    play: { id: playRuns, theme: t, verse: (SAMPLES[sample] ?? SAMPLES[0]).verse, on: false },
-  })
+  themeUi.set({ play: { id: playRuns, theme: t, verse, on: false } })
 }
 
 /** The stage calls this once the black frame is on screen, so the change animates. */
@@ -461,7 +514,8 @@ export function measureAll(): void {
   const ready = ensureThemeImages(t, readCache, () => scheduleMeasure())
   // An image still loading would read as black and pass. Wait for it.
   if (!ready) return
-  themeUi.set({ readability: SAMPLES.map((s) => measureReadability(t, s.verse, readCache)) })
+  const { samples } = themeUi.get()
+  themeUi.set({ readability: samples.map((s) => measureReadability(t, s.verse, readCache)) })
 }
 
 let measureTimer: ReturnType<typeof setTimeout> | null = null
@@ -491,4 +545,124 @@ export function darkenPhoto(): void {
 /** A photo or video sits behind the words, so Darken photo can help. */
 export function hasPicture(t: BroadcastTheme | null): boolean {
   return t?.background.type === "image" || t?.background.type === "video"
+}
+
+// Songs
+
+/** Change the song look. Themes saved before the Song designer start from the defaults. */
+export function setSong(patch: Partial<ThemeSongDesign>, record = true): void {
+  edit((t) => ({ ...t, song: { ...songDesignOf(t), ...patch } }), record)
+}
+
+/**
+ * Place the words with a layout. With choruses kept apart, only verses move.
+ * The layout sets where the words sit, so a moved block and a forced
+ * alignment go back to the layout's own.
+ */
+export function setSongLayout(layout: SongLayoutId): void {
+  edit((t) => withSongLayout(t, layout))
+}
+
+export function withSongLayout(t: BroadcastTheme, layout: SongLayoutId): BroadcastTheme {
+  const d = songDesignOf(t)
+  const chorus = d.chorus && {
+    ...d.chorus,
+    text: { ...d.chorus.text, horizontalAlign: undefined },
+  }
+  return {
+    ...t,
+    song: { ...d, layout, chorus },
+    layout: { ...t.layout, anchor: "center", offsetX: 0, offsetY: 0 },
+    verseText: { ...t.verseText, horizontalAlign: undefined },
+  }
+}
+
+/** On: choruses follow the verse layout. Off: choruses stay on the layout they have now. */
+export function setIncludeChoruses(on: boolean): void {
+  edit((t) => {
+    const d = songDesignOf(t)
+    return { ...t, song: { ...d, chorusLayout: on ? null : (d.chorusLayout ?? d.layout) } }
+  })
+}
+
+/** A chorus style that starts as a copy of the verse style. */
+function chorusFrom(t: BroadcastTheme): SongChorusStyle {
+  return {
+    text: { ...t.verseText },
+    effect: t.textEffect ? { ...t.textEffect } : null,
+    darkness: null,
+  }
+}
+
+/** On: choruses look like verses. Off: the chorus gets its own style, starting from the verses. */
+export function setSameAsVerses(same: boolean): void {
+  edit((t) => ({ ...t, song: { ...songDesignOf(t), chorus: same ? null : chorusFrom(t) } }))
+}
+
+/** Put the chorus style back to a copy of the verses, still styled apart. */
+export function resetChorus(): void {
+  setSameAsVerses(false)
+}
+
+export function setChorus(patch: Partial<SongChorusStyle>, record = true): void {
+  edit((t) => {
+    const d = songDesignOf(t)
+    return { ...t, song: { ...d, chorus: { ...(d.chorus ?? chorusFrom(t)), ...patch } } }
+  }, record)
+}
+
+export type SongPart = "verses" | "chorus" | "title"
+
+/** As written, CAPITALS or Title Case, for the verses, the chorus or the title. */
+export function setLetterCase(part: SongPart, letterCase: SongLetterCase): void {
+  if (part === "title") {
+    setReference({ textTransform: letterCase, uppercase: false })
+  } else if (part === "chorus") {
+    edit((t) => {
+      const d = songDesignOf(t)
+      const c = d.chorus ?? chorusFrom(t)
+      return {
+        ...t,
+        song: { ...d, chorus: { ...c, text: { ...c.text, textTransform: letterCase } } },
+      }
+    })
+  } else {
+    edit((t) => ({ ...t, verseText: { ...t.verseText, textTransform: letterCase } }))
+  }
+}
+
+/** Show a slide of the hymn on the stage. */
+export function showSlide(index: number): void {
+  const { samples } = themeUi.get()
+  if (index < 0 || index >= samples.length) return
+  themeUi.set({ sample: index })
+}
+
+/** Step to the next or previous slide, wrapping round. */
+export function stepSlide(dir: 1 | -1): void {
+  const { samples, sample } = themeUi.get()
+  if (!samples.length) return
+  themeUi.set({ sample: (sample + dir + samples.length) % samples.length })
+}
+
+/** Show the first verse, or the first chorus. False when the hymn has none. */
+export function showPart(chorus: boolean): boolean {
+  const i = firstSlide(themeUi.get().samples, chorus)
+  if (i < 0) return false
+  themeUi.set({ sample: i })
+  return true
+}
+
+/** Show a hymn's slides on the stage. Without a song, the built-in sample. */
+export function showHymn(song: Song | null): void {
+  const sample = !song || !song.sections.length
+  const s = sample ? SAMPLE_HYMN : song
+  themeUi.set({
+    samples: sample ? SAMPLE_SLIDES : hymnSlides(s),
+    hymn: { title: s.title, number: s.number, sample },
+    sample: 0,
+    readability: s.sections.map(() => null),
+    fit: null,
+  })
+  scheduleMeasure(0)
 }

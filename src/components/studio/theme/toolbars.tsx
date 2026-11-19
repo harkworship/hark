@@ -19,6 +19,8 @@ import {
 } from "lucide-react"
 import type { BroadcastTheme } from "@/types/broadcast"
 import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
+import { isChorusSlide } from "@/lib/song-style"
 import { pickThemeBackgroundImage } from "@/lib/theme-designer-files"
 import { useBroadcastStore } from "@/stores"
 import {
@@ -31,8 +33,10 @@ import {
 } from "../shell"
 import { SliderRow, Stepper } from "../fields"
 import { ColourPicker } from "../colour-picker"
-import { themeUi, useThemeUi } from "./studio-ui"
+import { chorusOnShow, themeUi, useThemeUi } from "./studio-ui"
 import { familyName } from "./fonts"
+import { useLayoutAlign, useSongMode, useVerseName, useVerseText } from "./words"
+import { LayoutBar } from "./song-drawers"
 import {
   colourEdit,
   draft,
@@ -49,6 +53,7 @@ import {
   setLayer,
   setLayout,
   setRole,
+  showPart,
   step,
   themeColours,
   updateOverlay,
@@ -122,18 +127,23 @@ const POSITIONS: { anchor: BroadcastTheme["layout"]["anchor"]; label: string }[]
 ]
 
 function TextBar({ role }: { role: TextRole }) {
-  const style = useBroadcastStore((s) =>
-    role === "verse" ? s.draftTheme?.verseText : s.draftTheme?.reference,
-  )
+  const verseText = useVerseText()
+  const reference = useBroadcastStore((s) => s.draftTheme?.reference)
+  const style = role === "verse" ? verseText : reference
   const layout = useBroadcastStore((s) => s.draftTheme?.layout)
   const panel = useThemeUi((s) => s.panel)
+  const song = useSongMode()
+  const verseName = useVerseName()
+  const layoutAlign = useLayoutAlign()
   if (!style || !layout) return null
-  const align = style.horizontalAlign ?? layout.textAlign
+  const align = style.horizontalAlign ?? layoutAlign ?? layout.textAlign
   const AlignIcon = ALIGNS.find((a) => a.id === align)?.icon ?? AlignCenterIcon
   const bold = style.fontWeight >= 600
   const italic = style.fontStyle === "italic"
   const underline = style.textDecoration === "underline"
-  const name = role === "verse" ? "Verse text" : "Reference"
+  const name = role === "verse" ? verseName : song ? "Title" : "Reference"
+  // A hymn's title sits where its layout puts it: it has no align or position of its own.
+  const placed = !(song && role === "reference")
   return (
     <FloatingBar label={`${name} tools`}>
       <ToolButton
@@ -183,16 +193,18 @@ function TextBar({ role }: { role: TextRole }) {
         pressed={underline}
         onClick={() => setRole(role, { textDecoration: underline ? "none" : "underline" })}
       />
-      <StudioMenu
-        onOpenChange={menuOpen}
-        trigger={<ToolButton label="Align" icon={AlignIcon} />}
-        spec={ALIGNS.map((a) => ({
-          label: a.label,
-          icon: a.icon,
-          checked: a.id === align,
-          onSelect: () => setRole(role, { horizontalAlign: a.id }),
-        }))}
-      />
+      {placed && (
+        <StudioMenu
+          onOpenChange={menuOpen}
+          trigger={<ToolButton label="Align" icon={AlignIcon} />}
+          spec={ALIGNS.map((a) => ({
+            label: a.label,
+            icon: a.icon,
+            checked: a.id === align,
+            onSelect: () => setRole(role, { horizontalAlign: a.id }),
+          }))}
+        />
+      )}
       <StudioPopover
         label="Spacing"
         onOpenChange={menuOpen}
@@ -218,7 +230,7 @@ function TextBar({ role }: { role: TextRole }) {
           onStart={step}
           onChange={(letterSpacing) => setRole(role, { letterSpacing }, false)}
         />
-        {role === "verse" && (
+        {role === "verse" && !song && (
           <SliderRow
             label="Gap to reference"
             value={layout.referenceGap ?? 30}
@@ -230,28 +242,35 @@ function TextBar({ role }: { role: TextRole }) {
           />
         )}
       </StudioPopover>
-      <StudioMenu
-        onOpenChange={menuOpen}
-        trigger={<ToolButton label="Position" icon={MoveIcon} />}
-        spec={() => [
-          ...POSITIONS.map((p) => ({
-            label: p.label,
-            checked: layout.anchor === p.anchor,
-            onSelect: () => setLayout({ anchor: p.anchor, offsetX: 0, offsetY: 0 }),
-          })),
-          "separator" as const,
-          {
-            label: "Reference above",
-            checked: draft()?.reference.position === "above",
-            onSelect: () => setRole("reference", { position: "above" }),
-          },
-          {
-            label: "Reference below",
-            checked: draft()?.reference.position === "below",
-            onSelect: () => setRole("reference", { position: "below" }),
-          },
-        ]}
-      />
+      {placed && (
+        <StudioMenu
+          onOpenChange={menuOpen}
+          trigger={<ToolButton label="Position" icon={MoveIcon} />}
+          spec={() => [
+            ...POSITIONS.map((p) => ({
+              label: p.label,
+              checked: layout.anchor === p.anchor,
+              onSelect: () => setLayout({ anchor: p.anchor, offsetX: 0, offsetY: 0 }),
+            })),
+            // Hymn slides put the title in the footer, so only scripture has these.
+            ...(song
+              ? []
+              : ([
+                  "separator",
+                  {
+                    label: "Reference above",
+                    checked: draft()?.reference.position === "above",
+                    onSelect: () => setRole("reference", { position: "above" }),
+                  },
+                  {
+                    label: "Reference below",
+                    checked: draft()?.reference.position === "below",
+                    onSelect: () => setRole("reference", { position: "below" }),
+                  },
+                ] as MenuSpec)),
+          ]}
+        />
+      )}
       <BarDivider />
       <ToolButton
         label="Effects"
@@ -575,6 +594,9 @@ function ShadeBar() {
 /** Replaces the toolbar while a look is on trial. */
 export function LookBar() {
   const trial = useThemeUi((s) => s.trial)
+  const song = useSongMode()
+  const hasChorus = useThemeUi((s) => s.samples.some((x) => isChorusSlide(x.verse)))
+  const onChorus = useThemeUi(chorusOnShow)
   if (!trial) return null
   return (
     <div
@@ -591,6 +613,33 @@ export function LookBar() {
       <Button variant="ghost" onClick={leaveLook}>
         Go back
       </Button>
+      {song && hasChorus && (
+        <div
+          role="group"
+          aria-label="See the look on"
+          className="ml-1 flex rounded-full bg-inset p-1"
+        >
+          {(
+            [
+              [false, "Verse"],
+              [true, "Chorus"],
+            ] as const
+          ).map(([chorus, label]) => (
+            <button
+              key={label}
+              type="button"
+              aria-pressed={onChorus === chorus}
+              onClick={() => showPart(chorus)}
+              className={cn(
+                "h-9 rounded-full px-3.5 text-[13px] font-medium text-text outline-none hover:bg-control-hover focus-visible:shadow-focus",
+                onChorus === chorus && "bg-chalk text-ink hover:bg-chalk",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -606,5 +655,5 @@ export function ThemeToolbar() {
   if (sel === "logo") return <LogoBar />
   if (sel === "label") return <LabelBar />
   if (sel === "shade") return <ShadeBar />
-  return null
+  return <LayoutBar />
 }

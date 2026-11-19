@@ -14,6 +14,7 @@ import {
   renderVerse,
   type VerseLayoutRect,
 } from "./verse-renderer"
+import { songDesignOf, songSlideTheme } from "./song-style"
 
 /** WCAG AA for body text. Verse text is large, so this leaves a margin. */
 export const READABLE_RATIO = 4.5
@@ -139,11 +140,17 @@ export function judgeReadability(image: PixelImage, areas: TextArea[]): Readabil
  * their colours. Returns null when there is no canvas to draw on.
  */
 export function measureReadability(
-  theme: BroadcastTheme,
+  slideTheme: BroadcastTheme,
   verse: VerseRenderData,
   imageCache?: Map<string, HTMLImageElement>,
 ): Readability | null {
   if (typeof document === "undefined") return null
+  // A chorus is judged in the chorus style. The resolved theme keeps its song
+  // look but drops the chorus style, so drawing it again changes nothing.
+  const resolved = songSlideTheme(slideTheme, verse)
+  const theme: BroadcastTheme = verse.song
+    ? { ...resolved, song: { ...songDesignOf(resolved), chorus: null } }
+    : resolved
   const width = Math.round(theme.resolution.width * SAMPLE_SCALE)
   const height = Math.round(theme.resolution.height * SAMPLE_SCALE)
   const canvas = document.createElement("canvas")

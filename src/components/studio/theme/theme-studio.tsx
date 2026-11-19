@@ -1,14 +1,18 @@
 /**
- * The Studio Scripture theme designer: the top bar, the library rail and
- * drawer, the stage with a real sample verse and its toolbar, the side panels,
- * the hint row and the readability line.
+ * The Studio theme designer for Scripture and Song themes: the top bar, the
+ * library rail and drawer, the stage with a real sample verse or hymn slide
+ * and its toolbar, the side panels, the hint row and the readability line.
+ * The Song designer adds a page strip of the hymn's slides.
  */
-import { useCallback, type KeyboardEvent as ReactKeyboardEvent } from "react"
+import { useCallback, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react"
+import { invoke } from "@tauri-apps/api/core"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import {
   ChevronDownIcon,
   ImageIcon,
   LayersIcon,
+  LayoutGridIcon,
+  ListIcon,
   MinusIcon,
   PaletteIcon,
   PlayIcon,
@@ -17,7 +21,11 @@ import {
   TypeIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { useBroadcastStore } from "@/stores"
+import { useBroadcastStore, useSongStore } from "@/stores"
+import { songOf } from "@/search/data"
+import { isChorusSlide } from "@/lib/song-style"
+import { cn } from "@/lib/utils"
+import type { SongSummary } from "@/types"
 import { hydrateBrandKit } from "@/stores/brand-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { Chip, HintRow, StudioMenu, StudioRail, StudioTopBar, type RailTab } from "../shell"
@@ -27,18 +35,23 @@ import { ThemeToolbar } from "./toolbars"
 import { ThemeSidePanel } from "./panels"
 import { ThemeDrawer } from "./drawers"
 import { SAMPLES } from "./samples"
-import { themeUi, useThemeUi, type ThemePanel, type ThemeTab } from "./studio-ui"
+import { LiveThumb } from "./thumb"
+import { themeUi, useThemeUi, type ThemeMode, type ThemePanel, type ThemeTab } from "./studio-ui"
 import {
   cancelMeasure,
   darkenPhoto,
   hasPicture,
   isDirty,
   leaveLook,
+  onStage,
   playTransition,
   redo,
   save,
   scheduleMeasure,
   edit,
+  showHymn,
+  showSlide,
+  stepSlide,
   stopPlay,
   undo,
   unhoverLook,
@@ -46,8 +59,18 @@ import {
 
 const bs = () => useBroadcastStore.getState()
 
-const TABS: RailTab<ThemeTab>[] = [
+const SCRIPTURE_TABS: RailTab<ThemeTab>[] = [
   { id: "looks", label: "Looks", icon: SparklesIcon },
+  { id: "text", label: "Text", icon: TypeIcon },
+  { id: "background", label: "Background", icon: ImageIcon },
+  { id: "brand", label: "Brand", icon: PaletteIcon },
+  { id: "layers", label: "Layers", icon: LayersIcon },
+]
+
+const SONG_TABS: RailTab<ThemeTab>[] = [
+  { id: "looks", label: "Looks", icon: SparklesIcon },
+  { id: "layouts", label: "Layouts", icon: LayoutGridIcon },
+  { id: "sections", label: "Sections", icon: ListIcon },
   { id: "text", label: "Text", icon: TypeIcon },
   { id: "background", label: "Background", icon: ImageIcon },
   { id: "brand", label: "Brand", icon: PaletteIcon },
@@ -66,10 +89,38 @@ function isTextField(t: EventTarget | null): boolean {
 }
 
 /**
- * Keep the readability line current while the studio is open. It measures
- * after the draft, the look on trial or the sample changes.
+ * The hymn the Song designer shows: the song open in the Songs panel, else
+ * the first song of the chosen hymnal. When no hymnal can be read the
+ * built-in sample stays. `live` turns false once the studio closes.
  */
-function startStudio(): () => void {
+async function loadHymn(live: () => boolean): Promise<void> {
+  const songs = useSongStore.getState()
+  if (songs.selectedSong?.sections.length) {
+    showHymn(songs.selectedSong)
+    return
+  }
+  try {
+    const rows = await invoke<SongSummary[] | undefined>("list_songs", {
+      hymnal: songs.selectedHymnal,
+      limit: 1,
+    })
+    const first = rows?.[0]
+    if (!first || !live()) return
+    const song = await songOf(first.hymnalSlug, first.id)
+    if (song?.sections.length && live()) showHymn(song)
+  } catch {
+    // No hymnal to read: the sample hymn stays, and the stage says it is a sample.
+  }
+}
+
+/**
+ * Start a session and keep the readability line current while the studio is
+ * open. It measures after the draft, the look on trial or the sample changes.
+ */
+function startStudio(mode: ThemeMode): () => void {
+  let live = true
+  themeUi.reset(bs().draftTheme, mode)
+  if (mode === "song") void loadHymn(() => live)
   void hydrateBrandKit()
   scheduleMeasure(0)
   const unDraft = useBroadcastStore.subscribe((s, prev) => {
@@ -78,14 +129,16 @@ function startStudio(): () => void {
     if (themeUi.get().movePhoto && !hasPicture(s.draftTheme)) themeUi.set({ movePhoto: false })
   })
   const unUi = useThemeUi.subscribe((s, prev) => {
-    if (s.trial !== prev.trial) scheduleMeasure(0)
+    if (s.trial !== prev.trial || s.samples !== prev.samples) scheduleMeasure(0)
     // Moving the photo ends when something else is picked or a look goes on trial.
     if (s.movePhoto && (s.sel !== "background" || s.trial)) themeUi.set({ movePhoto: false })
     // A tile that unmounts under the pointer sends no leave, so closing the
-    // Looks drawer ends its hover.
-    if (s.hover && (s.tab !== "looks" || !s.drawerOpen || s.panel)) unhoverLook()
+    // Looks or Layouts drawer ends its hover.
+    const tiles = s.tab === "looks" || s.tab === "layouts"
+    if (s.hover && (!tiles || !s.drawerOpen || s.panel)) unhoverLook()
   })
   return () => {
+    live = false
     unDraft()
     unUi()
     cancelMeasure()
@@ -145,6 +198,9 @@ function onStudioKey(e: ReactKeyboardEvent<HTMLDivElement>) {
   } else if (mod && key === "0") {
     e.preventDefault()
     themeUi.set({ zoom: null })
+  } else if (!mod && ui.mode === "song" && (e.key === "PageDown" || e.key === "PageUp")) {
+    e.preventDefault()
+    stepSlide(e.key === "PageDown" ? 1 : -1)
   }
 }
 
@@ -178,6 +234,8 @@ function useHints(): Hint[] {
   const sel = useThemeUi((s) => s.sel)
   const movePhoto = useThemeUi((s) => s.movePhoto)
   const looks = useThemeUi((s) => s.tab === "looks" && s.drawerOpen)
+  const layouts = useThemeUi((s) => s.mode === "song" && s.tab === "layouts" && s.drawerOpen)
+  const song = useThemeUi((s) => s.mode === "song")
   const picture = useBroadcastStore((s) => hasPicture(s.draftTheme))
   if (menuOpen) return [["Esc", "Close"]]
   if (movePhoto)
@@ -227,6 +285,18 @@ function useHints(): Hint[] {
       ["Click", "Try this look"],
       ["Ctrl Z", "Undo"],
     ]
+  if (layouts)
+    return [
+      ["Hover", "Preview"],
+      ["Click", "Use this layout"],
+      ["Ctrl Z", "Undo"],
+    ]
+  if (song)
+    return [
+      ["Click", "Pick a layer"],
+      ["PgDn PgUp", "Next or last slide"],
+      ["Ctrl Z", "Undo"],
+    ]
   return [
     ["Click", "Pick a layer"],
     ["Ctrl wheel", "Zoom"],
@@ -241,12 +311,11 @@ function StageHints() {
 
 /** "Easy to read" or the amber "Hard to read" banner for the sample on show. */
 function ReadabilityLine() {
-  const sample = useThemeUi((s) => s.sample)
+  const name = useThemeUi((s) => (s.samples[s.sample] ?? s.samples[0])?.name ?? "")
   const result = useThemeUi((s) => s.readability[s.sample] ?? null)
   const picture = useBroadcastStore((s) => hasPicture(s.draftTheme))
   const previewing = useThemeUi((s) => !!s.trial)
   const shadeOn = useBroadcastStore((s) => !!s.draftTheme?.textBox.enabled)
-  const name = SAMPLES[sample].name
   if (!result) {
     return (
       <p className="text-[13px] text-text-2" role="status">
@@ -336,6 +405,95 @@ function SampleChips() {
   )
 }
 
+const subscribeStage = (onChange: () => void) => {
+  const a = useBroadcastStore.subscribe(onChange)
+  const b = useThemeUi.subscribe(onChange)
+  return () => {
+    a()
+    b()
+  }
+}
+
+/** The hymn's slides, in the order the output shows them. Each is drawn with the theme on show. */
+function PageStrip() {
+  const samples = useThemeUi((s) => s.samples)
+  const sample = useThemeUi((s) => s.sample)
+  const results = useThemeUi((s) => s.readability)
+  return (
+    <div
+      className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1"
+      role="group"
+      aria-label="Slides"
+    >
+      {samples.map((s, i) => {
+        const bad = results[i] && !results[i].ok
+        const chorus = isChorusSlide(s.verse)
+        const on = sample === i
+        return (
+          <button
+            key={s.id}
+            type="button"
+            aria-pressed={on}
+            aria-label={`Slide ${s.name}${bad ? ", hard to read" : ""}`}
+            onClick={() => showSlide(i)}
+            className="flex shrink-0 items-center gap-2 rounded-tile p-1 pr-2.5 text-left outline-none hover:bg-control focus-visible:shadow-focus"
+          >
+            <span
+              className={cn(
+                "relative overflow-hidden rounded-[6px] ring-1 ring-hairline",
+                on && "ring-2 ring-chalk",
+              )}
+            >
+              <LiveThumb verse={s.verse} width={64} current={onStage} subscribe={subscribeStage} />
+              {bad && (
+                <span
+                  aria-hidden
+                  className="absolute top-1 right-1 size-2 rounded-full bg-warning ring-1 ring-ink"
+                />
+              )}
+            </span>
+            <span className="flex flex-col text-[12px] leading-4">
+              <span
+                className={cn("font-medium whitespace-nowrap", on ? "text-text" : "text-text-2")}
+              >
+                {s.chip}
+              </span>
+              {chorus && <span className="text-text-2">Chorus</span>}
+            </span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** "Sample" when the stage shows the built-in hymn, so nobody takes it for theirs. */
+function HymnLine() {
+  const hymn = useThemeUi((s) => s.hymn)
+  const part = useThemeUi((s) => {
+    if (s.sel === "reference") return "Title"
+    const v = s.samples[s.sample]?.verse
+    return isChorusSlide(v) ? "Chorus text" : "Verse text"
+  })
+  if (!hymn) return null
+  const name = hymn.number ? `${hymn.number} · ${hymn.title}` : hymn.title
+  return (
+    <span className="flex min-w-0 items-center gap-2 pl-2 text-[13px] text-text-2">
+      <span className="truncate" data-testid="hymn-name">
+        All hymns · {part} · {name}
+      </span>
+      {hymn.sample && (
+        <span
+          className="shrink-0 rounded-full border border-control-line px-2 py-0.5 text-[12px] text-text"
+          title="No hymnal could be read, so a public domain sample hymn is shown"
+        >
+          Sample
+        </span>
+      )}
+    </span>
+  )
+}
+
 /** Runs the theme's transition on the stage from black, as the output would air it. */
 function PlayButton() {
   return (
@@ -383,7 +541,7 @@ function ZoomControls() {
   )
 }
 
-function Stage() {
+function Stage({ kind }: { kind: ThemeMode }) {
   const edgeGuide = useThemeUi((s) => s.edgeGuide)
   return (
     <main
@@ -391,7 +549,11 @@ function Stage() {
       className="@container/stage flex min-w-0 flex-1 flex-col overflow-hidden rounded-card bg-surface"
     >
       <div className="grid h-[72px] shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4">
-        <span className="truncate pl-2 text-[13px] text-text-2">Main screen · 16:9</span>
+        {kind === "song" ? (
+          <HymnLine />
+        ) : (
+          <span className="truncate pl-2 text-[13px] text-text-2">Main screen · 16:9</span>
+        )}
         <ThemeToolbar />
         <label className="flex items-center justify-end gap-2 text-[13px] text-text-2">
           <input
@@ -412,7 +574,7 @@ function Stage() {
         data-testid="stage-bottom-bar"
         className="flex h-14 shrink-0 items-center gap-3 border-t border-hairline px-6 @max-[40rem]/stage:px-3"
       >
-        <SampleChips />
+        {kind === "song" ? <PageStrip /> : <SampleChips />}
         <PlayButton />
         <ZoomControls />
       </div>
@@ -420,23 +582,50 @@ function Stage() {
   )
 }
 
-/** Song and Presentation themes still use their own designers. */
-function KindSwitch() {
+type DesignerTab = ThemeMode | "presentation"
+
+const KIND_NAMES: Record<DesignerTab, string> = {
+  scripture: "Scripture",
+  song: "Song",
+  presentation: "Presentation",
+}
+
+/**
+ * Move to another kind of theme. Scripture and Song open their default theme
+ * here; Presentation keeps its own designer. Unsaved changes are dropped, so
+ * callers ask first.
+ */
+function switchKind(to: DesignerTab) {
+  leaveLook()
+  const s = bs()
+  if (to === "presentation") {
+    s.discardDraft()
+  } else {
+    const id = to === "song" ? s.songThemeId : s.scriptureThemeId
+    const theme = s.themes.find((t) => t.id === id) ?? s.themes[0]
+    if (theme) s.startEditing(theme.id)
+  }
+  s.setDesignerTab(to)
+  // An unsaved draft may have been on the output. Put the saved theme back.
+  bs().syncProgramToOutput()
+}
+
+function KindSwitch({ kind, onSwitch }: { kind: ThemeMode; onSwitch: (to: DesignerTab) => void }) {
   return (
     <StudioMenu
       title="Theme for"
       onOpenChange={(o) => themeUi.set({ menuOpen: o })}
       trigger={
         <Button variant="secondary" size="sm" className="border-transparent">
-          Scripture
+          {KIND_NAMES[kind]}
           <ChevronDownIcon />
         </Button>
       }
-      spec={[
-        { label: "Scripture", checked: true, onSelect: () => {} },
-        { label: "Song", onSelect: () => bs().setDesignerTab("song") },
-        { label: "Presentation", onSelect: () => bs().setDesignerTab("presentation") },
-      ]}
+      spec={(["scripture", "song", "presentation"] as const).map((k) => ({
+        label: KIND_NAMES[k],
+        checked: k === kind,
+        onSelect: () => k !== kind && onSwitch(k),
+      }))}
     />
   )
 }
@@ -487,14 +676,20 @@ function LeaveConfirm({ onLeave }: { onLeave: () => void }) {
   )
 }
 
-function hardCount(results: ({ ok: boolean } | null)[]): string | null {
+function hardCount(results: ({ ok: boolean } | null)[], song: boolean): string | null {
   const n = results.filter((r) => r && !r.ok).length
   if (!n) return null
-  return `${n} hard-to-read ${n === 1 ? "verse" : "verses"}`
+  const [one, many] = song ? ["slide", "slides"] : ["verse", "verses"]
+  return `${n} hard-to-read ${n === 1 ? one : many}`
 }
 
-/** Full-screen Scripture theme designer. Open while the designer is on the Scripture tab. */
-export function ThemeStudio() {
+/**
+ * Full-screen theme designer for Scripture or Song themes. Open while the
+ * designer is on that tab. Give it a `key` of the kind, so a switch starts a
+ * new session.
+ */
+export function ThemeStudio({ kind = "scripture" }: { kind?: ThemeMode }) {
+  const song = kind === "song"
   const isOpen = useBroadcastStore((s) => s.isDesignerOpen)
   const name = useBroadcastStore((s) => s.draftTheme?.name ?? "")
   const builtin = useBroadcastStore((s) => !!s.draftTheme?.builtin)
@@ -504,17 +699,22 @@ export function ThemeStudio() {
   const drawerOpen = useThemeUi((s) => s.drawerOpen)
   const panel = useThemeUi((s) => s.panel)
   const previewing = useThemeUi((s) => !!s.trial)
-  const warning = useThemeUi((s) => hardCount(s.readability))
+  const warning = useThemeUi((s) => hardCount(s.readability, song))
   const saved = useThemeUi((s) => s.savedDraft)
   // A boolean, so a slider drag doesn't re-render the whole studio.
   const dirty = useBroadcastStore((s) => !!s.draftTheme && s.draftTheme !== saved)
 
   // On our own element, not the Radix content: Radix rebuilds its composed ref
   // on each render, which would stop Play and the hover every time.
-  const bodyRef = useCallback((node: HTMLDivElement | null) => {
-    if (!node) return
-    return startStudio()
-  }, [])
+  const bodyRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node) return
+      return startStudio(kind)
+    },
+    [kind],
+  )
+  // Where to go once the leave question is answered: another kind, or out.
+  const leaveTo = useRef<DesignerTab | null>(null)
 
   const leave = () => {
     leaveLook()
@@ -522,12 +722,29 @@ export function ThemeStudio() {
     usePresentationStore.getState().closeThemeDesigner()
   }
   const back = () => {
+    leaveTo.current = null
     if (isDirty()) themeUi.set({ confirm: "leave" })
+    else leave()
+  }
+  const askSwitch = (to: DesignerTab) => {
+    leaveTo.current = to
+    if (isDirty()) themeUi.set({ confirm: "leave" })
+    else switchKind(to)
+  }
+  const afterConfirm = () => {
+    const to = leaveTo.current
+    leaveTo.current = null
+    if (to) switchKind(to)
     else leave()
   }
 
   const doneWhy = previewing ? "Use or go back first" : !dirty ? "No changes to save" : null
-  const status = builtin ? "Scripture theme · Saving makes your own copy" : "Scripture theme"
+  const kindName = song ? "Song theme" : "Scripture theme"
+  const status = builtin
+    ? `${kindName} · Saving makes your own copy`
+    : song
+      ? "Song theme · Used for all hymns"
+      : kindName
 
   return (
     <DialogPrimitive.Root open={isOpen} onOpenChange={(open) => !open && back()}>
@@ -536,14 +753,14 @@ export function ThemeStudio() {
           data-studio-root
           aria-describedby={undefined}
           className="fixed inset-0 z-50 flex flex-col bg-canvas text-text outline-none"
-          onOpenAutoFocus={(e) => {
-            e.preventDefault()
-            themeUi.reset(bs().draftTheme)
-          }}
+          // The session starts in the body's ref callback, so focus stays put.
+          onOpenAutoFocus={(e) => e.preventDefault()}
           onEscapeKeyDown={(e) => e.preventDefault()}
           onKeyDown={onStudioKey}
         >
-          <DialogPrimitive.Title className="sr-only">Scripture theme studio</DialogPrimitive.Title>
+          <DialogPrimitive.Title className="sr-only">
+            {song ? "Song theme studio" : "Scripture theme studio"}
+          </DialogPrimitive.Title>
           <StudioTopBar
             name={name}
             onRename={(n) => bs().updateDraft({ name: n })}
@@ -555,24 +772,24 @@ export function ThemeStudio() {
             onRedo={redo}
             saveState={previewing ? "trial" : dirty ? "unsaved" : "saved"}
             onDone={save}
-            doneLabel="Save theme"
+            doneLabel={song ? "Save for all hymns" : "Save theme"}
             doneDisabledReason={doneWhy}
             warning={warning}
           >
-            <KindSwitch />
+            <KindSwitch kind={kind} onSwitch={askSwitch} />
           </StudioTopBar>
           <div ref={bodyRef} className="flex min-h-0 flex-1 gap-2.5 px-4 pb-4">
             <StudioRail
-              tabs={TABS}
+              tabs={song ? SONG_TABS : SCRIPTURE_TABS}
               value={tab}
               open={drawerOpen && !panel}
               onSelect={(t) => themeUi.openTab(t)}
             />
             {drawerOpen && !panel && <ThemeDrawer />}
-            <Stage />
+            <Stage kind={kind} />
             <ThemeSidePanel />
           </div>
-          <LeaveConfirm onLeave={leave} />
+          <LeaveConfirm onLeave={afterConfirm} />
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

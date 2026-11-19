@@ -1,6 +1,7 @@
 /**
- * The Theme Studio stage: a sample verse drawn by the output's renderer, with
- * pick boxes over the verse, the reference, the label and the logo. The canvas
+ * The Theme Studio stage: a sample verse, or a hymn slide in the Song
+ * designer, drawn by the output's renderer, with pick boxes over the words,
+ * the reference or title, the label and the logo. The canvas
  * redraws from store subscriptions, so drags and sliders never re-render React
  * here.
  */
@@ -23,8 +24,8 @@ import { verseFrames } from "@/components/broadcast/verse-frames"
 import { StudioContextMenu, type MenuSpec } from "../shell"
 import { track } from "../gesture"
 import { resizeBox, type Handle } from "../geometry"
-import { SAMPLES } from "./samples"
-import { themeUi, useThemeUi, type ThemeTarget } from "./studio-ui"
+import { chorusOnShow, sampleOf, themeUi, useThemeUi, type ThemeTarget } from "./studio-ui"
+import { fitChip } from "@/lib/song-style"
 import { loadThemeFonts } from "./fonts"
 import {
   draft,
@@ -51,6 +52,13 @@ const ROLE_NAMES: Record<string, string> = {
   reference: "Reference",
   label: "Label",
   logo: "Logo",
+}
+
+/** The name of a pick box: the Song designer has verse and chorus text and a title. */
+function roleName(id: string, s: ReturnType<typeof themeUi.get>): string {
+  if (s.mode === "song" && id === "verse") return chorusOnShow(s) ? "Chorus text" : "Verse text"
+  if (s.mode === "song" && id === "reference") return "Title"
+  return ROLE_NAMES[id]
 }
 
 type HitId = "verse" | "reference" | "label" | "logo"
@@ -131,7 +139,7 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
         const ctx = canvas.getContext("2d")
         if (!theme || !ctx) return
         const ui = themeUi.get()
-        const verse = SAMPLES[ui.sample]?.verse ?? SAMPLES[0].verse
+        const verse = sampleOf(ui)
         const dpr = window.devicePixelRatio || 1
         canvas.width = Math.round(width * dpr)
         canvas.height = Math.round(height * dpr)
@@ -154,6 +162,16 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
         }
         lastPlacement = { metrics, theme, k, label: stageLabelRect(ctx, theme, k) }
         placeHits()
+        // The fitted size, for the chip and the Layouts drawer. Set only when it changes.
+        const fit = metrics?.song?.fit ?? null
+        const had = ui.fit
+        if (
+          fit?.size !== had?.size ||
+          fit?.layout !== had?.layout ||
+          fit?.overflow !== had?.overflow
+        ) {
+          themeUi.set({ fit })
+        }
       }
       const redraw = () => {
         if (!frame) frame = requestAnimationFrame(draw)
@@ -177,6 +195,7 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
           s.trial === prev.trial &&
           s.hover === prev.hover &&
           s.sample === prev.sample &&
+          s.samples === prev.samples &&
           s.compare === prev.compare &&
           s.compareAt === prev.compareAt
         )
@@ -265,8 +284,12 @@ function menuFor(id: ThemeTarget): MenuSpec {
   ]
 }
 
-/** Where a pick box's item sits, and how to move it there. */
+/**
+ * Where a pick box's item sits, and how to move it there. A hymn's title sits
+ * where its layout puts it, so it does not move on its own.
+ */
 function mover(t: BroadcastTheme, id: string) {
+  if (id === "reference" && themeUi.get().mode === "song") return null
   const logo = id === "logo" ? logoOf(t) : null
   if (logo)
     return {
@@ -295,7 +318,7 @@ function startMove(e: ReactPointerEvent<HTMLElement>, id: string, k: number) {
   const t = draft()
   if (!t) return
   const m = mover(t, id)
-  if (t.layers?.[m.layer]?.locked) return
+  if (!m || t.layers?.[m.layer]?.locked) return
   const x0 = e.clientX
   const y0 = e.clientY
   const start = m.at
@@ -383,8 +406,9 @@ function onHitKey(e: React.KeyboardEvent<HTMLElement>, id: string) {
   }
   const d = dir[e.key]
   if (!d) return
-  e.preventDefault()
   const m = mover(t, id)
+  if (!m) return
+  e.preventDefault()
   if (t.layers?.[m.layer]?.locked) return
   const n = e.shiftKey ? 10 : 1
   m.set(m.at.x + d[0] * n, m.at.y + d[1] * n, true)
@@ -392,6 +416,8 @@ function onHitKey(e: React.KeyboardEvent<HTMLElement>, id: string) {
 
 function HitBox({ id, k }: { id: HitId; k: number }) {
   const on = useThemeUi((s) => s.sel === id)
+  const name = useThemeUi((s) => roleName(id, s))
+  const fixed = useThemeUi((s) => s.mode === "song" && id === "reference")
   const previewing = useThemeUi((s) => !!s.trial)
   const ref = useCallback(
     (node: HTMLButtonElement | null) => {
@@ -407,27 +433,28 @@ function HitBox({ id, k }: { id: HitId; k: number }) {
   return (
     <StudioContextMenu
       spec={() => menuFor(id)}
-      title={ROLE_NAMES[id]}
+      title={name}
       onOpenChange={(o) => themeUi.set({ menuOpen: o })}
     >
       <button
         ref={ref}
         type="button"
-        aria-label={ROLE_NAMES[id]}
+        aria-label={name}
         aria-pressed={on}
         disabled={previewing}
         onPointerDown={(e) => startMove(e, id, k)}
         onClick={() => themeUi.set({ sel: id })}
         onKeyDown={(e) => onHitKey(e, id)}
         className={cn(
-          "absolute cursor-move rounded-[6px] outline-none hover:ring-1 hover:ring-white/50 focus-visible:shadow-focus disabled:pointer-events-none",
+          "absolute rounded-[6px] outline-none hover:ring-1 hover:ring-white/50 focus-visible:shadow-focus disabled:pointer-events-none",
+          fixed ? "cursor-pointer" : "cursor-move",
           on && "ring-2 ring-chalk hover:ring-chalk",
         )}
         style={{ display: "none" }}
       >
         {on && (
           <span className="absolute -top-8 left-0 rounded-chip bg-chalk px-2 py-0.5 text-[13px] font-medium whitespace-nowrap text-ink">
-            {ROLE_NAMES[id]}
+            {name}
           </span>
         )}
         {on &&
@@ -633,6 +660,28 @@ function PageKeys(e: React.KeyboardEvent<HTMLDivElement>) {
   }
 }
 
+/**
+ * "Layout 40 pt · Fitted to 36 pt", above the slide's top-right corner, when
+ * a hymn slide's words shrank to fit. Amber when even 24 pt runs over.
+ */
+function FitChip() {
+  const fit = useThemeUi((s) => (s.mode === "song" ? s.fit : null))
+  const text = fitChip(fit)
+  if (!text) return null
+  return (
+    <span
+      role="status"
+      data-testid="fit-chip"
+      className={cn(
+        "absolute right-0 bottom-full mb-1 rounded-chip bg-ink/85 px-2.5 py-0.5 text-[13px] font-medium whitespace-nowrap text-white",
+        fit?.overflow && "bg-warning text-ink",
+      )}
+    >
+      {text}
+    </span>
+  )
+}
+
 export function ThemeStage() {
   const zoom = useThemeUi((s) => s.zoom)
   const edgeGuide = useThemeUi((s) => s.edgeGuide)
@@ -697,49 +746,52 @@ export function ThemeStage() {
         }}
       >
         {k > 0 && (
-          <div
-            role="group"
-            aria-label="Slide"
-            tabIndex={0}
-            onPointerDown={pickBackground}
-            onDoubleClick={startMovePhoto}
-            onKeyDown={PageKeys}
-            className={cn(
-              "relative shrink-0 overflow-hidden rounded-[4px] bg-black outline-none focus-visible:shadow-focus",
-              bgPicked && "ring-2 ring-chalk",
-            )}
-            style={{ width: pageW, height: pageH }}
-          >
-            <StageVideo />
-            <StageCanvas k={k} width={pageW} height={pageH} />
-            {edgeGuide && (
-              <div
-                aria-hidden
-                data-testid="edge-guide"
-                className="pointer-events-none absolute inset-[5%] rounded-[2px] border border-dashed border-white/50"
-              />
-            )}
-            <span
-              data-compare-handle
-              aria-hidden
-              onPointerDown={startCompareDrag}
-              className="absolute top-0 bottom-0 z-10 w-6 -translate-x-1/2 cursor-ew-resize"
-              style={{ display: "none" }}
+          <div className="relative shrink-0">
+            <FitChip />
+            <div
+              role="group"
+              aria-label="Slide"
+              tabIndex={0}
+              onPointerDown={pickBackground}
+              onDoubleClick={startMovePhoto}
+              onKeyDown={PageKeys}
+              className={cn(
+                "relative shrink-0 overflow-hidden rounded-[4px] bg-black outline-none focus-visible:shadow-focus",
+                bgPicked && "ring-2 ring-chalk",
+              )}
+              style={{ width: pageW, height: pageH }}
             >
-              <span className="absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-chalk" />
-              <span className="absolute top-3 right-4 rounded-chip bg-ink/80 px-2 py-0.5 text-[13px] text-text">
-                Before
+              <StageVideo />
+              <StageCanvas k={k} width={pageW} height={pageH} />
+              {edgeGuide && (
+                <div
+                  aria-hidden
+                  data-testid="edge-guide"
+                  className="pointer-events-none absolute inset-[5%] rounded-[2px] border border-dashed border-white/50"
+                />
+              )}
+              <span
+                data-compare-handle
+                aria-hidden
+                onPointerDown={startCompareDrag}
+                className="absolute top-0 bottom-0 z-10 w-6 -translate-x-1/2 cursor-ew-resize"
+                style={{ display: "none" }}
+              >
+                <span className="absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-chalk" />
+                <span className="absolute top-3 right-4 rounded-chip bg-ink/80 px-2 py-0.5 text-[13px] text-text">
+                  Before
+                </span>
+                <span className="absolute top-3 left-4 rounded-chip bg-ink/80 px-2 py-0.5 text-[13px] text-text">
+                  After
+                </span>
               </span>
-              <span className="absolute top-3 left-4 rounded-chip bg-ink/80 px-2 py-0.5 text-[13px] text-text">
-                After
-              </span>
-            </span>
-            <HitBox id="verse" k={k} />
-            <HitBox id="reference" k={k} />
-            {hasLabel && <HitBox id="label" k={k} />}
-            {hasLogo && <HitBox id="logo" k={k} />}
-            <PhotoMover k={k} />
-            <PlayLayer />
+              <HitBox id="verse" k={k} />
+              <HitBox id="reference" k={k} />
+              {hasLabel && <HitBox id="label" k={k} />}
+              {hasLogo && <HitBox id="logo" k={k} />}
+              <PhotoMover k={k} />
+              <PlayLayer />
+            </div>
           </div>
         )}
       </div>

@@ -1,8 +1,22 @@
 import { create } from "zustand"
 import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
 import type { Readability } from "@/lib/readability"
+import { isChorusSlide, type SongFit } from "@/lib/song-style"
+import { SAMPLES, type Sample } from "./samples"
+import { SAMPLE_HYMN, SAMPLE_SLIDES } from "./hymn"
 
-export type ThemeTab = "looks" | "text" | "background" | "brand" | "layers"
+export type ThemeTab = "looks" | "layouts" | "sections" | "text" | "background" | "brand" | "layers"
+
+/** Scripture themes draw verses. Song themes draw hymn slides. */
+export type ThemeMode = "scripture" | "song"
+
+/** The hymn the Song designer shows. */
+export interface StudioHymn {
+  title: string
+  number: number | null
+  /** True for the built-in sample, when no hymnal could be read. */
+  sample: boolean
+}
 
 export type ThemePanel = "fonts" | "effects" | "adjust" | "filters"
 
@@ -44,6 +58,13 @@ export interface Upload {
 }
 
 interface ThemeStudioUi {
+  mode: ThemeMode
+  /** The slides the stage can show: sample verses, or the slides of one hymn. */
+  samples: Sample[]
+  /** The hymn on show in the Song designer. Null in Scripture. */
+  hymn: StudioHymn | null
+  /** How the slide on show fitted its words. Null when it is not a hymn slide. */
+  fit: SongFit | null
   tab: ThemeTab
   drawerOpen: boolean
   panel: ThemePanel | null
@@ -52,7 +73,7 @@ interface ThemeStudioUi {
   trial: LookTrial | null
   /** A look shown while a tile is hovered or focused. No bar, no change to the draft. */
   hover: LookHover | null
-  /** Which sample verse the stage shows. */
+  /** Which sample the stage shows, as an index into `samples`. */
   sample: number
   /** Readability of each sample. Null when it can't be measured. */
   readability: (Readability | null)[]
@@ -83,6 +104,10 @@ interface ThemeStudioUi {
 }
 
 const initial: ThemeStudioUi = {
+  mode: "scripture",
+  samples: SAMPLES,
+  hymn: null,
+  fit: null,
   tab: "looks",
   drawerOpen: true,
   panel: null,
@@ -116,11 +141,32 @@ export const themeUi = {
   get: () => useThemeUi.getState(),
   /**
    * A clean view for a new session. Recent fonts and uploads stay, and so
-   * does the fit, which the stage may have measured already.
+   * does the fit, which the stage may have measured already. A Song session
+   * keeps the hymn it already has, and a new one starts on the sample hymn.
    */
-  reset: (savedDraft: BroadcastTheme | null) => {
-    const { recentFonts, uploads, fitScale } = useThemeUi.getState()
-    useThemeUi.setState({ ...initial, recentFonts, uploads, fitScale, savedDraft })
+  reset: (savedDraft: BroadcastTheme | null, mode: ThemeMode = "scripture") => {
+    const s = useThemeUi.getState()
+    const keepHymn = mode === "song" && s.mode === "song"
+    const samples = mode === "song" ? (keepHymn ? s.samples : SAMPLE_SLIDES) : SAMPLES
+    const hymn =
+      mode !== "song"
+        ? null
+        : keepHymn
+          ? s.hymn
+          : { title: SAMPLE_HYMN.title, number: SAMPLE_HYMN.number, sample: true }
+    useThemeUi.setState({
+      ...initial,
+      mode,
+      samples,
+      hymn,
+      readability: samples.map(() => null),
+      // Song slides have a footer and a title column near the edge, so the guide starts off.
+      edgeGuide: mode !== "song",
+      recentFonts: s.recentFonts,
+      uploads: s.uploads,
+      fitScale: s.fitScale,
+      savedDraft,
+    })
   },
   openTab: (tab: ThemeTab) => {
     const s = useThemeUi.getState()
@@ -133,4 +179,14 @@ export const themeUi = {
     const s = useThemeUi.getState()
     useThemeUi.setState({ panel: s.panel === panel ? null : panel })
   },
+}
+
+/** The slide on show. */
+export function sampleOf(s: Pick<ThemeStudioUi, "samples" | "sample">): VerseRenderData | null {
+  return s.samples[s.sample]?.verse ?? s.samples[0]?.verse ?? null
+}
+
+/** True when the Song designer shows a chorus or refrain slide. */
+export function chorusOnShow(s: Pick<ThemeStudioUi, "mode" | "samples" | "sample">): boolean {
+  return s.mode === "song" && isChorusSlide(sampleOf(s))
 }

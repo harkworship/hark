@@ -63,6 +63,57 @@ export interface VerseRenderData {
    * it, but callers can already fill it in.
    */
   secondary?: { segments: VerseSegment[]; label?: string }
+  /**
+   * Set on a hymn slide. The song look in the theme uses it to style
+   * choruses apart from verses and to draw the hymn's title line.
+   */
+  song?: SongSlideInfo
+}
+
+/** What a hymn slide is, so the output can style it the way the Song designer shows. */
+export interface SongSlideInfo {
+  /** The section kind as the hymnal stores it. "refrain" counts as a chorus. */
+  kind: string
+  /** "Verse 1", "Chorus" and so on. */
+  label: string
+  title: string
+  number: number | null
+  /** A words and music line, such as "Words: Eliza E. Hewitt · Public domain". */
+  credit?: string
+}
+
+/** Where a hymn's words sit on the slide. Placement only: no colours or fonts. */
+export type SongLayoutId =
+  | "centred"
+  | "lower-third"
+  | "split-title"
+  | "large-centred"
+  | "left-aligned"
+  | "two-columns"
+
+/** How choruses look when they are styled apart from verses. */
+export interface SongChorusStyle {
+  text: BroadcastTheme["verseText"]
+  effect: ThemeTextEffect | null
+  /** Photo darkness on chorus slides, 0 to 100. Null keeps the verse darkness. */
+  darkness: number | null
+}
+
+/** The song look in a theme. Verses use the theme's own verse text and effect. */
+export interface ThemeSongDesign {
+  layout: SongLayoutId
+  /** The chorus layout. Null follows the verse layout. */
+  chorusLayout: SongLayoutId | null
+  /** Shrink long verses to fit, never below the floor. */
+  autoFit: boolean
+  /** The hymn title and number along the bottom. */
+  footer: boolean
+  /** A small "Verse 1" tag in the corner of verse slides. */
+  verseTag: boolean
+  /** A small "Chorus" tag in the corner of chorus slides. */
+  chorusTag: boolean
+  /** Null: choruses look the same as verses. */
+  chorus: SongChorusStyle | null
 }
 
 export interface RenderOptions {
@@ -314,4 +365,9 @@ export interface BroadcastTheme {
   layers?: Record<string, ThemeLayerState>
   /** A line of text such as a series title, drawn in front of the verse. */
   label?: ThemeLabel | null
+  /**
+   * The song look from the Song designer. Absent on older themes, which then
+   * draw hymns with the defaults in `songDesignOf`.
+   */
+  song?: ThemeSongDesign | null
 }

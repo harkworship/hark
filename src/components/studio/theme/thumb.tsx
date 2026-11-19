@@ -71,6 +71,67 @@ export function ThemeThumb({
   )
 }
 
+/**
+ * A slide drawn with whatever theme `current` gives, kept up to date by
+ * `subscribe`. It redraws on the next frame after a change, without a React
+ * render, so a slider drag doesn't re-render the page strip.
+ */
+export function LiveThumb({
+  verse,
+  width,
+  current,
+  subscribe,
+}: {
+  verse: VerseRenderData
+  width: number
+  current: () => BroadcastTheme | null
+  subscribe: (onChange: () => void) => () => void
+}) {
+  const height = Math.round((width * 9) / 16)
+  const ref = useCallback(
+    (canvas: HTMLCanvasElement | null) => {
+      if (!canvas) return
+      let frame = 0
+      let drawn: BroadcastTheme | null = null
+      const draw = () => {
+        frame = 0
+        const theme = current()
+        if (!theme) return
+        drawn = theme
+        const ctx = sizeCanvas(canvas, width, height)
+        if (!ctx) return
+        if (theme.background.type === "video") {
+          ctx.fillStyle = "#101114"
+          ctx.fillRect(0, 0, width, height)
+        }
+        renderVerse(ctx, theme, verse, {
+          scale: width / theme.resolution.width,
+          imageCache: tileImages,
+        })
+      }
+      const later = () => {
+        if (!frame) frame = requestAnimationFrame(draw)
+      }
+      const onChange = () => {
+        if (current() !== drawn) later()
+      }
+      draw()
+      const first = current()
+      if (first) {
+        ensureThemeImages(first, tileImages, later)
+        void loadThemeFonts(first).then(later)
+      }
+      const stop = subscribe(onChange)
+      return () => {
+        stop()
+        if (frame) cancelAnimationFrame(frame)
+      }
+    },
+    [verse, width, height, current, subscribe],
+  )
+  return <canvas ref={ref} aria-hidden style={{ width, height, display: "block" }} />
+}
+
 /** "Aa" with an effect, drawn by the same code the output uses. */
 export function EffectThumb({
   effect,

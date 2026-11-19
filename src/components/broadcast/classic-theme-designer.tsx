@@ -18,9 +18,23 @@ const TABS = [
 ] as const
 
 /**
- * The canvas designer for Song themes and the Presentation theme designer.
- * The theme designer loads it on demand, so the Scripture Studio opens
- * without fabric and moveable.
+ * Leave Presentation for another tab. Scripture and Song open their default
+ * theme in the Studio, so the Studio never shows the other kind's draft.
+ */
+function openTab(tab: (typeof TABS)[number]["id"]) {
+  const s = useBroadcastStore.getState()
+  if (tab !== "presentation") {
+    const id = tab === "song" ? s.songThemeId : s.scriptureThemeId
+    const theme = s.themes.find((t) => t.id === id) ?? s.themes[0]
+    if (theme) s.startEditing(theme.id)
+  }
+  s.setDesignerTab(tab)
+}
+
+/**
+ * The Presentation theme designer, and the older canvas designer behind it.
+ * The theme designer loads it on demand, so the Studio opens without fabric
+ * and moveable.
  */
 export function ClassicThemeDesigner() {
   const isDesignerOpen = useBroadcastStore((s) => s.isDesignerOpen)
@@ -64,7 +78,7 @@ export function ClassicThemeDesigner() {
               {TABS.map((t) => (
                 <button
                   key={t.id}
-                  onClick={() => useBroadcastStore.getState().setDesignerTab(t.id)}
+                  onClick={() => openTab(t.id)}
                   className={cn(
                     "rounded px-3 py-1 text-sm font-medium transition-colors",
                     designerTab === t.id
@@ -115,7 +129,6 @@ export function ClassicThemeDesigner() {
             </Button>
           </div>
 
-          {/* Song uses the canvas designer. Presentation has its own. */}
           {designerTab === "presentation" ? (
             <PresentationThemeDesigner />
           ) : (
