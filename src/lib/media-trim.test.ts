@@ -75,6 +75,21 @@ describe("syncVideo", () => {
     expect(v.pause).toHaveBeenCalled()
   })
 
+  it("plays from a seek or restart that unpauses a clip held at its end", () => {
+    const v = video()
+    const applied = syncVideo(v, { ...base, paused: true }, null, false)
+    ;(v as { ended: boolean }).ended = true
+    syncVideo(v, { ...base, paused: false, seekToken: 1, seekTime: 4 }, applied, false)
+    expect(v.currentTime).toBe(4)
+    expect(v.play).toHaveBeenCalledTimes(1)
+
+    v.play.mockClear()
+    v.currentTime = 12
+    syncVideo(v, { ...base, inPoint: 1, paused: false, restartToken: 1 }, applied, false)
+    expect(v.currentTime).toBe(1)
+    expect(v.play).toHaveBeenCalled()
+  })
+
   it("restarts at the in-point and seeks on a new seek token", () => {
     const v = video()
     let applied = syncVideo(v, { ...base, inPoint: 5 }, null, false)

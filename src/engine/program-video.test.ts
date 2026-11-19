@@ -355,6 +355,40 @@ describe("program video", () => {
       expect(useBroadcastStore.getState().programMedia).not.toBeNull()
     })
 
+    it("drops this copy's fallback end when Loop goes on and off before the output ends", () => {
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "black" }))
+      outputStarted()
+      // This copy ends while the output's player is still playing.
+      el().dispatchEvent(new Event("ended"))
+      vi.advanceTimersByTime(3_000)
+      useBroadcastStore.getState().setProgramMedia({ loop: true })
+      vi.advanceTimersByTime(3_000)
+      useBroadcastStore.getState().setProgramMedia({ loop: false })
+      // The fallback from before Loop went on would cut the room's clip short.
+      vi.advanceTimersByTime(20_000)
+      expect(useBroadcastStore.getState().programMedia).not.toBeNull()
+      outputEnded()
+      expect(useBroadcastStore.getState().programMedia).toBeNull()
+    })
+
+    it("does not run the last clip's paused end for the next clip taken", async () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+      outputStarted()
+      useBroadcastStore.getState().setProgramMedia({ paused: true })
+      outputEnded()
+      // The operator takes another clip, which plays.
+      useBroadcastStore
+        .getState()
+        .setPreview(null, clip({ id: "v2", src: "asset://other.mp4", onEnd: "next" }))
+      useBroadcastStore.getState().take()
+      await Promise.resolve()
+      expect(advance).not.toHaveBeenCalled()
+      outputStarted("v2")
+      outputEnded("v2")
+      expect(advance).toHaveBeenCalledTimes(1)
+    })
+
     it("runs an output end that came while paused when the operator resumes", async () => {
       const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))

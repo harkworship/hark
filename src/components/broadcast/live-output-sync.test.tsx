@@ -188,6 +188,31 @@ describe("program video and output player together", () => {
     expect(output().currentTime).toBe(5)
   })
 
+  it("restarts both players after an in-place retake when the frame between never reached the output", async () => {
+    // The Restart button counts from the live clip's own token.
+    const restart = () =>
+      useBroadcastStore.getState().setProgramMedia({
+        restartToken: (useBroadcastStore.getState().programMedia?.restartToken ?? 0) + 1,
+        paused: false,
+      })
+    useBroadcastStore.getState().setProgram(null, clip())
+    await deliver()
+    output().dispatchEvent(new Event("playing"))
+    restart()
+    await deliver()
+    expect(output().currentTime).toBe(2)
+
+    output().currentTime = 6
+    engine().currentTime = 6
+    // A fresh copy of the clip is taken in place, so it has no restart token.
+    // The output gets only the frame after the next restart.
+    useBroadcastStore.getState().setProgram(null, clip())
+    restart()
+    await deliver()
+    expect(engine().currentTime).toBe(2)
+    expect(output().currentTime).toBe(2)
+  })
+
   it("starts from the trim start when a restart came after the seek", async () => {
     useBroadcastStore.getState().setProgram(null, clip())
     useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 8 })
