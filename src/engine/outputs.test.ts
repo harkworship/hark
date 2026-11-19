@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { SHOWN_AS_ASKED, useOutputStore } from "@/stores/output-store"
 import { island } from "./island"
-import { APPLY_WAIT_MS, outputs, startOutputEvents } from "./outputs"
+import { APPLY_WAIT_MS, outputs, PENDING_WAIT_MS, startOutputEvents } from "./outputs"
 
 const replies = new Map<string, (answer: unknown) => void>()
 const refusals = new Map<string, (error: unknown) => void>()
@@ -274,6 +274,99 @@ describe("showing a hidden room window", () => {
     expect(useOutputStore.getState().outputOpen).toBe(false)
     expect(island.get().notice).toMatchObject({ title: "The room screen stays hidden" })
     expect(island.get().notice?.action?.label).toBe("Retry")
+  })
+})
+
+describe("a push to the room that fails", () => {
+  it("keeps the window hidden even when the room answers that cut", async () => {
+    island.clearNotice(island.get().notice?.id ?? "")
+    void outputs.toggle("live")
+    await flush()
+    // The backend refused the frame, yet an answer for this cut still comes,
+    // as when the room window put up a frame a refused push left behind.
+    refusals.get("set_live_output")!("The backend didn't take the frame.")
+    answer()
+    await flush()
+    expect(asked.some((a) => a.cmd === "show_live_output")).toBe(false)
+    expect(useOutputStore.getState().outputOpen).toBe(false)
+    expect(island.get().notice).toMatchObject({ title: "The room screen stays hidden" })
+  })
+
+  it("says the room stays hidden at once, without waiting for an answer", async () => {
+    vi.useFakeTimers()
+    try {
+      island.clearNotice(island.get().notice?.id ?? "")
+      void outputs.toggle("live")
+      await vi.advanceTimersByTimeAsync(0)
+      refusals.get("set_live_output")!("The backend didn't take the frame.")
+      await vi.advanceTimersByTimeAsync(0)
+      // No time passed, so this is not the answer wait running out.
+      expect(island.get().notice).toMatchObject({ title: "The room screen stays hidden" })
+      expect(asked.some((a) => a.cmd === "show_live_output")).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("leaves the room up when Retry is pressed after it was shown another way", async () => {
+    island.clearNotice(island.get().notice?.id ?? "")
+    const first = outputs.toggle("live")
+    await flush()
+    refusals.get("set_live_output")!("The backend didn't take the frame.")
+    await first
+    const notice = island.get().notice!
+    expect(notice).toMatchObject({ title: "The room screen stays hidden" })
+
+    // The operator presses Show again, and this time the room shows.
+    const second = outputs.toggle("live")
+    await flush()
+    replies.get("set_live_output")!(undefined)
+    await flush()
+    answer()
+    await flush()
+    replies.get("show_live_output")!({ chosen: true, display: laptop, index: 0, on: laptop })
+    await second
+    expect(useOutputStore.getState().outputOpen).toBe(true)
+
+    // The old notice's Retry is still there. It must not hide the room.
+    asked.length = 0
+    notice.action!.run()
+    await flush()
+    expect(asked.map((a) => a.cmd)).toEqual([])
+    expect(useOutputStore.getState().outputOpen).toBe(true)
+  })
+})
+
+describe("a read-back that stays pending", () => {
+  it("stops asking after the last ask and keeps what the backend said", async () => {
+    vi.useFakeTimers()
+    try {
+      const stop = startOutputEvents()
+      const pending = { display: projector, chosen: true, checked: true, pending: true, on: null }
+      let asks = 0
+      // The backend keeps saying the read-back is still running.
+      for (;;) {
+        replies.get("live_output_is_open")!(true)
+        await vi.advanceTimersByTimeAsync(0)
+        replies.get("live_output_shown_on")!(pending)
+        await vi.advanceTimersByTimeAsync(0)
+        asks++
+        const before = asked.length
+        await vi.advanceTimersByTimeAsync(PENDING_WAIT_MS)
+        if (asked.length === before || asks > 25) break
+      }
+      expect(asks).toBe(20)
+      // Nothing more is asked, however long it waits.
+      const before = asked.length
+      await vi.advanceTimersByTimeAsync(PENDING_WAIT_MS * 40)
+      expect(asked.length).toBe(before)
+      expect(useOutputStore.getState().outputOpen).toBe(true)
+      expect(useOutputStore.getState().shownOn.live).toEqual(projector)
+      expect(useOutputStore.getState().shownAs.live).toEqual({ chosen: true, unconfirmed: true })
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

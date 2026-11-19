@@ -248,6 +248,23 @@ describe("Island", () => {
     expect(alert.textContent).not.toContain("On screen when Hark noticed")
   })
 
+  it("changes the label when only whether the frame was kept changes", () => {
+    const lost = (kept: boolean) => ({
+      screen: "live" as const,
+      name: "Epson Projector",
+      onScreen: "Psalm 23:1",
+      kept,
+      why: "missing" as const,
+    })
+    act(() => island.setScreenLost([lost(true)]))
+    const alert = () => host.querySelector('[role="alert"]')!
+    expect(alert().textContent).toContain("On screen when Hark noticed")
+    // The same loss, now naming a frame Hark sent rather than the one kept.
+    act(() => island.setScreenLost([lost(false)]))
+    expect(alert().textContent).toContain("Last sent")
+    expect(alert().textContent).not.toContain("On screen when Hark noticed")
+  })
+
   it("opens the Output tab from Choose screen, and hides down to the pill", () => {
     useUiStore.setState({ screens: null })
     act(() =>

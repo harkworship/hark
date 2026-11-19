@@ -134,8 +134,8 @@ vi.mock("@tauri-apps/api/window", () => ({
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { SHOWN_AS_ASKED, useOutputStore, hydrateOutput } from "@/stores/output-store"
 import { island } from "./island"
-import { outputs, startOutputEvents } from "./outputs"
-import { retryScreen, startScreenWatch, WATCH_MS } from "./screen-watch"
+import { outputs, PENDING_WAIT_MS, startOutputEvents } from "./outputs"
+import { chooseScreen, retryScreen, startScreenWatch, WATCH_MS } from "./screen-watch"
 
 const display = (name: string, x: number) => ({
   name,
@@ -524,6 +524,36 @@ describe("a room screen left up while this window reloads", () => {
       { screen: "live", name: "Epson Projector", onScreen: null, kept: true, why: "unconfirmed" },
     ])
     expect(showCalls()).toHaveLength(0)
+  })
+
+  it("doesn't warn when a running read-back ends elsewhere while a pick moves the screen", async () => {
+    // A move to the projector was being checked when this window reloaded.
+    backend.open = true
+    backend.shownOn = PROJECTOR
+    backend.checking = true
+    backend.list = [LAPTOP, PROJECTOR, TV]
+    useOutputStore.setState({ monitor: { ...PROJECTOR, nameUnique: true } })
+    await reload()
+    expect(lost()).toBeNull()
+
+    // The operator picks the TV. The move waits on the backend.
+    backend.hold = true
+    const picked = chooseScreen("live", 2, TV)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(backend.pending).toHaveLength(1)
+
+    // The old read-back ends with the window on the laptop while the move is out.
+    backend.checking = false
+    backend.readBack = LAPTOP
+    await vi.advanceTimersByTimeAsync(PENDING_WAIT_MS)
+    expect(useOutputStore.getState().shownAs.live.unconfirmed).toBe(true)
+    // The move settles where the window is, so the card doesn't come up.
+    expect(lost()).toBeNull()
+
+    backend.pending.shift()!()
+    expect(await picked).toBe(true)
+    expect(lost()).toBeNull()
+    expect(useOutputStore.getState().monitorIndex).toBe(2)
   })
 
   it("trusts a show that was read back where it was sent", async () => {
