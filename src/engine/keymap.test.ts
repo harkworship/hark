@@ -98,6 +98,23 @@ describe("operator keys", () => {
     expect(take).toHaveBeenCalledTimes(2)
   })
 
+  it("gives the keys back to a button whose key opened a dialog, unless a pointer was used in it", () => {
+    const opener = button()
+    tabTo(opener)
+    // A key opens the dialog, which takes focus without Tab.
+    const inDialog = button()
+    inDialog.focus()
+    opener.focus()
+    press(opener, { code: "Enter", key: "Enter" })
+    expect(take).not.toHaveBeenCalled()
+
+    inDialog.focus()
+    inDialog.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    opener.focus()
+    press(opener, { code: "Enter", key: "Enter" })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
   it("leaves arrows to an open menu", () => {
     const menu = document.createElement("div")
     menu.setAttribute("role", "menu")

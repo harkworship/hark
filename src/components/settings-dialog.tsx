@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { useShallow } from "zustand/react/shallow"
 
@@ -929,6 +929,8 @@ export function SettingsDialog({ triggerClassName }: { triggerClassName?: string
   const closeSettings = useSettingsDialogStore((s) => s.closeSettings)
 
   const ActiveContent = sectionComponents[activeSection]
+  // What had focus when Settings opened, such as the island's Fix mic.
+  const opener = useRef<HTMLElement | null>(null)
 
   return (
     <Dialog
@@ -955,6 +957,20 @@ export function SettingsDialog({ triggerClassName }: { triggerClassName?: string
       <DialogContent
         className="flex flex-col gap-0 overflow-hidden p-0 md:h-[min(600px,calc(100dvh-2rem))] md:max-w-[800px] lg:max-w-[900px]"
         noticesClassName="m-2"
+        onOpenAutoFocus={() => {
+          const el = document.activeElement
+          opener.current = el instanceof HTMLElement && el !== document.body ? el : null
+        }}
+        onCloseAutoFocus={(e) => {
+          // Focus goes back to the control that opened Settings while it is
+          // still on screen. Without it, Radix moves focus to the gear.
+          const el = opener.current
+          opener.current = null
+          if (el?.isConnected) {
+            e.preventDefault()
+            el.focus()
+          }
+        }}
       >
         <DialogTitle className="sr-only">Settings</DialogTitle>
         <DialogDescription className="sr-only">

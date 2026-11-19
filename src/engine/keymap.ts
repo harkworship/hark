@@ -19,7 +19,8 @@ import { island } from "./island"
  * designer keep their own keys. Space and Enter on a button reached with Tab
  * press the button and never Take, but Shift+Enter is always Show. A button
  * that only has focus because it was clicked does not keep the keys, so Space
- * after a click still Takes. Held keys don't repeat Take or Black.
+ * after a click still Takes. A dialog opened from the keyboard gives the keys
+ * back to its opener when it closes. Held keys don't repeat Take or Black.
  */
 /** Widgets that handle their own keys: menus, lists, tabs, sliders and open dialogs. */
 const OWNS_KEYS =
@@ -36,14 +37,29 @@ const PRESSABLE =
  */
 let tabbedTo: Element | null = null
 let tabPending = false
+/**
+ * Controls that had the keys when something else took focus without Tab or
+ * a pointer, as a dialog does when a key opens it. When focus comes back to
+ * one, it gets Space and Enter again. A pointer press clears them.
+ */
+const keyboardHomes = new Set<Element>()
 
 function onFocusIn(e: FocusEvent): void {
-  tabbedTo = tabPending && e.target instanceof Element ? e.target : null
+  const target = e.target instanceof Element ? e.target : null
+  if (tabPending) {
+    tabbedTo = target
+  } else if (target && keyboardHomes.delete(target)) {
+    tabbedTo = target
+  } else {
+    if (tabbedTo && tabbedTo !== target) keyboardHomes.add(tabbedTo)
+    tabbedTo = null
+  }
   tabPending = false
 }
 
 function onPointerDown(): void {
   tabPending = false
+  keyboardHomes.clear()
 }
 
 function onKeyUp(e: KeyboardEvent): void {
@@ -129,6 +145,7 @@ export function startKeymap(): () => void {
   return () => {
     tabbedTo = null
     tabPending = false
+    keyboardHomes.clear()
     window.removeEventListener("pointerdown", onPointerDown, true)
     window.removeEventListener("focusin", onFocusIn, true)
     window.removeEventListener("keydown", onKeyDown)
