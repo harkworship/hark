@@ -52,6 +52,7 @@ export async function loadSavedData(): Promise<string[]> {
   if (!failed.includes(BIBLE)) await initBiblePersistence()
   // A deck folder is safe to delete only when both saved files are known.
   // The call still runs without them, so a reload cannot decide in their place.
+  // A PowerPoint import waits for it, so it never removes a new deck's folder.
   const known = !failed.includes(SCHEDULE) && !failed.includes(PRESENTATIONS)
   void cleanupRenderedDecks(known ? savedScheduleItems() : null)
   initStageSync()

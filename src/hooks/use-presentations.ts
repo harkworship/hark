@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog"
 import { notify } from "@/engine/notify"
 import {
   usePresentationStore,
+  afterDeckCleanup,
   defaultMaster,
   saveLibraryNow,
   savedSlidePaths,
@@ -15,8 +16,8 @@ import {
   programShows,
   programSourceKey,
   saveScheduleNow,
-  savedScheduleItems,
   useScheduleStore,
+  writtenScheduleItems,
 } from "@/stores/schedule-store"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { SLIDE_W, SLIDE_H } from "@/types/presentation"
@@ -177,14 +178,18 @@ const srcOf = (slide: Slide | null | undefined) => slide?.background.image?.src 
  * The render folders deck `id` still uses: the library in memory and on disk,
  * the schedule in memory and on disk, the live and cued items, Program,
  * Preview and the Black snapshot, and the frame the output windows show. A
- * re-render keeps these.
+ * re-render keeps these. Null when a saved file's contents are not known, as
+ * after a window reload before a save, so the re-render keeps every folder.
  */
-async function foldersInUse(id: string): Promise<string[]> {
-  const sources: string[] = [srcOf(await heldSlide()), ...savedSlidePaths(id)]
+async function foldersInUse(id: string): Promise<string[] | null> {
+  const library = savedSlidePaths(id)
+  const schedule = writtenScheduleItems()
+  if (library === null || schedule === null) return null
+  const sources: string[] = [srcOf(await heldSlide()), ...library]
   const deck = usePresentationStore.getState().items.find((p) => p.id === id)
   if (deck?.source?.kind === "pptx") sources.push(...deck.source.slidePaths)
   const sched = useScheduleStore.getState()
-  for (const item of [...sched.items, ...savedScheduleItems(), sched.liveItem, sched.cuedItem]) {
+  for (const item of [...sched.items, ...schedule, sched.liveItem, sched.cuedItem]) {
     if (isDeck(item, id) && item?.kind === "presentation") sources.push(...item.slides.map(srcOf))
   }
   const b = useBroadcastStore.getState()
@@ -415,6 +420,7 @@ export function usePresentations() {
       const pptx = paths.filter((p) => p.toLowerCase().endsWith(".pptx"))
       if (pptx.length === 0) return
       const busy = notify.busy("Rendering slides with PowerPoint…")
+      await afterDeckCleanup()
       const decks: Presentation[] = []
       for (const p of pptx) {
         try {
@@ -498,6 +504,7 @@ export function usePresentations() {
     const uploads = await Promise.all(
       pptx.map(async (f) => ({ name: f.name, data: await fileToBase64(f) })),
     )
+    await afterDeckCleanup()
     try {
       const rendered = await invoke<RenderedDeck[]>("render_pptx_bytes", { files: uploads })
       announce(

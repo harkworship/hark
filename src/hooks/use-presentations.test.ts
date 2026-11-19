@@ -27,7 +27,13 @@ const { invokeMock, warnMock, successMock, files } = vi.hoisted(() => {
   }
 })
 vi.mock("@/engine/notify", () => ({
-  notify: { warn: warnMock, success: successMock, error: vi.fn(), info: vi.fn() },
+  notify: {
+    warn: warnMock,
+    success: successMock,
+    error: vi.fn(),
+    info: vi.fn(),
+    busy: () => ({ done: () => {} }),
+  },
 }))
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: invokeMock,
@@ -38,9 +44,11 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 }))
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }))
 
+import { open } from "@tauri-apps/plugin-dialog"
 import { refreshRenderedDeck, renderedSlides, usePresentations } from "./use-presentations"
 import {
   usePresentationStore,
+  cleanupRenderedDecks,
   defaultMaster,
   hydratePresentations,
   saveLibraryNow,
@@ -65,6 +73,9 @@ const scheduleFile = files["schedule.json"]
 beforeAll(async () => {
   await hydratePresentations()
   await hydrateSchedule()
+  // A re-render prunes only once a save in this window wrote both files.
+  await saveLibraryNow()
+  await saveScheduleNow()
 })
 
 beforeEach(() => {
@@ -616,6 +627,67 @@ describe("refreshRenderedDeck when the deck changes while it renders", () => {
     renderTo(frames("r4"))
     await refreshRenderedDeck("deck")
     expect(renderCalls()).toHaveLength(3)
+  })
+})
+
+describe("importing a PowerPoint deck while the boot cleanup runs", () => {
+  /** Hold `cleanup_pptx` until the returned function is called. */
+  function holdCleanup() {
+    let done = () => {}
+    const calls: string[] = []
+    invokeMock.mockImplementation(async (cmd: string) => {
+      calls.push(cmd)
+      if (cmd === "cleanup_pptx") await new Promise<void>((ok) => (done = ok))
+      if (cmd === "render_pptx") return reply(frames("r1"))
+      if (cmd === "render_pptx_bytes") return [reply(frames("r1"))]
+      return undefined
+    })
+    return { calls, release: () => done() }
+  }
+
+  const imports: [string, (api: ReturnType<typeof usePresentations>) => Promise<void>][] = [
+    [
+      "a dropped deck",
+      // jsdom's File cannot read its bytes, so this one brings its own.
+      (api) =>
+        api.importDroppedPptx([
+          Object.assign(new File([], "Dropped.pptx"), {
+            arrayBuffer: async () => new Uint8Array([1, 2]).buffer,
+          }),
+        ]),
+    ],
+    [
+      "a picked deck",
+      async (api) => {
+        vi.mocked(open).mockResolvedValueOnce(["/decks/Picked.pptx"])
+        await api.importPptx()
+      },
+    ],
+  ]
+
+  it.each(imports)("renders %s only after the cleanup finished", async (_, start) => {
+    clearStage()
+    usePresentationStore.setState({ items: [] })
+    const cleanup = holdCleanup()
+    const booted = cleanupRenderedDecks([])
+    const { api, unmount } = await mountApi()
+
+    const importing = start(api)
+    await vi.waitFor(() => expect(cleanup.calls).toContain("cleanup_pptx"))
+    await settle()
+    expect(cleanup.calls.filter((c) => c.startsWith("render_pptx"))).toEqual([])
+
+    // The drop waits for the cleanup. It is not lost.
+    cleanup.release()
+    await act(async () => {
+      await booted
+      await importing
+    })
+    expect(cleanup.calls.indexOf("cleanup_pptx")).toBeLessThan(
+      cleanup.calls.findIndex((c) => c.startsWith("render_pptx")),
+    )
+    expect(usePresentationStore.getState().items.map((p) => p.id)).toEqual(["deck"])
+    unmount()
   })
 })
 

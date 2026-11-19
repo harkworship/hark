@@ -660,6 +660,12 @@ let savedItems: ScheduleItem[] | null = null
  * exits, so it can reach the file while its save runs or after it failed.
  */
 let heldItems: ScheduleItem[] | null = null
+/**
+ * Whether a save in this window wrote the schedule file. Until one does, the
+ * file may not hold `savedItems`: a reloaded window loads the store plugin's
+ * copy in memory, which a failed save never wrote.
+ */
+let fileWritten = false
 const SAVE_DEBOUNCE_MS = 500
 
 async function getScheduleStore(): Promise<Store> {
@@ -771,6 +777,7 @@ async function persistSchedule(items: ScheduleItem[]): Promise<boolean> {
     })
     await store.save()
     savedItems = items
+    fileWritten = true
     saved = true
   })
   return saved
@@ -792,4 +799,13 @@ export function saveScheduleNow(): Promise<boolean> {
 /** The items the schedule file holds, or may yet hold once a save that started lands. */
 export function savedScheduleItems(): readonly ScheduleItem[] {
   return [...(savedItems ?? []), ...(heldItems ?? [])]
+}
+
+/**
+ * The items the schedule file holds, or may yet hold, as `savedScheduleItems`.
+ * Null until a save in this window wrote the file, since what it holds is not
+ * known before.
+ */
+export function writtenScheduleItems(): readonly ScheduleItem[] | null {
+  return fileWritten ? savedScheduleItems() : null
 }

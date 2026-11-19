@@ -900,6 +900,12 @@ let savedItems: Presentation[] | null = null
 let heldItems: Presentation[] | null = null
 /** Whether the library file held a list of decks when it loaded. */
 let fileHadItems = false
+/**
+ * Whether a save in this window wrote the library file. Until one does, the
+ * file may not hold `savedItems`: a reloaded window loads the store plugin's
+ * copy in memory, which a failed save never wrote.
+ */
+let libWritten = false
 let themePending: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 500
 
@@ -1003,6 +1009,7 @@ async function persistItems(items: Presentation[]): Promise<boolean> {
     })
     await store.save()
     savedItems = items
+    libWritten = true
     saved = true
   })
   return saved
@@ -1023,13 +1030,27 @@ export function saveLibraryNow(): Promise<boolean> {
 
 /**
  * The slide paths for PowerPoint deck `id` that the library file holds, or
- * may yet hold once a save that started lands.
+ * may yet hold once a save that started lands. Null until a save in this
+ * window wrote the file, since what it holds is not known before.
  */
-export function savedSlidePaths(id: string): string[] {
+export function savedSlidePaths(id: string): string[] | null {
+  if (!libWritten) return null
   return [savedItems, heldItems].flatMap((items) => {
     const deck = items?.find((p) => p.id === id)
     return deck?.source?.kind === "pptx" ? deck.source.slidePaths : []
   })
+}
+
+/** The boot cleanup of deck folders, once startup has called it. */
+let deckCleanup: Promise<void> = Promise.resolve()
+
+/**
+ * Resolves once the boot cleanup of deck folders has finished. An import
+ * waits for it before it renders, so the cleanup never sees a new deck's
+ * folder that its keep list could not name.
+ */
+export function afterDeckCleanup(): Promise<void> {
+  return deckCleanup
 }
 
 /**
@@ -1043,9 +1064,12 @@ export function savedSlidePaths(id: string): string[] {
  * cannot tell which folders are unused passes null and still counts as that
  * first boot.
  */
-export async function cleanupRenderedDecks(
-  schedule: readonly ScheduleItem[] | null,
-): Promise<void> {
+export function cleanupRenderedDecks(schedule: readonly ScheduleItem[] | null): Promise<void> {
+  deckCleanup = removeUnusedDecks(schedule)
+  return deckCleanup
+}
+
+async function removeUnusedDecks(schedule: readonly ScheduleItem[] | null): Promise<void> {
   let keepIds: string[] | null = null
   if (schedule && savedItems && fileHadItems) {
     const keep = new Set(savedItems.filter((p) => p.source?.kind === "pptx").map((p) => p.id))
