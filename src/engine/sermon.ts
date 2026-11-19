@@ -400,9 +400,9 @@ export function startSermonLoop(): () => void {
   let timer: ReturnType<typeof setInterval> | undefined
   let hearing: Hearing = "off"
   /**
-   * The session listening now has connected at least once, or sent words,
-   * as Deepgram does on its REST fallback with no "connected" at all. A new
-   * start clears it.
+   * The session listening now has connected, or sent words, as Deepgram does
+   * on its REST fallback with no "connected" at all. A new start or a drop
+   * clears it, so a fallback that fails after a drop stays a drop.
    */
   let connected = false
 
@@ -441,7 +441,12 @@ export function startSermonLoop(): () => void {
   const offTranscript = useTranscriptStore.subscribe((s, prev) => {
     const was = connected
     if (s.connectionStatus === "connected") connected = true
-    else if (s.connectionStatus === "connecting" || !s.isTranscribing) connected = false
+    else if (
+      s.connectionStatus === "connecting" ||
+      s.connectionStatus === "disconnected" ||
+      !s.isTranscribing
+    )
+      connected = false
     else if (s.segments.length > prev.segments.length) connected = true
     if (s.isTranscribing === prev.isTranscribing) {
       if (s.connectionStatus !== prev.connectionStatus || connected !== was) sync()

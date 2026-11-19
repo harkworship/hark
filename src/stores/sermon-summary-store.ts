@@ -199,12 +199,18 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
   setEnabled: (enabled) => set({ enabled }),
   setStatus: (status) => set({ status }),
   applyResult: (text, rewrite, wordCountAtLastRun, lastUpdatedAt) => {
-    const points = keepMine(rewrite, get())
+    const old = get()
+    const points = keepMine(rewrite, old)
     const asWritten =
       points.paragraphs.length === rewrite.length &&
       points.paragraphs.every((p, i) => p === rewrite[i])
+    // A rewrite that changes nothing keeps the points as they are, so an
+    // Undo waiting on them still works.
+    const same =
+      points.paragraphs.length === old.paragraphs.length &&
+      points.paragraphs.every((p, i) => p === old.paragraphs[i] && points.mine[i] === old.mine[i])
     set({
-      ...points,
+      ...(same ? {} : points),
       summaryText: asWritten ? text : joined(points.paragraphs),
       wordCountAtLastRun,
       lastUpdatedAt,

@@ -12,7 +12,7 @@ import { search } from "@/search/store"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { island } from "./island"
-import { startKeymap } from "./keymap"
+import { keepFocus, startKeymap } from "./keymap"
 
 function press(target: Element, init: KeyboardEventInit) {
   target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }))
@@ -102,6 +102,24 @@ describe("operator keys", () => {
     drop.dispatchEvent(new Event("pointerdown", { bubbles: true }))
     press(drop, { code: "Space", key: " " })
     expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("gives Space and Enter back to Take after a click on a control keepFocus moved to", () => {
+    for (const tag of ["button", "h2"]) {
+      take.mockClear()
+      const to = document.createElement(tag)
+      to.tabIndex = -1
+      document.body.appendChild(to)
+      // Reset went away under the operator's Tab, so focus moved here with the keys.
+      keepFocus(to, true)
+      press(to, { code: "Space", key: " " })
+      expect(take).not.toHaveBeenCalled()
+
+      to.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+      press(to, { code: "Space", key: " " })
+      press(to, { code: "Enter", key: "Enter" })
+      expect(take).toHaveBeenCalledTimes(2)
+    }
   })
 
   it("takes on Space when a closing dialog puts focus back on the button that opened it", () => {

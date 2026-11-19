@@ -196,6 +196,24 @@ describe("sermon timer", () => {
     expect(time()).toBe(35 * MIN)
   })
 
+  it("keeps a drop going when the REST fallback after it fails, until words come", async () => {
+    useSermonSummaryStore.setState({ enabled: true })
+    await transcription.start()
+    emit("stt_connected")
+    vi.advanceTimersByTime(20 * MIN)
+    // Deepgram drops, runs out of reconnects and goes to REST, which fails.
+    emit("stt_disconnected")
+    emit("stt_error", "Max reconnection attempts reached")
+    emit("stt_error", "Connection unstable, switching to Hybrid mode")
+    vi.advanceTimersByTime(10 * MIN)
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(20 * MIN)
+    // A REST pass works at last. The same sermon resumes.
+    emit("transcript_final", { text: "and so we go on", is_final: true, confidence: 1 })
+    vi.advanceTimersByTime(MIN)
+    expect(time()).toBe(21 * MIN)
+  })
+
   it("pauses at once when the operator stops listening with Sermon on", async () => {
     useSermonSummaryStore.setState({ enabled: true })
     await transcription.start()

@@ -197,6 +197,50 @@ describe("SummaryPiece", () => {
     expect(points()).toEqual(["One.", "Two."])
   })
 
+  it("keeps Undo of a drop working when a rewrite comes back the same", () => {
+    land(["One.", "Two."])
+    act(() => button("Drop point 1")!.click())
+    const undo = island.get().notice!.action!
+    // The next rewrite leaves the dropped point out and changes nothing else.
+    land(["Two."])
+    act(() => undo.run())
+    expect(points()).toEqual(["One.", "Two."])
+  })
+
+  it("says when a rewrite lands, in a polite status the status line does not spam", () => {
+    const status = host.querySelector("[data-part=announce]")!
+    expect(status.getAttribute("role")).toBe("status")
+    act(() => store().applyResult("x", ["One.", "Two."], 200, 1_000))
+    expect(status.textContent).toBe("Summary updated. 2 points.")
+    // Words heard leave it alone.
+    act(() => useTranscriptStore.getState().addSegment({ text: "grace" } as never))
+    expect(status.textContent).toBe("Summary updated. 2 points.")
+    // The same words again would not be read out, so they change.
+    act(() => store().applyResult("x", ["One.", "Two."], 400, 2_000))
+    expect(status.textContent).not.toBe("Summary updated. 2 points.")
+    expect(status.textContent?.trim()).toBe("Summary updated. 2 points.")
+  })
+
+  it("keeps the editor on its point when a rewrite adds one above, before Save", () => {
+    land(["Grace comes first.", "Love follows faith."])
+    act(() => button("Edit point 2")!.click())
+    type(host.querySelector("textarea")!, "Love is how faith shows.")
+    land(["Grace comes first.", "Prayer keeps us close.", "Love follows faith."])
+
+    const field = host.querySelector<HTMLTextAreaElement>("textarea")!
+    expect(field.getAttribute("aria-label")).toBe("Point 3")
+    expect(field.value).toBe("Love is how faith shows.")
+    // The new point shows as itself, not under the editor.
+    expect(points()).toEqual(["Grace comes first.", "Prayer keeps us close."])
+
+    act(() => button("Save")!.click())
+    expect(store().paragraphs).toEqual([
+      "Grace comes first.",
+      "Prayer keeps us close.",
+      "Love is how faith shows.",
+    ])
+  })
+
   it("keeps the editor open when a rewrite takes its point away, and adds the words on Save", () => {
     land(["One.", "Two.", "Three."])
     act(() => button("Edit point 3")!.click())

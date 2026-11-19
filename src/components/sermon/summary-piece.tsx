@@ -17,7 +17,8 @@ import { useTranscriptStore } from "@/stores/transcript-store"
 
 /** The point being edited. `was` is its text when editing began, so a rewrite can be caught. */
 interface Editing {
-  index: number
+  /** The point's key from pointKeys, so its row follows it when a rewrite adds a point above. */
+  key: string
   was: string
   /** The summary it belongs to. A new sermon's summary never takes it. */
   generation: number
@@ -73,6 +74,29 @@ function pointKeys(paragraphs: string[]): string[] {
   })
 }
 
+/**
+ * The row of the point being edited: the point with its key, or failing that
+ * the one most like its words, as after a rewrite rewords it. -1 if it is gone.
+ */
+function rowOf(e: Editing, paragraphs: string[]): number {
+  const at = pointKeys(paragraphs).indexOf(e.key)
+  return at >= 0 ? at : closestPoint(e.was, paragraphs)
+}
+
+/**
+ * Say when a rewrite lands. The status line changes with every word heard,
+ * so it is not a live region itself. Stable, so it subscribes once.
+ */
+function announceRewrites(el: HTMLElement | null) {
+  if (!el) return
+  return useSermonSummaryStore.subscribe((s, prev) => {
+    if (s.lastUpdatedAt === null || s.lastUpdatedAt === prev.lastUpdatedAt) return
+    const text = `Summary updated. ${plural(s.paragraphs.length, "point", "points")}.`
+    // A screen reader skips the same words again, so a space tells them apart.
+    el.textContent = el.textContent === text ? `${text}\u00a0` : text
+  })
+}
+
 /** Drop a point, with Undo. Returns false if a rewrite moved it first. */
 function dropPoint(index: number, was: string): boolean {
   const store = useSermonSummaryStore.getState()
@@ -110,9 +134,11 @@ export function SummaryPiece() {
   // Listening started again after a break, so the point being edited belongs
   // to the summary before. Its editor stays open so the words can be copied.
   const stale = editing !== null && editing.generation !== sermon.generation
-  // A rewrite or a new transcription can take away the point being edited.
-  // Its editor stays open, so the typed words are not lost, and Save adds them.
-  const gone = editing !== null && editing.index >= count
+  // The editor's row follows its point. A rewrite or a new transcription can
+  // take the point away. Its editor stays open, so the typed words are not
+  // lost, and Save adds them.
+  const at = editing === null || stale ? -1 : rowOf(editing, sermon.paragraphs)
+  const gone = editing !== null && at < 0
   const heading = useRef<HTMLHeadingElement>(null)
   const keys = pointKeys(sermon.paragraphs)
   // The button to focus once the editor closes or a point goes, so focus
@@ -146,24 +172,20 @@ export function SummaryPiece() {
     if (!editing || stale) return
     const store = useSermonSummaryStore.getState()
     if (!text.trim()) return
-    if (store.editPoint(editing.index, editing.was, text)) {
-      close(editing.index)
-      return
-    }
-    // A rewrite landed while the operator typed and may have moved the
-    // point. Find it by its words, not its place, since a point added above
-    // moves it down. If it only moved, save there. If it was reworded, show
-    // the new wording so a second Save replaces only what they have seen. If
-    // it is gone, add theirs.
+    // A rewrite that landed while the operator typed may have moved the
+    // point or reworded it. If it only moved, save there. If it was reworded,
+    // show the new wording so a second Save replaces only what they have
+    // seen. If it is gone, add theirs.
     const { paragraphs } = store
-    const at = closestPoint(editing.was, paragraphs)
+    const at = rowOf(editing, paragraphs)
     if (at < 0) {
       store.addPoint(text)
       close(useSermonSummaryStore.getState().paragraphs.length - 1)
     } else if (store.editPoint(at, editing.was, text)) {
       close(at)
     } else {
-      setEditing({ ...editing, index: at, was: paragraphs[at]!, moved: true, draft: text })
+      const key = pointKeys(paragraphs)[at]!
+      setEditing({ ...editing, key, was: paragraphs[at]!, moved: true, draft: text })
     }
   }
 
@@ -220,6 +242,7 @@ export function SummaryPiece() {
           >
             Sermon summary
           </h2>
+          <p ref={announceRewrites} data-part="announce" role="status" className="sr-only" />
           <p className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-text-2">
             {updating && (
               <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 animate-spin" />
@@ -278,7 +301,7 @@ export function SummaryPiece() {
               {sermon.paragraphs
                 .map((text, i) => (
                   <li
-                    key={editing?.index === i ? EDITING : keys[i]}
+                    key={i === at ? EDITING : keys[i]}
                     ref={holdFocus}
                     className="flex items-start gap-3 rounded-md bg-inset px-3 py-2.5"
                   >
@@ -288,7 +311,7 @@ export function SummaryPiece() {
                     >
                       {i + 1}
                     </span>
-                    {editing?.index === i ? (
+                    {editing && i === at ? (
                       <PointEditor
                         number={i + 1}
                         initial={editing.draft ?? text}
@@ -316,7 +339,7 @@ export function SummaryPiece() {
                             disabled={editing !== null}
                             onClick={() =>
                               setEditing({
-                                index: i,
+                                key: keys[i]!,
                                 was: text,
                                 generation: sermon.generation,
                                 moved: false,
