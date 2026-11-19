@@ -66,10 +66,11 @@ export function DeskView() {
       data-slot="desk"
       className="relative min-h-0 overflow-auto px-3 pt-1 pb-3"
     >
-      {/* Below this the pieces stop shrinking and the desk scrolls instead. */}
+      {/* Below this the pieces stop shrinking and the desk scrolls instead.
+          520 px is the height the desk gets in the 1024x600 minimum window. */}
       <div
         className={cn(
-          "relative h-full min-h-150 min-w-240 rounded-[20px]",
+          "relative h-full min-h-130 min-w-240 rounded-[20px]",
           editing && "outline-2 outline-offset-4 outline-action outline-dashed",
         )}
       >
