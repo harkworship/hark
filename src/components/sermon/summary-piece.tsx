@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
 import { notify } from "@/engine/notify"
+import { UNDO_MS } from "@/engine/sermon-timer"
 import { useHeardAny, useSermonSummary, useWordsHeard } from "@/hooks/use-sermon-summary"
 import { closestPoint, useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -39,15 +40,20 @@ function plural(n: number, one: string, many: string) {
 
 /**
  * A rewrite or a new sermon can take a row away while focus is on its Edit,
- * its Drop or its editor. Put focus on the heading rather than let it fall
- * to the page, where Space is Take. It keeps Space and Enter if the row had
- * them. Stable, so React calls it only when the row goes, while it is still
- * in the page.
+ * its Drop or its editor, and Try again goes once the rewrite it asks for
+ * starts. Put focus on the heading rather than let it fall to the page,
+ * where Space is Take. It keeps Space and Enter if the part had them.
+ * Stable, so React calls it only when the part goes, while it is still in
+ * the page.
+ *
+ * A button that turns disabled loses focus to the page too. Such a button
+ * takes this ref only while it is enabled: React lets go of the old ref
+ * before it sets `disabled`, so focus is still on the button then.
  */
-function holdFocus(row: HTMLLIElement) {
+function holdFocus(part: HTMLElement | null) {
   return () => {
-    if (!row.contains(document.activeElement)) return
-    const heading = row
+    if (!part?.contains(document.activeElement)) return
+    const heading = part
       .closest("[data-slot=summary-piece]")
       ?.querySelector<HTMLElement>("[data-part=heading]")
     if (heading) keepFocus(heading)
@@ -62,6 +68,8 @@ function dropPoint(index: number, was: string): boolean {
   const after = useSermonSummaryStore.getState().paragraphs
   notify.info("Point dropped", {
     id: "sermon-point-dropped",
+    // As long as the other Undos. A dropped point stays out of rewrites.
+    ms: UNDO_MS,
     action: {
       label: "Undo",
       run: () => {
@@ -217,7 +225,10 @@ export function SummaryPiece() {
         </div>
 
         {sermon.status === "error" && (
-          <div className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2">
+          <div
+            ref={holdFocus}
+            className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2"
+          >
             <p className="flex-1 text-sm text-warning">
               Couldn't rewrite just now. Your points are unchanged.
             </p>
@@ -350,6 +361,7 @@ export function SummaryPiece() {
               : `${plural(count, "point is", "points are")} ready to send.`}
           </p>
           <Button
+            ref={updating || !heardAny ? undefined : holdFocus}
             variant="outline"
             size="sm"
             onClick={sermon.refreshNow}
@@ -359,6 +371,7 @@ export function SummaryPiece() {
             Rewrite now
           </Button>
           <Button
+            ref={count === 0 ? undefined : holdFocus}
             variant="outline"
             size="sm"
             onClick={() => void sermon.exportSummary()}
@@ -367,7 +380,12 @@ export function SummaryPiece() {
             <DownloadIcon />
             Save summary
           </Button>
-          <Button size="sm" onClick={sermon.present} disabled={count === 0}>
+          <Button
+            ref={count === 0 ? undefined : holdFocus}
+            size="sm"
+            onClick={sermon.present}
+            disabled={count === 0}
+          >
             <MonitorUpIcon />
             {count === 0
               ? "Send to Preview"
@@ -483,7 +501,7 @@ function PointEditor({
         </blockquote>
       )}
       <div className="flex gap-2">
-        <Button type="submit" size="xs" disabled={!ready}>
+        <Button ref={ready ? holdFocus : undefined} type="submit" size="xs" disabled={!ready}>
           Save
         </Button>
         <Button type="button" variant="ghost" size="xs" onClick={onCancel}>

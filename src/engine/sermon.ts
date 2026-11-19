@@ -19,7 +19,7 @@ import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
 import { notify } from "./notify"
-import { followSermon } from "./sermon-timer"
+import { followSermon, type Hearing } from "./sermon-timer"
 import { transcription } from "./transcription"
 
 interface SummaryResult {
@@ -240,6 +240,9 @@ function unsaved(generation: number, paragraphs: string[]): boolean {
   )
 }
 
+/** How long the save offer, and a failed save with its own Save, stay up. */
+const OFFER_MS = 20_000
+
 const offerId = (generation: number) => `sermon-summary-ready-${generation}`
 const notSavedId = (generation: number) => `sermon-summary-not-saved-${generation}`
 
@@ -284,8 +287,11 @@ async function exportSummary(from?: Ended): Promise<boolean> {
     notify.error("Summary was not saved", {
       id: from ? notSavedId(generation) : undefined,
       detail: String(e),
-      // The piece no longer shows an ended sermon's points, so try from here.
+      // The piece no longer shows an ended sermon's points, so try from here,
+      // for as long as the offer gave. A notice with a button it replaces,
+      // such as the timer's Undo, comes back after it.
       action: from ? { label: "Save", run: () => void saveEnded(from) } : undefined,
+      ms: from ? OFFER_MS : undefined,
     })
     return false
   }
@@ -333,7 +339,7 @@ function offer(e: Ended) {
       ? "The summary from before listening started again."
       : "Save it to keep it. Listening again after 10 minutes starts a new one.",
     action: { label: "Save", run: () => void saveEnded(e) },
-    ms: 20_000,
+    ms: OFFER_MS,
     // A problem with the mic or the stop says more than this does, and the
     // sermon timer's Undo can go up at the same moment. It shows after them.
     wait: true,
@@ -373,19 +379,19 @@ function beginSermon() {
 
 /**
  * The rolling summary loop. The timer only exists while the toggle is on and
- * speech is being transcribed for the service. The sermon timer counts only
- * while the service is really heard: connected, with the mic not lost. A new
- * sermon clears the old summary. Test mic in Settings is not the service, so
- * it does none of this.
+ * speech is being transcribed for the service. The sermon timer is told
+ * whether the service is really heard: connected, with the mic not lost. A
+ * new sermon clears the old summary. Test mic in Settings is not the
+ * service, so it does none of this.
  */
 export function startSermonLoop(): () => void {
   let timer: ReturnType<typeof setInterval> | undefined
-  let counting = false
+  let hearing: Hearing = "off"
 
   const sync = () => {
     const t = useTranscriptStore.getState()
-    const want =
-      useSermonSummaryStore.getState().enabled && t.isTranscribing && !transcription.testOnly()
+    const enabled = useSermonSummaryStore.getState().enabled
+    const want = enabled && t.isTranscribing && !transcription.testOnly()
     if (want && !timer) timer = setInterval(() => void summarize(false), POLL_INTERVAL_MS)
     if (!want && timer) {
       clearInterval(timer)
@@ -394,9 +400,10 @@ export function startSermonLoop(): () => void {
     // A start can succeed while the mic still can't open, so listening alone
     // is not hearing.
     const heard = want && t.connectionStatus === "connected" && !useAudioStore.getState().sourceLost
-    if (heard !== counting) {
-      counting = heard
-      followSermon(heard, useSermonSummaryStore.getState().generation)
+    const next: Hearing = heard ? "heard" : enabled ? "dropped" : "off"
+    if (next !== hearing) {
+      hearing = next
+      followSermon(next, useSermonSummaryStore.getState().generation)
     }
   }
 

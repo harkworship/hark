@@ -175,11 +175,15 @@ If a rewrite fails, an amber line says "Couldn't rewrite just now. Your points a
 
 The room sees one point per slide: a full paragraph, left-aligned, about 64 px.
 
-When listening stops with points in hand, usually at the end of the service, the island offers "Sermon summary is ready" with a Save button, since listening again starts a new summary. Save summary in the piece does the same at any time. The file is Markdown or plain text, picked in the save dialog, and holds the date, the words heard and the points.
+When listening stops with points in hand, usually at the end of the service, the island offers "Sermon summary is ready" with a Save button. Listening again within 10 minutes carries on the same summary, as after a dropped connection. Listening again after that starts a new summary, and the island offers again to save the old points, since the piece no longer shows them. Save summary in the piece does the same at any time. The file is Markdown or plain text, picked in the save dialog, and holds the date, the words heard and the points. If the write fails, the island says so for 20 seconds, with Save to try again.
+
+A newer notice in the island never loses one with a button, such as Save or Undo. The older one comes back after it with the time it had left. The save offer and the timer's Undo also wait behind an error rather than replace it.
 
 ## Sermon timer
 
-The Sermon timer piece counts up from when the sermon starts. Turning on Sermon starts it, and Start, Pause and Reset work it by hand. Reset can be undone from the island. The operator sets a target in whole minutes, kept between services. The timer turns amber 5 minutes before the target, or for the last fifth of a shorter sermon, and stays amber once it passes, with "2:05 over" under the bar. It never turns red, since red means on air.
+The Sermon timer piece counts up from when the sermon starts. It starts when Sermon is on and Hark can hear the service: connected, with the mic working. Turning Sermon off pauses it, and turning it on again within 10 minutes carries on the count. If the connection or the mic drops, or listening stops, while Sermon is on, the count keeps going, since the preacher does. When Hark hears the service again within 10 minutes, the gap is counted. If not, the count stops at the moment hearing dropped. Listening again more than 10 minutes after it stopped is a new sermon: the timer starts a new count, and Undo in the island adds the old time back.
+
+Start, Pause and Reset work it by hand. Reset can be undone from the island. A clock the operator starts, pauses or resets is theirs: Hark leaves it as they left it until the next sermon, and one left running keeps running when listening stops. The operator sets a target in whole minutes, kept between services. The timer turns amber 5 minutes before the target, or for the last fifth of a shorter sermon, and stays amber once it passes, with "2:05 over" under the bar. It never turns red, since red means on air.
 
 ## Screens and themes
 

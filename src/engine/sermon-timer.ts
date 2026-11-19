@@ -6,6 +6,7 @@ import {
   isFresh,
   isRunning,
   pause,
+  RESUME_WITHIN_MS,
   type SermonClock,
   start,
   STOPPED,
@@ -49,6 +50,7 @@ export function useSermonClock(): SermonClock {
 /** The operator set the clock, so the sermon loop leaves it alone. */
 function byHand(next: SermonClock) {
   auto = false
+  endDrop()
   set(next)
 }
 
@@ -82,24 +84,67 @@ export const UNDO_MS = 20_000
 let countedFor: number | null = null
 
 /**
- * The sermon loop drives the clock, on the same sermon boundary as the
- * summary. `heard` is whether Sermon is on and the service is really being
- * heard. The loop pauses and resumes only a count it started. When hearing
- * stops, that count pauses. When it starts again on the same sermon, as after
- * a dropped connection, a lost mic or Sermon off and on within ten minutes,
- * it resumes. On a new sermon a fresh clock starts, and a clock with time
- * from an earlier sermon starts a new count, with Undo. A clock the operator
- * started, paused or reset by hand stays as they left it until a new sermon,
- * and one left running carries on.
+ * When hearing dropped while Sermon stayed on, for a count that carries on
+ * through the drop. Null when there is no drop.
  */
-export function followSermon(heard: boolean, sermon: number): void {
+let droppedAt: number | null = null
+let dropTimer: ReturnType<typeof setTimeout> | undefined
+
+function endDrop() {
+  clearTimeout(dropTimer)
+  droppedAt = null
+}
+
+/** Nothing came back in time: the count stops at the moment hearing dropped. */
+function settleDrop() {
+  if (droppedAt !== null && auto) set(pause(clock, droppedAt))
+  endDrop()
+}
+
+/**
+ * Where the service stands for the sermon loop. "heard": Sermon is on and
+ * the service is really heard. "dropped": Sermon is on, but the connection,
+ * the mic or listening itself has gone. "off": Sermon is off.
+ */
+export type Hearing = "heard" | "dropped" | "off"
+
+/**
+ * The sermon loop drives the clock, on the same sermon boundary as the
+ * summary. It pauses and resumes only a count it started.
+ *
+ * Sermon off is the operator stopping, so that count pauses. When hearing
+ * drops with Sermon still on, the preacher carries on, so the count does
+ * too. If hearing comes back on the same sermon within ten minutes the gap
+ * is counted. If not, the count stops at the moment hearing dropped. Sermon
+ * on again on the same sermon, as within ten minutes, resumes a paused count.
+ *
+ * On a new sermon a fresh clock starts, and a clock with time from an
+ * earlier sermon starts a new count, with Undo. A clock the operator
+ * started, paused or reset by hand stays as they left it until a new
+ * sermon, and one left running carries on.
+ */
+export function followSermon(hearing: Hearing, sermon: number): void {
   const at = now()
-  if (!heard) {
+  if (hearing === "off") {
+    settleDrop()
     if (auto) set(pause(clock, at))
+    return
+  }
+  if (hearing === "dropped") {
+    if (auto && isRunning(clock) && droppedAt === null) {
+      droppedAt = at
+      dropTimer = setTimeout(settleDrop, RESUME_WITHIN_MS)
+    }
     return
   }
   const same = countedFor === sermon
   countedFor = sermon
+  if (same && droppedAt !== null && at - droppedAt < RESUME_WITHIN_MS) {
+    // Back in time. The count never stopped, so the gap is in it.
+    endDrop()
+    return
+  }
+  settleDrop()
   if (same) {
     if (auto) set(start(clock, at))
     return

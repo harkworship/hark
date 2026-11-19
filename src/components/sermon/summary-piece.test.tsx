@@ -191,6 +191,8 @@ describe("SummaryPiece", () => {
     expect(points()).toEqual(["Two."])
     const notice = island.get().notice!
     expect(notice.title).toBe("Point dropped")
+    // Up as long as the timer's Undo and the save offer, not the 4 s of a plain note.
+    expect(notice.ms).toBe(20_000)
     act(() => notice.action!.run())
     expect(points()).toEqual(["One.", "Two."])
   })
@@ -406,11 +408,78 @@ describe("SummaryPiece", () => {
       },
     )
 
-    it("keeps focus and the keys in the piece when a new sermon clears the points", () => {
-      land(["One.", "Two."])
-      tabTo(button("Edit point 1")!)
+    it.each(["Edit point 1", "Drop point 2"])(
+      "keeps focus and the keys in the piece when a new sermon clears the points under %s",
+      (label) => {
+        land(["One.", "Two."])
+        tabTo(button(label)!)
+        act(() => store().reset(0))
+        expect(host.querySelector("ol")).toBeNull()
+        expect(document.activeElement).toBe(heading())
+        space()
+        press({ code: "Enter", key: "Enter" })
+        expect(take).not.toHaveBeenCalled()
+      },
+    )
+
+    it("keeps focus and the keys in the piece when Try again goes as the rewrite starts", () => {
+      sermon.refresh.mockImplementationOnce(() => store().setStatus("updating"))
+      land(["One."])
+      act(() => store().setError("timeout"))
+      tabAndPress(button("Try again")!)
+      expect(sermon.refresh).toHaveBeenCalled()
+      expect(button("Try again")).toBeUndefined()
+      expect(document.activeElement).toBe(heading())
+      space()
+      press({ code: "Enter", key: "Enter" })
+      expect(take).not.toHaveBeenCalled()
+    })
+
+    // jsdom leaves focus on a disabled button, where a browser moves it to the
+    // page. Focus on the heading is what keeps Space from Take there.
+    it("keeps focus and the keys in the piece when Rewrite now turns disabled as it starts", () => {
+      sermon.refresh.mockImplementationOnce(() => store().setStatus("updating"))
+      act(() =>
+        useTranscriptStore.setState({
+          segments: [
+            {
+              id: "s1",
+              text: "Grace first",
+              is_final: true,
+              confidence: 1,
+              words: [],
+              timestamp: 0,
+            },
+          ],
+        }),
+      )
+      land(["One."])
+      tabAndPress(button("Rewrite now")!)
+      expect(button("Rewrite now")!.disabled).toBe(true)
+      expect(document.activeElement).toBe(heading())
+      space()
+      expect(take).not.toHaveBeenCalled()
+    })
+
+    it.each(["Save summary", "Send 2 points to Preview"])(
+      "keeps focus and the keys in the piece when a new sermon disables %s",
+      (label) => {
+        land(["One.", "Two."])
+        tabTo(button(label)!)
+        act(() => store().reset(0))
+        expect(document.activeElement).toBe(heading())
+        space()
+        press({ code: "Enter", key: "Enter" })
+        expect(take).not.toHaveBeenCalled()
+      },
+    )
+
+    it("keeps focus and the keys in the piece when a new sermon disables the editor's Save", () => {
+      land(["One."])
+      tabAndPress(button("Edit point 1")!)
+      tabTo(button("Save")!)
       act(() => store().reset(0))
-      expect(host.querySelector("ol")).toBeNull()
+      expect(button("Save")!.disabled).toBe(true)
       expect(document.activeElement).toBe(heading())
       space()
       expect(take).not.toHaveBeenCalled()

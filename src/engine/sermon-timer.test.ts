@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { save } from "@tauri-apps/plugin-dialog"
+import { writeTextFile } from "@tauri-apps/plugin-fs"
 import { isRunning } from "@/lib/sermon-timer"
 import { useAudioStore } from "@/stores/audio-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
@@ -107,8 +109,12 @@ describe("sermon timer", () => {
     useSermonSummaryStore.getState().applyResult("Old point.", ["Old point."], 0, 1)
     vi.advanceTimersByTime(30 * MIN)
     listen(false)
-    expect(isRunning(sermonTimer.get())).toBe(false)
+    // Sermon is still on, so this may be a drop: the count carries on for now.
+    expect(isRunning(sermonTimer.get())).toBe(true)
     vi.advanceTimersByTime(11 * MIN)
+    // Nothing came back in ten minutes, so it stops where listening stopped.
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(30 * MIN)
 
     listen(true)
     // The summary started a new sermon, and so did the timer.
@@ -118,7 +124,7 @@ describe("sermon timer", () => {
     expect(time()).toBe(MIN)
   })
 
-  it("carries on with the summary after a short stop, without counting the gap", () => {
+  it("carries on with the summary after a short stop with Sermon on, counting the gap", () => {
     sermonOn(true)
     useSermonSummaryStore.getState().applyResult("First half.", ["First half."], 0, 1)
     vi.advanceTimersByTime(20 * MIN)
@@ -127,7 +133,58 @@ describe("sermon timer", () => {
     listen(true)
     expect(useSermonSummaryStore.getState().paragraphs).toEqual(["First half."])
     vi.advanceTimersByTime(MIN)
+    expect(time()).toBe(23 * MIN)
+  })
+
+  it("counts a 45 second connection drop, as the preacher carried on", () => {
+    sermonOn(true)
+    vi.advanceTimersByTime(20 * MIN)
+    useTranscriptStore.setState({ connectionStatus: "disconnected" })
+    // The face keeps counting through the drop.
+    vi.advanceTimersByTime(30_000)
+    expect(isRunning(sermonTimer.get())).toBe(true)
+    expect(time()).toBe(20 * MIN + 30_000)
+    vi.advanceTimersByTime(15_000)
+    useTranscriptStore.setState({ connectionStatus: "connected" })
+    vi.advanceTimersByTime(MIN)
+    expect(time()).toBe(21 * MIN + 45_000)
+  })
+
+  it("stops a dropped count where the drop began once ten minutes pass, then resumes it", () => {
+    sermonOn(true)
+    vi.advanceTimersByTime(20 * MIN)
+    useTranscriptStore.setState({ connectionStatus: "error" })
+    vi.advanceTimersByTime(10 * MIN)
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(20 * MIN)
+    vi.advanceTimersByTime(5 * MIN)
+    // Still the same sermon: listening never stopped. The count resumes.
+    useTranscriptStore.setState({ connectionStatus: "connected" })
+    vi.advanceTimersByTime(MIN)
     expect(time()).toBe(21 * MIN)
+  })
+
+  it("lets the operator pause a count during a drop, and keeps it paused when hearing comes back", () => {
+    sermonOn(true)
+    vi.advanceTimersByTime(20 * MIN)
+    useTranscriptStore.setState({ connectionStatus: "disconnected" })
+    vi.advanceTimersByTime(30_000)
+    sermonTimer.pause()
+    vi.advanceTimersByTime(30_000)
+    useTranscriptStore.setState({ connectionStatus: "connected" })
+    vi.advanceTimersByTime(10 * MIN)
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(20 * MIN + 30_000)
+  })
+
+  it("stops a dropped count where the drop began when Sermon goes off", () => {
+    sermonOn(true)
+    vi.advanceTimersByTime(20 * MIN)
+    useAudioStore.setState({ sourceLost: true })
+    vi.advanceTimersByTime(MIN)
+    useSermonSummaryStore.setState({ enabled: false })
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(20 * MIN)
   })
 
   it("keeps counting the same sermon when Sermon goes off and on while listening carries on", () => {
@@ -167,6 +224,75 @@ describe("sermon timer", () => {
     expect(island.get().notice).toBeNull()
   })
 
+  it("keeps an error up when a new sermon starts, then shows the offer and the Undo in turn", () => {
+    sermonOn(true)
+    useSermonSummaryStore.getState().applyResult("Old point.", ["Old point."], 0, 1)
+    vi.advanceTimersByTime(30 * MIN)
+    sermonOn(false)
+    // The operator lets the first offer go.
+    island.clearNotice(island.get().notice!.id)
+    vi.advanceTimersByTime(11 * MIN)
+
+    island.notify({ tone: "error", title: "Output lost" })
+    sermonOn(true)
+    // Neither the offer nor the timer's notice replaces the error.
+    expect(island.get().notice?.title).toBe("Output lost")
+    vi.advanceTimersByTime(9_999)
+    expect(island.get().notice?.title).toBe("Output lost")
+    vi.advanceTimersByTime(1)
+    expect(island.get().notice).toMatchObject({
+      title: "Sermon summary is ready",
+      action: { label: "Save" },
+    })
+    vi.advanceTimersByTime(20_000)
+    expect(island.get().notice).toMatchObject({
+      title: "Sermon timer started again",
+      action: { label: "Undo" },
+    })
+    vi.advanceTimersByTime(20_000)
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("keeps the Undo and the old points when Save on the offer fails", async () => {
+    sermonOn(true)
+    useSermonSummaryStore.getState().applyResult("Old point.", ["Old point."], 0, 1)
+    vi.advanceTimersByTime(30 * MIN)
+    sermonOn(false)
+    vi.advanceTimersByTime(11 * MIN)
+    sermonOn(true)
+    expect(island.get().notice?.title).toBe("Sermon summary is ready")
+
+    // Save, as the island presses it: the offer goes, the Undo comes up, and
+    // the write fails while the Undo is up.
+    vi.mocked(save).mockResolvedValueOnce("/locked/summary.md")
+    vi.mocked(writeTextFile).mockRejectedValueOnce(new Error("denied"))
+    const offer = island.get().notice!
+    island.clearNotice(offer.id)
+    offer.action!.run()
+    expect(island.get().notice?.title).toBe("Sermon timer started again")
+    await vi.advanceTimersByTimeAsync(0)
+
+    // The failure has the offer's 20 seconds, with its own Save.
+    expect(island.get().notice).toMatchObject({
+      title: "Summary was not saved",
+      action: { label: "Save" },
+    })
+    vi.advanceTimersByTime(19_999)
+    expect(island.get().notice?.title).toBe("Summary was not saved")
+    vi.advanceTimersByTime(1)
+
+    // Then the Undo comes back, and after it the offer with the old points.
+    const undo = island.get().notice!
+    expect(undo).toMatchObject({ title: "Sermon timer started again", action: { label: "Undo" } })
+    undo.action!.run()
+    expect(time()).toBe(30 * MIN + 20_000)
+    vi.advanceTimersByTime(20_000)
+    expect(island.get().notice).toMatchObject({
+      title: "Sermon summary is ready",
+      action: { label: "Save" },
+    })
+  })
+
   it("keeps counting true time when the system clock is changed", () => {
     sermonTimer.start()
     vi.advanceTimersByTime(10 * MIN)
@@ -200,9 +326,9 @@ describe("sermon timer", () => {
   it("pauses only a count it started, and leaves one paused by hand until a new sermon", () => {
     sermonOn(true)
     vi.advanceTimersByTime(5 * MIN)
-    listen(false)
+    useSermonSummaryStore.setState({ enabled: false })
     expect(isRunning(sermonTimer.get())).toBe(false)
-    listen(true)
+    useSermonSummaryStore.setState({ enabled: true })
     expect(isRunning(sermonTimer.get())).toBe(true)
 
     // Paused by hand: a short drop and return does not start it again.
@@ -218,7 +344,7 @@ describe("sermon timer", () => {
     listen(true)
     expect(isRunning(sermonTimer.get())).toBe(true)
     expect(time()).toBe(0)
-    listen(false)
+    useSermonSummaryStore.setState({ enabled: false })
     expect(isRunning(sermonTimer.get())).toBe(false)
   })
 
@@ -239,14 +365,16 @@ describe("sermon timer", () => {
     expect(time()).toBe(MIN)
   })
 
-  it("pauses while the mic is lost and resumes on the same sermon when it comes back", () => {
+  it("stops at the loss when the mic is lost for long, and resumes on the same sermon", () => {
     const info = vi.spyOn(notify, "info")
     sermonOn(true)
     const generation = useSermonSummaryStore.getState().generation
     vi.advanceTimersByTime(10 * MIN)
     useAudioStore.setState({ sourceLost: true })
-    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(isRunning(sermonTimer.get())).toBe(true)
     vi.advanceTimersByTime(15 * MIN)
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(10 * MIN)
     useAudioStore.setState({ sourceLost: false })
     expect(isRunning(sermonTimer.get())).toBe(true)
     vi.advanceTimersByTime(MIN)
@@ -254,11 +382,12 @@ describe("sermon timer", () => {
     expect(useSermonSummaryStore.getState().generation).toBe(generation)
     expect(info).not.toHaveBeenCalledWith("Sermon timer started again", expect.anything())
 
-    // A dropped provider connection pauses it the same way.
-    useTranscriptStore.setState({ connectionStatus: "error" })
-    expect(isRunning(sermonTimer.get())).toBe(false)
-    useTranscriptStore.setState({ connectionStatus: "connected" })
-    expect(isRunning(sermonTimer.get())).toBe(true)
+    // A short loss is counted: the preacher carried on.
+    useAudioStore.setState({ sourceLost: true })
+    vi.advanceTimersByTime(MIN)
+    useAudioStore.setState({ sourceLost: false })
+    vi.advanceTimersByTime(MIN)
+    expect(time()).toBe(13 * MIN)
     info.mockRestore()
   })
 
