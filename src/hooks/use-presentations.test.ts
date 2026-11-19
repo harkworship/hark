@@ -386,6 +386,8 @@ function renderLater() {
       : Promise.resolve(undefined),
   )
   return {
+    /** Wait until `rerender_pptx` is called. */
+    started: () => vi.waitFor(() => expect(settle).not.toBeNull()),
     finish: (slidePaths: string[]) => settle!.ok(reply(slidePaths)),
     fail: () => settle!.err("PowerPoint export failed"),
   }
@@ -537,6 +539,7 @@ describe("refreshRenderedDeck when the deck changes while it renders", () => {
     useScheduleStore.getState().addPresentation(deck)
     const render = renderLater()
     const refresh = refreshRenderedDeck("deck")
+    await render.started()
     const { api, unmount } = await mountApi()
 
     await act(async () => api.remove("deck"))
@@ -557,6 +560,7 @@ describe("refreshRenderedDeck when the deck changes while it renders", () => {
     seedDeck(frames("r1"))
     const render = renderLater()
     const refresh = refreshRenderedDeck("deck")
+    await render.started()
     const { api, unmount } = await mountApi()
 
     await act(async () => api.remove("deck"))
@@ -573,6 +577,7 @@ describe("refreshRenderedDeck when the deck changes while it renders", () => {
     useScheduleStore.getState().addPresentation(deck)
     const render = renderLater()
     const refresh = refreshRenderedDeck("deck")
+    await render.started()
 
     usePresentationStore.getState().renameDeck("deck", "Renamed")
     render.finish(frames("r2"))
@@ -591,6 +596,7 @@ describe("refreshRenderedDeck when the deck changes while it renders", () => {
     const render = renderLater()
 
     const first = refreshRenderedDeck("deck")
+    await render.started()
     // PowerPoint saves again while the first render runs, and the watcher
     // and a click both ask.
     const second = refreshRenderedDeck("deck")
@@ -663,6 +669,132 @@ describe("removing a PowerPoint deck", () => {
     expect(bs.programCountdown).toEqual(countdown)
     expect(bs.preBlackSlide).toBeNull()
     expect(bs.preBlackSource).toBeNull()
+    unmount()
+  })
+})
+
+describe("a re-render keeps the folder of a save still writing", () => {
+  /** Hold the next save of `file` until `land` is called. */
+  function holdSave(file: typeof libraryFile) {
+    let land = () => {}
+    file.save.mockImplementationOnce(
+      () =>
+        new Promise<void>((ok) => {
+          land = () => {
+            file.disk = { ...file.disk, ...file.pending }
+            ok()
+          }
+        }),
+    )
+    return () => land()
+  }
+
+  it("keeps the folder a library save is still writing", async () => {
+    clearStage()
+    seedDeck(frames("r1"))
+    expect(await saveLibraryNow()).toBe(true)
+    const land = holdSave(libraryFile)
+    try {
+      // The save of r2 is still writing when r3 arrives and r4 starts.
+      renderTo(frames("r2"))
+      await refreshRenderedDeck("deck")
+      renderTo(frames("r3"))
+      await refreshRenderedDeck("deck")
+      renderTo(frames("r4"))
+      await refreshRenderedDeck("deck")
+
+      expect(lastKeep()).toEqual(expect.arrayContaining(["r1", "r2", "r3"]))
+    } finally {
+      land()
+    }
+    await saveLibraryNow()
+    expect(savedLibraryDeck()?.source).toMatchObject({ slidePaths: frames("r4") })
+  })
+
+  it("keeps the folder a schedule save is still writing", async () => {
+    clearStage()
+    const deck = seedDeck(frames("r1"))
+    useScheduleStore.getState().addPresentation(deck)
+    expect(await saveLibraryNow()).toBe(true)
+    expect(await saveScheduleNow()).toBe(true)
+    const land = holdSave(scheduleFile)
+    try {
+      renderTo(frames("r2"))
+      await refreshRenderedDeck("deck")
+      await settle()
+      renderTo(frames("r3"))
+      await refreshRenderedDeck("deck")
+      await settle()
+      // The library saved r3. Only the schedule's write still names r2.
+      expect(savedLibraryDeck()?.source).toMatchObject({ slidePaths: frames("r3") })
+      renderTo(frames("r4"))
+      await refreshRenderedDeck("deck")
+
+      expect(lastKeep()).toEqual(expect.arrayContaining(["r2"]))
+    } finally {
+      land()
+    }
+    await saveScheduleNow()
+    expect(savedScheduleSrcs()[0]).toMatch(/r4\/slide001\.png/)
+  })
+})
+
+describe("the frame Rust holds for the output windows", () => {
+  /** Rust holds `slide` for the outputs, and `set_live_output` replaces it. */
+  function rustHolds(slide: Slide | null, opts: { replaces?: boolean } = {}) {
+    let held: { slide: Slide | null } | null = { slide }
+    const base = invokeMock.getMockImplementation()
+    invokeMock.mockImplementation(async (cmd: string, args?: { payload?: { slide: Slide } }) => {
+      if (cmd === "get_live_output") return held
+      if (cmd === "set_live_output") {
+        if (opts.replaces !== false) held = { slide: args!.payload!.slide }
+        return undefined
+      }
+      return base?.(cmd, args)
+    })
+    return () => held?.slide ?? null
+  }
+
+  it("is kept by a re-render after the operator window reloaded", async () => {
+    clearStage()
+    const onAir = renderedSlides(frames("r1"), "deck", 1)[1]
+    // The operator window reloaded: its Program is empty, the library is on r2.
+    seedDeck(frames("r2"))
+    renderTo(frames("r3"))
+    rustHolds(onAir)
+
+    await refreshRenderedDeck("deck")
+
+    expect(lastKeep()).toEqual(expect.arrayContaining(["r1", "r2"]))
+  })
+
+  it("is replaced before its deck's folder is deleted", async () => {
+    clearStage()
+    const onAir = renderedSlides(frames("r1"), "deck", 1)[1]
+    seedDeck(frames("r1"))
+    const held = rustHolds(onAir)
+    const { api, unmount } = await mountApi()
+
+    await act(async () => api.remove("deck"))
+
+    const order = (cmd: string) =>
+      invokeMock.mock.invocationCallOrder[invokeMock.mock.calls.findIndex((c) => c[0] === cmd)]
+    expect(invokeMock).toHaveBeenCalledWith("delete_pptx", { id: "deck" })
+    expect(order("set_live_output")).toBeLessThan(order("delete_pptx"))
+    expect(held()).toBeNull()
+    unmount()
+  })
+
+  it("keeps its deck's folder when it cannot be replaced", async () => {
+    clearStage()
+    const onAir = renderedSlides(frames("r1"), "deck", 1)[1]
+    seedDeck(frames("r1"))
+    rustHolds(onAir, { replaces: false })
+    const { api, unmount } = await mountApi()
+
+    await act(async () => api.remove("deck"))
+
+    expect(invokeMock).not.toHaveBeenCalledWith("delete_pptx", expect.anything())
     unmount()
   })
 })

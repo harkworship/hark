@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { BUILTIN_PRESENTATION_THEMES } from "./builtin-presentation-themes"
 import { BUILTIN_THEMES } from "./builtin-themes"
 
@@ -327,6 +327,45 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
     } finally {
       delete saved["media-library.json"]
     }
+  })
+
+  describe("removing PowerPoint deck folders at boot", () => {
+    const pptx = (id: string) =>
+      deck({ id, source: { kind: "pptx", path: "/a.pptx", slidePaths: [], renderedAt: 1 } })
+    const cleanups = () => mockInvoke.mock.calls.filter(([cmd]) => cmd === "cleanup_pptx")
+
+    // The library saved a delete of "gone" and Hark exited before the
+    // schedule saved, so only the schedule still names it.
+    beforeEach(() => {
+      saved["presentations-library.json"] = { items: [pptx("kept")] }
+      saved["schedule.json"] = {
+        items: [{ ...deck({}), id: "i1", kind: "presentation", presentationId: "gone" }],
+      }
+    })
+    afterEach(() => {
+      delete saved["presentations-library.json"]
+      saved["schedule.json"] = { items: [] }
+    })
+
+    it("keeps the decks the saved schedule still uses", async () => {
+      const { failed } = await start()
+
+      expect(failed).toEqual([])
+      expect(cleanups()).toHaveLength(1)
+      expect([...cleanups()[0][1].keepIds].sort()).toEqual(["gone", "kept"])
+    })
+
+    it.each([
+      ["schedule.json", "schedule"],
+      ["presentations-library.json", "presentations"],
+    ])("removes nothing when %s did not load", async (file, part) => {
+      broken.add(file)
+
+      const { failed } = await start()
+
+      expect(failed).toEqual([part])
+      expect(cleanups()).toEqual([])
+    })
   })
 
   it("reports nothing when everything loads", async () => {

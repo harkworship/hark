@@ -18,6 +18,7 @@ import type {
   VideoElement,
   ShapeElement,
   PresentationTheme,
+  ScheduleItem,
 } from "@/types"
 import { SLIDE_W, SLIDE_H } from "@/types/presentation"
 import { setNestedValue } from "@/lib/nested"
@@ -891,6 +892,14 @@ let themeTimer: ReturnType<typeof setTimeout> | null = null
 let libPending: Promise<unknown> = Promise.resolve()
 /** The library as the file last held it. Null until hydration reads it. */
 let savedItems: Presentation[] | null = null
+/**
+ * The library last handed to the store plugin, from the start of its save.
+ * The plugin keeps it in memory and writes it on a later save and when Hark
+ * exits, so it can reach the file while its save runs or after it failed.
+ */
+let heldItems: Presentation[] | null = null
+/** Whether the library file held a list of decks when it loaded. */
+let fileHadItems = false
 let themePending: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 500
 
@@ -916,6 +925,7 @@ export function hydratePresentations(): Promise<void> {
     }
     const saved = raw as Presentation[] | undefined
     savedItems = Array.isArray(saved) ? saved : []
+    fileHadItems = Array.isArray(saved)
     if (saved && Array.isArray(saved)) {
       const ids = new Set(saved.map((p) => p.id))
       const withSample = ids.has(SAMPLE_PRESENTATION.id) ? saved : [...saved, SAMPLE_PRESENTATION]
@@ -926,9 +936,6 @@ export function hydratePresentations(): Promise<void> {
         // display URLs from disk (asset URLs aren't persisted, like media).
         .map(rehydratePptxDeck)
       usePresentationStore.setState({ items: migrated })
-      // Drop render folders for decks that are no longer in the library.
-      const pptxIds = migrated.filter((p) => p.source?.kind === "pptx").map((p) => p.id)
-      void invoke("cleanup_pptx", { keepIds: pptxIds }).catch(() => {})
     }
     usePresentationStore.subscribe((state: ItemsTrigger, prev: ItemsTrigger) => {
       if (state.items === prev.items) return
@@ -988,7 +995,12 @@ async function persistItems(items: Presentation[]): Promise<boolean> {
   let saved = false
   await saveOrReport("presentations-library.json", "presentations", async () => {
     const store = await getLibStore()
-    await store.set("items", items)
+    const held = heldItems
+    heldItems = items
+    await store.set("items", items).catch((e: unknown) => {
+      heldItems = held
+      throw e
+    })
     await store.save()
     savedItems = items
     saved = true
@@ -1009,10 +1021,29 @@ export function saveLibraryNow(): Promise<boolean> {
   return run
 }
 
-/** The slide paths the library file holds for PowerPoint deck `id`. */
+/**
+ * The slide paths for PowerPoint deck `id` that the library file holds, or
+ * may yet hold once a save that started lands.
+ */
 export function savedSlidePaths(id: string): string[] {
-  const deck = savedItems?.find((p) => p.id === id)
-  return deck?.source?.kind === "pptx" ? deck.source.slidePaths : []
+  return [savedItems, heldItems].flatMap((items) => {
+    const deck = items?.find((p) => p.id === id)
+    return deck?.source?.kind === "pptx" ? deck.source.slidePaths : []
+  })
+}
+
+/**
+ * Remove the folders of PowerPoint decks that neither saved file uses.
+ * Startup calls this once the library and the schedule have both loaded,
+ * with the saved schedule. A schedule row shows frames from its deck's
+ * folder, so the folder stays while a saved row names the deck, even after
+ * the library dropped it.
+ */
+export function cleanupRenderedDecks(schedule: readonly ScheduleItem[]): void {
+  if (!savedItems || !fileHadItems) return
+  const keepIds = new Set(savedItems.filter((p) => p.source?.kind === "pptx").map((p) => p.id))
+  for (const item of schedule) if (item.kind === "presentation") keepIds.add(item.presentationId)
+  void invoke("cleanup_pptx", { keepIds: [...keepIds] }).catch(() => {})
 }
 
 function persistThemes(state: ThemesTrigger): Promise<void> {

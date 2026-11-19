@@ -654,6 +654,12 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null
 let pendingSave: Promise<unknown> = Promise.resolve()
 /** The schedule as the file last held it. Null until hydration reads it. */
 let savedItems: ScheduleItem[] | null = null
+/**
+ * The schedule last handed to the store plugin, from the start of its save.
+ * The plugin keeps it in memory and writes it on a later save and when Hark
+ * exits, so it can reach the file while its save runs or after it failed.
+ */
+let heldItems: ScheduleItem[] | null = null
 const SAVE_DEBOUNCE_MS = 500
 
 async function getScheduleStore(): Promise<Store> {
@@ -757,7 +763,12 @@ async function persistSchedule(items: ScheduleItem[]): Promise<boolean> {
   let saved = false
   await saveOrReport("schedule.json", "service plan", async () => {
     const store = await getScheduleStore()
-    await store.set("items", items)
+    const held = heldItems
+    heldItems = items
+    await store.set("items", items).catch((e: unknown) => {
+      heldItems = held
+      throw e
+    })
     await store.save()
     savedItems = items
     saved = true
@@ -778,7 +789,7 @@ export function saveScheduleNow(): Promise<boolean> {
   return run
 }
 
-/** The items the schedule file last held. */
+/** The items the schedule file holds, or may yet hold once a save that started lands. */
 export function savedScheduleItems(): readonly ScheduleItem[] {
-  return savedItems ?? []
+  return [...(savedItems ?? []), ...(heldItems ?? [])]
 }

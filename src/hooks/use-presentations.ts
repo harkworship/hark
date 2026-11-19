@@ -162,15 +162,27 @@ function renderFolder(deckId: string, pathOrSrc: string): string | null {
 }
 
 /**
- * The render folders deck `id` still uses: the library in memory and on disk,
- * the schedule in memory and on disk, the live and cued items, and Program,
- * Preview and the Black snapshot. A re-render keeps these.
+ * The slide the live output windows show, as Rust holds it. After the
+ * operator window reloads, its Program is empty while the outputs still show
+ * this frame.
  */
-function foldersInUse(id: string): string[] {
-  const sources: string[] = [...savedSlidePaths(id)]
+async function heldSlide(): Promise<Slide | null> {
+  const payload = await invoke<{ slide?: Slide | null } | null>("get_live_output")
+  return payload?.slide ?? null
+}
+
+const srcOf = (slide: Slide | null | undefined) => slide?.background.image?.src ?? ""
+
+/**
+ * The render folders deck `id` still uses: the library in memory and on disk,
+ * the schedule in memory and on disk, the live and cued items, Program,
+ * Preview and the Black snapshot, and the frame the output windows show. A
+ * re-render keeps these.
+ */
+async function foldersInUse(id: string): Promise<string[]> {
+  const sources: string[] = [srcOf(await heldSlide()), ...savedSlidePaths(id)]
   const deck = usePresentationStore.getState().items.find((p) => p.id === id)
   if (deck?.source?.kind === "pptx") sources.push(...deck.source.slidePaths)
-  const srcOf = (slide: Slide | null | undefined) => slide?.background.image?.src ?? ""
   const sched = useScheduleStore.getState()
   for (const item of [...sched.items, ...savedScheduleItems(), sched.liveItem, sched.cuedItem]) {
     if (isDeck(item, id) && item?.kind === "presentation") sources.push(...item.slides.map(srcOf))
@@ -245,7 +257,7 @@ async function rerenderDeck(id: string): Promise<void> {
   if (!pptxDeck(id)) return
   let r: RenderedDeck
   try {
-    r = await invoke<RenderedDeck>("rerender_pptx", { id, keep: foldersInUse(id) })
+    r = await invoke<RenderedDeck>("rerender_pptx", { id, keep: await foldersInUse(id) })
     if (r.slidePaths.length === 0) throw new Error("PowerPoint exported no slides")
   } catch (err) {
     console.error("[pptx] re-render failed", err)
@@ -354,11 +366,22 @@ export function usePresentations() {
     if (deck?.source?.kind !== "pptx") return
     // The saved library and schedule drop the deck before its folder goes, so
     // a restart never brings back a deck without slides. When a save fails
-    // the folder stays. The boot cleanup removes it once the library is saved
-    // without the deck.
+    // the folder stays. The boot cleanup removes it once neither saved file
+    // names the deck.
     const saved = await Promise.all([saveLibraryNow(), saveScheduleNow()])
     if (!saved.every(Boolean)) return
-    await invoke("delete_pptx", { id }).catch((e) => console.error("[pptx] cleanup failed", e))
+    try {
+      // After the operator window reloads, the outputs can still show the
+      // deck. Push this window's Program over it, and keep the folder if the
+      // outputs still show it.
+      if (renderFolder(id, srcOf(await heldSlide())) !== null) {
+        useBroadcastStore.getState().syncProgramToOutput()
+        if (renderFolder(id, srcOf(await heldSlide())) !== null) return
+      }
+      await invoke("delete_pptx", { id })
+    } catch (e) {
+      console.error("[pptx] cleanup failed", e)
+    }
   }, [])
 
   /** Create a blank deck and open it in the object editor. */
