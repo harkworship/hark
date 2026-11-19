@@ -192,7 +192,10 @@ export function followSermon(hearing: Hearing, sermon: number): void {
   if (undoable) follow(undoable, hearing, at)
   if (hearing === "off" || hearing === "stopped") {
     // The face counted on through a drop, so the operator's stop pauses it
-    // where it stands, not back where the drop began.
+    // where it stands, not back where the drop began. A drop past its ten
+    // minutes stopped where it began, even if a slept window kept the timer
+    // from saying so yet.
+    if (droppedAt !== null && at - droppedAt >= RESUME_WITHIN_MS) settleDrop()
     endDrop()
     if (auto) set(pause(clock, at))
     return

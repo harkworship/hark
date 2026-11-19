@@ -214,6 +214,21 @@ describe("sermon timer", () => {
     expect(time()).toBe(21 * MIN)
   })
 
+  it("stops at the drop on a hand stop that comes after ten minutes the window slept through", async () => {
+    useSermonSummaryStore.setState({ enabled: true })
+    await transcription.start()
+    emit("stt_connected")
+    vi.advanceTimersByTime(20 * MIN)
+    emit("stt_disconnected")
+    // A hidden window can hold timers back, so the drop's own timer has not run.
+    const later = performance.now() + 12 * MIN
+    const clockNow = vi.spyOn(performance, "now").mockReturnValue(later)
+    await transcription.stop()
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(20 * MIN)
+    clockNow.mockRestore()
+  })
+
   it("keeps the ten minute rule when the provider ends listening, not the operator", async () => {
     useSermonSummaryStore.setState({ enabled: true })
     await transcription.start()
