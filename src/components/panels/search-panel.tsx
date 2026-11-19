@@ -509,7 +509,9 @@ export function SearchPanel() {
             if (verses.length > 0)
               scheduleActions.cuePassage(verses, formatPassageReference(verses))
           }
+          // The list can still hold the last translation while the new one loads.
           const haveChapter =
+            quickVersesList[0]?.translation_id === activeTranslationId &&
             quickVersesList[0]?.book_number === parsed.book.book_number &&
             quickVersesList[0]?.chapter === parsed.chapter
           if (haveChapter) present(quickVersesList)

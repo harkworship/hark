@@ -13,10 +13,10 @@ const john: Book = {
   testament: "NT",
 }
 
-function chapter(n: number): Verse[] {
+function chapter(n: number, translation = 1): Verse[] {
   return Array.from({ length: 20 }, (_, i) => ({
-    id: n * 100 + i + 1,
-    translation_id: 1,
+    id: (translation - 1) * 10000 + n * 100 + i + 1,
+    translation_id: translation,
     book_number: 43,
     book_name: "John",
     book_abbreviation: "Jn",
@@ -31,12 +31,22 @@ function chapter(n: number): Verse[] {
 // list, so this holds the panel's lookup and lets the list's go through.
 let holdNextChapter = false
 let release: () => void = () => {}
+// Every get_chapter for this translation waits for releaseTranslation().
+let holdTranslation: number | null = null
+let held: Array<() => void> = []
+const releaseTranslation = () => {
+  holdTranslation = null
+  held.forEach((reply) => reply())
+  held = []
+}
 
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string, args?: { chapter: number }) => {
+  invoke: (cmd: string, args?: { chapter: number; translationId?: number }) => {
     if (cmd === "list_books") return Promise.resolve([john])
     if (cmd === "get_chapter") {
-      const verses = chapter(args!.chapter)
+      const verses = chapter(args!.chapter, args!.translationId)
+      if (args!.translationId === holdTranslation)
+        return new Promise<Verse[]>((resolve) => held.push(() => resolve(verses)))
       if (!holdNextChapter) return Promise.resolve(verses)
       holdNextChapter = false
       return new Promise<Verse[]>((resolve) => {
@@ -107,7 +117,14 @@ describe("Bible panel navigation", () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     Element.prototype.scrollIntoView = () => {}
     holdNextChapter = false
-    useBibleStore.setState({ selectedVerse: null, currentChapter: [], pendingNavigation: null })
+    holdTranslation = null
+    held = []
+    useBibleStore.setState({
+      activeTranslationId: 1,
+      selectedVerse: null,
+      currentChapter: [],
+      pendingNavigation: null,
+    })
     useScheduleStore.setState({ cuedItem: null })
     document.body.innerHTML = ""
     field = document.body.appendChild(document.createElement("input"))
@@ -251,6 +268,31 @@ describe("Bible panel navigation", () => {
     await settle()
 
     expect(useScheduleStore.getState().cuedItem).toMatchObject({ id: "s-sda-1" })
+  })
+
+  it("cues a passage from the new translation while its chapter is still loading", async () => {
+    quickBox().focus()
+    // "John 3:" fills the quick box list with John 3 in translation 1.
+    type("John 3:")
+    await settle()
+    type("John 3:16-18")
+    await settle()
+
+    // The operator switches translation, then presses Enter before the
+    // quick box has John 3 in the new one.
+    holdTranslation = 2
+    act(() => useBibleStore.getState().setActiveTranslation(2))
+    await settle()
+    press("Enter")
+    await settle()
+    releaseTranslation()
+    await settle()
+
+    const cued = useScheduleStore.getState().cuedItem
+    expect(cued).toMatchObject({ reference: "John 3:16–18" })
+    expect(cued?.kind === "scripture" && cued.verses.map((v) => v.translation_id)).toEqual([
+      2, 2, 2,
+    ])
   })
 
   it("does not cue the old verse number in a chapter that lacks the typed verse", async () => {
