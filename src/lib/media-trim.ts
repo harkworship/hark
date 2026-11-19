@@ -40,6 +40,15 @@ export function loopFromStart(v: HTMLVideoElement, media: MediaItem): boolean {
   return true
 }
 
+/**
+ * Counts the seeks and restarts made to a live clip. Both tokens only count
+ * up within a take, so a larger sum is a later seek or restart. The output
+ * echoes it in its start and end events.
+ */
+export function mediaRevision(media: MediaItem | null): number {
+  return (media?.seekToken ?? 0) + (media?.restartToken ?? 0)
+}
+
 /** True once playback has reached the out-point. */
 export function reachedOut(v: HTMLVideoElement, media: MediaItem): boolean {
   return media.outPoint != null && v.currentTime >= media.outPoint

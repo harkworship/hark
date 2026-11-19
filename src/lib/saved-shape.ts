@@ -96,6 +96,7 @@ export const isPresentationTheme = (x: unknown): boolean =>
 
 const isFiniteNumber = (n: unknown) => typeof n === "number" && Number.isFinite(n)
 const isSize = (n: unknown) => isFiniteNumber(n) && (n as number) > 0
+const isExtent = (n: unknown) => isFiniteNumber(n) && (n as number) >= 0
 
 /**
  * A theme background gradient. Unlike a slide's, the theme renderer and the
@@ -107,14 +108,15 @@ const isThemeGradient = (g: unknown) =>
 /**
  * A theme overlay of a known type. The image collector and both renderers
  * read every entry, and a gradient fill builds a canvas gradient from the
- * box, which throws on a value that is not a finite number.
+ * box, which throws on a value that is not a finite number. An ellipse
+ * throws on a negative width or height.
  */
 const isThemeOverlay = (o: unknown) =>
   isObject(o) &&
   isFiniteNumber(o.x) &&
   isFiniteNumber(o.y) &&
-  isFiniteNumber(o.w) &&
-  isFiniteNumber(o.h) &&
+  isExtent(o.w) &&
+  isExtent(o.h) &&
   (o.type === "image"
     ? optional(o.src, isString)
     : o.type === "shape" && optional(o.fillGradient, isGradient))

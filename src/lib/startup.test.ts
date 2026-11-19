@@ -241,6 +241,20 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       ],
       "scripture and song themes",
     ],
+    // An ellipse with a negative size throws when drawn.
+    [
+      "broadcast-themes.json",
+      "customThemes",
+      [
+        {
+          ...structuredClone(BUILTIN_THEMES[0]),
+          id: "t1",
+          builtin: false,
+          overlays: [{ ...shapeOverlay, shape: "ellipse", w: -300 }],
+        },
+      ],
+      "scripture and song themes",
+    ],
     [
       "broadcast-themes.json",
       "customThemes",

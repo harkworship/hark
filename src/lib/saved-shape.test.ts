@@ -37,6 +37,17 @@ describe("saved shape checks", () => {
     expect(isBroadcastTheme(withStops([{ position: 0 }]))).toBe(false)
   })
 
+  it("rejects a theme overlay with a negative or non-finite size", () => {
+    const theme = structuredClone(BUILTIN_THEMES[0])
+    const ellipse = { id: "o1", type: "shape", shape: "ellipse", x: -20, y: 0, w: 100, h: 50 }
+    const withOverlay = (patch: object) => ({ ...theme, overlays: [{ ...ellipse, ...patch }] })
+    expect(isBroadcastTheme(withOverlay({}))).toBe(true)
+    expect(isBroadcastTheme(withOverlay({ w: 0, h: 0 }))).toBe(true)
+    expect(isBroadcastTheme(withOverlay({ w: -1 }))).toBe(false)
+    expect(isBroadcastTheme(withOverlay({ h: -1 }))).toBe(false)
+    expect(isBroadcastTheme(withOverlay({ w: Number.POSITIVE_INFINITY }))).toBe(false)
+  })
+
   it("rejects a theme gradient with no stops or no angle", () => {
     const theme = structuredClone(BUILTIN_THEMES[0])
     const withGradient = (gradient: unknown) => ({

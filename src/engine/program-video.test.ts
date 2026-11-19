@@ -14,6 +14,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { currentMediaTake, useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { MEDIA_ENDED, MEDIA_STARTED } from "@/lib/screens"
+import { mediaRevision } from "@/lib/media-trim"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { mountProgramVideo, startProgramVideo } from "./program-video"
@@ -40,14 +41,17 @@ function el(): HTMLVideoElement {
   return v
 }
 
+/** The live clip's playback revision now. */
+const rev = () => mediaRevision(useBroadcastStore.getState().programMedia)
+
 /** The output window says its player for this take of a clip has started. */
-function outputStarted(id = "v1", take = currentMediaTake(), at = 0) {
-  handlers.get(MEDIA_STARTED)?.({ payload: { id, take, at } })
+function outputStarted(id = "v1", take = currentMediaTake(), at = 0, r = rev()) {
+  handlers.get(MEDIA_STARTED)?.({ payload: { id, take, rev: r, at } })
 }
 
 /** The output window says its player played this take of a clip to the end. */
-function outputEnded(id = "v1", take = currentMediaTake()) {
-  handlers.get(MEDIA_ENDED)?.({ payload: { id, take } })
+function outputEnded(id = "v1", take = currentMediaTake(), r = rev()) {
+  handlers.get(MEDIA_ENDED)?.({ payload: { id, take, rev: r } })
 }
 
 function playTo(seconds: number, duration = 10) {
@@ -214,6 +218,109 @@ describe("program video", () => {
       el().dispatchEvent(new Event("seeking"))
       vi.advanceTimersByTime(20_000)
       expect(advance).not.toHaveBeenCalled()
+    })
+
+    it("drops an output end sent before a seek back", () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+      outputStarted()
+      // The output's player reaches the end and sends it.
+      const sent = rev()
+      // Before it lands, the operator seeks back.
+      useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 2 })
+      el().dispatchEvent(new Event("seeking"))
+      outputEnded("v1", currentMediaTake(), sent)
+      expect(advance).not.toHaveBeenCalled()
+      // The same after a restart.
+      const beforeRestart = rev()
+      useBroadcastStore.getState().setProgramMedia({ restartToken: 1 })
+      el().dispatchEvent(new Event("seeking"))
+      outputEnded("v1", currentMediaTake(), beforeRestart)
+      expect(advance).not.toHaveBeenCalled()
+      // The output plays to the end again after the restart.
+      outputEnded()
+      expect(advance).toHaveBeenCalledTimes(1)
+    })
+
+    it("plays again after a seek back from the out-point", () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 5 }))
+      outputStarted()
+      // This copy reaches the out-point first and pauses itself.
+      playTo(5)
+      expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled()
+      play().mockClear()
+      useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 2 })
+      el().dispatchEvent(new Event("seeking"))
+      expect(play()).toHaveBeenCalled()
+      vi.advanceTimersByTime(20_000)
+      expect(advance).not.toHaveBeenCalled()
+    })
+
+    it("stays paused after a seek back when the operator paused it", () => {
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 5 }))
+      outputStarted()
+      useBroadcastStore.getState().setProgramMedia({ paused: true })
+      play().mockClear()
+      useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 2 })
+      el().dispatchEvent(new Event("seeking"))
+      expect(play()).not.toHaveBeenCalled()
+    })
+
+    it("ignores the output's player while the output is hidden", () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+      // Hidden during the transition, so this copy plays at once.
+      useOutputStore.setState({ outputOpen: false })
+      expect(play()).toHaveBeenCalledTimes(1)
+      playTo(6)
+      // The hidden player finishes the transition later and starts at 0.
+      outputStarted("v1", currentMediaTake(), 0)
+      expect(el().currentTime).toBe(6)
+      expect(play()).toHaveBeenCalledTimes(1)
+      outputEnded()
+      expect(advance).not.toHaveBeenCalled()
+    })
+
+    it("keeps where it is when a start sent before a seek lands late", () => {
+      useOutputStore.setState({ outputOpen: false })
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+      playTo(7)
+      useOutputStore.setState({ outputOpen: true })
+      const sent = rev()
+      useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 5 })
+      outputStarted("v1", currentMediaTake(), 0, sent)
+      expect(el().currentTime).toBe(5)
+    })
+
+    it("does not end a paused clip scrubbed past its out-point", () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 5 }))
+      outputStarted()
+      useBroadcastStore.getState().setProgramMedia({ paused: true })
+      playTo(8)
+      vi.advanceTimersByTime(20_000)
+      expect(advance).not.toHaveBeenCalled()
+      // Played again, it ends as normal.
+      useBroadcastStore.getState().setProgramMedia({ paused: false })
+      playTo(8.2)
+      vi.advanceTimersByTime(10_000)
+      expect(advance).toHaveBeenCalledTimes(1)
+    })
+
+    it("stops waiting for the output's end while the operator has it paused", () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+      outputStarted()
+      // This copy ended while the output's player buffers.
+      el().dispatchEvent(new Event("ended"))
+      useBroadcastStore.getState().setProgramMedia({ paused: true })
+      vi.advanceTimersByTime(20_000)
+      expect(advance).not.toHaveBeenCalled()
+      // Played again, the output reaches its end.
+      useBroadcastStore.getState().setProgramMedia({ paused: false })
+      outputEnded()
+      expect(advance).toHaveBeenCalledTimes(1)
     })
 
     it("runs the end behavior at once when the output closes while it waits", () => {

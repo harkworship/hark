@@ -3,6 +3,7 @@ import { useOutputStore } from "@/stores/output-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import {
   loopFromStart,
+  mediaRevision,
   nativeLoop,
   reachedOut,
   seekToStart,
@@ -41,7 +42,12 @@ import type { TransitionSpec } from "@/types/transition"
  * then moves this copy to where the output started. While the output is open,
  * the end behavior waits for the output to say its player reached the end,
  * so a player that buffered on the way still shows the room the whole clip.
- * This copy's own end is the fallback.
+ * This copy's own end is the fallback. Neither waits while the operator has
+ * the clip paused.
+ *
+ * Events from the output count only while it is shown, and only for the
+ * latest seek or restart. A hidden output's player can still finish its
+ * transition, and an end sent just before a seek back can land after it.
  */
 
 /**
@@ -84,21 +90,29 @@ function release() {
   if (video && media) sync(video, media)
 }
 
+/** True when an event is from the shown output's player for this take of this clip. */
+function fromOutput(id: string, take: number): boolean {
+  return media?.id === id && take === currentMediaTake() && useOutputStore.getState().outputOpen
+}
+
 /**
  * The output's player for this take of this clip has started. If this copy
  * was already playing, the output started late, so go to where it started.
+ * A start from before the latest seek or restart still ends the hold, but
+ * where it started is out of date.
  */
-function onOutputStarted({ id, take, at }: MediaStarted) {
-  if (media?.id !== id || take !== currentMediaTake()) return
+function onOutputStarted({ id, take, rev, at }: MediaStarted) {
+  if (!fromOutput(id, take)) return
   if (hold !== null) return release()
-  if (!video || Math.abs(video.currentTime - at) <= DRIFT_SECONDS) return
+  if (rev < mediaRevision(media)) return
+  if (!video || !media || Math.abs(video.currentTime - at) <= DRIFT_SECONDS) return
   video.currentTime = at
   if (!media.paused) void video.play().catch(() => {})
 }
 
 /** The output's player played this take of this clip to its end. */
-function onOutputEnded({ id, take }: MediaEnded) {
-  if (media?.id !== id || take !== currentMediaTake()) return
+function onOutputEnded({ id, take, rev }: MediaEnded) {
+  if (!fromOutput(id, take) || rev < mediaRevision(media)) return
   endEnding()
   runOnEnd()
 }
@@ -131,10 +145,11 @@ function runOnEnd() {
 
 /**
  * This copy reached the end. With the output open, wait for the output's end,
- * which can come later if its player started late or buffered.
+ * which can come later if its player started late or buffered. A paused clip
+ * has not ended: the end behavior waits until it plays to the end.
  */
 function reachEnd() {
-  if (finished || !media || ending !== null) return
+  if (finished || !media || media.paused || ending !== null) return
   if (!useOutputStore.getState().outputOpen) return runOnEnd()
   ending = setTimeout(() => {
     ending = null
@@ -169,10 +184,17 @@ function onLoadedMetadata() {
   if (video && media) seekToStart(video, media)
 }
 
-/** A seek or restart back before the end lets the end behavior run again. */
+/**
+ * A seek or restart back before the end lets the end behavior run again.
+ * This copy pauses itself at its end, so it plays again if the operator has
+ * not paused the clip and it is not holding for the output.
+ */
 function onSeeking() {
   finished = false
   endEnding()
+  if (video?.paused && media && !media.paused && hold === null) {
+    void video.play().catch(() => {})
+  }
 }
 
 function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
@@ -204,6 +226,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     }
   }
   media = next
+  if (next.paused) endEnding()
   v.loop = nativeLoop(next)
   v.style.objectFit = objectFitOf(next.fit)
   sync(v, next)

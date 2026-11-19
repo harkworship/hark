@@ -18,6 +18,7 @@ import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { setNestedValue } from "@/lib/nested"
 import { normalizeLegacyTransition, resolveTransition } from "@/lib/transition"
 import { totalClickSteps } from "@/lib/element-builds"
+import { mediaRevision } from "@/lib/media-trim"
 import { useSettingsStore } from "@/stores/settings-store"
 import { BLACK_TRANSITION, DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
@@ -215,6 +216,7 @@ function pushToOutput(
       verse,
       media: outputMedia(media),
       mediaTake,
+      mediaRev: mediaRevision(media),
       slide,
       countdown,
       backgroundKey,

@@ -291,6 +291,30 @@ describe("program video and output player together", () => {
     }
   })
 
+  it("drops the end the output sent before a seek back reached it", async () => {
+    const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 9 }))
+    await deliver()
+    const player = output()
+    player.dispatchEvent(new Event("playing"))
+    expect(enginePlayed()).toBe(true)
+
+    // The operator seeks back, and the output reaches its out-point before
+    // the seek's frame reaches it.
+    useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 3 })
+    set(player, { paused: false })
+    player.currentTime = 9
+    player.dispatchEvent(new Event("timeupdate"))
+    expect(advance).not.toHaveBeenCalled()
+
+    // The seek lands, and the output plays to the out-point again.
+    await deliver()
+    expect(player.currentTime).toBe(3)
+    player.currentTime = 9
+    player.dispatchEvent(new Event("timeupdate"))
+    expect(advance).toHaveBeenCalledTimes(1)
+  })
+
   it("waits for a retaken player that is still loading to start", async () => {
     useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
     await deliver()

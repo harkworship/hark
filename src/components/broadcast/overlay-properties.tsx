@@ -124,20 +124,23 @@ export function OverlayProperties() {
             onChange={(e) => set({ y: num(e.target.value, overlay.y) })}
           />
         </Field>
+        {/* An ellipse with a negative size throws and blacks the frame. */}
         <Field label="W">
           <Input
             type="number"
+            min={0}
             className="h-7 text-xs"
             value={Math.round(overlay.w)}
-            onChange={(e) => set({ w: num(e.target.value, overlay.w) })}
+            onChange={(e) => set({ w: Math.max(0, num(e.target.value, overlay.w)) })}
           />
         </Field>
         <Field label="H">
           <Input
             type="number"
+            min={0}
             className="h-7 text-xs"
             value={Math.round(overlay.h)}
-            onChange={(e) => set({ h: num(e.target.value, overlay.h) })}
+            onChange={(e) => set({ h: Math.max(0, num(e.target.value, overlay.h)) })}
           />
         </Field>
       </div>

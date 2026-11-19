@@ -40,6 +40,8 @@ interface LivePayload {
   media?: MediaItem | null
   /** Counts each new media sent to the output. Echoed back when a clip starts. */
   mediaTake?: number
+  /** The live clip's playback revision. Echoed back when a clip starts or ends. */
+  mediaRev?: number
   slide?: Slide | null
   countdown?: CountdownState | null
   /** Keys for the background and optional foreground frames, plus the resolved transition. */
@@ -218,7 +220,7 @@ function renderFrame(payload: LivePayload | null): {
   }
   if (media) {
     return {
-      background: <OutputMedia media={media} take={payload.mediaTake} />,
+      background: <OutputMedia media={media} take={payload.mediaTake} rev={payload.mediaRev} />,
       foreground: null,
     }
   }
@@ -258,17 +260,18 @@ function tellStarted(
   told: { current: number | null },
   id: string,
   take: number | undefined,
+  rev: number,
   at: number,
 ) {
   if (take === undefined || told.current === take) return
   told.current = take
-  void emit<MediaStarted>(MEDIA_STARTED, { id, take, at }).catch(() => {})
+  void emit<MediaStarted>(MEDIA_STARTED, { id, take, rev, at }).catch(() => {})
 }
 
 /** Tell the main window this take of a clip has played to its end. */
-function tellEnded(id: string, take: number | undefined) {
+function tellEnded(id: string, take: number | undefined, rev: number) {
   if (take === undefined) return
-  void emit<MediaEnded>(MEDIA_ENDED, { id, take }).catch(() => {})
+  void emit<MediaEnded>(MEDIA_ENDED, { id, take, rev }).catch(() => {})
 }
 
 /**
@@ -296,18 +299,23 @@ function startAt(v: HTMLVideoElement, media: MediaItem): void {
  * frame, comes back to this same player. It goes back to the start, and the
  * take counts as started once that seek has landed and the player is playing:
  * on `seeked` if it plays on from there, or on `playing` if it had to buffer.
+ *
+ * Both events carry the playback revision this player has applied, so the
+ * main window drops one sent before a seek or restart that has not reached
+ * this player yet.
  */
-function OutputMedia({ media, take }: { media: MediaItem; take?: number }) {
+function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number; rev?: number }) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const startedTake = useRef<number | null>(null)
   const applied = useRef<ReturnType<typeof syncVideo> | null>(null)
   const syncedTake = useRef(take)
+  const syncedRev = useRef(rev)
 
   /** Report the take once the player is playing where it was put. */
   const report = (v: HTMLVideoElement, playing: boolean) => {
     if (v.seeking) return
     if (!playing && (v.paused || v.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)) return
-    tellStarted(startedTake, media.id, take, v.currentTime)
+    tellStarted(startedTake, media.id, take, syncedRev.current, v.currentTime)
   }
 
   useEffect(() => {
@@ -319,18 +327,23 @@ function OutputMedia({ media, take }: { media: MediaItem; take?: number }) {
       v.currentTime = trimStart(media)
     }
     applied.current = syncVideo(v, media, applied.current, true, true)
-  }, [media, take])
+    syncedRev.current = rev
+  }, [media, take, rev])
 
   // Keep playback inside [inPoint, outPoint] and loop the trimmed segment by hand.
+  // A seek past the out-point while paused lands on it too, so the room never
+  // sees trimmed footage. Only a player that was playing has reached the end.
   const onTimeUpdate = () => {
     const v = videoRef.current
     if (!v || !reachedOut(v, media)) return
-    if (media.loop) v.currentTime = trimStart(media)
-    else if (!v.paused) {
-      v.pause()
-      if (media.outPoint != null) v.currentTime = media.outPoint
-      tellEnded(media.id, take)
+    if (media.loop) {
+      v.currentTime = trimStart(media)
+      return
     }
+    const playing = !v.paused
+    v.pause()
+    if (media.outPoint != null && v.currentTime > media.outPoint) v.currentTime = media.outPoint
+    if (playing) tellEnded(media.id, take, syncedRev.current)
   }
 
   const style = {
@@ -356,7 +369,7 @@ function OutputMedia({ media, take }: { media: MediaItem; take?: number }) {
       onPlaying={(e) => report(e.currentTarget, true)}
       onSeeked={(e) => report(e.currentTarget, false)}
       onEnded={(e) => {
-        if (!loopFromStart(e.currentTarget, media)) tellEnded(media.id, take)
+        if (!loopFromStart(e.currentTarget, media)) tellEnded(media.id, take, syncedRev.current)
       }}
       style={style}
     />
