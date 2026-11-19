@@ -330,7 +330,11 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined
 let pendingSave: Promise<boolean> = Promise.resolve(true)
 /** The last snapshot handed to the store, which may still be on its way. */
 let sent: Saved | null = null
-/** The set that handed it over. */
+/**
+ * Settles once every set handed to the store so far has landed. The store
+ * plugin runs each set as its own async command, so they can land in any
+ * order.
+ */
 let lastSet: Promise<unknown> = Promise.resolve()
 /** The last snapshot a save confirmed on disk. */
 let written: Saved | null = null
@@ -409,7 +413,7 @@ function send() {
   const snap = snapshot()
   sent = snap
   const set = store.set(KEY, snap)
-  lastSet = set
+  lastSet = Promise.allSettled([lastSet, set])
   set.catch((e: unknown) => {
     console.warn("[desks] could not save", e)
     // The next save sends it again.
@@ -534,9 +538,15 @@ async function persist(): Promise<boolean> {
   try {
     if (unread && (await reread())) return true
     const store = await getStore()
-    const snap = snapshot()
-    send()
+    // An earlier set can land after a later one, so once they have all
+    // landed, set what is on screen again and save that.
     await lastSet
+    const snap = snapshot()
+    sent = snap
+    await store.set(KEY, snap).catch((e: unknown) => {
+      if (sent === snap) sent = null
+      throw e
+    })
     await store.save()
     written = snap
     warnedAbout = null

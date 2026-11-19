@@ -1,19 +1,23 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { saved, save, load, close } = vi.hoisted(() => ({
-  saved: new Map<string, unknown>(),
-  save: vi.fn(() => Promise.resolve()),
-  load: vi.fn(),
-  close: { handler: null as null | (() => Promise<void>) },
-}))
+const { saved, set, save, load, close } = vi.hoisted(() => {
+  const saved = new Map<string, unknown>()
+  return {
+    saved,
+    set: vi.fn((k: string, v: unknown) => Promise.resolve(void saved.set(k, v))),
+    save: vi.fn(() => Promise.resolve()),
+    load: vi.fn(),
+    close: { handler: null as null | (() => Promise<void>) },
+  }
+})
 // desks.json parses, so the check before the store opens passes.
 vi.mock("@tauri-apps/api/core", () => ({ invoke: () => Promise.resolve() }))
 vi.mock("@tauri-apps/plugin-store", () => ({
   load: load.mockImplementation(() =>
     Promise.resolve({
       get: (k: string) => Promise.resolve(saved.get(k)),
-      set: (k: string, v: unknown) => Promise.resolve(void saved.set(k, v)),
+      set,
       save,
       close: () => Promise.resolve(),
     }),
@@ -53,6 +57,7 @@ describe("saving desks as the window goes", () => {
     desks.reset()
     saved.clear()
     save.mockClear()
+    set.mockClear()
     stop = startDeskSaving()
   })
 
@@ -151,6 +156,56 @@ describe("saving desks as the window goes", () => {
     // Nothing is left on the timer.
     await vi.advanceTimersByTimeAsync(1000)
     expect(save).toHaveBeenCalledTimes(2)
+  })
+
+  it("saves the latest desks when an earlier set lands after a later one", async () => {
+    let land = () => {}
+    set.mockImplementationOnce(
+      (k: string, v: unknown) => new Promise<void>((r) => (land = () => r(void saved.set(k, v)))),
+    )
+    desks.rename("main", "Front")
+    desks.rename("worship", "Songs")
+    expect(savedNames()).toEqual(["Front", "Songs", "Sermon"])
+    // The first set lands last, so the store holds the older desks.
+    land()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(savedNames()).toEqual(["Front", "Worship", "Sermon"])
+
+    let onDisk: string[] = []
+    save.mockImplementationOnce(() => {
+      onDisk = savedNames()
+      return Promise.resolve()
+    })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(onDisk).toEqual(["Front", "Songs", "Sermon"])
+  })
+
+  it("waits for a set still on its way before it saves", async () => {
+    let land = () => {}
+    set.mockImplementationOnce(
+      (k: string, v: unknown) => new Promise<void>((r) => (land = () => r(void saved.set(k, v)))),
+    )
+    desks.rename("main", "Front")
+    desks.rename("worship", "Songs")
+    await vi.advanceTimersByTimeAsync(500)
+    // The save waits, since the first set could still land over the second.
+    expect(save).not.toHaveBeenCalled()
+
+    land()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(savedNames()).toEqual(["Front", "Songs", "Sermon"])
+  })
+
+  it("hands the store the desks again on a reload after a set failed", async () => {
+    set.mockImplementationOnce(() => Promise.reject(new Error("store busy")))
+    desks.rename("main", "Front")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(saved.get("saved")).toBeUndefined()
+
+    window.dispatchEvent(new Event("beforeunload"))
+    expect(savedNames()).toEqual(["Front", "Worship", "Sermon"])
   })
 
   it("stops watching when the engine stops", async () => {
