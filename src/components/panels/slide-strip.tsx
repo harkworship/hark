@@ -44,7 +44,10 @@ export function SlideStrip() {
         data-slot="slide-strip"
         className="flex h-full items-center gap-3 overflow-x-auto rounded-lg border border-card-edge bg-card px-3"
       >
-        <div className="h-[72px] w-32 shrink-0 overflow-hidden rounded-md border border-live bg-black">
+        <div
+          data-live
+          className="h-[72px] w-32 shrink-0 overflow-hidden rounded-md border border-live bg-black"
+        >
           {programMedia.kind === "image" ? (
             <img
               src={programMedia.src}
@@ -69,7 +72,10 @@ export function SlideStrip() {
 
         <div className="flex min-w-0 flex-col gap-1.5">
           <div className="flex items-center gap-1.5">
-            <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-live" />
+            <span
+              data-slot="live-dot"
+              className="size-1.5 shrink-0 animate-pulse rounded-full bg-live"
+            />
             <span className="truncate text-xs font-medium text-foreground">
               {programMedia.name}
             </span>

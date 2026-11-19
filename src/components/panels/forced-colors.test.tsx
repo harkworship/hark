@@ -90,6 +90,33 @@ describe("forced colours on the panels", () => {
     expect(document.querySelectorAll('[data-slot="live-dot"]')).toHaveLength(0)
   })
 
+  it.each(["image", "video"] as const)(
+    "edges the live %s tile in Highlight and keeps its dot red",
+    async (kind) => {
+      useScheduleStore.getState().addMedia({
+        id: "m1",
+        kind,
+        src: "asset://m1",
+        path: "/m1",
+        name: "Welcome",
+        fit: "cover",
+        loop: false,
+        mute: true,
+      })
+      scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+      await act(async () => root.render(<SlideStrip />))
+
+      const live = [...document.querySelectorAll("[data-live]")]
+      expect(live).toHaveLength(1)
+      expect(live[0].querySelector(kind === "image" ? "img" : "video")).not.toBeNull()
+      expect(document.querySelectorAll('[data-slot="live-dot"]')).toHaveLength(1)
+
+      await act(async () => useBroadcastStore.getState().toggleBlack())
+      expect(document.querySelectorAll("[data-live]")).toHaveLength(0)
+      expect(document.querySelectorAll('[data-slot="live-dot"]')).toHaveLength(0)
+    },
+  )
+
   it("fills the active search segment with Highlight", async () => {
     await act(async () => root.render(<SearchPanel />))
     const segments = [...document.querySelectorAll("button[aria-pressed]")]
