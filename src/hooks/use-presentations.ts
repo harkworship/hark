@@ -129,6 +129,27 @@ function refreshedSlide(
   return slides.find((s) => s.id === old.id) ?? null
 }
 
+/**
+ * PowerPoint saved the deck with no slides. The re-render has already deleted
+ * the old slide images, so the old render cannot stay up. Take the deck off
+ * Program, Preview and the Black snapshot together, and clear the live and
+ * cued cursors so the strip and Take no longer point at it.
+ */
+function dropEmptyDeck(id: string): void {
+  // Rendered slide ids are `${deckId}-${index}`, and every copy keeps them.
+  const ofDeck = (slide: Slide | null) => slide !== null && slide.id.startsWith(`${id}-`)
+  const sched = useScheduleStore.getState()
+  const b = useBroadcastStore.getState()
+  if (isDeck(sched.liveItem, id)) sched.setLive(null, 0)
+  if (isDeck(sched.cuedItem, id)) sched.setCued(null, 0)
+  // Clearing Program also empties the Black snapshot.
+  if (ofDeck(b.programSlide) || ofDeck(b.preBlackSlide)) b.clearProgram()
+  if (ofDeck(b.previewSlide)) b.setPreview(null)
+  notify.warn("PowerPoint saved this deck with no slides", {
+    detail: "Add a slide in PowerPoint and save to show the deck again.",
+  })
+}
+
 export async function refreshRenderedDeck(id: string): Promise<void> {
   const deck = usePresentationStore.getState().items.find((p) => p.id === id)
   if (!deck || deck.source?.kind !== "pptx") return
@@ -151,6 +172,10 @@ export async function refreshRenderedDeck(id: string): Promise<void> {
     const onAir =
       isDeck(sched.liveItem, id) && programShows(before, sched.liveItem, sched.liveSlideIndex)
     sched.updatePresentationItem(id, updated.slides, updated.title)
+    if (updated.slides.length === 0) {
+      dropEmptyDeck(id)
+      return
+    }
     const { liveItem, cuedItem } = useScheduleStore.getState()
     if (onAir) {
       scheduleActions.selectSlide(Math.min(sched.liveSlideIndex, updated.slides.length - 1))

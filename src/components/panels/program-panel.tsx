@@ -28,12 +28,12 @@ const COMPACT_LABEL = "@max-[25rem]/panel-header:sr-only"
 // row. Below 14rem (224px) the step group takes its own row under the title
 // and output buttons, so the header stays two rows and never three. The
 // header's wrapper and the controls row then dissolve (`contents`), so the
-// groups wrap as header items.
+// groups wrap as header items. The output buttons come first in the DOM at
+// every width, so Tab follows the order on screen.
 /** Below 14rem the controls row dissolves into the header's own rows. */
 const TWO_ROW_CONTROLS = "@max-[14rem]/panel-header:contents"
 /** Below 14rem the step group fills the second row, aligned right. */
-const TWO_ROW_STEP =
-  "@max-[14rem]/panel-header:order-last @max-[14rem]/panel-header:basis-full @max-[14rem]/panel-header:justify-end"
+const TWO_ROW_STEP = "@max-[14rem]/panel-header:basis-full @max-[14rem]/panel-header:justify-end"
 /** Below 14rem the output buttons sit at the right of the title row. */
 const TWO_ROW_OUTPUT = "@max-[14rem]/panel-header:ml-auto"
 
@@ -94,38 +94,6 @@ export function ProgramPanel() {
             TWO_ROW_CONTROLS,
           )}
         >
-          {canStep && (
-            <div data-slot="program-step" className={cn("flex items-center gap-0.5", TWO_ROW_STEP)}>
-              <Button
-                variant="outline"
-                size="icon-xs"
-                onClick={() => scheduleActions.liveAdvance(-1)}
-                disabled={liveSlideIndex <= 0 && programBuildStep <= 0}
-                title="Previous slide (PageUp)"
-                aria-label="Previous slide"
-              >
-                <ChevronLeftIcon className="size-3.5" />
-              </Button>
-              <span className="px-0.5 text-[0.625rem] text-muted-foreground tabular-nums">
-                {liveSlideIndex + 1}/{liveSlideCount}
-                {totalBuilds > 0 && (
-                  <span className="@max-[25rem]/panel-header:hidden">
-                    {` · ${programBuildStep}/${totalBuilds}`}
-                  </span>
-                )}
-              </span>
-              <Button
-                variant="outline"
-                size="icon-xs"
-                onClick={() => scheduleActions.liveAdvance(1)}
-                disabled={liveSlideIndex >= liveSlideCount - 1 && !buildsAhead}
-                title="Next slide (PageDown)"
-                aria-label="Next slide"
-              >
-                <ChevronRightIcon className="size-3.5" />
-              </Button>
-            </div>
-          )}
           <div
             data-slot="program-output"
             className={cn(
@@ -159,6 +127,38 @@ export function ProgramPanel() {
               <span className={COMPACT_LABEL}>{outputOpen ? "Hide output" : "Show output"}</span>
             </Button>
           </div>
+          {canStep && (
+            <div data-slot="program-step" className={cn("flex items-center gap-0.5", TWO_ROW_STEP)}>
+              <Button
+                variant="outline"
+                size="icon-xs"
+                onClick={() => scheduleActions.liveAdvance(-1)}
+                disabled={liveSlideIndex <= 0 && programBuildStep <= 0}
+                title="Previous slide (PageUp)"
+                aria-label="Previous slide"
+              >
+                <ChevronLeftIcon className="size-3.5" />
+              </Button>
+              <span className="px-0.5 text-[0.625rem] text-muted-foreground tabular-nums">
+                {liveSlideIndex + 1}/{liveSlideCount}
+                {totalBuilds > 0 && (
+                  <span className="@max-[25rem]/panel-header:hidden">
+                    {` · ${programBuildStep}/${totalBuilds}`}
+                  </span>
+                )}
+              </span>
+              <Button
+                variant="outline"
+                size="icon-xs"
+                onClick={() => scheduleActions.liveAdvance(1)}
+                disabled={liveSlideIndex >= liveSlideCount - 1 && !buildsAhead}
+                title="Next slide (PageDown)"
+                aria-label="Next slide"
+              >
+                <ChevronRightIcon className="size-3.5" />
+              </Button>
+            </div>
+          )}
         </div>
       </PanelHeader>
 

@@ -152,6 +152,67 @@ describe("refreshRenderedDeck on a shorter deck", () => {
   })
 })
 
+describe("refreshRenderedDeck on a deck saved with no slides", () => {
+  const empty = () =>
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === "rerender_pptx"
+        ? { id: "deck", sourcePath: "/deck.pptx", slidePaths: [], width: 1, height: 1 }
+        : undefined,
+    )
+
+  it("takes the live slide off Program and clears the live cursor", async () => {
+    const deck = seedDeck()
+    scheduleActions.cuePresentation(deck, 1)
+    scheduleActions.commitLive()
+    empty()
+
+    await refreshRenderedDeck("deck")
+
+    const s = useScheduleStore.getState()
+    const bs = useBroadcastStore.getState()
+    expect(s.liveItem).toBeNull()
+    expect(s.cuedItem).toBeNull()
+    expect(bs.programSlide).toBeNull()
+    expect(bs.previewSlide).toBeNull()
+    // Take and B have nothing of the deck left to air.
+    scheduleActions.commitLive()
+    useBroadcastStore.getState().toggleBlack()
+    expect(useBroadcastStore.getState().programSlide).toBeNull()
+  })
+
+  it("drops the Black snapshot of the deck", async () => {
+    const deck = seedDeck()
+    scheduleActions.cuePresentation(deck, 2)
+    scheduleActions.commitLive()
+    useBroadcastStore.getState().toggleBlack()
+    empty()
+
+    await refreshRenderedDeck("deck")
+    useBroadcastStore.getState().toggleBlack()
+
+    expect(useBroadcastStore.getState().programSlide).toBeNull()
+    expect(useBroadcastStore.getState().preBlackSlide).toBeNull()
+    expect(useScheduleStore.getState().liveItem).toBeNull()
+  })
+
+  it("leaves a different item on Program alone", async () => {
+    const deck = seedDeck()
+    const other: Presentation = { ...deck, id: "other", slides: renderedSlides(paths, "other", 1) }
+    scheduleActions.cuePresentation(other, 0)
+    scheduleActions.commitLive()
+    scheduleActions.cuePresentation(deck, 1)
+    empty()
+
+    await refreshRenderedDeck("deck")
+
+    const bs = useBroadcastStore.getState()
+    expect(bs.programSlide?.id).toBe("other-0")
+    expect(useScheduleStore.getState().liveItem?.id).toBe("p-other")
+    expect(useScheduleStore.getState().cuedItem).toBeNull()
+    expect(bs.previewSlide).toBeNull()
+  })
+})
+
 describe("programHasSlide", () => {
   it("does not match an older render of the same slide", () => {
     const deck = seedDeck()

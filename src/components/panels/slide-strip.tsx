@@ -107,6 +107,7 @@ export function SlideStrip() {
             <button
               key={slide.id}
               ref={isCursor ? liveRef : undefined}
+              data-live={isLive || undefined}
               onClick={() => scheduleActions.selectSlide(idx)}
               className={cn(
                 "flex h-[72px] w-40 shrink-0 flex-col gap-1 rounded-md border p-2 text-left transition-colors",
@@ -121,7 +122,12 @@ export function SlideStrip() {
                 <span className="text-[0.5625rem] font-medium tracking-wider text-muted-foreground uppercase">
                   {slide.label}
                 </span>
-                {isLive && <span className="size-1.5 animate-pulse rounded-full bg-live" />}
+                {isLive && (
+                  <span
+                    data-slot="live-dot"
+                    className="size-1.5 animate-pulse rounded-full bg-live"
+                  />
+                )}
               </div>
               {slide.slide ? (
                 <div className="relative flex-1 overflow-hidden rounded bg-black">

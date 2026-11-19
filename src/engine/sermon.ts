@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core"
 import { summaryToPresentation } from "@/lib/summary-presentation"
 import { defaultMaster, usePresentationStore } from "@/stores/presentation-store"
-import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { slidesForItem } from "@/lib/schedule-slides"
+import { useBroadcastStore } from "@/stores/broadcast-store"
+import { previewHasSlide, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { shouldRefresh, useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -117,9 +119,18 @@ export const sermon = {
     usePresentationStore.getState().upsert(deck)
 
     const schedule = useScheduleStore.getState()
+    // The cue gets the new slides below. When Preview shows the cued slide of
+    // this deck, cue it again from them too, or Take airs text Preview never
+    // showed.
+    const cued = schedule.cuedItem
+    const previewShowsCue =
+      cued?.kind === "presentation" &&
+      cued.presentationId === deck.id &&
+      previewHasSlide(useBroadcastStore.getState(), slidesForItem(cued)[schedule.cuedIndex])
     if (!schedule.updatePresentationItem(deck.id, deck.slides, deck.title)) {
       schedule.addPresentation(deck)
     }
+    if (previewShowsCue) scheduleActions.recue()
 
     // Updating the schedule item never re-publishes the program, so re-air the
     // current slide when this deck is live.

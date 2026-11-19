@@ -63,6 +63,7 @@ function ScheduleRow({
   return (
     <div
       data-schedule-idx={index}
+      data-live={isLive || undefined}
       draggable
       onDragStart={() => onDragStart(index)}
       onDragOver={onDragOver}
@@ -88,7 +89,12 @@ function ScheduleRow({
       />
       <Icon className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="flex-1 truncate text-sm text-foreground">{itemLabel(item)}</span>
-      {isLive && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-live" />}
+      {isLive && (
+        <span
+          data-slot="live-dot"
+          className="size-1.5 shrink-0 animate-pulse rounded-full bg-live"
+        />
+      )}
       {isHighlighted && !isLive && (
         <span
           data-slot="heard-dot"

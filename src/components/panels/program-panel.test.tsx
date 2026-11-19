@@ -145,7 +145,6 @@ describe("program header", () => {
     const step = button("Previous slide")!.parentElement!
     const output = button("Black")!.parentElement!
     expect(step.parentElement!.className).toContain(`${TWO_ROW}contents`)
-    expect(step.className).toContain(`${TWO_ROW}order-last`)
     expect(step.className).toContain(`${TWO_ROW}basis-full`)
     expect(output.className).toContain(`${TWO_ROW}ml-auto`)
 
@@ -159,6 +158,29 @@ describe("program header", () => {
     expect(frame.className).toContain("w-[min(100cqw,100cqh*16/9)]")
     expect(frame.className).toContain("aspect-video")
     expect(frame.className).not.toMatch(/(^|\s)w-full(\s|$)/)
+  })
+
+  it("puts the header controls in the DOM in the order they show", async () => {
+    // Below 14rem the output buttons sit on the title row and the step group
+    // on the row under it. Wider, both share one row in the same order. No
+    // `order` utility moves a group, so Tab visits Black and the output
+    // button before the arrows at every width.
+    scheduleActions.cueSong(SONG, 1)
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+
+    const focusable = [...header().querySelectorAll("button")].map(
+      (b) => b.getAttribute("aria-label") ?? b.title,
+    )
+    expect(focusable).toEqual(["Black", "Show output", "Previous slide", "Next slide"])
+    for (const el of header().querySelectorAll("*")) {
+      expect(el.getAttribute("class") ?? "", el.outerHTML.slice(0, 60)).not.toMatch(
+        /(^|[\s:])order-/,
+      )
+    }
+    const output = button("Black")!.parentElement!
+    const step = button("Previous slide")!.parentElement!
+    expect(output.nextElementSibling).toBe(step)
   })
 
   it("switches a single-slide item's controls to compact ones in a narrow header", async () => {

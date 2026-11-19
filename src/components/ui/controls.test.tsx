@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { readFileSync } from "node:fs"
-import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import { forcedColorRules } from "@/test/forced-colors"
 import { Button } from "./button"
 import { RadioGroup, RadioGroupItem } from "./radio-group"
 import { Slider } from "./slider"
@@ -192,34 +190,23 @@ describe("Slider", () => {
   })
 })
 
+// The panels' selected and live states. panels/forced-colors.test.tsx checks
+// these on the real panels.
+const PANEL_STATES = [
+  '[aria-pressed="true"]',
+  '[aria-pressed="true"] *',
+  '[data-slot="tabs-trigger"][data-state="active"]',
+  '[data-slot="tabs-trigger"][data-state="active"] *',
+  "[data-live]",
+  '[data-slot="live-dot"]',
+]
+
 describe("forced colours", () => {
   // Contrast Themes repaint every background as Canvas. index.css opts the
   // custom control parts out and paints them in system colours. jsdom cannot
   // match the media query, so this reads the rules and checks that each one
   // targets a part the controls really render.
-  const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../index.css"), "utf8")
-  function forcedRules(): Map<string, string> {
-    const start = css.indexOf("@media (forced-colors: active) {")
-    let depth = 0
-    let end = start
-    for (let i = css.indexOf("{", start); i < css.length; i++) {
-      depth += css[i] === "{" ? 1 : css[i] === "}" ? -1 : 0
-      if (depth === 0) {
-        end = i
-        break
-      }
-    }
-    const body = css.slice(css.indexOf("{", start) + 1, end).replace(/\/\*[\s\S]*?\*\//g, "")
-    const rules = new Map<string, string>()
-    for (const [, sel, decl] of body.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-      for (const s of sel.split(",")) {
-        const key = s.trim()
-        rules.set(key, `${rules.get(key) ?? ""}${decl}`)
-      }
-    }
-    return rules
-  }
-  const rules = forcedRules()
+  const rules = forcedColorRules()
   const decl = (sel: string) => rules.get(sel)?.replace(/\s+/g, " ") ?? ""
 
   it("targets every switch, slider, radio and checkbox part the controls render", () => {
@@ -243,7 +230,7 @@ describe("forced colours", () => {
     )
     expect(rules.size).toBeGreaterThan(10)
     for (const sel of rules.keys()) {
-      if (sel === ":focus-visible") continue
+      if (sel === ":focus-visible" || PANEL_STATES.includes(sel)) continue
       expect(document.querySelector(sel), sel).not.toBeNull()
     }
   })

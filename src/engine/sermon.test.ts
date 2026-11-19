@@ -1,4 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { Slide } from "@/types"
+import { useBroadcastStore } from "@/stores/broadcast-store"
+import { usePresentationStore } from "@/stores/presentation-store"
+import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -126,5 +130,36 @@ describe("transcription.start", () => {
     expect(calls.filter((c) => c === "start_transcription")).toHaveLength(1)
     finishStart()
     await first
+  })
+})
+
+describe("sermon.present", () => {
+  const words = (slide: Slide | null) =>
+    slide?.elements.map((e) => (e.type === "text" ? e.text : "")).join(" ")
+
+  beforeEach(() => {
+    useSermonSummaryStore.getState().reset()
+    useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+    useBroadcastStore.getState().setPreview(null)
+    useBroadcastStore.getState().clearProgram()
+  })
+
+  it("airs on Take the refreshed summary slide that Preview shows", () => {
+    const summary = useSermonSummaryStore.getState()
+    summary.applyResult("one two", ["first one", "first two"], 2, 1)
+    sermon.present()
+    // The operator removes the row and cues the deck's second slide from Slides.
+    const old = usePresentationStore.getState().items.find((p) => p.id === summary.presentationId)!
+    useScheduleStore.setState({ items: [] })
+    scheduleActions.cuePresentation(old, 1)
+    expect(words(useBroadcastStore.getState().previewSlide)).toBe("first two")
+
+    summary.applyResult("new", ["second one", "second two"], 2, 2)
+    sermon.present()
+    const shown = useBroadcastStore.getState().previewSlide
+    expect(words(shown)).toBe("second two")
+
+    scheduleActions.commitLive()
+    expect(useBroadcastStore.getState().programSlide).toEqual(shown)
   })
 })

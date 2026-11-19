@@ -392,6 +392,28 @@
     border: 0;
     background: none;
   }
+  /* A selected segment or tab fills with Highlight, as a selected list item
+     does. Otherwise the theme draws it like its neighbours. */
+  [aria-pressed="true"],
+  [data-slot="tabs-trigger"][data-state="active"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+  [aria-pressed="true"] *,
+  [data-slot="tabs-trigger"][data-state="active"] * {
+    color: HighlightText;
+  }
+  /* The live schedule row and strip tile get a thick Highlight edge, and the
+     live dot keeps its red. */
+  [data-live] {
+    border-width: 3px;
+    border-color: Highlight;
+  }
+  [data-slot="live-dot"] {
+    forced-color-adjust: none;
+  }
   :focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
