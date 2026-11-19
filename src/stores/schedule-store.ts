@@ -58,13 +58,17 @@ interface ScheduleState {
 
   /** Find a scripture item by book+chapter+verse. Returns index or -1. */
   findDuplicateScripture: (bookNumber: number, chapter: number, verse: number) => number
-  /** Refine a chapter-only scripture item in place when the verse is resolved. */
+  /**
+   * Refine a chapter-only scripture item in place when the verse is resolved.
+   * `resolved` is the loaded verse. Its translation is stored with its text, so
+   * the label always names the translation the words are in.
+   */
   updateEarlyRef: (
     bookNumber: number,
     chapter: number,
     verse: number,
     reference: string,
-    verseText: string,
+    resolved: Pick<Verse, "text" | "translation_id">,
   ) => boolean
   /** Replace a presentation item's slides/title in place (summary re-present). Returns false when no item carries that presentationId. */
   updatePresentationItem: (presentationId: string, slides: Slide[], title: string) => boolean
@@ -216,7 +220,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
         ),
     ),
 
-  updateEarlyRef: (bookNumber, chapter, verse, reference, verseText) => {
+  updateEarlyRef: (bookNumber, chapter, verse, reference, resolved) => {
     let found = false
     set((state) => {
       const matches = (i: ScheduleItem, sameChapter: boolean) =>
@@ -236,7 +240,14 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
       const items = [...state.items]
       items[idx] = {
         ...item,
-        verses: [{ ...item.verses[0], verse, text: verseText }],
+        verses: [
+          {
+            ...item.verses[0],
+            verse,
+            text: resolved.text,
+            translation_id: resolved.translation_id,
+          },
+        ],
         reference,
         isChapterOnly: false,
       }

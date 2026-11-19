@@ -172,7 +172,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
     if (
       !d.is_chapter_only &&
       d.source === "direct" &&
-      schedule.updateEarlyRef(d.book_number, d.chapter, d.verse, d.verse_ref, verse.text)
+      schedule.updateEarlyRef(d.book_number, d.chapter, d.verse, d.verse_ref, verse)
     ) {
       continue
     }

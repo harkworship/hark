@@ -355,6 +355,8 @@ describe("Island", () => {
     act(() => island.turn(-1))
     expect(card()?.getAttribute("aria-label")).toBe("Heard Romans 8:28")
     settle()
+    // The click follows the lift in the same task.
+    window.dispatchEvent(new Event("pointerup"))
     act(() => show.click())
     expect(first.show).not.toHaveBeenCalled()
     expect(second.show).not.toHaveBeenCalled()
@@ -362,6 +364,79 @@ describe("Island", () => {
     // A fresh click is for the verse on screen.
     act(() => show.click())
     expect(second.show).toHaveBeenCalledOnce()
+  })
+
+  it("acts on a click with no press of its own after Shift+Enter moved the card on", () => {
+    const stop = startKeymap()
+    try {
+      const first = item("John 3:16", 1)
+      const second = item("Romans 8:28", 2)
+      act(() => {
+        island.hear(first)
+        island.hear(second)
+      })
+      settle()
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+      const show = button("Show")!
+      show.focus()
+      const shiftEnter = (type: "keydown" | "keyup") =>
+        act(() =>
+          show.dispatchEvent(
+            new KeyboardEvent(type, {
+              key: "Enter",
+              code: "Enter",
+              shiftKey: true,
+              bubbles: true,
+              cancelable: true,
+            }),
+          ),
+        )
+
+      // The keymap takes Shift+Enter for Show, so the button never clicks.
+      shiftEnter("keydown")
+      expect(first.show).toHaveBeenCalledOnce()
+      expect(card()?.getAttribute("aria-label")).toBe("Heard Romans 8:28")
+      shiftEnter("keyup")
+      settle()
+      // A screen reader's default action clicks with no keydown or pointerdown.
+      act(() => show.click())
+      expect(second.show).toHaveBeenCalledOnce()
+    } finally {
+      stop()
+    }
+  })
+
+  it("acts on a later click after the keymap took a press as Take and the card moved on", async () => {
+    const stop = startKeymap()
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    try {
+      const first = item("John 3:16", 1)
+      const second = item("Romans 8:28", 2)
+      act(() => {
+        island.hear(first)
+        island.hear(second)
+      })
+      settle()
+      // Focus from a click, not Tab, so Enter is Take and the button never clicks.
+      const preview = button("Preview")!
+      preview.focus()
+      const enter = (type: "keydown" | "keyup") =>
+        preview.dispatchEvent(
+          new KeyboardEvent(type, { key: "Enter", code: "Enter", bubbles: true, cancelable: true }),
+        )
+      enter("keydown")
+      expect(take).toHaveBeenCalledOnce()
+      act(() => island.turn(-1))
+      expect(card()?.getAttribute("aria-label")).toBe("Heard Romans 8:28")
+      enter("keyup")
+      await act(() => new Promise((done) => setTimeout(done)))
+
+      act(() => preview.click())
+      expect(second.preview).toHaveBeenCalledOnce()
+      expect(first.preview).not.toHaveBeenCalled()
+    } finally {
+      stop()
+    }
   })
 
   it("waits out the Show guard after a dialog closes on a verse that changed under it", async () => {

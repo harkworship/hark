@@ -388,25 +388,51 @@ function ProblemCard() {
  * no press under way. Space clicks when the key comes up and a pointer when
  * it lifts, so the card can move on to the next item during a held press.
  * The click then does nothing, and the operator presses again for the new
- * item. A press that never clicked, dragged off say, is replaced by the next.
+ * item. A press that never clicks, because the keymap took its key or it was
+ * dragged off, clears its mark one task after it is released. A click with no
+ * press of its own, from a screen reader say, then acts.
  */
 let pressedOn: Heard | undefined | null = null
+/** Counts presses, so a release clears only its own press's mark. */
+let presses = 0
 
 /**
  * A held Enter repeats its keydown, and each one presses the focused button
  * again. Show keeps focus as the card moves to the next item, so a held Enter
  * would put that one on air too once its settle time passes. Only the first
  * keydown of a press counts here, and it marks the item that press is for.
+ * The keymap always takes Shift+Enter for Show, so it never clicks and is not
+ * marked.
  */
 function onPressKey(e: ReactKeyboardEvent) {
   if (e.key !== "Enter" && e.code !== "Space") return
   if (e.repeat) e.preventDefault()
-  else onPressStart()
+  else if (!(e.key === "Enter" && e.shiftKey)) markPress(["keyup"], e.code)
 }
 
-function onPressStart() {
+function onPressPointer() {
+  markPress(["pointerup", "pointercancel"])
+}
+
+/**
+ * Mark the item on screen for this press. The click, if one comes, follows
+ * its release in the same task, so the mark is cleared one task later. The
+ * window losing focus also ends the press, since its release goes elsewhere.
+ */
+function markPress(releases: string[], code?: string) {
   const { heard, page } = island.get()
   pressedOn = heard[page]
+  const id = ++presses
+  const types = [...releases, "blur"]
+  const release = (e: Event) => {
+    if (e.type === "blur" && e.target !== window) return
+    if (e instanceof KeyboardEvent && e.code !== code) return
+    for (const type of types) window.removeEventListener(type, release, true)
+    setTimeout(() => {
+      if (presses === id) pressedOn = null
+    })
+  }
+  for (const type of types) window.addEventListener(type, release, true)
 }
 
 /** A click for an item the card no longer shows goes nowhere. */
@@ -480,7 +506,7 @@ function HeardCard({ below }: { below: boolean }) {
       <div
         className="col-span-2 mt-3 flex items-center gap-2"
         onKeyDown={onPressKey}
-        onPointerDown={onPressStart}
+        onPointerDown={onPressPointer}
         onClickCapture={onPressClick}
       >
         <HidesIn key={hidesAt} at={hidesAt} />

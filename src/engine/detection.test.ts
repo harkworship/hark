@@ -136,6 +136,47 @@ describe("handleDetections", () => {
     expect(useBroadcastStore.getState().program?.segments[0]?.text).toContain("new translation")
   })
 
+  it("labels a refined chapter item with the translation of its new words, in Preview and on air", async () => {
+    const translation = (id: number, abbreviation: string) => ({
+      id,
+      abbreviation,
+      title: abbreviation,
+      language: "en",
+      is_copyrighted: false,
+      is_downloaded: true,
+    })
+    useBibleStore.setState({
+      translations: [translation(1, "KJV"), translation(3, "NIV")],
+      activeTranslationId: 1,
+    })
+    // "John 3" queues a chapter-only item in KJV.
+    const chapter = handleDetections([
+      { ...detection(1), verse_ref: "John 3", is_chapter_only: true },
+    ])
+    pending.get(1)!({ ...verse(1), text: "KJV words" })
+    await chapter
+    // "Read in NIV", then "verse 16" refines that item with NIV words.
+    useBibleStore.setState({ activeTranslationId: 3 })
+    const hit = handleDetections([detection(16)])
+    pending.get(16)!({ ...verse(16), translation_id: 3, text: "NIV words" })
+    await hit
+
+    const [item] = useScheduleStore.getState().items
+    expect(item?.kind === "scripture" && item.verses[0]).toMatchObject({
+      verse: 16,
+      text: "NIV words",
+      translation_id: 3,
+    })
+    scheduleActions.selectItem(item!.id)
+    const preview = useBroadcastStore.getState().preview
+    expect(preview?.reference).toBe("John 3:16 (NIV)")
+    expect(preview?.segments[0]?.text).toBe("NIV words")
+    scheduleActions.commitLive()
+    const program = useBroadcastStore.getState().program
+    expect(program?.reference).toBe("John 3:16 (NIV)")
+    expect(program?.segments[0]?.text).toBe("NIV words")
+  })
+
   it("does not let a semantic batch cancel a direct hit still being looked up", async () => {
     const direct = handleDetections([detection(16)])
     const semantic = handleDetections([detection(5, "vector")])
