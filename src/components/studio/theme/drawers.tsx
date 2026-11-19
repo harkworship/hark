@@ -48,6 +48,7 @@ import { LayoutsDrawer, SectionsDrawer, SongTextDrawer } from "./song-drawers"
 import { BUNDLED_FONTS, FONT_PAIRS } from "./fonts"
 import { SAMPLES } from "./samples"
 import { ThemeThumb } from "./thumb"
+import { lookTileTheme, TILE_ONE } from "./tiles"
 import { RoleRow } from "./role-row"
 import {
   applyBrandKit,
@@ -99,10 +100,14 @@ const tileVerse = (s: ReturnType<typeof themeUi.get>) =>
 
 function LookTile({ look, on, trying }: { look: Look; on: boolean; trying: boolean }) {
   const verse = useThemeUi(tileVerse)
+  const song = useThemeUi((s) => s.mode === "song")
+  // A song look tile shows one hymn line big enough to read.
+  const theme = useMemo(() => (song ? lookTileTheme(look.source) : look.source), [song, look])
+  const picked = on || trying
   return (
     <button
       type="button"
-      aria-pressed={on || trying}
+      aria-pressed={picked}
       aria-label={`${look.name}, ${look.feel}`}
       onClick={() => {
         if (on && !themeUi.get().trial) return
@@ -115,16 +120,27 @@ function LookTile({ look, on, trying }: { look: Look; on: boolean; trying: boole
       onBlur={() => unhoverLook(look.id)}
       className="group flex flex-col gap-1.5 rounded-tile text-left outline-none focus-visible:shadow-focus"
     >
-      <span
-        className={cn(
-          "relative block overflow-hidden rounded-[14px] ring-offset-2 ring-offset-surface group-hover:ring-1 group-hover:ring-text-3",
-          (on || trying) && "ring-2 ring-chalk group-hover:ring-2 group-hover:ring-chalk",
-        )}
-      >
-        <ThemeThumb theme={look.source} verse={verse} width={136} />
-        {(on || trying) && (
-          <span className="absolute top-1.5 right-1.5 flex size-6 items-center justify-center rounded-full bg-chalk text-ink">
-            <CheckIcon className="size-4" aria-hidden />
+      <span className="relative block">
+        <span
+          className={cn(
+            "block overflow-hidden rounded-[14px] ring-offset-2 ring-offset-surface group-hover:ring-1 group-hover:ring-text-3",
+            picked && "ring-2 ring-chalk group-hover:ring-2 group-hover:ring-chalk",
+          )}
+        >
+          <ThemeThumb theme={theme} verse={song ? TILE_ONE : verse} width={136} />
+        </span>
+        {picked && (
+          <span
+            data-testid="look-check"
+            className={cn(
+              "absolute flex items-center justify-center rounded-full bg-chalk text-ink",
+              // In the Song designer the badge sits on the corner, clear of the words.
+              song
+                ? "-top-2 -right-2 size-5 shadow-[0_0_0_2px_var(--color-surface)]"
+                : "top-1.5 right-1.5 size-6",
+            )}
+          >
+            <CheckIcon className={song ? "size-3.5" : "size-4"} aria-hidden />
           </span>
         )}
       </span>
@@ -158,6 +174,11 @@ function LooksDrawer() {
   ]
   return (
     <>
+      {song && (
+        <p className="mb-3 text-[13px] leading-[18px] text-text-2">
+          A look sets background, fonts and colours. Layouts set placement.
+        </p>
+      )}
       <label className="flex h-10 items-center gap-2 rounded-full bg-inset px-3 focus-within:shadow-focus">
         <SearchIcon className="size-4 text-text-3" aria-hidden />
         <input
@@ -188,11 +209,6 @@ function LooksDrawer() {
           </Section>
         ))}
       {groups.every((g) => g.looks.length === 0) && <Helper>No look matches.</Helper>}
-      {song && (
-        <Helper>
-          A look sets the background, fonts and colours. Layouts set where the words sit.
-        </Helper>
-      )}
     </>
   )
 }

@@ -24,7 +24,6 @@ import { useBroadcastStore } from "@/stores"
 import { useBrandStore } from "@/stores/brand-store"
 import { pickThemeBackgroundImage } from "@/lib/theme-designer-files"
 import { makeEffect } from "@/lib/text-effects"
-import { bilingualRenderData } from "@/lib/hymn-pairing"
 import { LINES_PER_SLIDE, slideSettingsLine } from "@/lib/song-slides"
 import {
   fitChip,
@@ -42,8 +41,9 @@ import { Swatch } from "../colour-picker"
 import { chorusOnShow, themeUi, useThemeUi } from "./studio-ui"
 import { FONT_PAIRS } from "./fonts"
 import { ThemeThumb } from "./thumb"
+import { layoutTileTheme, TILE_ONE, TILE_TWO } from "./tiles"
 import { RoleRow } from "./role-row"
-import { firstSlide, SAMPLE_HYMN } from "./hymn"
+import { firstSlide } from "./hymn"
 import {
   addLabel,
   edit,
@@ -143,33 +143,6 @@ function lookOf(t: BroadcastTheme): BroadcastTheme {
 }
 
 /** The words every layout tile shows, short enough to read at tile size. */
-const TILE_LINE = "Sing the wondrous love of Jesus,"
-const TILE_HYMN = { ...SAMPLE_HYMN, sections: [] }
-const tileVerse = (lines: string) =>
-  bilingualRenderData(
-    TILE_HYMN,
-    { position: 1, label: "Verse 1", kind: "verse", text: lines },
-    "primary",
-    null,
-  )
-const TILE_ONE = tileVerse(TILE_LINE)
-const TILE_TWO = tileVerse(`${TILE_LINE}\nIn the mansions bright and blessed`)
-
-/**
- * A layout tile's theme: the look with big words on a dark patch, so the
- * line reads at tile size. The words shrink to fit their box.
- */
-function tileTheme(t: BroadcastTheme): BroadcastTheme {
-  return {
-    ...t,
-    verseText: { ...t.verseText, fontSize: 150 },
-    textBox: t.textBox.enabled
-      ? { ...t.textBox, opacity: Math.max(t.textBox.opacity, 0.45) }
-      : { enabled: true, color: "#000000", opacity: 0.45, borderRadius: 24, padding: 36 },
-    song: { ...songDesignOf(t), autoFit: true },
-  }
-}
-
 function LayoutTile({
   id,
   name,
@@ -181,7 +154,7 @@ function LayoutTile({
   look: BroadcastTheme
   on: boolean
 }) {
-  const theme = useMemo(() => tileTheme(withSongLayout(look, id)), [look, id])
+  const theme = useMemo(() => layoutTileTheme(withSongLayout(look, id)), [look, id])
   const key = `layout:${id}`
   return (
     <button

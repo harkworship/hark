@@ -42,6 +42,7 @@ import { songDesignOf } from "@/lib/song-style"
 import { songSlides } from "@/stores/schedule-store"
 import { themeUi, useThemeUi } from "./studio-ui"
 import { SONG_LOOKS } from "./song-looks"
+import { lookTileTheme, TILE_LINE, TILE_ONE } from "./tiles"
 import { HOVER_DELAY_MS } from "./actions"
 
 declare global {
@@ -144,6 +145,7 @@ function roleOf(el: Element): string | null {
   if (el.tagName === "MAIN") return "main"
   if (/^H[1-6]$/.test(el.tagName)) return "heading"
   if (el.tagName === "ASIDE") return "complementary"
+  if (el.tagName === "INPUT" && (el as HTMLInputElement).type === "text") return "textbox"
   if (el.tagName === "SECTION" && el.hasAttribute("aria-label")) return "region"
   return null
 }
@@ -729,5 +731,88 @@ describe("Song theme studio hymns and slides", () => {
     } finally {
       spy.mockRestore()
     }
+  })
+})
+
+describe("Song theme studio looks drawer", () => {
+  const within = (root: Element, role: string, name: string | RegExp) => {
+    const hits = all(role, name).filter((el) => root.contains(el))
+    if (hits.length !== 1) throw new Error(`Found ${hits.length} ${role} named ${String(name)}`)
+    return hits[0]
+  }
+  const lookNames = () =>
+    all("button", /, /)
+      .map((b) => b.getAttribute("aria-label")!)
+      .filter((l) => SONG_LOOKS.some((k) => l.startsWith(`${k.name}, `)))
+      .map((l) => l.split(", ")[0])
+
+  it("explains a look, and filters by name, feel and chip", async () => {
+    open()
+    await settle()
+    expect(studio().textContent).toContain(
+      "A look sets background, fonts and colours. Layouts set placement.",
+    )
+    expect(lookNames()).toEqual(SONG_LOOKS.map((l) => l.name))
+    // Every look has a feel and at least one tag, so each chip finds it.
+    for (const l of SONG_LOOKS) {
+      expect(l.feel).not.toBe("")
+      expect(l.tags.length).toBeGreaterThan(0)
+    }
+    const search = get("textbox", "Search looks") as HTMLInputElement
+    type(search, "gold")
+    expect(lookNames()).toEqual(["Night sky"])
+    type(search, "CHALK")
+    expect(lookNames()).toEqual(["Chalkboard"])
+    type(search, "")
+    const chips = get("group", "Feel")
+    for (const feel of ["calm", "bold", "classic"] as const) {
+      click(within(chips, "button", new RegExp(`^${feel}$`, "i")))
+      expect(lookNames()).toEqual(
+        SONG_LOOKS.filter((l) => l.tags.includes(feel)).map((l) => l.name),
+      )
+    }
+    click(within(chips, "button", "All"))
+    expect(lookNames()).toHaveLength(SONG_LOOKS.length)
+    // Nothing that does nothing.
+    expect(studio().textContent).not.toMatch(/See all|Ctrl K/)
+  })
+
+  it("has a Bright gradient look drawn with no image", () => {
+    const g = SONG_LOOKS.find((l) => l.name === "Gradient")!
+    expect(g.feel).toBe("Bright gradient")
+    expect(g.source.background.type).toBe("gradient")
+    expect(g.source.background.image).toBeNull()
+  })
+
+  it("draws each tile's lyric big enough to read, on the look's own background", () => {
+    expect(TILE_ONE.segments.map((x) => x.text).join("")).toBe(TILE_LINE)
+    const canvas = document.createElement("canvas")
+    canvas.width = 136
+    canvas.height = 77
+    const ctx = canvas.getContext("2d")!
+    for (const l of SONG_LOOKS) {
+      const t = lookTileTheme(l.source)
+      expect(t.background).toEqual(l.source.background)
+      expect(t.verseText.fontFamily).toBe(l.source.verseText.fontFamily)
+      const m = renderVerse(ctx, t, TILE_ONE, { scale: 136 / t.resolution.width })!
+      // At least 12 px on the tile, where the full slide drew about 4 px.
+      expect(m.scaledTheme.verseText.fontSize).toBeGreaterThanOrEqual(12)
+    }
+  })
+
+  it("marks the picked look with a ring and one check badge", async () => {
+    open()
+    await settle()
+    expect(
+      all("button", /, /).filter((b) => b.querySelector("[data-testid=look-check]")),
+    ).toHaveLength(
+      all("button", /, /).filter((b) => b.getAttribute("aria-pressed") === "true").length,
+    )
+    click(lookTile("Paper"))
+    const picked = lookTile("Paper")
+    expect(picked.getAttribute("aria-pressed")).toBe("true")
+    expect(picked.querySelector("[data-testid=look-check]")).not.toBeNull()
+    expect(picked.querySelector(".ring-chalk")).not.toBeNull()
+    expect(lookTile("Bold").querySelector("[data-testid=look-check]")).toBeNull()
   })
 })
