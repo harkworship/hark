@@ -1,24 +1,42 @@
 import { create } from "zustand"
 import { load, type Store } from "@tauri-apps/plugin-store"
 import { availableMonitors } from "@tauri-apps/api/window"
+import type { Display } from "@/lib/screens"
 
 /**
  * Live-output display preferences shared by the broadcast-settings Output tab
  * and the Program panel's output control, so both see the same monitors and
  * open/closed state.
  *
- * Monitor indices persist, and the audience output picks a secondary screen on
- * first run, so outputs open on the monitors set in preferences.
+ * The chosen displays persist, and the audience output picks a secondary
+ * screen on first run, so outputs open on the monitors set in preferences.
+ * Each choice is kept as the display itself (name, place and size) and its
+ * index. Show sends the display, so a list that changed since the pick never
+ * moves a screen onto whatever display now sits at that index.
  */
 interface OutputState {
   /** Index into the monitor list to open the fullscreen audience output on. */
   monitorIndex: number
+  /**
+   * The display picked for the audience output. Null in settings saved
+   * before displays were kept, and then the index is used.
+   */
+  monitor: Display | null
   /** Whether the live-output window is currently shown. */
   outputOpen: boolean
   /** Index into the monitor list to open the stage display on. */
   stageMonitorIndex: number
+  /** The display picked for the stage display, or null as for `monitor`. */
+  stageMonitor: Display | null
   /** Whether the stage-display window is currently shown. */
   stageOpen: boolean
+  /** The display each screen window was last shown on, read back from the backend. */
+  shownOn: { live: Display | null; stage: Display | null }
+  /**
+   * The backend's live frame has something in it. After the control window
+   * reloads, Program starts empty while the room still shows that frame.
+   */
+  retainedOnAir: boolean
   setMonitorIndex: (monitorIndex: number) => void
   setOutputOpen: (outputOpen: boolean) => void
   setStageMonitorIndex: (stageMonitorIndex: number) => void
@@ -27,14 +45,35 @@ interface OutputState {
 
 export const useOutputStore = create<OutputState>((set) => ({
   monitorIndex: 0,
+  monitor: null,
   outputOpen: false,
   stageMonitorIndex: 0,
+  stageMonitor: null,
   stageOpen: false,
+  shownOn: { live: null, stage: null },
+  retainedOnAir: false,
   setMonitorIndex: (monitorIndex) => set({ monitorIndex }),
   setOutputOpen: (outputOpen) => set({ outputOpen }),
   setStageMonitorIndex: (stageMonitorIndex) => set({ stageMonitorIndex }),
   setStageOpen: (stageOpen) => set({ stageOpen }),
 }))
+
+/** The room screen is open and the backend's frame there has something in it. */
+export function roomShowsRetained(s: Pick<OutputState, "outputOpen" | "retainedOnAir">): boolean {
+  return s.outputOpen && s.retainedOnAir
+}
+
+/** A saved display, or null when it isn't one, as in older settings. */
+function asDisplay(v: unknown): Display | null {
+  if (typeof v !== "object" || v === null) return null
+  const d = v as Partial<Display>
+  const name = d.name === null || typeof d.name === "string" ? d.name : undefined
+  if (name === undefined || !d.position || !d.size) return null
+  const { x, y } = d.position
+  const { width, height } = d.size
+  if (![x, y, width, height].every((n) => typeof n === "number")) return null
+  return { name, position: { x, y }, size: { width, height } }
+}
 
 // The target monitors persist to output.json. The Program panel and stage
 // controls read the same values.
@@ -50,7 +89,10 @@ export async function hydrateOutput(): Promise<void> {
     const saved = await outStore.get<number>("monitorIndex")
     const savedStage = await outStore.get<number>("stageMonitorIndex")
     if (typeof saved === "number") {
-      useOutputStore.setState({ monitorIndex: saved })
+      useOutputStore.setState({
+        monitorIndex: saved,
+        monitor: asDisplay(await outStore.get("monitor")),
+      })
     } else {
       // First run: target a secondary screen if present, so the output doesn't
       // cover the operator's main screen. Primary is the one at (0,0).
@@ -58,21 +100,33 @@ export async function hydrateOutput(): Promise<void> {
       if (monitors.length > 1) {
         const primaryIdx = monitors.findIndex((m) => m.position.x === 0 && m.position.y === 0)
         const secondaryIdx = monitors.findIndex((_, i) => i !== primaryIdx)
-        if (secondaryIdx >= 0) useOutputStore.setState({ monitorIndex: secondaryIdx })
+        if (secondaryIdx >= 0) {
+          useOutputStore.setState({
+            monitorIndex: secondaryIdx,
+            monitor: asDisplay(monitors[secondaryIdx]),
+          })
+        }
       }
     }
     if (typeof savedStage === "number") {
-      useOutputStore.setState({ stageMonitorIndex: savedStage })
+      useOutputStore.setState({
+        stageMonitorIndex: savedStage,
+        stageMonitor: asDisplay(await outStore.get("stageMonitor")),
+      })
     }
     useOutputStore.subscribe((state, prev) => {
       if (
         state.monitorIndex === prev.monitorIndex &&
-        state.stageMonitorIndex === prev.stageMonitorIndex
+        state.stageMonitorIndex === prev.stageMonitorIndex &&
+        state.monitor === prev.monitor &&
+        state.stageMonitor === prev.stageMonitor
       )
         return
       void Promise.all([
         outStore?.set("monitorIndex", state.monitorIndex),
         outStore?.set("stageMonitorIndex", state.stageMonitorIndex),
+        outStore?.set("monitor", state.monitor),
+        outStore?.set("stageMonitor", state.stageMonitor),
       ]).then(() => outStore?.save())
     })
   } catch {

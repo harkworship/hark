@@ -4,6 +4,7 @@ import { returnFocus } from "@/engine/keymap"
 import { setup } from "@/lib/first-launch"
 import { MOD } from "@/lib/keys"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 
 /**
  * The tour: a short walk around the live screen, one card per part. It only
@@ -105,6 +106,15 @@ interface TourState {
 
 export const useTour = create<TourState>(() => ({ steps: null, at: 0 }))
 
+/**
+ * Something is on the room screen. Program here may be empty after the control
+ * window reloads while the room screen still shows what the backend kept, so
+ * that counts too.
+ */
+function roomBusy(): boolean {
+  return isOnAir(useBroadcastStore.getState()) || roomShowsRetained(useOutputStore.getState())
+}
+
 /** The island shows a lost mic or screen, which the operator must see to. */
 function urgent(): boolean {
   const s = island.get()
@@ -114,8 +124,9 @@ function urgent(): boolean {
 /** Why the tour can't start now, or null when it can. */
 export function useTourBlocked(): string | null {
   const onAir = useBroadcastStore(isOnAir)
+  const retained = useOutputStore(roomShowsRetained)
   const busy = useIsland((s) => s.problem !== null || s.screenLost !== null)
-  if (onAir) return "The tour can start once nothing is on air."
+  if (onAir || retained) return "The tour can start once nothing is on air."
   if (busy) return "The tour can start once the warning on the island is dealt with."
   return null
 }
@@ -131,20 +142,24 @@ export const tour = {
    * mic list closes, so its mic check doesn't keep capturing under the tour.
    */
   start(from?: HTMLElement | null): boolean {
-    if (isOnAir(useBroadcastStore.getState()) || urgent()) return false
+    if (roomBusy() || urgent()) return false
     const steps = TOUR_STEPS.filter((s) => s.keep || shown(s.target))
     if (steps.length === 0) return false
     const active = document.activeElement
     returnTo = from ?? (active instanceof HTMLElement && active !== document.body ? active : null)
     stopWatching?.()
-    const offAir = useBroadcastStore.subscribe((s) => {
-      if (isOnAir(s)) tour.end()
+    const offAir = useBroadcastStore.subscribe(() => {
+      if (roomBusy()) tour.end()
+    })
+    const offRoom = useOutputStore.subscribe(() => {
+      if (roomBusy()) tour.end()
     })
     const offIsland = island.subscribe(() => {
       if (urgent()) tour.end()
     })
     stopWatching = () => {
       offAir()
+      offRoom()
       offIsland()
     }
     setup.leaveMic()

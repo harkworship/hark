@@ -30,6 +30,8 @@ export interface Placement {
   index: number | null
   /** The display the window reports it is on, read back after the move. */
   on: Display | null
+  /** A hide came in while it showed, so the window stays hidden. */
+  hidden?: boolean
 }
 
 /** Sent by the backend after a screen window has really been hidden. */

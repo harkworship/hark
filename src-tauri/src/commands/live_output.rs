@@ -15,6 +15,7 @@
 //! chosen monitor with a borderless window, and [`hide_live_output`] hides it
 //! but keeps it alive so showing it again is instant.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -154,6 +155,57 @@ pub struct Placement {
     index: Option<usize>,
     /// The display the window reports it is on after the move, read back.
     on: Option<Display>,
+    /// A hide came in while this show ran, so the window stays hidden.
+    hidden: bool,
+}
+
+/// Keeps a hide ahead of any show that started before it.
+struct ShowGuard {
+    /// Bumped by every hide.
+    hides: AtomicU64,
+    /// Shows run one at a time, so an older show can't hide a newer one.
+    shows: Mutex<()>,
+}
+
+impl ShowGuard {
+    const fn new() -> Self {
+        Self {
+            hides: AtomicU64::new(0),
+            shows: Mutex::new(()),
+        }
+    }
+}
+
+static LIVE_GUARD: ShowGuard = ShowGuard::new();
+static STAGE_GUARD: ShowGuard = ShowGuard::new();
+
+fn guard(label: &str) -> &'static ShowGuard {
+    if label == STAGE_LABEL {
+        &STAGE_GUARD
+    } else {
+        &LIVE_GUARD
+    }
+}
+
+/// Show the window unless a hide came after `asked`, the hide count when the
+/// show was asked for. A hide that lands while the window shows is undone
+/// right after, so the hide wins either way. True when the window is left
+/// showing.
+fn show_unless_hidden(
+    hides: &AtomicU64,
+    asked: u64,
+    show: impl FnOnce() -> Result<(), String>,
+    hide: impl FnOnce(),
+) -> Result<bool, String> {
+    if hides.load(Ordering::SeqCst) != asked {
+        return Ok(false);
+    }
+    show()?;
+    if hides.load(Ordering::SeqCst) != asked {
+        hide();
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 /// Where `want` is in `list`. A display that is gone, or that two displays
@@ -171,6 +223,22 @@ fn match_display(list: &[Display], want: &Display) -> Result<usize, String> {
         (Some(_), Some(_)) => {
             Err("Two displays match that choice. Choose the screen again.".into())
         }
+    }
+}
+
+/// Which display in `list` a show uses. A named `display` wins over the
+/// index and is refused when it is gone or ambiguous, so a list that changed
+/// since the pick never sends the window to whatever now sits at that index.
+/// Without one, as in settings saved before displays were named, the index
+/// is used when it is in the list. None means fall back to the primary.
+fn choose_display(
+    list: &[Display],
+    monitor_index: Option<usize>,
+    display: Option<&Display>,
+) -> Result<Option<usize>, String> {
+    match display {
+        Some(want) => match_display(list, want).map(Some),
+        None => Ok(monitor_index.filter(|i| *i < list.len())),
     }
 }
 
@@ -228,6 +296,7 @@ fn show_fullscreen_window(
     label: &str,
     monitor_index: Option<usize>,
     display: Option<&Display>,
+    asked: u64,
 ) -> Result<Placement, String> {
     let win = app
         .get_webview_window(label)
@@ -235,10 +304,7 @@ fn show_fullscreen_window(
 
     let monitors = app.available_monitors().unwrap_or_default();
     let listed: Vec<Display> = monitors.iter().map(Display::from).collect();
-    let at = match display {
-        Some(want) => Some(match_display(&listed, want)?),
-        None => monitor_index.filter(|i| *i < monitors.len()),
-    };
+    let at = choose_display(&listed, monitor_index, display)?;
     let chosen = at.is_some();
     let monitor = at
         .map(|i| monitors[i].clone())
@@ -261,8 +327,24 @@ fn show_fullscreen_window(
     }
 
     let _ = win.unminimize();
-    win.show().map_err(|e| e.to_string())?;
     let target = monitor.as_ref().map(Display::from);
+    let shown = show_unless_hidden(
+        &guard(label).hides,
+        asked,
+        || win.show().map_err(|e| e.to_string()),
+        || {
+            let _ = win.hide();
+        },
+    )?;
+    if !shown {
+        return Ok(Placement {
+            chosen,
+            display: target,
+            index,
+            on: None,
+            hidden: true,
+        });
+    }
     let on = read_back(
         target.as_ref(),
         READ_BACK_TRIES,
@@ -280,6 +362,7 @@ fn show_fullscreen_window(
         display: target,
         index,
         on,
+        hidden: false,
     };
     // Operator keys live in the main window. A screen on its own display
     // hands focus straight back; one covering the operator's display keeps
@@ -314,15 +397,22 @@ pub async fn show_live_output(
 
 /// Show a screen window on the blocking pool. The move is only queued on the
 /// event loop, so the read-back waits between tries, and that wait must
-/// neither hold the event loop nor an async worker.
+/// neither hold the event loop nor an async worker. The hide count is read
+/// here, in the order the commands came in, so a hide sent after this show
+/// keeps the window hidden.
 async fn show_off_loop(
     app: AppHandle,
     label: &'static str,
     monitor_index: Option<usize>,
     display: Option<Display>,
 ) -> Result<Placement, String> {
+    let asked = guard(label).hides.load(Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || {
-        show_fullscreen_window(&app, label, monitor_index, display.as_ref())
+        let _one_at_a_time = guard(label)
+            .shows
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        show_fullscreen_window(&app, label, monitor_index, display.as_ref(), asked)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -349,7 +439,9 @@ fn screen_name(label: &str) -> Option<&'static str> {
 
 /// Hide a screen window, then tell the main window. Nothing is announced when
 /// the hide fails, so the main window never shows a visible screen as hidden.
+/// A show still running when this comes in leaves the window hidden.
 fn hide_screen(app: &AppHandle, label: &str) -> Result<(), String> {
+    guard(label).hides.fetch_add(1, Ordering::SeqCst);
     if let Some(win) = app.get_webview_window(label) {
         win.hide().map_err(|e| e.to_string())?;
     }
@@ -445,6 +537,88 @@ mod tests {
         let list = [twin.clone(), twin.clone()];
         let err = match_display(&list, &twin).unwrap_err();
         assert!(err.contains("Two displays"), "{err}");
+    }
+
+    #[test]
+    fn a_named_display_wins_over_its_old_index() {
+        let laptop = display(Some("Built-in"), 0);
+        let projector = display(Some("Epson"), 1920);
+        let tv = display(Some("Samsung"), 3840);
+        // Picked at index 1. The TV came in ahead of it since.
+        let list = [laptop, tv, projector.clone()];
+        assert_eq!(
+            choose_display(&list, Some(1), Some(&projector)),
+            Ok(Some(2))
+        );
+    }
+
+    #[test]
+    fn a_named_display_that_is_gone_is_refused_not_replaced_by_its_index() {
+        let list = [display(Some("Built-in"), 0), display(Some("Samsung"), 1920)];
+        let err = choose_display(&list, Some(1), Some(&display(Some("Epson"), 1920))).unwrap_err();
+        assert!(err.contains("isn't connected"), "{err}");
+    }
+
+    #[test]
+    fn settings_with_only_an_index_still_use_it() {
+        let list = [display(Some("Built-in"), 0), display(Some("Epson"), 1920)];
+        assert_eq!(choose_display(&list, Some(1), None), Ok(Some(1)));
+        assert_eq!(choose_display(&list, Some(5), None), Ok(None));
+    }
+
+    #[test]
+    fn a_show_asked_before_a_hide_does_not_show() {
+        let hides = AtomicU64::new(0);
+        let asked = hides.load(Ordering::SeqCst);
+        hides.fetch_add(1, Ordering::SeqCst);
+        let mut showed = false;
+        let left = show_unless_hidden(
+            &hides,
+            asked,
+            || {
+                showed = true;
+                Ok(())
+            },
+            || {},
+        );
+        assert_eq!(left, Ok(false));
+        assert!(!showed);
+    }
+
+    #[test]
+    fn a_hide_during_the_show_wins() {
+        let hides = AtomicU64::new(0);
+        let visible = std::cell::Cell::new(false);
+        let left = show_unless_hidden(
+            &hides,
+            0,
+            || {
+                visible.set(true);
+                // The hide comes in while the window is being shown.
+                hides.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+            || visible.set(false),
+        );
+        assert_eq!(left, Ok(false));
+        assert!(!visible.get());
+    }
+
+    #[test]
+    fn a_show_with_no_hide_shows() {
+        let hides = AtomicU64::new(3);
+        let mut showed = false;
+        let left = show_unless_hidden(
+            &hides,
+            3,
+            || {
+                showed = true;
+                Ok(())
+            },
+            || {},
+        );
+        assert_eq!(left, Ok(true));
+        assert!(showed);
     }
 
     #[test]

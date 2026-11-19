@@ -3,7 +3,10 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
+const { invoke } = vi.hoisted(() => ({
+  invoke: vi.fn<(cmd: string) => Promise<unknown>>(() => Promise.resolve(null)),
+}))
+vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
@@ -11,8 +14,10 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
+import { startOutputEvents } from "@/engine/outputs"
 import { placeCard, tour, TOUR_STEPS, useTour } from "@/lib/tour"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useOutputStore } from "@/stores/output-store"
 import type { VerseRenderData } from "@/types"
 import { Tour } from "./tour"
 
@@ -53,7 +58,9 @@ const offAir = {
 
 beforeEach(() => {
   island.reset()
+  invoke.mockImplementation(() => Promise.resolve(null))
   useBroadcastStore.setState(offAir)
+  useOutputStore.setState({ outputOpen: false, retainedOnAir: false })
   desk = document.body.appendChild(document.createElement("div"))
   part('<header data-slot="top-bar"><button data-tour="settings">Settings</button></header>')
   part('<div data-slot="island"></div>')
@@ -212,6 +219,45 @@ describe("the tour", () => {
     const { started } = startFrom("Settings")
     expect(started).toBe(false)
     expect(card()).toBeNull()
+  })
+
+  it("won't start over a slide the room screen kept across a reload", async () => {
+    // This window reloaded, so Program here is empty, but the room screen is
+    // open and the backend still holds the slide it shows.
+    invoke.mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "live_output_is_open"
+          ? true
+          : cmd === "get_live_output"
+            ? { verse: null, slide: { id: "welcome" } }
+            : null,
+      ),
+    )
+    const stop = startOutputEvents()
+    try {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0))
+      })
+      expect(useOutputStore.getState()).toMatchObject({ outputOpen: true, retainedOnAir: true })
+      const { started } = startFrom("Settings")
+      expect(started).toBe(false)
+      expect(card()).toBeNull()
+    } finally {
+      stop()
+    }
+  })
+
+  it("starts once the room screen is closed, even if the backend kept a slide", () => {
+    useOutputStore.setState({ outputOpen: false, retainedOnAir: true })
+    expect(startFrom("Settings").started).toBe(true)
+  })
+
+  it("stops if the room screen turns out to show something midway", () => {
+    const { from } = startFrom("Settings")
+    key("ArrowRight")
+    act(() => useOutputStore.setState({ outputOpen: true, retainedOnAir: true }))
+    expect(card()).toBeNull()
+    expect(document.activeElement).toBe(from)
   })
 
   it("stops if something goes on air midway", () => {

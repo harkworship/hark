@@ -1,4 +1,4 @@
-import { availableMonitors, primaryMonitor, type Monitor } from "@tauri-apps/api/window"
+import { availableMonitors, primaryMonitor } from "@tauri-apps/api/window"
 import type { Display, Placement, Screen } from "@/lib/screens"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
@@ -66,11 +66,11 @@ function lookalikesOf(monitors: Display[], m: Display): number {
 }
 
 /** The name the Screens dialog shows for the display. */
-function nameOf(m: Monitor, index: number): string {
+function nameOf(m: Display, index: number): string {
   return m.name ?? `Display ${index + 1}`
 }
 
-function watch(monitors: Monitor[], m: Monitor, index: number): Watched {
+function watch(monitors: Display[], m: Display, index: number): Watched {
   return {
     name: m.name,
     label: nameOf(m, index),
@@ -126,10 +126,28 @@ function isOpen(screen: Screen): boolean {
   return screen === "live" ? s.outputOpen : s.stageOpen
 }
 
-function setIndex(screen: Screen, index: number): void {
+/** Just the parts that name a display, so the saved choice holds no extras. */
+function identity(m: Display): Display {
+  return {
+    name: m.name,
+    position: { x: m.position.x, y: m.position.y },
+    size: { width: m.size.width, height: m.size.height },
+  }
+}
+
+/** Keep the screen's choice: the display, and where it is in the list now. */
+function setChoice(screen: Screen, index: number, display: Display): void {
+  const monitor = identity(display)
+  useOutputStore.setState(
+    screen === "live"
+      ? { monitorIndex: index, monitor }
+      : { stageMonitorIndex: index, stageMonitor: monitor },
+  )
+}
+
+function chosenDisplay(screen: Screen): Display | null {
   const s = useOutputStore.getState()
-  if (screen === "live") s.setMonitorIndex(index)
-  else s.setStageMonitorIndex(index)
+  return screen === "live" ? s.monitor : s.stageMonitor
 }
 
 /** The running watch's moves, for `chooseScreen` and Try again. */
@@ -148,7 +166,7 @@ let watcher: {
  */
 export function chooseScreen(screen: Screen, index: number, display: Display): Promise<boolean> {
   if (watcher && isOpen(screen)) return watcher.moveTo(screen, display)
-  if (index !== wanted(screen)) setIndex(screen, index)
+  setChoice(screen, index, display)
   return Promise.resolve(true)
 }
 
@@ -165,7 +183,7 @@ export function retryScreen(screen: Screen): void {
  * refused with a message. True when the pick was kept.
  */
 export async function pickScreen(screen: Screen, key: string): Promise<boolean> {
-  let monitors: Monitor[] = []
+  let monitors: Display[] = []
   try {
     monitors = await availableMonitors()
   } catch {
@@ -190,8 +208,8 @@ export async function pickScreen(screen: Screen, key: string): Promise<boolean> 
  * backend reads the window's display back after the move, so a move the
  * system ignored shows up here.
  */
-function misplaced(placed: Placement | null, expected: Display | undefined): string | null {
-  if (!placed?.display) return "No display was found to show it on."
+function misplaced(placed: Placement, expected: Display | undefined): string | null {
+  if (!placed.display) return "No display was found to show it on."
   if (!placed.chosen) return "The chosen display isn't connected now."
   if (expected && !sameDisplay(placed.display, expected)) {
     return "The displays changed while it moved. Choose the screen again."
@@ -218,11 +236,13 @@ export function startScreenWatch(): () => void {
   /** Set while the watch changes an index itself, so it doesn't move twice. */
   let quiet = false
 
-  const setQuietly = (screen: Screen, index: number) => {
-    if (index === wanted(screen)) return
+  /** Keep where the display is now, and the display as it is now. */
+  const setQuietly = (screen: Screen, index: number, display: Display) => {
+    const was = chosenDisplay(screen)
+    if (index === wanted(screen) && was && sameDisplay(was, display)) return
     quiet = true
     try {
-      setIndex(screen, index)
+      setChoice(screen, index, display)
     } finally {
       quiet = false
     }
@@ -251,13 +271,15 @@ export function startScreenWatch(): () => void {
     let placed: Placement | null = null
     try {
       placed = await outputs.show(screen, expected)
-      problem = misplaced(placed, expected)
+      problem = placed && misplaced(placed, expected)
     } catch (e) {
       problem = String(e)
     } finally {
       moving.delete(screen)
     }
     if (stopped) return false
+    // A hide came in first, so the screen is closed on purpose.
+    if (placed === null && problem === null) return false
     const w = watched[screen]
     if (problem !== null) {
       if (recovering && w?.lost) {
@@ -273,7 +295,7 @@ export function startScreenWatch(): () => void {
       }
       return false
     }
-    if (placed?.index != null) setQuietly(screen, placed.index)
+    if (placed?.index != null && placed.display) setQuietly(screen, placed.index, placed.display)
     delete watched[screen]
     publish()
     void look()
@@ -305,13 +327,19 @@ export function startScreenWatch(): () => void {
         const w = watched[screen]
         if (!isOpen(screen) || moving.has(screen)) continue
         if (!w) {
-          // Newly shown. The backend puts it on the chosen display, or on the
-          // primary one when that index is gone.
+          // Newly shown. Watch the display the backend put it on. A window
+          // that was already open when this window loaded has no placement
+          // here, so it is on the chosen display, or on the primary one when
+          // that index is gone.
           const index = wanted(screen)
-          const m = monitors[index] ?? (await primaryMonitor()) ?? monitors[0]
+          const shown = useOutputStore.getState().shownOn[screen]
+          const m = shown ?? monitors[index] ?? (await primaryMonitor()) ?? monitors[0]
           if (m && isOpen(screen) && !watched[screen]) {
-            const at = monitors.findIndex((o) => placeOf(o) === placeOf(m))
+            const at = monitors.findIndex((o) => sameDisplay(o, m))
             watched[screen] = watch(monitors, m, at === -1 ? index : at)
+            // Keep the display it went to, which also names the display for
+            // settings saved with only an index.
+            if (shown && at !== -1) setQuietly(screen, at, shown)
           }
           continue
         }
@@ -326,7 +354,7 @@ export function startScreenWatch(): () => void {
           w.why = unsure ? "unsure" : "missing"
         } else if (!w.lost) {
           // Another display came or went before this one in the list.
-          setQuietly(screen, at)
+          setQuietly(screen, at, monitors[at])
         } else if (!w.failed) {
           void back(screen, monitors[at], w.label)
         }
