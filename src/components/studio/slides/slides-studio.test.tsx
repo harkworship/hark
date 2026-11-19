@@ -885,6 +885,20 @@ describe("SlidesStudio", () => {
       expect(studio().querySelector("[data-hint-row]")!.textContent).not.toContain("Stop typing")
     })
 
+    it("keys typed in one box take one undo step", () => {
+      const before = structuredClone(text()!)
+      const box = startTyping()
+      act(() => {
+        box.textContent = "Typed more"
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      expect(ps().past).toHaveLength(1)
+      const undo = get("button", "Undo")
+      act(() => undo.focus())
+      click(undo)
+      expect(text()).toEqual(before)
+    })
+
     describe("once focus has passed through a side panel", () => {
       const hints = () => studio().querySelector("[data-hint-row]")!.textContent
       const editors = () => all("textbox", "Text box. Esc to finish.")

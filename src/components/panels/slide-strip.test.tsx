@@ -241,6 +241,16 @@ describe("live deck edited in the Studio", () => {
       expect(onAir()).toBe("s2")
     })
 
+    it("taking s1 after hiding the live s3 forgets the gap: Next airs s2", async () => {
+      await s3OnAir()
+      const [s1, s2, s3, s4] = DECK.slides
+      await act(async () => saveInStudio([s1, s2, { ...s3, hidden: true }, s4]))
+      await act(async () => scheduleActions.selectSlide(0))
+      expect(onAir()).toBe("s1")
+      await act(async () => scheduleActions.nextSlide())
+      expect(onAir()).toBe("s2")
+    })
+
     it("Back after hiding the live s3 airs s2, the slide before it", async () => {
       await s3OnAir()
       const [s1, s2, s3, s4] = DECK.slides
