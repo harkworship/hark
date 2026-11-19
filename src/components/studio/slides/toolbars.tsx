@@ -302,7 +302,7 @@ function TextBar({ el, editing }: { el: TextElement; editing: boolean }) {
 
   return (
     <FloatingBar label="Text tools">
-      <FontPicker value={el.fontFamily} onPick={setFont} />
+      <FontPicker value={(editing && inline?.fontFamily) || el.fontFamily} onPick={setFont} />
       <Stepper
         label="Font size"
         value={Math.round((editing && inline?.fontSize) || el.fontSize)}
@@ -320,7 +320,7 @@ function TextBar({ el, editing }: { el: TextElement; editing: boolean }) {
         <span
           aria-hidden
           className="size-4 rounded-full border border-control-line"
-          style={{ background: el.color }}
+          style={{ background: (editing && inline?.color) || el.color }}
         />
         <Words>Colour</Words>
       </ToolButton>

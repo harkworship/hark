@@ -13,10 +13,13 @@ import { beforeTyping, currentElements, focusCanvas, liveText, stopEditing } fro
 import { studioUi } from "./studio-ui"
 
 /**
- * The font size a run inside the box sets where `range` starts, or null when
- * the text there takes the box's own size.
+ * The font size, font and colour the runs inside the box set where `range`
+ * starts. Each is null when the text there takes the box's own.
  */
-function sizeAt(box: HTMLElement, range: Range): number | null {
+function stylesAt(
+  box: HTMLElement,
+  range: Range,
+): { fontSize: number | null; fontFamily: string | null; color: string | null } {
   let at: Node | null = range.startContainer
   if (at.nodeType !== Node.TEXT_NODE) {
     const walker = document.createTreeWalker(at, NodeFilter.SHOW_TEXT)
@@ -24,12 +27,21 @@ function sizeAt(box: HTMLElement, range: Range): number | null {
     while (text && !range.intersectsNode(text)) text = walker.nextNode()
     at = text ?? at
   }
+  const out = {
+    fontSize: null as number | null,
+    fontFamily: null as string | null,
+    color: null as string | null,
+  }
+  // The innermost run that sets each one wins.
   for (let n = at instanceof HTMLElement ? at : at.parentElement; n && n !== box; ) {
     const size = parseFloat(n.style.fontSize)
-    if (size > 0) return Math.round(size)
+    if (out.fontSize === null && size > 0) out.fontSize = Math.round(size)
+    const family = n.style.fontFamily.split(",")[0].replace(/['"]/g, "").trim()
+    if (out.fontFamily === null && family) out.fontFamily = family
+    if (out.color === null && n.style.color) out.color = n.style.color
     n = n.parentElement
   }
-  return null
+  return out
 }
 
 /**
@@ -136,7 +148,9 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
           bold: document.queryCommandState("bold"),
           italic: document.queryCommandState("italic"),
           underline: document.queryCommandState("underline"),
-          fontSize: s.rangeCount > 0 ? sizeAt(node, s.getRangeAt(0)) : null,
+          ...(s.rangeCount > 0
+            ? stylesAt(node, s.getRangeAt(0))
+            : { fontSize: null, fontFamily: null, color: null }),
         }
         const was = studioUi.get().inline
         if (
@@ -144,7 +158,9 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
           was.bold !== next.bold ||
           was.italic !== next.italic ||
           was.underline !== next.underline ||
-          was.fontSize !== next.fontSize
+          was.fontSize !== next.fontSize ||
+          was.fontFamily !== next.fontFamily ||
+          was.color !== next.color
         ) {
           studioUi.set({ inline: next })
         }

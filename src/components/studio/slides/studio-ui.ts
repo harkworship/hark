@@ -66,6 +66,10 @@ interface StudioUi {
     underline: boolean
     /** The size a run sets at the selection, or null for the box's own size. */
     fontSize: number | null
+    /** The font a run sets at the selection, or null for the box's own font. */
+    fontFamily: string | null
+    /** The colour a run sets at the selection, or null for the box's own colour. */
+    color: string | null
   } | null
 }
 

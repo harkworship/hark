@@ -1363,6 +1363,25 @@ describe("SlidesStudio", () => {
       expect(sizeInput().value).toBe("52")
     })
 
+    it("shows the font and colour of a typed selection, not the box's own", () => {
+      openBox([{ runs: [{ text: "Grace", fontFamily: "Georgia", color: "#ff0000" }] }])
+      const dot = () =>
+        get("button", "Text colour").querySelector<HTMLElement>("span[aria-hidden]")!.style
+          .background
+      expect(get("button", /^Font: /).getAttribute("aria-label")).toBe("Font: Georgia")
+      expect(dot()).toBe("rgb(255, 0, 0)")
+      click(get("button", /^Font: /))
+      click(get("option", "Arial"))
+      act(() => void liveText.current!.style("color", "#00ff00"))
+      act(() => void document.dispatchEvent(new Event("selectionchange")))
+      expect(get("button", /^Font: /).getAttribute("aria-label")).toBe("Font: Arial")
+      expect(dot()).toBe("rgb(0, 255, 0)")
+      // Once typing ends, the toolbar shows the box's own again.
+      key(get("textbox", "Text box. Esc to finish."), "Escape")
+      expect(get("button", /^Font: /).getAttribute("aria-label")).toBe("Font: Inter")
+      expect(dot()).toBe("rgb(255, 255, 255)")
+    })
+
     it("picks a second font over two paragraphs that already have one", () => {
       openBox([{ runs: [{ text: "First" }] }, { runs: [{ text: "Second" }] }])
       for (const font of ["Georgia", "Arial"]) {
