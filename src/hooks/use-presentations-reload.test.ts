@@ -283,6 +283,20 @@ describe("a re-render in a new session", { timeout: 30_000 }, () => {
     expect(keeps().at(-1)).toBeNull()
   })
 
+  it("keeps every render when the library file did not load", async () => {
+    // A bad deck stops the library loading, and its file still names r1.
+    library.disk = { items: [savedDeck("r1"), { id: "bad" }] }
+    await start(true)
+    const { usePresentationStore } = await import("@/stores/presentation-store")
+    // The operator imports the deck again in this session.
+    usePresentationStore.getState().addItems([savedDeck("r1")])
+    const { refreshRenderedDeck } = await import("./use-presentations")
+    renderTo("r2")
+    await refreshRenderedDeck("deck")
+
+    expect(keeps().at(-1)).toBeNull()
+  })
+
   it("still keeps every render in a reloaded window", async () => {
     const first = await start(true)
     renderTo("r2")
