@@ -15,7 +15,9 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn().mockResolvedValue({ get: vi.fn(), set: vi.fn(), save: vi.fn() }),
 }))
 
-import { useScheduleStore, scheduleActions, programShows } from "./schedule-store"
+import { useScheduleStore, scheduleActions, programShows, songSlides } from "./schedule-store"
+import { BUILTIN_THEMES } from "@/lib/builtin-themes"
+import { songDesignOf } from "@/lib/song-style"
 import { useBroadcastStore } from "./broadcast-store"
 import { usePresentationStore } from "./presentation-store"
 import { island } from "@/engine/island"
@@ -103,6 +105,34 @@ describe("schedule live flow", () => {
     // Past the last stanza. An ephemeral live item has no schedule neighbour, so it stays put.
     scheduleActions.liveAdvance(1)
     expect(useScheduleStore.getState().liveSlideIndex).toBe(2)
+  })
+
+  it("steps through the song theme's title and split slides, as the strip shows them", () => {
+    const base = BUILTIN_THEMES[1]
+    const theme = {
+      ...base,
+      id: "song-split",
+      song: { ...songDesignOf(base), titleSlide: true, linesPerSlide: 1 },
+    }
+    const before = useBroadcastStore.getState()
+    useBroadcastStore.setState({ themes: [theme], songThemeId: theme.id })
+    try {
+      const strip = songSlides(SONG).map((s) => s.label)
+      expect(strip).toEqual(["Title", "Verse 1a", "Verse 1b", "Refrain a", "Refrain b", "Verse 2"])
+      scheduleActions.cueSong(SONG, 0)
+      scheduleActions.commitLive()
+      const shown = [useBroadcastStore.getState().program?.song?.label]
+      for (let i = 1; i < strip.length; i++) {
+        scheduleActions.liveAdvance(1)
+        shown.push(useBroadcastStore.getState().program?.song?.label)
+      }
+      expect(shown).toEqual(strip)
+      expect(useBroadcastStore.getState().program?.segments[0]?.text).toBe("line c")
+      scheduleActions.liveAdvance(-1)
+      expect(useBroadcastStore.getState().program?.segments[0]?.text).toBe("ref b")
+    } finally {
+      useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
+    }
   })
 
   it("clicking a strip slide moves the live program", () => {

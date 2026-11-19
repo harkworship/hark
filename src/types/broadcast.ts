@@ -114,6 +114,10 @@ export interface ThemeSongDesign {
   chorusTag: boolean
   /** Null: choruses look the same as verses. */
   chorus: SongChorusStyle | null
+  /** A first slide with the hymn number and title. Off in themes saved before it. */
+  titleSlide: boolean
+  /** Split a section into slides of at most this many lines. Null keeps it whole. */
+  linesPerSlide: number | null
 }
 
 export interface RenderOptions {

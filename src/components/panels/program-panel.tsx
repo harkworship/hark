@@ -8,6 +8,7 @@ import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { totalClickSteps } from "@/lib/element-builds"
 import { visibleSlides } from "@/lib/presentation-migrate"
+import { slidesForItem } from "@/lib/schedule-slides"
 import {
   MonitorIcon,
   MonitorOffIcon,
@@ -43,7 +44,11 @@ export function ProgramPanel() {
   const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
   const liveSlideCount =
     liveItem?.kind === "song"
-      ? liveItem.sections.length
+      ? slidesForItem(
+          liveItem,
+          undefined,
+          themes.find((t) => t.id === songThemeId),
+        ).length
       : liveItem?.kind === "presentation"
         ? visibleSlides(liveItem.slides).length
         : liveItem

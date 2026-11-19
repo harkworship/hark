@@ -75,8 +75,8 @@ export interface VerseLayoutMetrics {
 /** Where a hymn slide's parts sit, in render pixels, and how its words were fitted. */
 export interface SongMetrics {
   layout: SongLayoutId
-  /** Sizes in design points, the same at every render scale. */
-  fit: SongFit
+  /** Sizes in design points, the same at every render scale. Null on the title slide. */
+  fit: SongFit | null
   /** The words as drawn, with a two column split filled in. */
   lyrics: VerseRenderData
   band: VerseLayoutRect | null
@@ -86,6 +86,8 @@ export interface SongMetrics {
   /** The title, number and section label in the Split with title column. */
   columnText: { number: string; title: string[]; label: string; x: number; width: number } | null
   tag: { text: string; rect: VerseLayoutRect } | null
+  /** The title slide's "HYMN 633" and wrapped title, centred at `x`. */
+  title: { number: string; numberY: number; lines: string[]; size: number; x: number } | null
   /** The theme the slide drew with: the chorus style on a chorus. */
   theme: BroadcastTheme
 }
@@ -1497,6 +1499,79 @@ function titleOf(theme: BroadcastTheme, text: string): string {
   )
 }
 
+/** The title slide's title runs at this many times the title size. */
+const TITLE_SLIDE_SIZE = 2.2
+
+/**
+ * The title slide: "HYMN 633" over the title, centred, in the title style.
+ * It keeps its own layout whatever layout the verses use.
+ */
+function computeTitleMetrics(
+  ctx: CanvasRenderingContext2D,
+  theme: BroadcastTheme,
+  verse: VerseRenderData,
+  options?: RenderOptions,
+): VerseLayoutMetrics {
+  const info = verse.song!
+  const design = songDesignOf(theme)
+  const k = options?.scale ?? 1
+  const { width: W, height: H } = theme.resolution
+  const boxes = songBoxes("centred", W, H, design.footer)
+  const scaledTheme = buildScaledTheme(theme, k)
+  const dx = (options?.offsetX ?? 0) + scaledTheme.layout.offsetX
+  const dy = (options?.offsetY ?? 0) + scaledTheme.layout.offsetY
+  const area = scaleRect(boxes.lyrics, k)
+  area.x += dx
+  area.y += dy
+  const ref = scaledTheme.reference
+  const size = ref.fontSize * TITLE_SLIDE_SIZE
+  const small = ref.fontSize * TAG_SIZE * 1.2
+  ctx.save()
+  ctx.font = fontOf(ref, size, "sans-serif")
+  const lines = wrapText(ctx, titleOf(scaledTheme, info.title), area.width * 0.85)
+  let widest = 1
+  for (const line of lines) widest = Math.max(widest, ctx.measureText(line).width)
+  ctx.restore()
+  const lineH = size * 1.15
+  const gap = small * 1.6
+  const blockH = small + gap + lines.length * lineH
+  const top = area.y + Math.max(0, (area.height - blockH) / 2)
+  const cx = area.x + area.width / 2
+  const width = Math.min(area.width, widest)
+  const referenceRect: VerseLayoutRect = {
+    x: cx - width / 2,
+    y: top + small + gap,
+    width,
+    height: lines.length * lineH,
+  }
+  return {
+    scaledTheme,
+    textAreaRect: area,
+    textRect: area,
+    referenceRect,
+    verseRect: null,
+    song: {
+      layout: "centred",
+      fit: null,
+      lyrics: verse,
+      band: null,
+      column: null,
+      bar: null,
+      footer: scaleRect(boxes.footer, k),
+      columnText: null,
+      tag: null,
+      title: {
+        number: info.number != null ? `HYMN ${info.number}` : "HYMN",
+        numberY: top,
+        lines,
+        size,
+        x: cx,
+      },
+      theme,
+    },
+  }
+}
+
 function computeSongMetrics(
   ctx: CanvasRenderingContext2D,
   original: BroadcastTheme,
@@ -1504,6 +1579,7 @@ function computeSongMetrics(
   options?: RenderOptions,
 ): VerseLayoutMetrics {
   const info = verse.song!
+  if (info.kind === "title") return computeTitleMetrics(ctx, original, verse, options)
   const theme = songSlideTheme(original, verse)
   const design = songDesignOf(theme)
   const layout = layoutFor(design, verse)
@@ -1637,6 +1713,7 @@ function computeSongMetrics(
       footer,
       columnText,
       tag,
+      title: null,
       theme,
     },
   }
@@ -1663,7 +1740,28 @@ function drawSongWords(
   const style = referenceStyleOf(t, 1)
   const footerSize = ref.fontSize * FOOTER_SIZE
   const design = songDesignOf(t)
-  if (song.columnText && titleShown) {
+  if (song.title && titleShown) {
+    const c = song.title
+    const small = ref.fontSize * TAG_SIZE * 1.2
+    ctx.textAlign = "center"
+    ctx.font = fontOf({ ...ref, fontWeight: 600 }, small, "sans-serif")
+    try {
+      ctx.letterSpacing = `${small * 0.16}px`
+    } catch {
+      /* unsupported in some WebViews */
+    }
+    ctx.globalAlpha *= 0.8
+    drawStyledText(ctx, c.number, c.x, c.numberY, style)
+    ctx.globalAlpha /= 0.8
+    try {
+      ctx.letterSpacing = `${ref.letterSpacing}px`
+    } catch {
+      /* unsupported in some WebViews */
+    }
+    ctx.font = fontOf(ref, c.size, "sans-serif")
+    const rect = m.referenceRect!
+    c.lines.forEach((line, i) => drawStyledText(ctx, line, c.x, rect.y + i * c.size * 1.15, style))
+  } else if (song.columnText && titleShown) {
     const c = song.columnText
     const small = ref.fontSize * TAG_SIZE
     ctx.textAlign = "left"

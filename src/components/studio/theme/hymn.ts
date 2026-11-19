@@ -4,8 +4,8 @@
  * the stage's samples, made the same way the output makes hymn slides.
  */
 import type { Song } from "@/types"
-import { sectionToRenderData } from "@/lib/hymn-pairing"
 import { isChorusKind } from "@/lib/song-style"
+import { buildSongSlides, PLAIN_RULES, type SongSlideRules } from "@/lib/song-slides"
 import type { Sample } from "./samples"
 
 /** "When We All Get to Heaven", Eliza E. Hewitt, 1898. Public domain. */
@@ -52,25 +52,38 @@ export const SAMPLE_HYMN: Song = {
 const SAMPLE_CREDIT = "Words: Eliza E. Hewitt · Public domain"
 
 /**
- * One sample per slide, in the order the output shows them. The sample hymn
+ * One sample per slide, in the order the output shows them, built by the
+ * same function as the output with the theme's slide rules. The sample hymn
  * carries its words credit; hymnal songs have none to show.
  */
-export function hymnSlides(song: Song, sample = false): Sample[] {
-  return song.sections.map((section, i) => {
-    const verse = sectionToRenderData(song, section)
-    if (sample && verse.song) verse.song = { ...verse.song, credit: SAMPLE_CREDIT }
-    return {
-      id: `${song.hymnalSlug}:${song.id}:${i}`,
-      name: `${i + 1} · ${section.label}`,
-      chip: section.label,
-      verse,
-    }
-  })
+export function hymnSlides(
+  song: Song,
+  sample = false,
+  rules: SongSlideRules = PLAIN_RULES,
+): Sample[] {
+  const slides = buildSongSlides(
+    {
+      song,
+      sections: song.sections,
+      id: `${song.hymnalSlug}:${song.id}`,
+      credit: sample ? SAMPLE_CREDIT : undefined,
+    },
+    rules,
+  )
+  return slides.map((slide, i) => ({
+    id: slide.id,
+    name: `${i + 1} · ${slide.label}`,
+    chip: slide.label,
+    verse: slide.render,
+    section: slide.section,
+  }))
 }
 
 export const SAMPLE_SLIDES = hymnSlides(SAMPLE_HYMN, true)
 
-/** The first slide of a kind, or -1. */
+/** The first slide of a kind, or -1. The title slide is neither. */
 export function firstSlide(samples: Sample[], chorus: boolean): number {
-  return samples.findIndex((s) => isChorusKind(s.verse.song?.kind) === chorus)
+  return samples.findIndex(
+    (s) => s.verse.song?.kind !== "title" && isChorusKind(s.verse.song?.kind) === chorus,
+  )
 }

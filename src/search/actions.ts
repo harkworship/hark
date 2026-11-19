@@ -3,8 +3,9 @@ import { island } from "@/engine/island"
 import { openSong } from "@/hooks/use-songs"
 import { formatPassageReference } from "@/lib/reference-parser"
 import { useBibleStore } from "@/stores/bible-store"
-import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { scheduleActions, songSlides, useScheduleStore } from "@/stores/schedule-store"
 import { useSongStore } from "@/stores/song-store"
+import { slideOfSection } from "@/lib/song-slides"
 import type { HymnalInfo, MediaItem, Presentation, ScheduleItem, SongSummary, Verse } from "@/types"
 
 /**
@@ -73,7 +74,11 @@ export async function sendSong(hit: SongSummary, only?: number[]): Promise<void>
     sibling: familySibling,
     only: picked && picked.length < song.sections.length ? picked : undefined,
   })
-  useSongStore.getState().setActiveSectionIndex(picked?.[0] ?? 0)
+  // The Songs panel marks the slide that was cued: the title slide when the
+  // theme has one, or else the first slide of the first picked stanza.
+  const all = songSlides(song, { displayMode, sibling: familySibling })
+  const first = all[0]?.section === -1 ? 0 : slideOfSection(all, picked?.[0] ?? 0)
+  useSongStore.getState().setActiveSectionIndex(first)
 }
 
 export async function addSong(hit: SongSummary, again = false): Promise<void> {

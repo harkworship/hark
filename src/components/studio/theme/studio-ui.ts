@@ -1,9 +1,11 @@
 import { create } from "zustand"
 import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
+import type { Song } from "@/types"
 import type { Readability } from "@/lib/readability"
 import { isChorusSlide, type SongFit } from "@/lib/song-style"
 import { SAMPLES, type Sample } from "./samples"
-import { SAMPLE_HYMN, SAMPLE_SLIDES } from "./hymn"
+import { SAMPLE_HYMN, firstSlide, hymnSlides } from "./hymn"
+import { songSlideRules } from "@/lib/song-slides"
 
 export type ThemeTab = "looks" | "layouts" | "sections" | "text" | "background" | "brand" | "layers"
 
@@ -16,6 +18,8 @@ export interface StudioHymn {
   number: number | null
   /** True for the built-in sample, when no hymnal could be read. */
   sample: boolean
+  /** The song itself, so its slides can be built again when the slide settings change. */
+  song: Song
 }
 
 export type ThemePanel = "fonts" | "effects" | "adjust" | "filters"
@@ -146,19 +150,26 @@ export const themeUi = {
    */
   reset: (savedDraft: BroadcastTheme | null, mode: ThemeMode = "scripture") => {
     const s = useThemeUi.getState()
-    const keepHymn = mode === "song" && s.mode === "song"
-    const samples = mode === "song" ? (keepHymn ? s.samples : SAMPLE_SLIDES) : SAMPLES
+    const keepHymn = mode === "song" && s.mode === "song" && !!s.hymn
     const hymn =
       mode !== "song"
         ? null
         : keepHymn
           ? s.hymn
-          : { title: SAMPLE_HYMN.title, number: SAMPLE_HYMN.number, sample: true }
+          : {
+              title: SAMPLE_HYMN.title,
+              number: SAMPLE_HYMN.number,
+              sample: true,
+              song: SAMPLE_HYMN,
+            }
+    // A hymn's slides follow the theme's slide settings: a title slide and split sections.
+    const samples = hymn ? hymnSlides(hymn.song, hymn.sample, songSlideRules(savedDraft)) : SAMPLES
     useThemeUi.setState({
       ...initial,
       mode,
       samples,
       hymn,
+      sample: hymn ? Math.max(0, firstSlide(samples, false)) : 0,
       readability: samples.map(() => null),
       // Song slides have a footer and a title column near the edge, so the guide starts off.
       edgeGuide: mode !== "song",

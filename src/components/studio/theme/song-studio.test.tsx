@@ -6,9 +6,17 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 // The hymnal the operator has, for the tests that read one. Empty means no hymnal.
 const hymnal = vi.hoisted(() => ({ songs: [] as Song[] }))
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn((cmd: string, args?: { id?: number }) => {
+  invoke: vi.fn((cmd: string, args?: { id?: number; query?: string }) => {
     if (cmd === "list_system_fonts") return Promise.resolve([])
     if (cmd === "list_songs") return Promise.resolve(hymnal.songs)
+    if (cmd === "search_songs") {
+      const q = (args?.query ?? "").toLowerCase()
+      return Promise.resolve(
+        hymnal.songs.filter(
+          (s) => String(s.number).startsWith(q) || s.title.toLowerCase().includes(q),
+        ),
+      )
+    }
     if (cmd === "get_song")
       return Promise.resolve(hymnal.songs.find((s) => s.id === args?.id) ?? null)
     return Promise.resolve(undefined)
@@ -31,6 +39,7 @@ import { useBroadcastStore, useSongStore } from "@/stores"
 import { renderVerse } from "@/lib/verse-renderer"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { songDesignOf } from "@/lib/song-style"
+import { songSlides } from "@/stores/schedule-store"
 import { themeUi, useThemeUi } from "./studio-ui"
 import { SONG_LOOKS } from "./song-looks"
 import { HOVER_DELAY_MS } from "./actions"
@@ -133,6 +142,7 @@ function roleOf(el: Element): string | null {
   if (role) return role
   if (el.tagName === "BUTTON") return "button"
   if (el.tagName === "MAIN") return "main"
+  if (/^H[1-6]$/.test(el.tagName)) return "heading"
   if (el.tagName === "ASIDE") return "complementary"
   if (el.tagName === "SECTION" && el.hasAttribute("aria-label")) return "region"
   return null
@@ -191,6 +201,17 @@ const shownVerse = (): VerseRenderData => {
   return s.samples[s.sample].verse
 }
 const hymnName = () => document.querySelector("[data-testid=hymn-name]")!.textContent ?? ""
+const scope = () => document.querySelector("[data-testid=hymn-scope]")!.textContent ?? ""
+const picker = () => document.querySelector<HTMLButtonElement>("[data-testid=hymn-picker]")!
+const slideNames = () => slideButtons().map((b) => b.getAttribute("aria-label"))
+
+/** Type into a controlled input the way a person does. */
+function type(input: HTMLInputElement, value: string) {
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+}
 
 function pixels(c: HTMLCanvasElement): Uint8ClampedArray {
   return c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data
@@ -248,11 +269,16 @@ describe("Song theme studio", () => {
 
     it("shows the sample hymn when no hymnal can be read, and says it is a sample", async () => {
       await settle()
-      expect(hymnName()).toContain("633 · When We All Get to Heaven")
-      expect(studio().textContent).toContain("Sample")
-      // One page per slide, and the chorus is marked.
+      expect(hymnName()).toBe("When We All Get to Heaven")
+      expect(picker().textContent).toBe("633SampleWhen We All Get to Heaven")
+      expect(scope()).toBe("All hymns")
+      // One page per slide, the label under each, and the chorus is tagged once.
       expect(slideButtons()).toHaveLength(5)
-      expect(slideButtons()[1].textContent).toContain("Chorus")
+      expect(slideButtons()[1].textContent).toBe("Chorus2 · Chorus")
+      expect(slideButtons()[0].textContent).toBe("1 · Verse 1")
+      // The Song strip has no Play. Zoom and Fit stay.
+      expect(all("button", /Play transition/)).toHaveLength(0)
+      expect(get("button", "Fit")).toBeTruthy()
     })
 
     it("gives every button in the studio a name", () => {
@@ -272,7 +298,12 @@ describe("Song theme studio", () => {
       key(stageCanvas(), "PageUp")
       key(stageCanvas(), "PageUp")
       expect(themeUi.get().sample).toBe(1)
-      expect(hymnName()).toContain("Chorus text")
+      // The header names the text once it is picked.
+      expect(scope()).toBe("All hymns")
+      act(() => themeUi.set({ sel: "verse" }))
+      expect(scope()).toBe("All hymns · Chorus text")
+      click(slideButtons()[0])
+      expect(scope()).toBe("All hymns · Verse text")
     })
   })
 
@@ -280,7 +311,8 @@ describe("Song theme studio", () => {
     useSongStore.setState({ selectedSong: HYMN })
     open()
     await settle()
-    expect(hymnName()).toContain("100 · Great Is Thy Faithfulness")
+    expect(hymnName()).toBe("Great Is Thy Faithfulness")
+    expect(picker().textContent).toBe("100Great Is Thy Faithfulness")
     expect(studio().textContent).not.toMatch(/\bSample\b/)
     expect(slideButtons()).toHaveLength(3)
     // A refrain is a chorus.
@@ -354,29 +386,37 @@ describe("Song theme studio", () => {
   describe("layouts", () => {
     beforeEach(open)
 
-    it("switches the layout for verses in all hymns, and choruses follow", () => {
+    const scopeLine = () => document.querySelector("[data-testid=layout-scope]")!.textContent
+
+    it("starts with Include choruses off, so a layout changes verses only", () => {
       click(get("button", "Layouts"))
-      expect(document.querySelector("[data-testid=layout-scope]")!.textContent).toBe(
-        "Editing: verses and choruses in all hymns",
-      )
+      const before = songDesignOf(d()).layout
+      expect(scopeLine()).toBe("Editing: verses in all hymns")
+      expect(get("switch", "Include choruses").getAttribute("aria-checked")).toBe("false")
+      expect(get("heading", "Verse layouts")).toBeTruthy()
+      expect(studio().textContent).toContain("Title slide keeps its own layout.")
       click(get("button", "Split with title"))
       expect(d().song?.layout).toBe("split-title")
+      expect(d().song?.chorusLayout).toBe(before)
       expect(get("button", "Split with title").getAttribute("aria-pressed")).toBe("true")
       // One undo step back to the layout before.
       click(get("button", "Undo"))
       expect(songDesignOf(d()).layout).not.toBe("split-title")
     })
 
-    it("keeps choruses on their layout with Include choruses off", () => {
+    it("turns Include choruses on and off again, and choruses follow while on", () => {
       click(get("button", "Layouts"))
-      const before = songDesignOf(d()).layout
       click(get("switch", "Include choruses"))
-      expect(document.querySelector("[data-testid=layout-scope]")!.textContent).toBe(
-        "Editing: verses in all hymns",
-      )
+      expect(scopeLine()).toBe("Editing: verses and choruses in all hymns")
+      expect(get("heading", "Verse and chorus layouts")).toBeTruthy()
       click(get("button", "Two columns"))
-      expect(d().song?.layout).toBe("two-columns")
-      expect(d().song?.chorusLayout).toBe(before)
+      expect(songDesignOf(d()).layout).toBe("two-columns")
+      expect(songDesignOf(d()).chorusLayout).toBeNull()
+      click(get("switch", "Include choruses"))
+      expect(scopeLine()).toBe("Editing: verses in all hymns")
+      click(get("button", "Centred"))
+      expect(songDesignOf(d()).layout).toBe("centred")
+      expect(songDesignOf(d()).chorusLayout).toBe("two-columns")
     })
 
     it("shows the fit, never below 24 pt", async () => {
@@ -386,9 +426,14 @@ describe("Song theme studio", () => {
       expect(fit.layout).toBe(400)
       expect(fit.size).toBeGreaterThanOrEqual(24)
       expect(fit.size).toBeLessThan(400)
-      expect(document.querySelector("[data-testid=fit-chip]")!.textContent).toBe(
-        `Layout 400 pt · Fitted to ${fit.size} pt`,
-      )
+      const chip = document.querySelector("[data-testid=fit-chip]")!
+      expect(chip.textContent).toBe(`Layout 400 pt · Fitted to ${fit.size} pt`)
+      // Outside the slide, in the row with the layout bar.
+      const row = document.querySelector("[data-testid=stage-toolbar-row]")!
+      expect(row.contains(chip)).toBe(true)
+      click(get("button", "Layouts"))
+      expect(row.contains(get("group", "Layout"))).toBe(true)
+      expect(get("group", "Slide").contains(chip)).toBe(false)
     })
   })
 
@@ -499,3 +544,190 @@ describe("Song theme studio", () => {
 function isChorus(): boolean {
   return useThemeUi.getState().samples[useThemeUi.getState().sample].verse.song?.kind === "chorus"
 }
+
+const GRACE: Song = {
+  id: 8,
+  number: 108,
+  title: "Amazing Grace",
+  collection: "SDA Hymnal",
+  hymnalSlug: "sda",
+  sections: [
+    {
+      position: 1,
+      label: "Verse 1",
+      kind: "verse",
+      text: "Amazing grace! how sweet the sound\nThat saved a wretch like me!\nI once was lost, but now am found,\nWas blind, but now I see.",
+    },
+    {
+      position: 2,
+      label: "Verse 2",
+      kind: "verse",
+      text: "'Twas grace that taught\nmy heart to fear",
+    },
+  ],
+}
+
+/** Six sections of four lines: 13 slides with a title slide and 2 lines a slide. */
+const LONG: Song = {
+  ...GRACE,
+  id: 9,
+  number: 633,
+  title: "When We All Get to Heaven",
+  sections: ["Verse 1", "Chorus", "Verse 2", "Verse 3", "Verse 4", "Verse 5"].map((label, i) => ({
+    position: i + 1,
+    label,
+    kind: label === "Chorus" ? "chorus" : "verse",
+    text: `${label} line one\n${label} line two\n${label} line three\n${label} line four`,
+  })),
+}
+
+describe("Song theme studio hymns and slides", () => {
+  it("picks a hymn from the list by keyboard, and focus goes back to the picker", async () => {
+    hymnal.songs = [HYMN, GRACE]
+    open()
+    await settle()
+    expect(hymnName()).toBe("Great Is Thy Faithfulness")
+    act(() => picker().focus())
+    click(picker())
+    await settle()
+    expect(themeUi.get().menuOpen).toBe(true)
+    const search = get("combobox", "Search hymns by number or title") as HTMLInputElement
+    expect(all("option", /./).map((o) => o.textContent)).toEqual([
+      "100Great Is Thy FaithfulnessSDA Hymnal",
+      "108Amazing GraceSDA Hymnal",
+    ])
+    // Search by number.
+    act(() => search.focus())
+    type(search, "108")
+    await settle()
+    expect(all("option", /./)).toHaveLength(1)
+    // Then by title, and move with the arrows.
+    type(search, "a")
+    await settle()
+    expect(all("option", /./)).toHaveLength(2)
+    key(search, "ArrowDown")
+    expect(search.getAttribute("aria-activedescendant")).toBe(all("option", /./)[1].id)
+    key(search, "Enter")
+    await settle()
+    expect(hymnName()).toBe("Amazing Grace")
+    expect(themeUi.get().hymn?.sample).toBe(false)
+    expect(slideNames()).toEqual(["Slide 1 · Verse 1", "Slide 2 · Verse 2"])
+    expect(all("listbox", "Hymns")).toHaveLength(0)
+    expect(document.activeElement).toBe(picker())
+    expect(themeUi.get().menuOpen).toBe(false)
+  })
+
+  it("closes the hymn list with Esc and keeps the hymn", async () => {
+    hymnal.songs = [HYMN, GRACE]
+    open()
+    await settle()
+    act(() => picker().focus())
+    click(picker())
+    await settle()
+    key(get("combobox", "Search hymns by number or title"), "Escape")
+    await settle()
+    expect(all("listbox", "Hymns")).toHaveLength(0)
+    expect(document.activeElement).toBe(picker())
+    expect(hymnName()).toBe("Great Is Thy Faithfulness")
+    // Esc in the list is the list's, so the studio stays open.
+    expect(studio()).toBeTruthy()
+  })
+
+  it("adds a title slide and splits long verses, and the output shows the same slides", async () => {
+    useSongStore.setState({ selectedSong: GRACE })
+    open()
+    await settle()
+    click(get("button", "Layouts"))
+    const settings = get("button", /^Slide settings/)
+    expect(settings.textContent).toContain("Title slide off · Footer on · No line limit")
+    click(settings)
+    click(get("switch", "Title slide"))
+    click(get("button", "2 lines"))
+    expect(get("button", /^Slide settings/).textContent).toContain(
+      "Title slide on · Footer on · 2 lines max",
+    )
+    expect(slideNames()).toEqual([
+      "Slide 1 · Title",
+      "Slide 2 · Verse 1a",
+      "Slide 3 · Verse 1b",
+      "Slide 4 · Verse 2",
+    ])
+    // The schedule, the Songs panel and the output build the same slides.
+    const output = songSlides(GRACE, undefined, d())
+    expect(output.map((s) => s.label)).toEqual(["Title", "Verse 1a", "Verse 1b", "Verse 2"])
+    const canvas = stageCanvas()
+    for (const i of [0, 2]) {
+      click(slideButtons()[i])
+      await frames()
+      expect(shownVerse()).toEqual(output[i].render)
+      expect(diff(pixels(canvas), outputRender(d(), output[i].render, canvas))).toBe(0)
+    }
+    // The title slide draws the number and title, not the words of a verse.
+    const verse1 = outputRender(d(), output[1].render, canvas)
+    expect(diff(outputRender(d(), output[0].render, canvas), verse1)).toBeGreaterThan(0)
+
+    // Undo puts today's slides back.
+    click(get("button", "Undo"))
+    click(get("button", "Undo"))
+    expect(slideNames()).toEqual(["Slide 1 · Verse 1", "Slide 2 · Verse 2"])
+  })
+
+  it("redraws only the thumbs whose slide changed, at most once a frame", async () => {
+    useSongStore.setState({ selectedSong: LONG })
+    open()
+    await settle()
+    const design = songDesignOf(d())
+    act(() =>
+      bs().updateDraft({
+        song: {
+          ...design,
+          titleSlide: true,
+          linesPerSlide: 2,
+          chorus: { text: { ...d().verseText }, effect: null, darkness: 30 },
+        },
+      }),
+    )
+    await settle()
+    await frames()
+    const total = slideButtons().length
+    expect(total).toBe(13)
+    const strip = get("group", "Slides")
+    let draws = 0
+    const real = HTMLCanvasElement.prototype.getContext
+    const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
+      this: HTMLCanvasElement,
+      ...args: unknown[]
+    ) {
+      if (strip.contains(this)) draws++
+      return (real as (...a: unknown[]) => RenderingContext | null).apply(this, args)
+    } as typeof real)
+    try {
+      // A chorus darkness slider, dragged through ten values in one frame.
+      for (let v = 31; v <= 40; v++)
+        act(() =>
+          bs().updateDraft({
+            song: { ...songDesignOf(d()), chorus: { ...songDesignOf(d()).chorus!, darkness: v } },
+          }),
+        )
+      await frames()
+      // Only Chorus a and Chorus b redraw, once each.
+      expect(draws).toBe(2)
+
+      draws = 0
+      // A verse colour slider: the chorus is styled apart, so it stays.
+      for (const c of ["#fefefe", "#fdfdfd", "#fcfcfc"])
+        act(() => bs().updateDraft({ verseText: { ...d().verseText, color: c } }))
+      await frames()
+      expect(draws).toBe(total - 2)
+
+      draws = 0
+      // Picking a layer or a slide draws no thumb.
+      act(() => themeUi.set({ sel: "verse" }))
+      click(slideButtons()[5])
+      await frames()
+      expect(draws).toBe(0)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})

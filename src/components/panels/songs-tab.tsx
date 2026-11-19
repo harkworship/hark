@@ -13,12 +13,14 @@ import {
 } from "@/components/ui/select"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
+import type { ScheduleSlide } from "@/types/schedule"
 import { visibleHymnals } from "@/lib/hymnal-visibility"
 import { useSongs } from "@/hooks/use-songs"
 import { useSongStore } from "@/stores/song-store"
 import { useScheduleStore, scheduleActions, useLiveOnAir } from "@/stores"
 import { ManageHymnalsDialog } from "@/components/panels/manage-hymnals-dialog"
-import { pairSections } from "@/lib/hymn-pairing"
+import { useBroadcastStore } from "@/stores/broadcast-store"
+import { songSlides } from "@/stores/schedule-store"
 
 /** Select value for "All hymnals". Radix Select doesn't allow an empty string. */
 const ALL_HYMNALS = "__all"
@@ -52,14 +54,15 @@ export function SongsTab() {
       ? liveSlideIndex
       : -1
 
-  // Which sibling stanza goes with each primary stanza. It calls the same
-  // function with the same inputs as the projection, so the two always agree.
-  const paired = useMemo(
+  // The song's slides, built by the same function as the output with the same
+  // inputs, so a click cues the slide it shows and the language modes agree.
+  const songTheme = useBroadcastStore((s) => s.themes.find((t) => t.id === s.songThemeId))
+  const slides = useMemo(
     () =>
-      selectedSong && familySibling
-        ? pairSections(selectedSong.sections, familySibling.sections)
-        : null,
-    [selectedSong, familySibling],
+      selectedSong
+        ? songSlides(selectedSong, { displayMode, sibling: familySibling }, songTheme)
+        : [],
+    [selectedSong, familySibling, displayMode, songTheme],
   )
 
   // On first open, load the hymnal list, which also fixes up the selection, then browse.
@@ -242,9 +245,9 @@ export function SongsTab() {
           </div>
 
           <div className="flex flex-col gap-2 p-2">
-            {selectedSong.sections.map((section, idx) => (
+            {slides.map((slide, idx) => (
               <button
-                key={idx}
+                key={slide.id}
                 onClick={() => present(idx)}
                 onDoubleClick={() => {
                   present(idx)
@@ -261,7 +264,7 @@ export function SongsTab() {
               >
                 <div className="flex items-center justify-between">
                   <span className="text-[0.625rem] font-medium tracking-wider text-muted-foreground uppercase">
-                    {section.label}
+                    {slide.label}
                   </span>
                   {idx === liveSectionIndex ? (
                     <span className="text-[0.625rem] font-semibold tracking-wider text-live uppercase">
@@ -275,37 +278,7 @@ export function SongsTab() {
                     )
                   )}
                 </div>
-                {(() => {
-                  const sibling = paired?.[idx]?.paired ?? null
-                  // In secondary mode the panel shows the sibling's words, which is
-                  // what projects. Stanzas without a counterpart show the primary text.
-                  if (displayMode === "secondary" && sibling) {
-                    return (
-                      <p className="text-sm leading-relaxed whitespace-pre-line text-foreground/80">
-                        {sibling.text}
-                      </p>
-                    )
-                  }
-                  // In both mode the languages sit side by side with the primary on
-                  // the left, like the projection's columns.
-                  if (displayMode === "both" && sibling) {
-                    return (
-                      <div className="grid grid-cols-2 gap-3">
-                        <p className="text-sm leading-relaxed whitespace-pre-line text-foreground/80">
-                          {section.text}
-                        </p>
-                        <p className="text-sm leading-relaxed whitespace-pre-line text-foreground/80">
-                          {sibling.text}
-                        </p>
-                      </div>
-                    )
-                  }
-                  return (
-                    <p className="text-sm leading-relaxed whitespace-pre-line text-foreground/80">
-                      {section.text}
-                    </p>
-                  )
-                })()}
+                <SlideWords slide={slide} />
               </button>
             ))}
           </div>
@@ -376,5 +349,37 @@ export function SongsTab() {
         </div>
       )}
     </div>
+  )
+}
+
+/** A slide's words in the Songs panel, laid out like the projection. */
+function SlideWords({ slide }: { slide: ScheduleSlide }) {
+  const info = slide.render.song
+  const text = (segs: { text: string }[]) => segs.map((x) => x.text).join("\n")
+  if (info?.kind === "title") {
+    return (
+      <p className="text-sm leading-relaxed text-foreground/80">
+        {info.number != null ? `Hymn ${info.number} · ` : ""}
+        {info.title}
+      </p>
+    )
+  }
+  // In both mode the languages sit side by side with the primary on the left.
+  if (slide.render.secondary) {
+    return (
+      <div className="grid grid-cols-2 gap-3">
+        <p className="text-sm leading-relaxed whitespace-pre-line text-foreground/80">
+          {text(slide.render.segments)}
+        </p>
+        <p className="text-sm leading-relaxed whitespace-pre-line text-foreground/80">
+          {text(slide.render.secondary.segments)}
+        </p>
+      </div>
+    )
+  }
+  return (
+    <p className="text-sm leading-relaxed whitespace-pre-line text-foreground/80">
+      {text(slide.render.segments)}
+    </p>
   )
 }

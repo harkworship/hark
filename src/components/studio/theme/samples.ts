@@ -8,6 +8,8 @@ export interface Sample {
   /** The switcher label. */
   chip: string
   verse: VerseRenderData
+  /** On a hymn slide, the section it shows part of. -1 is the title slide. */
+  section?: number
 }
 
 export const SAMPLES: Sample[] = [

@@ -362,6 +362,19 @@ function songItem(song: Song, opts?: CueSongOpts): SongScheduleItem {
   }
 }
 
+/**
+ * The slides an open song cues, in the order Next steps through them. The
+ * Songs panel lists these, so a click cues the slide it shows. Without a
+ * theme, the active song theme decides the title slide and line splits.
+ */
+export function songSlides(
+  song: Song,
+  opts?: SongDisplayOpts,
+  theme: BroadcastTheme | null | undefined = songTheme(),
+): ScheduleSlide[] {
+  return slidesForItem(songItem(song, opts), undefined, theme)
+}
+
 function mediaItem(media: MediaItem): MediaScheduleItem {
   return {
     kind: "media",
@@ -406,6 +419,20 @@ function themeKindOf(item: ScheduleItem): "scripture" | "song" | null {
 function scriptureTheme(): BroadcastTheme | undefined {
   const bs = useBroadcastStore.getState()
   return bs.themes.find((t) => t.id === bs.scriptureThemeId)
+}
+
+/** The active song default theme. Its slide settings decide a hymn's slides. */
+function songTheme(): BroadcastTheme | undefined {
+  const bs = useBroadcastStore.getState()
+  return bs.themes.find((t) => t.id === bs.songThemeId)
+}
+
+/**
+ * An item's slides as they air now, with the scripture theme's reflow and the
+ * song theme's title slide and line splits.
+ */
+export function itemSlides(item: ScheduleItem): ScheduleSlide[] {
+  return slidesForItem(currentItem(item), scriptureTheme(), songTheme())
 }
 
 /**
@@ -483,7 +510,7 @@ export function startDeckFollow(): () => void {
 
 /** Slides of an item as it airs now. */
 function liveSlidesOf(item: ScheduleItem) {
-  return slidesForItem(currentItem(item), scriptureTheme())
+  return itemSlides(item)
 }
 
 /**
@@ -517,7 +544,7 @@ function sayNothingToShow(item: ScheduleItem, slides: unknown[]): void {
 /** Cue an item's slide into Preview on single click. Nothing airs. */
 function cueItem(scheduled: ScheduleItem, index: number): void {
   const item = currentItem(scheduled)
-  const slides = slidesForItem(item, scriptureTheme())
+  const slides = slidesForItem(item, scriptureTheme(), songTheme())
   sayNothingToShow(item, slides)
   const slide = slides[index]
   useScheduleStore.getState().setCued(item, index)
@@ -534,7 +561,7 @@ function cueItem(scheduled: ScheduleItem, index: number): void {
 /** Move the live program to a slide of the live item. The strip and ↑/↓ keys use this. */
 function liveGoto(scheduled: ScheduleItem, index: number): void {
   const item = currentItem(scheduled)
-  const slides = slidesForItem(item, scriptureTheme())
+  const slides = slidesForItem(item, scriptureTheme(), songTheme())
   sayNothingToShow(item, slides)
   const slide = slides[index]
   if (!slide) return

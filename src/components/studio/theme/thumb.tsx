@@ -71,21 +71,29 @@ export function ThemeThumb({
   )
 }
 
+function sameDeps(a: unknown[], b: unknown[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i])
+}
+
 /**
  * A slide drawn with whatever theme `current` gives, kept up to date by
  * `subscribe`. It redraws on the next frame after a change, without a React
- * render, so a slider drag doesn't re-render the page strip.
+ * render, so a slider drag doesn't re-render the page strip. With `depsOf`,
+ * it redraws only when something the slide draws changed. Pass a function
+ * that stays the same between renders.
  */
 export function LiveThumb({
   verse,
   width,
   current,
   subscribe,
+  depsOf,
 }: {
   verse: VerseRenderData
   width: number
   current: () => BroadcastTheme | null
   subscribe: (onChange: () => void) => () => void
+  depsOf?: (theme: BroadcastTheme, verse: VerseRenderData) => unknown[]
 }) {
   const height = Math.round((width * 9) / 16)
   const ref = useCallback(
@@ -93,11 +101,13 @@ export function LiveThumb({
       if (!canvas) return
       let frame = 0
       let drawn: BroadcastTheme | null = null
+      let deps: unknown[] | null = null
       const draw = () => {
         frame = 0
         const theme = current()
         if (!theme) return
         drawn = theme
+        deps = depsOf ? depsOf(theme, verse) : null
         const ctx = sizeCanvas(canvas, width, height)
         if (!ctx) return
         if (theme.background.type === "video") {
@@ -113,7 +123,13 @@ export function LiveThumb({
         if (!frame) frame = requestAnimationFrame(draw)
       }
       const onChange = () => {
-        if (current() !== drawn) later()
+        const theme = current()
+        if (theme === drawn) return
+        if (theme && deps && depsOf && sameDeps(depsOf(theme, verse), deps)) {
+          drawn = theme
+          return
+        }
+        later()
       }
       draw()
       const first = current()
@@ -127,7 +143,7 @@ export function LiveThumb({
         if (frame) cancelAnimationFrame(frame)
       }
     },
-    [verse, width, height, current, subscribe],
+    [verse, width, height, current, subscribe, depsOf],
   )
   return <canvas ref={ref} aria-hidden style={{ width, height, display: "block" }} />
 }

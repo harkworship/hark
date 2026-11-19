@@ -55,15 +55,23 @@ export function songDesignOf(theme: BroadcastTheme): ThemeSongDesign {
   return defaultSongDesign(theme)
 }
 
+/**
+ * The song look a theme starts with. Choruses start on their own layout, the
+ * same one as verses, so a layout picked in the designer changes verses only
+ * until Include choruses is turned on.
+ */
 export function defaultSongDesign(theme: BroadcastTheme): ThemeSongDesign {
+  const layout = theme.layout.anchor.startsWith("bottom") ? "lower-third" : "centred"
   return {
-    layout: theme.layout.anchor.startsWith("bottom") ? "lower-third" : "centred",
-    chorusLayout: null,
+    layout,
+    chorusLayout: layout,
     autoFit: true,
     footer: true,
     verseTag: false,
     chorusTag: false,
     chorus: null,
+    titleSlide: false,
+    linesPerSlide: null,
   }
 }
 
@@ -105,6 +113,36 @@ export function songSlideTheme(
             },
           },
   }
+}
+
+/** Theme fields that never change how a slide draws. */
+const NOT_DRAWN = new Set(["id", "name", "builtin", "pinned", "createdAt", "updatedAt"])
+
+/**
+ * What a hymn slide's picture depends on, as a list to compare item by item.
+ * A chorus styled apart ignores the verse text and effect. A verse or the
+ * title slide ignores the chorus style and layout. So a slider on one leaves
+ * the other's thumbs alone.
+ */
+export function slideDeps(theme: BroadcastTheme, verse: VerseRenderData | null): unknown[] {
+  const chorus = isChorusSlide(verse)
+  const design = theme.song
+  const ownStyle = chorus && !!design?.chorus
+  const out: unknown[] = []
+  const t = theme as unknown as Record<string, unknown>
+  for (const k of Object.keys(t).sort()) {
+    if (NOT_DRAWN.has(k) || k === "song") continue
+    if (ownStyle && (k === "verseText" || k === "textEffect")) continue
+    out.push(k, t[k])
+  }
+  if (design) {
+    const d = design as unknown as Record<string, unknown>
+    for (const k of Object.keys(d).sort()) {
+      if (!chorus && (k === "chorus" || k === "chorusLayout")) continue
+      out.push(k, d[k])
+    }
+  }
+  return out
 }
 
 // Letter case
@@ -313,6 +351,12 @@ function bool(v: unknown, fallback: boolean): boolean {
   return typeof v === "boolean" ? v : fallback
 }
 
+/** A whole number of lines from 1 to 12, or null for no limit. */
+function lineLimit(v: unknown): number | null {
+  if (typeof v !== "number" || !Number.isFinite(v)) return null
+  return Math.min(12, Math.max(1, Math.round(v)))
+}
+
 function layoutId(v: unknown): SongLayoutId | null {
   return typeof v === "string" && LAYOUT_IDS.has(v) ? (v as SongLayoutId) : null
 }
@@ -350,5 +394,7 @@ export function normalizeSongDesign(
     verseTag: bool(v.verseTag, d.verseTag),
     chorusTag: bool(v.chorusTag, d.chorusTag),
     chorus,
+    titleSlide: bool(v.titleSlide, d.titleSlide),
+    linesPerSlide: lineLimit(v.linesPerSlide),
   }
 }

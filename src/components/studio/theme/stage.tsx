@@ -5,7 +5,12 @@
  * redraws from store subscriptions, so drags and sliders never re-render React
  * here.
  */
-import { useCallback, useState, type PointerEvent as ReactPointerEvent } from "react"
+import {
+  useCallback,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react"
 import type { BroadcastTheme, ThemeBackgroundFocus } from "@/types/broadcast"
 import { useBroadcastStore } from "@/stores"
 import {
@@ -46,6 +51,8 @@ import {
 
 /** Space around the slide inside the stage. */
 const PAD = 32
+/** The toolbar row over the slide in the Song designer, with its gap. */
+const TOOLBAR_ROW = 64
 
 const ROLE_NAMES: Record<string, string> = {
   verse: "Verse text",
@@ -661,8 +668,9 @@ function PageKeys(e: React.KeyboardEvent<HTMLDivElement>) {
 }
 
 /**
- * "Layout 40 pt · Fitted to 36 pt", above the slide's top-right corner, when
- * a hymn slide's words shrank to fit. Amber when even 24 pt runs over.
+ * "Layout 40 pt · Fitted to 36 pt", above the slide's top-right corner and
+ * level with the toolbar, when a hymn slide's words shrank to fit. Amber when
+ * even 24 pt runs over.
  */
 function FitChip() {
   const fit = useThemeUi((s) => (s.mode === "song" ? s.fit : null))
@@ -673,7 +681,7 @@ function FitChip() {
       role="status"
       data-testid="fit-chip"
       className={cn(
-        "absolute right-0 bottom-full mb-1 rounded-chip bg-ink/85 px-2.5 py-0.5 text-[13px] font-medium whitespace-nowrap text-white",
+        "ml-auto shrink-0 rounded-chip bg-ink/85 px-2.5 py-0.5 text-[13px] font-medium whitespace-nowrap text-white",
         fit?.overflow && "bg-warning text-ink",
       )}
     >
@@ -682,7 +690,12 @@ function FitChip() {
   )
 }
 
-export function ThemeStage() {
+/**
+ * The slide on the stage. A `toolbar` sits in a row above the slide, from its
+ * left edge, with the fit chip at the row's right.
+ */
+export function ThemeStage({ toolbar }: { toolbar?: ReactNode } = {}) {
+  const row = toolbar ? TOOLBAR_ROW : 0
   const zoom = useThemeUi((s) => s.zoom)
   const edgeGuide = useThemeUi((s) => s.edgeGuide)
   const bgPicked = useThemeUi((s) => s.sel === "background")
@@ -698,7 +711,7 @@ export function ThemeStage() {
       const ro = new ResizeObserver(([entry]) => {
         const { width, height } = entry.contentRect
         setSize({ w: width, h: height })
-        const fit = Math.min((width - PAD * 2) / resW, (height - PAD * 2) / resH)
+        const fit = Math.min((width - PAD * 2) / resW, (height - PAD * 2 - row) / resH)
         if (fit > 0) themeUi.set({ fitScale: fit })
       })
       ro.observe(node)
@@ -716,11 +729,13 @@ export function ThemeStage() {
         node.removeEventListener("wheel", onWheel)
       }
     },
-    [resW, resH],
+    [resW, resH, row],
   )
 
   const fit =
-    size.w > 0 ? Math.max(0.05, Math.min((size.w - PAD * 2) / resW, (size.h - PAD * 2) / resH)) : 0
+    size.w > 0
+      ? Math.max(0.05, Math.min((size.w - PAD * 2) / resW, (size.h - PAD * 2 - row) / resH))
+      : 0
   const k = zoom ?? fit
   const pageW = Math.round(resW * k)
   const pageH = Math.round(resH * k)
@@ -739,15 +754,28 @@ export function ThemeStage() {
           minWidth: "100%",
           minHeight: "100%",
           width: pageW + PAD * 2,
-          height: pageH + PAD * 2,
+          height: pageH + PAD * 2 + row,
         }}
         onPointerDown={(e) => {
           if (e.target === e.currentTarget) themeUi.set({ sel: null })
         }}
       >
         {k > 0 && (
-          <div className="relative shrink-0">
-            <FitChip />
+          <div className="relative flex shrink-0 flex-col items-start">
+            {toolbar ? (
+              <div
+                data-testid="stage-toolbar-row"
+                className="flex h-14 w-max items-center gap-3"
+                style={{ minWidth: pageW, marginBottom: TOOLBAR_ROW - 56 }}
+              >
+                {toolbar}
+                <FitChip />
+              </div>
+            ) : (
+              <span className="absolute right-0 bottom-full mb-1 flex">
+                <FitChip />
+              </span>
+            )}
             <div
               role="group"
               aria-label="Slide"

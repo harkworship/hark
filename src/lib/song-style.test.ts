@@ -215,14 +215,18 @@ describe("saved themes", () => {
     delete old.song
     const t = normalizeTheme(old)
     expect(t.song).toBeUndefined()
+    // Choruses start on the verse layout, so Include choruses starts off.
+    // No title slide and no line limit keep today's slides.
     expect(songDesignOf(t)).toEqual({
       layout: "centred",
-      chorusLayout: null,
+      chorusLayout: "centred",
       autoFit: true,
       footer: true,
       verseTag: false,
       chorusTag: false,
       chorus: null,
+      titleSlide: false,
+      linesPerSlide: null,
     })
   })
 

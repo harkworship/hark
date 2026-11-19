@@ -1,0 +1,230 @@
+import { describe, expect, it } from "vitest"
+import type { BroadcastTheme } from "@/types/broadcast"
+import type { SongSection, SongSummary } from "@/types/song"
+import type { SongScheduleItem } from "@/types/schedule"
+import { BUILTIN_THEMES } from "./builtin-themes"
+import { normalizeTheme } from "./theme-normalize"
+import { slidesForItem } from "./schedule-slides"
+import { slideDeps, songDesignOf } from "./song-style"
+import {
+  buildSongSlides,
+  chunkLines,
+  partLabel,
+  PLAIN_RULES,
+  slideOfSection,
+  slideSettingsLine,
+  songSlideRules,
+} from "./song-slides"
+
+const SONG: SongSummary = {
+  id: 633,
+  number: 633,
+  title: "When We All Get to Heaven",
+  collection: "SDA Hymnal",
+  hymnalSlug: "sda",
+}
+
+const SECTIONS: SongSection[] = [
+  {
+    position: 1,
+    label: "Verse 1",
+    kind: "verse",
+    text: "Sing the wondrous love of Jesus,\nSing His mercy and His grace;\nIn the mansions bright and blessed\nHe'll prepare for us a place.",
+  },
+  {
+    position: 2,
+    label: "Chorus",
+    kind: "chorus",
+    text: "When we all get to heaven,\nWhat a day of rejoicing that will be!\nWhen we all see Jesus,\nWe'll sing and shout the victory!",
+  },
+  { position: 3, label: "Verse 2", kind: "verse", text: "While we walk the pilgrim pathway,\n" },
+]
+
+const src = { song: SONG, sections: SECTIONS, id: "h" }
+const labels = (rules: Parameters<typeof buildSongSlides>[1]) =>
+  buildSongSlides(src, rules).map((s) => s.label)
+
+describe("buildSongSlides", () => {
+  it("keeps one slide per section with no title slide and no limit", () => {
+    const slides = buildSongSlides(src, PLAIN_RULES)
+    expect(slides.map((s) => s.label)).toEqual(["Verse 1", "Chorus", "Verse 2"])
+    expect(slides.map((s) => s.id)).toEqual(["h:0", "h:1", "h:2"])
+    expect(slides.map((s) => s.section)).toEqual([0, 1, 2])
+    expect(slides[0].render.segments.map((g) => g.text).join("\n")).toContain("He'll prepare")
+  })
+
+  it("puts a title slide first, with the number and title", () => {
+    const slides = buildSongSlides(src, { titleSlide: true, linesPerSlide: null })
+    expect(slides.map((s) => s.label)).toEqual(["Title", "Verse 1", "Chorus", "Verse 2"])
+    const title = slides[0]
+    expect(title.id).toBe("h:title")
+    expect(title.section).toBe(-1)
+    expect(title.render.segments).toEqual([])
+    expect(title.render.song).toMatchObject({
+      kind: "title",
+      title: "When We All Get to Heaven",
+      number: 633,
+    })
+  })
+
+  it("splits long sections at line breaks, choruses too", () => {
+    const slides = buildSongSlides(src, { titleSlide: false, linesPerSlide: 2 })
+    expect(slides.map((s) => s.label)).toEqual([
+      "Verse 1a",
+      "Verse 1b",
+      "Chorus a",
+      "Chorus b",
+      "Verse 2",
+    ])
+    const text = (i: number) => slides[i].render.segments.map((g) => g.text).join("\n")
+    expect(text(0)).toBe("Sing the wondrous love of Jesus,\nSing His mercy and His grace;")
+    expect(text(1)).toBe("In the mansions bright and blessed\nHe'll prepare for us a place.")
+    expect(text(3)).toBe("When we all see Jesus,\nWe'll sing and shout the victory!")
+    // Split parts keep the chorus kind, so they draw with the chorus style.
+    expect(slides[2].render.song?.kind).toBe("chorus")
+    expect(slides[3].render.song?.label).toBe("Chorus b")
+    expect(slides.map((s) => s.section)).toEqual([0, 0, 1, 1, 2])
+    // A trailing blank line makes no extra slide.
+    expect(slides).toHaveLength(5)
+    expect(text(4).trim()).toBe("While we walk the pilgrim pathway,")
+  })
+
+  it("keeps sections whole under a limit they fit, and with no limit", () => {
+    expect(labels({ titleSlide: false, linesPerSlide: 4 })).toEqual([
+      "Verse 1",
+      "Chorus",
+      "Verse 2",
+    ])
+    expect(labels({ titleSlide: true, linesPerSlide: null })).toHaveLength(4)
+  })
+
+  it("balances the parts, earlier ones taking the extra line", () => {
+    expect(chunkLines(["a", "b", "c", "d", "e"], 3)).toEqual([["a", "b"], ["c", "d"], ["e"]])
+    expect(chunkLines(["a", "b", "c", "d", "e", "f"], 2)).toEqual([
+      ["a", "b", "c"],
+      ["d", "e", "f"],
+    ])
+    expect(partLabel("Verse 1", 1)).toBe("Verse 1b")
+    expect(partLabel("Refrain", 0)).toBe("Refrain a")
+  })
+
+  it("splits the paired language into the same number of parts", () => {
+    const twi: SongSection[] = SECTIONS.map((s) => ({ ...s, text: s.text.toUpperCase() }))
+    const slides = buildSongSlides(
+      { ...src, mode: "both", paired: twi },
+      { titleSlide: false, linesPerSlide: 2 },
+    )
+    expect(slides).toHaveLength(5)
+    const words = JSON.stringify(slides[1].render)
+    expect(words).toContain("IN THE MANSIONS BRIGHT AND BLESSED")
+    expect(words).not.toContain("SING HIS MERCY")
+  })
+
+  it("finds the first slide of a section", () => {
+    const slides = buildSongSlides(src, { titleSlide: true, linesPerSlide: 2 })
+    expect(slideOfSection(slides, 1)).toBe(3)
+    expect(slideOfSection(slides, 9)).toBe(0)
+  })
+})
+
+describe("slide settings", () => {
+  it("reads the line under Slide settings", () => {
+    expect(slideSettingsLine(true, true, 2)).toBe("Title slide on · Footer on · 2 lines max")
+    expect(slideSettingsLine(false, false, null)).toBe(
+      "Title slide off · Footer off · No line limit",
+    )
+  })
+
+  it("gives a theme saved before the settings today's slide count", () => {
+    const old = JSON.parse(JSON.stringify(BUILTIN_THEMES[1])) as BroadcastTheme
+    // Saved by the first Song designer: a song look without the slide settings.
+    old.song = { ...songDesignOf(old) }
+    delete (old.song as Partial<typeof old.song>).titleSlide
+    delete (old.song as Partial<typeof old.song>).linesPerSlide
+    const loaded = normalizeTheme(old)
+    expect(songSlideRules(loaded)).toEqual(PLAIN_RULES)
+    const none = JSON.parse(JSON.stringify(BUILTIN_THEMES[1])) as BroadcastTheme
+    delete none.song
+    expect(songSlideRules(normalizeTheme(none))).toEqual(PLAIN_RULES)
+    expect(buildSongSlides(src, songSlideRules(loaded))).toHaveLength(SECTIONS.length)
+  })
+
+  it("keeps a line limit within reason when a theme loads", () => {
+    const t = JSON.parse(JSON.stringify(BUILTIN_THEMES[1])) as BroadcastTheme
+    t.song = { ...songDesignOf(t), titleSlide: true, linesPerSlide: 2 }
+    expect(songSlideRules(normalizeTheme(t))).toEqual({ titleSlide: true, linesPerSlide: 2 })
+    t.song = { ...songDesignOf(t), linesPerSlide: 900 }
+    expect(songSlideRules(normalizeTheme(t)).linesPerSlide).toBe(12)
+  })
+})
+
+describe("the schedule uses the same slides", () => {
+  const item: SongScheduleItem = {
+    id: "s1",
+    kind: "song",
+    source: "manual",
+    confidence: 1,
+    addedAt: 0,
+    songId: SONG.id,
+    hymnalSlug: "sda",
+    number: SONG.number,
+    title: SONG.title,
+    sections: SECTIONS,
+  }
+
+  it("builds a hymn item's slides from the song theme's rules", () => {
+    const theme: BroadcastTheme = {
+      ...BUILTIN_THEMES[1],
+      song: { ...songDesignOf(BUILTIN_THEMES[1]), titleSlide: true, linesPerSlide: 2 },
+    }
+    const slides = slidesForItem(item, undefined, theme)
+    const built = buildSongSlides(
+      { song: SONG, sections: SECTIONS, id: "s1" },
+      songSlideRules(theme),
+    )
+    expect(slides.map((s) => s.id)).toEqual(built.map((s) => s.id))
+    expect(slides.map((s) => s.label)).toEqual([
+      "Title",
+      "Verse 1a",
+      "Verse 1b",
+      "Chorus a",
+      "Chorus b",
+      "Verse 2",
+    ])
+    // With no song theme, today's slides.
+    expect(slidesForItem(item).map((s) => s.label)).toEqual(["Verse 1", "Chorus", "Verse 2"])
+  })
+})
+
+describe("slideDeps", () => {
+  const theme: BroadcastTheme = {
+    ...BUILTIN_THEMES[1],
+    song: {
+      ...songDesignOf(BUILTIN_THEMES[1]),
+      chorus: { text: { ...BUILTIN_THEMES[1].verseText }, effect: null, darkness: 40 },
+    },
+  }
+  const [verse, chorus] = buildSongSlides(src, PLAIN_RULES).map((s) => s.render)
+  const same = (a: unknown[], b: unknown[]) =>
+    a.length === b.length && a.every((v, i) => Object.is(v, b[i]))
+
+  it("leaves verse slides alone when only the chorus style changes", () => {
+    const next: BroadcastTheme = {
+      ...theme,
+      song: { ...theme.song!, chorus: { ...theme.song!.chorus!, darkness: 60 } },
+    }
+    expect(same(slideDeps(theme, verse), slideDeps(next, verse))).toBe(true)
+    expect(same(slideDeps(theme, chorus), slideDeps(next, chorus))).toBe(false)
+  })
+
+  it("leaves a chorus styled apart alone when the verse text changes", () => {
+    const next = { ...theme, verseText: { ...theme.verseText, color: "#ff0000" } }
+    expect(same(slideDeps(theme, chorus), slideDeps(next, chorus))).toBe(true)
+    expect(same(slideDeps(theme, verse), slideDeps(next, verse))).toBe(false)
+  })
+
+  it("ignores the name and the save time", () => {
+    const next = { ...theme, name: "Other", updatedAt: theme.updatedAt + 1 }
+    expect(same(slideDeps(theme, verse), slideDeps(next, verse))).toBe(true)
+  })
+})

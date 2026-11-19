@@ -36,7 +36,8 @@ import { songDesignOf, type SongLetterCase } from "@/lib/song-style"
 import { documentColours } from "../colour"
 import { applyLook, applySongLook, type Look } from "./looks"
 import { chorusOnShow, sampleOf, themeUi } from "./studio-ui"
-import { firstSlide, hymnSlides, SAMPLE_HYMN, SAMPLE_SLIDES } from "./hymn"
+import { firstSlide, hymnSlides, SAMPLE_HYMN } from "./hymn"
+import { songSlideRules } from "@/lib/song-slides"
 
 const bs = () => useBroadcastStore.getState()
 
@@ -657,12 +658,32 @@ export function showPart(chorus: boolean): boolean {
 export function showHymn(song: Song | null): void {
   const sample = !song || !song.sections.length
   const s = sample ? SAMPLE_HYMN : song
+  const samples = hymnSlides(s, sample, songSlideRules(draft()))
   themeUi.set({
-    samples: sample ? SAMPLE_SLIDES : hymnSlides(s),
-    hymn: { title: s.title, number: s.number, sample },
-    sample: 0,
-    readability: s.sections.map(() => null),
+    samples,
+    hymn: { title: s.title, number: s.number, sample, song: s },
+    // The first verse, not the title slide: that is what most edits are for.
+    sample: Math.max(0, firstSlide(samples, false)),
+    readability: samples.map(() => null),
     fit: null,
   })
   scheduleMeasure(0)
+}
+
+/**
+ * Build the hymn's slides again after the slide settings changed. The stage
+ * stays on the same section, or the title slide when it was on that.
+ */
+export function rebuildHymn(): void {
+  const { hymn, samples, sample } = themeUi.get()
+  if (!hymn) return
+  const next = hymnSlides(hymn.song, hymn.sample, songSlideRules(draft()))
+  const was = samples[sample]
+  const same = next.findIndex((s) => s.id === was?.id)
+  const section = next.findIndex((s) => s.section === was?.section)
+  themeUi.set({
+    samples: next,
+    sample: Math.max(0, same >= 0 ? same : section),
+    readability: next.map(() => null),
+  })
 }

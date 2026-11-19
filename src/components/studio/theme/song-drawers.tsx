@@ -24,6 +24,8 @@ import { useBroadcastStore } from "@/stores"
 import { useBrandStore } from "@/stores/brand-store"
 import { pickThemeBackgroundImage } from "@/lib/theme-designer-files"
 import { makeEffect } from "@/lib/text-effects"
+import { bilingualRenderData } from "@/lib/hymn-pairing"
+import { LINES_PER_SLIDE, slideSettingsLine } from "@/lib/song-slides"
 import {
   fitChip,
   LETTER_CASES,
@@ -41,7 +43,7 @@ import { chorusOnShow, themeUi, useThemeUi } from "./studio-ui"
 import { FONT_PAIRS } from "./fonts"
 import { ThemeThumb } from "./thumb"
 import { RoleRow } from "./role-row"
-import { firstSlide } from "./hymn"
+import { firstSlide, SAMPLE_HYMN } from "./hymn"
 import {
   addLabel,
   edit,
@@ -140,6 +142,34 @@ function lookOf(t: BroadcastTheme): BroadcastTheme {
   return t
 }
 
+/** The words every layout tile shows, short enough to read at tile size. */
+const TILE_LINE = "Sing the wondrous love of Jesus,"
+const TILE_HYMN = { ...SAMPLE_HYMN, sections: [] }
+const tileVerse = (lines: string) =>
+  bilingualRenderData(
+    TILE_HYMN,
+    { position: 1, label: "Verse 1", kind: "verse", text: lines },
+    "primary",
+    null,
+  )
+const TILE_ONE = tileVerse(TILE_LINE)
+const TILE_TWO = tileVerse(`${TILE_LINE}\nIn the mansions bright and blessed`)
+
+/**
+ * A layout tile's theme: the look with big words on a dark patch, so the
+ * line reads at tile size. The words shrink to fit their box.
+ */
+function tileTheme(t: BroadcastTheme): BroadcastTheme {
+  return {
+    ...t,
+    verseText: { ...t.verseText, fontSize: 150 },
+    textBox: t.textBox.enabled
+      ? { ...t.textBox, opacity: Math.max(t.textBox.opacity, 0.45) }
+      : { enabled: true, color: "#000000", opacity: 0.45, borderRadius: 24, padding: 36 },
+    song: { ...songDesignOf(t), autoFit: true },
+  }
+}
+
 function LayoutTile({
   id,
   name,
@@ -151,8 +181,7 @@ function LayoutTile({
   look: BroadcastTheme
   on: boolean
 }) {
-  const verse = useThemeUi((s) => s.samples[Math.max(0, firstSlide(s.samples, false))].verse)
-  const theme = useMemo(() => withSongLayout(look, id), [look, id])
+  const theme = useMemo(() => tileTheme(withSongLayout(look, id)), [look, id])
   const key = `layout:${id}`
   return (
     <button
@@ -176,7 +205,7 @@ function LayoutTile({
           on && "ring-2 ring-chalk group-hover:ring-2 group-hover:ring-chalk",
         )}
       >
-        <ThemeThumb theme={theme} verse={verse} width={136} />
+        <ThemeThumb theme={theme} verse={id === "two-columns" ? TILE_TWO : TILE_ONE} width={136} />
       </span>
       <span className={cn("text-[14px] leading-5 text-text-2", on && "font-semibold text-text")}>
         {name}
@@ -198,15 +227,16 @@ export function LayoutsDrawer() {
   const autoFit = useSong("autoFit")
   const footer = useSong("footer")
   const chorusLayout = useSong("chorusLayout")
+  const titleSlide = useSong("titleSlide")
+  const linesPerSlide = useSong("linesPerSlide")
   const fit = useThemeUi((s) => s.fit)
   const edgeGuide = useThemeUi((s) => s.edgeGuide)
   const [settings, setSettings] = useState(false)
   if (!look || !layout) return null
-  const summary = [`Footer ${footer ? "on" : "off"}`, `Edge guide ${edgeGuide ? "on" : "off"}`]
   return (
     <>
       <Section title={chorusLayout === null ? "Verse and chorus layouts" : "Verse layouts"}>
-        <p className="mb-3 text-[13px] text-text-2">{scopeLine(chorusLayout === null)}</p>
+        <p className="mb-3 text-[13px] text-text-2">Title slide keeps its own layout.</p>
         <div className="grid grid-cols-2 gap-x-3 gap-y-4" role="group" aria-label="Layouts">
           {SONG_LAYOUTS.map((l) => (
             <LayoutTile key={l.id} id={l.id} name={l.name} look={look} on={l.id === layout} />
@@ -241,7 +271,9 @@ export function LayoutsDrawer() {
       >
         <span className="flex flex-1 flex-col">
           <span className="text-[14px] font-semibold text-text">Slide settings</span>
-          <span className="text-[13px] text-text-2">{summary.join(" · ")}</span>
+          <span className="text-[13px] text-text-2" data-testid="slide-settings-line">
+            {slideSettingsLine(!!titleSlide, !!footer, linesPerSlide)}
+          </span>
         </span>
         {settings ? (
           <ChevronDownIcon className="size-4 text-text-2" aria-hidden />
@@ -252,11 +284,36 @@ export function LayoutsDrawer() {
       {settings && (
         <div className="px-1">
           <SwitchRow
+            label="Title slide"
+            checked={!!titleSlide}
+            onChange={(on) => setSong({ titleSlide: on })}
+            helper="A first slide with the hymn number and title. Title slide keeps its own layout."
+          />
+          <SwitchRow
             label="Footer"
             checked={!!footer}
             onChange={(on) => setSong({ footer: on })}
             helper="The hymn's title and number along the bottom."
           />
+          <div className="mt-3">
+            <p className="text-[14px] text-text" id="lines-per-slide">
+              Lines per slide
+            </p>
+            <div className="mt-2 flex gap-2" role="group" aria-labelledby="lines-per-slide">
+              {LINES_PER_SLIDE.map((n) => (
+                <Chip
+                  key={n ?? "none"}
+                  on={linesPerSlide === n}
+                  onClick={() => setSong({ linesPerSlide: n })}
+                >
+                  {n ? `${n} lines` : "No limit"}
+                </Chip>
+              ))}
+            </div>
+            <p className="mt-1.5 text-[13px] text-text-2">
+              Longer verses and choruses split at line breaks, as Verse 1a and Verse 1b.
+            </p>
+          </div>
           <SwitchRow
             label="Screen edge guide"
             checked={edgeGuide}

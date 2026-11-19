@@ -1,7 +1,7 @@
 import type { ScheduleItem, ScheduleSlide } from "@/types/schedule"
 import type { BroadcastTheme } from "@/types/broadcast"
 import { currentTranslationAbbrev } from "@/hooks/use-broadcast"
-import { bilingualRenderData } from "@/lib/hymn-pairing"
+import { buildSongSlides, songSlideRules } from "@/lib/song-slides"
 import { outputSlides } from "@/lib/flatten-slide"
 import { paginatePassage } from "@/lib/passage-reflow"
 import { verseReflowConfig, makeVerseMeasurer } from "@/lib/measure-canvas"
@@ -11,7 +11,8 @@ import { formatPassageReference } from "@/lib/reference-parser"
  * Expand a schedule item into its ordered slides. This is the only place that
  * knows how each item kind maps to slides:
  *   - scripture → one slide (the verse)
- *   - song      → one slide per section (Verse 1, Chorus, …)
+ *   - song      → the song theme's slides: an optional title slide, then one
+ *                 slide per section, or per few lines when the theme splits them
  *   - media     → one slide (image/video; empty text layer + media)
  * Each slide carries a generic `VerseRenderData`, so the renderer needs no
  * knowledge of item kinds.
@@ -19,6 +20,7 @@ import { formatPassageReference } from "@/lib/reference-parser"
 export function slidesForItem(
   item: ScheduleItem,
   scriptureTheme?: BroadcastTheme,
+  songTheme?: BroadcastTheme | null,
 ): ScheduleSlide[] {
   if (item.kind === "scripture") {
     const tr = currentTranslationAbbrev()
@@ -86,10 +88,14 @@ export function slidesForItem(
   }
   // Mode and pairing come from the item snapshot taken at add or cue time.
   // Nothing fetches the sibling here, so deleting it can't break the output.
-  const mode = item.displayMode ?? "primary"
-  return item.sections.map((section, idx) => ({
-    id: `${item.id}:${idx}`,
-    label: section.label,
-    render: bilingualRenderData(songSummary, section, mode, item.pairedSections?.[idx] ?? null),
-  }))
+  return buildSongSlides(
+    {
+      song: songSummary,
+      sections: item.sections,
+      id: item.id,
+      mode: item.displayMode ?? "primary",
+      paired: item.pairedSections ?? undefined,
+    },
+    songSlideRules(songTheme),
+  )
 }

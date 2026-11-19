@@ -9,6 +9,8 @@ import { invoke } from "@tauri-apps/api/core"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import {
   ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   ImageIcon,
   LayersIcon,
   LayoutGridIcon,
@@ -23,7 +25,8 @@ import {
 import { Button } from "@/components/ui/button"
 import { useBroadcastStore, useSongStore } from "@/stores"
 import { songOf } from "@/search/data"
-import { isChorusSlide } from "@/lib/song-style"
+import { isChorusSlide, slideDeps } from "@/lib/song-style"
+import { songSlideRules } from "@/lib/song-slides"
 import { cn } from "@/lib/utils"
 import type { SongSummary } from "@/types"
 import { hydrateBrandKit } from "@/stores/brand-store"
@@ -36,7 +39,15 @@ import { ThemeSidePanel } from "./panels"
 import { ThemeDrawer } from "./drawers"
 import { SAMPLES } from "./samples"
 import { LiveThumb } from "./thumb"
-import { themeUi, useThemeUi, type ThemeMode, type ThemePanel, type ThemeTab } from "./studio-ui"
+import {
+  chorusOnShow,
+  themeUi,
+  useThemeUi,
+  type ThemeMode,
+  type ThemePanel,
+  type ThemeTab,
+} from "./studio-ui"
+import { HymnPicker } from "./hymn-picker"
 import {
   cancelMeasure,
   darkenPhoto,
@@ -45,6 +56,7 @@ import {
   leaveLook,
   onStage,
   playTransition,
+  rebuildHymn,
   redo,
   save,
   scheduleMeasure,
@@ -125,6 +137,12 @@ function startStudio(mode: ThemeMode): () => void {
   scheduleMeasure(0)
   const unDraft = useBroadcastStore.subscribe((s, prev) => {
     if (s.draftTheme && s.draftTheme !== prev.draftTheme) scheduleMeasure()
+    // A title slide or a line limit changes the hymn's slides.
+    if (mode === "song" && s.draftTheme !== prev.draftTheme) {
+      const a = songSlideRules(s.draftTheme)
+      const b = songSlideRules(prev.draftTheme)
+      if (a.titleSlide !== b.titleSlide || a.linesPerSlide !== b.linesPerSlide) rebuildHymn()
+    }
     // Moving the photo ends when the photo goes.
     if (themeUi.get().movePhoto && !hasPicture(s.draftTheme)) themeUi.set({ movePhoto: false })
   })
@@ -414,82 +432,174 @@ const subscribeStage = (onChange: () => void) => {
   }
 }
 
-/** The hymn's slides, in the order the output shows them. Each is drawn with the theme on show. */
+/** A page of the strip each way. */
+function scrollStrip(list: HTMLElement, dir: 1 | -1) {
+  list.scrollBy?.({ left: dir * Math.max(120, list.clientWidth * 0.8), behavior: "smooth" })
+}
+
+/**
+ * Keep the strip's arrows and the picked slide in step with the scroll. The
+ * arrows change through the DOM, so scrolling never renders React.
+ */
+function startStrip(node: HTMLDivElement): () => void {
+  const list = node.querySelector<HTMLElement>("[data-strip-list]")
+  const prev = node.querySelector<HTMLButtonElement>("[data-strip-prev]")
+  const next = node.querySelector<HTMLButtonElement>("[data-strip-next]")
+  if (!list || !prev || !next) return () => {}
+  const update = () => {
+    const max = list.scrollWidth - list.clientWidth
+    const scrolls = max > 1
+    prev.hidden = !scrolls
+    next.hidden = !scrolls
+    prev.disabled = list.scrollLeft <= 1
+    next.disabled = list.scrollLeft >= max - 1
+  }
+  const ro = new ResizeObserver(update)
+  ro.observe(list)
+  list.addEventListener("scroll", update, { passive: true })
+  const unUi = useThemeUi.subscribe((s, p) => {
+    if (s.sample === p.sample && s.samples === p.samples) return
+    const picked = list.querySelectorAll<HTMLElement>("[data-slide]")[s.sample]
+    picked?.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+    update()
+  })
+  update()
+  return () => {
+    ro.disconnect()
+    list.removeEventListener("scroll", update)
+    unUi()
+  }
+}
+
+const stripRef = (node: HTMLDivElement | null) => (node ? startStrip(node) : undefined)
+
+const ARROW =
+  "flex size-9 shrink-0 items-center justify-center rounded-full bg-control text-text outline-none hover:bg-control-hover focus-visible:shadow-focus disabled:opacity-40"
+
+/**
+ * The hymn's slides, in the order the output shows them, each drawn with the
+ * theme on show. A thumb redraws only when something it shows changed.
+ */
 function PageStrip() {
   const samples = useThemeUi((s) => s.samples)
   const sample = useThemeUi((s) => s.sample)
   const results = useThemeUi((s) => s.readability)
   return (
-    <div
-      className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1"
-      role="group"
-      aria-label="Slides"
-    >
-      {samples.map((s, i) => {
-        const bad = results[i] && !results[i].ok
-        const chorus = isChorusSlide(s.verse)
-        const on = sample === i
-        return (
-          <button
-            key={s.id}
-            type="button"
-            aria-pressed={on}
-            aria-label={`Slide ${s.name}${bad ? ", hard to read" : ""}`}
-            onClick={() => showSlide(i)}
-            className="flex shrink-0 items-center gap-2 rounded-tile p-1 pr-2.5 text-left outline-none hover:bg-control focus-visible:shadow-focus"
-          >
-            <span
-              className={cn(
-                "relative overflow-hidden rounded-[6px] ring-1 ring-hairline",
-                on && "ring-2 ring-chalk",
-              )}
+    <div ref={stripRef} className="flex min-w-0 flex-1 items-center gap-2">
+      <button
+        type="button"
+        data-strip-prev
+        aria-label="Earlier slides"
+        className={ARROW}
+        onClick={(e) => {
+          const list =
+            e.currentTarget.parentElement?.querySelector<HTMLElement>("[data-strip-list]")
+          if (list) scrollStrip(list, -1)
+        }}
+      >
+        <ChevronLeftIcon aria-hidden className="size-4" />
+      </button>
+      <div
+        data-strip-list
+        className="flex min-w-0 flex-1 items-start gap-2 overflow-x-auto py-1 [scrollbar-width:thin]"
+        role="group"
+        aria-label="Slides"
+      >
+        {samples.map((s, i) => {
+          const bad = results[i] && !results[i].ok
+          const chorus = isChorusSlide(s.verse)
+          const on = sample === i
+          return (
+            <button
+              key={s.id}
+              type="button"
+              data-slide
+              aria-pressed={on}
+              aria-label={`Slide ${s.name}${bad ? ", hard to read" : ""}`}
+              onClick={() => showSlide(i)}
+              className="flex shrink-0 flex-col items-center gap-1.5 rounded-tile p-1 outline-none hover:bg-control focus-visible:shadow-focus"
             >
-              <LiveThumb verse={s.verse} width={64} current={onStage} subscribe={subscribeStage} />
-              {bad && (
-                <span
-                  aria-hidden
-                  className="absolute top-1 right-1 size-2 rounded-full bg-warning ring-1 ring-ink"
-                />
-              )}
-            </span>
-            <span className="flex flex-col text-[12px] leading-4">
               <span
-                className={cn("font-medium whitespace-nowrap", on ? "text-text" : "text-text-2")}
+                className={cn(
+                  "relative overflow-hidden rounded-[6px] ring-1 ring-hairline",
+                  on && "ring-2 ring-chalk",
+                )}
               >
-                {s.chip}
+                <LiveThumb
+                  verse={s.verse}
+                  width={STRIP_THUMB}
+                  current={onStage}
+                  subscribe={subscribeStage}
+                  depsOf={slideDeps}
+                />
+                {chorus && (
+                  <span
+                    aria-hidden
+                    className="absolute top-1 left-1 rounded-[4px] bg-black/80 px-1.5 text-[11px] leading-4 font-medium text-white"
+                  >
+                    Chorus
+                  </span>
+                )}
+                {bad && (
+                  <span
+                    aria-hidden
+                    className="absolute top-1 right-1 size-2 rounded-full bg-warning ring-1 ring-ink"
+                  />
+                )}
               </span>
-              {chorus && <span className="text-text-2">Chorus</span>}
-            </span>
-          </button>
-        )
-      })}
+              <span
+                className={cn(
+                  "text-[12px] leading-4 font-medium whitespace-nowrap",
+                  on ? "text-text" : "text-text-2",
+                )}
+              >
+                {s.name}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      <button
+        type="button"
+        data-strip-next
+        aria-label="Later slides"
+        className={ARROW}
+        onClick={(e) => {
+          const list =
+            e.currentTarget.parentElement?.querySelector<HTMLElement>("[data-strip-list]")
+          if (list) scrollStrip(list, 1)
+        }}
+      >
+        <ChevronRightIcon aria-hidden className="size-4" />
+      </button>
     </div>
   )
 }
 
-/** "Sample" when the stage shows the built-in hymn, so nobody takes it for theirs. */
-function HymnLine() {
-  const hymn = useThemeUi((s) => s.hymn)
-  const part = useThemeUi((s) => {
-    if (s.sel === "reference") return "Title"
-    const v = s.samples[s.sample]?.verse
-    return isChorusSlide(v) ? "Chorus text" : "Verse text"
-  })
-  if (!hymn) return null
-  const name = hymn.number ? `${hymn.number} · ${hymn.title}` : hymn.title
+/** Width of a strip thumb. 16:9, so 68 high. */
+const STRIP_THUMB = 120
+
+/** "All hymns", and the text picked on the slide: "All hymns · Verse text". */
+function ScopeLine() {
+  const part = useThemeUi((s) =>
+    s.sel === "reference"
+      ? "Title"
+      : s.sel === "verse"
+        ? chorusOnShow(s)
+          ? "Chorus text"
+          : "Verse text"
+        : null,
+  )
   return (
-    <span className="flex min-w-0 items-center gap-2 pl-2 text-[13px] text-text-2">
-      <span className="truncate" data-testid="hymn-name">
-        All hymns · {part} · {name}
+    <span
+      className="flex min-w-0 items-center gap-2 pl-2 text-[14px] text-text"
+      data-testid="hymn-scope"
+    >
+      <LayersIcon aria-hidden className="size-4 shrink-0 text-text-2" />
+      <span className="truncate">
+        All hymns
+        {part && <span className="text-text-2"> · {part}</span>}
       </span>
-      {hymn.sample && (
-        <span
-          className="shrink-0 rounded-full border border-control-line px-2 py-0.5 text-[12px] text-text"
-          title="No hymnal could be read, so a public domain sample hymn is shown"
-        >
-          Sample
-        </span>
-      )}
     </span>
   )
 }
@@ -543,39 +653,47 @@ function ZoomControls() {
 
 function Stage({ kind }: { kind: ThemeMode }) {
   const edgeGuide = useThemeUi((s) => s.edgeGuide)
+  const song = kind === "song"
   return (
     <main
       aria-label="Theme"
       className="@container/stage flex min-w-0 flex-1 flex-col overflow-hidden rounded-card bg-surface"
     >
-      <div className="grid h-[72px] shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4">
-        {kind === "song" ? (
-          <HymnLine />
-        ) : (
+      {song ? (
+        // The Song designer puts its toolbar over the slide, beside the fit chip.
+        <div className="flex h-16 shrink-0 items-center justify-between gap-3 px-4">
+          <ScopeLine />
+          <HymnPicker />
+        </div>
+      ) : (
+        <div className="grid h-[72px] shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4">
           <span className="truncate pl-2 text-[13px] text-text-2">Main screen · 16:9</span>
-        )}
-        <ThemeToolbar />
-        <label className="flex items-center justify-end gap-2 text-[13px] text-text-2">
-          <input
-            type="checkbox"
-            checked={edgeGuide}
-            onChange={(e) => themeUi.set({ edgeGuide: e.target.checked })}
-            className="size-4 accent-[var(--color-action)] outline-none focus-visible:shadow-focus"
-          />
-          Screen edge guide
-        </label>
-      </div>
-      <ThemeStage />
+          <ThemeToolbar />
+          <label className="flex items-center justify-end gap-2 text-[13px] text-text-2">
+            <input
+              type="checkbox"
+              checked={edgeGuide}
+              onChange={(e) => themeUi.set({ edgeGuide: e.target.checked })}
+              className="size-4 accent-[var(--color-action)] outline-none focus-visible:shadow-focus"
+            />
+            Screen edge guide
+          </label>
+        </div>
+      )}
+      <ThemeStage toolbar={song ? <ThemeToolbar /> : undefined} />
       <div className="flex min-h-9 shrink-0 items-center justify-between gap-4 px-6 py-1">
         <StageHints />
         <ReadabilityLine />
       </div>
       <div
         data-testid="stage-bottom-bar"
-        className="flex h-14 shrink-0 items-center gap-3 border-t border-hairline px-6 @max-[40rem]/stage:px-3"
+        className={cn(
+          "flex shrink-0 items-center gap-3 border-t border-hairline px-6 @max-[40rem]/stage:px-3",
+          song ? "py-2" : "h-14",
+        )}
       >
-        {kind === "song" ? <PageStrip /> : <SampleChips />}
-        <PlayButton />
+        {song ? <PageStrip /> : <SampleChips />}
+        {!song && <PlayButton />}
         <ZoomControls />
       </div>
     </main>
