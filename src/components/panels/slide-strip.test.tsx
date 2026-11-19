@@ -241,6 +241,39 @@ describe("live deck edited in the Studio", () => {
       expect(onAir()).toBe("s2")
     })
 
+    it("deleting s2 and the live s3 together: Next airs s4 and Back airs s1", async () => {
+      await s3OnAir()
+      const [s1, , , s4] = DECK.slides
+      await act(async () => saveInStudio([s1, s4]))
+      await act(async () => scheduleActions.nextSlide())
+      expect(onAir()).toBe("s4")
+      await act(async () => scheduleActions.prevSlide())
+      expect(onAir()).toBe("s1")
+    })
+
+    it("the gap outlives later saves: delete the live s3, then s2, and Next airs s4", async () => {
+      await s3OnAir()
+      const [s1, s2, , s4] = DECK.slides
+      await act(async () => saveInStudio([s1, s2, s4]))
+      await act(async () => saveInStudio([s1, s4]))
+      await act(async () => scheduleActions.nextSlide())
+      expect(onAir()).toBe("s4")
+    })
+
+    it("Back after hiding the live first slide airs the item before the deck", async () => {
+      const PREV: Presentation = { ...DECK, id: "d0", title: "Before", slides: [slide("p1")] }
+      usePresentationStore.getState().upsert(PREV)
+      usePresentationStore.getState().upsert(DECK)
+      useScheduleStore.getState().addPresentation(PREV)
+      useScheduleStore.getState().addPresentation(DECK)
+      scheduleActions.takeItem(useScheduleStore.getState().items[1].id)
+      expect(onAir()).toBe("s1")
+      const [s1, s2, s3, s4] = DECK.slides
+      await act(async () => saveInStudio([{ ...s1, hidden: true }, s2, s3, s4]))
+      await act(async () => scheduleActions.prevSlide())
+      expect(onAir()).toBe("p1")
+    })
+
     it("taking s1 after hiding the live s3 forgets the gap: Next airs s2", async () => {
       await s3OnAir()
       const [s1, s2, s3, s4] = DECK.slides

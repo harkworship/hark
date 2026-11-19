@@ -1339,6 +1339,34 @@ describe("SlidesStudio", () => {
       expect(ps().future).toHaveLength(2)
     })
 
+    it("a text box typed back after another step keeps that step", () => {
+      const id = els().find((e) => e.type === "text")!.id
+      act(() => ps().updateElement(id, { fontWeight: 400 }, false))
+      const c = focusCanvas()
+      const text = els().find((e) => e.type === "text")!
+      act(() => ps().setSelection([text.id]))
+      key(c, "Enter")
+      const box = get("textbox", "Text box. Esc to finish.")
+      const was = box.innerHTML
+      act(() => {
+        box.textContent = "Typed"
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      act(() => {
+        box.innerHTML = was
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      // A step that is not the typing's, taken while the box is still open.
+      const x = shape().x
+      act(() => ps().updateElement(shape().id, { x: x + 10 }))
+      expect(ps().past).toHaveLength(2)
+      key(box, "Escape")
+      expect(shape().x).toBe(x + 10)
+      expect(ps().past).toHaveLength(2)
+      key(c, "z", { ctrlKey: true })
+      expect(shape().x).toBe(x)
+    })
+
     it("a held arrow is one undo step and keeps the steps before it", () => {
       const c = focusCanvas()
       act(() => ps().setSelection([shape().id]))
