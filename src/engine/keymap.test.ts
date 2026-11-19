@@ -115,6 +115,80 @@ describe("operator keys", () => {
     expect(take).toHaveBeenCalledTimes(1)
   })
 
+  it("takes on Space when a dialog opened by clicking a tabbed-to button closes onto it", () => {
+    const gear = button()
+    tabTo(gear)
+    // The operator clicks the button Tab had reached, and its dialog takes focus.
+    gear.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    const inDialog = button()
+    inDialog.focus()
+    // Esc closes the dialog and focus goes back to the gear.
+    inDialog.remove()
+    gear.focus()
+    press(gear, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("gives the keys to where focus lands when the keyboard home it left was removed", () => {
+    const opener = button()
+    tabTo(opener)
+    // A key opens a dialog, which takes focus without Tab.
+    const inDialog = button()
+    inDialog.focus()
+    // The opener leaves the page, then the dialog closes onto another control.
+    opener.remove()
+    inDialog.remove()
+    const gear = button()
+    gear.focus()
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+    gear.dispatchEvent(enter)
+    expect(enter.defaultPrevented).toBe(false)
+    expect(take).not.toHaveBeenCalled()
+  })
+
+  function dialog(): HTMLElement {
+    const d = document.createElement("div")
+    d.setAttribute("role", "dialog")
+    document.body.appendChild(d)
+    return d
+  }
+
+  it("gives the keys to where focus lands after a lost home, past focus moves in the dialog", () => {
+    const opener = button()
+    tabTo(opener)
+    const d = dialog()
+    const micPicker = d.appendChild(document.createElement("button"))
+    const option = d.appendChild(document.createElement("div"))
+    option.tabIndex = -1
+    micPicker.focus()
+    opener.remove()
+    // A list opened from the keyboard takes focus, then hands it back.
+    option.focus()
+    micPicker.focus()
+    d.remove()
+    const gear = button()
+    gear.focus()
+    press(gear, { code: "Space", key: " " })
+    expect(take).not.toHaveBeenCalled()
+  })
+
+  it("does not count a control in a closed dialog as a lost home", () => {
+    const trigger = button()
+    trigger.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    trigger.focus()
+    const d = dialog()
+    const inDialog = d.appendChild(document.createElement("button"))
+    tabTo(inDialog)
+    // Esc closes the dialog onto its trigger, which a click opened.
+    trigger.focus()
+    d.remove()
+    // Later, code moves focus to another button.
+    const other = button()
+    other.focus()
+    press(other, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
   it("leaves arrows to an open menu", () => {
     const menu = document.createElement("div")
     menu.setAttribute("role", "menu")
