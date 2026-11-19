@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import type { Screen } from "@/lib/screens"
+import type { Display, Screen } from "@/lib/screens"
 import { cn } from "@/lib/utils"
 import { useBroadcastStore } from "@/stores"
 import { useOutputStore } from "@/stores/output-store"
@@ -64,6 +64,8 @@ export function BroadcastSettings({
   const monitorIndex = useOutputStore((s) => s.monitorIndex)
   const outputOpen = useOutputStore((s) => s.outputOpen)
   const stageMonitorIndex = useOutputStore((s) => s.stageMonitorIndex)
+  const monitor = useOutputStore((s) => s.monitor)
+  const stageMonitor = useOutputStore((s) => s.stageMonitor)
   // A lost display shows as not found, not as the display that took its
   // place in the list, so picking any display moves the screen there.
   const lost = useIsland((s) => s.screenLost)
@@ -89,11 +91,42 @@ export function BroadcastSettings({
     outputs.refresh()
   }, [open, fetchMonitors])
 
-  /** The picker's value: the chosen display's key, or none while it is lost. */
-  const keyAt = (index: number, lostName: string | null) => {
-    const m = monitors[index]
-    return lostName || !m ? "" : displayKey(m)
+  const listed = (m: Display) => monitors.some((o) => displayKey(o) === displayKey(m))
+  /**
+   * The picker's value: the chosen display's key, or none while it is lost or
+   * not in the list. Settings saved before the display was kept have only an
+   * index, so that is read against the list.
+   */
+  const keyAt = (display: Display | null, index: number, lostName: string | null) => {
+    const m = display ?? monitors[index]
+    return !lostName && m && listed(m) ? displayKey(m) : ""
   }
+  /** The name to show as not found: the island's lost one, or a choice that left. */
+  const missing = (display: Display | null, lostName: string | null) =>
+    lostName ??
+    (display && monitors.length > 0 && !listed(display) ? (display.name ?? "Chosen display") : null)
+  const liveMissing = missing(monitor, liveLost)
+  const stageMissing = missing(stageMonitor, stageLost)
+
+  // The watch keeps a moved display's new place, and the list it was found in
+  // is newer than this one. Read the list again so both agree.
+  const followChoice = useCallback(
+    (el: HTMLElement | null) => {
+      if (!el) return
+      return useOutputStore.subscribe((s, prev) => {
+        if (
+          s.monitorIndex !== prev.monitorIndex ||
+          s.monitor !== prev.monitor ||
+          s.stageMonitorIndex !== prev.stageMonitorIndex ||
+          s.stageMonitor !== prev.stageMonitor
+        ) {
+          void fetchMonitors()
+        }
+      })
+    },
+    [fetchMonitors],
+  )
+
   // The pick is by display, not by place in the list, which can change while
   // the menu is open. The list is fetched again after every pick, so the
   // chosen index is read against the list it came from.
@@ -191,7 +224,7 @@ export function BroadcastSettings({
             </div>
           </TabsContent>
 
-          <TabsContent value="output" className="mt-4 space-y-4">
+          <TabsContent value="output" className="mt-4 space-y-4" ref={followChoice}>
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <label className="text-xs text-muted-foreground">Target Monitor</label>
@@ -207,7 +240,7 @@ export function BroadcastSettings({
                 </Button>
               </div>
               <Select
-                value={keyAt(monitorIndex, liveLost)}
+                value={keyAt(monitor, monitorIndex, liveLost)}
                 onValueChange={(key) => pick("live", key)}
                 disabled={monitors.length === 0}
               >
@@ -216,8 +249,8 @@ export function BroadcastSettings({
                     placeholder={
                       monitors.length === 0
                         ? "No monitors detected"
-                        : liveLost
-                          ? `${liveLost} not found`
+                        : liveMissing
+                          ? `${liveMissing} not found`
                           : "Select monitor"
                     }
                   />
@@ -264,7 +297,7 @@ export function BroadcastSettings({
               <div className="space-y-1.5">
                 <label className="text-xs text-muted-foreground">Stage monitor</label>
                 <Select
-                  value={keyAt(stageMonitorIndex, stageLost)}
+                  value={keyAt(stageMonitor, stageMonitorIndex, stageLost)}
                   onValueChange={(key) => pick("stage", key)}
                   disabled={monitors.length === 0}
                 >
@@ -273,8 +306,8 @@ export function BroadcastSettings({
                       placeholder={
                         monitors.length === 0
                           ? "No monitors detected"
-                          : stageLost
-                            ? `${stageLost} not found`
+                          : stageMissing
+                            ? `${stageMissing} not found`
                             : "Select monitor"
                       }
                     />

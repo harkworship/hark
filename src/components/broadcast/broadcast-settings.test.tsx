@@ -55,7 +55,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   monitors.list = [display("Built-in Display", 0), display("Samsung TV", 3840)]
-  useOutputStore.setState({ monitorIndex: 1, outputOpen: true })
+  useOutputStore.setState({ monitorIndex: 1, monitor: null, stageMonitor: null, outputOpen: true })
   host = document.body.appendChild(document.createElement("div"))
   root = createRoot(host)
 })
@@ -89,6 +89,43 @@ describe("the Screens dialog", () => {
   it("shows the chosen display while nothing is lost", async () => {
     await openScreens()
     expect(roomPicker().textContent).toContain("Samsung TV")
+  })
+
+  it("follows the chosen display when the watch moves its place, and reads the list again", async () => {
+    const LAPTOP = display("Built-in Display", 0)
+    const PROJECTOR = display("Epson Projector", 1920)
+    const TV = display("Samsung TV", 3840)
+    monitors.list = [LAPTOP, TV, PROJECTOR]
+    useOutputStore.setState({ monitorIndex: 2, monitor: PROJECTOR })
+    await openScreens()
+    expect(roomPicker().textContent).toContain("Epson Projector")
+
+    // The TV is unplugged. The watch finds the projector at index 1 and keeps
+    // that, while the dialog still holds the list with the TV at index 1.
+    monitors.list = [LAPTOP, PROJECTOR]
+    await act(async () => useOutputStore.setState({ monitorIndex: 1, monitor: { ...PROJECTOR } }))
+    await act(async () => {})
+    expect(roomPicker().textContent).toContain("Epson Projector")
+    expect(roomPicker().textContent).not.toContain("Samsung TV")
+
+    await act(async () => {
+      roomPicker().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    })
+    const names = [...document.querySelectorAll('[role="option"]')].map((o) => o.textContent)
+    expect(names.some((n) => n?.includes("Samsung TV"))).toBe(false)
+  })
+
+  it("shows a closed screen's unplugged display as not found, not the one in its place", async () => {
+    // The projector was chosen at index 1, then unplugged while the room
+    // screen was closed. The TV now sits at index 1.
+    useOutputStore.setState({
+      monitorIndex: 1,
+      monitor: display("Epson Projector", 1920),
+      outputOpen: false,
+    })
+    await openScreens()
+    expect(roomPicker().textContent).toContain("Epson Projector not found")
+    expect(roomPicker().textContent).not.toContain("Samsung TV")
   })
 })
 
