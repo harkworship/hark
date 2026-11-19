@@ -39,7 +39,7 @@ describe("applyNdiOutput", () => {
       "stop_ndi",
       "start_ndi",
     ])
-    expect(useNdiFeeds.getState().audience).toEqual({ on: true, error: null })
+    expect(useNdiFeeds.getState().audience).toEqual({ on: true, error: null, busy: false })
   })
 
   it("says the feed is on when an Off fails after an earlier On started it", async () => {
@@ -71,7 +71,11 @@ describe("applyNdiOutput", () => {
     finishStart()
     await Promise.all(applied)
 
-    expect(useNdiFeeds.getState().audience).toEqual({ on: true, error: "NDI runtime busy" })
+    expect(useNdiFeeds.getState().audience).toEqual({
+      on: true,
+      error: "NDI runtime busy",
+      busy: false,
+    })
   })
 
   it("asks the backend after a failed start, and says a feed it left running is on", async () => {
@@ -86,7 +90,11 @@ describe("applyNdiOutput", () => {
     await applyNdiOutput("audience")
 
     expect(invoke).toHaveBeenCalledWith("get_ndi_status", { outputId: expect.any(String) })
-    expect(useNdiFeeds.getState().audience).toEqual({ on: true, error: "lock poisoned" })
+    expect(useNdiFeeds.getState().audience).toEqual({
+      on: true,
+      error: "lock poisoned",
+      busy: false,
+    })
   })
 
   it("falls back to the last confirmed state when the status cannot be read", async () => {

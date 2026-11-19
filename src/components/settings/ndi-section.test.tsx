@@ -31,6 +31,13 @@ beforeEach(() => {
   root = createRoot(document.body.appendChild(document.createElement("div")))
 })
 
+/** The last start or stop sent. Screens also polls the status every two seconds. */
+const lastFeedCall = () =>
+  invoke.mock.calls
+    .map(([cmd]) => cmd as string)
+    .filter((cmd) => cmd !== "get_ndi_status")
+    .at(-1)
+
 afterEach(() => {
   act(() => root.unmount())
   document.body.innerHTML = ""
@@ -98,12 +105,102 @@ it("keeps Screens and Video locked after On then Off until the stop replies", as
   expect(size().disabled).toBe(true)
   // The stop has not failed, so there is nothing to try again yet.
   expect(document.body.textContent).not.toContain("Try stopping again")
-  expect(document.body.textContent).toContain("It is stopping now.")
+  expect(document.body.textContent).toContain(
+    "These settings stay locked until the feed has stopped.",
+  )
   expect(document.body.textContent).not.toContain("turn the feed off in Screens")
 
-  expect(invoke).toHaveBeenLastCalledWith("stop_ndi", expect.anything())
+  expect(lastFeedCall()).toBe("stop_ndi")
   finishStop()
   await act(() => Promise.all([on, off]))
   expect(sourceName().disabled).toBe(false)
   expect(size().disabled).toBe(false)
+})
+
+it("locks Screens and Video from On through Off, before the start replies and until the stop does", async () => {
+  let finishStart: () => void = () => {}
+  let finishStop: () => void = () => {}
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "start_ndi") return new Promise<void>((r) => (finishStart = r))
+    if (cmd === "stop_ndi") return new Promise<void>((r) => (finishStop = r))
+    return Promise.resolve()
+  })
+  act(() =>
+    root.render(
+      <>
+        <NdiSection />
+        <VideoSection />
+      </>,
+    ),
+  )
+  const sourceName = () => document.querySelector<HTMLInputElement>("input")!
+  const size = () => document.getElementById("feed-size") as HTMLButtonElement
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 0)))
+
+  // On, then Off before the start replies.
+  act(() => useNdiStore.getState().setOutput("audience", { enabled: true }))
+  const on = applyNdiOutput("audience")
+  act(() => useNdiStore.getState().setOutput("audience", { enabled: false }))
+  const off = applyNdiOutput("audience")
+  await settle()
+
+  // The start already took the profile, so neither panel takes changes.
+  expect(lastFeedCall()).toBe("start_ndi")
+  expect(sourceName().disabled).toBe(true)
+  expect(size().disabled).toBe(true)
+  expect(document.body.textContent).toContain(
+    "These settings stay locked until the feed has stopped.",
+  )
+
+  finishStart()
+  await settle()
+  expect(lastFeedCall()).toBe("stop_ndi")
+  expect(sourceName().disabled).toBe(true)
+  expect(size().disabled).toBe(true)
+
+  finishStop()
+  await act(() => Promise.all([on, off]))
+  expect(sourceName().disabled).toBe(false)
+  expect(size().disabled).toBe(false)
+})
+
+it("drops an old start error once a new request is made, so Video doesn't say a stop failed", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  let starts = 0
+  const stops: (() => void)[] = []
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "start_ndi") {
+      return ++starts === 1 ? Promise.reject("NDI runtime not found") : Promise.resolve()
+    }
+    if (cmd === "stop_ndi") return new Promise<void>((r) => stops.push(r))
+    // The failed start left nothing running.
+    if (cmd === "get_ndi_status") return Promise.resolve(null)
+    return Promise.resolve()
+  })
+  act(() => root.render(<VideoSection />))
+  const set = (enabled: boolean) => {
+    act(() => useNdiStore.getState().setOutput("audience", { enabled }))
+    return applyNdiOutput("audience")
+  }
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 0)))
+
+  await act(() => set(true))
+  expect(document.body.textContent).toContain("The feed didn't start: NDI runtime not found")
+
+  // Off, On, Off quickly. The first stop replies, the middle start succeeds.
+  const applied = [set(false), set(true), set(false)]
+  await settle()
+  stops.shift()!()
+  await settle()
+  await settle()
+  expect(useNdiFeeds.getState().audience.on).toBe(true)
+  expect(document.body.textContent).not.toContain("didn't stop")
+  expect(document.body.textContent).not.toContain("Try stopping again")
+  expect(document.body.textContent).toContain(
+    "These settings stay locked until the feed has stopped.",
+  )
+
+  stops.shift()!()
+  await act(() => Promise.all(applied))
+  expect(useNdiFeeds.getState().audience).toMatchObject({ on: false, error: null })
 })

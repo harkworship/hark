@@ -38,14 +38,15 @@ export function VideoSection() {
   const feed = useNdiStore((s) => s.audience)
   const setOutput = useNdiStore((s) => s.setOutput)
   // What the backend reported, not the switch: a start can fail.
-  const { on, error } = useNdiFeeds((s) => s.audience)
+  const { on, error, busy } = useNdiFeeds((s) => s.audience)
   // Changes reach a feed only when it starts, so they lock while one runs,
-  // even one a failed stop left on.
-  const locked = feed.enabled || on
-  // The switch in Screens is off, but the feed still runs: its stop has not
-  // replied yet, or it failed.
-  const stopping = on && !feed.enabled
-  const stuck = stopping && error !== null
+  // even one a failed stop left on, and while a start or stop is out.
+  const locked = feed.enabled || on || busy
+  // The switch in Screens is off, but the feed still runs or a start or stop
+  // has not replied yet.
+  const stopping = !feed.enabled && (on || busy)
+  // Every request has replied, and the last stop failed with the feed on.
+  const stuck = on && !feed.enabled && !busy && error !== null
 
   return (
     <>
@@ -130,7 +131,7 @@ export function VideoSection() {
           locked && (
             <p className="text-[13px] text-text-2">
               {stopping
-                ? "These settings lock while the feed is on. It is stopping now."
+                ? "These settings stay locked until the feed has stopped."
                 : "These settings lock while the feed is on. To change them, turn the feed off in Screens."}
             </p>
           )

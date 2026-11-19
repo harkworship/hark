@@ -47,11 +47,17 @@ export const useNdiStore = create<NdiState>((set) => ({
 export interface NdiFeed {
   /** The backend started the session and it has not been stopped since. */
   on: boolean
-  /** Why the last start or stop failed. */
+  /** Why the last start or stop failed. Cleared when a new one is asked for. */
   error: string | null
+  /**
+   * A start or stop is queued or waiting on the backend. A start takes the
+   * profile when it is asked for, so the profile stays locked until all of
+   * them have replied.
+   */
+  busy: boolean
 }
 
-export const NDI_FEED_OFF: NdiFeed = { on: false, error: null }
+export const NDI_FEED_OFF: NdiFeed = { on: false, error: null, busy: false }
 
 /** Each output's feed as the backend reports it, apart from what was asked for. */
 export const useNdiFeeds = create<Record<NdiOutputId, NdiFeed>>(() => ({

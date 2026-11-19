@@ -21,6 +21,9 @@ const latest: Partial<Record<NdiOutputId, number>> = {}
  */
 const confirmed: Partial<Record<NdiOutputId, boolean>> = {}
 
+/** Requests per output that have not finished yet. */
+const pending: Partial<Record<NdiOutputId, number>> = {}
+
 /** Whether an output's feed is running, as the backend says. Null if it cannot say. */
 async function running(outputId: string): Promise<boolean | null> {
   try {
@@ -37,20 +40,23 @@ async function running(outputId: string): Promise<boolean | null> {
  * the capturing windows so they (re)bind their capture loop. Requests for one
  * output run in order, so each answer says whether the feed runs now, and
  * `useNdiFeeds` takes that from every request. An On that succeeds after a
- * later Off keeps the settings locked until the Off's stop replies. The error
- * belongs to the latest request, so a slow failure from an earlier On says
- * nothing once a later On is on its way.
+ * later Off keeps the settings locked until the Off's stop replies, and
+ * `busy` keeps them locked while any request is out. The error belongs to the
+ * latest request: a new request clears it, and a slow failure from an earlier
+ * one says nothing once a later one is on its way.
  */
 export function applyNdiOutput(id: NdiOutputId): Promise<void> {
   const cfg = useNdiStore.getState()[id]
   const req = (latest[id] ?? 0) + 1
   latest[id] = req
+  pending[id] = (pending[id] ?? 0) + 1
+  useNdiFeeds.setState((s) => ({ [id]: { ...s[id], error: null, busy: true } }))
   const run = async () => {
     const outputId = NDI_OUTPUT_IDS[id]
-    const report = (feed: NdiFeed) => {
-      if (latest[id] === req) useNdiFeeds.setState({ [id]: feed })
-      else useNdiFeeds.setState((s) => ({ [id]: { ...s[id], on: feed.on } }))
-    }
+    const report = ({ on, error }: Pick<NdiFeed, "on" | "error">) =>
+      useNdiFeeds.setState((s) => ({
+        [id]: latest[id] === req ? { ...s[id], on, error } : { ...s[id], on },
+      }))
     try {
       if (cfg.enabled) {
         await invoke("start_ndi", {
@@ -80,7 +86,12 @@ export function applyNdiOutput(id: NdiOutputId): Promise<void> {
     }
     await emit(NDI_CONFIG_EVENT).catch(() => {})
   }
-  const next = (queues[id] ?? Promise.resolve()).then(run)
+  const done = () => {
+    const left = (pending[id] ?? 1) - 1
+    pending[id] = left
+    if (left === 0) useNdiFeeds.setState((s) => ({ [id]: { ...s[id], busy: false } }))
+  }
+  const next = (queues[id] ?? Promise.resolve()).then(run).finally(done)
   queues[id] = next
   return next
 }

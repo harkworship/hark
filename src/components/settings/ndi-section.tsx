@@ -85,9 +85,10 @@ function OutputCard({ id, title, subtitle }: { id: NdiOutputId; title: string; s
 
   // What the backend last reported, not the switch: a failed stop can leave
   // the feed running.
-  const { on } = useNdiFeeds((s) => s[id])
-  // The profile is locked while live. Change it while off, then enable.
-  const locked = cfg.enabled || on
+  const { on, busy } = useNdiFeeds((s) => s[id])
+  // The profile is locked while live, and while a start or stop is out.
+  // Change it while off, then enable.
+  const locked = cfg.enabled || on || busy
   const onToggle = (enabled: boolean) => {
     setOutput(id, { enabled })
     void applyNdiOutput(id)
