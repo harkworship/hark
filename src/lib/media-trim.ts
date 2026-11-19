@@ -75,17 +75,19 @@ export function syncVideo(
     seekToken: seekAtMount ? undefined : media.seekToken,
   }
 
+  const restart = media.restartToken !== prev.restartToken && media.restartToken !== undefined
+  const seek = media.seekToken !== prev.seekToken && media.seekToken !== undefined
   if (first || media.paused !== prev.paused) {
     if (media.paused) v.pause()
-    else void v.play().catch(() => {})
+    // `play()` on a player that played to its end starts it again from 0, so
+    // one that does not loop stays on its last frame unless a seek or restart moves it.
+    else if (!v.ended || media.loop || restart || seek) void v.play().catch(() => {})
   }
-  if (media.restartToken !== prev.restartToken && media.restartToken !== undefined) {
+  if (restart) {
     v.currentTime = trimStart(media)
     if (!media.paused) void v.play().catch(() => {})
   }
-  if (media.seekToken !== prev.seekToken && media.seekToken !== undefined) {
-    v.currentTime = media.seekTime ?? 0
-  }
+  if (seek) v.currentTime = media.seekTime ?? 0
   if (withVolume && (first || media.volume !== prev.volume)) {
     v.volume = media.volume ?? 1
   }

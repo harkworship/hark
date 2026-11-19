@@ -557,6 +557,36 @@ describe("Bible panel navigation", () => {
     })
   })
 
+  it("does not cue a typed verse dismissed with Escape while its chapter loads", async () => {
+    act(() => useBroadcastStore.getState().setPreview(null))
+    quickBox().focus()
+    holdNextChapter = true
+    type("John 3:16")
+    await settle()
+    press("Escape")
+    expect(quickBox().value).toBe("")
+    release()
+    await settle()
+
+    expect(useScheduleStore.getState().cuedItem).toBeNull()
+    expect(useBroadcastStore.getState().preview).toBeNull()
+  })
+
+  it("keeps a detection's navigation going when Escape clears the quick box", async () => {
+    quickBox().focus()
+    type("John")
+    holdNextChapter = true
+    act(() =>
+      useBibleStore.getState().setPendingNavigation({ bookNumber: 43, chapter: 6, verse: 3 }),
+    )
+    await settle()
+    press("Escape")
+    release()
+    await settle()
+
+    expect(useScheduleStore.getState().cuedItem).toMatchObject({ reference: "John 6:3" })
+  })
+
   it("cues the verse when nothing else was cued while its chapter loaded", async () => {
     holdNextChapter = true
     act(() =>

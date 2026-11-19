@@ -47,7 +47,7 @@ import type { TransitionSpec } from "@/types/transition"
  * the end behavior waits for the output to say its player reached the end,
  * so a player that buffered on the way still shows the room the whole clip.
  * This copy's own end is the fallback. Neither waits while the operator has
- * the clip paused.
+ * the clip paused, and neither runs while the clip loops.
  *
  * Events from the output count only while it is shown, and only for the
  * latest take, seek or restart. A hidden output's player can still finish its
@@ -76,6 +76,13 @@ let finished = false
 let hold: ReturnType<typeof setTimeout> | null = null
 /** The fallback timer while this copy has ended and waits for the output's end. */
 let ending: ReturnType<typeof setTimeout> | null = null
+/**
+ * The output's player reached the end while the clip was paused. The output
+ * can get there before the pause reaches it. Resume then runs the end
+ * behavior, since the player has nothing left to play. A seek or restart
+ * clears it.
+ */
+let endedWhilePaused = false
 
 function endHold() {
   if (hold !== null) clearTimeout(hold)
@@ -116,11 +123,14 @@ function onOutputStarted({ id, take, rev, at }: MediaStarted) {
 
 /**
  * The output's player played this take of this clip to its end. While the
- * clip is paused, its end is dropped: the output can reach the end before the
- * pause reaches it. It plays to the end again once the operator resumes.
+ * clip is paused, the end waits for the operator to resume.
  */
 function onOutputEnded({ id, take, rev }: MediaEnded) {
-  if (!fromOutput(id, take) || rev !== currentMediaRev() || media?.paused) return
+  if (!fromOutput(id, take) || rev !== currentMediaRev()) return
+  if (media?.paused) {
+    endedWhilePaused = true
+    return
+  }
   endEnding()
   runOnEnd()
 }
@@ -136,8 +146,9 @@ function holdCeilingSeconds(outgoing: TransitionSpec | null): number {
   return exit + transitionDurationSeconds(mediaTransition()) + HOLD_MARGIN_SECONDS
 }
 
+/** Runs once per play-through. A clip the operator set to loop never ends. */
 function runOnEnd() {
-  if (finished || !media) return
+  if (finished || !media || media.loop) return
   finished = true
   switch (media.onEnd) {
     case "next":
@@ -199,6 +210,7 @@ function onLoadedMetadata() {
  */
 function onSeeking() {
   finished = false
+  endedWhilePaused = false
   endEnding()
   if (video?.paused && media && !media.paused && hold === null) {
     void video.play().catch(() => {})
@@ -211,6 +223,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   if (!next || next.kind !== "video") {
     endHold()
     endEnding()
+    endedWhilePaused = false
     if (media) {
       v.pause()
       v.removeAttribute("src")
@@ -222,9 +235,11 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     setProgress({ currentTime: 0, duration: 0 })
     return
   }
+  const resumed = !!media?.paused && !next.paused
   if (!media || media.id !== next.id || media.src !== next.src) {
     endHold()
     endEnding()
+    endedWhilePaused = false
     v.src = next.src
     applied = null
     finished = false
@@ -233,11 +248,32 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
       hold = setTimeout(release, holdCeilingSeconds(outgoing) * 1000)
     }
   }
+  // The seek or restart has not reached the element yet, so `seeking` has not
+  // fired. An end from before it no longer holds.
+  if (moved(next.seekToken, media?.seekToken) || moved(next.restartToken, media?.restartToken))
+    endedWhilePaused = false
   media = next
-  if (next.paused) endEnding()
+  if (next.paused || next.loop) endEnding()
   v.loop = nativeLoop(next)
   v.style.objectFit = objectFitOf(next.fit)
   sync(v, next)
+  if (!resumed) return
+  // The players do not start a clip that played to its end again. So an end
+  // that came while paused runs the end behavior now, once this store update
+  // has reached every listener. This copy at its end waits for the output's.
+  if (endedWhilePaused) {
+    endedWhilePaused = false
+    queueMicrotask(() => {
+      if (media !== next) return
+      endEnding()
+      runOnEnd()
+    })
+  } else if (v.ended) reachEnd()
+}
+
+/** True when a seek or restart token is new. A fresh copy of the clip drops them, which moves nothing. */
+function moved(token: number | undefined, prev: number | undefined): boolean {
+  return token !== undefined && token !== prev
 }
 
 /** Start following the live media. Returns the disposer. */

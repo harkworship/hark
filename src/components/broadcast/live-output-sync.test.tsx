@@ -135,12 +135,14 @@ describe("program video and output player together", () => {
     useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 8 })
     await deliver()
     expect(output().currentTime).toBe(8)
+    const seek = useBroadcastStore.getState().programMedia?.seekToken
+    expect(seek).toBeDefined()
 
-    // Black, then back. The restored clip still carries seek token 1.
+    // Black, then back. The restored clip still carries the seek's token.
     useBroadcastStore.getState().toggleBlack()
     await deliver()
     useBroadcastStore.getState().toggleBlack()
-    expect(useBroadcastStore.getState().programMedia?.seekToken).toBe(1)
+    expect(useBroadcastStore.getState().programMedia?.seekToken).toBe(seek)
     await deliver()
     // Whether the old player is still leaving and comes back, or has gone and
     // a new one mounts, depends on when the exit finishes. A new player sits at
@@ -167,6 +169,22 @@ describe("program video and output player together", () => {
     useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 5 })
     await deliver()
     expect(engine().currentTime).toBe(5)
+    expect(output().currentTime).toBe(5)
+  })
+
+  it("lands a scrub after an in-place retake when the frame between never reached the output", async () => {
+    useBroadcastStore.getState().setProgram(null, clip())
+    await deliver()
+    output().dispatchEvent(new Event("playing"))
+    useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 4 })
+    await deliver()
+    expect(output().currentTime).toBe(4)
+
+    // A fresh copy of the clip is taken in place, so the controls count its
+    // first seek from 1 again. The output gets only the frame after it.
+    useBroadcastStore.getState().setProgram(null, clip())
+    useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 5 })
+    await deliver()
     expect(output().currentTime).toBe(5)
   })
 
@@ -424,6 +442,49 @@ describe("program video and output player together", () => {
     set(player, { paused: false })
     player.currentTime = 9
     player.dispatchEvent(new Event("timeupdate"))
+    expect(advance).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps an end sent while the live clip was taken again in place without a seek", async () => {
+    const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 9 }))
+    await deliver()
+    const player = output()
+    player.dispatchEvent(new Event("playing"))
+    useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 4 })
+    await deliver()
+
+    // A fresh copy drops the seek token, which moves neither player. The
+    // output reaches its end before that frame reaches it.
+    const before = sent.at(-1) as { mediaRev: number }
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 9 }))
+    expect((sent.at(-1) as { mediaRev: number }).mediaRev).toBe(before.mediaRev)
+    set(player, { paused: false })
+    player.currentTime = 9
+    player.dispatchEvent(new Event("timeupdate"))
+    expect(advance).toHaveBeenCalledTimes(1)
+  })
+
+  it("runs the end on resume when the output reached the natural end as the pause was sent", async () => {
+    const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+    await deliver()
+    const player = output()
+    player.dispatchEvent(new Event("playing"))
+
+    // Paused just before the end. The output's player reaches its end first.
+    useBroadcastStore.getState().setProgramMedia({ paused: true })
+    set(player, { ended: true })
+    player.dispatchEvent(new Event("ended"))
+    await deliver()
+    expect(advance).not.toHaveBeenCalled()
+
+    // Resumed. play() on an ended player would start it again from 0 (the
+    // HTML spec, not jsdom), so the output must not call it.
+    play().mockClear()
+    useBroadcastStore.getState().setProgramMedia({ paused: false })
+    await deliver()
+    expect(play().mock.contexts).not.toContain(player)
     expect(advance).toHaveBeenCalledTimes(1)
   })
 

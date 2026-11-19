@@ -120,7 +120,11 @@ interface BroadcastState {
     slide?: Slide | null,
     kind?: ThemeKind | null,
   ) => void
-  /** Patch the live media layer's settings (fit/loop/mute/paused/…) and re-push. */
+  /**
+   * Patch the live media layer's settings (fit/loop/mute/paused/…) and re-push.
+   * Any `seekToken` or `restartToken` asks for a seek or restart, and the store
+   * gives it the next token.
+   */
   setProgramMedia: (patch: Partial<MediaItem>) => void
   /** Patch the staged media layer's settings (no effect on the live output). */
   setPreviewMedia: (patch: Partial<MediaItem>) => void
@@ -170,17 +174,22 @@ let mediaTake = 0
  * came with the media from an earlier take, or one a restart has replaced.
  */
 let staleSeek: number | undefined
-/** The restart token last sent, to spot a restart. */
+/** The restart and seek tokens last sent, to spot a restart or a seek. */
 let sentRestart: number | undefined
-/** The take, seek token and restart token last sent, to spot a new playback position. */
-let sentPlayback: string | null = null
+let sentSeek: number | undefined
 /**
  * Counts each new take, seek and restart of the live clip. It never goes back
  * down, so the main window can tell an output event sent before the latest
- * one from an event sent after it, even when a fresh copy of the clip starts
- * its tokens again.
+ * one from an event sent after it. A fresh copy of the clip taken in place
+ * drops its tokens, which moves neither player, so it does not count.
  */
 let mediaRev = 0
+/**
+ * Numbers every seek and restart of the live clip. It never goes back down,
+ * so a fresh copy of a clip never reuses a token the output has applied: the
+ * output would take the new seek for one it already made and skip it.
+ */
+let playbackToken = 0
 
 /** The take number of the media now on the output. */
 export function currentMediaTake(): number {
@@ -211,23 +220,20 @@ function pushToOutput(
   buildStep: number,
 ): void {
   const key = media ? `${media.id}|${media.src}` : null
-  if (key !== takenMedia) {
+  const newTake = key !== takenMedia
+  const seeked = media?.seekToken !== undefined && media.seekToken !== sentSeek
+  const restarted = media?.restartToken !== undefined && media.restartToken !== sentRestart
+  if (newTake) {
     takenMedia = key
     if (key) mediaTake++
     staleSeek = media?.seekToken
-    sentRestart = media?.restartToken
   } else if (media && media.restartToken !== sentRestart) {
-    sentRestart = media.restartToken
     staleSeek = media.seekToken
   }
-  // Once the clip's seek moves off the stale one, a later seek that counts up
-  // to the same number again is new.
+  sentRestart = media?.restartToken
+  sentSeek = media?.seekToken
   if (media?.seekToken !== staleSeek) staleSeek = undefined
-  const playback = media ? `${mediaTake}|${media.seekToken}|${media.restartToken}` : null
-  if (playback !== sentPlayback) {
-    sentPlayback = playback
-    if (media) mediaRev++
-  }
+  if (media && (newTake || seeked || restarted)) mediaRev++
   void invoke("set_live_output", {
     payload: {
       theme,
@@ -488,7 +494,10 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   setProgramMedia: (patch) => {
     const current = get().programMedia
     if (!current) return
-    set({ programMedia: { ...current, ...patch } })
+    const next = { ...current, ...patch }
+    if (patch.seekToken !== undefined) next.seekToken = ++playbackToken
+    if (patch.restartToken !== undefined) next.restartToken = ++playbackToken
+    set({ programMedia: next })
     get().syncProgramToOutput()
   },
   setPreviewMedia: (patch) => {

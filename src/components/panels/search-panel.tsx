@@ -469,16 +469,19 @@ export function SearchPanel() {
 
   // A complete reference jumps the Bible panel there. This runs on typing
   // only, so a translation change never re-navigates to stale input.
+  const quickNavigationRef = useRef<object | null>(null)
   const changeQuickInput = useCallback(
     (next: string) => {
       setQuickInput(next)
       const result = getAutocompleteSuggestion(next, books)
       if (!result.matchedBook || !result.chapter || !result.verse) return
-      useBibleStore.getState().setPendingNavigation({
+      const navigation = {
         bookNumber: result.matchedBook.book_number,
         chapter: result.chapter,
         verse: result.verse,
-      })
+      }
+      quickNavigationRef.current = navigation
+      useBibleStore.getState().setPendingNavigation(navigation)
     },
     [books],
   )
@@ -584,8 +587,16 @@ export function SearchPanel() {
         return
       }
 
+      // Escape also drops the typed reference's navigation while its chapter
+      // loads, so it cannot cue the verse later. A navigation from elsewhere
+      // has replaced the pending one and keeps going.
       if (e.key === "Escape") {
         e.preventDefault()
+        const bible = useBibleStore.getState()
+        if (bible.pendingNavigation && bible.pendingNavigation === quickNavigationRef.current) {
+          cueRequestRef.current++
+          bible.setPendingNavigation(null)
+        }
         setQuickInput("")
         setShowQuickVerses(false)
         return

@@ -333,6 +333,78 @@ describe("program video", () => {
       expect(advance).toHaveBeenCalledTimes(1)
     })
 
+    it("does not run an output end that lands after Loop is turned on", () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+      outputStarted()
+      // The output sends its end just before the operator turns Loop on.
+      const sent = rev()
+      useBroadcastStore.getState().setProgramMedia({ loop: true })
+      outputEnded("v1", currentMediaTake(), sent)
+      expect(advance).not.toHaveBeenCalled()
+    })
+
+    it("stops waiting for the output's end when Loop is turned on", () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "black" }))
+      outputStarted()
+      el().dispatchEvent(new Event("ended"))
+      useBroadcastStore.getState().setProgramMedia({ loop: true })
+      vi.advanceTimersByTime(20_000)
+      expect(advance).not.toHaveBeenCalled()
+      expect(useBroadcastStore.getState().programMedia).not.toBeNull()
+    })
+
+    it("runs an output end that came while paused when the operator resumes", async () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+      outputStarted()
+      useBroadcastStore.getState().setProgramMedia({ paused: true })
+      outputEnded()
+      expect(advance).not.toHaveBeenCalled()
+      // This copy reached its end too, and play() would start it again.
+      Object.defineProperty(el(), "ended", { value: true, configurable: true })
+      play().mockClear()
+      useBroadcastStore.getState().setProgramMedia({ paused: false })
+      await Promise.resolve()
+      expect(advance).toHaveBeenCalledTimes(1)
+      expect(play()).not.toHaveBeenCalled()
+    })
+
+    it("drops an output end that came while paused once the operator seeks", async () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+      outputStarted()
+      useBroadcastStore.getState().setProgramMedia({ paused: true })
+      outputEnded()
+      useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 2 })
+      useBroadcastStore.getState().setProgramMedia({ paused: false })
+      await Promise.resolve()
+      expect(advance).not.toHaveBeenCalled()
+      // The restart button resumes in the same change.
+      useBroadcastStore.getState().setProgramMedia({ paused: true })
+      outputEnded()
+      useBroadcastStore.getState().setProgramMedia({ restartToken: 1, paused: false })
+      await Promise.resolve()
+      expect(advance).not.toHaveBeenCalled()
+    })
+
+    it("falls back to this copy's end when resumed at its end with no output end", () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+      outputStarted()
+      el().dispatchEvent(new Event("ended"))
+      useBroadcastStore.getState().setProgramMedia({ paused: true })
+      Object.defineProperty(el(), "ended", { value: true, configurable: true })
+      play().mockClear()
+      useBroadcastStore.getState().setProgramMedia({ paused: false })
+      expect(play()).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(9_999)
+      expect(advance).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1)
+      expect(advance).toHaveBeenCalledTimes(1)
+    })
+
     it("runs the end behavior at once when the output closes while it waits", () => {
       const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))

@@ -121,6 +121,23 @@ const isThemeOverlay = (o: unknown) =>
     ? optional(o.src, isString)
     : o.type === "shape" && optional(o.fillGradient, isGradient))
 
+/**
+ * A saved clip with its volume made safe to play. Setting a video's volume
+ * outside 0 to 1 throws, so a number outside that range is clamped and
+ * anything that is not a finite number is dropped, which plays at full volume.
+ */
+export function withSavedVolume<M extends object>(m: M): M {
+  const volume = (m as { volume?: unknown }).volume
+  if (volume === undefined) return m
+  if (typeof volume === "number" && Number.isFinite(volume)) {
+    if (volume >= 0 && volume <= 1) return m
+    return { ...m, volume: Math.min(1, Math.max(0, volume)) }
+  }
+  const rest: { volume?: unknown } = { ...m }
+  delete rest.volume
+  return rest as M
+}
+
 /** A media library entry as saved, before its display URL is made from `path`. */
 export const isSavedMedia = (x: unknown): boolean =>
   isObject(x) &&

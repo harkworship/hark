@@ -1,7 +1,14 @@
 import { create } from "zustand"
 import type { Store } from "@tauri-apps/plugin-store"
 import { openStore, saveOrReport } from "@/lib/saved-store"
-import { arrayOf, isMaster, isObject, isSlide, withMasterDefaults } from "@/lib/saved-shape"
+import {
+  arrayOf,
+  isMaster,
+  isObject,
+  isSlide,
+  withMasterDefaults,
+  withSavedVolume,
+} from "@/lib/saved-shape"
 import type {
   ScheduleItem,
   ScheduleSource,
@@ -604,7 +611,9 @@ export function hydrateSchedule(): Promise<void> {
           items: items.map((item) =>
             item.kind === "presentation"
               ? { ...item, master: withMasterDefaults(item.master) }
-              : item,
+              : item.kind === "media"
+                ? { ...item, media: withSavedVolume(item.media) }
+                : item,
           ),
         })
     }
