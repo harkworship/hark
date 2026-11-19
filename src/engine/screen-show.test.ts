@@ -58,6 +58,13 @@ const { backend, invoke, saved } = vi.hoisted(() => {
     if (cmd === "live_output_shown_on")
       return Promise.resolve(backend.open ? backend.shownOn : null)
     if (cmd === "get_live_output") return Promise.resolve(backend.frame)
+    if (cmd === "live_output_follow") {
+      // Kept only while the backend still holds the display it moved from.
+      const { from, to } = args as unknown as { from: Parameters<typeof key>[0]; to: unknown }
+      const was = backend.shownOn as Parameters<typeof key>[0] | null
+      if (was && key(was) === key(from)) backend.shownOn = to
+      return Promise.resolve(null)
+    }
     if (cmd === "stage_display_is_open") return Promise.resolve(false)
     return Promise.resolve(null)
   })
@@ -184,6 +191,28 @@ describe("showing a screen on the picked display", () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(useOutputStore.getState().monitor).toEqual({ ...PROJECTOR, nameUnique: false })
   })
+
+  it("doesn't keep the primary display as the choice when the indexed one is off", async () => {
+    // Settings saved with only an index. The projector is off at Show, so
+    // the backend puts the window on the laptop.
+    useOutputStore.setState({
+      monitor: null,
+      monitorIndex: 1,
+      picked: { live: true, stage: false },
+    })
+    backend.list = [LAPTOP]
+    await outputs.toggle("live")
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+
+    expect(useOutputStore.getState().outputOpen).toBe(true)
+    expect(useOutputStore.getState().monitor).toBeNull()
+    expect(useOutputStore.getState().monitorIndex).toBe(1)
+    expect(notice()).toEqual({
+      title: "The chosen display isn't connected",
+      detail:
+        "The room screen went to Built-in Display for now. That display isn't kept as its choice.",
+    })
+  })
 })
 
 describe("waiting for the window to report its display", () => {
@@ -283,6 +312,59 @@ describe("a room screen left up while this window reloads", () => {
       { screen: "live", name: "Epson Projector", onScreen: null, why: "missing" },
     ])
     expect(showCalls()).toHaveLength(0)
+  })
+
+  it("finds a projector that moved in the layout while this window reloaded", async () => {
+    // The backend still has the projector where it was shown. A TV was
+    // added to its left meanwhile.
+    const moved = display("Epson Projector", 3840)
+    useOutputStore.setState({ monitor: { ...PROJECTOR, nameUnique: true } })
+    backend.open = true
+    backend.shownOn = PROJECTOR
+    backend.list = [LAPTOP, display("Samsung TV", 1920), moved]
+    await reload()
+
+    expect(lost()).toBeNull()
+    expect(useOutputStore.getState().monitorIndex).toBe(2)
+    expect(useOutputStore.getState().monitor).toEqual({ ...moved, nameUnique: true })
+    // The backend now knows where it is, for the next reload.
+    expect(backend.shownOn).toEqual(moved)
+  })
+
+  it("finds a display the watch followed in the layout after a reload", async () => {
+    // Settings saved with only an index, so the name was never trusted at a
+    // pick. The watch follows the display while it is up.
+    useOutputStore.setState({
+      monitor: null,
+      monitorIndex: 1,
+      picked: { live: true, stage: false },
+    })
+    await outputs.toggle("live")
+    await vi.advanceTimersByTimeAsync(0)
+    backend.open = true
+    backend.shownOn = PROJECTOR
+    const moved = display("Epson Projector", 3840)
+    backend.list = [LAPTOP, display("Samsung TV", 1920), moved]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(useOutputStore.getState().monitorIndex).toBe(2)
+
+    await reload()
+    expect(lost()).toBeNull()
+    expect(useOutputStore.getState().monitorIndex).toBe(2)
+  })
+
+  it("sends Program when a hidden room window is shown again", async () => {
+    // A verse was on air. The room window is hidden, and this window reloads.
+    backend.frame = { verse: { reference: "John 3:16" } }
+    await reload()
+    expect(useOutputStore.getState().retainedOnAir).toBe(true)
+    expect(useOutputStore.getState().outputOpen).toBe(false)
+
+    invoke.mockClear()
+    await outputs.toggle("live")
+    // Program is empty. The hidden window still holds the old verse, so
+    // showing it without a push would put that verse in the room.
+    expect(frameSent()).toBe(true)
   })
 
   it("keeps the frame the room kept when the watch moves the screen back", async () => {

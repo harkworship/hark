@@ -10,12 +10,14 @@ export const commands = {
     hide: "hide_live_output",
     isOpen: "live_output_is_open",
     shownOn: "live_output_shown_on",
+    follow: "live_output_follow",
   },
   stage: {
     show: "show_stage_display",
     hide: "hide_stage_display",
     isOpen: "stage_display_is_open",
     shownOn: "stage_display_shown_on",
+    follow: "stage_display_follow",
   },
 } as const
 
@@ -27,7 +29,8 @@ export interface Display {
   /**
    * Set on a saved pick: no other display had its name when it was picked,
    * and the name is the display's own. Only then may the name find it after
-   * it moves. Missing in settings saved before this was kept.
+   * it moves. Cleared once the screen watch sees a second display with that
+   * name. Missing in settings saved before this was kept.
    */
   nameUnique?: boolean
 }
@@ -36,12 +39,28 @@ export interface Display {
 const SLOT_PREFIX = "\\\\.\\display"
 
 /**
- * Whether a display's name belongs to it rather than to a slot. On Windows,
- * tao names a display by its output, such as `\\.\DISPLAY2`. On Linux and
- * macOS the name comes from the display's model, which two of a kind share.
+ * How X11 names a display output, such as `HDMI-1`, `DP-2`, `eDP-1`,
+ * `HDMI-A-0`, `DisplayPort-0` or `XWAYLAND0`. GDK gives it as the model.
+ */
+const CONNECTOR =
+  /^(?:e?DP|HDMI|DVI|VGA|LVDS|DSI|DPI|TV|Virtual|XWAYLAND|DisplayPort|None)(?:-[A-Z])?(?:-?\d+)+$/i
+
+/**
+ * Whether a display's name belongs to it rather than to the output it is
+ * plugged into. On Windows, tao names a display by its output, such as
+ * `\\.\DISPLAY2`. On X11, GDK gives the XRandR output name, such as `HDMI-1`,
+ * or `screen` without XRandR. Whatever display is plugged in there gets that
+ * name, so neither is the display's own. On macOS and Wayland the name comes
+ * from the display's model, which two of a kind share. The backend's
+ * `is_own_name` uses the same rule.
  */
 export function isOwnName(name: string | null): name is string {
-  return name !== null && !name.toLowerCase().startsWith(SLOT_PREFIX)
+  return (
+    name !== null &&
+    !name.toLowerCase().startsWith(SLOT_PREFIX) &&
+    name.toLowerCase() !== "screen" &&
+    !CONNECTOR.test(name)
+  )
 }
 
 /** Whether `m` has a name of its own that no other display in `list` has. */

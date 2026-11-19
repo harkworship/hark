@@ -138,19 +138,74 @@ pub struct Pick {
     name_unique: bool,
 }
 
-/// Whether `name` belongs to the display rather than to a slot. On Windows
-/// tao 0.34 names a display by its adapter output, `\\.\DISPLAY2`, which
-/// any monitor on that output gets. On Linux the name is the GDK model and on
-/// macOS it is "Monitor #" and the model number, both read from the display,
-/// so two of the same model share one.
+/// Whether `name` belongs to the display rather than to the output it is
+/// plugged into. On Windows tao 0.34 names a display by its adapter output,
+/// `\\.\DISPLAY2`. On Linux it gives the GDK model, which on X11 is the
+/// output's name, such as `HDMI-1`, or `screen` when the X server can't
+/// say. Any monitor on that output gets those. On Wayland the GDK model and
+/// on macOS "Monitor #" and the model number come from the display, so two
+/// of the same model share one. The frontend's `isOwnName` uses the same
+/// rule.
 fn is_own_name(name: &str) -> bool {
-    !name
+    let slot = name
         .get(..SLOT_PREFIX.len())
-        .is_some_and(|p| p.eq_ignore_ascii_case(SLOT_PREFIX))
+        .is_some_and(|p| p.eq_ignore_ascii_case(SLOT_PREFIX));
+    !slot && !name.eq_ignore_ascii_case("screen") && !is_connector(name)
 }
 
 /// How Windows names a display output.
 const SLOT_PREFIX: &str = r"\\.\DISPLAY";
+
+/// How X11 output names start, as in `HDMI-1`, `eDP-1` or `DisplayPort-0`.
+const CONNECTORS: [&str; 13] = [
+    "DisplayPort",
+    "XWAYLAND",
+    "Virtual",
+    "HDMI",
+    "LVDS",
+    "None",
+    "eDP",
+    "DVI",
+    "VGA",
+    "DSI",
+    "DPI",
+    "DP",
+    "TV",
+];
+
+/// Whether `name` is an X11 output name: a connector type, then maybe `-`
+/// and one letter, then numbers, each after an optional `-`. `HDMI-A-0`,
+/// `DP-1-1` and `eDP1` are. A model name such as `DELL U2415` is not.
+fn is_connector(name: &str) -> bool {
+    CONNECTORS.iter().any(|kind| {
+        name.get(..kind.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(kind))
+            && connector_rest(&name.as_bytes()[kind.len()..])
+    })
+}
+
+/// The part of an X11 output name after the connector type.
+fn connector_rest(rest: &[u8]) -> bool {
+    let mut i = 0;
+    if rest.len() >= 2 && rest[0] == b'-' && rest[1].is_ascii_alphabetic() {
+        i = 2;
+    }
+    let mut numbers = 0;
+    while i < rest.len() {
+        if rest[i] == b'-' {
+            i += 1;
+        }
+        let start = i;
+        while i < rest.len() && rest[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == start {
+            return false;
+        }
+        numbers += 1;
+    }
+    numbers > 0
+}
 
 impl From<&Monitor> for Display {
     fn from(m: &Monitor) -> Self {
@@ -604,6 +659,38 @@ pub fn stage_display_shown_on(app: AppHandle) -> Option<Display> {
     shown_on(&app, STAGE_LABEL)
 }
 
+/// Keep `to` as the display a screen window is on, but only while `slot`
+/// still holds `from`. A newer show has replaced `from`, and wins. True when
+/// it was kept.
+fn follow_move(slot: &mut Option<Display>, from: &Display, to: Display) -> bool {
+    if slot.as_ref() != Some(from) {
+        return false;
+    }
+    *slot = Some(to);
+    true
+}
+
+/// The control window's screen watch saw the shown display move in the
+/// layout, and the window with it. Keep where it is now, so a control
+/// window that reloads finds it there.
+fn follow(label: &str, from: &Display, to: Display) {
+    if let Ok(mut on) = guard(label).shown_on.lock() {
+        follow_move(&mut on, from, to);
+    }
+}
+
+/// The live output's display moved from `from` to `to`, as for [`follow`].
+#[tauri::command]
+pub fn live_output_follow(from: Display, to: Display) {
+    follow(LIVE_LABEL, &from, to);
+}
+
+/// The stage display's display moved from `from` to `to`, as for [`follow`].
+#[tauri::command]
+pub fn stage_display_follow(from: Display, to: Display) {
+    follow(STAGE_LABEL, &from, to);
+}
+
 /// Show the stage display window, the confidence monitor. `confirm` works as
 /// for [`show_live_output`].
 #[tauri::command]
@@ -718,6 +805,65 @@ mod tests {
         assert!(err.contains("isn't connected"), "{err}");
         let err = choose_display(&list, Some(1), Some(&pick(&picked, false))).unwrap_err();
         assert!(err.contains("isn't connected"), "{err}");
+    }
+
+    #[test]
+    fn x11_output_names_are_not_a_displays_own() {
+        for name in [
+            "HDMI-1",
+            "HDMI-A-0",
+            "DP-2",
+            "DP-1-1",
+            "eDP-1",
+            "eDP1",
+            "DVI-I-1",
+            "VGA-1",
+            "LVDS1",
+            "DisplayPort-0",
+            "Virtual-1",
+            "XWAYLAND0",
+            "screen",
+        ] {
+            assert!(!is_own_name(name), "{name}");
+        }
+        for name in [
+            "Epson Projector",
+            "DELL U2415",
+            "LG HDR 4K",
+            "HDMI",
+            "DP-",
+            "TV One",
+        ] {
+            assert!(is_own_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_x11_output_name_never_finds_a_moved_display() {
+        let was = display(Some("HDMI-1"), 1920);
+        let now = display(Some("HDMI-1"), 3840);
+        assert!(match_display(&[display(Some("eDP-1"), 0), now], &pick(&was, true)).is_err());
+    }
+
+    #[test]
+    fn a_followed_move_is_kept() {
+        let was = display(Some("Epson"), 1920);
+        let now = display(Some("Epson"), 3840);
+        let mut slot = Some(was.clone());
+        assert!(follow_move(&mut slot, &was, now.clone()));
+        assert_eq!(slot, Some(now));
+    }
+
+    #[test]
+    fn a_follow_from_an_older_display_loses_to_a_newer_show() {
+        let older = display(Some("Epson"), 1920);
+        let newer = display(Some("Samsung"), 3840);
+        let mut slot = Some(newer.clone());
+        assert!(!follow_move(&mut slot, &older, display(Some("Epson"), 0)));
+        assert_eq!(slot, Some(newer));
+        let mut none = None;
+        assert!(!follow_move(&mut none, &older, display(Some("Epson"), 0)));
+        assert_eq!(none, None);
     }
 
     #[test]

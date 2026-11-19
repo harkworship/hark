@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
-import { useOutputStore } from "@/stores/output-store"
+import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import {
   commands,
   followState,
@@ -62,6 +62,9 @@ function isOpen(screen: Screen) {
  */
 async function show(screen: Screen, display?: Display, confirm = false): Promise<Placement | null> {
   const s = useOutputStore.getState()
+  // Read before the show: only a room window that is already up shows the
+  // frame the backend kept. A hidden one appears with its old frame.
+  const keepFrame = screen === "live" && roomShowsRetained(s)
   const asked = hides[screen]
   let placed: Placement | null
   try {
@@ -76,13 +79,12 @@ async function show(screen: Screen, display?: Display, confirm = false): Promise
   }
   if (asked !== hides[screen] || placed?.hidden) return null
   // The window pulls state when it loads. Push once more so it is in sync
-  // the moment it appears. Not while Program is empty and the room keeps a
-  // frame from before a reload: placing the window must not blank it. Black
-  // or a Take clears that frame.
+  // the moment it appears. Not while Program is empty and the room was
+  // already up with a frame from before a reload: moving the window must not
+  // blank it. Black or a Take clears that frame. A room window that was
+  // hidden gets Program, empty or not, so no old frame shows in the room.
   const b = useBroadcastStore.getState()
-  if (screen === "live" && (isOnAir(b) || !useOutputStore.getState().retainedOnAir)) {
-    b.syncProgramToOutput()
-  }
+  if (screen === "live" && (isOnAir(b) || !keepFrame)) b.syncProgramToOutput()
   setOpen(screen, true, placed?.display ?? null)
   return placed ?? null
 }
@@ -91,6 +93,42 @@ async function hide(screen: Screen) {
   hides[screen]++
   await invoke(commands[screen].hide)
   setOpen(screen, false)
+}
+
+function sameDisplay(a: Display, b: Display): boolean {
+  return (
+    a.name === b.name &&
+    a.position.x === b.position.x &&
+    a.position.y === b.position.y &&
+    a.size.width === b.size.width &&
+    a.size.height === b.size.height
+  )
+}
+
+/**
+ * The screen watch saw the shown display move in the layout, and the window
+ * with it. Tell the backend, so after a reload this window looks for the
+ * display where it is now. The backend takes it only while it still holds
+ * the display this window last heard of, so a newer show wins.
+ */
+function follow(screen: Screen, display: Display) {
+  const from = useOutputStore.getState().shownOn[screen]
+  if (!from || !isOpen(screen) || sameDisplay(from, display)) return
+  apply(screen, true, display)
+  void invoke(commands[screen].follow, { from, to: display }).catch(() => {})
+}
+
+/**
+ * A plain Show whose chosen display isn't connected goes to the primary
+ * display. Say so. The screen watch doesn't keep that display as the choice.
+ */
+function sayFallback(screen: Screen, placed: Placement | null) {
+  if (!placed || placed.chosen) return
+  notify.warn("The chosen display isn't connected", {
+    detail: `The ${screen === "live" ? "room" : "stage"} screen went to ${
+      placed.display?.name ?? "another display"
+    } for now. That display isn't kept as its choice.`,
+  })
 }
 
 /** Whether a live payload from the backend puts anything on the room screen. */
@@ -121,16 +159,19 @@ export const outputs = {
   show,
   hide,
   refresh,
+  follow,
   toggle: (screen: Screen) =>
-    (isOpen(screen) ? hide(screen) : show(screen).then(() => {})).catch((e: unknown) => {
-      notify.error(
-        screen === "live" ? "Could not change the output" : "Could not change the stage display",
-        {
-          detail: String(e),
-        },
-      )
-      refresh()
-    }),
+    (isOpen(screen) ? hide(screen) : show(screen).then((p) => sayFallback(screen, p))).catch(
+      (e: unknown) => {
+        notify.error(
+          screen === "live" ? "Could not change the output" : "Could not change the stage display",
+          {
+            detail: String(e),
+          },
+        )
+        refresh()
+      },
+    ),
 }
 
 export function startOutputEvents(): () => void {

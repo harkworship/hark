@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { monitors, show, success, error } = vi.hoisted(() => ({
+const { monitors, show, follow, success, error } = vi.hoisted(() => ({
   monitors: { list: [] as unknown[] },
   show: vi.fn<(screen: string, display?: unknown) => Promise<unknown>>(),
+  follow: vi.fn(),
   success: vi.fn(),
   error: vi.fn(),
 }))
@@ -19,10 +20,10 @@ vi.mock("@tauri-apps/api/window", () => ({
   availableMonitors: () => Promise.resolve(monitors.list),
   primaryMonitor: () => Promise.resolve(monitors.list[0] ?? null),
 }))
-vi.mock("./outputs", () => ({ outputs: { show } }))
+vi.mock("./outputs", () => ({ outputs: { show, follow } }))
 vi.mock("./notify", () => ({ notify: { success, error } }))
 
-import type { Display } from "@/lib/screens"
+import { isOwnName, type Display } from "@/lib/screens"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { island } from "./island"
@@ -175,6 +176,36 @@ describe("screen watch", () => {
     // The card can't say this one is missing: one at its place is still there.
     expect(lost()).toMatchObject({ screen: "live", name: "LG TV", why: "unsure" })
     expect(show).not.toHaveBeenCalled()
+  })
+
+  it("notices the loss when a twin connected later is left behind", async () => {
+    // One Epson at the pick. A second one of the same model is connected,
+    // then the first is unplugged.
+    const twin = display("Epson Projector", 3840)
+    useOutputStore.setState({ monitor: { ...PROJECTOR, nameUnique: true } })
+    await openScreen()
+    monitors.list = [LAPTOP, PROJECTOR, twin]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    monitors.list = [LAPTOP, twin]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+
+    expect(lost()).toMatchObject({ screen: "live", name: "Epson Projector", why: "missing" })
+    expect(show).not.toHaveBeenCalled()
+    // The choice is still the projector that went, not the twin.
+    expect(useOutputStore.getState().monitor).toMatchObject({ position: { x: 1920, y: 0 } })
+  })
+
+  it("stops trusting the saved name once a twin is seen", async () => {
+    const twin = display("Epson Projector", 3840)
+    useOutputStore.setState({ monitor: { ...PROJECTOR, nameUnique: true } })
+    await openScreen()
+    monitors.list = [LAPTOP, PROJECTOR, twin]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+
+    const saved = useOutputStore.getState().monitor!
+    expect(saved).toMatchObject({ position: { x: 1920, y: 0 }, nameUnique: false })
+    // So a later Show refuses the twin left behind rather than use it.
+    expect(matchDisplay([LAPTOP, twin], saved)).toBe(-1)
   })
 
   it("finds a display with a name of its own after it moves in the layout", () => {
@@ -474,6 +505,18 @@ describe("matching a saved pick", () => {
   it("refuses the twin left after the picked one is unplugged", () => {
     // Two Epsons were connected at the pick, so its name wasn't its own.
     expect(matchDisplay([LAPTOP, OTHER_EPSON], { ...PROJECTOR, nameUnique: false })).toBe(-1)
+  })
+
+  it("never finds a moved display by an X11 output name", () => {
+    // On X11 the name is the output's, such as HDMI-1, not the display's.
+    for (const name of ["HDMI-1", "HDMI-A-0", "DP-1-1", "eDP1", "DisplayPort-0", "screen"]) {
+      expect(isOwnName(name)).toBe(false)
+    }
+    for (const name of ["Epson Projector", "DELL U2415", "HDMI", "TV One"]) {
+      expect(isOwnName(name)).toBe(true)
+    }
+    const picked = { ...display("HDMI-1", 1920), nameUnique: true }
+    expect(matchDisplay([display("eDP-1", 0), display("HDMI-1", 3840)], picked)).toBe(-1)
   })
 
   it("never finds a moved display by a Windows slot name", () => {

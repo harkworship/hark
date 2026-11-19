@@ -32,10 +32,18 @@ interface Watched {
   label: string
   /** Where it sat and how big it was when the watch began. */
   place: string
-  /** How many displays had this name then. With two, the place tells them apart. */
+  /**
+   * The most displays seen with this name at once. With two, the place tells
+   * them apart.
+   */
   twins: number
-  /** How many displays had this name and size then, this one included. */
+  /** The most displays seen with this name and size at once, this one included. */
   lookalikes: number
+  /**
+   * The display is the screen's choice, so the watch keeps the choice in step
+   * with it. Not when the backend put the window elsewhere.
+   */
+  keep: boolean
   lost: boolean
   /** Why it counts as lost, for the island's card. */
   why: LostWhy
@@ -99,7 +107,7 @@ function nameOf(m: Display, index: number): string {
  * Start watching `m`. When `m` is already gone from `monitors`, it still
  * counts itself, so a display left with its name never passes for it.
  */
-function watch(monitors: Display[], m: Display, index: number): Watched {
+function watch(monitors: Display[], m: Display, index: number, keep: boolean): Watched {
   const list = monitors.some((o) => sameDisplay(o, m)) ? monitors : [...monitors, m]
   return {
     name: m.name,
@@ -107,6 +115,7 @@ function watch(monitors: Display[], m: Display, index: number): Watched {
     place: placeOf(m),
     twins: isOwnName(m.name) ? list.filter((o) => o.name === m.name).length : 0,
     lookalikes: lookalikesOf(list, m),
+    keep,
     lost: false,
     why: "missing",
     failed: false,
@@ -195,6 +204,30 @@ function setChoice(
 function chosenDisplay(screen: Screen): Display | null {
   const s = useOutputStore.getState()
   return screen === "live" ? s.monitor : s.stageMonitor
+}
+
+/**
+ * Whether the display at `at` is the screen's choice: the saved display,
+ * found by the pick's rule, or for settings saved with only an index, the
+ * display at that index. When the backend can't find the choice it puts the
+ * window on the primary display, and that one must not become the choice.
+ */
+function isChoice(screen: Screen, monitors: Display[], at: number): boolean {
+  const chosen = chosenDisplay(screen)
+  if (at === -1) return false
+  return chosen ? matchDisplay(monitors, chosen) === at : at === wanted(screen)
+}
+
+/**
+ * Count displays with the watched one's name that came after the watch
+ * began, as when a second projector of the same model is connected. Once
+ * there are two, the name alone finds neither, so a loss is still noticed.
+ */
+function countTwins(monitors: Display[], w: Watched): void {
+  const size = w.place.split(" ")[1]
+  const named = monitors.filter((m) => m.name === w.name)
+  if (isOwnName(w.name)) w.twins = Math.max(w.twins, named.length)
+  w.lookalikes = Math.max(w.lookalikes, named.filter((m) => sizeOf(m) === size).length)
 }
 
 /**
@@ -327,6 +360,17 @@ export function startScreenWatch(): () => void {
     }
   }
 
+  /**
+   * Once two displays have the watched one's name, the saved choice can't
+   * trust that name either, so a later Show doesn't take the other one.
+   */
+  const forgetName = (screen: Screen, w: Watched) => {
+    const was = chosenDisplay(screen)
+    if (w.twins > 1 && was?.nameUnique && was.name === w.name) {
+      setQuietly(screen, wanted(screen), was, false, false)
+    }
+  }
+
   const publish = () => {
     const lost: LostScreen[] = []
     for (const screen of SCREENS) {
@@ -432,8 +476,18 @@ export function startScreenWatch(): () => void {
           const shown = useOutputStore.getState().shownOn[screen]
           const m = shown ?? monitors[index] ?? (await primaryMonitor()) ?? monitors[0]
           if (m && isOpen(screen) && !watched[screen]) {
-            const at = monitors.findIndex((o) => sameDisplay(o, m))
-            const fresh = watch(monitors, m, at === -1 ? index : at)
+            // The backend's display is as it was at the show, and may have
+            // moved since. The pick's rule finds it.
+            const at = shown
+              ? matchDisplay(monitors, { ...shown, nameUnique: carriedFlag(screen, shown) })
+              : monitors.findIndex((o) => sameDisplay(o, m))
+            const now = at === -1 ? m : monitors[at]
+            const fresh = watch(
+              monitors,
+              now,
+              at === -1 ? index : at,
+              isChoice(screen, monitors, at),
+            )
             watched[screen] = fresh
             if (shown && at === -1) {
               // Its display went before the watch saw it, as when the
@@ -441,13 +495,17 @@ export function startScreenWatch(): () => void {
               fresh.lost = true
               fresh.onScreen = onAirTitle()
             } else if (shown) {
+              outputs.follow(screen, now)
               // Keep the display it went to, which also names the display
               // for settings saved with only an index.
-              setQuietly(screen, at, shown)
+              if (fresh.keep) setQuietly(screen, at, now)
             }
+            forgetName(screen, fresh)
           }
           continue
         }
+        countTwins(monitors, w)
+        forgetName(screen, w)
         const at = findDisplay(monitors, w)
         if (at === -1) {
           // Still at its place under its name, so a look-alike went and the
@@ -458,8 +516,10 @@ export function startScreenWatch(): () => void {
           w.failed = false
           w.why = unsure ? "unsure" : "missing"
         } else if (!w.lost) {
-          // Another display came or went before this one in the list.
-          setQuietly(screen, at, monitors[at])
+          // Another display came or went before this one in the list, or it
+          // moved in the layout and the window with it.
+          if (w.keep) setQuietly(screen, at, monitors[at])
+          outputs.follow(screen, monitors[at])
         } else if (!w.failed) {
           void back(screen, monitors[at], w.label)
         }
