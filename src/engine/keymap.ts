@@ -31,9 +31,10 @@ const PRESSABLE =
   'button,a[href],summary,[role="button"],[role="link"],[role="checkbox"],[role="switch"],[role="menuitem"],[role="option"],[role="tab"]'
 
 /**
- * The element Tab last moved focus to. Only that element keeps Space and
- * Enter. Focus left on a button by a click, or put back on a trigger when a
- * dialog closes, goes to Take instead.
+ * The element Tab last moved focus to. It keeps Space and Enter, as does a
+ * keyboard home that focus comes back to. Focus left on a button by a click,
+ * or put back on a trigger when a dialog it opened on a click closes, goes to
+ * Take instead.
  */
 let tabbedTo: Element | null = null
 let tabPending = false
@@ -51,6 +52,7 @@ function onFocusIn(e: FocusEvent): void {
   } else if (target && keyboardHomes.delete(target)) {
     tabbedTo = target
   } else {
+    for (const home of keyboardHomes) if (!home.isConnected) keyboardHomes.delete(home)
     if (tabbedTo && tabbedTo !== target) keyboardHomes.add(tabbedTo)
     tabbedTo = null
   }
