@@ -8,7 +8,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { useNdiStore, type NdiOutputId } from "@/stores/ndi-store"
+import { useNdiFeeds, useNdiStore, type NdiOutputId } from "@/stores/ndi-store"
 import { applyNdiOutput } from "@/lib/ndi-lifecycle"
 import { getNdiStatus, NDI_OUTPUT_IDS, type NdiStatus } from "@/lib/ndi-status"
 import type { NdiAlphaMode, NdiFrameRate, NdiResolution } from "@/types/ndi"
@@ -83,8 +83,11 @@ function OutputCard({ id, title, subtitle }: { id: NdiOutputId; title: string; s
     }
   }, [id])
 
+  // What the backend last reported, not the switch: a failed stop can leave
+  // the feed running.
+  const { on } = useNdiFeeds((s) => s[id])
   // The profile is locked while live. Change it while off, then enable.
-  const locked = cfg.enabled
+  const locked = cfg.enabled || on
   const onToggle = (enabled: boolean) => {
     setOutput(id, { enabled })
     void applyNdiOutput(id)
