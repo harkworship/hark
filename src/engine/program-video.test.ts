@@ -181,6 +181,17 @@ describe("program video", () => {
       expect(advance).toHaveBeenCalledTimes(1)
     })
 
+    it("keeps holding when the seek to the in-point lands during the hold", () => {
+      useBroadcastStore.getState().setPreview(null, clip({ inPoint: 3 }))
+      useBroadcastStore.getState().take()
+      // Loading the clip seeks it to its in-point while it waits for the output.
+      el().dispatchEvent(new Event("loadedmetadata"))
+      el().dispatchEvent(new Event("seeking"))
+      expect(play()).not.toHaveBeenCalled()
+      outputStarted()
+      expect(play()).toHaveBeenCalledTimes(1)
+    })
+
     it("runs the end behavior when the output's player ends, not this copy", () => {
       const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
