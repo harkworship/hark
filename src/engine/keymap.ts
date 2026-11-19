@@ -57,6 +57,16 @@ export function keepFocus(to: HTMLElement): void {
   if (held) tabbedTo = to
 }
 
+/**
+ * Hand focus back to `to` after a keyboard action, such as Escape out of the
+ * tour. It keeps Space and Enter as if the operator had tabbed to it, so the
+ * next key presses the control they can see focused and never Takes.
+ */
+export function returnFocus(to: HTMLElement): void {
+  to.focus()
+  if (document.activeElement === to) tabbedTo = to
+}
+
 function onFocusIn(e: FocusEvent): void {
   tabbedTo = tabPending && e.target instanceof Element ? e.target : null
   tabPending = false

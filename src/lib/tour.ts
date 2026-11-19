@@ -1,5 +1,6 @@
 import { create } from "zustand"
 import { island, useIsland } from "@/engine/island"
+import { returnFocus } from "@/engine/keymap"
 import { setup } from "@/lib/first-launch"
 import { MOD } from "@/lib/keys"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
@@ -151,10 +152,11 @@ export const tour = {
     return true
   },
 
-  next() {
+  /** `byKey`: pressed from the keyboard, see `end`. */
+  next(byKey = false) {
     const { steps, at } = useTour.getState()
     if (!steps) return
-    if (at >= steps.length - 1) tour.end()
+    if (at >= steps.length - 1) tour.end(byKey)
     else useTour.setState({ at: at + 1 })
   },
 
@@ -163,16 +165,22 @@ export const tour = {
     if (steps && at > 0) useTour.setState({ at: at - 1 })
   },
 
-  /** Finish or skip. Either way focus goes back where it was. */
-  end() {
+  /**
+   * Finish or skip. Either way focus goes back where it was. Ended from the
+   * keyboard, that control keeps Space and Enter, so the next key presses it
+   * rather than Take. Ended by a click, it follows the click rule in keymap.ts.
+   */
+  end(byKey = false) {
     if (!useTour.getState().steps) return
     stopWatching?.()
     stopWatching = null
     useTour.setState({ steps: null, at: 0 })
     const el = returnTo
     returnTo = null
-    if (el?.isConnected) el.focus()
-    else document.querySelector<HTMLElement>('[data-tour="settings"]')?.focus()
+    const to = el?.isConnected ? el : document.querySelector<HTMLElement>('[data-tour="settings"]')
+    if (!to) return
+    if (byKey) returnFocus(to)
+    else to.focus()
   },
 }
 

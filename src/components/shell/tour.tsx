@@ -78,8 +78,8 @@ function TourStepView({ step, at, count }: { step: TourStep; at: number; count: 
         }
       }
       const keys = (e: KeyboardEvent) => {
-        if (e.key === "Escape") tour.end()
-        else if (e.key === "ArrowRight") tour.next()
+        if (e.key === "Escape") tour.end(true)
+        else if (e.key === "ArrowRight") tour.next(true)
         else if (e.key === "ArrowLeft") tour.back()
         else if (e.key === "Tab") {
           // Tab goes round the card's buttons and never leaves it.
@@ -156,7 +156,7 @@ function TourStepView({ step, at, count }: { step: TourStep; at: number; count: 
           {step.body}
         </p>
         <div className="mt-2 flex items-center gap-2">
-          <Button variant="ghost" className="-ml-3" onClick={() => tour.end()}>
+          <Button variant="ghost" className="-ml-3" onClick={(e) => tour.end(e.detail === 0)}>
             Skip tour
           </Button>
           <span className="flex-1" />
@@ -166,7 +166,7 @@ function TourStepView({ step, at, count }: { step: TourStep; at: number; count: 
               Back
             </Button>
           )}
-          <Button data-tour-next onClick={() => tour.next()}>
+          <Button data-tour-next onClick={(e) => tour.next(e.detail === 0)}>
             {last ? "Done" : "Next"}
           </Button>
         </div>

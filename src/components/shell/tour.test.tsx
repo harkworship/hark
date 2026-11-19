@@ -281,6 +281,59 @@ describe("the tour and the operator keys", () => {
     key("Escape")
     expect(useTour.getState().steps).toBeNull()
   })
+
+  const settings = () => desk.querySelector<HTMLElement>('[data-tour="settings"]')!
+  const enterAndSpace = () => {
+    key("Enter")
+    key(" ", { code: "Space" })
+  }
+
+  it("never Takes on the next Enter or Space after Escape, started from Help", () => {
+    // Help closes Settings, then starts the tour with the Settings button to go back to.
+    act(() => void tour.start(settings()))
+    key("Escape")
+    expect(document.activeElement).toBe(settings())
+    enterAndSpace()
+    expect(useBroadcastStore.getState().program).toBeNull()
+  })
+
+  it("never Takes on the next Enter or Space after Escape, started from the setup card", () => {
+    // The setup card's button goes away once the tour is offered, so focus falls back to Settings.
+    part("<button>Take the tour</button>").focus()
+    act(() => void tour.start())
+    desk.lastElementChild!.remove()
+    key("Escape")
+    expect(document.activeElement).toBe(settings())
+    enterAndSpace()
+    expect(useBroadcastStore.getState().program).toBeNull()
+  })
+
+  it("never Takes after Done or Skip tour pressed from the keyboard", () => {
+    act(() => void tour.start(settings()))
+    // A button pressed with Enter or Space clicks with detail 0.
+    act(() =>
+      button("Skip tour")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })),
+    )
+    enterAndSpace()
+    expect(useBroadcastStore.getState().program).toBeNull()
+
+    act(() => void tour.start(settings()))
+    for (let i = 0; i < 6; i++) key("ArrowRight")
+    act(() => button("Done")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })))
+    expect(document.activeElement).toBe(settings())
+    enterAndSpace()
+    expect(useBroadcastStore.getState().program).toBeNull()
+  })
+
+  it("follows the click rule after Skip tour is clicked: Space Takes", () => {
+    act(() => void tour.start(settings()))
+    act(() =>
+      button("Skip tour")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })),
+    )
+    expect(document.activeElement).toBe(settings())
+    key(" ", { code: "Space" })
+    expect(useBroadcastStore.getState().program).toEqual(next)
+  })
 })
 
 describe("placeCard", () => {
