@@ -146,9 +146,61 @@ describe("SummaryPiece", () => {
       "Grace comes first, the preacher says.",
     )
 
-    act(() => button("Save")!.click())
+    act(() => button("Replace point")!.click())
     expect(store().paragraphs).toEqual(["Grace, always first."])
     expect(store().mine).toEqual([{ replaced: "Grace comes first, the preacher says." }])
+  })
+
+  it("shows a reworded point's new wording as soon as the rewrite lands", () => {
+    land(["Grace comes first."])
+    act(() => button("Edit point 1")!.click())
+    type(host.querySelector("textarea")!, "Grace, always first.")
+    land(["Grace comes first, the preacher says."])
+
+    // Before any Save, the editor says the point changed and shows how it reads.
+    expect(host.textContent).toContain("Hark rewrote this point while you typed.")
+    expect(host.querySelector("[data-part=replacing]")?.textContent).toBe(
+      "Grace comes first, the preacher says.",
+    )
+    // The first Save still does not replace it.
+    act(() => button("Save")!.click())
+    expect(store().paragraphs).toEqual(["Grace comes first, the preacher says."])
+    expect(button("Replace point")).toBeDefined()
+  })
+
+  it("moves focus to the new wording after the first Save, and names the action Replace point", () => {
+    land(["Grace comes first."])
+    act(() => button("Edit point 1")!.click())
+    type(host.querySelector("textarea")!, "Grace, always first.")
+    land(["Grace comes first, the preacher says."])
+    act(() => button("Save")!.click())
+
+    // Focus is on the confirmation, whose name holds the note and the new wording.
+    const confirm = host.querySelector<HTMLElement>("[data-part=confirm]")!
+    expect(document.activeElement).toBe(confirm)
+    const name = confirm
+      .getAttribute("aria-labelledby")!
+      .split(" ")
+      .map((id) => document.getElementById(id)!.textContent)
+      .join(" ")
+    expect(name).toBe(
+      "Hark rewrote this point while you typed. Replace it with your wording? It now reads: Grace comes first, the preacher says.",
+    )
+    // The action says what it does and is described by the wording it replaces.
+    const replace = button("Replace point")!
+    expect(button("Save")).toBeUndefined()
+    expect(document.getElementById(replace.getAttribute("aria-describedby")!)?.textContent).toBe(
+      "Grace comes first, the preacher says.",
+    )
+  })
+
+  it("opens the editor on the copy of a repeated point that was picked", () => {
+    land(["Grace.", "Faith.", "Grace."])
+    act(() => button("Edit point 3")!.click())
+    expect(host.querySelector("textarea")!.getAttribute("aria-label")).toBe("Point 3")
+    type(host.querySelector("textarea")!, "Grace, again.")
+    act(() => button("Save")!.click())
+    expect(store().paragraphs).toEqual(["Grace.", "Faith.", "Grace, again."])
   })
 
   it("follows the point being edited when a rewrite adds one above it", () => {
@@ -177,7 +229,7 @@ describe("SummaryPiece", () => {
     expect(field.value).toBe("Love is how faith shows.")
     expect(store().paragraphs[1]).toBe("Prayer keeps us close.")
 
-    act(() => button("Save")!.click())
+    act(() => button("Replace point")!.click())
     expect(store().paragraphs).toEqual([
       "Grace comes first.",
       "Prayer keeps us close.",
@@ -216,9 +268,12 @@ describe("SummaryPiece", () => {
     act(() => useTranscriptStore.getState().addSegment({ text: "grace" } as never))
     expect(status.textContent).toBe("Summary updated. 2 points.")
     // The same words again would not be read out, so they change.
-    act(() => store().applyResult("x", ["One.", "Two."], 400, 2_000))
+    act(() => store().applyResult("x", ["Three.", "Four."], 400, 2_000))
     expect(status.textContent).not.toBe("Summary updated. 2 points.")
     expect(status.textContent?.trim()).toBe("Summary updated. 2 points.")
+    // A rewrite that changes nothing says so.
+    act(() => store().applyResult("x", ["Three.", "Four."], 600, 3_000))
+    expect(status.textContent).toBe("Summary checked. No change.")
   })
 
   it("keeps the editor on its point when a rewrite adds one above, before Save", () => {
@@ -419,6 +474,21 @@ describe("SummaryPiece", () => {
       expect(document.activeElement).toBe(button("Edit point 1"))
       space()
       expect(take).not.toHaveBeenCalled()
+    })
+
+    it("keeps the keys on the new wording when Save moves focus there", () => {
+      land(["Grace comes first."])
+      act(() => button("Edit point 1")!.click())
+      type(host.querySelector("textarea")!, "Grace, always first.")
+      land(["Grace comes first, the preacher says."])
+      tabAndPress(button("Save")!)
+      const confirm = host.querySelector("[data-part=confirm]")
+      expect(confirm).not.toBeNull()
+      expect(document.activeElement).toBe(confirm)
+      space()
+      press({ code: "Enter", key: "Enter" })
+      expect(take).not.toHaveBeenCalled()
+      expect(store().paragraphs).toEqual(["Grace comes first, the preacher says."])
     })
 
     it("keeps focus and the keys in the piece after Turn on Sermon goes", () => {

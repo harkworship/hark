@@ -445,6 +445,40 @@ async fn parse_and_send(
     Ok(())
 }
 
+/// What the UI hears when a REST request works or fails: Connected when the
+/// fallback starts working, Disconnected when it stops. Nothing while it stays
+/// the same.
+fn rest_link_event(was_ok: bool, ok: bool) -> Option<TranscriptEvent> {
+    match (was_ok, ok) {
+        (false, true) => Some(TranscriptEvent::Connected),
+        (true, false) => Some(TranscriptEvent::Disconnected),
+        _ => None,
+    }
+}
+
+/// Send buffered audio to the REST fallback and pass on what comes back.
+/// Returns whether the request worked.
+async fn rest_flush(
+    rest_client: &crate::rest::DeepgramRestClient,
+    audio: &[i16],
+    event_tx: &mpsc::Sender<TranscriptEvent>,
+    was_ok: bool,
+) -> bool {
+    let result = rest_client.transcribe(audio).await;
+    if let Err(ref e) = result {
+        log::error!("[STT-REST] Transcription failed: {e}");
+    }
+    let ok = result.is_ok();
+    // The link event goes first, so words after a gap arrive on a live link.
+    if let Some(evt) = rest_link_event(was_ok, ok) {
+        let _ = event_tx.send(evt).await;
+    }
+    for evt in result.unwrap_or_default() {
+        let _ = event_tx.send(evt).await;
+    }
+    ok
+}
+
 // ── SttProvider implementation ───────────────────────────────────────────────
 
 #[async_trait::async_trait]
@@ -472,6 +506,8 @@ impl SttProvider for DeepgramClient {
             let flush_interval = std::time::Duration::from_secs(5);
             let mut last_flush = std::time::Instant::now();
             let cancelled = self.cancelled.clone();
+            // The WebSocket's loss was already sent as Disconnected.
+            let mut rest_ok = false;
 
             loop {
                 if cancelled.load(Ordering::SeqCst) {
@@ -483,32 +519,16 @@ impl SttProvider for DeepgramClient {
                         audio_buffer.extend(samples);
 
                         if last_flush.elapsed() >= flush_interval && !audio_buffer.is_empty() {
-                            match rest_client.transcribe(&audio_buffer).await {
-                                Ok(events) => {
-                                    for evt in events {
-                                        let _ = event_tx.send(evt).await;
-                                    }
-                                }
-                                Err(e) => {
-                                    log::error!("[STT-REST] Transcription failed: {e}");
-                                }
-                            }
+                            rest_ok =
+                                rest_flush(&rest_client, &audio_buffer, &event_tx, rest_ok).await;
                             audio_buffer.clear();
                             last_flush = std::time::Instant::now();
                         }
                     }
                     Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
                         if last_flush.elapsed() >= flush_interval && !audio_buffer.is_empty() {
-                            match rest_client.transcribe(&audio_buffer).await {
-                                Ok(events) => {
-                                    for evt in events {
-                                        let _ = event_tx.send(evt).await;
-                                    }
-                                }
-                                Err(e) => {
-                                    log::error!("[STT-REST] Transcription failed: {e}");
-                                }
-                            }
+                            rest_ok =
+                                rest_flush(&rest_client, &audio_buffer, &event_tx, rest_ok).await;
                             audio_buffer.clear();
                             last_flush = std::time::Instant::now();
                         }
@@ -527,5 +547,31 @@ impl SttProvider for DeepgramClient {
 
     fn name(&self) -> &'static str {
         "deepgram"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(was_ok: bool, ok: bool) -> &'static str {
+        match rest_link_event(was_ok, ok) {
+            Some(TranscriptEvent::Connected) => "connected",
+            Some(TranscriptEvent::Disconnected) => "disconnected",
+            Some(_) => "other",
+            None => "none",
+        }
+    }
+
+    #[test]
+    fn rest_fallback_reports_loss_and_recovery() {
+        // The first request that works ends the drop the WebSocket left.
+        assert_eq!(link(false, true), "connected");
+        assert_eq!(link(true, true), "none");
+        // Words once, then a failure: the UI hears the link is gone.
+        assert_eq!(link(true, false), "disconnected");
+        assert_eq!(link(false, false), "none");
+        // And hears it come back.
+        assert_eq!(link(false, true), "connected");
     }
 }

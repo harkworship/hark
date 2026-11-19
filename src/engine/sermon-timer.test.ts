@@ -214,6 +214,34 @@ describe("sermon timer", () => {
     expect(time()).toBe(21 * MIN)
   })
 
+  it("drops when the REST fallback fails after it sent words, and stops the count after ten minutes", async () => {
+    useSermonSummaryStore.setState({ enabled: true })
+    await transcription.start()
+    emit("stt_connected")
+    vi.advanceTimersByTime(20 * MIN)
+    emit("stt_disconnected")
+    emit("stt_error", "Max reconnection attempts reached")
+    emit("stt_error", "Connection unstable, switching to Hybrid mode")
+    // The first REST pass works: the fallback says connected, then its words.
+    emit("stt_connected")
+    emit("transcript_final", { text: "and so we go on", is_final: true, confidence: 1 })
+    vi.advanceTimersByTime(5 * MIN)
+    expect(time()).toBe(25 * MIN)
+
+    // A pass fails and the next works three minutes later. The count carries on through it.
+    emit("stt_disconnected")
+    vi.advanceTimersByTime(3 * MIN)
+    emit("stt_connected")
+    vi.advanceTimersByTime(2 * MIN)
+    expect(time()).toBe(30 * MIN)
+
+    // Then it fails for good. The count stops where the words stopped.
+    emit("stt_disconnected")
+    vi.advanceTimersByTime(15 * MIN)
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(30 * MIN)
+  })
+
   it("pauses at once when the operator stops listening with Sermon on", async () => {
     useSermonSummaryStore.setState({ enabled: true })
     await transcription.start()

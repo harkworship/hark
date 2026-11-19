@@ -578,6 +578,26 @@ describe("offering to save at the end", () => {
     expect(saveOffers()).toHaveLength(3)
   })
 
+  it("remembers the current sermon's save after the last one is saved from its offer", async () => {
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    listen(true)
+    useSermonSummaryStore.getState().applyResult("Old point.", ["Old point."], 0, 1)
+    listen(false)
+    later()
+    listen(true)
+    useSermonSummaryStore.getState().applyResult("New point.", ["New point."], 0, 2)
+    // Save the current sermon, then the last one from its offer, still up.
+    saveDialog.mockResolvedValueOnce("/tmp/new.md")
+    await sermon.exportSummary()
+    const offers = saveOffers().length
+    expect(await saveFromOffer()).toMatch(/Old point\.\n$/)
+    // The current sermon ends unchanged since its save, so there is nothing to offer.
+    listen(false)
+    stop()
+    expect(saveOffers()).toHaveLength(offers)
+  })
+
   it("offers an ended sermon's final points after a newer sermon has started and stopped", async () => {
     useSettingsStore.setState({ openrouterApiKey: "key" })
     const stop = startSermonLoop()

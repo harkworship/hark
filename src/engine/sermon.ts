@@ -61,8 +61,8 @@ interface Ended {
  */
 const ended = new Map<number, Ended>()
 
-/** The summary last written to a file: its generation and its points. */
-let saved: { generation: number; text: string } | null = null
+/** The points last written to a file, by the generation of their sermon. */
+const saved = new Map<number, string>()
 
 /** The final transcript of this sermon. Segments from an earlier one stay in the store. */
 function sermonSegments(): { text: string }[] {
@@ -240,10 +240,7 @@ function wordsHeard(): number {
 
 /** Points that have not been written to a file as they stand. */
 function unsaved(generation: number, paragraphs: string[]): boolean {
-  return (
-    paragraphs.length > 0 &&
-    !(saved?.generation === generation && saved.text === paragraphs.join("\n\n"))
-  )
+  return paragraphs.length > 0 && saved.get(generation) !== paragraphs.join("\n\n")
 }
 
 /** How long the save offer, and a failed save with its own Save, stay up. */
@@ -283,7 +280,7 @@ async function exportSummary(from?: Ended): Promise<boolean> {
       format: formatForPath(picked),
     })
     await writeTextFile(picked, text)
-    saved = { generation, text: paragraphs.join("\n\n") }
+    saved.set(generation, paragraphs.join("\n\n"))
     // Its offer and any failed save, up or waiting, have nothing left to save,
     // unless a rewrite finished while the dialog was open. Then the offer is
     // for the newer points, so it stays.
@@ -400,9 +397,9 @@ export function startSermonLoop(): () => void {
   let timer: ReturnType<typeof setInterval> | undefined
   let hearing: Hearing = "off"
   /**
-   * The session listening now has connected, or sent words, as Deepgram does
-   * on its REST fallback with no "connected" at all. A new start or a drop
-   * clears it, so a fallback that fails after a drop stays a drop.
+   * The session listening now has connected, or sent words. A new start or a
+   * drop clears it. Deepgram's REST fallback sends "connected" when a request
+   * works and "disconnected" when one fails, so a failing fallback is a drop.
    */
   let connected = false
 
@@ -417,8 +414,8 @@ export function startSermonLoop(): () => void {
     }
     // A start can succeed while the mic still can't open, so listening alone
     // is not hearing. An error after the session connected is not a drop:
-    // Deepgram's fallback and Whisper carry on sending words after one, with
-    // no new "connected". One before it, as from a key that fails, is.
+    // Whisper carries on sending words after one, and Deepgram's fallback says
+    // itself whether it works. One before it, as from a key that fails, is.
     const linked =
       t.connectionStatus === "connected" || (t.connectionStatus === "error" && connected)
     const heard = want && linked && !useAudioStore.getState().sourceLost
