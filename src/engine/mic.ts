@@ -187,11 +187,13 @@ function currentRestart(): { test: boolean } | null {
 }
 
 /**
- * A mic change has stopped listening and will start it again. Nothing is
- * listening in that time, but the service has not ended.
+ * A mic change has stopped the service and will start it again. Nothing is
+ * listening in that time, but the service has not ended. A mic change that
+ * restarts Test mic does not count: closing Settings ends the test, and then
+ * nothing starts.
  */
-export function micRestarting(): boolean {
-  return currentRestart() !== null
+export function serviceRestarting(): boolean {
+  return currentRestart()?.test === false
 }
 
 /**
@@ -208,8 +210,16 @@ async function restartListening(): Promise<void> {
   const stopping = transcription.stop()
   const stopped = transcription.session()
   restart.stopped = stopped
-  await stopping
-  restarting = null
+  try {
+    await stopping
+  } catch (e) {
+    // Nothing is known about the session now, so nothing starts again.
+    console.error("[mic] stop for a mic change failed", e)
+    return
+  } finally {
+    // Later mic changes must not wait on this one.
+    restarting = null
+  }
   if (transcription.session() !== stopped) {
     // A stop in that time ended listening, so a test that joined has nothing to show.
     if (!transcription.listening()) closeMicTest()

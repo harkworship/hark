@@ -6,7 +6,7 @@ import { shouldRefresh, useSermonSummaryStore } from "@/stores/sermon-summary-st
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
-import { micRestarting } from "./mic"
+import { serviceRestarting } from "./mic"
 import { notify } from "./notify"
 import { transcription } from "./transcription"
 
@@ -83,8 +83,9 @@ export const sermon = {
     if (!enabled) {
       setEnabled(true)
       // A start already on its way belongs to whoever began it, and so does
-      // listening a mic change is starting again.
-      if (!listening && !micRestarting()) {
+      // the service a mic change is starting again. A mic change restarting
+      // Test mic may start nothing, so it does not count.
+      if (!listening && !serviceRestarting()) {
         void transcription.start()
         owned = transcription.origin()
       }
@@ -95,7 +96,7 @@ export const sermon = {
     // mic change is starting it again, or the late start would leave the
     // microphone on with Sermon off. A mic change keeps the origin. Once that
     // session has ended, any transcription running now was started by hand.
-    const live = listening || micRestarting()
+    const live = listening || serviceRestarting()
     if (live && owned !== null && owned === transcription.origin()) void transcription.stop()
     owned = null
   },
