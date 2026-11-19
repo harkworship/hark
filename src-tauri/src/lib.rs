@@ -5,80 +5,27 @@ mod state;
 
 use std::sync::Mutex;
 
+/// Send `set_active_translation` to its own handler and every other command to
+/// `handler`. A Bible switch takes its number as the request arrives, because
+/// an async command runs only once its task does, and a later switch's task
+/// can run first.
+fn route_bible_switch<R: tauri::Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if invoke.message.command() == "set_active_translation" {
+            return commands::bible::set_active_translation(invoke);
+        }
+        handler(invoke)
+    }
+}
+
 #[expect(clippy::too_many_lines, reason = "app setup is inherently complex")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Load src-tauri/.env first, then ../.env from the project root.
     dotenvy::dotenv().ok();
     dotenvy::from_filename("../.env").ok();
-    let handler: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
-        commands::bible::list_translations,
-        commands::bible::list_books,
-        commands::bible::get_chapter,
-        commands::bible::get_verse,
-        commands::bible::search_verses,
-        commands::bible::get_translation_verses_for_search,
-        commands::bible::get_cross_references,
-        commands::bible::get_active_translation,
-        commands::songs::list_hymnals,
-        commands::songs::list_songs,
-        commands::songs::get_song,
-        commands::songs::get_family_sibling,
-        commands::songs::search_songs,
-        commands::songs::find_songs,
-        commands::hymnal_import::import_openlyrics,
-        commands::hymnal_import::import_openlyrics_bytes,
-        commands::hymnal_import::import_hark_hymnal,
-        commands::hymnal_import::import_hark_hymnal_bytes,
-        commands::hymnal_import::delete_hymnal,
-        commands::hymnal_import::rename_hymnal,
-        commands::detection::detect_verses,
-        commands::detection::detection_status,
-        commands::detection::semantic_search,
-        commands::detection::toggle_paraphrase_detection,
-        commands::detection::reading_mode_status,
-        commands::detection::stop_reading_mode,
-        commands::detection::set_ai_acceleration,
-        commands::song_detection::set_number_hymnal,
-        commands::audio::get_audio_devices,
-        commands::stt::start_transcription,
-        commands::stt::stop_transcription,
-        commands::notes::summarize_transcript,
-        commands::broadcast::list_monitors,
-        commands::broadcast::start_ndi,
-        commands::broadcast::stop_ndi,
-        commands::broadcast::get_ndi_status,
-        commands::broadcast::push_ndi_frame,
-        commands::live_output::set_live_output,
-        commands::live_output::get_live_output,
-        commands::live_output::show_live_output,
-        commands::live_output::hide_live_output,
-        commands::live_output::live_output_is_open,
-        commands::live_output::set_stage_data,
-        commands::live_output::get_stage_data,
-        commands::live_output::show_stage_display,
-        commands::live_output::hide_stage_display,
-        commands::live_output::stage_display_is_open,
-        commands::media::import_media,
-        commands::media::import_media_bytes,
-        commands::media::delete_media,
-        commands::presentations::import_pptx,
-        commands::presentations::import_pptx_bytes,
-        commands::pptx::render_pptx,
-        commands::pptx::render_pptx_bytes,
-        commands::pptx::rerender_pptx,
-        commands::pptx::open_in_powerpoint,
-        commands::pptx::delete_pptx,
-        commands::pptx::cleanup_pptx,
-        commands::fonts::list_system_fonts,
-        commands::remote::start_osc,
-        commands::remote::stop_osc,
-        commands::remote::get_osc_status,
-        commands::remote::start_http,
-        commands::remote::stop_http,
-        commands::remote::get_http_status,
-        commands::remote::update_remote_status,
-    ];
     tauri::Builder::default()
         .plugin(
             tauri_plugin_log::Builder::new()
@@ -101,15 +48,74 @@ pub fn run() {
         .manage(Mutex::new(commands::live_output::LiveOutputState::default()))
         .manage(Mutex::new(commands::live_output::StageDataState::default()))
         .manage(commands::detection::MeaningSearch::new())
-        // A Bible switch takes its number here, as the request arrives. An
-        // async command reads its arguments only once its task runs, and a
-        // later switch's task can run first.
-        .invoke_handler(move |invoke| {
-            if invoke.message.command() == "set_active_translation" {
-                return commands::bible::set_active_translation(invoke);
-            }
-            handler(invoke)
-        })
+        .invoke_handler(route_bible_switch(tauri::generate_handler![
+            commands::bible::list_translations,
+            commands::bible::list_books,
+            commands::bible::get_chapter,
+            commands::bible::get_verse,
+            commands::bible::search_verses,
+            commands::bible::get_translation_verses_for_search,
+            commands::bible::get_cross_references,
+            commands::bible::get_active_translation,
+            commands::songs::list_hymnals,
+            commands::songs::list_songs,
+            commands::songs::get_song,
+            commands::songs::get_family_sibling,
+            commands::songs::search_songs,
+            commands::songs::find_songs,
+            commands::hymnal_import::import_openlyrics,
+            commands::hymnal_import::import_openlyrics_bytes,
+            commands::hymnal_import::import_hark_hymnal,
+            commands::hymnal_import::import_hark_hymnal_bytes,
+            commands::hymnal_import::delete_hymnal,
+            commands::hymnal_import::rename_hymnal,
+            commands::detection::detect_verses,
+            commands::detection::detection_status,
+            commands::detection::semantic_search,
+            commands::detection::toggle_paraphrase_detection,
+            commands::detection::reading_mode_status,
+            commands::detection::stop_reading_mode,
+            commands::detection::set_ai_acceleration,
+            commands::song_detection::set_number_hymnal,
+            commands::audio::get_audio_devices,
+            commands::stt::start_transcription,
+            commands::stt::stop_transcription,
+            commands::notes::summarize_transcript,
+            commands::broadcast::list_monitors,
+            commands::broadcast::start_ndi,
+            commands::broadcast::stop_ndi,
+            commands::broadcast::get_ndi_status,
+            commands::broadcast::push_ndi_frame,
+            commands::live_output::set_live_output,
+            commands::live_output::get_live_output,
+            commands::live_output::show_live_output,
+            commands::live_output::hide_live_output,
+            commands::live_output::live_output_is_open,
+            commands::live_output::set_stage_data,
+            commands::live_output::get_stage_data,
+            commands::live_output::show_stage_display,
+            commands::live_output::hide_stage_display,
+            commands::live_output::stage_display_is_open,
+            commands::media::import_media,
+            commands::media::import_media_bytes,
+            commands::media::delete_media,
+            commands::presentations::import_pptx,
+            commands::presentations::import_pptx_bytes,
+            commands::pptx::render_pptx,
+            commands::pptx::render_pptx_bytes,
+            commands::pptx::rerender_pptx,
+            commands::pptx::open_in_powerpoint,
+            commands::pptx::delete_pptx,
+            commands::pptx::cleanup_pptx,
+            commands::fonts::list_system_fonts,
+            commands::remote::start_osc,
+            commands::remote::stop_osc,
+            commands::remote::get_osc_status,
+            commands::remote::start_http,
+            commands::remote::stop_http,
+            commands::remote::get_http_status,
+            commands::remote::update_remote_status,
+        ]))
         .setup(|app| {
             use tauri::Manager;
             use tauri_plugin_store::StoreExt;
