@@ -270,7 +270,8 @@ export function startScreenWatch(): () => void {
     let problem: string | null
     let placed: Placement | null = null
     try {
-      placed = await outputs.show(screen, expected)
+      // The watch checks where the window went, so it waits for the read-back.
+      placed = await outputs.show(screen, expected, true)
       problem = placed && misplaced(placed, expected)
     } catch (e) {
       problem = String(e)

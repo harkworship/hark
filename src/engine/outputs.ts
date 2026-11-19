@@ -54,10 +54,12 @@ function isOpen(screen: Screen) {
  * display picked for it. The backend refuses a display that is gone or that
  * two displays match, rather than use whatever now sits at the saved index.
  * Settings saved before displays were kept have only the index, and use it.
+ * With `confirm`, the backend waits until the window reports its display and
+ * gives that as `on`. Without it, `on` is null and the reply comes at once.
  * Resolves to where it went, or null when a hide overtook it and the window
  * stays hidden.
  */
-async function show(screen: Screen, display?: Display): Promise<Placement | null> {
+async function show(screen: Screen, display?: Display, confirm = false): Promise<Placement | null> {
   const s = useOutputStore.getState()
   const asked = hides[screen]
   let placed: Placement | null
@@ -65,6 +67,7 @@ async function show(screen: Screen, display?: Display): Promise<Placement | null
     placed = await invoke<Placement | null>(commands[screen].show, {
       monitorIndex: screen === "live" ? s.monitorIndex : s.stageMonitorIndex,
       display: display ?? (screen === "live" ? s.monitor : s.stageMonitor),
+      confirm,
     })
   } catch (e) {
     if (asked !== hides[screen]) return null

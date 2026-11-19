@@ -13,11 +13,18 @@ const { backend, invoke, saved } = vi.hoisted(() => {
     pending: [] as Array<() => void>,
     /** Hold show replies until the test lets them go. */
     hold: false,
+    /**
+     * The window never reports its new display, as under a compositor that
+     * ignores the move. A show that doesn't turn the read-back off then
+     * waits until the test lets it go. One that does returns at once.
+     */
+    stuck: false,
   }
   const saved = new Map<string, unknown>()
   const key = (d: { name: string | null; position: { x: number }; size: { width: number } }) =>
     `${d.name}@${d.position.x} ${d.size.width}`
-  const place = (args: { monitorIndex: number; display: unknown }) => {
+  type Args = { monitorIndex: number; display: unknown; confirm: boolean }
+  const place = (args: Args) => {
     const list = backend.list as Parameters<typeof key>[0][]
     let index = args.monitorIndex
     if (args.display) {
@@ -33,12 +40,12 @@ const { backend, invoke, saved } = vi.hoisted(() => {
       chosen: index in list,
       display,
       index: display ? list.indexOf(display) : null,
-      on: display,
+      on: args.confirm ? display : null,
     })
   }
-  const invoke = vi.fn((cmd: string, args?: { monitorIndex: number; display: unknown }) => {
+  const invoke = vi.fn((cmd: string, args?: Args) => {
     if (cmd === "show_live_output" || cmd === "show_stage_display") {
-      if (!backend.hold) return place(args!)
+      if (!backend.hold && !(backend.stuck && args!.confirm !== false)) return place(args!)
       return new Promise((resolve) => backend.pending.push(() => resolve(place(args!))))
     }
     if (cmd === "live_output_is_open" || cmd === "stage_display_is_open") {
@@ -99,6 +106,7 @@ beforeEach(() => {
   backend.list = [LAPTOP, PROJECTOR]
   backend.pending = []
   backend.hold = false
+  backend.stuck = false
   useOutputStore.setState({
     monitorIndex: 1,
     monitor: PROJECTOR,
@@ -128,7 +136,7 @@ describe("showing a screen on the picked display", () => {
     await outputs.toggle("live")
     await vi.advanceTimersByTimeAsync(0)
 
-    expect(showCalls()[0][1]).toEqual({ monitorIndex: 1, display: PROJECTOR })
+    expect(showCalls()[0][1]).toEqual({ monitorIndex: 1, display: PROJECTOR, confirm: false })
     expect(useOutputStore.getState().shownOn.live).toEqual(PROJECTOR)
     // The watch follows the projector, so its new place is kept.
     expect(useOutputStore.getState().monitorIndex).toBe(2)
@@ -156,11 +164,35 @@ describe("showing a screen on the picked display", () => {
     expect(useOutputStore.getState().monitor).toBeNull()
 
     await outputs.toggle("live")
-    expect(showCalls()[0][1]).toEqual({ monitorIndex: 1, display: null })
+    expect(showCalls()[0][1]).toEqual({ monitorIndex: 1, display: null, confirm: false })
     expect(useOutputStore.getState().outputOpen).toBe(true)
     // Once the watch sees where it is, the display itself is kept.
     await vi.advanceTimersByTimeAsync(0)
     expect(useOutputStore.getState().monitor).toEqual(PROJECTOR)
+  })
+})
+
+describe("waiting for the window to report its display", () => {
+  it("doesn't hold up Show from the button", async () => {
+    backend.stuck = true
+    void outputs.toggle("live")
+    await vi.advanceTimersByTimeAsync(0)
+    // The reply came without the read-back, so the button says the screen is
+    // open at once.
+    expect(showCalls()[0][1]).toMatchObject({ confirm: false })
+    expect(backend.pending).toHaveLength(0)
+    expect(useOutputStore.getState().outputOpen).toBe(true)
+  })
+
+  it("is asked for when the watch moves a screen back", async () => {
+    await outputs.toggle("live")
+    await vi.advanceTimersByTimeAsync(0)
+    backend.list = [LAPTOP]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    backend.list = [LAPTOP, PROJECTOR]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(showCalls().at(-1)![1]).toMatchObject({ display: PROJECTOR, confirm: true })
+    expect(notice()?.title).toBe("Screen is back")
   })
 })
 

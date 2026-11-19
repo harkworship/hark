@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react"
 import { outputs } from "@/engine"
-import { useIsland } from "@/engine/island"
+import { island, useIsland } from "@/engine/island"
 import { displayKey, pickScreen } from "@/engine/screen-watch"
 import { availableMonitors, type Monitor } from "@tauri-apps/api/window"
 import {
@@ -109,11 +109,12 @@ export function BroadcastSettings({
   const stageMissing = missing(stageMonitor, stageLost)
 
   // The watch keeps a moved display's new place, and the list it was found in
-  // is newer than this one. Read the list again so both agree.
+  // is newer than this one. A lost display that comes back is in the watch's
+  // list but not in this one. Read the list again so both agree.
   const followChoice = useCallback(
     (el: HTMLElement | null) => {
       if (!el) return
-      return useOutputStore.subscribe((s, prev) => {
+      const offChoice = useOutputStore.subscribe((s, prev) => {
         if (
           s.monitorIndex !== prev.monitorIndex ||
           s.monitor !== prev.monitor ||
@@ -123,6 +124,17 @@ export function BroadcastSettings({
           void fetchMonitors()
         }
       })
+      let lostBefore = island.get().screenLost?.screens
+      const offLost = island.subscribe(() => {
+        const now = island.get().screenLost?.screens
+        if (now === lostBefore) return
+        lostBefore = now
+        void fetchMonitors()
+      })
+      return () => {
+        offChoice()
+        offLost()
+      }
     },
     [fetchMonitors],
   )

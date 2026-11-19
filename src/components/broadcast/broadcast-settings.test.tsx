@@ -30,7 +30,9 @@ vi.mock("@tauri-apps/api/window", () => ({
   primaryMonitor: vi.fn(() => Promise.resolve(null)),
 }))
 
+import { invoke } from "@tauri-apps/api/core"
 import { island } from "@/engine/island"
+import { startScreenWatch, WATCH_MS } from "@/engine/screen-watch"
 import { useOutputStore } from "@/stores/output-store"
 import { BroadcastSettings } from "./broadcast-settings"
 
@@ -113,6 +115,46 @@ describe("the Screens dialog", () => {
     })
     const names = [...document.querySelectorAll('[role="option"]')].map((o) => o.textContent)
     expect(names.some((n) => n?.includes("Samsung TV"))).toBe(false)
+  })
+
+  it("shows the display again when it comes back while the dialog is open", async () => {
+    const LAPTOP = display("Built-in Display", 0)
+    const PROJECTOR = display("Epson Projector", 1920)
+    monitors.list = [LAPTOP, PROJECTOR]
+    useOutputStore.setState({ monitorIndex: 1, monitor: PROJECTOR, outputOpen: true })
+    // The backend shows the room screen on the projector and says it is open.
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "show_live_output"
+          ? { chosen: true, display: PROJECTOR, index: 1, on: PROJECTOR }
+          : cmd === "live_output_is_open"
+            ? true
+            : null,
+      ),
+    )
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    const stop = startScreenWatch()
+    try {
+      await act(async () => {})
+      // The projector's cable is pulled. Screens opens with a list that lacks it.
+      monitors.list = [LAPTOP]
+      await act(async () => vi.advanceTimersByTimeAsync(WATCH_MS))
+      await openScreens()
+      expect(roomPicker().textContent).toContain("Epson Projector not found")
+
+      // The cable goes back in. The watch moves the window back without
+      // changing the choice, since the projector is at the same place.
+      monitors.list = [LAPTOP, PROJECTOR]
+      await act(async () => vi.advanceTimersByTimeAsync(WATCH_MS))
+      await act(async () => {})
+      expect(island.get().screenLost).toBeNull()
+      expect(roomPicker().textContent).toContain("Epson Projector")
+      expect(roomPicker().textContent).not.toContain("not found")
+    } finally {
+      stop()
+      vi.useRealTimers()
+      vi.mocked(invoke).mockImplementation(() => Promise.resolve(null))
+    }
   })
 
   it("shows a closed screen's unplugged display as not found, not the one in its place", async () => {

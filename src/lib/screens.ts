@@ -28,7 +28,7 @@ export interface Placement {
   display: Display | null
   /** Where that display is in the list now. */
   index: number | null
-  /** The display the window reports it is on, read back after the move. */
+  /** The display the window reports it is on, read back after the move. Null when not asked for. */
   on: Display | null
   /** A hide came in while it showed, so the window stays hidden. */
   hidden?: boolean

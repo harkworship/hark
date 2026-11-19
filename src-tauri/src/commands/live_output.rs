@@ -248,6 +248,18 @@ const READ_BACK_TRIES: u32 = 10;
 /// The wait between read-backs, so about a second in all.
 const READ_BACK_WAIT: Duration = Duration::from_millis(100);
 
+/// How many times a show reads the window's display back. Only a caller that
+/// checks where the window went, as a move back or a pick does, waits for it.
+/// A plain Show from a button doesn't look at it, so it reads nothing and
+/// returns at once.
+const fn read_back_tries(confirm: bool) -> u32 {
+    if confirm {
+        READ_BACK_TRIES
+    } else {
+        0
+    }
+}
+
 /// Read the window's display until it reports `target`, at most `tries` times,
 /// calling `pause` between reads. On macOS and Linux a move is only queued, so
 /// the first read can still give the old display. Returns the last answer:
@@ -288,27 +300,32 @@ fn read_back(
 /// when they lose focus.
 ///
 /// A failed move or resize is an error. The returned [`Placement`] says which
-/// display was used and which one the window reports after the move. The
-/// commands that call this are async, so the event loop runs the queued move
-/// while the read-back waits.
+/// display was used and, with `confirm`, which one the window reports after
+/// the move. The commands that call this are async, so the event loop runs
+/// the queued move while the read-back waits.
+///
+/// This runs on the blocking pool, so displays are read through the window,
+/// which asks the main thread. The app handle's reads would run here, off the
+/// main thread, which GTK doesn't allow.
 fn show_fullscreen_window(
     app: &AppHandle,
     label: &str,
     monitor_index: Option<usize>,
     display: Option<&Display>,
     asked: u64,
+    confirm: bool,
 ) -> Result<Placement, String> {
     let win = app
         .get_webview_window(label)
         .ok_or_else(|| format!("'{label}' window not found"))?;
 
-    let monitors = app.available_monitors().unwrap_or_default();
+    let monitors = win.available_monitors().unwrap_or_default();
     let listed: Vec<Display> = monitors.iter().map(Display::from).collect();
     let at = choose_display(&listed, monitor_index, display)?;
     let chosen = at.is_some();
     let monitor = at
         .map(|i| monitors[i].clone())
-        .or_else(|| app.primary_monitor().ok().flatten())
+        .or_else(|| win.primary_monitor().ok().flatten())
         .or_else(|| monitors.first().cloned());
     let index = monitor.as_ref().and_then(|m| {
         let d = Display::from(m);
@@ -345,28 +362,10 @@ fn show_fullscreen_window(
             hidden: true,
         });
     }
-    let on = read_back(
-        target.as_ref(),
-        READ_BACK_TRIES,
-        || {
-            win.current_monitor()
-                .ok()
-                .flatten()
-                .as_ref()
-                .map(Display::from)
-        },
-        || std::thread::sleep(READ_BACK_WAIT),
-    );
-    let placement = Placement {
-        chosen,
-        display: target,
-        index,
-        on,
-        hidden: false,
-    };
     // Operator keys live in the main window. A screen on its own display
-    // hands focus straight back; one covering the operator's display keeps
-    // it, so Esc can hide it.
+    // hands focus straight back, before any read-back, so no key lands on
+    // the screen window while it waits. One covering the operator's display
+    // keeps it, so Esc can hide it.
     let main = app.get_webview_window(MAIN_LABEL);
     let shares_display = match (&main, &monitor) {
         (Some(main), Some(m)) => main
@@ -381,18 +380,45 @@ fn show_fullscreen_window(
     } else if let Some(main) = main {
         let _ = main.set_focus();
     }
-    Ok(placement)
+    let on = read_back(
+        target.as_ref(),
+        read_back_tries(confirm),
+        || {
+            win.current_monitor()
+                .ok()
+                .flatten()
+                .as_ref()
+                .map(Display::from)
+        },
+        || std::thread::sleep(READ_BACK_WAIT),
+    );
+    Ok(Placement {
+        chosen,
+        display: target,
+        index,
+        on,
+        hidden: false,
+    })
 }
 
 /// Show the fullscreen live output window. It goes on the primary monitor
-/// unless `display` or `monitor_index` picks another one.
+/// unless `display` or `monitor_index` picks another one. With `confirm`, it
+/// waits until the window reports the display it was sent to.
 #[tauri::command]
 pub async fn show_live_output(
     app: AppHandle,
     monitor_index: Option<usize>,
     display: Option<Display>,
+    confirm: Option<bool>,
 ) -> Result<Placement, String> {
-    show_off_loop(app, LIVE_LABEL, monitor_index, display).await
+    show_off_loop(
+        app,
+        LIVE_LABEL,
+        monitor_index,
+        display,
+        confirm.unwrap_or(false),
+    )
+    .await
 }
 
 /// Show a screen window on the blocking pool. The move is only queued on the
@@ -405,6 +431,7 @@ async fn show_off_loop(
     label: &'static str,
     monitor_index: Option<usize>,
     display: Option<Display>,
+    confirm: bool,
 ) -> Result<Placement, String> {
     let asked = guard(label).hides.load(Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || {
@@ -412,7 +439,7 @@ async fn show_off_loop(
             .shows
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        show_fullscreen_window(&app, label, monitor_index, display.as_ref(), asked)
+        show_fullscreen_window(&app, label, monitor_index, display.as_ref(), asked, confirm)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -476,14 +503,23 @@ pub fn live_output_is_open(app: AppHandle) -> bool {
         .unwrap_or(false)
 }
 
-/// Show the stage display window, the confidence monitor.
+/// Show the stage display window, the confidence monitor. `confirm` works as
+/// for [`show_live_output`].
 #[tauri::command]
 pub async fn show_stage_display(
     app: AppHandle,
     monitor_index: Option<usize>,
     display: Option<Display>,
+    confirm: Option<bool>,
 ) -> Result<Placement, String> {
-    show_off_loop(app, STAGE_LABEL, monitor_index, display).await
+    show_off_loop(
+        app,
+        STAGE_LABEL,
+        monitor_index,
+        display,
+        confirm.unwrap_or(false),
+    )
+    .await
 }
 
 /// Hide the stage display window. It stays alive so showing it again is instant.
@@ -648,6 +684,39 @@ mod tests {
         );
         assert_eq!(on, Some(old));
         assert_eq!(reads, 3);
+    }
+
+    #[test]
+    fn a_plain_show_reads_nothing_and_never_waits() {
+        // A compositor that ignores the move never reports the new display.
+        let old = display(Some("Built-in"), 0);
+        let new = display(Some("Epson"), 1920);
+        let (mut reads, mut waits) = (0, 0);
+        let on = read_back(
+            Some(&new),
+            read_back_tries(false),
+            || {
+                reads += 1;
+                Some(old.clone())
+            },
+            || waits += 1,
+        );
+        assert_eq!((on, reads, waits), (None, 0, 0));
+    }
+
+    #[test]
+    fn a_show_that_is_checked_waits_for_the_read_back() {
+        let old = display(Some("Built-in"), 0);
+        let new = display(Some("Epson"), 1920);
+        let mut waits = 0;
+        let on = read_back(
+            Some(&new),
+            read_back_tries(true),
+            || Some(old.clone()),
+            || waits += 1,
+        );
+        assert_eq!(on, Some(old));
+        assert_eq!(waits, READ_BACK_TRIES - 1);
     }
 
     #[test]
