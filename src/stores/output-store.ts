@@ -3,17 +3,6 @@ import { load, type Store } from "@tauri-apps/plugin-store"
 import { availableMonitors } from "@tauri-apps/api/window"
 import { nameIsOwn, type Display } from "@/lib/screens"
 
-/**
- * Live-output display preferences shared by the broadcast-settings Output tab
- * and the Program panel's output control, so both see the same monitors and
- * open/closed state.
- *
- * The chosen displays persist, and the audience output picks a secondary
- * screen on first run, so outputs open on the monitors set in preferences.
- * Each choice is kept as the display itself (name, place and size) and its
- * index. Show sends the display, so a list that changed since the pick never
- * moves a screen onto whatever display now sits at that index.
- */
 /** How a screen window got to the display it was shown on. */
 export interface ShownAs {
   /**
@@ -28,6 +17,17 @@ export interface ShownAs {
 /** A show that went where it was asked, or one nothing is known against. */
 export const SHOWN_AS_ASKED: ShownAs = { chosen: true, unconfirmed: false }
 
+/**
+ * Live-output display preferences shared by the broadcast-settings Output tab
+ * and the Program panel's output control, so both see the same monitors and
+ * open/closed state.
+ *
+ * The chosen displays persist, and the audience output picks a secondary
+ * screen on first run, so outputs open on the monitors set in preferences.
+ * Each choice is kept as the display itself (name, place and size) and its
+ * index. Show sends the display, so a list that changed since the pick never
+ * moves a screen onto whatever display now sits at that index.
+ */
 interface OutputState {
   /** Index into the monitor list to open the fullscreen audience output on. */
   monitorIndex: number

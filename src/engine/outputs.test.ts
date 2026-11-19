@@ -96,9 +96,12 @@ describe("output visibility", () => {
       on: null,
     })
     await flush()
+    expect(useOutputStore.getState().shownAs.live).toEqual({ chosen: false, unconfirmed: false })
+    // A closed screen keeps nothing of how it was shown.
+    handlers.get("screen-hidden")!({ payload: "live" })
     stop()
 
-    expect(useOutputStore.getState().shownAs.live).toEqual({ chosen: false, unconfirmed: false })
+    expect(useOutputStore.getState().shownAs.live).toEqual({ chosen: true, unconfirmed: false })
   })
 
   it("keeps a hide that lands while an older refresh is out", async () => {

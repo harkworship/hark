@@ -620,4 +620,19 @@ describe("the choice the watch keeps", () => {
     await vi.advanceTimersByTimeAsync(WATCH_MS)
     expect(lost()?.screens).toMatchObject([{ screen: "live", why: "missing" }])
   })
+
+  it("counts a twin already there when the watch begins", async () => {
+    useOutputStore.setState({ monitor: { ...PROJECTOR, nameUnique: true } })
+    const twin = display("Epson Projector", 3840)
+    backend.list = [LAPTOP, PROJECTOR, twin]
+    await outputs.toggle("live")
+    await vi.advanceTimersByTimeAsync(0)
+    backend.open = true
+    backend.shownOn = PROJECTOR
+    // The projector goes before the watch looks again. The twin is left,
+    // and its name alone must not find it.
+    backend.list = [LAPTOP, twin]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(lost()?.screens).toMatchObject([{ screen: "live" }])
+  })
 })

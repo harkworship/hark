@@ -244,18 +244,20 @@ pub struct Shown {
     display: Display,
     /// It was the screen's choice, not the display a show falls back to.
     chosen: bool,
-    /// The show read the window's display back.
+    /// The show read the window's display back. False until the read-back
+    /// ends, so a control window that reloads during it isn't warned.
     checked: bool,
     /// The display the window reported after the move. None until the
     /// read-back ends, when there was none, or when the system never says.
     on: Option<Display>,
 }
 
-/// Keep what the read-back gave as where the window is, while `slot` still
-/// holds the show that sent it to `sent`.
-fn confirm_shown(slot: &mut Option<Shown>, sent: &Display, on: Option<Display>) {
+/// Keep what the read-back gave as where the window is, and whether the show
+/// asked for one, while `slot` still holds the show that sent it to `sent`.
+fn confirm_shown(slot: &mut Option<Shown>, sent: &Display, on: Option<Display>, checked: bool) {
     if let Some(shown) = slot.as_mut().filter(|s| &s.display == sent) {
         shown.on = on;
+        shown.checked = checked;
     }
 }
 
@@ -505,7 +507,7 @@ fn show_fullscreen_window(
         *slot = target.clone().map(|display| Shown {
             display,
             chosen,
-            checked: confirm,
+            checked: false,
             on: None,
         });
     }
@@ -544,7 +546,7 @@ fn show_fullscreen_window(
         return Ok(hidden(target));
     };
     if let (Some(sent), Ok(mut slot)) = (&target, guard(label).shown_on.lock()) {
-        confirm_shown(&mut slot, sent, on.clone());
+        confirm_shown(&mut slot, sent, on.clone(), confirm);
     }
     Ok(Placement {
         chosen,
@@ -931,8 +933,12 @@ mod tests {
         // still reports the laptop.
         let laptop = display(Some("Built-in"), 0);
         let projector = display(Some("Epson"), 1920);
-        let mut slot = Some(shown(&projector, None));
-        confirm_shown(&mut slot, &projector, Some(laptop.clone()));
+        // While the read-back runs, the show isn't checked yet.
+        let mut slot = Some(Shown {
+            checked: false,
+            ..shown(&projector, None)
+        });
+        confirm_shown(&mut slot, &projector, Some(laptop.clone()), true);
         assert_eq!(slot, Some(shown(&projector, Some(laptop))));
         // The control window reads both, under these names.
         let sent = serde_json::to_value(slot).unwrap();
@@ -949,7 +955,7 @@ mod tests {
         let older = display(Some("Epson"), 1920);
         let newer = shown(&display(Some("Samsung"), 3840), None);
         let mut slot = Some(newer.clone());
-        confirm_shown(&mut slot, &older, Some(older.clone()));
+        confirm_shown(&mut slot, &older, Some(older.clone()), true);
         assert_eq!(slot, Some(newer));
     }
 
