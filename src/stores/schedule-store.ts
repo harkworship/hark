@@ -545,9 +545,31 @@ function followDeck(
 }
 
 /**
- * Keep the live and cued decks as the library holds them. When the Studio
- * saves a deck that is live or cued, the strip, the Program count and a click
- * on a tile all use the saved slides, so the tile clicked is the slide that airs.
+ * The schedule rows with each deck saved since `before` copied in, or null
+ * when no row's deck changed. A row keeps this copy for when its deck leaves
+ * the library, so it airs the deck as last saved.
+ */
+function followRows(
+  items: readonly ScheduleItem[],
+  decks: readonly Presentation[],
+  before: readonly Presentation[],
+): ScheduleItem[] | null {
+  let changed = false
+  const next = items.map((item) => {
+    if (item.kind !== "presentation") return item
+    const deck = decks.find((p) => p.id === item.presentationId)
+    if (!deck || deck === before.find((p) => p.id === item.presentationId)) return item
+    changed = true
+    return currentItem(item)
+  })
+  return changed ? next : null
+}
+
+/**
+ * Keep the schedule rows and the live and cued decks as the library holds
+ * them. When the Studio saves a deck that is live or cued, the strip, the
+ * Program count and a click on a tile all use the saved slides, so the tile
+ * clicked is the slide that airs.
  *
  * The live cursor returns to the on-air slide when that slide is shown again.
  * The cue moves with its slide and Preview shows the saved slide. When the
@@ -567,8 +589,10 @@ export function startDeckFollow(): () => void {
       st.liveGap,
     )
     const cued = followDeck(st.cuedItem, st.cuedIndex, s.items, prev.items)
-    if (!live && !cued) return
+    const items = followRows(st.items, s.items, prev.items)
+    if (!live && !cued && !items) return
     useScheduleStore.setState({
+      ...(items && { items }),
       ...(live && { liveItem: live.item, liveSlideIndex: live.index, liveGap: live.gap }),
       ...(cued &&
         (cued.kept
@@ -609,6 +633,20 @@ function gapTarget(
 /** Slides of an item as it airs now. */
 function liveSlidesOf(item: ScheduleItem) {
   return slidesForItem(currentItem(item), scriptureTheme())
+}
+
+/**
+ * Whether Next (1) or Back (-1) airs another slide of the live item from the
+ * open gap, the way `liveAdvance` picks it. False when no gap is open.
+ */
+export function gapStepsInItem(
+  s: { liveItem: ScheduleItem | null; liveGap: LiveGap | null },
+  delta: 1 | -1,
+): boolean {
+  if (!s.liveItem || !s.liveGap) return false
+  const slides = liveSlidesOf(s.liveItem)
+  const target = gapTarget(s.liveItem, s.liveGap, slides, delta)
+  return target !== null && target >= 0 && target < slides.length
 }
 
 /**
@@ -679,13 +717,20 @@ function hasPreview(s: ProgramState): boolean {
 /**
  * Whether Program is showing `item` right now. Black, Clear and a countdown
  * keep the live item as the strip's cursor but take it off air, so the red
- * on-air markers follow this and not `liveItem` alone.
+ * on-air markers follow this and not `liveItem` alone. `gapSlideId` is the
+ * on-air slide while a gap is open: the deck no longer shows it, but it is
+ * still on air.
  */
-export function programShows(s: ProgramState, item: ScheduleItem | null): boolean {
+export function programShows(
+  s: ProgramState,
+  item: ScheduleItem | null,
+  gapSlideId: string | null = null,
+): boolean {
   if (!item || s.programCountdown) return false
   if (item.kind === "media") return s.programMedia?.id === item.media.id
   if (item.kind === "presentation") {
-    return !!s.programSlide && item.slides.some((slide) => slide.id === s.programSlide?.id)
+    const id = s.programSlide?.id
+    return !!id && (id === gapSlideId || item.slides.some((slide) => slide.id === id))
   }
   return !!s.program && !s.programSlide && !s.programMedia && s.programKind === themeKindOf(item)
 }
@@ -693,7 +738,8 @@ export function programShows(s: ProgramState, item: ScheduleItem | null): boolea
 /** True while the live item is on the output. */
 export function useLiveOnAir(): boolean {
   const liveItem = useScheduleStore((s) => s.liveItem)
-  return useBroadcastStore((s) => programShows(s, liveItem))
+  const gapSlideId = useScheduleStore((s) => (s.liveGap ? s.liveSlideId : null))
+  return useBroadcastStore((s) => programShows(s, liveItem, gapSlideId))
 }
 
 export const scheduleActions = {

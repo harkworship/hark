@@ -8,6 +8,7 @@ export {
   hydrateSchedule,
   programShows,
   useLiveOnAir,
+  gapStepsInItem,
 } from "./schedule-store"
 export { useUiStore } from "./ui-store"
 export { useSettingsStore } from "./settings-store"

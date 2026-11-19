@@ -3,7 +3,7 @@ import { PanelHeader } from "@/components/ui/panel-header"
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/ui/empty-state"
 import { FIT_STAGE, StagePreview } from "@/components/ui/stage-preview"
-import { useBroadcastStore, useScheduleStore, scheduleActions } from "@/stores"
+import { useBroadcastStore, useScheduleStore, scheduleActions, gapStepsInItem } from "@/stores"
 import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { totalClickSteps } from "@/lib/element-builds"
@@ -42,11 +42,11 @@ export function ProgramPanel() {
   const liveItem = useScheduleStore((s) => s.liveItem)
   const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
   // A live slide the deck no longer shows leaves a gap. The counter then names
-  // no place, since the cursor is not on air. Back airs the slide before the
-  // gap, which may sit at the cursor. The cursor sits just before the slide
-  // Next airs, so Next still reads it.
+  // no place, since the cursor is not on air, and ◀ ▶ go where PageUp and
+  // PageDown go from the gap.
   const inGap = useScheduleStore((s) => s.liveGap !== null)
-  const backToGap = useScheduleStore((s) => s.liveGap?.before != null)
+  const gapBack = useScheduleStore((s) => gapStepsInItem(s, -1))
+  const gapNext = useScheduleStore((s) => gapStepsInItem(s, 1))
   const liveSlideCount =
     liveItem?.kind === "song"
       ? liveItem.sections.length
@@ -58,7 +58,10 @@ export function ProgramPanel() {
   // ◀ ▶ also step click builds, so they stay enabled on a slide with builds.
   const totalBuilds = totalClickSteps(programSlide)
   const buildsAhead = programBuildStep < totalBuilds
-  const canStep = liveSlideCount > 1 || totalBuilds > 0
+  // The on-air slide of a gap is not counted, so a gap keeps ◀ ▶ shown.
+  const canStep = liveSlideCount > 1 || totalBuilds > 0 || inGap
+  const canBack = (inGap ? gapBack : liveSlideIndex > 0) || programBuildStep > 0
+  const canNext = (inGap ? gapNext : liveSlideIndex < liveSlideCount - 1) || buildsAhead
 
   const outputOpen = useOutputStore((s) => s.outputOpen)
 
@@ -75,7 +78,7 @@ export function ProgramPanel() {
                 variant="outline"
                 size="icon-xs"
                 onClick={() => scheduleActions.liveAdvance(-1)}
-                disabled={liveSlideIndex <= 0 && !backToGap && programBuildStep <= 0}
+                disabled={!canBack}
                 title="Previous slide (PageUp)"
               >
                 <ChevronLeftIcon className="size-3.5" />
@@ -88,7 +91,7 @@ export function ProgramPanel() {
                 variant="outline"
                 size="icon-xs"
                 onClick={() => scheduleActions.liveAdvance(1)}
-                disabled={liveSlideIndex >= liveSlideCount - 1 && !buildsAhead}
+                disabled={!canNext}
                 title="Next slide (PageDown)"
               >
                 <ChevronRightIcon className="size-3.5" />

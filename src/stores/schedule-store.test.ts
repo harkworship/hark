@@ -15,7 +15,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn().mockResolvedValue({ get: vi.fn(), set: vi.fn(), save: vi.fn() }),
 }))
 
-import { useScheduleStore, scheduleActions, programShows } from "./schedule-store"
+import { useScheduleStore, scheduleActions, programShows, startDeckFollow } from "./schedule-store"
 import { useBroadcastStore } from "./broadcast-store"
 import { usePresentationStore } from "./presentation-store"
 import { island } from "@/engine/island"
@@ -482,6 +482,38 @@ describe("updatePresentationItem", () => {
       useScheduleStore.getState().addPresentation(d)
       scheduleActions.takeItem(itemFor("d1"))
       expect(shown()).toEqual(["s1-t"])
+    })
+
+    it("airs the deck as last saved once the deck leaves the library", () => {
+      const stop = startDeckFollow()
+      try {
+        const d = deck("d1", "Notices", [slide("s1", "one"), slide("s2", "two")])
+        usePresentationStore.getState().upsert(d)
+        useScheduleStore.getState().addPresentation(d)
+
+        // Hide the first slide and retitle the deck in the Studio, then
+        // delete the deck from the library.
+        usePresentationStore.getState().openEditor("d1")
+        usePresentationStore.setState({
+          draft: {
+            ...d,
+            title: "Notices 2",
+            slides: [{ ...d.slides[0], hidden: true }, d.slides[1]],
+          },
+        })
+        usePresentationStore.getState().saveEditor()
+        usePresentationStore.getState().closeEditor()
+        usePresentationStore.getState().removeItem("d1")
+
+        scheduleActions.takeItem(itemFor("d1"))
+        expect(shown()).toEqual(["s2-t"])
+        expect(useScheduleStore.getState().liveItem).toMatchObject({
+          title: "Notices 2",
+          slides: [{ id: "s2" }],
+        })
+      } finally {
+        stop()
+      }
     })
 
     it("steps over a deck with every slide hidden, both ways", () => {

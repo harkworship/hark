@@ -20,6 +20,7 @@ import { usePresentationStore } from "@/stores/presentation-store"
 import { scheduleActions, startDeckFollow, useScheduleStore } from "@/stores/schedule-store"
 import type { Presentation, Slide, TextElement } from "@/types"
 import { ProgramPanel } from "./program-panel"
+import { SchedulePanel } from "./schedule-panel"
 import { SlideStrip } from "./slide-strip"
 
 declare global {
@@ -304,6 +305,48 @@ describe("live deck edited in the Studio", () => {
       expect(back.disabled).toBe(false)
       await act(async () => back.click())
       expect(onAir()).toBe("s1")
+    })
+
+    describe("hiding the live A in a deck of A and B", () => {
+      const TWO: Presentation = { ...DECK, slides: [slide("a"), slide("b")] }
+      async function hideLiveA() {
+        usePresentationStore.getState().upsert(TWO)
+        useScheduleStore.getState().addPresentation(TWO)
+        scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+        expect(onAir()).toBe("a")
+        await act(async () =>
+          root.render(
+            <>
+              <SchedulePanel />
+              <ProgramPanel />
+            </>,
+          ),
+        )
+        const [a, b] = TWO.slides
+        await act(async () => saveInStudio([{ ...a, hidden: true }, b]))
+        expect(onAir()).toBe("a")
+      }
+      const button = (title: string) =>
+        host.querySelector<HTMLButtonElement>(`button[title^="${title}"]`)
+
+      it("keeps the Program counter and Next, and Next airs B", async () => {
+        await hideLiveA()
+        expect(host.textContent).toContain("–/1")
+        const next = button("Next slide")!
+        expect(next.disabled).toBe(false)
+        expect(button("Previous slide")!.disabled).toBe(true)
+        await act(async () => next.click())
+        expect(onAir()).toBe("b")
+      })
+
+      it("keeps the schedule row marked live while A is still on air", async () => {
+        await hideLiveA()
+        const row = host.querySelector('[data-schedule-idx="0"]')!
+        expect(row.className).toContain("border-live")
+        // Black takes it off air, and the mark goes with it.
+        await act(async () => useBroadcastStore.getState().clearProgram())
+        expect(row.className).not.toContain("border-live")
+      })
     })
 
     it("deleting the live s4 and adding s5 in one save: Next airs s5", async () => {
