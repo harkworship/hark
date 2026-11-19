@@ -142,6 +142,11 @@ describe("program video and output player together", () => {
     useBroadcastStore.getState().toggleBlack()
     expect(useBroadcastStore.getState().programMedia?.seekToken).toBe(1)
     await deliver()
+    // Whether the old player is still leaving and comes back, or has gone and
+    // a new one mounts, depends on when the exit finishes. A new player sits at
+    // 0 until its clip loads, so load it before checking where it starts.
+    expect(output().currentTime).not.toBe(8)
+    output().dispatchEvent(new Event("loadedmetadata"))
     expect(output().currentTime).toBe(2)
   })
 
@@ -310,6 +315,97 @@ describe("program video and output player together", () => {
     // The seek lands, and the output plays to the out-point again.
     await deliver()
     expect(player.currentTime).toBe(3)
+    player.currentTime = 9
+    player.dispatchEvent(new Event("timeupdate"))
+    expect(advance).toHaveBeenCalledTimes(1)
+  })
+
+  it("plays the output again when the operator seeks back from a held last frame", async () => {
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "hold", outPoint: 9 }))
+    await deliver()
+    const player = output()
+    player.dispatchEvent(new Event("playing"))
+    set(player, { paused: false })
+    player.currentTime = 9
+    player.dispatchEvent(new Event("timeupdate"))
+    expect(player.pause).toHaveBeenCalled()
+    set(player, { paused: true })
+
+    play().mockClear()
+    useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 4 })
+    await deliver()
+    expect(player.currentTime).toBe(4)
+    expect(play().mock.contexts).toContain(player)
+  })
+
+  it("keeps a held last frame paused when the operator paused before seeking back", async () => {
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "hold", outPoint: 9 }))
+    await deliver()
+    const player = output()
+    player.dispatchEvent(new Event("playing"))
+    set(player, { paused: true })
+    useBroadcastStore.getState().setProgramMedia({ paused: true })
+    await deliver()
+
+    play().mockClear()
+    useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 4 })
+    await deliver()
+    expect(player.currentTime).toBe(4)
+    expect(play().mock.contexts).not.toContain(player)
+  })
+
+  it("drops the end the output reached before the operator's pause reached it", async () => {
+    const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 9 }))
+    await deliver()
+    const player = output()
+    player.dispatchEvent(new Event("playing"))
+
+    // Paused just before the out-point. The output plays on to it and says
+    // so before the pause reaches it.
+    useBroadcastStore.getState().setProgramMedia({ paused: true })
+    set(player, { paused: false })
+    player.currentTime = 9
+    player.dispatchEvent(new Event("timeupdate"))
+    expect(advance).not.toHaveBeenCalled()
+
+    // Resumed, the output plays to its out-point again and the end counts.
+    await deliver()
+    useBroadcastStore.getState().setProgramMedia({ paused: false })
+    await deliver()
+    set(player, { paused: false })
+    player.dispatchEvent(new Event("timeupdate"))
+    expect(advance).toHaveBeenCalledTimes(1)
+  })
+
+  it("drops an end sent before the live clip was taken again in place", async () => {
+    const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 9 }))
+    await deliver()
+    const player = output()
+    player.dispatchEvent(new Event("playing"))
+    useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 4 })
+    await deliver()
+
+    // A fresh copy of the clip is taken while it is live: the same take, with
+    // no seek. The operator scrubs it, and its first seek token is 1 again.
+    // The output reaches the end before either frame reaches it, and that end
+    // lands after both.
+    const pending = sent.length
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 9 }))
+    useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 5 })
+    set(player, { paused: false })
+    player.currentTime = 9
+    player.dispatchEvent(new Event("timeupdate"))
+    expect(advance).not.toHaveBeenCalled()
+
+    for (const payload of sent.slice(pending)) {
+      await act(async () => {
+        handlers.get("live-output-changed")?.({ payload })
+      })
+    }
+    expect(player.currentTime).toBe(5)
+    set(player, { paused: false })
     player.currentTime = 9
     player.dispatchEvent(new Event("timeupdate"))
     expect(advance).toHaveBeenCalledTimes(1)

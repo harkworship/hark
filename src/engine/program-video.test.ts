@@ -11,10 +11,9 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
-import { currentMediaTake, useBroadcastStore } from "@/stores/broadcast-store"
+import { currentMediaRev, currentMediaTake, useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { MEDIA_ENDED, MEDIA_STARTED } from "@/lib/screens"
-import { mediaRevision } from "@/lib/media-trim"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { mountProgramVideo, startProgramVideo } from "./program-video"
@@ -42,7 +41,7 @@ function el(): HTMLVideoElement {
 }
 
 /** The live clip's playback revision now. */
-const rev = () => mediaRevision(useBroadcastStore.getState().programMedia)
+const rev = currentMediaRev
 
 /** The output window says its player for this take of a clip has started. */
 function outputStarted(id = "v1", take = currentMediaTake(), at = 0, r = rev()) {

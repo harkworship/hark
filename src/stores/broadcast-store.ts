@@ -18,7 +18,6 @@ import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { setNestedValue } from "@/lib/nested"
 import { normalizeLegacyTransition, resolveTransition } from "@/lib/transition"
 import { totalClickSteps } from "@/lib/element-builds"
-import { mediaRevision } from "@/lib/media-trim"
 import { useSettingsStore } from "@/stores/settings-store"
 import { BLACK_TRANSITION, DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
@@ -173,10 +172,24 @@ let mediaTake = 0
 let staleSeek: number | undefined
 /** The restart token last sent, to spot a restart. */
 let sentRestart: number | undefined
+/** The take, seek token and restart token last sent, to spot a new playback position. */
+let sentPlayback: string | null = null
+/**
+ * Counts each new take, seek and restart of the live clip. It never goes back
+ * down, so the main window can tell an output event sent before the latest
+ * one from an event sent after it, even when a fresh copy of the clip starts
+ * its tokens again.
+ */
+let mediaRev = 0
 
 /** The take number of the media now on the output. */
 export function currentMediaTake(): number {
   return mediaTake
+}
+
+/** The playback revision of the media now on the output. */
+export function currentMediaRev(): number {
+  return mediaRev
 }
 
 /** The media as the output gets it, without a seek that is not this take's. */
@@ -210,13 +223,18 @@ function pushToOutput(
   // Once the clip's seek moves off the stale one, a later seek that counts up
   // to the same number again is new.
   if (media?.seekToken !== staleSeek) staleSeek = undefined
+  const playback = media ? `${mediaTake}|${media.seekToken}|${media.restartToken}` : null
+  if (playback !== sentPlayback) {
+    sentPlayback = playback
+    if (media) mediaRev++
+  }
   void invoke("set_live_output", {
     payload: {
       theme,
       verse,
       media: outputMedia(media),
       mediaTake,
-      mediaRev: mediaRevision(media),
+      mediaRev,
       slide,
       countdown,
       backgroundKey,

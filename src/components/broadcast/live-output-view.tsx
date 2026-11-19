@@ -326,8 +326,12 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
       applied.current = null
       v.currentTime = trimStart(media)
     }
+    const seeked = media.seekToken !== undefined && media.seekToken !== applied.current?.seekToken
     applied.current = syncVideo(v, media, applied.current, true, true)
     syncedRev.current = rev
+    // A clip that held its last frame paused itself there. A seek back plays
+    // it again unless the operator paused it.
+    if (seeked && !media.paused && v.paused) void v.play().catch(() => {})
   }, [media, take, rev])
 
   // Keep playback inside [inPoint, outPoint] and loop the trimmed segment by hand.

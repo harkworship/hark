@@ -1,9 +1,13 @@
-import { currentMediaTake, mediaTransition, useBroadcastStore } from "@/stores/broadcast-store"
+import {
+  currentMediaRev,
+  currentMediaTake,
+  mediaTransition,
+  useBroadcastStore,
+} from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import {
   loopFromStart,
-  mediaRevision,
   nativeLoop,
   reachedOut,
   seekToStart,
@@ -46,7 +50,7 @@ import type { TransitionSpec } from "@/types/transition"
  * the clip paused.
  *
  * Events from the output count only while it is shown, and only for the
- * latest seek or restart. A hidden output's player can still finish its
+ * latest take, seek or restart. A hidden output's player can still finish its
  * transition, and an end sent just before a seek back can land after it.
  */
 
@@ -104,15 +108,19 @@ function fromOutput(id: string, take: number): boolean {
 function onOutputStarted({ id, take, rev, at }: MediaStarted) {
   if (!fromOutput(id, take)) return
   if (hold !== null) return release()
-  if (rev < mediaRevision(media)) return
+  if (rev !== currentMediaRev()) return
   if (!video || !media || Math.abs(video.currentTime - at) <= DRIFT_SECONDS) return
   video.currentTime = at
   if (!media.paused) void video.play().catch(() => {})
 }
 
-/** The output's player played this take of this clip to its end. */
+/**
+ * The output's player played this take of this clip to its end. While the
+ * clip is paused, its end is dropped: the output can reach the end before the
+ * pause reaches it. It plays to the end again once the operator resumes.
+ */
 function onOutputEnded({ id, take, rev }: MediaEnded) {
-  if (!fromOutput(id, take) || rev < mediaRevision(media)) return
+  if (!fromOutput(id, take) || rev !== currentMediaRev() || media?.paused) return
   endEnding()
   runOnEnd()
 }

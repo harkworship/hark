@@ -20,7 +20,7 @@ export const HIDDEN = "screen-hidden"
  * Sent by the output window when its player for a clip starts playing. `take`
  * is the number the main window sent with that clip's frame, so the main
  * window can ignore a late event from an earlier take. `rev` is the playback
- * revision the player had applied (see `mediaRevision`), so the main window
+ * revision the player had applied (see `currentMediaRev`), so the main window
  * can ignore an event sent before a seek or restart it has since made.
  */
 export const MEDIA_STARTED = "output-media-started"
