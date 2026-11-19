@@ -198,15 +198,16 @@ async function foldersInUse(id: string): Promise<string[]> {
 }
 
 /**
- * Take a deck whose slide images are gone off every monitor and cursor. Empty
- * its copies in the schedule, take it off Program, Preview and the Black
+ * Take a deck whose slide images are gone off every monitor and cursor.
+ * Remove its schedule rows, so PageDown steps past them and the saved
+ * schedule stops naming the deck. Take it off Program, Preview and the Black
  * snapshot, and clear the live and cued cursors so the strip and Take no
  * longer point at it.
  */
-function clearDeckEverywhere(id: string, title: string): void {
+function clearDeckEverywhere(id: string): void {
   const sched = useScheduleStore.getState()
   const b = useBroadcastStore.getState()
-  sched.updatePresentationItem(id, [], title)
+  for (const item of sched.items) if (isDeck(item, id)) sched.removeItem(item.id)
   if (isDeck(sched.liveItem, id)) sched.setLive(null, 0)
   if (isDeck(sched.cuedItem, id)) sched.setCued(null, 0)
   // Clearing Program also empties the Black snapshot. When Program shows
@@ -361,7 +362,7 @@ export function usePresentations() {
   const remove = useCallback(async (id: string) => {
     const deck = usePresentationStore.getState().items.find((p) => p.id === id)
     // Deleting the deck folder removes its slide images, so nothing may show them.
-    if (deck?.source?.kind === "pptx") clearDeckEverywhere(id, deck.title)
+    if (deck?.source?.kind === "pptx") clearDeckEverywhere(id)
     usePresentationStore.getState().removeItem(id)
     if (deck?.source?.kind !== "pptx") return
     // The saved library and schedule drop the deck before its folder goes, so

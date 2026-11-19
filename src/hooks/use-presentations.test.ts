@@ -548,8 +548,7 @@ describe("refreshRenderedDeck when the deck changes while it renders", () => {
     await settle()
 
     expect(usePresentationStore.getState().items.some((p) => p.id === "deck")).toBe(false)
-    const item = useScheduleStore.getState().items[0]
-    expect(item.kind === "presentation" && item.slides).toEqual([])
+    expect(useScheduleStore.getState().items).toEqual([])
     expect(savedLibraryDeck()).toBeUndefined()
     expect(successMock).not.toHaveBeenCalled()
     unmount()
@@ -650,6 +649,46 @@ describe("removing a PowerPoint deck", () => {
     await act(async () => api.remove("deck"))
 
     expect(invokeMock).not.toHaveBeenCalledWith("delete_pptx", expect.anything())
+    unmount()
+  })
+
+  it("drops its schedule row, so PageDown from the item before reaches the next one", async () => {
+    clearStage()
+    const deck = seedDeck(frames("r1"))
+    const plain = (id: string): Presentation => ({
+      ...deck,
+      id,
+      title: id,
+      source: undefined,
+      slides: renderedSlides([`/${id}.png`], id, 1),
+    })
+    const sched = useScheduleStore.getState()
+    sched.addPresentation(plain("before"))
+    sched.addPresentation(deck)
+    sched.addPresentation(plain("after"))
+    const [before, , after] = useScheduleStore.getState().items
+    scheduleActions.takeItem(before.id)
+    const { api, unmount } = await mountApi()
+
+    await act(async () => api.remove("deck"))
+    scheduleActions.liveAdvance(1)
+
+    expect(useScheduleStore.getState().liveItem?.id).toBe(after.id)
+    expect(useScheduleStore.getState().items.map((i) => i.id)).toEqual([before.id, after.id])
+    unmount()
+  })
+
+  it("saves the schedule without its row, so the boot cleanup can remove the folder", async () => {
+    clearStage()
+    const deck = seedDeck(frames("r1"))
+    useScheduleStore.getState().addPresentation(deck)
+    expect(await saveScheduleNow()).toBe(true)
+    const { api, unmount } = await mountApi()
+
+    await act(async () => api.remove("deck"))
+
+    const savedRows = (scheduleFile.disk.items ?? []) as { presentationId?: string }[]
+    expect(savedRows.map((i) => i.presentationId)).not.toContain("deck")
     unmount()
   })
 
