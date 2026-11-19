@@ -528,6 +528,21 @@ describe("first launch setup", () => {
       spaceDoesNotTake()
     })
 
+    it("moves focus to the mic list from Choose microphone", () => {
+      tabAndPress("Choose microphone")
+      expect(document.activeElement).toBe(host.querySelector("#setup-mic"))
+      spaceDoesNotTake()
+    })
+
+    it("moves focus to the mic list from Change", () => {
+      act(() => button("Choose microphone")!.click())
+      act(() => button("Use this mic")!.click())
+      act(() => (document.activeElement as HTMLElement).blur())
+      tabAndPress("Change")
+      expect(document.activeElement).toBe(host.querySelector("#setup-mic"))
+      spaceDoesNotTake()
+    })
+
     it("moves focus on from Use a key instead", () => {
       act(() => button("No key? Try speech on this computer")!.click())
       // The click left focus on Use a key instead. Tab to it afresh.

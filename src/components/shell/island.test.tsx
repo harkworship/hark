@@ -287,7 +287,7 @@ describe("Island", () => {
     )
     const alert = host.querySelector('[role="alert"]')!
     expect(alert.textContent).toContain("Hark couldn't confirm the projector is on Epson Projector")
-    expect(alert.textContent).toContain("is connected again")
+    expect(alert.textContent).toContain("is connected, but")
     expect(alert.textContent).not.toContain("missing")
     act(() => button("Try again")!.click())
     expect(retryScreen).toHaveBeenCalledWith("live")

@@ -1,7 +1,7 @@
 import { availableMonitors, primaryMonitor } from "@tauri-apps/api/window"
 import { isOwnName, nameIsOwn, type Display, type Placement, type Screen } from "@/lib/screens"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
-import { useOutputStore } from "@/stores/output-store"
+import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { island, type LostScreen, type LostWhy } from "./island"
 import { notify } from "./notify"
@@ -144,10 +144,14 @@ export function findDisplay(
   return same.length === 1 ? monitors.indexOf(same[0]) : -1
 }
 
-/** What is on air, said the way the island's on-air pill says it. */
+/**
+ * What is on air, said the way the island's on-air pill says it. After this
+ * window reloads, Program is empty while the room keeps the backend's frame,
+ * so that frame names it.
+ */
 export function onAirTitle(): string | null {
   const s = useBroadcastStore.getState()
-  if (!isOnAir(s)) return null
+  if (!isOnAir(s)) return keptTitle()
   if (s.programCountdown) return "Countdown"
   const named = s.program?.reference ?? s.programMedia?.name
   if (named) return named
@@ -155,6 +159,12 @@ export function onAirTitle(): string | null {
   if (item?.kind === "scripture") return item.reference
   if (item?.kind === "media") return item.media.name
   return item?.title ?? "A slide"
+}
+
+/** What the frame the room kept shows, while Program here is empty. */
+function keptTitle(): string | null {
+  const out = useOutputStore.getState()
+  return roomShowsRetained(out) ? out.retainedTitle : null
 }
 
 function wanted(screen: Screen): number {
@@ -210,11 +220,13 @@ function chosenDisplay(screen: Screen): Display | null {
  * Whether the display at `at` is the screen's choice: the saved display,
  * found by the pick's rule, or for settings saved with only an index, the
  * display at that index. When the backend can't find the choice it puts the
- * window on the primary display, and that one must not become the choice.
+ * window on the primary display, and that one must not become the choice,
+ * even when the list changes before the watch looks and the index points at
+ * it.
  */
 function isChoice(screen: Screen, monitors: Display[], at: number): boolean {
   const chosen = chosenDisplay(screen)
-  if (at === -1) return false
+  if (at === -1 || !useOutputStore.getState().shownAs[screen].chosen) return false
   return chosen ? matchDisplay(monitors, chosen) === at : at === wanted(screen)
 }
 
@@ -222,11 +234,16 @@ function isChoice(screen: Screen, monitors: Display[], at: number): boolean {
  * Count displays with the watched one's name that came after the watch
  * began, as when a second projector of the same model is connected. Once
  * there are two, the name alone finds neither, so a loss is still noticed.
+ * `seen` holds the most for each name in this run, so a watch begun after
+ * the twin left still counts it.
  */
-function countTwins(monitors: Display[], w: Watched): void {
+function countTwins(monitors: Display[], w: Watched, seen: Map<string, number>): void {
   const size = w.place.split(" ")[1]
   const named = monitors.filter((m) => m.name === w.name)
-  if (isOwnName(w.name)) w.twins = Math.max(w.twins, named.length)
+  if (isOwnName(w.name)) {
+    w.twins = Math.max(w.twins, named.length, seen.get(w.name) ?? 0)
+    seen.set(w.name, w.twins)
+  }
   w.lookalikes = Math.max(w.lookalikes, named.filter((m) => sizeOf(m) === size).length)
 }
 
@@ -332,6 +349,8 @@ export function startScreenWatch(): () => void {
   let stopped = false
   /** Set while the watch changes an index itself, so it doesn't move twice. */
   let quiet = false
+  /** The most displays seen at once with each own name, in this run. */
+  const twinsSeen = new Map<string, number>()
 
   /**
    * Keep where the display is now, and the display as it is now. Without
@@ -425,7 +444,8 @@ export function startScreenWatch(): () => void {
       }
       return false
     }
-    if (placed?.index != null && placed.display) {
+    // A move back to a display that was never the choice leaves the choice.
+    if (placed?.index != null && placed.display && (pick || !recovering || w?.keep)) {
       // A pick keeps the flag it was made with. A move back keeps the saved one.
       const flag = pick ? !!expected?.nameUnique : carriedFlag(screen, placed.display)
       setQuietly(screen, placed.index, placed.display, pick, flag)
@@ -489,10 +509,18 @@ export function startScreenWatch(): () => void {
               isChoice(screen, monitors, at),
             )
             watched[screen] = fresh
+            countTwins(monitors, fresh, twinsSeen)
             if (shown && at === -1) {
               // Its display went before the watch saw it, as when the
               // projector is unplugged while this window reloads.
               fresh.lost = true
+              fresh.onScreen = onAirTitle()
+            } else if (shown && useOutputStore.getState().shownAs[screen].unconfirmed) {
+              // The backend sent it there but read it back elsewhere, before
+              // this window reloaded. Try again sends it there once more.
+              fresh.lost = true
+              fresh.failed = true
+              fresh.why = "unconfirmed"
               fresh.onScreen = onAirTitle()
             } else if (shown) {
               outputs.follow(screen, now)
@@ -504,7 +532,7 @@ export function startScreenWatch(): () => void {
           }
           continue
         }
-        countTwins(monitors, w)
+        countTwins(monitors, w, twinsSeen)
         forgetName(screen, w)
         const at = findDisplay(monitors, w)
         if (at === -1) {
@@ -517,7 +545,9 @@ export function startScreenWatch(): () => void {
           w.why = unsure ? "unsure" : "missing"
         } else if (!w.lost) {
           // Another display came or went before this one in the list, or it
-          // moved in the layout and the window with it.
+          // moved in the layout and the window with it. The watch follows it
+          // there, so a display that takes its old place isn't taken for it.
+          w.place = placeOf(monitors[at])
           if (w.keep) setQuietly(screen, at, monitors[at])
           outputs.follow(screen, monitors[at])
         } else if (!w.failed) {
@@ -553,6 +583,16 @@ export function startScreenWatch(): () => void {
       if (s.stageMonitorIndex !== prev.stageMonitorIndex && s.stageOpen) void move("stage")
     }
     if (s.outputOpen !== prev.outputOpen || s.stageOpen !== prev.stageOpen) follow()
+    // After a reload, the room's kept frame can arrive after the watch saw
+    // the loss. It was on screen then too.
+    if (s.retainedTitle !== prev.retainedTitle && !isOnAir(useBroadcastStore.getState())) {
+      const title = keptTitle()
+      const w = watched.live
+      if (title && w?.lost && w.onScreen === null) {
+        w.onScreen = title
+        publish()
+      }
+    }
   })
   watcher = {
     pick: (screen, display) => move(screen, display, false, true),

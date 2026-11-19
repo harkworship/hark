@@ -14,6 +14,20 @@ import { nameIsOwn, type Display } from "@/lib/screens"
  * index. Show sends the display, so a list that changed since the pick never
  * moves a screen onto whatever display now sits at that index.
  */
+/** How a screen window got to the display it was shown on. */
+export interface ShownAs {
+  /**
+   * The display was the screen's choice. False when the backend couldn't
+   * find the choice and fell back to the primary display.
+   */
+  chosen: boolean
+  /** The show read the window back and it wasn't on that display. */
+  unconfirmed: boolean
+}
+
+/** A show that went where it was asked, or one nothing is known against. */
+export const SHOWN_AS_ASKED: ShownAs = { chosen: true, unconfirmed: false }
+
 interface OutputState {
   /** Index into the monitor list to open the fullscreen audience output on. */
   monitorIndex: number
@@ -32,11 +46,15 @@ interface OutputState {
   stageOpen: boolean
   /** The display each screen window was last shown on, read back from the backend. */
   shownOn: { live: Display | null; stage: Display | null }
+  /** How each screen window got to `shownOn`. */
+  shownAs: { live: ShownAs; stage: ShownAs }
   /**
    * The backend's live frame has something in it. After the control window
    * reloads, Program starts empty while the room still shows that frame.
    */
   retainedOnAir: boolean
+  /** What that frame shows, said as the on-air pill says it, or null. */
+  retainedTitle: string | null
   /**
    * The operator picked the screen's display, in this run or an earlier one.
    * Only a picked choice is saved. Until then the screen watch may keep the
@@ -58,7 +76,9 @@ export const useOutputStore = create<OutputState>((set) => ({
   stageMonitor: null,
   stageOpen: false,
   shownOn: { live: null, stage: null },
+  shownAs: { live: SHOWN_AS_ASKED, stage: SHOWN_AS_ASKED },
   retainedOnAir: false,
+  retainedTitle: null,
   picked: { live: false, stage: false },
   setMonitorIndex: (monitorIndex) => set({ monitorIndex }),
   setOutputOpen: (outputOpen) => set({ outputOpen }),

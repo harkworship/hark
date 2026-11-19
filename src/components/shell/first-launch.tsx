@@ -204,6 +204,18 @@ function switchSpeech(from: HTMLElement, to: "key" | "offline") {
   if (next) keepFocus(next, from)
 }
 
+/**
+ * Open the mic choice. The pressed button goes away, so the choice renders
+ * at once and focus moves to the mic list. Without this it drops to the
+ * page, where the next Space is Take.
+ */
+function chooseMic(from: HTMLElement) {
+  const list = from.closest("ol")
+  flushSync(() => setup.chooseMic())
+  const select = list?.querySelector<HTMLElement>("#setup-mic")
+  if (select) keepFocus(select, from)
+}
+
 /** The chosen mic's name, or the system default's. */
 function useMicName(): string {
   const id = useSettingsStore((s) => s.audioDeviceId)
@@ -236,12 +248,12 @@ function MicStep() {
       ) : chosen ? (
         <p className="flex items-center gap-3 text-sm">
           <span className="min-w-0 truncate font-medium">{name}</span>
-          <Button variant="outline" size="sm" onClick={() => setup.chooseMic()}>
+          <Button variant="outline" size="sm" onClick={(e) => chooseMic(e.currentTarget)}>
             Change
           </Button>
         </p>
       ) : (
-        <Button className="w-fit" onClick={() => setup.chooseMic()}>
+        <Button className="w-fit" onClick={(e) => chooseMic(e.currentTarget)}>
           <MicIcon />
           Choose microphone
         </Button>

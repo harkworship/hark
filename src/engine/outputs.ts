@@ -1,9 +1,16 @@
 import { invoke } from "@tauri-apps/api/core"
+import { listen } from "@tauri-apps/api/event"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
-import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
+import {
+  roomShowsRetained,
+  SHOWN_AS_ASKED,
+  useOutputStore,
+  type ShownAs,
+} from "@/stores/output-store"
 import {
   commands,
   followState,
+  FRAME_APPLIED,
   HIDDEN,
   type Display,
   type Placement,
@@ -26,23 +33,67 @@ const changes: Record<Screen, number> = { live: 0, stage: 0 }
 const hides: Record<Screen, number> = { live: 0, stage: 0 }
 
 /**
- * Open or closed, and the display a show put it on. A closed screen is on
- * none. Without `on`, an open screen keeps the display it has.
+ * Open or closed, and the display a show put it on and how. A closed screen
+ * is on none. Without `on`, an open screen keeps the display it has.
  */
-function apply(screen: Screen, open: boolean, on?: Display | null) {
+function apply(screen: Screen, open: boolean, on?: Display | null, as?: ShownAs) {
   const s = useOutputStore.getState()
   const shownOn = {
     ...s.shownOn,
     [screen]: open ? (on === undefined ? s.shownOn[screen] : on) : null,
   }
+  const shownAs = {
+    ...s.shownAs,
+    [screen]: open ? (as ?? s.shownAs[screen]) : SHOWN_AS_ASKED,
+  }
   useOutputStore.setState(
-    screen === "live" ? { outputOpen: open, shownOn } : { stageOpen: open, shownOn },
+    screen === "live"
+      ? { outputOpen: open, shownOn, shownAs }
+      : { stageOpen: open, shownOn, shownAs },
   )
 }
 
-function setOpen(screen: Screen, open: boolean, on?: Display | null) {
+function setOpen(screen: Screen, open: boolean, on?: Display | null, as?: ShownAs) {
   changes[screen]++
-  apply(screen, open, on)
+  apply(screen, open, on, as)
+}
+
+/** How long a show waits for the room window to put up Program. */
+export const APPLY_WAIT_MS = 1000
+
+/**
+ * Numbers each push that must replace the room window's frame at once. It
+ * starts from the clock, so a cut after this window reloads is never one the
+ * room window answered before.
+ */
+let cuts = Date.now()
+
+/**
+ * Before a hidden room window shows, push Program and wait until the window
+ * has put it up. The window still holds the frame it had when it was
+ * hidden, and after a reload of this window that can be a verse long gone
+ * from Program. With nothing held there the push alone is enough. A window
+ * that never answers, as one still loading, shows after `APPLY_WAIT_MS`.
+ */
+async function programFirst(): Promise<void> {
+  const b = useBroadcastStore.getState()
+  if (!useOutputStore.getState().retainedOnAir) {
+    await b.syncProgramToOutput()
+    return
+  }
+  const cut = ++cuts
+  let done = () => {}
+  const applied = new Promise<void>((resolve) => (done = resolve))
+  const off = await listen<number>(FRAME_APPLIED, (e) => {
+    if (e.payload === cut) done()
+  }).catch(() => null)
+  const timer = setTimeout(done, APPLY_WAIT_MS)
+  try {
+    if (await b.syncProgramToOutput(cut)) await applied
+  } finally {
+    clearTimeout(timer)
+    off?.()
+  }
 }
 
 function isOpen(screen: Screen) {
@@ -61,11 +112,15 @@ function isOpen(screen: Screen) {
  * stays hidden.
  */
 async function show(screen: Screen, display?: Display, confirm = false): Promise<Placement | null> {
-  const s = useOutputStore.getState()
   // Read before the show: only a room window that is already up shows the
-  // frame the backend kept. A hidden one appears with its old frame.
-  const keepFrame = screen === "live" && roomShowsRetained(s)
+  // frame the backend kept. A hidden one appears with its old frame, so it
+  // gets Program, empty or not, before it shows.
+  const keepFrame = screen === "live" && roomShowsRetained(useOutputStore.getState())
+  const hidden = screen === "live" && !useOutputStore.getState().outputOpen
   const asked = hides[screen]
+  if (hidden) await programFirst()
+  if (asked !== hides[screen]) return null
+  const s = useOutputStore.getState()
   let placed: Placement | null
   try {
     placed = await invoke<Placement | null>(commands[screen].show, {
@@ -78,14 +133,15 @@ async function show(screen: Screen, display?: Display, confirm = false): Promise
     throw e
   }
   if (asked !== hides[screen] || placed?.hidden) return null
-  // The window pulls state when it loads. Push once more so it is in sync
-  // the moment it appears. Not while Program is empty and the room was
-  // already up with a frame from before a reload: moving the window must not
-  // blank it. Black or a Take clears that frame. A room window that was
-  // hidden gets Program, empty or not, so no old frame shows in the room.
+  // A room window that was already up gets Program again. Not while Program
+  // is empty and the room has a frame from before a reload: moving the
+  // window must not blank it. Black or a Take clears that frame.
   const b = useBroadcastStore.getState()
-  if (screen === "live" && (isOnAir(b) || !keepFrame)) b.syncProgramToOutput()
-  setOpen(screen, true, placed?.display ?? null)
+  if (screen === "live" && !hidden && (isOnAir(b) || !keepFrame)) void b.syncProgramToOutput()
+  setOpen(screen, true, placed?.display ?? null, {
+    chosen: placed?.chosen ?? true,
+    unconfirmed: false,
+  })
   return placed ?? null
 }
 
@@ -131,25 +187,56 @@ function sayFallback(screen: Screen, placed: Placement | null) {
   })
 }
 
+/** The parts of a live payload from the backend that say what it shows. */
+interface Frame {
+  verse?: { reference?: string } | null
+  media?: { name?: string } | null
+  slide?: unknown
+  countdown?: unknown
+}
+
 /** Whether a live payload from the backend puts anything on the room screen. */
-function hasContent(p: Record<string, unknown> | null): boolean {
+function hasContent(p: Frame | null): boolean {
   return !!p && (["verse", "media", "slide", "countdown"] as const).some((k) => p[k] != null)
 }
 
+/** What a live payload shows, said as the on-air pill says it, or null. */
+function titleOf(p: Frame | null): string | null {
+  if (!p || !hasContent(p)) return null
+  if (p.countdown != null) return "Countdown"
+  return p.verse?.reference ?? p.media?.name ?? "A slide"
+}
+
+/** Where the backend last showed a screen window: `Shown` in live_output.rs. */
+interface Shown {
+  /** The display the show sent the window to. */
+  display: Display
+  chosen: boolean
+  /** The show read the window's display back. */
+  checked: boolean
+  /** What the window reported then, or null. */
+  on: Display | null
+}
+
 /**
- * Ask the backend which windows are showing, and for an open one, the display
- * it was last shown on. After this window reloads, that is how the screen
- * watch knows which display to watch.
+ * Ask the backend which windows are showing, and for an open one, where it
+ * was last shown. After this window reloads, that is how the screen watch
+ * knows which display to watch, and whether the window was read back there.
  */
 function refresh() {
   for (const screen of ["live", "stage"] as const) {
     const asked = changes[screen]
     void invoke<boolean>(commands[screen].isOpen)
       .then(async (open) => {
-        const on = open
-          ? await invoke<Display | null>(commands[screen].shownOn).catch(() => null)
+        const shown = open
+          ? await invoke<Shown | null>(commands[screen].shownOn).catch(() => null)
           : null
-        if (asked === changes[screen]) apply(screen, open, on ?? undefined)
+        if (asked !== changes[screen]) return
+        if (!shown) return apply(screen, open)
+        apply(screen, open, shown.display, {
+          chosen: shown.chosen,
+          unconfirmed: shown.checked && !(shown.on && sameDisplay(shown.on, shown.display)),
+        })
       })
       .catch(() => {})
   }
@@ -183,10 +270,8 @@ export function startOutputEvents(): () => void {
   refresh()
   // The backend keeps the live frame across a reload of this window, so the
   // room can show something while Program here is still empty.
-  const unfollow = followState<Record<string, unknown>>(
-    "live-output-changed",
-    "get_live_output",
-    (p) => useOutputStore.setState({ retainedOnAir: hasContent(p) }),
+  const unfollow = followState<Frame>("live-output-changed", "get_live_output", (p) =>
+    useOutputStore.setState({ retainedOnAir: hasContent(p), retainedTitle: titleOf(p) }),
   )
   return () => {
     off()

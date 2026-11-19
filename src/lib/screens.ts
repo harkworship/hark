@@ -39,11 +39,13 @@ export interface Display {
 const SLOT_PREFIX = "\\\\.\\display"
 
 /**
- * How X11 names a display output, such as `HDMI-1`, `DP-2`, `eDP-1`,
- * `HDMI-A-0`, `DisplayPort-0` or `XWAYLAND0`. GDK gives it as the model.
+ * How X11 names a display output, such as `HDMI-1`, `eDP1`, `HDMI-A-0`,
+ * `USB-C-0`, `DP-1.2` or `DUMMY0`: words of letters joined by `-`, maybe a
+ * `-`, then numbers joined by `.` or `-`. Or `default`. GDK gives it as the
+ * model. A model name such as `DELL U2415` has a space, so it is not one.
+ * The backend's `is_connector` uses the same rule.
  */
-const CONNECTOR =
-  /^(?:e?DP|HDMI|DVI|VGA|LVDS|DSI|DPI|TV|Virtual|XWAYLAND|DisplayPort|None)(?:-[A-Z])?(?:-?\d+)+$/i
+const CONNECTOR = /^(?:[a-z]+(?:-[a-z]+)*-?\d+(?:[.-]\d+)*|default)$/i
 
 /**
  * Whether a display's name belongs to it rather than to the output it is
@@ -84,6 +86,12 @@ export interface Placement {
 
 /** Sent by the backend after a screen window has really been hidden. */
 export const HIDDEN = "screen-hidden"
+
+/**
+ * Sent by the room window once it has put up a frame pushed with a `cut`,
+ * with that cut. The old frame is gone from the window by then.
+ */
+export const FRAME_APPLIED = "live-output-applied"
 
 /**
  * Called from inside a fullscreen window. The backend hides it and then tells

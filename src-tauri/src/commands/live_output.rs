@@ -156,55 +156,47 @@ fn is_own_name(name: &str) -> bool {
 /// How Windows names a display output.
 const SLOT_PREFIX: &str = r"\\.\DISPLAY";
 
-/// How X11 output names start, as in `HDMI-1`, `eDP-1` or `DisplayPort-0`.
-const CONNECTORS: [&str; 13] = [
-    "DisplayPort",
-    "XWAYLAND",
-    "Virtual",
-    "HDMI",
-    "LVDS",
-    "None",
-    "eDP",
-    "DVI",
-    "VGA",
-    "DSI",
-    "DPI",
-    "DP",
-    "TV",
-];
-
-/// Whether `name` is an X11 output name: a connector type, then maybe `-`
-/// and one letter, then numbers, each after an optional `-`. `HDMI-A-0`,
-/// `DP-1-1` and `eDP1` are. A model name such as `DELL U2415` is not.
+/// Whether `name` is an X11 output name: words of letters joined by `-`,
+/// maybe a `-`, then numbers joined by `.` or `-`, as in `HDMI-1`, `eDP1`,
+/// `HDMI-A-0`, `USB-C-0`, `DP-1.2` or `DUMMY0`. Or `default`. A model name
+/// such as `DELL U2415` has a space, so it is not one. The frontend's
+/// `CONNECTOR` uses the same rule.
 fn is_connector(name: &str) -> bool {
-    CONNECTORS.iter().any(|kind| {
-        name.get(..kind.len())
-            .is_some_and(|p| p.eq_ignore_ascii_case(kind))
-            && connector_rest(&name.as_bytes()[kind.len()..])
-    })
-}
-
-/// The part of an X11 output name after the connector type.
-fn connector_rest(rest: &[u8]) -> bool {
-    let mut i = 0;
-    if rest.len() >= 2 && rest[0] == b'-' && rest[1].is_ascii_alphabetic() {
-        i = 2;
+    if name.eq_ignore_ascii_case("default") {
+        return true;
     }
-    let mut numbers = 0;
-    while i < rest.len() {
-        if rest[i] == b'-' {
-            i += 1;
-        }
-        let start = i;
-        while i < rest.len() && rest[i].is_ascii_digit() {
-            i += 1;
-        }
-        if i == start {
+    let b = name.as_bytes();
+    let run =
+        |from: usize, is: fn(&u8) -> bool| from + b[from..].iter().take_while(|c| is(c)).count();
+    // Words of letters, joined by `-`.
+    let mut i = 0;
+    loop {
+        let end = run(i, u8::is_ascii_alphabetic);
+        if end == i {
             return false;
         }
-        numbers += 1;
+        i = end;
+        if b.get(i) == Some(&b'-') && b.get(i + 1).is_some_and(u8::is_ascii_alphabetic) {
+            i += 1;
+        } else {
+            break;
+        }
     }
-    numbers > 0
+    if b.get(i) == Some(&b'-') {
+        i += 1;
+    }
+    // Numbers, joined by `.` or `-`.
+    loop {
+        let end = run(i, u8::is_ascii_digit);
+        if end == i {
+            return false;
+        }
+        match b.get(end) {
+            None => return true,
+            Some(b'.' | b'-') => i = end + 1,
+            Some(_) => return false,
+        }
+    }
 }
 
 impl From<&Monitor> for Display {
@@ -242,15 +234,40 @@ pub struct Placement {
     hidden: bool,
 }
 
+/// Where the last show put a screen window, for a control window that
+/// reloads while the screen stays up. The display the show asked for and the
+/// one the window reported are kept apart, so a move the system ignored is
+/// still known after the reload.
+#[derive(Serialize, Clone, PartialEq, Eq, Debug)]
+pub struct Shown {
+    /// The display the show sent the window to.
+    display: Display,
+    /// It was the screen's choice, not the display a show falls back to.
+    chosen: bool,
+    /// The show read the window's display back.
+    checked: bool,
+    /// The display the window reported after the move. None until the
+    /// read-back ends, when there was none, or when the system never says.
+    on: Option<Display>,
+}
+
+/// Keep what the read-back gave as where the window is, while `slot` still
+/// holds the show that sent it to `sent`.
+fn confirm_shown(slot: &mut Option<Shown>, sent: &Display, on: Option<Display>) {
+    if let Some(shown) = slot.as_mut().filter(|s| &s.display == sent) {
+        shown.on = on;
+    }
+}
+
 /// Keeps a hide ahead of any show that started before it.
 struct ShowGuard {
     /// Bumped by every hide.
     hides: AtomicU64,
     /// Shows run one at a time, so an older show can't hide a newer one.
     shows: Mutex<()>,
-    /// The display the window was last shown on. A control window that
-    /// reloads while the screen stays up reads it to know what to watch.
-    shown_on: Mutex<Option<Display>>,
+    /// Where the window was last shown. A control window that reloads
+    /// while the screen stays up reads it to know what to watch.
+    shown_on: Mutex<Option<Shown>>,
 }
 
 impl ShowGuard {
@@ -484,8 +501,13 @@ fn show_fullscreen_window(
     if !shown {
         return Ok(hidden(target));
     }
-    if let Ok(mut on) = guard(label).shown_on.lock() {
-        on.clone_from(&target);
+    if let Ok(mut slot) = guard(label).shown_on.lock() {
+        *slot = target.clone().map(|display| Shown {
+            display,
+            chosen,
+            checked: confirm,
+            on: None,
+        });
     }
     // Operator keys live in the main window. A screen on its own display
     // hands focus straight back, before any read-back, so no key lands on
@@ -521,6 +543,9 @@ fn show_fullscreen_window(
     ) else {
         return Ok(hidden(target));
     };
+    if let (Some(sent), Ok(mut slot)) = (&target, guard(label).shown_on.lock()) {
+        confirm_shown(&mut slot, sent, on.clone());
+    }
     Ok(Placement {
         chosen,
         display: target,
@@ -632,9 +657,9 @@ pub fn live_output_is_open(app: AppHandle) -> bool {
         .unwrap_or(false)
 }
 
-/// The display a visible screen window was last shown on, or None when it is
-/// hidden or was never shown.
-fn shown_on(app: &AppHandle, label: &str) -> Option<Display> {
+/// Where a visible screen window was last shown, or None when it is hidden or
+/// was never shown.
+fn shown_on(app: &AppHandle, label: &str) -> Option<Shown> {
     let visible = app
         .get_webview_window(label)
         .and_then(|w| w.is_visible().ok())
@@ -648,25 +673,29 @@ fn shown_on(app: &AppHandle, label: &str) -> Option<Display> {
 /// Where the visible live output window was last shown, so a control window
 /// that reloaded watches that display and not whatever now has its index.
 #[tauri::command]
-pub fn live_output_shown_on(app: AppHandle) -> Option<Display> {
+pub fn live_output_shown_on(app: AppHandle) -> Option<Shown> {
     shown_on(&app, LIVE_LABEL)
 }
 
 /// Where the visible stage display was last shown, as for
 /// [`live_output_shown_on`].
 #[tauri::command]
-pub fn stage_display_shown_on(app: AppHandle) -> Option<Display> {
+pub fn stage_display_shown_on(app: AppHandle) -> Option<Shown> {
     shown_on(&app, STAGE_LABEL)
 }
 
 /// Keep `to` as the display a screen window is on, but only while `slot`
-/// still holds `from`. A newer show has replaced `from`, and wins. True when
-/// it was kept.
-fn follow_move(slot: &mut Option<Display>, from: &Display, to: Display) -> bool {
-    if slot.as_ref() != Some(from) {
+/// still holds `from`. A newer show has replaced `from`, and wins. A
+/// read-back that found the window on `from` moves with it. True when it was
+/// kept.
+fn follow_move(slot: &mut Option<Shown>, from: &Display, to: Display) -> bool {
+    let Some(shown) = slot.as_mut().filter(|s| &s.display == from) else {
         return false;
+    };
+    if shown.on.as_ref() == Some(from) {
+        shown.on = Some(to.clone());
     }
-    *slot = Some(to);
+    shown.display = to;
     true
 }
 
@@ -807,33 +836,53 @@ mod tests {
         assert!(err.contains("isn't connected"), "{err}");
     }
 
+    /// The same table as the frontend's, in `screens.test.ts`.
+    const SLOT_NAMES: [&str; 22] = [
+        "HDMI-1",
+        "HDMI-A-0",
+        "DP-2",
+        "DP-1-1",
+        "DP-1.2",
+        "eDP-1",
+        "eDP1",
+        "DVI-I-1",
+        "VGA-1",
+        "LVDS1",
+        "DisplayPort-0",
+        "Virtual-1",
+        "XWAYLAND0",
+        "USB-C-0",
+        "Composite-1",
+        "SVIDEO-1",
+        "HEADLESS-1",
+        "DUMMY0",
+        "Unknown-1",
+        "None-1",
+        "default",
+        "screen",
+    ];
+
+    /// Names a display gives itself, as in the frontend's table.
+    const OWN_NAMES: [&str; 11] = [
+        "Epson Projector",
+        "DELL U2415",
+        "LG HDR 4K",
+        "Built-in Retina Display",
+        "Monitor #41001",
+        "S24F350",
+        "0x08e2",
+        "HDMI",
+        "DP-",
+        "DP-1.",
+        "TV One",
+    ];
+
     #[test]
     fn x11_output_names_are_not_a_displays_own() {
-        for name in [
-            "HDMI-1",
-            "HDMI-A-0",
-            "DP-2",
-            "DP-1-1",
-            "eDP-1",
-            "eDP1",
-            "DVI-I-1",
-            "VGA-1",
-            "LVDS1",
-            "DisplayPort-0",
-            "Virtual-1",
-            "XWAYLAND0",
-            "screen",
-        ] {
+        for name in SLOT_NAMES {
             assert!(!is_own_name(name), "{name}");
         }
-        for name in [
-            "Epson Projector",
-            "DELL U2415",
-            "LG HDR 4K",
-            "HDMI",
-            "DP-",
-            "TV One",
-        ] {
+        for name in OWN_NAMES {
             assert!(is_own_name(name), "{name}");
         }
     }
@@ -845,25 +894,63 @@ mod tests {
         assert!(match_display(&[display(Some("eDP-1"), 0), now], &pick(&was, true)).is_err());
     }
 
+    /// A checked show to `d` whose window was read back on `on`.
+    fn shown(d: &Display, on: Option<Display>) -> Shown {
+        Shown {
+            display: d.clone(),
+            chosen: true,
+            checked: true,
+            on,
+        }
+    }
+
     #[test]
     fn a_followed_move_is_kept() {
         let was = display(Some("Epson"), 1920);
         let now = display(Some("Epson"), 3840);
-        let mut slot = Some(was.clone());
+        let mut slot = Some(shown(&was, Some(was.clone())));
         assert!(follow_move(&mut slot, &was, now.clone()));
-        assert_eq!(slot, Some(now));
+        assert_eq!(slot, Some(shown(&now, Some(now.clone()))));
     }
 
     #[test]
     fn a_follow_from_an_older_display_loses_to_a_newer_show() {
         let older = display(Some("Epson"), 1920);
-        let newer = display(Some("Samsung"), 3840);
+        let newer = shown(&display(Some("Samsung"), 3840), None);
         let mut slot = Some(newer.clone());
         assert!(!follow_move(&mut slot, &older, display(Some("Epson"), 0)));
         assert_eq!(slot, Some(newer));
         let mut none = None;
         assert!(!follow_move(&mut none, &older, display(Some("Epson"), 0)));
         assert_eq!(none, None);
+    }
+
+    #[test]
+    fn a_failed_read_back_keeps_the_asked_display_apart_from_the_reported_one() {
+        // A move back to the projector that the system ignored: the window
+        // still reports the laptop.
+        let laptop = display(Some("Built-in"), 0);
+        let projector = display(Some("Epson"), 1920);
+        let mut slot = Some(shown(&projector, None));
+        confirm_shown(&mut slot, &projector, Some(laptop.clone()));
+        assert_eq!(slot, Some(shown(&projector, Some(laptop))));
+        // The control window reads both, under these names.
+        let sent = serde_json::to_value(slot).unwrap();
+        assert_eq!(sent["display"]["name"], "Epson");
+        assert_eq!(sent["on"]["name"], "Built-in");
+        assert_eq!(
+            (sent["chosen"].clone(), sent["checked"].clone()),
+            (true.into(), true.into())
+        );
+    }
+
+    #[test]
+    fn a_read_back_for_an_older_show_is_not_kept() {
+        let older = display(Some("Epson"), 1920);
+        let newer = shown(&display(Some("Samsung"), 3840), None);
+        let mut slot = Some(newer.clone());
+        confirm_shown(&mut slot, &older, Some(older.clone()));
+        assert_eq!(slot, Some(newer));
     }
 
     #[test]

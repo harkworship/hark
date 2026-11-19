@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
-import { listen } from "@tauri-apps/api/event"
+import { flushSync } from "react-dom"
+import { emit, listen } from "@tauri-apps/api/event"
 import { renderVerse } from "@/lib/verse-renderer"
 import { ensureThemeImages } from "@/lib/theme-images"
 import type { BroadcastTheme, VerseRenderData, CountdownState } from "@/types/broadcast"
@@ -10,7 +11,7 @@ import { buildStartDelaySeconds } from "@/lib/transition"
 import { objectFitOf } from "@/types/media"
 import { loopFromStart, nativeLoop, reachedOut, seekToStart, trimStart } from "@/lib/media-trim"
 import { useVideoSync } from "@/hooks/use-video-sync"
-import { followState, hideSelf } from "@/lib/screens"
+import { FRAME_APPLIED, followState, hideSelf } from "@/lib/screens"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { CountdownView } from "@/components/broadcast/countdown-view"
 import {
@@ -33,6 +34,12 @@ interface LivePayload {
   transition?: TransitionSpec
   /** How many of the live slide's click builds are revealed. */
   buildStep?: number
+  /**
+   * Set when the control window is about to show this window from hidden.
+   * The frame replaces the one held here at once, with no transition, and
+   * the window says so with `FRAME_APPLIED`, so no old frame shows.
+   */
+  cut?: number
 }
 
 /** True when the verse canvas is live. NDI captures nothing else. */
@@ -58,6 +65,8 @@ function isVerseLive(p: LivePayload | null): boolean {
  */
 export function LiveOutputView() {
   const [payload, setPayload] = useState<LivePayload | null>(null)
+  /** Bumped by a cut, so the old frame is dropped rather than animated out. */
+  const [cuts, setCuts] = useState(0)
   const payloadRef = useRef<LivePayload | null>(null)
   const ndiCanvasRef = useRef<HTMLCanvasElement>(null)
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map())
@@ -89,7 +98,16 @@ export function LiveOutputView() {
   const apply = useCallback(
     (p: LivePayload | null) => {
       payloadRef.current = p
-      setPayload(p)
+      const cut = p?.cut
+      if (cut !== undefined) {
+        flushSync(() => {
+          setPayload(p)
+          setCuts((n) => n + 1)
+        })
+        void emit(FRAME_APPLIED, cut).catch(() => {})
+      } else {
+        setPayload(p)
+      }
       if (p?.theme)
         ensureThemeImages(p.theme, imageCacheRef.current, () => drawNdi(payloadRef.current))
       drawNdi(p)
@@ -161,6 +179,7 @@ export function LiveOutputView() {
         }}
       />
       <LayeredTransition
+        key={cuts}
         transition={payload?.transition ?? DEFAULT_TRANSITION}
         backgroundKey={payload?.backgroundKey ?? "__black__"}
         background={frame.background}

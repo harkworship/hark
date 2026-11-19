@@ -462,7 +462,7 @@ function lostCopy(l: LostScreen): { title: string; lines: string[] } {
     return {
       title: `Hark couldn't confirm the ${what} is on ${l.name}`,
       lines: [
-        `${l.name} is connected again, but the window wasn't read back on it.`,
+        `${l.name} is connected, but the window wasn't read back on it.`,
         `Try again, or choose the screen again.`,
       ],
     }

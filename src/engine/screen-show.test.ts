@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
  * display wherever it now is, refused when it is gone, or on the saved index
  * when no display is named.
  */
-const { backend, invoke, saved } = vi.hoisted(() => {
+const { backend, invoke, saved, heard } = vi.hoisted(() => {
   const backend = {
     list: [] as unknown[],
     /** Shows waiting for their reply, oldest first. */
@@ -23,10 +23,20 @@ const { backend, invoke, saved } = vi.hoisted(() => {
     open: false,
     /** The display the backend last showed the room window on. */
     shownOn: null as unknown,
+    /** That show found the chosen display. */
+    shownChosen: true,
+    /**
+     * What that show read back: the display the window reported, null when
+     * it reported none, or undefined when no read-back was asked for.
+     */
+    readBack: undefined as unknown,
+    /** What the room window put up, in order, as it applies pushes. */
+    applied: [] as unknown[],
     /** The frame the backend holds for the room screen. */
     frame: null as unknown,
   }
   const saved = new Map<string, unknown>()
+  const heard = new Map<string, (e: { payload: unknown }) => void>()
   const key = (d: { name: string | null; position: { x: number }; size: { width: number } }) =>
     `${d.name}@${d.position.x} ${d.size.width}`
   type Args = { monitorIndex: number; display: unknown; confirm: boolean }
@@ -55,8 +65,25 @@ const { backend, invoke, saved } = vi.hoisted(() => {
       return new Promise((resolve) => backend.pending.push(() => resolve(place(args!))))
     }
     if (cmd === "live_output_is_open") return Promise.resolve(backend.open)
-    if (cmd === "live_output_shown_on")
-      return Promise.resolve(backend.open ? backend.shownOn : null)
+    if (cmd === "live_output_shown_on") {
+      if (!backend.open || !backend.shownOn) return Promise.resolve(null)
+      return Promise.resolve({
+        display: backend.shownOn,
+        chosen: backend.shownChosen,
+        checked: backend.readBack !== undefined,
+        on: backend.readBack ?? null,
+      })
+    }
+    if (cmd === "set_live_output") {
+      // The room window puts the frame up, and answers a push with a cut.
+      const { payload } = args as unknown as { payload: { cut?: number } }
+      backend.applied.push(payload)
+      if (payload.cut !== undefined) {
+        const cut = payload.cut
+        void Promise.resolve().then(() => heard.get("live-output-applied")?.({ payload: cut }))
+      }
+      return Promise.resolve(null)
+    }
     if (cmd === "get_live_output") return Promise.resolve(backend.frame)
     if (cmd === "live_output_follow") {
       // Kept only while the backend still holds the display it moved from.
@@ -68,12 +95,17 @@ const { backend, invoke, saved } = vi.hoisted(() => {
     if (cmd === "stage_display_is_open") return Promise.resolve(false)
     return Promise.resolve(null)
   })
-  return { backend, invoke, saved }
+  return { backend, invoke, saved, heard }
 })
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(() => Promise.resolve(() => {})),
+  listen: vi.fn((event: string, handler: (e: { payload: unknown }) => void) => {
+    heard.set(event, handler)
+    return Promise.resolve(() => {
+      if (heard.get(event) === handler) heard.delete(event)
+    })
+  }),
   emit: vi.fn(() => Promise.resolve()),
 }))
 vi.mock("@tauri-apps/plugin-store", () => ({
@@ -91,10 +123,10 @@ vi.mock("@tauri-apps/api/window", () => ({
 }))
 
 import { useBroadcastStore } from "@/stores/broadcast-store"
-import { useOutputStore, hydrateOutput } from "@/stores/output-store"
+import { SHOWN_AS_ASKED, useOutputStore, hydrateOutput } from "@/stores/output-store"
 import { island } from "./island"
 import { outputs, startOutputEvents } from "./outputs"
-import { startScreenWatch, WATCH_MS } from "./screen-watch"
+import { retryScreen, startScreenWatch, WATCH_MS } from "./screen-watch"
 
 const display = (name: string, x: number) => ({
   name,
@@ -125,6 +157,9 @@ beforeEach(() => {
   backend.stuck = false
   backend.open = false
   backend.shownOn = null
+  backend.shownChosen = true
+  backend.readBack = undefined
+  backend.applied = []
   backend.frame = null
   useOutputStore.setState({
     monitorIndex: 1,
@@ -134,7 +169,9 @@ beforeEach(() => {
     stageMonitor: null,
     stageOpen: false,
     shownOn: { live: null, stage: null },
+    shownAs: { live: SHOWN_AS_ASKED, stage: SHOWN_AS_ASKED },
     retainedOnAir: false,
+    retainedTitle: null,
   })
   const offOutputs = startOutputEvents()
   const offWatch = startScreenWatch()
@@ -367,6 +404,98 @@ describe("a room screen left up while this window reloads", () => {
     expect(frameSent()).toBe(true)
   })
 
+  it("puts Program up in the hidden room window before it shows", async () => {
+    backend.frame = { verse: { reference: "John 3:16" } }
+    await reload()
+
+    invoke.mockClear()
+    await outputs.toggle("live")
+    const cmds = invoke.mock.calls.map(([cmd]) => cmd)
+    // Program goes first, as a cut, and nothing follows the show.
+    expect(cmds.filter((c) => c === "set_live_output" || c === "show_live_output")).toEqual([
+      "set_live_output",
+      "show_live_output",
+    ])
+    expect(backend.applied).toEqual([
+      expect.objectContaining({ verse: null, cut: expect.any(Number) }),
+    ])
+  })
+
+  it("names what the room kept on a screen lost during the reload", async () => {
+    backend.open = true
+    backend.shownOn = PROJECTOR
+    backend.frame = { verse: { reference: "John 3:16" } }
+    backend.list = [LAPTOP]
+    await reload()
+
+    expect(lost()?.screens).toEqual([
+      { screen: "live", name: "Epson Projector", onScreen: "John 3:16", why: "missing" },
+    ])
+  })
+
+  it("names what the room kept when its display goes after the reload", async () => {
+    backend.open = true
+    backend.shownOn = PROJECTOR
+    backend.frame = { verse: { reference: "John 3:16" } }
+    await reload()
+    expect(lost()).toBeNull()
+
+    // Program here is still empty. The room shows the verse it kept.
+    backend.list = [LAPTOP]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(lost()?.screens).toEqual([
+      { screen: "live", name: "Epson Projector", onScreen: "John 3:16", why: "missing" },
+    ])
+  })
+
+  it("warns when the last show was read back on another display", async () => {
+    // Before the reload, a show sent the window to the projector and read it
+    // back on the laptop.
+    backend.open = true
+    backend.shownOn = PROJECTOR
+    backend.readBack = LAPTOP
+    useOutputStore.setState({ monitor: { ...PROJECTOR, nameUnique: true } })
+    await reload()
+
+    expect(lost()?.screens).toEqual([
+      { screen: "live", name: "Epson Projector", onScreen: null, why: "unconfirmed" },
+    ])
+    expect(showCalls()).toHaveLength(0)
+
+    // Try again sends it to the projector once more, and checks it.
+    retryScreen("live")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(showCalls().at(-1)![1]).toMatchObject({ display: PROJECTOR, confirm: true })
+    expect(lost()).toBeNull()
+  })
+
+  it("trusts a show that was read back where it was sent", async () => {
+    backend.open = true
+    backend.shownOn = PROJECTOR
+    backend.readBack = PROJECTOR
+    await reload()
+    expect(lost()).toBeNull()
+  })
+
+  it("doesn't keep a display the backend fell back to, after a reload", async () => {
+    // Settings saved with only an index. The backend fell back to the laptop,
+    // which now sits at that index.
+    useOutputStore.setState({
+      monitor: null,
+      monitorIndex: 1,
+      picked: { live: true, stage: false },
+    })
+    backend.open = true
+    backend.shownOn = LAPTOP
+    backend.shownChosen = false
+    backend.list = [TV, LAPTOP]
+    await reload()
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+
+    expect(useOutputStore.getState().monitor).toBeNull()
+    expect(useOutputStore.getState().monitorIndex).toBe(1)
+  })
+
   it("keeps the frame the room kept when the watch moves the screen back", async () => {
     backend.open = true
     backend.shownOn = PROJECTOR
@@ -398,5 +527,97 @@ describe("a room screen left up while this window reloads", () => {
     await vi.advanceTimersByTimeAsync(WATCH_MS)
     expect(showCalls()).toHaveLength(1)
     expect(frameSent()).toBe(true)
+  })
+})
+
+describe("the choice the watch keeps", () => {
+  it("doesn't keep the display the backend fell back to when the list reorders first", async () => {
+    // Settings saved with only an index. The projector is off at Show, so
+    // the backend puts the window on the laptop.
+    useOutputStore.setState({
+      monitor: null,
+      monitorIndex: 1,
+      picked: { live: true, stage: false },
+    })
+    backend.list = [LAPTOP]
+    backend.hold = true
+    void outputs.toggle("live")
+    await vi.advanceTimersByTimeAsync(0)
+    backend.pending.shift()!()
+    // A TV is plugged in before the watch first looks. The laptop now sits
+    // at the saved index.
+    backend.list = [TV, LAPTOP]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+
+    expect(useOutputStore.getState().outputOpen).toBe(true)
+    expect(useOutputStore.getState().monitor).toBeNull()
+    expect(useOutputStore.getState().monitorIndex).toBe(1)
+  })
+
+  it("leaves the choice when a display it never chose comes back", async () => {
+    // Nothing sits at the saved index, so the window went to the laptop.
+    useOutputStore.setState({
+      monitor: null,
+      monitorIndex: 5,
+      picked: { live: true, stage: false },
+    })
+    await outputs.toggle("live")
+    await vi.advanceTimersByTimeAsync(0)
+    backend.list = [PROJECTOR]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(lost()).not.toBeNull()
+    backend.list = [LAPTOP, PROJECTOR]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(notice()?.title).toBe("Screen is back")
+
+    expect(useOutputStore.getState().monitor).toBeNull()
+    expect(useOutputStore.getState().monitorIndex).toBe(5)
+  })
+
+  it("keeps a moved projector when a twin takes its old place", async () => {
+    useOutputStore.setState({ monitor: { ...PROJECTOR, nameUnique: true } })
+    await outputs.toggle("live")
+    await vi.advanceTimersByTimeAsync(0)
+    backend.shownOn = PROJECTOR
+    // The projector moves to another port. Its name alone finds it.
+    const moved = display("Epson Projector", 3840)
+    backend.list = [LAPTOP, moved]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(useOutputStore.getState().monitor).toEqual({ ...moved, nameUnique: true })
+
+    // A second projector of the same model is plugged in where the first was.
+    backend.list = [LAPTOP, PROJECTOR, moved]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(lost()).toBeNull()
+    expect(useOutputStore.getState().monitorIndex).toBe(2)
+    expect(useOutputStore.getState().monitor).toEqual({ ...moved, nameUnique: false })
+    expect(backend.shownOn).toEqual(moved)
+  })
+
+  it("remembers a twin that left, so its name never finds the other one", async () => {
+    useOutputStore.setState({ monitor: { ...PROJECTOR, nameUnique: true } })
+    await outputs.toggle("live")
+    await vi.advanceTimersByTimeAsync(0)
+    backend.open = true
+    backend.shownOn = PROJECTOR
+    // A second projector of the same model comes and goes.
+    const twin = display("Epson Projector", 3840)
+    backend.list = [LAPTOP, PROJECTOR, twin]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    backend.list = [LAPTOP, PROJECTOR]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    // One of the two went, and they look the same, so the watch warns.
+    expect(lost()?.screens).toMatchObject([{ screen: "live", why: "unsure" }])
+    // The operator checks and shows the screen again, so the watch starts
+    // afresh with one projector in the list.
+    await outputs.hide("live")
+    await outputs.toggle("live")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(lost()).toBeNull()
+
+    // Now it goes, and the twin is plugged into another port.
+    backend.list = [LAPTOP, twin]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(lost()?.screens).toMatchObject([{ screen: "live", why: "missing" }])
   })
 })
