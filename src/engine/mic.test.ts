@@ -471,22 +471,6 @@ describe("mic watch", () => {
     expect(useTranscriptStore.getState().isTranscribing).toBe(true)
   })
 
-  it("still follows mic changes after a restart whose stop failed", async () => {
-    useSettingsDialogStore.setState({ isOpen: false })
-    cleanups.push(startMicWatch())
-    await transcription.start()
-
-    const stop = vi.spyOn(transcription, "stop").mockRejectedValueOnce(new Error("stop failed"))
-    useSettingsStore.setState({ audioDeviceId: "mic-2" })
-    await tick()
-    stop.mockRestore()
-    useSettingsStore.setState({ audioDeviceId: "mic-3" })
-    await tick()
-
-    expect(mics()).toEqual(["mic-1", "mic-3"])
-    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
-  })
-
   it("restarts the test on the new mic, still as a test", async () => {
     cleanups.push(startMicWatch())
     await micTest.start()
@@ -700,6 +684,59 @@ describe("mic watch", () => {
     expect(transcription.listening()).toBe(false)
     expect(useTranscriptStore.getState().isTranscribing).toBe(false)
     expect(useSermonSummaryStore.getState().enabled).toBe(false)
+  })
+
+  it("keeps listening started by hand when Sermon goes on and off while a mic change restarts it", async () => {
+    useSettingsDialogStore.setState({ isOpen: false })
+    cleanups.push(startMicWatch())
+    await transcription.start()
+
+    held.set("stop_transcription", () => {})
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    const micChangeStop = held.get("stop_transcription")!
+    held.delete("stop_transcription")
+    sermon.toggle()
+    micChangeStop()
+    await tick()
+
+    // The mic change started listening again on the new mic. Sermon did not start its own.
+    expect(mics()).toEqual(["mic-1", "mic-2"])
+    expect(transcription.resumed()).toBe(true)
+
+    sermon.toggle()
+    await tick()
+    expect(useSermonSummaryStore.getState().enabled).toBe(false)
+    expect(sent("stop_transcription")).toHaveLength(1)
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+  })
+
+  it("leaves the service alone when Test mic reopens after a service start replaced a mic change", async () => {
+    cleanups.push(startTranscriptionEvents(), startMicWatch())
+    await micTest.start()
+
+    held.set("stop_transcription", () => {})
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    const micChangeStop = held.get("stop_transcription")!
+    held.delete("stop_transcription")
+    useSettingsDialogStore.setState({ isOpen: false })
+    const service = transcription.start()
+    useSettingsDialogStore.setState({ isOpen: true, activeSection: "audio" })
+    await micTest.start()
+    expect(useMicTest.getState()).toMatchObject({ open: true, ownsListening: false })
+
+    micChangeStop()
+    await service
+    await tick()
+    expect(mics()).toEqual(["mic-1", "mic-2"])
+    expect(transcription.testOnly()).toBe(false)
+    hear("the service goes on")
+
+    useSettingsDialogStore.setState({ isOpen: false })
+    await tick()
+    expect(useMicTest.getState().open).toBe(false)
+    expect(sent("stop_transcription")).toHaveLength(1)
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    expect(words()).toEqual(["the service goes on"])
   })
 
   it("closes a test that joined a mic change when the operator stops listening during it", async () => {

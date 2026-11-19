@@ -13,6 +13,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { applyNdiOutput } from "@/lib/ndi-lifecycle"
 import { NDI_FEED_OFF, useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { NdiSection } from "./ndi-section"
+import { VideoSection } from "./video-section"
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
@@ -58,4 +59,49 @@ it("keeps a feed's settings locked in Screens while a feed whose stop failed is 
   await act(() => applyNdiOutput("audience"))
   expect(useNdiFeeds.getState().audience.on).toBe(true)
   expect(sourceName().disabled).toBe(true)
+})
+
+it("keeps Screens and Video locked after On then Off until the stop replies", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  let finishStart: () => void = () => {}
+  let finishStop: () => void = () => {}
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "start_ndi") return new Promise<void>((r) => (finishStart = r))
+    if (cmd === "stop_ndi") return new Promise<void>((r) => (finishStop = r))
+    return Promise.resolve()
+  })
+  act(() =>
+    root.render(
+      <>
+        <NdiSection />
+        <VideoSection />
+      </>,
+    ),
+  )
+  const sourceName = () => document.querySelector<HTMLInputElement>("input")!
+  const size = () => document.getElementById("feed-size") as HTMLButtonElement
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 0)))
+
+  // On, then Off before the start replies.
+  act(() => useNdiStore.getState().setOutput("audience", { enabled: true }))
+  const on = applyNdiOutput("audience")
+  act(() => useNdiStore.getState().setOutput("audience", { enabled: false }))
+  const off = applyNdiOutput("audience")
+
+  await settle()
+  expect(invoke).toHaveBeenCalledWith("start_ndi", expect.anything())
+
+  // The start succeeds. The feed runs until the stop replies.
+  finishStart()
+  await settle()
+  expect(sourceName().disabled).toBe(true)
+  expect(size().disabled).toBe(true)
+  // The stop has not failed, so there is nothing to try again yet.
+  expect(document.body.textContent).not.toContain("Try stopping again")
+
+  expect(invoke).toHaveBeenLastCalledWith("stop_ndi", expect.anything())
+  finishStop()
+  await act(() => Promise.all([on, off]))
+  expect(sourceName().disabled).toBe(false)
+  expect(size().disabled).toBe(false)
 })

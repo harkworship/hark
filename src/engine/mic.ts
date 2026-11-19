@@ -27,8 +27,9 @@ export const micTest = {
     const from = useTranscriptStore.getState().segments.length
     // A mic change is between its stop and its start. The test joins that
     // restart instead of starting its own, so the service keeps the mic.
-    if (restarting) {
-      useMicTest.setState({ open: true, ownsListening: restarting.test, from })
+    const restart = currentRestart()
+    if (restart) {
+      useMicTest.setState({ open: true, ownsListening: restart.test, from })
       return
     }
     const listening = transcription.listening()
@@ -171,16 +172,26 @@ export function startMicWatch(): () => void {
  * A mic change is stopping listening to start it again, for the test or for
  * the service. Another change in that time joins it: the start reads the mic
  * chosen by then. A second stop would lose what kind of session was
- * listening. Test mic opened in that time joins it too.
+ * listening. Test mic opened in that time joins it too. `stopped` is the
+ * session its stop began.
  */
-let restarting: { test: boolean } | null = null
+let restarting: { test: boolean; stopped: number } | null = null
+
+/**
+ * The mic change under way, while it still stands for what Hark should be
+ * listening for. A start or stop made since replaces it, and it will not
+ * start anything.
+ */
+function currentRestart(): { test: boolean } | null {
+  return restarting?.stopped === transcription.session() ? restarting : null
+}
 
 /**
  * A mic change has stopped listening and will start it again. Nothing is
  * listening in that time, but the service has not ended.
  */
 export function micRestarting(): boolean {
-  return restarting !== null
+  return currentRestart() !== null
 }
 
 /**
@@ -192,17 +203,13 @@ export function micRestarting(): boolean {
 async function restartListening(): Promise<void> {
   if (restarting) return
   const test = transcription.testOnly()
-  restarting = { test }
+  const restart = { test, stopped: NaN }
+  restarting = restart
   const stopping = transcription.stop()
   const stopped = transcription.session()
-  try {
-    await stopping
-  } catch {
-    // The stop failed, so it is unclear what is listening. Start nothing.
-    return
-  } finally {
-    restarting = null
-  }
+  restart.stopped = stopped
+  await stopping
+  restarting = null
   if (transcription.session() !== stopped) {
     // A stop in that time ended listening, so a test that joined has nothing to show.
     if (!transcription.listening()) closeMicTest()

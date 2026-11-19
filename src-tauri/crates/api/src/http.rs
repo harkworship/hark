@@ -394,9 +394,8 @@ mod tests {
         assert!(result.bound_port > 0);
         assert!(result.handle.is_active());
 
+        // `stop` takes the shutdown sender before it returns.
         result.handle.stop();
-        // Give the server a moment to shut down
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert!(!result.handle.is_active());
     }
 

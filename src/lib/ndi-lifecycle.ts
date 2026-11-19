@@ -17,8 +17,7 @@ const latest: Partial<Record<NdiOutputId, number>> = {}
 
 /**
  * Whether the backend last confirmed each output on or off, from any request.
- * An On that succeeds after a later Off was queued still turned the feed on,
- * though its result never reaches `useNdiFeeds`.
+ * An On that succeeds after a later Off was queued still turned the feed on.
  */
 const confirmed: Partial<Record<NdiOutputId, boolean>> = {}
 
@@ -36,9 +35,11 @@ async function running(outputId: string): Promise<boolean | null> {
 /**
  * Start or stop an output's NDI session to match its `enabled` flag, then ping
  * the capturing windows so they (re)bind their capture loop. Requests for one
- * output run in order. What the backend answers goes to `useNdiFeeds` only
- * for the latest request, so a slow failure from an earlier On cannot say the
- * feed is off after a later On started it.
+ * output run in order, so each answer says whether the feed runs now, and
+ * `useNdiFeeds` takes that from every request. An On that succeeds after a
+ * later Off keeps the settings locked until the Off's stop replies. The error
+ * belongs to the latest request, so a slow failure from an earlier On says
+ * nothing once a later On is on its way.
  */
 export function applyNdiOutput(id: NdiOutputId): Promise<void> {
   const cfg = useNdiStore.getState()[id]
@@ -48,6 +49,7 @@ export function applyNdiOutput(id: NdiOutputId): Promise<void> {
     const outputId = NDI_OUTPUT_IDS[id]
     const report = (feed: NdiFeed) => {
       if (latest[id] === req) useNdiFeeds.setState({ [id]: feed })
+      else useNdiFeeds.setState((s) => ({ [id]: { ...s[id], on: feed.on } }))
     }
     try {
       if (cfg.enabled) {

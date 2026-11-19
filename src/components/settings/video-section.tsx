@@ -7,6 +7,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { applyNdiOutput } from "@/lib/ndi-lifecycle"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -41,6 +42,8 @@ export function VideoSection() {
   // Changes reach a feed only when it starts, so they lock while one runs,
   // even one a failed stop left on.
   const locked = feed.enabled || on
+  // The switch in Screens is off, but the feed's stop failed.
+  const stuck = on && !feed.enabled && error !== null
 
   return (
     <>
@@ -112,10 +115,22 @@ export function VideoSection() {
         <p className="text-[13px] text-text-2">
           See-through places verses over camera video in OBS or vMix.
         </p>
-        {locked && (
-          <p className="text-[13px] text-text-2">
-            These settings lock while the feed is on. To change them, turn the feed off in Screens.
-          </p>
+        {stuck ? (
+          <div className="flex items-center gap-4">
+            <p className="text-[13px] text-text-2">
+              These settings lock while the feed is on. The feed is still running, so stop it again.
+            </p>
+            <Button variant="outline" onClick={() => void applyNdiOutput("audience")}>
+              Try stopping again
+            </Button>
+          </div>
+        ) : (
+          locked && (
+            <p className="text-[13px] text-text-2">
+              These settings lock while the feed is on. To change them, turn the feed off in
+              Screens.
+            </p>
+          )
         )}
         <div className="flex items-center gap-4">
           <Button
@@ -128,7 +143,11 @@ export function VideoSection() {
             Open Screens
           </Button>
           <span className="text-[13px] text-text-2">
-            {locked ? "Turn the feed off or on in Screens." : "Next, turn the feed on in Screens."}
+            {stuck
+              ? "Or turn the feed back on in Screens."
+              : locked
+                ? "Turn the feed off or on in Screens."
+                : "Next, turn the feed on in Screens."}
           </span>
         </div>
       </Card>

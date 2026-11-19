@@ -220,7 +220,7 @@ describe("remote control switches", () => {
     useSettingsStore.setState({ remoteControl: true })
     await flush()
 
-    expect(order().slice(-3)).toEqual(["start_http", "stop_http", "stop_http"])
+    expect(order().slice(-2)).toEqual(["start_http", "stop_http"])
     expect(settings().remoteControl).toBe(false)
     expect(servers()).toMatchObject({ running: false, httpPort: null, error: "no address" })
     stop()
@@ -263,7 +263,9 @@ describe("remote control switches", () => {
       "stop_http",
       "stop_osc",
     ])
-    expect(servers()).toEqual({ ...SERVERS_OFF, ip: address.ip })
+    // Neither start was still wanted, so neither looked up the address.
+    expect(calls()).not.toContain("get_remote_address")
+    expect(servers()).toEqual(SERVERS_OFF)
   })
 
   it("reads the address again when Settings opens Remote control", async () => {
@@ -304,6 +306,50 @@ describe("remote control switches", () => {
     expect(servers()).toMatchObject({ running: false, phoneUrl: null, busy: false })
 
     // The lookup's late reply does not bring the old address back.
+    lookup(address)
+    await flush()
+    expect(servers()).toMatchObject({ running: false, phoneUrl: null, qrSvg: null })
+    stop()
+  })
+
+  it("stops the phone server at once when phone control goes off while the pad server looks up the address", async () => {
+    answer()
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+
+    let lookup: (a: typeof address) => void = () => {}
+    answer({ get_remote_address: () => new Promise((r) => (lookup = r)) })
+    useSettingsStore.setState({ oscControl: true })
+    await flush()
+    expect(calls()).toContain("get_remote_address")
+    mockInvoke.mockClear()
+    useSettingsStore.setState({ remoteControl: false })
+    await flush()
+
+    // The stop did not wait for the pad server's lookup.
+    expect(order()).toEqual(["stop_http"])
+    expect(servers()).toMatchObject({ running: false, phoneUrl: null, oscPort: 8000 })
+
+    // The late reply gives the pads the address but does not bring the phone link back.
+    lookup(address)
+    await flush()
+    expect(servers()).toMatchObject({ running: false, phoneUrl: null, qrSvg: null, ip: address.ip })
+    stop()
+  })
+
+  it("stops the phone server at once when phone control goes off while its own address is looked up", async () => {
+    let lookup: (a: typeof address) => void = () => {}
+    answer({ get_remote_address: () => new Promise((r) => (lookup = r)) })
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+    expect(calls()).toContain("get_remote_address")
+    mockInvoke.mockClear()
+    useSettingsStore.setState({ remoteControl: false })
+    await flush()
+
+    expect(order()).toEqual(["stop_http"])
     lookup(address)
     await flush()
     expect(servers()).toMatchObject({ running: false, phoneUrl: null, qrSvg: null })

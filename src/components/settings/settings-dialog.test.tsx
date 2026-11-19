@@ -383,7 +383,22 @@ describe("SettingsDialog", () => {
     expect(dialog().textContent).toContain("Video feed is on")
     expect(dialog().textContent).toContain("The feed didn't stop: NDI runtime busy")
     expect(size().disabled).toBe(true)
-    expect(dialog().textContent).toContain("These settings lock while the feed is on.")
+    // The switch in Screens already reads off, so it does not say to turn it off there.
+    expect(dialog().textContent).toContain(
+      "These settings lock while the feed is on. The feed is still running, so stop it again.",
+    )
+    expect(dialog().textContent).not.toContain("turn the feed off in Screens")
+    expect(dialog().textContent).not.toContain("Turn the feed off or on in Screens.")
+
+    // Trying again stops it, and the settings unlock.
+    invoke.mockImplementation(() => Promise.resolve())
+    await act(async () => {
+      button("Try stopping again").click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(invoke).toHaveBeenLastCalledWith("stop_ndi", expect.anything())
+    expect(dialog().textContent).toContain("Video feed is off")
+    expect(size().disabled).toBe(false)
   })
 
   it("closes and opens Screens on the video feed tab", () => {

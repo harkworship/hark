@@ -74,8 +74,6 @@ const setServers = (patch: Partial<RemoteServers>) =>
 
 const PHONE_OFF = { running: false, httpPort: null, phoneUrl: null, qrSvg: null }
 
-const readAddress = async () => setServers(await invoke<RemoteAddress>("get_remote_address"))
-
 type Transport = "http" | "osc"
 
 /** What a server start returns: its port, and the number its events carry. */
@@ -137,8 +135,10 @@ function applyHttp(on: boolean): Promise<void> {
       try {
         const { port, generation } = await invoke<RemoteStart>("start_http", { port: HTTP_PORT })
         setServers({ running: true, httpPort: port })
-        await readAddress()
-        if (current()) live.http = generation
+        if (current()) {
+          live.http = generation
+          lookUpPhoneAddress(req)
+        }
       } catch (e) {
         await invoke("stop_http").catch(() => {})
         setServers(PHONE_OFF)
@@ -165,9 +165,10 @@ function applyOsc(on: boolean): Promise<void> {
       try {
         const { port, generation } = await invoke<RemoteStart>("start_osc", { port: OSC_PORT })
         setServers({ oscPort: port })
-        if (current()) live.osc = generation
-        // Pads need the address too. Without one, Settings says to connect.
-        await readAddress().catch(() => {})
+        if (current()) {
+          live.osc = generation
+          lookUpPadAddress(req)
+        }
       } catch (e) {
         setServers({ oscPort: null })
         // A newer change is already queued and decides the switch.
@@ -179,6 +180,44 @@ function applyOsc(on: boolean): Promise<void> {
     }
     setServers({ oscBusy: false })
   })
+}
+
+/*
+ * The address lookups after a start stay out of the start and stop queue, so
+ * a switch turned off meanwhile stops its server without waiting for them. A
+ * newer change to the switch makes the reply out of date, so it is dropped.
+ */
+
+/**
+ * The phone link and QR code for the phone server run `req` started. When
+ * they can't be read, phones can't connect, so the switch goes back off.
+ */
+function lookUpPhoneAddress(req: number): void {
+  invoke<RemoteAddress>("get_remote_address").then(
+    (address) => {
+      if (latest.http === req) setServers(address)
+    },
+    (e: unknown) => {
+      if (latest.http !== req) return
+      setServers({ error: String(e) })
+      useSettingsStore.getState().setRemoteControl(false)
+    },
+  )
+}
+
+/**
+ * Pads need the address too. Without one, Settings says to connect. The
+ * reply carries the phone link as well, which it keeps only while the phone
+ * switch is as it was.
+ */
+function lookUpPadAddress(req: number): void {
+  const http = latest.http
+  invoke<RemoteAddress>("get_remote_address").then(
+    (address) => {
+      if (latest.osc === req) setServers(latest.http === http ? address : { ip: address.ip })
+    },
+    () => {},
+  )
 }
 
 /**

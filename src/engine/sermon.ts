@@ -82,8 +82,9 @@ export const sermon = {
     const listening = transcription.listening()
     if (!enabled) {
       setEnabled(true)
-      // A start already on its way belongs to whoever began it.
-      if (!listening) {
+      // A start already on its way belongs to whoever began it, and so does
+      // listening a mic change is starting again.
+      if (!listening && !micRestarting()) {
         void transcription.start()
         owned = transcription.origin()
       }
