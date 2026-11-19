@@ -267,6 +267,16 @@ function tellStarted(told: { current: number | null }, id: string, take: number 
  * same player, which is still playing and so fires no new `playing` event. It
  * goes back to the start and tells the main window at once.
  */
+/**
+ * Put a player that has just loaded its clip where the take is. A seek that
+ * reached the output is always this take's (the store strips older ones), and
+ * a webview may drop a seek set before the clip loaded, so set it again here.
+ */
+function startAt(v: HTMLVideoElement, media: MediaItem): void {
+  if (media.seekToken !== undefined && media.seekTime !== undefined) v.currentTime = media.seekTime
+  else seekToStart(v, media)
+}
+
 function OutputMedia({ media, take }: { media: MediaItem; take?: number }) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const startedTake = useRef<number | null>(null)
@@ -279,7 +289,9 @@ function OutputMedia({ media, take }: { media: MediaItem; take?: number }) {
     const v = videoRef.current
     if (!v) return
     const retake = take !== syncedTake.current
-    const wasPlaying = !v.paused && !v.ended
+    // A player still loading its first frames has play() pending but has not
+    // started. Its playing event reports the take then.
+    const wasPlaying = !v.paused && !v.ended && v.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA
     if (retake) {
       syncedTake.current = take
       applied.current = null
@@ -318,7 +330,7 @@ function OutputMedia({ media, take }: { media: MediaItem; take?: number }) {
       loop={nativeLoop(media)}
       muted={media.mute}
       playsInline
-      onLoadedMetadata={(e) => seekToStart(e.currentTarget, media)}
+      onLoadedMetadata={(e) => startAt(e.currentTarget, media)}
       onTimeUpdate={onTimeUpdate}
       onPlaying={onPlaying}
       onEnded={(e) => loopFromStart(e.currentTarget, media)}

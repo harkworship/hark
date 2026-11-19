@@ -206,6 +206,9 @@ function pushToOutput(
     sentRestart = media.restartToken
     staleSeek = media.seekToken
   }
+  // Once the clip's seek moves off the stale one, a later seek that counts up
+  // to the same number again is new.
+  if (media?.seekToken !== staleSeek) staleSeek = undefined
   void invoke("set_live_output", {
     payload: {
       theme,

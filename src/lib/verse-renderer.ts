@@ -299,10 +299,20 @@ function overlayGradient(
       cy + Math.sin(angle) * len,
     )
   }
-  for (const s of g.stops ?? []) {
-    grad.addColorStop(Math.min(1, Math.max(0, s.position / 100)), s.color)
-  }
+  for (const s of g.stops ?? []) addStop(grad, s.position, s.color)
   return grad
+}
+
+/**
+ * Add a stop at a 0 to 100 position. A colour the canvas cannot read, which
+ * only a hand-edited theme file has, is skipped rather than failing the frame.
+ */
+function addStop(grad: CanvasGradient, position: number, color: string): void {
+  try {
+    grad.addColorStop(Math.min(1, Math.max(0, position / 100)), color)
+  } catch {
+    // Skip it. The other stops still draw.
+  }
 }
 
 function drawOverlayShape(ctx: CanvasRenderingContext2D, o: ThemeShapeOverlay): void {
@@ -479,9 +489,7 @@ function drawBackground(
         )
       }
 
-      for (const stop of bg.gradient.stops) {
-        grad.addColorStop(Math.min(1, Math.max(0, stop.position / 100)), stop.color)
-      }
+      for (const stop of bg.gradient.stops) addStop(grad, stop.position, stop.color)
 
       ctx.fillStyle = grad
       ctx.fillRect(0, 0, width, height)

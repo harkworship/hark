@@ -68,8 +68,9 @@ describe("theme gradient background", () => {
   function recordingContext() {
     const offsets: number[] = []
     const gradient = {
-      addColorStop(offset: number) {
+      addColorStop(offset: number, color: string) {
         if (!(offset >= 0 && offset <= 1)) throw new RangeError("IndexSizeError")
+        if (!color.startsWith("#")) throw new SyntaxError("SyntaxError")
         offsets.push(offset)
       },
     }
@@ -105,5 +106,24 @@ describe("theme gradient background", () => {
     const { ctx, offsets } = recordingContext()
     expect(renderVerse(ctx, theme, null, { layer: "background" })).not.toBeNull()
     expect(offsets).toEqual([0, 1])
+  })
+
+  it("skips a stop colour the canvas cannot read and draws the rest", () => {
+    const theme = structuredClone(BUILTIN_THEMES[0])
+    theme.background = {
+      ...theme.background,
+      type: "gradient",
+      gradient: {
+        type: "linear",
+        angle: 90,
+        stops: [
+          { position: 0, color: "nope" },
+          { position: 100, color: "#ffffff" },
+        ],
+      },
+    }
+    const { ctx, offsets } = recordingContext()
+    expect(renderVerse(ctx, theme, null, { layer: "background" })).not.toBeNull()
+    expect(offsets).toEqual([1])
   })
 })

@@ -112,6 +112,10 @@ describe("program video and output player together", () => {
 
     await deliver()
     expect(output().currentTime).toBe(8)
+    // A webview that drops a seek set before the clip loaded still lands it.
+    output().currentTime = 0
+    output().dispatchEvent(new Event("loadedmetadata"))
+    expect(output().currentTime).toBe(8)
 
     output().dispatchEvent(new Event("playing"))
     expect(enginePlayed()).toBe(true)
@@ -135,6 +139,26 @@ describe("program video and output player together", () => {
     expect(output().currentTime).toBe(2)
   })
 
+  it("lands the first seek after black, back and taking the live clip again", async () => {
+    useBroadcastStore.getState().setProgram(null, clip())
+    await deliver()
+    output().dispatchEvent(new Event("playing"))
+    useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 8 })
+    await deliver()
+    useBroadcastStore.getState().toggleBlack()
+    await deliver()
+    useBroadcastStore.getState().toggleBlack()
+    await deliver()
+
+    // Taken again in place: a fresh copy of the clip with no seek, the same take.
+    useBroadcastStore.getState().setProgram(null, clip())
+    await deliver()
+    useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 5 })
+    await deliver()
+    expect(engine().currentTime).toBe(5)
+    expect(output().currentTime).toBe(5)
+  })
+
   it("starts from the trim start when a restart came after the seek", async () => {
     useBroadcastStore.getState().setProgram(null, clip())
     useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 8 })
@@ -151,6 +175,7 @@ describe("program video and output player together", () => {
     const player = output()
     player.dispatchEvent(new Event("playing"))
     Object.defineProperty(player, "paused", { value: false, configurable: true })
+    Object.defineProperty(player, "readyState", { value: 4, configurable: true })
     player.currentTime = 6
 
     // Cut away and back before the exit ends. The output only sees the same
@@ -167,5 +192,23 @@ describe("program video and output player together", () => {
     engine().currentTime = 0
     engine().dispatchEvent(new Event("loadedmetadata"))
     expect(engine().currentTime).toBe(2)
+  })
+
+  it("waits for a retaken player that is still loading to start", async () => {
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+    await deliver()
+    const player = output()
+    // play() was called, but no frame has loaded yet.
+    Object.defineProperty(player, "paused", { value: false, configurable: true })
+
+    useBroadcastStore.getState().clearProgram()
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+    play().mockClear()
+    await deliver()
+    expect(output()).toBe(player)
+    expect(enginePlayed()).toBe(false)
+
+    player.dispatchEvent(new Event("playing"))
+    expect(enginePlayed()).toBe(true)
   })
 })
