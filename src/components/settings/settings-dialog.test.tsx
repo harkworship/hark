@@ -390,15 +390,78 @@ describe("SettingsDialog", () => {
     expect(dialog().textContent).not.toContain("turn the feed off in Screens")
     expect(dialog().textContent).not.toContain("Turn the feed off or on in Screens.")
 
+    // The retry stays where it is while its stop runs, so focus stays on it.
+    let fail: (e: string) => void = () => {}
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "stop_ndi") return new Promise((_, reject) => (fail = reject))
+      if (cmd === "get_ndi_status") return Promise.resolve({ active: true })
+      return Promise.resolve()
+    })
+    const retry = button("Try stopping again")!
+    retry.focus()
+    await act(async () => {
+      retry.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(button("Try stopping again")).toBe(retry)
+    expect(document.activeElement).toBe(retry)
+    expect(retry.getAttribute("aria-disabled")).toBe("true")
+    expect(dialog().textContent).toContain("Video feed is stopping")
+    expect(dialog().textContent).toContain("These settings stay locked until the feed has stopped.")
+    // A second click while it runs sends nothing more.
+    act(() => retry.click())
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === "stop_ndi")).toHaveLength(2)
+
+    // It fails again, and the same button offers another try.
+    await act(async () => {
+      fail("NDI runtime busy")
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(button("Try stopping again")).toBe(retry)
+    expect(document.activeElement).toBe(retry)
+    expect(retry.getAttribute("aria-disabled")).toBe("false")
+    expect(dialog().textContent).toContain("Video feed is on")
+
     // Trying again stops it, and the settings unlock.
     invoke.mockImplementation(() => Promise.resolve())
     await act(async () => {
-      button("Try stopping again").click()
+      retry.click()
       await new Promise((r) => setTimeout(r, 0))
     })
     expect(invoke).toHaveBeenLastCalledWith("stop_ndi", expect.anything())
     expect(dialog().textContent).toContain("Video feed is off")
     expect(size().disabled).toBe(false)
+  })
+
+  it("says the same thing about the feed in its header and its lock note", async () => {
+    useNdiFeeds.setState({ audience: NDI_FEED_OFF })
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "start_ndi" ? Promise.reject("NDI runtime not found") : Promise.resolve(),
+    )
+    useNdiStore.getState().setOutput("audience", { enabled: true })
+    open("ndi")
+    await act(() => applyNdiOutput("audience"))
+
+    // The start failed, so the feed is off while its switch is on.
+    expect(dialog().textContent).toContain("Video feed is off")
+    expect(dialog().textContent).not.toContain("while the feed is on")
+    expect(dialog().textContent).toContain(
+      "These settings lock while the feed is switched on in Screens. To change them, switch it off there.",
+    )
+
+    // While an Off's stop is out, both say it is stopping.
+    let finishStop: () => void = () => {}
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "stop_ndi" ? new Promise<void>((r) => (finishStop = r)) : Promise.resolve(),
+    )
+    act(() => useNdiStore.getState().setOutput("audience", { enabled: false }))
+    const off = applyNdiOutput("audience")
+    await act(() => new Promise((r) => setTimeout(r, 0)))
+    expect(dialog().textContent).toContain("Video feed is stopping")
+    expect(dialog().textContent).toContain("These settings stay locked until the feed has stopped.")
+    finishStop()
+    await act(() => off)
+    expect(dialog().textContent).toContain("Video feed is off")
   })
 
   it("closes and opens Screens on the video feed tab", () => {

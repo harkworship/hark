@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { CastIcon, TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -47,6 +48,13 @@ export function VideoSection() {
   const stopping = !feed.enabled && (on || busy)
   // Every request has replied, and the last stop failed with the feed on.
   const stuck = on && !feed.enabled && !busy && error !== null
+  // "Try stopping again" stays in place while its stop runs, so focus stays on it.
+  const [retrying, setRetrying] = useState(false)
+  const retry = () => {
+    if (retrying) return
+    setRetrying(true)
+    void applyNdiOutput("audience").finally(() => setRetrying(false))
+  }
 
   return (
     <>
@@ -61,7 +69,11 @@ export function VideoSection() {
               aria-hidden
               className={cn("size-2 rounded-full", on ? "bg-action" : "bg-text-3")}
             />
-            {on ? "Video feed is on" : "Video feed is off"}
+            {stopping && !error
+              ? "Video feed is stopping"
+              : on
+                ? "Video feed is on"
+                : "Video feed is off"}
           </p>
           {error ? (
             <p className="flex items-start gap-2 text-[13px] font-medium text-warning">
@@ -118,12 +130,19 @@ export function VideoSection() {
         <p className="text-[13px] text-text-2">
           See-through places verses over camera video in OBS or vMix.
         </p>
-        {stuck ? (
+        {stuck || retrying ? (
           <div className="flex items-center gap-4">
             <p className="text-[13px] text-text-2">
-              These settings lock while the feed is on. The feed is still running, so stop it again.
+              {retrying
+                ? "These settings stay locked until the feed has stopped."
+                : "These settings lock while the feed is on. The feed is still running, so stop it again."}
             </p>
-            <Button variant="outline" onClick={() => void applyNdiOutput("audience")}>
+            <Button
+              variant="outline"
+              aria-disabled={retrying}
+              className="aria-disabled:opacity-40"
+              onClick={retry}
+            >
               Try stopping again
             </Button>
           </div>
@@ -132,7 +151,7 @@ export function VideoSection() {
             <p className="text-[13px] text-text-2">
               {stopping
                 ? "These settings stay locked until the feed has stopped."
-                : "These settings lock while the feed is on. To change them, turn the feed off in Screens."}
+                : "These settings lock while the feed is switched on in Screens. To change them, switch it off there."}
             </p>
           )
         )}
