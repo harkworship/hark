@@ -8,7 +8,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use serde::Serialize;
-use tauri::State;
+use tauri::ipc::{Invoke, InvokeBody, InvokeError};
+use tauri::{Manager, Runtime, State};
 
 use crate::state::{bible_db, lock_or_recover, AppState};
 use hark_bible::{Book, CrossReference, Translation, Verse};
@@ -127,40 +128,89 @@ pub(crate) fn apply_switch(
     }
 }
 
-/// Set the active translation by ID. Returns the Bible in force afterwards,
-/// which a newer switch, such as a voice command, may have set instead.
-#[tauri::command(async)]
-pub fn set_active_translation(
-    state: State<'_, Mutex<AppState>>,
-    translation_id: i64,
-) -> Result<ActiveTranslation, String> {
-    switch_translation(&state, translation_id)
+/// Set the active translation by ID, for `set_active_translation`. The
+/// invoke handler calls it as the request arrives, so the switch is numbered
+/// then, in the order the requests came. The check and the switch run off the
+/// main thread. Replies with the Bible in force afterwards, which a newer
+/// switch, such as a voice command, may have set instead.
+pub fn set_active_translation<R: Runtime>(invoke: Invoke<R>) -> bool {
+    let Invoke {
+        message, resolver, ..
+    } = invoke;
+    match receive_switch(message.payload()) {
+        Ok(switch) => {
+            let app = message.webview().app_handle().clone();
+            resolver.respond_async(async move {
+                let state = app.state::<Mutex<AppState>>();
+                switch.finish(&state).map_err(InvokeError::from)
+            });
+        }
+        Err(err) => resolver.reject(err),
+    }
+    true
 }
 
-/// Check the ID against the database without holding `AppState`, then set it
-/// if no newer switch came in meanwhile.
+/// A Bible switch that has its number and waits to be checked and set.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Switch {
+    seq: u64,
+    translation_id: i64,
+}
+
+/// Read a switch request's translation ID and number the switch now.
+pub(crate) fn receive_switch(args: &InvokeBody) -> Result<Switch, String> {
+    let translation_id = match args {
+        InvokeBody::Json(args) => args
+            .get("translationId")
+            .and_then(serde_json::Value::as_i64),
+        InvokeBody::Raw(_) => None,
+    }
+    .ok_or("set_active_translation needs a numeric translationId")?;
+    Ok(Switch {
+        seq: number_switch(),
+        translation_id,
+    })
+}
+
+impl Switch {
+    /// Check the ID against the database without holding `AppState`, then
+    /// set it if no newer switch came in meanwhile.
+    pub(crate) fn finish(self, state: &Mutex<AppState>) -> Result<ActiveTranslation, String> {
+        let Self {
+            seq,
+            translation_id,
+        } = self;
+        // No database yet means nothing to check against.
+        if let Ok(db) = bible_db(state) {
+            let translations = db.list_translations().map_err(|e| e.to_string())?;
+            if !translations.iter().any(|t| t.id == translation_id) {
+                return Err(format!("Translation ID {translation_id} not found"));
+            }
+        }
+        let won = apply_switch(state, seq, translation_id);
+        if won.seq == seq {
+            log::info!("[BIBLE] Active translation set to ID {translation_id}");
+        } else {
+            log::info!(
+                "[BIBLE] Switch to ID {translation_id} overtaken by ID {}",
+                won.translation_id
+            );
+        }
+        Ok(won)
+    }
+}
+
+/// Number a switch and finish it at once, as a request that runs at once would.
+#[cfg(test)]
 pub(crate) fn switch_translation(
     state: &Mutex<AppState>,
     translation_id: i64,
 ) -> Result<ActiveTranslation, String> {
-    let seq = number_switch();
-    // No database yet means nothing to check against.
-    if let Ok(db) = bible_db(state) {
-        let translations = db.list_translations().map_err(|e| e.to_string())?;
-        if !translations.iter().any(|t| t.id == translation_id) {
-            return Err(format!("Translation ID {translation_id} not found"));
-        }
+    Switch {
+        seq: number_switch(),
+        translation_id,
     }
-    let won = apply_switch(state, seq, translation_id);
-    if won.seq == seq {
-        log::info!("[BIBLE] Active translation set to ID {translation_id}");
-    } else {
-        log::info!(
-            "[BIBLE] Switch to ID {translation_id} overtaken by ID {}",
-            won.translation_id
-        );
-    }
-    Ok(won)
+    .finish(state)
 }
 
 #[derive(Serialize)]
@@ -290,5 +340,27 @@ mod tests {
         assert_eq!(next.translation_id, 2);
         assert!(next.seq > voice.seq);
         assert_eq!(state.lock().unwrap().active_translation_id, 2);
+    }
+
+    #[test]
+    fn two_quick_switches_keep_the_order_they_arrived_in() {
+        let (state, _db, _file) = busy_state();
+        let ask = |id: i64| InvokeBody::Json(serde_json::json!({ "translationId": id }));
+        // The switch to NIV arrives, then the one back to KJV.
+        let niv = receive_switch(&ask(2)).unwrap();
+        let kjv = receive_switch(&ask(1)).unwrap();
+        // The later request's task runs first.
+        assert_eq!(kjv.finish(&state).unwrap().translation_id, 1);
+        // The earlier one lands late, changes nothing and reports the newer one.
+        assert_eq!(niv.finish(&state).unwrap().translation_id, 1);
+        assert_eq!(state.lock().unwrap().active_translation_id, 1);
+    }
+
+    #[test]
+    fn a_switch_request_without_a_numeric_id_is_refused() {
+        let ask = |args| receive_switch(&InvokeBody::Json(args));
+        assert!(ask(serde_json::json!({})).is_err());
+        assert!(ask(serde_json::json!({ "translationId": "2" })).is_err());
+        assert!(receive_switch(&InvokeBody::Raw(vec![2])).is_err());
     }
 }
