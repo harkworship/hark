@@ -33,6 +33,7 @@ import { useIsland } from "@/engine/island"
 import { toggleMode, useMode } from "@/lib/mode"
 import { openSettings } from "@/lib/settings-dialog"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useUiStore } from "@/stores/ui-store"
 import markUrl from "@/assets/brand/hark-mark.svg"
 import { Island } from "./island"
@@ -154,6 +155,8 @@ function BlankButton() {
     (s) => s.preBlackProgram !== null || s.preBlackMedia !== null || s.preBlackSlide !== null,
   )
   const blank = !onAir && held
+  // The room screen kept a frame across a reload of this window. Blank clears it.
+  const retained = useOutputStore(roomShowsRetained)
 
   return (
     <Button
@@ -162,7 +165,7 @@ function BlankButton() {
       aria-pressed={blank}
       aria-keyshortcuts="B"
       title={blank ? "Bring the screens back (B)" : "Blank every screen (B)"}
-      disabled={!onAir && !held}
+      disabled={!onAir && !held && !retained}
       onClick={() => useBroadcastStore.getState().toggleBlack()}
     >
       {blank ? <MonitorIcon /> : <MonitorOffIcon />}

@@ -12,7 +12,10 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 
+import { invoke } from "@tauri-apps/api/core"
 import { island } from "@/engine/island"
+import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useOutputStore } from "@/stores/output-store"
 import { useUiStore } from "@/stores/ui-store"
 import { TopBar } from "./top-bar"
 
@@ -70,5 +73,32 @@ describe("the Screens button", () => {
     act(() => island.setScreenLost(null))
     expect(screens().title).toBe("Screens")
     expect(screens().querySelector(".text-warning")).toBeNull()
+  })
+})
+
+describe("Blank screen", () => {
+  const blank = () => host.querySelector<HTMLButtonElement>('button[aria-keyshortcuts="B"]')!
+
+  afterEach(() => useOutputStore.setState({ outputOpen: false, retainedOnAir: false }))
+
+  it("clears a frame the room screen kept across a reload", () => {
+    useBroadcastStore.setState({
+      program: null,
+      programMedia: null,
+      programSlide: null,
+      programCountdown: null,
+      preBlackProgram: null,
+      preBlackMedia: null,
+      preBlackSlide: null,
+    })
+    expect(blank().disabled).toBe(true)
+    // Program here is empty, but the open room screen still shows a verse.
+    act(() => useOutputStore.setState({ outputOpen: true, retainedOnAir: true }))
+    expect(blank().disabled).toBe(false)
+    vi.mocked(invoke).mockClear()
+    act(() => blank().click())
+    expect(invoke).toHaveBeenCalledWith("set_live_output", {
+      payload: expect.objectContaining({ verse: null, media: null, slide: null, countdown: null }),
+    })
   })
 })

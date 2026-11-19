@@ -135,13 +135,18 @@ function identity(m: Display): Display {
   }
 }
 
-/** Keep the screen's choice: the display, and where it is in the list now. */
-function setChoice(screen: Screen, index: number, display: Display): void {
+/**
+ * Keep the screen's choice: the display, and where it is in the list now.
+ * With `pick` the operator chose it, so it is saved from now on.
+ */
+function setChoice(screen: Screen, index: number, display: Display, pick: boolean): void {
   const monitor = identity(display)
+  const s = useOutputStore.getState()
+  const picked = pick ? { ...s.picked, [screen]: true } : s.picked
   useOutputStore.setState(
     screen === "live"
-      ? { monitorIndex: index, monitor }
-      : { stageMonitorIndex: index, stageMonitor: monitor },
+      ? { monitorIndex: index, monitor, picked }
+      : { stageMonitorIndex: index, stageMonitor: monitor, picked },
   )
 }
 
@@ -152,7 +157,7 @@ function chosenDisplay(screen: Screen): Display | null {
 
 /** The running watch's moves, for `chooseScreen` and Try again. */
 let watcher: {
-  moveTo: (screen: Screen, display: Display) => Promise<boolean>
+  pick: (screen: Screen, display: Display) => Promise<boolean>
   retry: (screen: Screen) => void
 } | null = null
 
@@ -165,8 +170,8 @@ let watcher: {
  * another one. Resolves true when the choice was kept.
  */
 export function chooseScreen(screen: Screen, index: number, display: Display): Promise<boolean> {
-  if (watcher && isOpen(screen)) return watcher.moveTo(screen, display)
-  setChoice(screen, index, display)
+  if (watcher && isOpen(screen)) return watcher.pick(screen, display)
+  setChoice(screen, index, display, true)
   return Promise.resolve(true)
 }
 
@@ -236,13 +241,18 @@ export function startScreenWatch(): () => void {
   /** Set while the watch changes an index itself, so it doesn't move twice. */
   let quiet = false
 
-  /** Keep where the display is now, and the display as it is now. */
-  const setQuietly = (screen: Screen, index: number, display: Display) => {
+  /**
+   * Keep where the display is now, and the display as it is now. Without
+   * `pick` this only keeps a choice in step. It is saved only once the
+   * operator has picked, so a first run's pick of a secondary screen stands.
+   */
+  const setQuietly = (screen: Screen, index: number, display: Display, pick = false) => {
     const was = chosenDisplay(screen)
-    if (index === wanted(screen) && was && sameDisplay(was, display)) return
+    const same = index === wanted(screen) && was && sameDisplay(was, display)
+    if (same && (!pick || useOutputStore.getState().picked[screen])) return
     quiet = true
     try {
-      setChoice(screen, index, display)
+      setChoice(screen, index, display, pick)
     } finally {
       quiet = false
     }
@@ -263,9 +273,15 @@ export function startScreenWatch(): () => void {
    * index follows the display's place in the list and the display is watched
    * afresh. A failed move the operator asked for is said in a notice. A failed
    * move back to a display that returned stays on the island's card, with Try
-   * again. True when the window moved.
+   * again. A move the operator picked keeps the choice from then on. True
+   * when the window moved.
    */
-  const show = async (screen: Screen, expected?: Display, recovering = false): Promise<boolean> => {
+  const show = async (
+    screen: Screen,
+    expected?: Display,
+    recovering = false,
+    pick = false,
+  ): Promise<boolean> => {
     moving.add(screen)
     let problem: string | null
     let placed: Placement | null = null
@@ -296,7 +312,9 @@ export function startScreenWatch(): () => void {
       }
       return false
     }
-    if (placed?.index != null && placed.display) setQuietly(screen, placed.index, placed.display)
+    if (placed?.index != null && placed.display) {
+      setQuietly(screen, placed.index, placed.display, pick)
+    }
     delete watched[screen]
     publish()
     void look()
@@ -304,10 +322,17 @@ export function startScreenWatch(): () => void {
   }
 
   /** Moves run one at a time per screen. A newer pick replaces one still waiting. */
-  const move = (screen: Screen, expected?: Display, recovering = false): Promise<boolean> => {
+  const move = (
+    screen: Screen,
+    expected?: Display,
+    recovering = false,
+    pick = false,
+  ): Promise<boolean> => {
     const ticket = ++latest[screen]
     const run = queue[screen].then(() =>
-      ticket === latest[screen] && isOpen(screen) ? show(screen, expected, recovering) : false,
+      ticket === latest[screen] && isOpen(screen)
+        ? show(screen, expected, recovering, pick)
+        : false,
     )
     queue[screen] = run.catch(() => {})
     return run
@@ -391,7 +416,7 @@ export function startScreenWatch(): () => void {
     if (s.outputOpen !== prev.outputOpen || s.stageOpen !== prev.stageOpen) follow()
   })
   watcher = {
-    moveTo: move,
+    pick: (screen, display) => move(screen, display, false, true),
     retry: (screen) => {
       const w = watched[screen]
       if (!w?.failed) return

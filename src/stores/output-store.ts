@@ -37,6 +37,13 @@ interface OutputState {
    * reloads, Program starts empty while the room still shows that frame.
    */
   retainedOnAir: boolean
+  /**
+   * The operator picked the screen's display, in this run or an earlier one.
+   * Only a picked choice is saved. Until then the screen watch may keep the
+   * choice in step for this run, but the next start picks a secondary screen
+   * again.
+   */
+  picked: { live: boolean; stage: boolean }
   setMonitorIndex: (monitorIndex: number) => void
   setOutputOpen: (outputOpen: boolean) => void
   setStageMonitorIndex: (stageMonitorIndex: number) => void
@@ -52,6 +59,7 @@ export const useOutputStore = create<OutputState>((set) => ({
   stageOpen: false,
   shownOn: { live: null, stage: null },
   retainedOnAir: false,
+  picked: { live: false, stage: false },
   setMonitorIndex: (monitorIndex) => set({ monitorIndex }),
   setOutputOpen: (outputOpen) => set({ outputOpen }),
   setStageMonitorIndex: (stageMonitorIndex) => set({ stageMonitorIndex }),
@@ -88,6 +96,9 @@ export async function hydrateOutput(): Promise<void> {
     outStore = await load("output.json", { autoSave: false, defaults: {} })
     const saved = await outStore.get<number>("monitorIndex")
     const savedStage = await outStore.get<number>("stageMonitorIndex")
+    useOutputStore.setState({
+      picked: { live: typeof saved === "number", stage: typeof savedStage === "number" },
+    })
     if (typeof saved === "number") {
       useOutputStore.setState({
         monitorIndex: saved,
@@ -115,18 +126,22 @@ export async function hydrateOutput(): Promise<void> {
       })
     }
     useOutputStore.subscribe((state, prev) => {
-      if (
-        state.monitorIndex === prev.monitorIndex &&
-        state.stageMonitorIndex === prev.stageMonitorIndex &&
-        state.monitor === prev.monitor &&
-        state.stageMonitor === prev.stageMonitor
-      )
-        return
+      const live =
+        state.picked.live &&
+        (!prev.picked.live ||
+          state.monitorIndex !== prev.monitorIndex ||
+          state.monitor !== prev.monitor)
+      const stage =
+        state.picked.stage &&
+        (!prev.picked.stage ||
+          state.stageMonitorIndex !== prev.stageMonitorIndex ||
+          state.stageMonitor !== prev.stageMonitor)
+      if (!live && !stage) return
       void Promise.all([
-        outStore?.set("monitorIndex", state.monitorIndex),
-        outStore?.set("stageMonitorIndex", state.stageMonitorIndex),
-        outStore?.set("monitor", state.monitor),
-        outStore?.set("stageMonitor", state.stageMonitor),
+        live && outStore?.set("monitorIndex", state.monitorIndex),
+        live && outStore?.set("monitor", state.monitor),
+        stage && outStore?.set("stageMonitorIndex", state.stageMonitorIndex),
+        stage && outStore?.set("stageMonitor", state.stageMonitor),
       ]).then(() => outStore?.save())
     })
   } catch {

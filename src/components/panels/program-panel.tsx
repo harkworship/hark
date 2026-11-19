@@ -5,7 +5,7 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { FIT_STAGE, StagePreview } from "@/components/ui/stage-preview"
 import { useBroadcastStore, useScheduleStore, scheduleActions } from "@/stores"
 import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
-import { useOutputStore } from "@/stores/output-store"
+import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { totalClickSteps } from "@/lib/element-builds"
 import { transitionDurationSeconds } from "@/lib/transition"
 import {
@@ -55,6 +55,9 @@ export function ProgramPanel() {
   const canStep = liveSlideCount > 1 || totalBuilds > 0
 
   const outputOpen = useOutputStore((s) => s.outputOpen)
+  // After this window reloads, Program starts empty while the room screen may
+  // still show what was sent before. Black clears that too.
+  const retained = useOutputStore(roomShowsRetained) && !onAir
   // In a narrow panel (the 1024px window) the buttons show only their icons.
   // The words stay for screen readers. The widths are the header's content
   // box: title, Black and Show output need about 17rem, and the step controls
@@ -100,7 +103,7 @@ export function ProgramPanel() {
             variant="outline"
             size="sm"
             className="h-7 gap-1.5 text-xs"
-            disabled={!onAir}
+            disabled={!onAir && !retained}
             title="Black"
             onClick={() => useBroadcastStore.getState().clearProgram()}
           >
@@ -152,11 +155,19 @@ export function ProgramPanel() {
             className="absolute inset-0 flex animate-in bg-card fill-mode-both fade-in"
             style={{ animationDelay: `${transitionDurationSeconds(programTransition)}s` }}
           >
-            <EmptyState
-              icon={MonitorIcon}
-              title="Nothing on screen"
-              detail="No verse, song, slide or media is showing. Take something from Preview to show it."
-            />
+            {retained ? (
+              <EmptyState
+                icon={MonitorIcon}
+                title="Still on the room screen"
+                detail="Hark reloaded, and the room screen kept what was showing before. Press Black to clear it, or take something from Preview."
+              />
+            ) : (
+              <EmptyState
+                icon={MonitorIcon}
+                title="Nothing on screen"
+                detail="No verse, song, slide or media is showing. Take something from Preview to show it."
+              />
+            )}
           </div>
         )}
       </div>
