@@ -14,6 +14,8 @@ export interface NotifyOptions {
   action?: { label: string; run: () => void }
   /** How long it stays up, when the usual time for its tone is too short. */
   ms?: number
+  /** Wait behind a message that has a button instead of replacing it. */
+  wait?: boolean
 }
 
 function post(tone: NoticeTone, title: string, o?: NotifyOptions) {

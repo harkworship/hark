@@ -57,7 +57,7 @@ describe("TimerPiece", () => {
   it("waits at zero with the target shown", () => {
     expect(part("digits").textContent).toBe("0:00")
     expect(host.textContent).toContain("of 35:00")
-    expect(part("standing").textContent).toBe("Starts when Sermon is turned on")
+    expect(part("standing").textContent).toBe("Starts when Sermon starts listening")
     expect(button("Start")).toBeDefined()
     expect(button("Reset")).toBeUndefined()
   })

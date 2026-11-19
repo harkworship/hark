@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
+vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }))
+vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile: vi.fn() }))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
@@ -11,7 +13,8 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
-import { sermonTimer, startSermonTimerLink } from "@/engine/sermon-timer"
+import { startSermonLoop } from "@/engine/sermon"
+import { sermonTimer } from "@/engine/sermon-timer"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -197,15 +200,21 @@ describe("Island", () => {
 
     it("keeps focus and Space in the island after Undo, with no timer piece to take it", () => {
       vi.useFakeTimers({ now: 0 })
-      const stopLink = startSermonTimerLink()
+      const stopLoop = startSermonLoop()
+      const sermonOn = (on: boolean) =>
+        act(() => {
+          useSermonSummaryStore.setState({ enabled: on })
+          useTranscriptStore.setState({ isTranscribing: on })
+        })
       try {
         // A paused count from long ago, so Sermon on starts a new one with Undo.
         sermonTimer.reset()
-        act(() => useSermonSummaryStore.setState({ enabled: true }))
+        sermonOn(false)
+        sermonOn(true)
         vi.advanceTimersByTime(60_000)
-        act(() => useSermonSummaryStore.setState({ enabled: false }))
+        sermonOn(false)
         vi.advanceTimersByTime(60 * 60_000)
-        act(() => useSermonSummaryStore.setState({ enabled: true }))
+        sermonOn(true)
         expect(island.get().notice?.title).toBe("Sermon timer started again")
 
         tabAndPress(button("Undo")!)
@@ -214,10 +223,48 @@ describe("Island", () => {
         space()
         expect(take).not.toHaveBeenCalled()
       } finally {
-        stopLink()
+        stopLoop()
         act(() => useSermonSummaryStore.setState({ enabled: false }))
         vi.useRealTimers()
       }
+    })
+
+    /** Tab to `el` without pressing it. */
+    const tabTo = (el: HTMLElement) => {
+      key(document.activeElement ?? document.body, { key: "Tab" })
+      act(() => el.focus())
+    }
+    const offer = () =>
+      island.notify({
+        tone: "info",
+        title: "Sermon summary is ready",
+        action: { label: "Save", run: () => {} },
+        ms: 20_000,
+      })
+
+    it("keeps focus and Space in the island when a notice it was on runs out", () => {
+      vi.useFakeTimers()
+      try {
+        act(() => void offer())
+        tabTo(button("Save")!)
+        act(() => vi.advanceTimersByTime(20_000))
+        expect(button("Save")).toBeUndefined()
+        expect(document.activeElement).toBe(host.querySelector("[data-slot=island]"))
+        space()
+        expect(take).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("moves focus to the island when a newer notice replaces the one it was on", () => {
+      act(() => void offer())
+      tabTo(button("Save")!)
+      act(() => void island.notify({ tone: "info", title: "Settings saved" }))
+      expect(host.textContent).toContain("Settings saved")
+      expect(document.activeElement).toBe(host.querySelector("[data-slot=island]"))
+      space()
+      expect(take).not.toHaveBeenCalled()
     })
 
     it("keeps focus and Space in the island after Dismiss", () => {

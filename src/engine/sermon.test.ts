@@ -342,6 +342,59 @@ describe("offering to save at the end", () => {
     expect(await saveFromOffer(0)).toMatch(/· 3 words heard\n\nOld point\.\n$/)
   })
 
+  it("offers the ended sermon's save again after the dialog is cancelled or the write fails", async () => {
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    listen(true)
+    useSermonSummaryStore.getState().applyResult("Old point.", ["Old point."], 0, 1)
+    listen(false)
+    later()
+    listen(true)
+    useSermonSummaryStore.getState().applyResult("New point.", ["New point."], 0, 2)
+    stop()
+    const offers = saveOffers().length
+
+    // Cancel: the offer comes back with the old points.
+    saveDialog.mockResolvedValueOnce(null)
+    saveOffers().at(-1)![1]!.action!.run()
+    await tick()
+    expect(saveOffers()).toHaveLength(offers + 1)
+
+    // The write fails: the error has Save, which still has the old points.
+    vi.mocked(notify.error).mockClear()
+    saveDialog.mockResolvedValueOnce("/locked/summary.md")
+    writeTextFile.mockClear().mockRejectedValueOnce(new Error("denied"))
+    saveOffers().at(-1)![1]!.action!.run()
+    await tick()
+    const [title, options] = vi.mocked(notify.error).mock.calls.at(-1)!
+    expect(title).toBe("Summary was not saved")
+    expect(options?.action?.label).toBe("Save")
+
+    saveDialog.mockResolvedValueOnce("/tmp/summary.txt")
+    writeTextFile.mockClear().mockResolvedValue(undefined)
+    options!.action!.run()
+    await tick()
+    expect(writeTextFile.mock.calls[0]![1]).toMatch(/\n\nOld point\.\n$/)
+  })
+
+  it("does not offer again after a cancel once the same sermon carries on", async () => {
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    listen(true)
+    useSermonSummaryStore.getState().applyResult("a", ["a"], 0, 1)
+    listen(false)
+    let cancel: (path: string | null) => void = () => {}
+    saveDialog.mockReturnValueOnce(new Promise((r) => (cancel = r)))
+    saveOffers().at(-1)![1]!.action!.run()
+    // Listening starts again while the dialog is open: the piece shows the points.
+    listen(true)
+    stop()
+    const offers = saveOffers().length
+    cancel(null)
+    await tick()
+    expect(saveOffers()).toHaveLength(offers)
+  })
+
   it("finishes the ended sermon with a rewrite that lands after listening starts again", async () => {
     useSettingsStore.setState({ openrouterApiKey: "key" })
     const stop = startSermonLoop()

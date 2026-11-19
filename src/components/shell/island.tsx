@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button"
 import { LevelMeter } from "@/components/ui/level-meter"
 import { activeDesk, desks, useDesks } from "@/desks/store"
 import { elapsed, HEARD_MS, island, useIsland, type Notice } from "@/engine/island"
-import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { keepFocus } from "@/engine/keymap"
 import { transcription } from "@/engine/transcription"
 import { cn } from "@/lib/utils"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
@@ -153,15 +153,17 @@ const NOTICE_ICON = {
 } satisfies Record<Notice["tone"], unknown>
 
 /**
- * Run what a notice button does. The button goes with the notice, so unless
- * the action put focus somewhere else, focus stays in the island rather than
- * falling to the page, where Space is Take.
+ * A notice can go while focus is on its button: the operator pressed it, its
+ * time ran out, or a newer one replaced it. Unless something else took focus,
+ * put it on the island rather than let it fall to the page, where Space is
+ * Take. It keeps Space and Enter if the button had them.
  */
-function leaving(button: HTMLElement, run: () => void) {
-  const held = focusHoldsKeys()
-  run()
-  const home = button.closest<HTMLElement>("[data-slot=island]")
-  if (home && document.activeElement === button) keepFocus(home, held)
+function holdFocus(notice: HTMLElement) {
+  return () => {
+    if (!notice.contains(document.activeElement)) return
+    const home = notice.closest<HTMLElement>("[data-slot=island]")
+    if (home) keepFocus(home)
+  }
 }
 
 /** The newest notice, inline in the status row. */
@@ -173,6 +175,10 @@ function NoticeSlot() {
 
   return (
     <span
+      // Each notice is its own element, so focus does not stay on a button
+      // that now does something else.
+      key={notice.id}
+      ref={holdFocus}
       role={alarm ? "alert" : "status"}
       className="flex min-w-0 items-center gap-2 border-l border-hairline pl-3 first:border-l-0 first:pl-0"
     >
@@ -198,12 +204,10 @@ function NoticeSlot() {
         <Button
           variant="secondary"
           size="sm"
-          onClick={(e) =>
-            leaving(e.currentTarget, () => {
-              island.clearNotice(notice.id)
-              notice.action?.run()
-            })
-          }
+          onClick={() => {
+            island.clearNotice(notice.id)
+            notice.action?.run()
+          }}
         >
           {notice.action.label}
         </Button>
@@ -213,7 +217,7 @@ function NoticeSlot() {
           variant="ghost"
           size="icon-xs"
           aria-label="Dismiss"
-          onClick={(e) => leaving(e.currentTarget, () => island.clearNotice(notice.id))}
+          onClick={() => island.clearNotice(notice.id)}
         >
           <XIcon />
         </Button>

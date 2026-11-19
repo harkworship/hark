@@ -95,6 +95,46 @@ describe("notices", () => {
     island.clearNotice(busy)
     expect(island.get().notice?.title).toBe("Imported")
   })
+
+  it("lets a waiting notice go behind one with a button, then gives it its full time", () => {
+    const run = () => {}
+    island.notify({ tone: "info", title: "Offer", action: { label: "Save", run }, ms: 20_000 })
+    island.notify({
+      tone: "info",
+      title: "Undo",
+      action: { label: "Undo", run },
+      ms: 20_000,
+      wait: true,
+    })
+    expect(island.get().notice?.title).toBe("Offer")
+    vi.advanceTimersByTime(20_000)
+    expect(island.get().notice?.title).toBe("Undo")
+    vi.advanceTimersByTime(19_999)
+    expect(island.get().notice?.title).toBe("Undo")
+    vi.advanceTimersByTime(1)
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("shows the waiting notice when the one up is cleared, and drops a waiting one that is cleared", () => {
+    const run = () => {}
+    const offer = island.notify({ tone: "info", title: "Offer", action: { label: "Save", run } })
+    const undo = island.notify({
+      tone: "info",
+      title: "Undo",
+      action: { label: "Undo", run },
+      wait: true,
+    })
+    island.notify({ tone: "info", title: "Later", wait: true })
+    island.clearNotice(undo)
+    island.clearNotice(offer)
+    expect(island.get().notice?.title).toBe("Later")
+  })
+
+  it("replaces a notice without a button even when waiting", () => {
+    island.notify({ tone: "info", title: "Saved" })
+    island.notify({ tone: "info", title: "Offer", wait: true })
+    expect(island.get().notice?.title).toBe("Offer")
+  })
 })
 
 describe("problem", () => {

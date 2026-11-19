@@ -2,43 +2,63 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { isRunning } from "@/lib/sermon-timer"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
+import { useTranscriptStore } from "@/stores/transcript-store"
+import { island } from "./island"
 import { notify } from "./notify"
-import { sermonTimer, startSermonTimerLink, subscribeSermonClock } from "./sermon-timer"
+import { startSermonLoop } from "./sermon"
+import { sermonTimer, subscribeSermonClock } from "./sermon-timer"
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
+vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }))
+vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile: vi.fn() }))
 
 const MIN = 60_000
 let stop: () => void
 
 beforeEach(() => {
   vi.useFakeTimers({ now: 0 })
+  island.reset()
   sermonTimer.reset()
   useSermonSummaryStore.setState({ enabled: false })
-  stop = startSermonTimerLink()
+  useSermonSummaryStore.getState().reset()
+  useTranscriptStore.setState({ isTranscribing: false, segments: [] })
+  stop = startSermonLoop()
 })
 
 afterEach(() => {
   stop()
+  useSermonSummaryStore.setState({ enabled: false })
+  useTranscriptStore.setState({ isTranscribing: false })
   vi.useRealTimers()
 })
 
 const time = () => sermonTimer.elapsed()
+const listen = (on: boolean) => useTranscriptStore.setState({ isTranscribing: on })
+/** The Sermon toggle: it turns on, then listening starts, or it turns off, then listening stops. */
+const sermonOn = (on: boolean) => {
+  useSermonSummaryStore.setState({ enabled: on })
+  listen(on)
+}
 
 describe("sermon timer", () => {
-  it("starts when Sermon is turned on", () => {
+  it("starts once Sermon is on and the service is heard", () => {
     useSermonSummaryStore.setState({ enabled: true })
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    listen(true)
     expect(isRunning(sermonTimer.get())).toBe(true)
     vi.advanceTimersByTime(3 * MIN)
     expect(time()).toBe(3 * MIN)
   })
 
   it("pauses when Sermon goes off and resumes when it is back within ten minutes", () => {
-    useSermonSummaryStore.setState({ enabled: true })
+    sermonOn(true)
     vi.advanceTimersByTime(MIN)
-    useSermonSummaryStore.setState({ enabled: false })
+    sermonOn(false)
     expect(isRunning(sermonTimer.get())).toBe(false)
     vi.advanceTimersByTime(9 * MIN)
     expect(time()).toBe(MIN)
 
-    useSermonSummaryStore.setState({ enabled: true })
+    sermonOn(true)
     expect(isRunning(sermonTimer.get())).toBe(true)
     vi.advanceTimersByTime(MIN)
     expect(time()).toBe(2 * MIN)
@@ -46,12 +66,12 @@ describe("sermon timer", () => {
 
   it("starts a new count after a long gap, such as a second service, with Undo", () => {
     const info = vi.spyOn(notify, "info")
-    useSermonSummaryStore.setState({ enabled: true })
+    sermonOn(true)
     vi.advanceTimersByTime(40 * MIN)
-    useSermonSummaryStore.setState({ enabled: false })
+    sermonOn(false)
     vi.advanceTimersByTime(60 * MIN)
 
-    useSermonSummaryStore.setState({ enabled: true })
+    sermonOn(true)
     expect(isRunning(sermonTimer.get())).toBe(true)
     expect(time()).toBe(0)
     vi.advanceTimersByTime(MIN)
@@ -71,6 +91,71 @@ describe("sermon timer", () => {
     info.mockRestore()
   })
 
+  it("starts a new count with the summary when listening stops and starts again later, Sermon on", () => {
+    sermonOn(true)
+    useSermonSummaryStore.getState().applyResult("Old point.", ["Old point."], 0, 1)
+    vi.advanceTimersByTime(30 * MIN)
+    listen(false)
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    vi.advanceTimersByTime(11 * MIN)
+
+    listen(true)
+    // The summary started a new sermon, and so did the timer.
+    expect(useSermonSummaryStore.getState().paragraphs).toEqual([])
+    expect(time()).toBe(0)
+    vi.advanceTimersByTime(MIN)
+    expect(time()).toBe(MIN)
+  })
+
+  it("carries on with the summary after a short stop, without counting the gap", () => {
+    sermonOn(true)
+    useSermonSummaryStore.getState().applyResult("First half.", ["First half."], 0, 1)
+    vi.advanceTimersByTime(20 * MIN)
+    listen(false)
+    vi.advanceTimersByTime(2 * MIN)
+    listen(true)
+    expect(useSermonSummaryStore.getState().paragraphs).toEqual(["First half."])
+    vi.advanceTimersByTime(MIN)
+    expect(time()).toBe(21 * MIN)
+  })
+
+  it("keeps counting the same sermon when Sermon goes off and on while listening carries on", () => {
+    // Listening was started by hand, so Sermon off leaves it running.
+    listen(true)
+    useSermonSummaryStore.setState({ enabled: true })
+    vi.advanceTimersByTime(10 * MIN)
+    useSermonSummaryStore.setState({ enabled: false })
+    vi.advanceTimersByTime(15 * MIN)
+    useSermonSummaryStore.setState({ enabled: true })
+    vi.advanceTimersByTime(MIN)
+    expect(time()).toBe(11 * MIN)
+  })
+
+  it("shows the save offer and the timer's Undo in turn when both go up at once", () => {
+    sermonOn(true)
+    useSermonSummaryStore.getState().applyResult("Old point.", ["Old point."], 0, 1)
+    vi.advanceTimersByTime(30 * MIN)
+    sermonOn(false)
+    expect(island.get().notice?.title).toBe("Sermon summary is ready")
+    vi.advanceTimersByTime(11 * MIN)
+    expect(island.get().notice).toBeNull()
+
+    sermonOn(true)
+    expect(island.get().notice?.title).toBe("Sermon summary is ready")
+    vi.advanceTimersByTime(19_000)
+    expect(island.get().notice?.title).toBe("Sermon summary is ready")
+    vi.advanceTimersByTime(1000)
+    // The Undo gets its own 20 seconds once the offer is done.
+    expect(island.get().notice).toMatchObject({
+      title: "Sermon timer started again",
+      action: { label: "Undo" },
+    })
+    vi.advanceTimersByTime(19_000)
+    expect(island.get().notice?.title).toBe("Sermon timer started again")
+    vi.advanceTimersByTime(1000)
+    expect(island.get().notice).toBeNull()
+  })
+
   it("keeps counting true time when the system clock is changed", () => {
     sermonTimer.start()
     vi.advanceTimersByTime(10 * MIN)
@@ -85,7 +170,7 @@ describe("sermon timer", () => {
   it("leaves a clock the operator started by hand running", () => {
     sermonTimer.start()
     vi.advanceTimersByTime(30 * MIN)
-    useSermonSummaryStore.setState({ enabled: true })
+    sermonOn(true)
     expect(time()).toBe(30 * MIN)
     expect(isRunning(sermonTimer.get())).toBe(true)
   })

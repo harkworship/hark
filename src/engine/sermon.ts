@@ -19,6 +19,7 @@ import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
 import { island } from "./island"
 import { notify } from "./notify"
+import { followSermon } from "./sermon-timer"
 import { transcription } from "./transcription"
 
 interface SummaryResult {
@@ -274,9 +275,24 @@ async function exportSummary(from?: Ended): Promise<boolean> {
     notify.success("Summary saved", { detail: picked })
     return true
   } catch (e) {
-    notify.error("Summary was not saved", { detail: String(e) })
+    notify.error("Summary was not saved", {
+      detail: String(e),
+      // The piece no longer shows an ended sermon's points, so try from here.
+      action: from ? { label: "Save", run: () => void saveEnded(from) } : undefined,
+    })
     return false
   }
+}
+
+/**
+ * Save an ended sermon's points from its offer. Its points are kept until
+ * they are written or the operator lets the offer go, so after a cancel the
+ * offer comes back. After a failure its error has the Save button instead.
+ */
+async function saveEnded(e: Ended): Promise<void> {
+  if (await exportSummary(e)) return
+  // Listening started again on the same sermon, so the piece has its points.
+  if (e.points || ended.get(e.generation) === e) offer(e)
 }
 
 /**
@@ -312,8 +328,10 @@ function offer(e: Ended) {
     detail: e.points
       ? "The summary from before listening started again."
       : "Save it to keep it. Listening again after 10 minutes starts a new one.",
-    action: { label: "Save", run: () => void exportSummary(e) },
+    action: { label: "Save", run: () => void saveEnded(e) },
     ms: 20_000,
+    // The sermon timer's Undo can go up at the same moment.
+    wait: true,
   })
 }
 
@@ -350,8 +368,9 @@ function beginSermon() {
 
 /**
  * The rolling summary loop. The timer only exists while the toggle is on and
- * speech is being transcribed for the service. A new transcription clears the
- * old summary. Test mic in Settings is not the service, so it does neither.
+ * speech is being transcribed for the service, and the sermon timer counts
+ * only then. A new sermon clears the old summary. Test mic in Settings is not
+ * the service, so it does none of this.
  */
 export function startSermonLoop(): () => void {
   let timer: ReturnType<typeof setInterval> | undefined
@@ -361,10 +380,14 @@ export function startSermonLoop(): () => void {
       useSermonSummaryStore.getState().enabled &&
       useTranscriptStore.getState().isTranscribing &&
       !transcription.testOnly()
-    if (want && !timer) timer = setInterval(() => void summarize(false), POLL_INTERVAL_MS)
+    if (want && !timer) {
+      timer = setInterval(() => void summarize(false), POLL_INTERVAL_MS)
+      followSermon(true, useSermonSummaryStore.getState().generation)
+    }
     if (!want && timer) {
       clearInterval(timer)
       timer = undefined
+      followSermon(false, useSermonSummaryStore.getState().generation)
     }
   }
 

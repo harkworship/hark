@@ -51,7 +51,7 @@ function bindTimer(root: HTMLDivElement | null) {
     digits.textContent = clockText(time)
     bar.style.transform = `scaleX(${progress(time, target)})`
     standing.textContent = isFresh(clock)
-      ? "Starts when Sermon is turned on"
+      ? "Starts when Sermon starts listening"
       : standingText(time, target)
     root.dataset.phase = phase
     // Say it once when the phase moves on, not when the piece first shows.

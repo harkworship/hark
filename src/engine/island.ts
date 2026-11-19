@@ -38,6 +38,11 @@ export interface Notice {
   action?: { label: string; run: () => void }
   /** How long it stays up, when not the usual time for its tone. */
   ms?: number
+  /**
+   * Wait behind a notice that has a button, and show once it goes, instead of
+   * replacing it. For offers posted together, so neither is lost.
+   */
+  wait?: boolean
 }
 
 /** A standing problem that stays until it is fixed, such as a lost mic. */
@@ -88,6 +93,16 @@ const listeners = new Set<() => void>()
 let heardTimer: ReturnType<typeof setTimeout> | undefined
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 let noticeCount = 0
+/** Notices waiting for the one up to go, oldest first. */
+let waiting: Notice[] = []
+
+/** Put up a notice, or none, with its own full time. */
+function showNotice(notice: Notice | null) {
+  clearTimeout(noticeTimer)
+  const ms = notice ? (notice.ms ?? NOTICE_MS[notice.tone]) : 0
+  if (notice && ms > 0) noticeTimer = setTimeout(() => island.clearNotice(notice.id), ms)
+  set({ notice })
+}
 
 function set(patch: Partial<IslandState>) {
   state = { ...state, ...patch }
@@ -153,21 +168,32 @@ export const island = {
     return true
   },
 
-  /** Put up a notice. One with the same id, or any older one, is replaced. */
+  /**
+   * Put up a notice. One with the same id, or any older one, is replaced. A
+   * notice that waits goes behind one with a button instead.
+   */
   notify(notice: Omit<Notice, "id"> & { id?: string }): string {
     const id = notice.id ?? `notice-${++noticeCount}`
-    clearTimeout(noticeTimer)
-    const ms = notice.ms ?? NOTICE_MS[notice.tone]
-    if (ms > 0) noticeTimer = setTimeout(() => island.clearNotice(id), ms)
-    set({ notice: { ...notice, id } })
+    const next = { ...notice, id }
+    waiting = waiting.filter((n) => n.id !== id)
+    const up = state.notice
+    if (notice.wait && up?.action && up.id !== id) waiting.push(next)
+    else showNotice(next)
     return id
   },
 
-  /** Take a notice down, unless a newer one has already replaced it. */
+  /**
+   * Take a notice down, or out of the wait, unless a newer one has already
+   * replaced it. The next one waiting shows.
+   */
   clearNotice(id: string) {
-    if (state.notice?.id !== id) return
-    clearTimeout(noticeTimer)
-    set({ notice: null })
+    if (state.notice?.id !== id) {
+      waiting = waiting.filter((n) => n.id !== id)
+      return
+    }
+    const [next = null, ...rest] = waiting
+    waiting = rest
+    showNotice(next)
   },
 
   setProblem(problem: Omit<Problem, "open"> | null) {
@@ -188,6 +214,7 @@ export const island = {
   reset() {
     clearTimeout(heardTimer)
     clearTimeout(noticeTimer)
+    waiting = []
     state = EMPTY
     for (const l of listeners) l()
   },
