@@ -10,6 +10,9 @@ import { answerKey } from "./rows"
 /** What the finder looks through. */
 export type Scope = "all" | "songs" | "bible" | "media" | "slides"
 
+/** A verse by number, the same in every translation. */
+export type VersePlace = Pick<Verse, "book_number" | "chapter" | "verse">
+
 export interface SearchState {
   /** Which window is up, if any. */
   open: "finder" | "picker" | null
@@ -287,27 +290,32 @@ export const search = {
   },
 
   /**
-   * Open the Bible picker at a reference, or at the last verse picked. That
-   * verse may come from another translation, so its place is written in the
-   * active translation's book names, once they load. If the Bible changes
-   * meanwhile, the picker still opens and the place is written again.
+   * Open the Bible picker at a typed reference, at a verse given by number,
+   * or else at the last verse picked. A verse may come from another
+   * translation, so its place is written in the active translation's book
+   * names, once they load. If the Bible changes meanwhile, the picker still
+   * opens and the place is written again.
    */
-  openPicker(reference?: string) {
-    const { selectedVerse: last, activeTranslationId: id } = useBibleStore.getState()
+  openPicker(at?: string | VersePlace) {
+    const { selectedVerse, activeTranslationId: id } = useBibleStore.getState()
     opening()
     acts++
-    if (reference != null || !last) {
+    const place = typeof at === "string" ? null : (at ?? selectedVerse)
+    if (!place) {
       namesIn = id
-      set({ open: "picker", reference: reference ?? "" })
+      set({ open: "picker", reference: typeof at === "string" ? at : "" })
       return
     }
     const mine = opens
     void booksOf(id).then((books) => {
       // Closed, or the finder opened instead.
       if (mine !== opens) return
-      const book = books.find((b) => b.book_number === last.book_number)
+      const book = books.find((b) => b.book_number === place.book_number)
       namesIn = id
-      set({ open: "picker", reference: book ? referenceText(book, last.chapter, last.verse) : "" })
+      set({
+        open: "picker",
+        reference: book ? referenceText(book, place.chapter, place.verse) : "",
+      })
       rename()
     })
   },
@@ -362,9 +370,10 @@ export const search = {
   },
 
   /**
-   * Tests only. Resolves once every lookup for the text in the field is in,
-   * the fuzzy match too, or the text moves on. A lookup still waiting for
-   * typing to pause runs now.
+   * Resolves once every lookup for the text in the field is in, the fuzzy
+   * match too, or the text moves on. A lookup still waiting for typing to
+   * pause runs now. Enter waits on it when only the fuzzy match can find the
+   * verse.
    */
   async settle(): Promise<void> {
     if (timer !== undefined) void lookUp()

@@ -89,17 +89,57 @@ pub fn get_active_translation(
     Ok(app_state.active_translation_id)
 }
 
-/// Set the active translation by ID
+/// The Bible in force after a switch, and the number of the switch that set it.
+/// The frontend shows a switch only if its number is newer than the last one
+/// it showed, so a reply or event that arrives late changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ActiveTranslation {
+    pub translation_id: i64,
+    pub seq: u64,
+}
+
+/// Number a Bible switch as it arrives. A higher number is a newer switch.
+pub(crate) fn number_switch(state: &Mutex<AppState>) -> u64 {
+    let mut app_state = lock_or_recover(state);
+    app_state.translation_switches += 1;
+    app_state.translation_switches
+}
+
+/// Put switch `seq` in force, unless a newer one already is. Returns what is
+/// in force afterwards, which is the newer switch if this one was overtaken.
+pub(crate) fn apply_switch(
+    state: &Mutex<AppState>,
+    seq: u64,
+    translation_id: i64,
+) -> ActiveTranslation {
+    let mut app_state = lock_or_recover(state);
+    if seq > app_state.translation_seq {
+        app_state.active_translation_id = translation_id;
+        app_state.translation_seq = seq;
+    }
+    ActiveTranslation {
+        translation_id: app_state.active_translation_id,
+        seq: app_state.translation_seq,
+    }
+}
+
+/// Set the active translation by ID. Returns the Bible in force afterwards,
+/// which a newer switch, such as a voice command, may have set instead.
 #[tauri::command(async)]
 pub fn set_active_translation(
     state: State<'_, Mutex<AppState>>,
     translation_id: i64,
-) -> Result<i64, String> {
+) -> Result<ActiveTranslation, String> {
     switch_translation(&state, translation_id)
 }
 
-/// Check the ID against the database without holding `AppState`, then set it.
-fn switch_translation(state: &Mutex<AppState>, translation_id: i64) -> Result<i64, String> {
+/// Check the ID against the database without holding `AppState`, then set it
+/// if no newer switch came in meanwhile.
+fn switch_translation(
+    state: &Mutex<AppState>,
+    translation_id: i64,
+) -> Result<ActiveTranslation, String> {
+    let seq = number_switch(state);
     // No database yet means nothing to check against.
     if let Ok(db) = bible_db(state) {
         let translations = db.list_translations().map_err(|e| e.to_string())?;
@@ -107,9 +147,16 @@ fn switch_translation(state: &Mutex<AppState>, translation_id: i64) -> Result<i6
             return Err(format!("Translation ID {translation_id} not found"));
         }
     }
-    lock_or_recover(state).active_translation_id = translation_id;
-    log::info!("[BIBLE] Active translation set to ID {translation_id}");
-    Ok(translation_id)
+    let won = apply_switch(state, seq, translation_id);
+    if won.seq == seq {
+        log::info!("[BIBLE] Active translation set to ID {translation_id}");
+    } else {
+        log::info!(
+            "[BIBLE] Switch to ID {translation_id} overtaken by ID {}",
+            won.translation_id
+        );
+    }
+    Ok(won)
 }
 
 #[derive(Serialize)]
@@ -206,9 +253,38 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         drop(state.try_lock().expect("AppState is free while the switch checks the id"));
         drop(scan);
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Ok(2));
+        let won = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(won.translation_id, 2);
         assert_eq!(state.lock().unwrap().active_translation_id, 2);
         assert!(switch_translation(&state, 9).is_err());
+        assert_eq!(state.lock().unwrap().active_translation_id, 2);
+    }
+
+    #[test]
+    fn an_older_switch_that_lands_late_leaves_the_newer_one_in_force() {
+        let (state, db, _file) = busy_state();
+        // The picker's switch to NIV arrives first, and its check is slow.
+        let scan = db.hold_connection();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn({
+            let state = Arc::clone(&state);
+            move || {
+                let _ = tx.send(switch_translation(&state, 2));
+            }
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        // A voice switch back to KJV arrives after it and goes in first.
+        let voice = apply_switch(&state, number_switch(&state), 1);
+        assert_eq!(voice.translation_id, 1);
+        drop(scan);
+        let picker = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        // The older switch changes nothing and reports the one that won.
+        assert_eq!(picker, voice);
+        assert_eq!(state.lock().unwrap().active_translation_id, 1);
+        // A switch that comes after both goes in.
+        let next = switch_translation(&state, 2).unwrap();
+        assert_eq!(next.translation_id, 2);
+        assert!(next.seq > voice.seq);
         assert_eq!(state.lock().unwrap().active_translation_id, 2);
     }
 }

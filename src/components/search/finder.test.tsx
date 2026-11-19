@@ -601,6 +601,116 @@ describe("Finder", () => {
       await press("Enter")
       expect(cue).toHaveBeenCalledWith(expect.objectContaining({ verse: 3 }), "Genesis 1:3")
     })
+
+    it("keeps the first answer's top row highlighted when fuzzy hits land above it", async () => {
+      await act(async () => search.openFinder({ scope: "bible", query: LINE }))
+      await settle()
+      expect(picked()?.textContent).toContain("Genesis 1:2")
+      await act(async () => release())
+      await settle()
+      expect(options()[0]?.textContent).toContain("John 3:16")
+      expect(picked()?.textContent).toContain("Genesis 1:2")
+    })
+
+    describe("when meaning finds nothing, so only the picker shows at first", () => {
+      beforeEach(() => {
+        const base = invoke.getMockImplementation()!
+        invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) =>
+          cmd === "semantic_search" ? [] : base(cmd, args),
+        )
+      })
+
+      async function onlyPicker() {
+        await act(async () => search.openFinder({ scope: "bible", query: LINE }))
+        await settle()
+        expect(search.get().loading).toBe(true)
+        expect(options()).toHaveLength(1)
+      }
+
+      it("sends the fuzzy verse on Enter once it lands", async () => {
+        const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
+        await onlyPicker()
+        await press("Enter")
+        expect(search.get().open).toBe("finder")
+        expect(cue).not.toHaveBeenCalled()
+        await act(async () => release())
+        await settle()
+        expect(cue).toHaveBeenCalledTimes(1)
+        expect(cue).toHaveBeenCalledWith(
+          expect.objectContaining({ book_number: 43, chapter: 3, verse: 16 }),
+          "John 3:16",
+        )
+      })
+
+      it("adds the fuzzy verse on Ctrl+Enter once it lands", async () => {
+        await onlyPicker()
+        await press("Enter", { ctrlKey: true })
+        expect(useScheduleStore.getState().items).toHaveLength(0)
+        await act(async () => release())
+        await settle()
+        expect(useScheduleStore.getState().items).toHaveLength(1)
+        expect(island.get().notice?.title).toBe("Added to the schedule")
+        expect(search.get().open).toBe("finder")
+      })
+
+      it("opens the picker when the operator moved to it", async () => {
+        await onlyPicker()
+        await press("ArrowDown")
+        await press("Enter")
+        expect(search.get().open).toBe("picker")
+        await act(async () => release())
+        await settle()
+        expect(search.get().open).toBe("picker")
+      })
+    })
+  })
+
+  describe("after a Bible switch, while the new Bible's books load", () => {
+    /** Translation `id` calls John "Juan", and its books wait for `release`. */
+    let release: () => void
+    function slowBooks(id: number) {
+      const gate = new Promise<void>((r) => (release = r))
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "list_books" && args.translationId === id) {
+          await gate
+          return BOOKS.map((b) => ({
+            ...b,
+            translation_id: id,
+            name: b.book_number === 43 ? "Juan" : b.name,
+          }))
+        }
+        return answer(cmd, args)
+      })
+    }
+    afterEach(async () => {
+      release()
+      await settle()
+      useBibleStore.setState({ activeTranslationId: 1 })
+    })
+
+    it("opens a verse hit in the picker by its place, in the new Bible's names", async () => {
+      slowBooks(11)
+      await open()
+      await act(async () => useBibleStore.setState({ activeTranslationId: 11 }))
+      await type("god so love")
+      expect(picked()?.textContent).toContain("3:16")
+      await press("Tab")
+      await act(async () => release())
+      await settle()
+      expect(search.get()).toMatchObject({ open: "picker", reference: "Juan 3:16" })
+    })
+
+    it("reads a typed reference only in the new Bible's book names", async () => {
+      slowBooks(12)
+      await open()
+      await act(async () => useBibleStore.setState({ activeTranslationId: 12 }))
+      await type("john 3:16")
+      expect(options().some((o) => o.textContent?.includes("John 3:16"))).toBe(false)
+      await act(async () => release())
+      await settle()
+      await type("juan 3:16")
+      expect(picked()?.textContent).toContain("Juan 3:16")
+    })
   })
 
   it("keeps the field shown and focused while a new Bible's books load, so Space types", async () => {

@@ -40,6 +40,38 @@ export const useBibleStore = create<BibleState>((set) => ({
   setCrossReferences: (crossReferences) => set({ crossReferences }),
 }))
 
+/**
+ * The Bible in force after a switch, as Rust reports it. Rust numbers every
+ * switch as it arrives, from the app or from a voice command, and keeps the
+ * newest. `seq` is the number of the switch that set it.
+ */
+export interface ActiveBible {
+  translation_id: number
+  seq: number
+}
+
+/** The number of the newest switch the store shows. */
+let shownSeq = 0
+
+/**
+ * Show the Bible a switch left in force, unless a newer switch is shown
+ * already. A reply or event that arrives late then changes nothing, so the
+ * store ends on the same Bible as Rust.
+ */
+export function showBible(won: ActiveBible): void {
+  if (won.seq <= shownSeq) return
+  shownSeq = won.seq
+  useBibleStore.getState().setActiveTranslation(won.translation_id)
+}
+
+/**
+ * Ask Rust to switch the Bible. Resolves with the Bible in force afterwards,
+ * which is a newer switch's if one overtook this one. Pass it to `showBible`.
+ */
+export function askForBible(translationId: number): Promise<ActiveBible> {
+  return invoke<ActiveBible>("set_active_translation", { translationId })
+}
+
 /** Load persisted activeTranslationId from disk into Zustand, then sync to Rust backend. */
 export async function hydrateBibleStore(): Promise<void> {
   try {
@@ -48,9 +80,7 @@ export async function hydrateBibleStore(): Promise<void> {
     if (typeof value === "number") {
       useBibleStore.getState().setActiveTranslation(value)
     }
-    await invoke("set_active_translation", {
-      translationId: useBibleStore.getState().activeTranslationId,
-    })
+    showBible(await askForBible(useBibleStore.getState().activeTranslationId))
   } catch {
     console.warn("[bible] Failed to hydrate bible store, using defaults")
   }

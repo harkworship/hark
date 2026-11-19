@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { useAudioStore } from "@/stores/audio-store"
-import { useBibleStore } from "@/stores/bible-store"
+import { showBible, type ActiveBible } from "@/stores/bible-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -147,9 +147,8 @@ export function startTranscriptionEvents(): () => void {
       }),
     ),
 
-    // "read in NIV", "switch to ESV"
-    on<{ abbreviation: string; translation_id: number }>("translation_command", (data) =>
-      useBibleStore.getState().setActiveTranslation(data.translation_id),
-    ),
+    // "read in NIV", "switch to ESV". Rust has switched already. The number
+    // keeps a switch made in the app meanwhile from being undone here.
+    on<ActiveBible & { abbreviation: string }>("translation_command", showBible),
   ])
 }

@@ -26,6 +26,12 @@ pub struct AppState {
     /// Shared so a long query can hold the database without holding this lock.
     pub bible_db: Option<Arc<BibleDb>>,
     pub active_translation_id: i64,
+    /// How many Bible switches have been numbered. Each switch takes the next
+    /// number when it arrives, so a higher number is a newer switch.
+    pub translation_switches: u64,
+    /// The number of the switch that set `active_translation_id`. An older
+    /// switch that finishes later leaves it alone.
+    pub translation_seq: u64,
     /// Hymnal slug that spoken hymn numbers like "hymn 250" resolve against.
     /// Titles search every hymnal, but a number needs one fixed target.
     pub number_hymnal: String,
@@ -49,6 +55,8 @@ impl AppState {
         Self {
             bible_db: None,
             active_translation_id: 1, // Default to first translation (KJV)
+            translation_switches: 0,
+            translation_seq: 0,
             number_hymnal: "sda".to_string(),
             audio_active: Arc::new(AtomicBool::new(false)),
             stt_active: Arc::new(AtomicBool::new(false)),

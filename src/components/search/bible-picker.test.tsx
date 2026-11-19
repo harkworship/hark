@@ -3,15 +3,22 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
+const { invoke, heard } = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  heard: new Map<string, (e: { payload: unknown }) => void>(),
+}))
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(() => Promise.resolve(() => {})),
+  listen: vi.fn((event: string, handler: (e: { payload: unknown }) => void) => {
+    heard.set(event, handler)
+    return Promise.resolve(() => heard.delete(event))
+  }),
   emit: vi.fn(() => Promise.resolve()),
 }))
 
 import { island } from "@/engine/island"
-import { answer, BOOKS, verse } from "@/search/fixtures"
+import { startTranscriptionEvents } from "@/engine/transcription"
+import { answer, BOOKS, rustBible, verse } from "@/search/fixtures"
 import { search } from "@/search/store"
 import { useBibleStore } from "@/stores/bible-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
@@ -23,6 +30,7 @@ declare global {
 
 let root: Root
 let host: HTMLElement
+let stopEvents: () => void
 
 beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -53,9 +61,11 @@ beforeEach(async () => {
   document.body.appendChild(host)
   root = createRoot(host)
   act(() => root.render(<BiblePicker />))
+  stopEvents = startTranscriptionEvents()
 })
 
 afterEach(() => {
+  stopEvents()
   act(() => root.unmount())
   host.remove()
   vi.restoreAllMocks()
@@ -95,6 +105,13 @@ async function press(key: string, init: KeyboardEventInit = {}) {
     )
   })
   await settle()
+}
+
+/** The event Rust sends once a spoken "read in ..." has switched the Bible. */
+async function voiceEvent(won: { translation_id: number; seq: number }) {
+  await act(async () =>
+    heard.get("translation_command")!({ payload: { ...won, abbreviation: "" } }),
+  )
 }
 
 const button = (name: string) =>
@@ -448,6 +465,30 @@ describe("Bible picker", () => {
     )
   })
 
+  it("points the field at no grid and says so while a chapter loads", async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "get_chapter" && args.bookNumber === 2 && args.chapter === 36) await gate
+      return answer(cmd, args)
+    })
+    // Exodus 36 is not cached by an earlier test, so it waits.
+    const status = () => document.querySelector('[role="status"]')!
+    await open("Exodus 35:3")
+    expect(field().getAttribute("aria-controls")).toBe("picker-grid")
+    expect(field().getAttribute("aria-activedescendant")).not.toBeNull()
+    await type("Exodus 36:3")
+    expect(field().getAttribute("aria-controls")).toBeNull()
+    expect(field().getAttribute("aria-activedescendant")).toBeNull()
+    expect(status().textContent).toBe("Loading Exodus 36")
+    release()
+    await settle()
+    expect(field().getAttribute("aria-controls")).toBe("picker-grid")
+    const active = field().getAttribute("aria-activedescendant")!
+    expect(document.getElementById(active)?.textContent).toBe("3")
+    expect(status().textContent).toBe("")
+  })
+
   it("writes the field in the new names when a voice command switches the Bible", async () => {
     let release!: () => void
     const gate = new Promise<void>((r) => (release = r))
@@ -516,12 +557,75 @@ describe("Bible picker", () => {
       (b) => b.textContent === "RVR",
     )!
     await act(async () => rvr.click())
-    await act(async () => useBibleStore.getState().setActiveTranslation(42))
+    // Rust hears "read in" and switches after the picker's switch went in.
+    await voiceEvent(rustBible.apply(rustBible.number(), 42))
     await settle()
     release()
     await settle()
     expect(useBibleStore.getState().activeTranslationId).toBe(42)
+    expect(rustBible.id).toBe(42)
     expect(field().value).toBe("Yohana 3:16")
+  })
+
+  it("ends on Rust's Bible when a picker switch and a voice switch cross", async () => {
+    const named = (id: number, john: string) =>
+      BOOKS.map((b) => ({ ...b, translation_id: id, name: b.book_number === 43 ? john : b.name }))
+    useBibleStore.setState({
+      translations: [
+        ...useBibleStore.getState().translations,
+        ...[61, 63].map((id) => ({
+          id,
+          abbreviation: `T${id}`,
+          title: String(id),
+          language: "xx",
+          is_copyrighted: false,
+          is_downloaded: true,
+        })),
+      ],
+    })
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    let slow = false
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "list_books" && args.translationId === 61) return named(61, "Yohana")
+      if (cmd === "list_books" && args.translationId === 62) return named(62, "Juan")
+      if (cmd === "list_books" && args.translationId === 63) return named(63, "Jean")
+      // The picker's switch is numbered on arrival. Its check can be slow.
+      if (cmd === "set_active_translation" && slow) {
+        const seq = rustBible.number()
+        await gate
+        return rustBible.apply(seq, args.translationId as number)
+      }
+      return answer(cmd, args)
+    })
+    const radio = (name: string) =>
+      [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+        (b) => b.textContent === name,
+      )!
+    await open("John 3:16")
+
+    // Rust applies a voice switch, but its event is still on the way when the
+    // operator picks another Bible, which Rust applies after it.
+    const voice = rustBible.apply(rustBible.number(), 62)
+    await act(async () => radio("T61").click())
+    await settle()
+    await voiceEvent(voice)
+    await settle()
+    expect(rustBible.id).toBe(61)
+    expect(useBibleStore.getState().activeTranslationId).toBe(61)
+    expect(field().value).toBe("Yohana 3:16")
+
+    // The picker's switch arrives first but its check is slow. A voice switch
+    // goes in meanwhile, so the picker's switch finds it newer and keeps it.
+    slow = true
+    await act(async () => radio("T63").click())
+    await voiceEvent(rustBible.apply(rustBible.number(), 1))
+    await settle()
+    release()
+    await settle()
+    expect(rustBible.id).toBe(1)
+    expect(useBibleStore.getState().activeTranslationId).toBe(1)
+    expect(field().value).toBe("John 3:16")
   })
 
   it("goes back to the last chapter from one past the end of the book", async () => {

@@ -37,7 +37,7 @@ import { useBibleStore } from "@/stores/bible-store"
 import { useMediaStore } from "@/stores/media-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useScheduleStore } from "@/stores/schedule-store"
-import type { ScheduleItem, SongHit, Verse } from "@/types"
+import type { Book, ScheduleItem, SongHit, Verse } from "@/types"
 import { Choice, Hints } from "./parts"
 
 const SCOPES: { value: Scope; label: string }[] = [
@@ -138,6 +138,19 @@ function opens(row: Row | undefined): boolean {
   return row?.kind === "song" || row?.kind === "reference" || row?.kind === "verse"
 }
 
+/** Rows that Ctrl+Enter can add to the schedule. */
+function canAdd(row: Row): boolean {
+  return row.kind !== "picker" && !(row.kind === "reference" && row.ref.startVerse == null)
+}
+
+/** Whether Enter, or Ctrl+Enter when `adding`, does something with the row besides opening the Bible. */
+function actsOn(row: Row, adding: boolean): boolean {
+  return adding ? canAdd(row) : row.kind !== "picker"
+}
+
+/** No book names yet. Kept as one array, so the rows are not built again for nothing. */
+const NO_BOOKS: Book[] = []
+
 function FinderList({
   cursor,
   setCursor,
@@ -152,8 +165,11 @@ function FinderList({
     (s) => s.translations.find((t) => t.id === s.activeTranslationId)?.abbreviation ?? "",
   )
   // The book names trail a Bible switch while the new ones load, so the field
-  // stays shown and keeps focus. Typed references and Tab on a verse read them.
-  const books = use(booksOf(useDeferredValue(translationId)))
+  // stays shown and keeps focus. A typed reference is read only in the active
+  // Bible's names, so it has no row until they are in.
+  const namesIn = useDeferredValue(translationId)
+  const shownBooks = use(booksOf(namesIn))
+  const books = namesIn === translationId ? shownBooks : NO_BOOKS
   const query = useSearch((s) => s.query)
   const scope = useSearch((s) => s.scope)
   const songs = useSearch((s) => s.songs)
@@ -170,7 +186,20 @@ function FinderList({
   )
   // The cursor belongs to one text and scope. New text starts it at the top.
   const listKey = `${scope}|${query}`
-  const at = placeCursor(rows, cursor, listKey)
+  // The row on top once the answer is in. Rows that land above it later, such
+  // as fuzzy hits, leave the cursor on it. The Bible picker is only a way in,
+  // so the first real hit takes its place.
+  const [lead, setLead] = useState({ key: "", row: "" })
+  const top = rows[0]
+  if (
+    lead.key !== listKey &&
+    answered === answerKey(scope, query, translationId) &&
+    top &&
+    top.kind !== "picker"
+  ) {
+    setLead({ key: listKey, row: top.key })
+  }
+  const at = placeCursor(rows, cursor, lead, listKey)
   const row = rows[at]
 
   function move(i: number) {
@@ -203,13 +232,9 @@ function FinderList({
       const { book, chapter, startVerse, endVerse } = r.ref
       search.openPicker(referenceText(book, chapter, startVerse, endVerse))
     } else if (r.kind === "verse") {
-      const v = r.verse
-      const book = books.find((b) => b.book_number === v.book_number)
-      search.openPicker(
-        book
-          ? referenceText(book, v.chapter, v.verse)
-          : `${bookLabel(v.book_name)} ${v.chapter}:${v.verse}`,
-      )
+      // By number, so the picker writes it in the active Bible's book names.
+      const { book_number, chapter, verse } = r.verse
+      search.openPicker({ book_number, chapter, verse })
     } else if (r.kind === "picker") search.openPicker()
   }
 
@@ -257,32 +282,45 @@ function FinderList({
    * Enter acts on the row the operator sees. Text typed faster than the
    * lookup has no answer on screen yet, so Enter waits for the first one and
    * takes its top row, or the row the operator moved to. It does not wait for
-   * the fuzzy match, whose rows would land above the one shown. Typing on,
-   * closing, or a newer action drops it.
+   * the fuzzy match, whose rows would land above the one shown, unless the
+   * first answer has no row this key can act on: then the fuzzy match is the
+   * only way to the verse, so Enter waits for it and takes its top row. A
+   * Bible picker row the operator moved to opens at once. Typing on, closing,
+   * or a newer action drops it.
    */
   async function enter(adding: boolean) {
     const live = search.begin()
     const act = (r: Row) => (adding ? add(r, live) : send(r, live))
     if (!loading) return row && act(row)
-    const pointed = cursor.key === listKey ? row?.key : undefined
+    const pointed = cursor.key === listKey ? row?.key : lead.key === listKey ? lead.row : undefined
+    const now = (): Row[] | null => {
+      const s = search.get()
+      const same =
+        answerKey(s.scope, s.query, translationId) === answerKey(scope, query, translationId)
+      if (!live() || s.open !== "finder" || !same) return null
+      return buildRows({
+        query: s.query,
+        scope,
+        books,
+        songs: s.songs,
+        verses: s.verses,
+        answered: s.answered,
+        translationId,
+        media: useMediaStore.getState().items,
+        decks: usePresentationStore.getState().items,
+      })
+    }
     await search.answered()
-    const s = search.get()
-    const same =
-      answerKey(s.scope, s.query, translationId) === answerKey(scope, query, translationId)
-    if (!live() || s.open !== "finder" || !same) return
-    const fresh = buildRows({
-      query: s.query,
-      scope,
-      books,
-      songs: s.songs,
-      verses: s.verses,
-      answered: s.answered,
-      translationId,
-      media: useMediaStore.getState().items,
-      decks: usePresentationStore.getState().items,
-    })
-    const r = fresh.find((f) => f.key === pointed) ?? fresh[0]
-    if (r) act(r)
+    let fresh = now()
+    if (!fresh) return
+    const mine = fresh.find((f) => f.key === pointed)
+    if (mine) return act(mine)
+    if (!fresh.some((f) => actsOn(f, adding)) && search.get().loading) {
+      await search.settle()
+      fresh = now()
+      if (!fresh) return
+    }
+    if (fresh[0]) act(fresh[0])
   }
 
   const q = query.trim()
@@ -397,10 +435,21 @@ function FinderList({
   )
 }
 
-/** The cursor row's place in `rows`, or -1 when there are none. */
-function placeCursor(rows: Row[], cursor: Cursor, listKey: string): number {
+/**
+ * The cursor row's place in `rows`, or -1 when there are none. Before the
+ * operator moves, it is the lead row, the one on top when the answer came.
+ */
+function placeCursor(
+  rows: Row[],
+  cursor: Cursor,
+  lead: { key: string; row: string },
+  listKey: string,
+): number {
   if (rows.length === 0) return -1
-  if (cursor.key !== listKey) return 0
+  if (cursor.key !== listKey) {
+    const i = lead.key === listKey ? rows.findIndex((r) => r.key === lead.row) : -1
+    return Math.max(i, 0)
+  }
   const i = rows.findIndex((r) => r.key === cursor.row)
   return i >= 0 ? i : Math.min(cursor.i, rows.length - 1)
 }
@@ -478,7 +527,6 @@ function FinderRow({
       break
   }
 
-  const canAdd = row.kind !== "picker" && !(row.kind === "reference" && row.ref.startVerse == null)
   return (
     <div
       id={`finder-${row.key}`}
@@ -509,7 +557,7 @@ function FinderRow({
         </span>
       </span>
       {/* Mouse ways to Ctrl+Enter and Tab. Hidden, so the option reads as one name. */}
-      {on && canAdd && (
+      {on && canAdd(row) && (
         <button
           type="button"
           tabIndex={-1}

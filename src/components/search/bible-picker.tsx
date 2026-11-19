@@ -1,5 +1,4 @@
 import { Suspense, use, useDeferredValue, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
 import {
   ArrowUpRightIcon,
   ChevronLeftIcon,
@@ -26,7 +25,7 @@ import {
   type PickerStep,
 } from "@/search/reference"
 import { search, useSearch } from "@/search/store"
-import { useBibleStore } from "@/stores/bible-store"
+import { askForBible, showBible, useBibleStore } from "@/stores/bible-store"
 import type { Book, Verse } from "@/types"
 import { Choice, Hints } from "./parts"
 
@@ -94,12 +93,12 @@ async function switchTo(id: number) {
   const was = useBibleStore.getState().activeTranslationId
   if (id === was) return
   try {
-    await invoke("set_active_translation", { translationId: id })
+    // Rust answers with the Bible in force, which a newer switch may have set.
+    const won = await askForBible(id)
     // The books load first, so the new Bible and its names show together.
-    await Promise.all([booksOf(was), booksOf(id)])
-    // A switch from elsewhere, such as a voice command, came in meanwhile. It is newer.
-    if (useBibleStore.getState().activeTranslationId !== was) return
-    useBibleStore.getState().setActiveTranslation(id)
+    await Promise.all([booksOf(was), booksOf(won.translation_id)])
+    // A switch from elsewhere, such as a voice command, that is newer stays.
+    showBible(won)
   } catch (err) {
     console.error(err)
     island.notify({ tone: "error", title: "Couldn't switch the Bible", detail: String(err) })
@@ -306,6 +305,18 @@ function PickerBody() {
       : step.kind === "verses" && verses.length === 0
         ? `${bookLabel(step.book.name)} has ${step.book.chapters} ${step.book.chapters === 1 ? "chapter" : "chapters"} in ${abbreviation || "this Bible"}.`
         : null
+  // While the grid lags behind the field it is inert, so the field points at
+  // none of it, and the status line says which chapter is on its way.
+  const ahead = pending ? pickerStep(reference, books) : step
+  const loadingChapter =
+    pending &&
+    ahead.kind === "verses" &&
+    (step.kind !== "verses" ||
+      step.book.book_number !== ahead.book.book_number ||
+      step.chapter !== ahead.chapter ||
+      translationId !== liveTranslation)
+      ? `Loading ${bookLabel(ahead.book.name)} ${ahead.chapter}`
+      : null
   const pickName =
     step.kind === "verses" && picked.length > 0
       ? pickLabel(step.book, step.chapter, picked[0]!.verse, picked.at(-1)!.verse)
@@ -321,8 +332,8 @@ function PickerBody() {
             role="combobox"
             aria-label="Reference"
             aria-expanded={empty == null}
-            aria-controls={empty == null ? "picker-grid" : undefined}
-            aria-activedescendant={activeTile}
+            aria-controls={empty == null && !pending ? "picker-grid" : undefined}
+            aria-activedescendant={pending ? undefined : activeTile}
             aria-autocomplete="list"
             value={reference}
             placeholder="Type a reference, like John 3:16"
@@ -356,7 +367,7 @@ function PickerBody() {
           </ol>
         </div>
         <p role="status" className="sr-only">
-          {empty}
+          {pending ? loadingChapter : empty}
         </p>
       </div>
 

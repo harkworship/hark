@@ -600,11 +600,12 @@ function BibleSection() {
   const handleChange = async (value: string) => {
     const id = parseInt(value)
     try {
-      await invoke("set_active_translation", { translationId: id })
-      setActiveId(id)
+      // Rust answers with the Bible in force, which a newer switch may have set.
+      const { askForBible, showBible } = await import("@/stores/bible-store")
+      const won = await askForBible(id)
+      setActiveId(won.translation_id)
       // Update the frontend store so every panel switches translation.
-      const { useBibleStore } = await import("@/stores")
-      useBibleStore.getState().setActiveTranslation(id)
+      showBible(won)
     } catch (e) {
       console.error("Failed to set translation:", e)
     }

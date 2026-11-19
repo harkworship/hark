@@ -11,6 +11,7 @@ use crate::events::{
     EVENT_AUDIO_SOURCE_RECOVERED, EVENT_TRANSCRIPT_FINAL, EVENT_TRANSCRIPT_PARTIAL,
 };
 use crate::state::{lock_or_recover, AppState};
+use crate::commands::bible::{apply_switch, number_switch, ActiveTranslation};
 
 /// [DIAG] Running counts of `AppState` lock contention on the direct-detection
 /// path. Direct detection runs inside `spawn_blocking` on every Final
@@ -1205,11 +1206,13 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
     false
 }
 
-/// A Bible switch the voice asked for, as the frontend hears it.
+/// A Bible switch the voice asked for, as the frontend hears it. `seq`
+/// orders it against switches made in the app.
 #[derive(serde::Serialize, Clone)]
 struct TranslationSwitch {
     abbreviation: String,
     translation_id: i64,
+    seq: u64,
 }
 
 /// Spoken Bible switches wait here and apply in order on one thread of their
@@ -1234,9 +1237,11 @@ fn start_switcher(apply: impl Fn(&str) + Send + 'static) -> std::sync::mpsc::Sen
 }
 
 /// Make the translation with this abbreviation the active one, waiting for
-/// `AppState` if it is busy. Returns its id, or `None` if there is no such
-/// translation. The database is read with the lock released.
-fn apply_translation_switch(state: &Mutex<AppState>, abbrev: &str) -> Option<i64> {
+/// `AppState` if it is busy. Returns what it put in force, or `None` if there
+/// is no such translation or a newer switch went in first. The database is
+/// read with the lock released.
+fn apply_translation_switch(state: &Mutex<AppState>, abbrev: &str) -> Option<ActiveTranslation> {
+    let seq = number_switch(state);
     let db = lock_or_recover(state).bible_db.clone()?;
     let id = db
         .list_translations()
@@ -1244,8 +1249,8 @@ fn apply_translation_switch(state: &Mutex<AppState>, abbrev: &str) -> Option<i64
         .into_iter()
         .find(|t| t.abbreviation == abbrev)?
         .id;
-    lock_or_recover(state).active_translation_id = id;
-    Some(id)
+    let won = apply_switch(state, seq, id);
+    (won.seq == seq).then_some(won)
 }
 
 /// Handle voice translation commands like "read in NIV" or "switch to ESV".
@@ -1259,11 +1264,15 @@ fn check_translation_command(app: &AppHandle, transcript: &str) {
         let app = app.clone();
         start_switcher(move |abbrev| {
             let managed: State<'_, Mutex<AppState>> = app.state();
-            if let Some(id) = apply_translation_switch(&managed, abbrev) {
-                log::info!("[STT] Voice command: switched to {abbrev} (id={id})");
+            if let Some(won) = apply_translation_switch(&managed, abbrev) {
+                log::info!(
+                    "[STT] Voice command: switched to {abbrev} (id={})",
+                    won.translation_id
+                );
                 let _ = app.emit("translation_command", TranslationSwitch {
                     abbreviation: abbrev.to_string(),
-                    translation_id: id,
+                    translation_id: won.translation_id,
+                    seq: won.seq,
                 });
             }
         })
@@ -1326,7 +1335,7 @@ mod tests {
         let switches = start_switcher({
             let state = Arc::clone(&state);
             move |abbrev| {
-                let _ = done_tx.send(apply_translation_switch(&state, abbrev));
+                let _ = done_tx.send(apply_translation_switch(&state, abbrev).map(|w| w.translation_id));
             }
         });
         // Something else, such as a search, holds AppState when the switch is heard.
