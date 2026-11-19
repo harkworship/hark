@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use serde::Serialize;
 use tauri::State;
 
-use crate::state::AppState;
+use crate::state::{ActiveTranslation, AppState};
 use hark_bible::{Book, CrossReference, Translation, Verse};
 
 #[tauri::command]
@@ -106,12 +106,12 @@ pub fn get_active_translation(
     Ok(app_state.active_translation_id)
 }
 
-/// Set the active translation by ID
+/// Set the active translation by ID. Replies with it and its new revision.
 #[tauri::command]
 pub fn set_active_translation(
     state: State<'_, Mutex<AppState>>,
     translation_id: i64,
-) -> Result<i64, String> {
+) -> Result<ActiveTranslation, String> {
     let mut app_state = state.lock().map_err(|e| e.to_string())?;
     if let Some(ref db) = app_state.bible_db {
         let translations = db.list_translations().map_err(|e| e.to_string())?;
@@ -119,9 +119,9 @@ pub fn set_active_translation(
             return Err(format!("Translation ID {translation_id} not found"));
         }
     }
-    app_state.active_translation_id = translation_id;
+    let active = app_state.set_translation(translation_id);
     log::info!("[BIBLE] Active translation set to ID {translation_id}");
-    Ok(translation_id)
+    Ok(active)
 }
 
 #[derive(Serialize)]

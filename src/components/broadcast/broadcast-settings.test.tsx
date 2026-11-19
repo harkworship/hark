@@ -51,6 +51,9 @@ describe("BroadcastSettings", () => {
     expect(content.className).toMatch(/(^|\s)flex-col(\s|$)/)
     expect(tabs.className).toMatch(/(^|\s)overflow-y-auto(\s|$)/)
     expect(tabs.className).toMatch(/(^|\s)min-h-0(\s|$)/)
+    // The body's negative margins widen it to the dialog's edges. A fixed width
+    // would only shift it left, so the column stretches it instead.
+    expect(tabs.className).not.toMatch(/(^|\s)w-/)
     // The notices are a row after the body, not in it and not laid over it.
     expect(tabs.contains(notices)).toBe(false)
     expect(notices.parentElement).toBe(content)

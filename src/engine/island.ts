@@ -121,6 +121,8 @@ let timed: Notice | null = null
 let busy: Notice[] = []
 /** The warning or error whose words are on the alarm line. */
 let alarmBy: string | null = null
+/** The notice whose words were put on the status line, and those words. */
+let saidBy: { id: string; words: string } | null = null
 /** When the heard item on screen last changed. */
 let shownAt = 0
 /** Keys the operator said "Not now" to, with when that wears off. */
@@ -398,21 +400,29 @@ export const island = {
       showNotice({ errors: [next, ...errors], alarm: spoken(next) })
     } else if (next.tone === "busy") {
       busy = [...busy, next]
-      showNotice({ errors, said: spoken(next) })
+      saidBy = { id, words: spoken(next) }
+      showNotice({ errors, said: saidBy.words })
     } else {
       clearTimeout(noticeTimer)
       timed = next
       noticeTimer = setTimeout(() => island.clearNotice(id), NOTICE_MS[next.tone])
       if (next.tone === "warn") alarmBy = id
+      else saidBy = { id, words: spoken(next) }
       const words = next.tone === "warn" ? { alarm: spoken(next) } : { said: spoken(next) }
       showNotice({ errors, ...words })
     }
     return id
   },
 
-  /** Take a notice down. Ids are unique, so this never clears a newer one. */
+  /**
+   * Take a notice down. Ids are unique, so this never clears a newer one. Its
+   * words leave the status line too, if nothing newer was said since, so the
+   * same notice is read out again next time, such as a second "Mic is back".
+   */
   clearNotice(id: string) {
-    showNotice({ errors: forget(id) })
+    const mine = saidBy?.id === id && saidBy.words === state.said
+    if (saidBy?.id === id) saidBy = null
+    showNotice({ errors: forget(id), ...(mine && { said: "" }) })
   },
 
   /** Dismiss every error at once. */
@@ -465,6 +475,7 @@ export const island = {
     timed = null
     busy = []
     alarmBy = null
+    saidBy = null
     shownAt = 0
     notNow.clear()
     heardAt.clear()

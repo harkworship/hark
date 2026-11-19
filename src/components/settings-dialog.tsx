@@ -49,6 +49,7 @@ import { useUiStore } from "@/stores/ui-store"
 import { useRemoteStore } from "@/stores/remote-store"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import type { DeviceInfo } from "@/types/audio"
+import type { ActiveTranslation } from "@/stores/bible-store"
 import { NdiSection } from "@/components/settings/ndi-section"
 
 type NavSection = "audio" | "speech" | "bible" | "display" | "api-keys" | "remote" | "ndi" | "help"
@@ -600,11 +601,13 @@ function BibleSection() {
   const handleChange = async (value: string) => {
     const id = parseInt(value)
     try {
-      await invoke("set_active_translation", { translationId: id })
+      const active = await invoke<ActiveTranslation>("set_active_translation", {
+        translationId: id,
+      })
       setActiveId(id)
       // Update the frontend store so every panel switches translation.
       const { useBibleStore } = await import("@/stores")
-      useBibleStore.getState().setActiveTranslation(id)
+      useBibleStore.getState().followTranslation(active)
     } catch (e) {
       console.error("Failed to set translation:", e)
     }

@@ -329,6 +329,27 @@ describe("handleDetections", () => {
     expect(item?.kind === "scripture" && item.verses[0]?.translation_id).toBe(1)
   })
 
+  it("offers nothing for a verse with no words when the lookup fails", async () => {
+    // John 3:99, or a verse this Bible leaves out: the detector sends no words.
+    useBibleStore.setState({ activeTranslationId: 1 })
+    const take = vi.spyOn(scheduleActions, "commitLive")
+    const blank = { ...detection(99), verse_text: " \n" }
+    const offered = handleDetections([blank])
+    pending.get(99)!(null)
+    await offered
+    expect(island.get().heard).toEqual([])
+    expect(useScheduleStore.getState().items).toEqual([])
+
+    // Hands-off mode does not take it live either.
+    useSettingsStore.setState({ autoTake: true })
+    const handsOff = handleDetections([blank])
+    pending.get(99)!(null)
+    await handsOff
+    expect(take).not.toHaveBeenCalled()
+    expect(useBibleStore.getState().pendingNavigation).toBeNull()
+    expect(useScheduleStore.getState().items).toEqual([])
+  })
+
   it("offers a verse from a later slide of the passage on air", async () => {
     const passage: ScheduleItem = {
       ...BASE,

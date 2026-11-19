@@ -13,23 +13,33 @@ const john: Book = {
   testament: "NT",
 }
 
-function chapter(n: number): Verse[] {
+function chapter(n: number, translationId = 1): Verse[] {
   return Array.from({ length: 20 }, (_, i) => ({
-    id: n * 100 + i + 1,
-    translation_id: 1,
+    id: translationId * 10_000 + n * 100 + i + 1,
+    translation_id: translationId,
     book_number: 43,
     book_name: "John",
     book_abbreviation: "Jn",
     chapter: n,
     verse: i + 1,
-    text: `verse ${i + 1}`,
+    text: `${translationId === 1 ? "KJV" : "NIV"} ${n}:${i + 1}`,
   }))
 }
 
+/** A chapter number whose load waits until the test releases it. */
+const held = { chapter: 0, release: () => {} }
+
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string, args?: { chapter: number }) => {
+  invoke: (cmd: string, args?: { chapter: number; verse: number; translationId: number }) => {
     if (cmd === "list_books") return Promise.resolve([john])
-    if (cmd === "get_chapter") return Promise.resolve(chapter(args!.chapter))
+    if (cmd === "get_chapter") {
+      const verses = chapter(args!.chapter, args!.translationId)
+      if (args!.chapter !== held.chapter) return Promise.resolve(verses)
+      return new Promise((resolve) => (held.release = () => resolve(verses)))
+    }
+    if (cmd === "get_verse") {
+      return Promise.resolve(chapter(args!.chapter, args!.translationId)[args!.verse - 1])
+    }
     if (cmd === "list_translations") return Promise.resolve([])
     return Promise.resolve(null)
   },
@@ -40,7 +50,13 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: () => Promise.resolve(),
 }))
 
+import { handleDetections } from "@/engine/detection"
+import { island } from "@/engine/island"
 import { useBibleStore } from "@/stores/bible-store"
+import { useBroadcastStore } from "@/stores/broadcast-store"
+import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { useSettingsStore } from "@/stores/settings-store"
+import type { DetectionResult } from "@/types"
 import { SearchPanel } from "./search-panel"
 
 const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
@@ -52,7 +68,13 @@ describe("Bible panel navigation", () => {
   beforeEach(async () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     Element.prototype.scrollIntoView = () => {}
-    useBibleStore.setState({ selectedVerse: null, currentChapter: [], pendingNavigation: null })
+    held.chapter = 0
+    useBibleStore.setState({
+      activeTranslationId: 1,
+      selectedVerse: null,
+      currentChapter: [],
+      pendingNavigation: null,
+    })
     document.body.innerHTML = ""
     field = document.body.appendChild(document.createElement("input"))
     root = createRoot(document.body.appendChild(document.createElement("div")))
@@ -93,5 +115,62 @@ describe("Bible panel navigation", () => {
     await settle()
 
     expect(document.activeElement?.getAttribute("data-slot")).toBe("search-panel")
+  })
+
+  const preview = () => useBroadcastStore.getState().preview?.segments[0]?.text
+
+  /** Open KJV John 1, hear a verse in KJV, then pick NIV. */
+  async function hearThenPickNiv(chapterNumber: number, verse: number) {
+    island.reset()
+    useSettingsStore.setState({ autoTake: false })
+    field.blur()
+    act(() =>
+      useBibleStore.getState().setPendingNavigation({ bookNumber: 43, chapter: 1, verse: 1 }),
+    )
+    await settle()
+    const hit: DetectionResult = {
+      verse_ref: `John ${chapterNumber}:${verse}`,
+      verse_text: "",
+      book_name: "John",
+      book_number: 43,
+      chapter: chapterNumber,
+      verse,
+      confidence: 0.95,
+      source: "direct",
+      auto_queued: false,
+      transcript_snippet: "",
+      is_chapter_only: false,
+      translation_id: 1,
+    }
+    await act(() => handleDetections([hit]))
+    expect(island.get().heard[0]?.text).toBe(`KJV ${chapterNumber}:${verse}`)
+    // John 1 follows the picker.
+    act(() => useBibleStore.getState().setActiveTranslation(2))
+    await settle()
+    expect(preview()).toBe("NIV 1:1")
+  }
+
+  it("previews the heard verse itself while its chapter loads in another translation", async () => {
+    await hearThenPickNiv(3, 16)
+    held.chapter = 3
+    act(() => island.previewHeard())
+    await settle()
+    expect(preview()).toBe("KJV 3:16")
+
+    held.release()
+    await settle()
+    expect(useBibleStore.getState().currentChapter[0]?.chapter).toBe(3)
+    expect(preview()).toBe("KJV 3:16")
+    act(() => scheduleActions.commitLive())
+    expect(useBroadcastStore.getState().program?.segments[0]?.text).toBe("KJV 3:16")
+  })
+
+  it("previews the heard verse itself when it is in the chapter on screen", async () => {
+    await hearThenPickNiv(1, 5)
+    act(() => island.previewHeard())
+    await settle()
+    expect(preview()).toBe("KJV 1:5")
+    const cued = useScheduleStore.getState().cuedItem
+    expect(cued?.kind === "scripture" && cued.verses[0]?.translation_id).toBe(1)
   })
 })

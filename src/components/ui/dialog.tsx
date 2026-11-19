@@ -53,7 +53,8 @@ const NOTICE_ROW = "max-h-36 shrink-0"
  * `flex flex-col overflow-hidden` and a max height, and this class to the
  * element that holds its form. The notice row stays below it, so it can't
  * cover the controls at the end of the form. It reaches the dialog's sides,
- * so focus rings at its edges are not clipped.
+ * so focus rings at its edges are not clipped. Don't give it a fixed width
+ * such as `w-full`: the negative margins then shift it left instead of widening it.
  */
 export const DIALOG_BODY = "-mx-6 min-h-0 flex-1 overflow-y-auto px-6 py-1"
 

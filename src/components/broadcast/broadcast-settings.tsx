@@ -94,7 +94,7 @@ export function BroadcastSettings({
           <DialogDescription>Send the live verse to a fullscreen display.</DialogDescription>
         </DialogHeader>
 
-        <Tabs defaultValue="themes" className={cn("w-full", DIALOG_BODY)}>
+        <Tabs defaultValue="themes" className={DIALOG_BODY}>
           <TabsList className="grid w-full grid-cols-4">
             <TabsTrigger value="themes" className="gap-1 text-xs">
               <PaletteIcon className="size-3.5" /> Themes

@@ -26,12 +26,14 @@ let heard = 0
  * Load the full verse before staging or queuing it, or the output shows only
  * the verse number. If the lookup fails, the detection's own text stands in,
  * labelled with the translation it is in. When that is not the Bible the
- * operator has picked since, there is nothing to offer: null.
+ * operator has picked since, or the detection has no words (a verse past the
+ * end of the chapter, or one this Bible leaves out), there is nothing to
+ * offer: null.
  */
 async function resolveDetectionVerse(d: DetectionResult): Promise<Verse | null> {
   const translationId = useBibleStore.getState().activeTranslationId
   const fallback: Verse | null =
-    d.translation_id === translationId
+    d.translation_id === translationId && d.verse_text.trim()
       ? {
           id: 0,
           translation_id: d.translation_id,

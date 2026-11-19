@@ -387,6 +387,30 @@ describe("notices", () => {
   })
 })
 
+describe("notice announcements", () => {
+  it("reads the same notice out again once it is gone", () => {
+    island.notify({ tone: "success", title: "Mic is back" })
+    expect(island.get().said).toBe("Mic is back")
+    vi.advanceTimersByTime(4000)
+    expect(island.get().said).toBe("")
+    island.notify({ tone: "success", title: "Mic is back" })
+    expect(island.get().said).toBe("Mic is back")
+  })
+
+  it("leaves a newer message on the status line when a notice runs out", () => {
+    island.notify({ tone: "success", title: "Mic is back" })
+    island.hear(heard("John 3:16", 1))
+    vi.advanceTimersByTime(4000)
+    expect(island.get().notice).toBeNull()
+    expect(island.get().said).toBe("Heard John 3:16")
+
+    const busy = island.notify({ tone: "busy", title: "Importing" })
+    island.notify({ tone: "info", title: "Saved" })
+    island.clearNotice(busy)
+    expect(island.get().said).toBe("Saved")
+  })
+})
+
 describe("problem", () => {
   it("opens, hides to the status row and clears", () => {
     island.setProblem({ title: "Hark can't hear the sermon", detail: "" })
