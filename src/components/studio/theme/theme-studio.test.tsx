@@ -29,9 +29,12 @@ import { ThemeDesigner } from "@/components/broadcast/theme-designer"
 import { useBroadcastStore } from "@/stores"
 import { renderVerse } from "@/lib/verse-renderer"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
-import { themeUi } from "./studio-ui"
+import { useSettingsStore } from "@/stores/settings-store"
+import { filterCss } from "@/lib/element-look"
+import { themeUi, useThemeUi } from "./studio-ui"
 import { SAMPLES } from "./samples"
 import { STOCK_LOOKS } from "./looks"
+import { HOVER_DELAY_MS, playLength } from "./actions"
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
@@ -125,6 +128,8 @@ function roleOf(el: Element): string | null {
   if (role) return role
   if (el.tagName === "BUTTON") return "button"
   if (el.tagName === "MAIN") return "main"
+  if (el.tagName === "INPUT" && ["text", "search", ""].includes(el.getAttribute("type") ?? ""))
+    return "textbox"
   if (el.tagName === "ASIDE") return "complementary"
   if (el.tagName === "SECTION" && el.hasAttribute("aria-label")) return "region"
   return null
@@ -200,6 +205,59 @@ function outputRender(theme: BroadcastTheme, like: HTMLCanvasElement): HTMLCanva
   renderVerse(ctx, theme, SAMPLES[0].verse, { scale: themeUi.get().fitScale })
   return c
 }
+
+function wait(ms: number) {
+  return act(() => new Promise<void>((r) => setTimeout(r, ms)))
+}
+
+/** A pointer event. jsdom has no PointerEvent, so it is a MouseEvent with an id. */
+function pointer(target: EventTarget, type: string, init: MouseEventInit = {}) {
+  const ev = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, ...init })
+  Object.defineProperty(ev, "pointerId", { value: 1 })
+  act(() => {
+    target.dispatchEvent(ev)
+  })
+}
+
+/** Press, move in steps, and let go, the way a mouse drag arrives. */
+function drag(from: Element, dx: number, dy: number, init: MouseEventInit = {}) {
+  pointer(from, "pointerdown", { clientX: 100, clientY: 100, ...init })
+  for (let i = 1; i <= 4; i++)
+    pointer(window, "pointermove", {
+      clientX: 100 + (dx * i) / 4,
+      clientY: 100 + (dy * i) / 4,
+      ...init,
+    })
+  pointer(window, "pointerup", { clientX: 100 + dx, clientY: 100 + dy, ...init })
+}
+
+/** Type into a React text field. */
+function typeInto(el: HTMLInputElement, value: string) {
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+  act(() => {
+    el.focus()
+    set.call(el, value)
+    el.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+}
+
+/** Put a 4:3 video behind the words. jsdom can't decode it, so its size is set by hand. */
+function useVideo(): HTMLVideoElement {
+  act(() =>
+    bs().updateDraft({
+      background: {
+        ...d().background,
+        type: "video",
+        video: { path: "/clip.mp4", fit: "cover", loop: true, mute: true },
+      },
+    }),
+  )
+  const video = document.querySelector<HTMLVideoElement>("[data-theme-video]")!
+  Object.defineProperties(video, { videoWidth: { value: 1440 }, videoHeight: { value: 1080 } })
+  return video
+}
+
+const hints = () => document.querySelector("[data-hint-row]")!.textContent ?? ""
 
 /** Set a Radix slider found by its label, with the keyboard. */
 function nudgeSlider(label: string, times: number) {
@@ -429,9 +487,349 @@ describe("Theme Studio", () => {
     expect(all("button", /^Remove (Verse text|Reference)/)).toHaveLength(0)
   })
 
-  it("leaves Song themes to their designer", () => {
+  describe("bottom bar", () => {
+    it("fits the stage with a container query instead of overlapping", () => {
+      // jsdom can't measure, so this checks the rule. Chrome checks the result.
+      expect(get("main", "Theme").className).toContain("@container/stage")
+      const bar = document.querySelector<HTMLElement>("[data-testid=stage-bottom-bar]")!
+      const chips = get("group", "Try it with")
+      // The chips take the room that is left and scroll inside it.
+      expect(chips.className).toMatch(/\bmin-w-0\b/)
+      expect(chips.className).toMatch(/\bflex-1\b/)
+      expect(chips.className).toMatch(/\boverflow-x-auto\b/)
+      // The play button and the zoom group never shrink under them.
+      const play = get("button", "Play transition")
+      const zoom = get("group", "Zoom")
+      expect(play.className).toMatch(/\bshrink-0\b/)
+      expect(zoom.className).toMatch(/\bshrink-0\b/)
+      expect([...bar.children]).toEqual([chips, play, zoom])
+      // Narrow stages drop "Try it with" and use the short names.
+      const chip = get("button", "Psalm 23 (long)")
+      const [full, short] = chip.querySelectorAll<HTMLElement>("span > span")
+      expect(full.textContent).toBe("Psalm 23 (long)")
+      expect(full.className).toContain("@max-[56rem]/stage:hidden")
+      expect(short.textContent).toBe("Psalm 23")
+      expect(short.className).toContain("@max-[56rem]/stage:inline")
+      expect(chips.firstElementChild!.className).toContain("@max-[56rem]/stage:hidden")
+      // Narrower still, the play button keeps only its icon and its name.
+      expect(play.querySelector("span")!.className).toContain("@max-[40rem]/stage:sr-only")
+    })
+  })
+
+  describe("hover preview", () => {
+    it("shows a look on the stage after a rest, with one change in and one out", async () => {
+      const before = d()
+      await frames()
+      const drawn = pixels(stageCanvas())
+      let changes = 0
+      const off = useThemeUi.subscribe((st, prev) => {
+        if (st.hover !== prev.hover) changes++
+      })
+      const tile = lookTile("Parchment")
+
+      pointer(tile, "pointerover", { relatedTarget: null })
+      for (let i = 0; i < 20; i++) pointer(tile, "pointermove", { clientX: 10 + i })
+      // Nothing yet: the pointer may only be passing.
+      expect(themeUi.get().hover).toBeNull()
+      await wait(HOVER_DELAY_MS + 50)
+      await frames()
+      expect(changes).toBe(1)
+      expect(themeUi.get().hover?.id).toBe(STOCK_LOOKS.find((l) => l.name === "Parchment")!.id)
+      expect(diff(pixels(stageCanvas()), drawn)).toBeGreaterThan(0)
+      // No Previewing bar, the draft is untouched and nothing is on trial.
+      expect(all("toolbar", "Look preview")).toHaveLength(0)
+      expect(d()).toBe(before)
+      expect(get("status", /All changes saved/)).toBeTruthy()
+      expect(hints()).toContain("Preview")
+
+      pointer(tile, "pointerout", { relatedTarget: document.body })
+      await frames()
+      expect(changes).toBe(2)
+      expect(diff(pixels(stageCanvas()), drawn)).toBe(0)
+      off()
+    })
+
+    it("previews on keyboard focus, and a click still starts a trial", async () => {
+      const tile = lookTile("Night sky")
+      act(() => tile.focus())
+      await wait(HOVER_DELAY_MS + 50)
+      expect(themeUi.get().hover).not.toBeNull()
+      click(tile)
+      expect(themeUi.get().hover).toBeNull()
+      expect(get("toolbar", "Look preview")).toBeTruthy()
+    })
+
+    it("does nothing when the pointer leaves before the delay", async () => {
+      const tile = lookTile("Bold sans")
+      pointer(tile, "pointerover", { relatedTarget: null })
+      pointer(tile, "pointerout", { relatedTarget: document.body })
+      await wait(HOVER_DELAY_MS + 50)
+      expect(themeUi.get().hover).toBeNull()
+    })
+
+    it("ends the preview when the Looks drawer closes under the pointer", async () => {
+      const tile = lookTile("Parchment")
+      pointer(tile, "pointerover", { relatedTarget: null })
+      await wait(HOVER_DELAY_MS + 50)
+      expect(themeUi.get().hover).not.toBeNull()
+      // The tile unmounts, so no pointerout ever arrives.
+      click(get("button", "Text"))
+      expect(themeUi.get().hover).toBeNull()
+    })
+  })
+
+  it("lists the church's own themes under Your themes", () => {
+    act(() =>
+      useBroadcastStore.setState({
+        themes: [
+          ...BUILTIN_THEMES,
+          { ...BUILTIN_THEMES[1], id: "own-1", name: "Sunday night", builtin: false },
+        ],
+      }),
+    )
+    const looks = get("region", "Looks").textContent ?? ""
+    expect(looks).toContain("Your themes")
+    expect(looks).not.toContain("Made for")
+    expect(lookTile("Sunday night")).toBeTruthy()
+  })
+
+  describe("play transition", () => {
+    const reduce = (on: boolean) => {
+      window.matchMedia = ((q: string) => ({
+        matches: on && q.includes("reduce"),
+        media: q,
+        addEventListener() {},
+        removeEventListener() {},
+        addListener() {},
+        removeListener() {},
+      })) as unknown as typeof window.matchMedia
+    }
+    afterEach(() => {
+      reduce(false)
+      useSettingsStore.setState({ defaultTransition: { ...DEFAULT_SLOW, durationMs: 400 } })
+    })
+    const DEFAULT_SLOW = {
+      type: "fade",
+      durationMs: 1000,
+      easing: "ease-in-out",
+      direction: "up",
+    } as const
+
+    it("runs the output's transition from black on the stage, then gets out of the way", async () => {
+      useSettingsStore.setState({ defaultTransition: DEFAULT_SLOW })
+      const before = d()
+      click(get("button", "Play transition"))
+      const layer = () => document.querySelector<HTMLElement>("[data-testid=play-layer]")
+      expect(layer()).toBeTruthy()
+      await frames()
+      expect(layer()!.hasAttribute("data-on")).toBe(true)
+      // A fade waits for black to leave, so nothing of the theme is in yet.
+      expect(layer()!.querySelectorAll("canvas")).toHaveLength(0)
+      await wait(1100)
+      // Then the output's own frames: the background, drawn by the output's
+      // renderer, and the words, still held back so they come in after it.
+      const canvases = layer()!.querySelectorAll("canvas")
+      expect(canvases).toHaveLength(2)
+      const [bg, words] = canvases
+      const ref = document.createElement("canvas")
+      ref.width = bg.width
+      ref.height = bg.height
+      renderVerse(ref.getContext("2d")!, d(), SAMPLES[0].verse, { scale: 1, layer: "background" })
+      expect(diff(pixels(bg), pixels(ref))).toBe(0)
+      const wordsLayer = words.parentElement!.parentElement!
+      expect(Number(wordsLayer.style.opacity)).toBeLessThan(1)
+      // It takes no clicks and leaves the draft alone.
+      expect(layer()!.className).toContain("pointer-events-none")
+      expect(d()).toBe(before)
+
+      // The theme's own fade: black out, the theme in, the late words and a short hold.
+      expect(playLength(d(), false)).toBe(Math.round(d().transition!.durationMs * 2.45) + 700)
+      expect(layer()).toBeTruthy()
+      await wait(playLength(d(), false) - 1100 + 200)
+      expect(layer()).toBeNull()
+    })
+
+    it("is short and plain with reduced motion", async () => {
+      useSettingsStore.setState({ defaultTransition: DEFAULT_SLOW })
+      expect(playLength(d(), true)).toBeLessThan(playLength(d(), false))
+      reduce(true)
+      click(get("button", "Play transition"))
+      await frames()
+      expect(document.querySelector("[data-testid=play-layer]")).toBeTruthy()
+      await wait(playLength(d(), true) + 100)
+      expect(document.querySelector("[data-testid=play-layer]")).toBeNull()
+    })
+
+    it("stops on Esc", async () => {
+      click(get("button", "Play transition"))
+      await frames()
+      key(slide(), "Escape")
+      expect(document.querySelector("[data-testid=play-layer]")).toBeNull()
+      expect(themeUi.get().play).toBeNull()
+    })
+
+    it("keeps playing when the studio around it re-renders", async () => {
+      click(get("button", "Play transition"))
+      await frames()
+      click(get("button", "Text"))
+      expect(themeUi.get().play).not.toBeNull()
+      expect(document.querySelector("[data-testid=play-layer]")).toBeTruthy()
+    })
+  })
+
+  describe("label", () => {
+    it("adds a label that the stage draws exactly as the output does", async () => {
+      click(get("button", "Text"))
+      click(get("button", "Add a label"))
+      expect(d().label?.text).toBe("Series title")
+      expect(get("toolbar", "Label tools")).toBeTruthy()
+      expect(get("button", "Label")).toBeTruthy()
+      await frames()
+      const stage = stageCanvas()
+      expect(diff(pixels(stage), pixels(outputRender(d(), stage)))).toBe(0)
+      // And the label is really drawn.
+      expect(
+        diff(pixels(stage), pixels(outputRender({ ...d(), label: null }, stage))),
+      ).toBeGreaterThan(0)
+    })
+
+    it("edits, moves, hides and removes the label", () => {
+      click(get("button", "Text"))
+      click(get("button", "Add a label"))
+      typeInto(get("textbox", "Label text") as HTMLInputElement, "Evening service")
+      expect(d().label?.text).toBe("Evening service")
+      // Typing is one undo step.
+      click(get("button", "Undo"))
+      expect(d().label?.text).toBe("Series title")
+
+      const x = d().label!.x
+      const past = themeUi.get().past.length
+      drag(get("button", "Label"), 60, 0)
+      expect(d().label!.x).toBeGreaterThan(x)
+      expect(themeUi.get().past.length).toBe(past + 1)
+
+      click(get("button", "Layers"))
+      click(get("button", "Hide Series title"))
+      expect(d().layers?.label?.hidden).toBe(true)
+
+      act(() => themeUi.set({ sel: "label" }))
+      key(get("button", "Label"), "Delete")
+      expect(d().label).toBeNull()
+    })
+  })
+
+  describe("photo", () => {
+    it("moves inside the frame by double-click and drag, as one undo step", () => {
+      const video = useVideo()
+      act(() => {
+        slide().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))
+      })
+      const mover = get("application", "Move the photo")
+      expect(hints()).toContain("Move the photo inside")
+      const before = d()
+      const past = themeUi.get().past.length
+
+      pointer(mover, "pointerdown", { clientX: 100, clientY: 100 })
+      pointer(window, "pointermove", { clientX: 100, clientY: 140 })
+      // During the drag only the DOM moves: the draft and the undo stack wait.
+      expect(video.style.objectPosition).not.toBe("50% 50%")
+      expect(d()).toBe(before)
+      expect(themeUi.get().past.length).toBe(past)
+      pointer(window, "pointermove", { clientX: 100, clientY: 160 })
+      pointer(window, "pointerup", { clientX: 100, clientY: 160 })
+
+      // Dragging down shows more of the top.
+      expect(d().background.focus?.y).toBeLessThan(0.5)
+      expect(d().background.focus?.x).toBe(0.5)
+      expect(themeUi.get().past.length).toBe(past + 1)
+      expect(video.style.objectPosition).toBe(
+        `50% ${Math.round(d().background.focus!.y * 1000) / 10}%`,
+      )
+
+      click(get("button", "Undo"))
+      expect(d().background.focus ?? null).toBeNull()
+
+      key(mover, "Escape")
+      expect(all("application", "Move the photo")).toHaveLength(0)
+    })
+
+    it("puts the photo back when Esc cancels a drag", () => {
+      const video = useVideo()
+      act(() => {
+        slide().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))
+      })
+      const before = d()
+      pointer(get("application", "Move the photo"), "pointerdown", { clientX: 100, clientY: 100 })
+      pointer(window, "pointermove", { clientX: 100, clientY: 160 })
+      expect(video.style.objectPosition).not.toBe("50% 50%")
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }))
+      })
+      expect(video.style.objectPosition).toBe("50% 50%")
+      expect(d()).toBe(before)
+    })
+
+    it("uses a filter the output draws the same way", () => {
+      const video = useVideo()
+      pointer(slide(), "pointerdown")
+      click(get("button", "Filters"))
+      expect(get("complementary", "Filters")).toBeTruthy()
+      click(get("button", "Mono"))
+      expect(d().background.filter).toEqual({ type: "mono", strength: 100 })
+      // The stage video is the output's own video component. A filter puts it
+      // in a size container, so it is a new element.
+      const filtered = document.querySelector<HTMLVideoElement>("[data-theme-video]")!
+      expect(video.isConnected).toBe(false)
+      expect(filtered.style.filter).toContain(filterCss("mono", 100))
+
+      const thumb = get("slider", "Strength")
+      act(() => thumb.focus())
+      key(thumb, "ArrowLeft")
+      expect(d().background.filter?.strength).toBe(99)
+      // Each key press is one undo step, as on every Studio slider.
+      click(get("button", "Undo"))
+      expect(d().background.filter?.strength).toBe(100)
+
+      click(get("button", "Original"))
+      expect(d().background.filter ?? null).toBeNull()
+    })
+  })
+
+  it("resizes the logo from a corner, keeping its shape with Shift", async () => {
+    picked.image = PHOTO
+    click(get("button", "Text"))
+    await act(async () => {
+      get("button", "Add the logo").click()
+      await Promise.resolve()
+    })
+    expect(themeUi.get().sel).toBe("logo")
+    expect(hints()).toContain("Keep its shape")
+    const logo = () => d().overlays!.find((o) => o.type === "image" && o.role === "logo")!
+    const start = { ...logo() }
+    const ratio = start.w / start.h
+    const past = themeUi.get().past.length
+
+    drag(document.querySelector("[data-handle=se]")!, 80, 10, { shiftKey: true })
+    expect(logo().w).toBeGreaterThan(start.w)
+    expect(logo().w / logo().h).toBeCloseTo(ratio, 1)
+    // The opposite corner stays put, and it is one undo step.
+    expect(logo().x).toBe(start.x)
+    expect(logo().y).toBe(start.y)
+    expect(themeUi.get().past.length).toBe(past + 1)
+
+    click(get("button", "Undo"))
+    drag(document.querySelector("[data-handle=se]")!, 80, 10)
+    expect(logo().w / logo().h).not.toBeCloseTo(ratio, 1)
+  })
+
+  it("leaves Song themes to their designer, loaded on demand", async () => {
     act(() => bs().setDesignerTab("song"))
     expect(all("dialog", "Scripture theme studio")).toHaveLength(0)
+    // The classic designer is its own chunk, so it arrives a moment later.
+    await act(async () => {
+      await import("@/components/broadcast/classic-theme-designer")
+    })
+    await settle()
     expect(get("dialog", "Theme Designer")).toBeTruthy()
   })
 })

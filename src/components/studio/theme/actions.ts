@@ -6,12 +6,24 @@
 import type {
   BroadcastTheme,
   ThemeBackgroundAdjust,
+  ThemeBackgroundFilter,
+  ThemeBackgroundFocus,
   ThemeImageOverlay,
+  ThemeLabel,
   ThemeLayerState,
 } from "@/types/broadcast"
+import type { TransitionSpec } from "@/types/transition"
 import { useBroadcastStore } from "@/stores"
+import { useSettingsStore } from "@/stores/settings-store"
 import { brandKit, isKitEmpty, useBrandStore } from "@/stores/brand-store"
 import { NO_ADJUST } from "@/lib/background-adjust"
+import {
+  animatePresenceMode,
+  FOREGROUND_DELAY_RATIO,
+  reduceMotionSpec,
+  resolveTransition,
+  transitionDurationSeconds,
+} from "@/lib/transition"
 import { measureReadability } from "@/lib/readability"
 import { ensureThemeImages } from "@/lib/theme-images"
 import { pickThemeBackgroundImage } from "@/lib/theme-designer-files"
@@ -33,6 +45,11 @@ export function draft(): BroadcastTheme | null {
 /** The theme the canvas shows: the look on trial, or the draft. */
 export function shown(): BroadcastTheme | null {
   return themeUi.get().trial?.theme ?? draft()
+}
+
+/** What the stage canvas draws: a hovered look, else the look on trial, else the draft. */
+export function onStage(): BroadcastTheme | null {
+  return themeUi.get().hover?.theme ?? shown()
 }
 
 /** Take one undo step before a change. */
@@ -168,18 +185,64 @@ export async function pickPhoto(): Promise<string | null> {
   return src
 }
 
-/** Use a photo as the background, keeping its fit and adjustments. */
+/** Use a photo as the background, keeping its fit, filter and adjustments. A new photo starts centred. */
 export function setPhoto(url: string) {
   edit((t) => ({
     ...t,
     background: {
       ...t.background,
       type: "image",
+      focus: null,
       image: t.background.image
         ? { ...t.background.image, url }
         : { url, fit: "cover", blur: 0, brightness: 100, tint: null },
     },
   }))
+}
+
+/** Put a filter preset on the photo or video. "none" takes it off. */
+export function setFilter(filter: ThemeBackgroundFilter | null, record = true): void {
+  setBackground({ filter: filter && filter.type !== "none" ? filter : null }, record)
+}
+
+/** Where the photo sits in the frame. Null centres it. */
+export function setFocus(focus: ThemeBackgroundFocus | null): void {
+  const f = focus && { x: clamp01(focus.x), y: clamp01(focus.y) }
+  setBackground({ focus: f && f.x === 0.5 && f.y === 0.5 ? null : f })
+}
+
+function clamp01(n: number): number {
+  return Math.round(Math.min(1, Math.max(0, n)) * 1000) / 1000
+}
+
+// Label
+
+/** A new label sits at the top left, inside the screen edge guide. */
+export function newLabel(t: BroadcastTheme): ThemeLabel {
+  return {
+    text: "Series title",
+    fontFamily: t.reference.fontFamily,
+    fontSize: 40,
+    fontWeight: 600,
+    color: t.reference.color,
+    x: Math.round(t.resolution.width * 0.05) + 16,
+    y: Math.round(t.resolution.height * 0.05) + 16,
+  }
+}
+
+/** Adds the label, or picks it when the theme has one. */
+export function addLabel(): void {
+  if (!draft()?.label) edit((t) => ({ ...t, label: newLabel(t) }))
+  themeUi.set({ sel: "label" })
+}
+
+export function setLabel(patch: Partial<ThemeLabel>, record = true): void {
+  edit((t) => (t.label ? { ...t, label: { ...t.label, ...patch } } : t), record)
+}
+
+export function removeLabel(): void {
+  edit((t) => ({ ...t, label: null }))
+  if (themeUi.get().sel === "label") themeUi.set({ sel: null })
 }
 
 // Logo
@@ -237,7 +300,38 @@ export function removeOverlay(id: string): void {
 export function tryLook(look: Look): void {
   const d = draft()
   if (!d) return
-  themeUi.set({ trial: { id: look.id, name: look.name, theme: applyLook(d, look.source) } })
+  cancelHover()
+  themeUi.set({
+    trial: { id: look.id, name: look.name, theme: applyLook(d, look.source) },
+    hover: null,
+  })
+}
+
+/** How long the pointer or focus rests on a look before the stage shows it. */
+export const HOVER_DELAY_MS = 250
+
+let hoverTimer: ReturnType<typeof setTimeout> | null = null
+
+function cancelHover() {
+  if (hoverTimer) clearTimeout(hoverTimer)
+  hoverTimer = null
+}
+
+/** Show a look on the stage after a short rest. No bar, and the draft stays as it is. */
+export function hoverLook(look: Look): void {
+  cancelHover()
+  hoverTimer = setTimeout(() => {
+    hoverTimer = null
+    const d = draft()
+    if (d) themeUi.set({ hover: { id: look.id, theme: applyLook(d, look.source) } })
+  }, HOVER_DELAY_MS)
+}
+
+/** Stop showing a hovered look. With an id, only that look. */
+export function unhoverLook(id?: string): void {
+  cancelHover()
+  const h = themeUi.get().hover
+  if (h && (id === undefined || h.id === id)) themeUi.set({ hover: null })
 }
 
 /** Keep the look on trial as one undo step. */
@@ -250,6 +344,70 @@ export function keepLook(): void {
 
 export function leaveLook(): void {
   if (themeUi.get().trial) themeUi.set({ trial: null })
+}
+
+// Play transition
+
+/** Time after the transition before the stage goes back to the editor. */
+const PLAY_HOLD_MS = 700
+
+let playTimer: ReturnType<typeof setTimeout> | null = null
+let playRuns = 0
+
+function reducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+  )
+}
+
+/** The transition this theme airs with, the same way the output resolves it. */
+export function playSpec(t: BroadcastTheme): TransitionSpec {
+  return resolveTransition({
+    theme: t.transition,
+    global: useSettingsStore.getState().defaultTransition,
+  })
+}
+
+/**
+ * How long a run lasts: the background, the words that start a little later,
+ * any line by line reveal, then a short hold. A fade waits for black to leave
+ * before the theme comes in, so it takes twice as long.
+ */
+export function playLength(t: BroadcastTheme, reduced = reducedMotion()): number {
+  const spec = reduced ? reduceMotionSpec(playSpec(t)) : playSpec(t)
+  const s = transitionDurationSeconds(spec)
+  const legs = animatePresenceMode(spec) === "wait" ? 2 : 1
+  const late = reduced ? 0 : s * FOREGROUND_DELAY_RATIO
+  const reveal =
+    !reduced && (t.textReveal?.unit ?? "none") !== "none" ? (t.textReveal?.durationMs ?? 0) : 0
+  return Math.round((s * legs + late) * 1000 + reveal + PLAY_HOLD_MS)
+}
+
+/** Run the theme's transition on the stage, from black to the sample on show. */
+export function playTransition(): void {
+  const t = onStage()
+  if (!t) return
+  stopPlay()
+  const { sample } = themeUi.get()
+  playRuns += 1
+  themeUi.set({
+    play: { id: playRuns, theme: t, verse: (SAMPLES[sample] ?? SAMPLES[0]).verse, on: false },
+  })
+}
+
+/** The stage calls this once the black frame is on screen, so the change animates. */
+export function startPlay(): void {
+  const run = themeUi.get().play
+  if (!run || run.on) return
+  themeUi.set({ play: { ...run, on: true } })
+  playTimer = setTimeout(stopPlay, playLength(run.theme))
+}
+
+export function stopPlay(): void {
+  if (playTimer) clearTimeout(playTimer)
+  playTimer = null
+  if (themeUi.get().play) themeUi.set({ play: null })
 }
 
 // Saving

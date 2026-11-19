@@ -1,17 +1,28 @@
 /**
  * The Theme Studio stage: a sample verse drawn by the output's renderer, with
- * pick boxes over the verse, the reference and the logo. The canvas redraws
- * from store subscriptions, so drags and sliders never re-render React here.
+ * pick boxes over the verse, the reference, the label and the logo. The canvas
+ * redraws from store subscriptions, so drags and sliders never re-render React
+ * here.
  */
 import { useCallback, useState, type PointerEvent as ReactPointerEvent } from "react"
-import type { BroadcastTheme } from "@/types/broadcast"
+import type { BroadcastTheme, ThemeBackgroundFocus } from "@/types/broadcast"
 import { useBroadcastStore } from "@/stores"
-import { isLayerHidden, renderVerse, type VerseLayoutMetrics } from "@/lib/verse-renderer"
+import {
+  isLayerHidden,
+  labelRect,
+  renderVerse,
+  type VerseLayoutMetrics,
+  type VerseLayoutRect,
+} from "@/lib/verse-renderer"
+import { focusOf, objectPosition, placePicture } from "@/lib/background-adjust"
 import { ensureThemeImages } from "@/lib/theme-images"
 import { cn } from "@/lib/utils"
 import { ThemeVideoBackground } from "@/components/broadcast/theme-video-background"
+import { BlackFrame, LayeredTransition } from "@/components/broadcast/transition-compositor"
+import { verseFrames } from "@/components/broadcast/verse-frames"
 import { StudioContextMenu, type MenuSpec } from "../shell"
 import { track } from "../gesture"
+import { resizeBox, type Handle } from "../geometry"
 import { SAMPLES } from "./samples"
 import { themeUi, useThemeUi, type ThemeTarget } from "./studio-ui"
 import { loadThemeFonts } from "./fonts"
@@ -19,10 +30,15 @@ import {
   draft,
   edit,
   logoOf,
+  onStage,
+  playSpec,
+  removeLabel,
   removeOverlay,
+  setFocus,
+  setLabel,
   setLayer,
   setLayout,
-  shown,
+  startPlay,
   step,
   updateOverlay,
 } from "./actions"
@@ -33,23 +49,37 @@ const PAD = 32
 const ROLE_NAMES: Record<string, string> = {
   verse: "Verse text",
   reference: "Reference",
+  label: "Label",
   logo: "Logo",
 }
+
+type HitId = "verse" | "reference" | "label" | "logo"
 
 /** Images the stage has loaded. */
 const stageImages = new Map<string, HTMLImageElement>()
 
 /** Pick box nodes, placed after each draw. */
 const hits = new Map<string, HTMLElement>()
-let lastPlacement: { metrics: VerseLayoutMetrics | null; theme: BroadcastTheme; k: number } | null =
-  null
+let lastPlacement: {
+  metrics: VerseLayoutMetrics | null
+  theme: BroadcastTheme
+  k: number
+  label: VerseLayoutRect | null
+} | null = null
+
+/** Redraws the stage canvas. Set while the canvas is mounted. */
+let redrawStage: (() => void) | null = null
+
+/** The photo position while it is being dragged. Only the canvas and the video see it. */
+let focusDrag: ThemeBackgroundFocus | null = null
 
 function placeHits() {
   if (!lastPlacement) return
   const { metrics, theme, k } = lastPlacement
-  const boxes: Record<string, { x: number; y: number; width: number; height: number } | null> = {
+  const boxes: Record<string, VerseLayoutRect | null> = {
     verse: isLayerHidden(theme, "verse") ? null : (metrics?.verseRect ?? null),
     reference: isLayerHidden(theme, "reference") ? null : (metrics?.referenceRect ?? null),
+    label: isLayerHidden(theme, "label") ? null : lastPlacement.label,
   }
   const logo = logoOf(theme)
   boxes.logo =
@@ -70,9 +100,16 @@ function placeHits() {
   }
 }
 
-/** The theme with its photo adjustments off, for the Before side of Compare. */
+/** The theme with its photo adjustments and filter off, for the Before side of Compare. */
 function before(t: BroadcastTheme): BroadcastTheme {
-  return { ...t, background: { ...t.background, adjust: null } }
+  return { ...t, background: { ...t.background, adjust: null, filter: null } }
+}
+
+/** The label's box on the stage, in stage pixels. */
+function stageLabelRect(ctx: CanvasRenderingContext2D, t: BroadcastTheme, k: number) {
+  const l = t.label
+  if (!l?.text) return null
+  return labelRect(ctx, { ...l, fontSize: l.fontSize * k, x: l.x * k, y: l.y * k })
 }
 
 /** The canvas. Its ref callback owns the store subscriptions that redraw it. */
@@ -86,7 +123,11 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
       const draw = () => {
         frame = 0
         if (!alive) return
-        const theme = shown()
+        const onTop = onStage()
+        const theme =
+          onTop && focusDrag
+            ? { ...onTop, background: { ...onTop.background, focus: focusDrag } }
+            : onTop
         const ctx = canvas.getContext("2d")
         if (!theme || !ctx) return
         const ui = themeUi.get()
@@ -111,14 +152,15 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
           handle.style.display = comparing ? "" : "none"
           handle.style.left = `${ui.compareAt * 100}%`
         }
-        lastPlacement = { metrics, theme, k }
+        lastPlacement = { metrics, theme, k, label: stageLabelRect(ctx, theme, k) }
         placeHits()
       }
       const redraw = () => {
         if (!frame) frame = requestAnimationFrame(draw)
       }
+      redrawStage = redraw
       const prime = () => {
-        const t = shown()
+        const t = onStage()
         if (!t) return
         ensureThemeImages(t, stageImages, redraw)
         void loadThemeFonts(t).then(redraw)
@@ -133,16 +175,18 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
       const unsubUi = useThemeUi.subscribe((s, prev) => {
         if (
           s.trial === prev.trial &&
+          s.hover === prev.hover &&
           s.sample === prev.sample &&
           s.compare === prev.compare &&
           s.compareAt === prev.compareAt
         )
           return
-        if (s.trial !== prev.trial) prime()
+        if (s.trial !== prev.trial || s.hover !== prev.hover) prime()
         redraw()
       })
       return () => {
         alive = false
+        if (redrawStage === redraw) redrawStage = null
         if (frame) cancelAnimationFrame(frame)
         unsubDraft()
         unsubUi()
@@ -163,7 +207,7 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
 
 /** The video behind the canvas, for a video background. */
 function StageVideo() {
-  const theme = useThemeUi((s) => s.trial?.theme) ?? null
+  const theme = useThemeUi((s) => s.hover?.theme ?? s.trial?.theme) ?? null
   const draftTheme = useBroadcastStore((s) => s.draftTheme)
   const t = theme ?? draftTheme
   if (!t || t.background.type !== "video") return null
@@ -205,6 +249,8 @@ function menuFor(id: ThemeTarget): MenuSpec {
       ...common,
     ]
   }
+  if (id === "label")
+    return [...common, { label: "Remove label", hint: "Del", onSelect: removeLabel }]
   const logo = logoOf(t)
   if (!logo) return common
   return [
@@ -219,19 +265,40 @@ function menuFor(id: ThemeTarget): MenuSpec {
   ]
 }
 
-/** Move the words or the logo by dragging its pick box. */
+/** Where a pick box's item sits, and how to move it there. */
+function mover(t: BroadcastTheme, id: string) {
+  const logo = id === "logo" ? logoOf(t) : null
+  if (logo)
+    return {
+      layer: logo.id,
+      at: { x: logo.x, y: logo.y },
+      set: (x: number, y: number, record: boolean) => updateOverlay(logo.id, { x, y }, record),
+    }
+  if (id === "label" && t.label)
+    return {
+      layer: "label",
+      at: { x: t.label.x, y: t.label.y },
+      set: (x: number, y: number, record: boolean) => setLabel({ x, y }, record),
+    }
+  return {
+    layer: id,
+    at: { x: t.layout.offsetX, y: t.layout.offsetY },
+    set: (x: number, y: number, record: boolean) => setLayout({ offsetX: x, offsetY: y }, record),
+  }
+}
+
+/** Move the words, the label or the logo by dragging its pick box. */
 function startMove(e: ReactPointerEvent<HTMLElement>, id: string, k: number) {
   if (e.button !== 0) return
   e.stopPropagation()
   themeUi.set({ sel: id })
   const t = draft()
   if (!t) return
-  const logo = id === "logo" ? logoOf(t) : null
-  const layerId = logo ? logo.id : id
-  if (t.layers?.[layerId]?.locked) return
+  const m = mover(t, id)
+  if (t.layers?.[m.layer]?.locked) return
   const x0 = e.clientX
   const y0 = e.clientY
-  const start = logo ? { x: logo.x, y: logo.y } : { x: t.layout.offsetX, y: t.layout.offsetY }
+  const start = m.at
   let moved = false
   track(
     e.pointerId,
@@ -241,22 +308,59 @@ function startMove(e: ReactPointerEvent<HTMLElement>, id: string, k: number) {
       if (!moved && Math.hypot(dx * k, dy * k) < 3) return
       if (!moved) step()
       moved = true
-      const x = Math.round(start.x + dx)
-      const y = Math.round(start.y + dy)
-      if (logo) updateOverlay(logo.id, { x, y }, false)
-      else setLayout({ offsetX: x, offsetY: y }, false)
+      m.set(Math.round(start.x + dx), Math.round(start.y + dy), false)
     },
     (end) => {
       // Esc puts it back where it was.
-      if (!end && moved) {
-        if (logo) updateOverlay(logo.id, { x: start.x, y: start.y }, false)
-        else setLayout({ offsetX: start.x, offsetY: start.y }, false)
-      }
+      if (!end && moved) m.set(start.x, start.y, false)
     },
   )
 }
 
-/** Arrow keys nudge the picked words or logo. Del removes the logo or the photo. */
+/**
+ * Resize the logo from a corner. Shift keeps its shape. The shared geometry
+ * keeps the opposite corner still.
+ */
+function startLogoResize(e: ReactPointerEvent<HTMLElement>, handle: Handle, k: number) {
+  if (e.button !== 0) return
+  e.stopPropagation()
+  e.preventDefault()
+  const t = draft()
+  const logo = logoOf(t)
+  if (!t || !logo || t.layers?.[logo.id]?.locked) return
+  const start = { x: logo.x, y: logo.y, w: logo.w, h: logo.h }
+  const x0 = e.clientX
+  const y0 = e.clientY
+  let moved = false
+  track(
+    e.pointerId,
+    (ev) => {
+      const dx = (ev.clientX - x0) / k
+      const dy = (ev.clientY - y0) / k
+      if (!moved && Math.hypot(dx * k, dy * k) < 3) return
+      if (!moved) step()
+      moved = true
+      const b = resizeBox(start, handle, dx, dy, { keepAspect: ev.shiftKey, min: 24 })
+      updateOverlay(
+        logo.id,
+        { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.w), h: Math.round(b.h) },
+        false,
+      )
+    },
+    (end) => {
+      if (!end && moved) updateOverlay(logo.id, start, false)
+    },
+  )
+}
+
+const CORNER_HANDLES: { id: Handle; cls: string }[] = [
+  { id: "nw", cls: "-top-1.5 -left-1.5 cursor-nwse-resize" },
+  { id: "ne", cls: "-top-1.5 -right-1.5 cursor-nesw-resize" },
+  { id: "sw", cls: "-bottom-1.5 -left-1.5 cursor-nesw-resize" },
+  { id: "se", cls: "-right-1.5 -bottom-1.5 cursor-nwse-resize" },
+]
+
+/** Arrow keys nudge the picked words, label or logo. Del removes the label or the logo. */
 function onHitKey(e: React.KeyboardEvent<HTMLElement>, id: string) {
   const t = draft()
   if (!t) return
@@ -265,6 +369,9 @@ function onHitKey(e: React.KeyboardEvent<HTMLElement>, id: string) {
     if (logo) {
       e.preventDefault()
       removeOverlay(logo.id)
+    } else if (id === "label") {
+      e.preventDefault()
+      removeLabel()
     }
     return
   }
@@ -277,13 +384,13 @@ function onHitKey(e: React.KeyboardEvent<HTMLElement>, id: string) {
   const d = dir[e.key]
   if (!d) return
   e.preventDefault()
-  if (t.layers?.[logo ? logo.id : id]?.locked) return
+  const m = mover(t, id)
+  if (t.layers?.[m.layer]?.locked) return
   const n = e.shiftKey ? 10 : 1
-  if (logo) updateOverlay(logo.id, { x: logo.x + d[0] * n, y: logo.y + d[1] * n })
-  else setLayout({ offsetX: t.layout.offsetX + d[0] * n, offsetY: t.layout.offsetY + d[1] * n })
+  m.set(m.at.x + d[0] * n, m.at.y + d[1] * n, true)
 }
 
-function HitBox({ id, k }: { id: "verse" | "reference" | "logo"; k: number }) {
+function HitBox({ id, k }: { id: HitId; k: number }) {
   const on = useThemeUi((s) => s.sel === id)
   const previewing = useThemeUi((s) => !!s.trial)
   const ref = useCallback(
@@ -323,15 +430,187 @@ function HitBox({ id, k }: { id: "verse" | "reference" | "logo"; k: number }) {
             {ROLE_NAMES[id]}
           </span>
         )}
+        {on &&
+          id === "logo" &&
+          CORNER_HANDLES.map((h) => (
+            <span
+              key={h.id}
+              aria-hidden
+              data-handle={h.id}
+              onPointerDown={(e) => startLogoResize(e, h.id, k)}
+              className={cn("absolute size-3 rounded-full border border-ink bg-chalk", h.cls)}
+            />
+          ))}
       </button>
     </StudioContextMenu>
   )
 }
 
+/** True when a pointer event started on a pick box or another control on the slide. */
+function onControl(e: { target: EventTarget }): boolean {
+  return !!(e.target as HTMLElement).closest("button, [data-compare-handle]")
+}
+
 /** Click on the slide away from the words picks the background. */
 function pickBackground(e: ReactPointerEvent<HTMLDivElement>) {
-  if (e.button !== 0 || e.target !== e.currentTarget) return
+  if (e.button !== 0 || onControl(e)) return
   themeUi.set({ sel: "background" })
+}
+
+/** Double-click on the photo or video gets it ready to move inside the frame. */
+function startMovePhoto(e: React.MouseEvent<HTMLDivElement>) {
+  if (onControl(e) || themeUi.get().trial) return
+  const type = draft()?.background.type
+  if (type !== "image" && type !== "video") return
+  themeUi.set({ sel: "background", movePhoto: true, panel: null, compare: false })
+}
+
+/** The picture's own size, from the loaded photo or the playing video. */
+function pictureSize(t: BroadcastTheme, page: HTMLElement): { w: number; h: number } | null {
+  const bg = t.background
+  if (bg.type === "image" && bg.image) {
+    const img = stageImages.get(bg.image.url)
+    return img?.naturalWidth ? { w: img.naturalWidth, h: img.naturalHeight } : null
+  }
+  if (bg.type === "video") {
+    const v = page.querySelector<HTMLVideoElement>("[data-theme-video]")
+    return v?.videoWidth ? { w: v.videoWidth, h: v.videoHeight } : null
+  }
+  return null
+}
+
+function fitOf(t: BroadcastTheme): "cover" | "contain" | "stretch" {
+  return (
+    (t.background.type === "video" ? t.background.video?.fit : t.background.image?.fit) ?? "cover"
+  )
+}
+
+const clamp01 = (n: number) => Math.min(1, Math.max(0, n))
+
+/**
+ * Drag the photo inside the frame. The canvas and the video follow the
+ * pointer without touching the store. Letting go saves the spot as one undo
+ * step; Esc puts it back.
+ */
+function startPhotoDrag(e: ReactPointerEvent<HTMLElement>, k: number) {
+  if (e.button !== 0) return
+  e.preventDefault()
+  e.stopPropagation()
+  const page = e.currentTarget.parentElement
+  const t = draft()
+  if (!t || !page || t.layers?.background?.locked) return
+  const size = pictureSize(t, page)
+  if (!size) return
+  const { width: W, height: H } = t.resolution
+  const at = placePicture(size.w, size.h, W, H, fitOf(t))
+  // How far the picture can travel on each axis. Zero means it fits exactly.
+  const spanX = W - at.w
+  const spanY = H - at.h
+  const f0 = focusOf(t)
+  const video = page.querySelector<HTMLVideoElement>("[data-theme-video]")
+  const x0 = e.clientX
+  const y0 = e.clientY
+  let moved = false
+  track(
+    e.pointerId,
+    (ev) => {
+      const dx = (ev.clientX - x0) / k
+      const dy = (ev.clientY - y0) / k
+      if (!moved && Math.hypot(dx * k, dy * k) < 2) return
+      moved = true
+      focusDrag = {
+        x: Math.abs(spanX) > 0.5 ? clamp01(f0.x + dx / spanX) : f0.x,
+        y: Math.abs(spanY) > 0.5 ? clamp01(f0.y + dy / spanY) : f0.y,
+      }
+      if (video) video.style.objectPosition = objectPosition(focusDrag)
+      redrawStage?.()
+    },
+    (end) => {
+      const f = focusDrag
+      focusDrag = null
+      if (end && moved && f) setFocus(f)
+      else {
+        if (video) video.style.objectPosition = objectPosition(f0)
+        redrawStage?.()
+      }
+    },
+  )
+}
+
+/** Arrow keys nudge the photo while it is ready to move. */
+function onPhotoKey(e: React.KeyboardEvent<HTMLElement>) {
+  const dir: Record<string, [number, number]> = {
+    ArrowLeft: [-1, 0],
+    ArrowRight: [1, 0],
+    ArrowUp: [0, -1],
+    ArrowDown: [0, 1],
+  }
+  const d = dir[e.key]
+  const t = draft()
+  if (!d || !t) return
+  e.preventDefault()
+  const f = focusOf(t)
+  const n = e.shiftKey ? 0.1 : 0.01
+  // Arrows move the picture, so the visible part slides the other way.
+  setFocus({ x: f.x - d[0] * n, y: f.y - d[1] * n })
+}
+
+/** Covers the slide while the photo is ready to move. */
+function PhotoMover({ k }: { k: number }) {
+  const on = useThemeUi((s) => s.movePhoto)
+  const focusRef = useCallback((node: HTMLDivElement | null) => {
+    node?.focus()
+  }, [])
+  if (!on) return null
+  return (
+    <div
+      ref={focusRef}
+      role="application"
+      aria-label="Move the photo"
+      aria-roledescription="Photo position"
+      tabIndex={0}
+      onPointerDown={(e) => startPhotoDrag(e, k)}
+      onKeyDown={onPhotoKey}
+      className="absolute inset-0 z-10 cursor-grab ring-2 ring-action ring-inset outline-none focus-visible:shadow-focus active:cursor-grabbing"
+    />
+  )
+}
+
+/**
+ * The Play transition run: black, then the theme coming in with the output's
+ * own layers and transition. The words layer starts out empty rather than
+ * absent, so it animates in after the background the way a verse does on
+ * air. It sits over the slide and takes no pointer.
+ */
+function PlayLayer() {
+  const run = useThemeUi((s) => s.play)
+  // Mounted on black; the next frame brings the theme in, so the change animates.
+  const ref = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return
+    const id = requestAnimationFrame(startPlay)
+    return () => cancelAnimationFrame(id)
+  }, [])
+  if (!run) return null
+  const spec = playSpec(run.theme)
+  const frames = run.on ? verseFrames(run.theme, run.verse, spec) : null
+  return (
+    <div
+      key={run.id}
+      ref={ref}
+      aria-hidden
+      data-testid="play-layer"
+      data-on={run.on ? "" : undefined}
+      className="pointer-events-none absolute inset-0 z-20 overflow-hidden bg-black"
+    >
+      <LayeredTransition
+        transition={spec}
+        backgroundKey={run.on ? "play:bg" : "play:black"}
+        background={frames?.background ?? <BlackFrame />}
+        foregroundKey={run.on ? "play:fg" : "play:empty"}
+        foreground={frames?.foreground ?? <span />}
+      />
+    </div>
+  )
 }
 
 function PageKeys(e: React.KeyboardEvent<HTMLDivElement>) {
@@ -342,7 +621,14 @@ function PageKeys(e: React.KeyboardEvent<HTMLDivElement>) {
     e.preventDefault()
     edit((th) => ({
       ...th,
-      background: { ...th.background, type: "solid", image: null, adjust: null },
+      background: {
+        ...th.background,
+        type: "solid",
+        image: null,
+        adjust: null,
+        filter: null,
+        focus: null,
+      },
     }))
   }
 }
@@ -352,6 +638,7 @@ export function ThemeStage() {
   const edgeGuide = useThemeUi((s) => s.edgeGuide)
   const bgPicked = useThemeUi((s) => s.sel === "background")
   const hasLogo = useBroadcastStore((s) => !!logoOf(s.draftTheme))
+  const hasLabel = useBroadcastStore((s) => !!s.draftTheme?.label?.text)
   const resW = useBroadcastStore((s) => s.draftTheme?.resolution.width ?? 1920)
   const resH = useBroadcastStore((s) => s.draftTheme?.resolution.height ?? 1080)
   const [size, setSize] = useState({ w: 0, h: 0 })
@@ -415,6 +702,7 @@ export function ThemeStage() {
             aria-label="Slide"
             tabIndex={0}
             onPointerDown={pickBackground}
+            onDoubleClick={startMovePhoto}
             onKeyDown={PageKeys}
             className={cn(
               "relative shrink-0 overflow-hidden rounded-[4px] bg-black outline-none focus-visible:shadow-focus",
@@ -448,7 +736,10 @@ export function ThemeStage() {
             </span>
             <HitBox id="verse" k={k} />
             <HitBox id="reference" k={k} />
+            {hasLabel && <HitBox id="label" k={k} />}
             {hasLogo && <HitBox id="logo" k={k} />}
+            <PhotoMover k={k} />
+            <PlayLayer />
           </div>
         )}
       </div>

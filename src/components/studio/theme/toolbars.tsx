@@ -10,6 +10,7 @@ import {
   ItalicIcon,
   MoveIcon,
   RefreshCwIcon,
+  WandSparklesIcon,
   SlidersHorizontalIcon,
   SparklesIcon,
   SplitIcon,
@@ -40,7 +41,10 @@ import {
   leaveLook,
   logoOf,
   pickPhoto,
+  removeLabel,
   removeOverlay,
+  setFocus,
+  setLabel,
   setPhoto,
   setLayer,
   setLayout,
@@ -280,6 +284,16 @@ function BackgroundBar() {
         {type === "image" ? "Replace" : "Add a photo"}
       </ToolButton>
       <ToolButton
+        label="Filters"
+        icon={WandSparklesIcon}
+        tip={picture ? "Filters" : "Filters work on a photo or video"}
+        disabled={!picture}
+        pressed={panel === "filters"}
+        onClick={() => themeUi.togglePanel("filters")}
+      >
+        Filters
+      </ToolButton>
+      <ToolButton
         label="Adjust"
         icon={SlidersHorizontalIcon}
         tip={picture ? "Adjust photo" : "Adjust works on a photo or video"}
@@ -289,6 +303,25 @@ function BackgroundBar() {
       >
         Adjust
       </ToolButton>
+      <StudioMenu
+        onOpenChange={menuOpen}
+        trigger={
+          <ToolButton
+            label="Position"
+            tip={picture ? "Photo position" : "Position works on a photo or video"}
+            icon={MoveIcon}
+            disabled={!picture}
+          />
+        }
+        spec={[
+          {
+            label: "Move the photo",
+            hint: "Double-click",
+            onSelect: () => themeUi.set({ movePhoto: true, panel: null, compare: false }),
+          },
+          { label: "Centre the photo", onSelect: () => setFocus(null) },
+        ]}
+      />
       <ToolButton
         label="Compare"
         icon={SplitIcon}
@@ -311,7 +344,14 @@ function BackgroundBar() {
                   onSelect: () =>
                     edit((t) => ({
                       ...t,
-                      background: { ...t.background, type: "solid", image: null, adjust: null },
+                      background: {
+                        ...t.background,
+                        type: "solid",
+                        image: null,
+                        adjust: null,
+                        filter: null,
+                        focus: null,
+                      },
                     })),
                 },
               ]
@@ -411,6 +451,77 @@ function LogoBar() {
   )
 }
 
+function LabelBar() {
+  const label = useBroadcastStore((s) => s.draftTheme?.label)
+  if (!label) return null
+  return (
+    <FloatingBar label="Label tools">
+      <input
+        aria-label="Label text"
+        value={label.text}
+        maxLength={120}
+        onFocus={step}
+        onChange={(e) => setLabel({ text: e.target.value }, false)}
+        className="h-10 w-48 rounded-full border border-control-line bg-inset px-4 text-[14px] text-text outline-none focus-visible:shadow-focus"
+      />
+      <Stepper
+        label="Label size"
+        value={label.fontSize}
+        step={2}
+        min={12}
+        max={160}
+        onChange={(fontSize) => setLabel({ fontSize })}
+      />
+      <span className="px-1 text-[13px] text-text-3" aria-hidden>
+        pt
+      </span>
+      <BarDivider />
+      <ColourButton
+        label="Label colour"
+        value={label.color}
+        onChange={colourEdit((color) => setLabel({ color }, false))}
+      />
+      <ToolButton
+        label="Bold"
+        icon={BoldIcon}
+        pressed={label.fontWeight >= 600}
+        onClick={() => setLabel({ fontWeight: label.fontWeight >= 600 ? 400 : 600 })}
+      />
+      <StudioMenu
+        onOpenChange={menuOpen}
+        trigger={<ToolButton label="Position" icon={MoveIcon} />}
+        spec={() => {
+          const t = draft()
+          if (!t) return []
+          const inset = (n: number) => Math.round(n * 0.05) + 16
+          return [
+            {
+              label: "Top left",
+              onSelect: () =>
+                setLabel({ x: inset(t.resolution.width), y: inset(t.resolution.height) }),
+            },
+            {
+              label: "Bottom left",
+              onSelect: () =>
+                setLabel({
+                  x: inset(t.resolution.width),
+                  y:
+                    t.resolution.height -
+                    inset(t.resolution.height) -
+                    Math.round(label.fontSize * 1.25),
+                }),
+            },
+          ]
+        }}
+      />
+      <LayerMenu
+        layer="label"
+        extra={[{ label: "Remove label", hint: "Del", onSelect: removeLabel }]}
+      />
+    </FloatingBar>
+  )
+}
+
 function ShadeBar() {
   const box = useBroadcastStore((s) => s.draftTheme?.textBox)
   if (!box) return null
@@ -493,6 +604,7 @@ export function ThemeToolbar() {
     return <TextBar role={sel === "verse" ? "verse" : "reference"} />
   if (sel === "background") return <BackgroundBar />
   if (sel === "logo") return <LogoBar />
+  if (sel === "label") return <LabelBar />
   if (sel === "shade") return <ShadeBar />
   return null
 }

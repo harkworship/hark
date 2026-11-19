@@ -1,4 +1,4 @@
-/** The side panels: Fonts, Effects and Adjust photo. */
+/** The side panels: Fonts, Effects, Filters and Adjust photo. */
 import { useState } from "react"
 import { SearchIcon } from "lucide-react"
 import type { TextEffectKind, ThemeTextEffect } from "@/types/broadcast"
@@ -8,6 +8,7 @@ import { useBroadcastStore } from "@/stores"
 import { useBrandStore } from "@/stores/brand-store"
 import { useFonts } from "@/hooks/use-fonts"
 import { NO_ADJUST } from "@/lib/background-adjust"
+import { FILTER_NAMES, filterCss } from "@/lib/element-look"
 import {
   EFFECT_CONTROLS,
   EFFECT_KINDS,
@@ -21,7 +22,7 @@ import { Swatch } from "../colour-picker"
 import { themeUi, useThemeUi } from "./studio-ui"
 import { BUNDLED_FONTS, fontKind, type FontInfo } from "./fonts"
 import { EffectThumb } from "./thumb"
-import { edit, setAdjust, setRole, step, type TextRole } from "./actions"
+import { edit, setAdjust, setFilter, setRole, step, type TextRole } from "./actions"
 
 const close = () => themeUi.set({ panel: null })
 
@@ -294,6 +295,72 @@ function EffectsPanel() {
   )
 }
 
+// Filters
+
+/**
+ * Filter presets for the photo or video. They are CSS filters, so the canvas,
+ * the video and the output draw them the same.
+ */
+function FiltersPanel() {
+  const filter = useBroadcastStore((s) => s.draftTheme?.background.filter ?? null)
+  const bg = useBroadcastStore((s) => s.draftTheme?.background)
+  const picture = bg?.type === "image" || bg?.type === "video"
+  const photo = bg?.type === "image" ? (bg.image?.url ?? null) : null
+  const type = filter?.type ?? "none"
+  return (
+    <SidePanel title="Filters" onClose={close}>
+      {!picture ? (
+        <Helper>Add a photo or video to the background to use a filter.</Helper>
+      ) : (
+        <>
+          <div className="grid grid-cols-3 gap-3" role="group" aria-label="Filter">
+            {FILTER_NAMES.map((n) => (
+              <button
+                key={n.id}
+                type="button"
+                aria-pressed={type === n.id}
+                onClick={() =>
+                  setFilter(
+                    n.id === "none" ? null : { type: n.id, strength: filter?.strength ?? 100 },
+                  )
+                }
+                className="flex flex-col gap-1.5 rounded-[12px] text-left outline-none focus-visible:shadow-focus"
+              >
+                <span
+                  aria-hidden
+                  className={cn(
+                    "block aspect-video overflow-hidden rounded-[10px] bg-gradient-to-br from-[#3b4a6b] via-[#a9765a] to-[#e8d3a8]",
+                    type === n.id && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
+                  )}
+                  style={{
+                    filter: n.id === "none" ? undefined : filterCss(n.id, 100),
+                    backgroundImage: photo ? `url("${photo}")` : undefined,
+                    backgroundSize: "cover",
+                    backgroundPosition: "center",
+                  }}
+                />
+                <span className="text-[13px] font-medium text-text">{n.label}</span>
+              </button>
+            ))}
+          </div>
+          {filter && (
+            <SliderRow
+              label="Strength"
+              value={filter.strength}
+              min={0}
+              max={100}
+              unit="%"
+              onStart={step}
+              onChange={(strength) => setFilter({ ...filter, strength }, false)}
+            />
+          )}
+          <Helper>The output shows the same filter. Adjust photo sits on top of it.</Helper>
+        </>
+      )}
+    </SidePanel>
+  )
+}
+
 // Adjust photo
 
 function AdjustPanel() {
@@ -370,5 +437,6 @@ export function ThemeSidePanel() {
   if (panel === "fonts") return <FontsPanel />
   if (panel === "effects") return <EffectsPanel />
   if (panel === "adjust") return <AdjustPanel />
+  if (panel === "filters") return <FiltersPanel />
   return null
 }

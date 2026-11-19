@@ -12,6 +12,7 @@ import {
   LockOpenIcon,
   PlusIcon,
   SearchIcon,
+  TagIcon,
   SlidersHorizontalIcon,
   Trash2Icon,
   UndoIcon,
@@ -44,6 +45,8 @@ import {
   edit,
   logoOf,
   placeLogo,
+  addLabel,
+  hoverLook,
   removeOverlay,
   setBackground,
   setLayer,
@@ -51,6 +54,7 @@ import {
   step,
   tryLook,
   undo,
+  unhoverLook,
   updateOverlay,
 } from "./actions"
 
@@ -83,6 +87,11 @@ function LookTile({ look, on, trying }: { look: Look; on: boolean; trying: boole
         if (on && !themeUi.get().trial) return
         tryLook(look)
       }}
+      // Resting on a tile previews it on the stage. One change in, one out.
+      onPointerEnter={() => hoverLook(look)}
+      onPointerLeave={() => unhoverLook(look.id)}
+      onFocus={() => hoverLook(look)}
+      onBlur={() => unhoverLook(look.id)}
       className="group flex flex-col gap-1.5 rounded-tile text-left outline-none focus-visible:shadow-focus"
     >
       <span
@@ -197,6 +206,7 @@ function TextDrawer() {
   const reference = useBroadcastStore((s) => s.draftTheme?.reference)
   const numbers = useBroadcastStore((s) => s.draftTheme?.verseNumbers.visible ?? true)
   const hasLogo = useBroadcastStore((s) => !!logoOf(s.draftTheme))
+  const hasLabel = useBroadcastStore((s) => !!s.draftTheme?.label)
   if (!verse || !reference) return null
   const same = reference.fontSize === verse.fontSize
   return (
@@ -233,20 +243,27 @@ function TextDrawer() {
             edit((t) => ({ ...t, verseNumbers: { ...t.verseNumbers, visible } }))
           }
         />
-        <Button
-          variant="outline"
-          className="mt-4 w-full"
-          onClick={async () => {
-            const src = await pickThemeBackgroundImage()
-            if (src) {
-              placeLogo(src)
-              themeUi.set({ sel: "logo" })
-            }
-          }}
-        >
-          <ImagePlusIcon />
-          {hasLogo ? "Replace the logo" : "Add the logo"}
-        </Button>
+        {/* Both show on every scripture slide. */}
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          <Button variant="outline" className="min-w-0 px-2" onClick={addLabel}>
+            <TagIcon />
+            {hasLabel ? "Pick label" : "Add a label"}
+          </Button>
+          <Button
+            variant="outline"
+            className="min-w-0 px-2"
+            onClick={async () => {
+              const src = await pickThemeBackgroundImage()
+              if (src) {
+                placeLogo(src)
+                themeUi.set({ sel: "logo" })
+              }
+            }}
+          >
+            <ImagePlusIcon />
+            {hasLogo ? "Replace logo" : "Add the logo"}
+          </Button>
+        </div>
       </Section>
       <Section title="Font combinations">
         <div className="grid grid-cols-2 gap-3">
@@ -703,6 +720,9 @@ function layerRows(t: BroadcastTheme): LayerRow[] {
     ? [{ id: "logo", layer: logo.id, sel: "logo", name: "Logo" }]
     : []
   const words: LayerRow[] = [
+    ...(t.label
+      ? [{ id: "label", layer: "label", sel: "label", name: t.label.text || "Label", fixed: true }]
+      : []),
     { id: "reference", layer: "reference", sel: "reference", name: "Reference", fixed: true },
     { id: "verse", layer: "verse", sel: "verse", name: "Verse text", fixed: true },
   ]

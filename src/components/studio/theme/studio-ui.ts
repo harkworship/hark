@@ -1,10 +1,10 @@
 import { create } from "zustand"
-import type { BroadcastTheme } from "@/types/broadcast"
+import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
 import type { Readability } from "@/lib/readability"
 
 export type ThemeTab = "looks" | "text" | "background" | "brand" | "layers"
 
-export type ThemePanel = "fonts" | "effects" | "adjust"
+export type ThemePanel = "fonts" | "effects" | "adjust" | "filters"
 
 /**
  * What is picked on the slide: a text role, the background, the shade or an
@@ -17,6 +17,24 @@ export interface LookTrial {
   name: string
   /** The draft with the look on it. Only the canvas draws it. */
   theme: BroadcastTheme
+}
+
+/** A look under the pointer or keyboard focus. Only the canvas draws it. */
+export interface LookHover {
+  id: string
+  theme: BroadcastTheme
+}
+
+/**
+ * A Play transition run. It mounts on black, then `on` turns true and the
+ * output's own transition brings in `theme` with `verse`.
+ */
+export interface PlayRun {
+  /** New for each click, so a second click starts again from black. */
+  id: number
+  theme: BroadcastTheme
+  verse: VerseRenderData
+  on: boolean
 }
 
 export interface Upload {
@@ -32,6 +50,8 @@ interface ThemeStudioUi {
   sel: ThemeTarget | null
   /** A look on trial. Nothing is saved or sent live while it is set. */
   trial: LookTrial | null
+  /** A look shown while a tile is hovered or focused. No bar, no change to the draft. */
+  hover: LookHover | null
   /** Which sample verse the stage shows. */
   sample: number
   /** Readability of each sample. Null when it can't be measured. */
@@ -50,7 +70,10 @@ interface ThemeStudioUi {
   confirm: "save" | "leave" | null
   /** True while a menu or popover is open, so the hint row shows only Esc. */
   menuOpen: boolean
-  playing: boolean
+  /** The Play transition run, or null when it is not playing. */
+  play: PlayRun | null
+  /** True while double-click has the photo ready to drag inside the frame. */
+  movePhoto: boolean
   /** Fonts picked this session, newest first. */
   recentFonts: string[]
   /** Pictures and videos uploaded this session, newest first. */
@@ -65,6 +88,7 @@ const initial: ThemeStudioUi = {
   panel: null,
   sel: null,
   trial: null,
+  hover: null,
   sample: 0,
   readability: [null, null, null],
   compare: false,
@@ -77,7 +101,8 @@ const initial: ThemeStudioUi = {
   future: [],
   confirm: null,
   menuOpen: false,
-  playing: false,
+  play: null,
+  movePhoto: false,
   recentFonts: [],
   uploads: [],
   brandApplied: false,
