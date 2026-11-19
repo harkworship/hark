@@ -6,9 +6,17 @@ import type {
   ThemeOverlay,
   ThemeShapeOverlay,
   ThemeImageOverlay,
+  ThemeLabel,
 } from "@/types/broadcast"
 import type { SlideGradient } from "@/types/presentation"
-import { adjustOf, drawAdjustFills, imageFilter } from "./background-adjust"
+import {
+  adjustOf,
+  drawAdjustFills,
+  filterOf,
+  focusOf,
+  imageFilter,
+  placePicture,
+} from "./background-adjust"
 import {
   drawBlockPlate,
   drawLinePlate,
@@ -547,45 +555,19 @@ function drawBackground(
 
       ctx.save()
 
-      const filter = imageFilter(bg.image.blur, bg.image.brightness, adjust, scale)
+      const filter = imageFilter(bg.image.blur, bg.image.brightness, adjust, scale, filterOf(theme))
       if (filter) ctx.filter = filter
 
-      let drawX = 0
-      let drawY = 0
-      let drawW = width
-      let drawH = height
+      const at = placePicture(
+        img.naturalWidth,
+        img.naturalHeight,
+        width,
+        height,
+        bg.image.fit,
+        focusOf(theme),
+      )
 
-      const imgRatio = img.naturalWidth / img.naturalHeight
-      const canvasRatio = width / height
-
-      switch (bg.image.fit) {
-        case "cover":
-          if (imgRatio > canvasRatio) {
-            drawH = height
-            drawW = height * imgRatio
-            drawX = (width - drawW) / 2
-          } else {
-            drawW = width
-            drawH = width / imgRatio
-            drawY = (height - drawH) / 2
-          }
-          break
-        case "contain":
-          if (imgRatio > canvasRatio) {
-            drawW = width
-            drawH = width / imgRatio
-            drawY = (height - drawH) / 2
-          } else {
-            drawH = height
-            drawW = height * imgRatio
-            drawX = (width - drawW) / 2
-          }
-          break
-        case "stretch":
-          break
-      }
-
-      ctx.drawImage(img, drawX, drawY, drawW, drawH)
+      ctx.drawImage(img, at.x, at.y, at.w, at.h)
       ctx.restore()
 
       if (bg.image.tint) {
@@ -607,6 +589,25 @@ function drawBackground(
       drawAdjustFills(ctx, adjust, width, height)
       break
   }
+}
+
+/** The box a theme label covers, in the same units as the label. */
+export function labelRect(ctx: CanvasRenderingContext2D, label: ThemeLabel): VerseLayoutRect {
+  ctx.save()
+  ctx.font = fontOf(label, label.fontSize, "sans-serif")
+  const width = Math.max(1, ctx.measureText(label.text).width)
+  ctx.restore()
+  return { x: label.x, y: label.y, width, height: label.fontSize * 1.25 }
+}
+
+function drawLabel(ctx: CanvasRenderingContext2D, label: ThemeLabel): void {
+  ctx.save()
+  ctx.font = fontOf(label, label.fontSize, "sans-serif")
+  ctx.fillStyle = label.color
+  ctx.textBaseline = "top"
+  ctx.textAlign = "left"
+  ctx.fillText(label.text, label.x, label.y)
+  ctx.restore()
 }
 
 function drawReference(
@@ -922,6 +923,14 @@ function buildScaledTheme(theme: BroadcastTheme, scale: number): BroadcastTheme 
       padding: theme.textBox.padding * scale,
     },
     overlays: theme.overlays?.map((o) => scaleOverlay(o, scale)),
+    label: theme.label
+      ? {
+          ...theme.label,
+          fontSize: theme.label.fontSize * scale,
+          x: theme.label.x * scale,
+          y: theme.label.y * scale,
+        }
+      : theme.label,
     textEffect: theme.textEffect
       ? {
           ...theme.textEffect,
@@ -1397,6 +1406,9 @@ function renderVerseImpl(
       )
     }
   }
+
+  if (drawFg && scaledTheme.label?.text && !isLayerHidden(scaledTheme, "label"))
+    drawLabel(ctx, scaledTheme.label)
 
   // Front overlays (logos / watermarks) on top of the text.
   if (drawFg)

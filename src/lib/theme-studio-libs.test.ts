@@ -12,7 +12,19 @@ import {
   READABLE_RATIO,
   verdict,
 } from "./readability"
-import { adjustOf, imageFilter, isAdjusted, NO_ADJUST, videoFilter } from "./background-adjust"
+import {
+  adjustOf,
+  filterOf,
+  focusOf,
+  imageFilter,
+  isAdjusted,
+  NO_ADJUST,
+  objectPosition,
+  placePicture,
+  videoFilter,
+} from "./background-adjust"
+import { filterCss } from "./element-look"
+import { renderVerse } from "./verse-renderer"
 import {
   effectKindOf,
   effectStyle,
@@ -135,6 +147,140 @@ describe("background adjust", () => {
   it("keeps an old theme's blur and brightness", () => {
     expect(imageFilter(4, 80, null, 1)).toBe("blur(4px) brightness(0.8)")
   })
+
+  it("puts the filter first, the same for the canvas and the video", () => {
+    const f = { type: "mono" as const, strength: 60 }
+    const t = { ...photo, background: { ...photo.background, filter: f } }
+    expect(filterOf(t)).toEqual(f)
+    const a = adjustOf(t)
+    expect(imageFilter(0, 100, a, 1, filterOf(t))).toBe(
+      `${filterCss("mono", 60)} blur(15px) brightness(1.1) contrast(0.9)`,
+    )
+    expect(videoFilter(a, filterOf(t))?.startsWith(`${filterCss("mono", 60)} blur(`)).toBe(true)
+    expect(videoFilter(null, filterOf(t))).toBe(filterCss("mono", 60))
+    // No filter on a colour, at zero strength, or for Original.
+    expect(filterOf({ ...t, background: { ...t.background, type: "solid" } })).toBeNull()
+    expect(
+      filterOf({ ...t, background: { ...t.background, filter: { ...f, strength: 0 } } }),
+    ).toBeNull()
+    expect(
+      filterOf({ ...t, background: { ...t.background, filter: { type: "none", strength: 100 } } }),
+    ).toBeNull()
+  })
+})
+
+describe("photo position", () => {
+  it("places a picture the way CSS object-fit and object-position do", () => {
+    // A 4:3 picture covering a 16:9 frame overflows by 360 px top to bottom.
+    expect(placePicture(1440, 1080, 1920, 1080, "cover")).toEqual({
+      x: 0,
+      y: -180,
+      w: 1920,
+      h: 1440,
+    })
+    expect(placePicture(1440, 1080, 1920, 1080, "cover", { x: 0.5, y: 0 }).y).toBeCloseTo(0)
+    expect(placePicture(1440, 1080, 1920, 1080, "cover", { x: 0.5, y: 1 }).y).toBe(-360)
+    // Contain leaves a gap at the sides, and the focus moves it.
+    expect(placePicture(1440, 1080, 1920, 1080, "contain", { x: 0, y: 0.5 })).toEqual({
+      x: 0,
+      y: 0,
+      w: 1440,
+      h: 1080,
+    })
+    expect(placePicture(1440, 1080, 1920, 1080, "stretch", { x: 0, y: 0 })).toEqual({
+      x: 0,
+      y: 0,
+      w: 1920,
+      h: 1080,
+    })
+    expect(objectPosition({ x: 0.25, y: 1 })).toBe("25% 100%")
+    expect(focusOf(base)).toEqual({ x: 0.5, y: 0.5 })
+  })
+
+  it("draws the photo at its focus in the output", () => {
+    // A picture that is red on top and blue below, taller than the frame.
+    const pic = document.createElement("canvas")
+    pic.width = 40
+    pic.height = 60
+    const pc = pic.getContext("2d")!
+    pc.fillStyle = "#ff0000"
+    pc.fillRect(0, 0, 40, 30)
+    pc.fillStyle = "#0000ff"
+    pc.fillRect(0, 30, 40, 30)
+    Object.defineProperties(pic, {
+      complete: { value: true },
+      naturalWidth: { value: 40 },
+      naturalHeight: { value: 60 },
+    })
+    const cache = new Map([["pic", pic as unknown as HTMLImageElement]])
+    const topLeft = (y: number) => {
+      const t: BroadcastTheme = {
+        ...base,
+        resolution: { width: 160, height: 90 },
+        background: {
+          ...base.background,
+          type: "image",
+          image: { url: "pic", fit: "cover", blur: 0, brightness: 100, tint: null },
+          focus: { x: 0.5, y },
+        },
+        textBox: { ...base.textBox, enabled: false },
+        overlays: [],
+      }
+      const c = document.createElement("canvas")
+      c.width = 160
+      c.height = 90
+      const ctx = c.getContext("2d")!
+      renderVerse(ctx, t, null, { scale: 1, imageCache: cache, layer: "background" })
+      return [...ctx.getImageData(2, 2, 1, 1).data.slice(0, 3)]
+    }
+    // Focus at the top shows the red half; at the bottom, the blue half.
+    expect(topLeft(0)).toEqual([255, 0, 0])
+    expect(topLeft(1)).toEqual([0, 0, 255])
+  })
+})
+
+describe("theme label", () => {
+  const dark: BroadcastTheme = {
+    ...base,
+    resolution: { width: 320, height: 180 },
+    background: { ...base.background, type: "solid", color: "#000000", image: null },
+    textBox: { ...base.textBox, enabled: false },
+    overlays: [],
+    label: {
+      text: "Evening service",
+      fontFamily: "sans-serif",
+      fontSize: 24,
+      fontWeight: 700,
+      color: "#ffffff",
+      x: 10,
+      y: 10,
+    },
+  }
+  function draw(t: BroadcastTheme): Uint8ClampedArray {
+    const c = document.createElement("canvas")
+    c.width = 320
+    c.height = 180
+    const ctx = c.getContext("2d")!
+    renderVerse(ctx, t, verse, { scale: 1 })
+    return ctx.getImageData(0, 0, 320, 60).data
+  }
+  const lit = (px: Uint8ClampedArray) => px.filter((v, i) => i % 4 === 0 && v > 128).length
+
+  it("draws on every verse in the output, and not when hidden", () => {
+    expect(lit(draw(dark))).toBeGreaterThan(20)
+    expect(lit(draw({ ...dark, label: null }))).toBe(0)
+    expect(lit(draw({ ...dark, layers: { label: { hidden: true } } }))).toBe(0)
+  })
+
+  it("counts toward readability", () => {
+    const t = withBg("#101010", "#ffffff")
+    expect(measureReadability(t, verse)?.ok).toBe(true)
+    const label = { ...dark.label!, x: 96, y: 72, fontSize: 60, color: "#202020" }
+    expect(measureReadability({ ...t, label }, verse)?.ok).toBe(false)
+    expect(
+      measureReadability({ ...t, label, layers: { label: { hidden: true } } }, verse)?.ok,
+    ).toBe(true)
+  })
 })
 
 describe("text effects", () => {
@@ -194,6 +340,11 @@ describe("old theme files", () => {
   it("loads unchanged in look", () => {
     const t = normalizeTheme(OLD)
     expect(t.background.adjust).toBeNull()
+    // No filter, a centred photo and no label, as before.
+    expect(t.background.filter).toBeNull()
+    expect(t.background.focus).toBeNull()
+    expect(focusOf(t)).toEqual({ x: 0.5, y: 0.5 })
+    expect("label" in t).toBe(false)
     expect(t.layers).toBeUndefined()
     expect("textEffect" in t).toBe(false)
     expect(t.verseText.fontFamily).toBe(OLD.verseText.fontFamily)
@@ -214,5 +365,36 @@ describe("old theme files", () => {
     expect(t.layers).toEqual({ logo: { hidden: false, locked: true } })
     expect(t.background.adjust).toEqual({ ...NO_ADJUST, darken: 100 })
     expect(t.verseText.fontStyle).toBeUndefined()
+  })
+
+  it("cleans the filter, the photo position and the label", () => {
+    const t = normalizeTheme({
+      ...OLD,
+      background: {
+        ...OLD.background,
+        filter: { type: "glitter", strength: 50 },
+        focus: { x: 4, y: "top" },
+      },
+      label: { text: 42 },
+    } as unknown as BroadcastTheme)
+    expect(t.background.filter).toBeNull()
+    expect(t.background.focus).toEqual({ x: 1, y: 0.5 })
+    expect(t.label).toBeNull()
+
+    const ok = normalizeTheme({
+      ...OLD,
+      background: { ...OLD.background, filter: { type: "warm", strength: 300 } },
+      label: { text: "Evening service", fontSize: 9999 },
+    } as unknown as BroadcastTheme)
+    expect(ok.background.filter).toEqual({ type: "warm", strength: 100 })
+    expect(ok.label).toEqual({
+      text: "Evening service",
+      fontFamily: "Inter",
+      fontSize: 400,
+      fontWeight: 600,
+      color: "#ffffff",
+      x: 96,
+      y: 72,
+    })
   })
 })

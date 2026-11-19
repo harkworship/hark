@@ -1,7 +1,7 @@
 import { useRef } from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import type { BroadcastTheme } from "@/types"
-import { adjustOf, videoFilter } from "@/lib/background-adjust"
+import { adjustOf, filterOf, focusOf, objectPosition, videoFilter } from "@/lib/background-adjust"
 import { isLayerHidden } from "@/lib/verse-renderer"
 
 /**
@@ -21,9 +21,9 @@ export function ThemeVideoBackground({
   const bg = theme.background
   const video = bg.type === "video" ? bg.video : null
   if (!video?.path || isLayerHidden(theme, "background")) return null
-  // Blur, brightness and contrast are CSS filters here. The canvas above draws
-  // darken, vignette and warmth, as it does for a photo.
-  const filter = videoFilter(adjustOf(theme))
+  // The preset, blur, brightness and contrast are CSS filters here. The canvas
+  // above draws darken, vignette and warmth, as it does for a photo.
+  const filter = videoFilter(adjustOf(theme), filterOf(theme))
 
   const objectFit = video.fit === "stretch" ? "fill" : video.fit
   // Native loop only works for an untrimmed clip. The timeupdate handler below
@@ -60,7 +60,15 @@ export function ThemeVideoBackground({
       onLoadedMetadata={onLoadedMetadata}
       onTimeUpdate={onTimeUpdate}
       className={filter ? undefined : className}
-      style={{ width: "100%", height: "100%", objectFit, display: "block", filter }}
+      data-theme-video=""
+      style={{
+        width: "100%",
+        height: "100%",
+        objectFit,
+        objectPosition: objectPosition(focusOf(theme)),
+        display: "block",
+        filter,
+      }}
     />
   )
   if (!filter) return player

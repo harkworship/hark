@@ -1,4 +1,4 @@
-import type { BackgroundMotion, SlideGradient, SlideShadow } from "./presentation"
+import type { BackgroundMotion, ImageFilterType, SlideGradient, SlideShadow } from "./presentation"
 import type { TransitionSpec } from "./transition"
 
 export interface VerseSegment {
@@ -128,6 +128,37 @@ export interface ThemeBackgroundAdjust {
   warmth: number
 }
 
+/** A photo filter preset on an image or video background, at a strength from 0 to 100. */
+export interface ThemeBackgroundFilter {
+  type: ImageFilterType
+  strength: number
+}
+
+/**
+ * Where a photo or video sits in the frame when it is bigger than the screen,
+ * as CSS object-position: 0 is the left or top edge, 0.5 the middle, 1 the
+ * right or bottom edge.
+ */
+export interface ThemeBackgroundFocus {
+  x: number
+  y: number
+}
+
+/**
+ * A short line of text the operator adds to a theme, such as a series title.
+ * It stays the same on every verse. Position and size are in the 1920 x 1080
+ * design space. `x` and `y` are the top left of the text.
+ */
+export interface ThemeLabel {
+  text: string
+  fontFamily: string
+  fontSize: number
+  fontWeight: number
+  color: string
+  x: number
+  y: number
+}
+
 /** Eye and lock for one layer. Keys are verse, reference, shade, background or an overlay id. */
 export interface ThemeLayerState {
   hidden?: boolean
@@ -196,6 +227,10 @@ export interface BroadcastTheme {
     motion?: BackgroundMotion | null
     /** Photo or video adjustments. Only applies to image and video backgrounds. */
     adjust?: ThemeBackgroundAdjust | null
+    /** A filter preset on the photo or video. */
+    filter?: ThemeBackgroundFilter | null
+    /** Where the photo or video sits when it overflows the screen. Absent means centred. */
+    focus?: ThemeBackgroundFocus | null
   }
   textBox: {
     enabled: boolean
@@ -277,4 +312,6 @@ export interface BroadcastTheme {
   textEffect?: ThemeTextEffect | null
   /** Hidden and locked layers. */
   layers?: Record<string, ThemeLayerState>
+  /** A line of text such as a series title, drawn in front of the verse. */
+  label?: ThemeLabel | null
 }

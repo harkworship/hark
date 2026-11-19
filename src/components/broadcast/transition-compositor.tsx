@@ -265,3 +265,8 @@ export function CanvasFrame({
     </div>
   )
 }
+
+/** The empty frame the output shows when nothing is live. */
+export function BlackFrame() {
+  return <div style={{ position: "absolute", inset: 0, background: "#000" }} />
+}
