@@ -14,6 +14,7 @@ import { hydrateSchedule } from "@/stores/schedule-store"
 import { hydrateMedia } from "@/stores/media-store"
 import { hydratePresentations, hydratePresentationThemes } from "@/stores/presentation-store"
 import { hydrateNdi } from "@/stores/ndi-store"
+import { readNdiFeeds } from "@/lib/ndi-lifecycle"
 import { hydrateOutput } from "@/stores/output-store"
 import { hydrateSongPrefs } from "@/stores/song-store"
 import { hydrateDesks } from "@/desks/store"
@@ -61,7 +62,8 @@ invoke("stop_transcription")
       hydrateMedia(),
       hydratePresentations(),
       hydratePresentationThemes(),
-      hydrateNdi(),
+      // A reload keeps the backend's NDI feeds, so ask which still run.
+      hydrateNdi().then(readNdiFeeds),
       hydrateOutput(),
       hydrateSongPrefs(),
       hydrateDesks(),

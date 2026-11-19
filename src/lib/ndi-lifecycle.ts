@@ -86,12 +86,39 @@ export function applyNdiOutput(id: NdiOutputId): Promise<void> {
     }
     await emit(NDI_CONFIG_EVENT).catch(() => {})
   }
-  const done = () => {
-    const left = (pending[id] ?? 1) - 1
-    pending[id] = left
-    if (left === 0) useNdiFeeds.setState((s) => ({ [id]: { ...s[id], busy: false } }))
-  }
-  const next = (queues[id] ?? Promise.resolve()).then(run).finally(done)
+  const next = (queues[id] ?? Promise.resolve()).then(run).finally(() => settle(id))
   queues[id] = next
   return next
+}
+
+/** One of an output's requests or reads finished. The last one unlocks it. */
+function settle(id: NdiOutputId): void {
+  const left = (pending[id] ?? 1) - 1
+  pending[id] = left
+  if (left === 0) useNdiFeeds.setState((s) => ({ [id]: { ...s[id], busy: false } }))
+}
+
+/**
+ * Ask the backend which feeds are running when Hark opens. A webview reload
+ * keeps the backend's NDI senders, so a feed can still be on. Its settings
+ * stay locked until the answer comes, and a feed that runs shows as on with
+ * its switch on, so turning the switch off stops it. A start or stop asked
+ * for meanwhile decides instead.
+ */
+export function readNdiFeeds(): Promise<void> {
+  const ids = Object.keys(NDI_OUTPUT_IDS) as NdiOutputId[]
+  return Promise.all(
+    ids.map(async (id) => {
+      if (latest[id] !== undefined) return
+      pending[id] = (pending[id] ?? 0) + 1
+      useNdiFeeds.setState((s) => ({ [id]: { ...s[id], busy: true } }))
+      const on = await running(NDI_OUTPUT_IDS[id])
+      if (on && latest[id] === undefined) {
+        confirmed[id] = true
+        useNdiStore.getState().setOutput(id, { enabled: true })
+        useNdiFeeds.setState((s) => ({ [id]: { ...s[id], on: true } }))
+      }
+      settle(id)
+    }),
+  ).then(() => {})
 }
