@@ -174,6 +174,39 @@ describe("a re-render after the window reloads", () => {
     expect(survives(keeps().at(-1)!, "r1")).toBe(true)
   })
 
+  it("keeps the folder the read-only library file names after the schedule saves", async () => {
+    library.readOnly = true
+    const first = await boot()
+    renderTo("r2")
+    await first.refresh("deck")
+
+    const second = await boot()
+    expect(await second.saveScheduleNow()).toBe(true)
+    renderTo("r3")
+    await second.refresh("deck")
+
+    expect(survives(keeps().at(-1)!, "r1")).toBe(true)
+  })
+
+  it("keeps the folder the read-only schedule file names after the library saves", async () => {
+    const deck = savedDeck("r1")
+    schedule.disk = {
+      items: [{ ...deck, id: "row", kind: "presentation", presentationId: "deck" }],
+    }
+    schedule.cache = { ...schedule.disk }
+    schedule.readOnly = true
+    const first = await boot()
+    renderTo("r2")
+    await first.refresh("deck")
+
+    const second = await boot()
+    expect(await second.saveLibraryNow()).toBe(true)
+    renderTo("r3")
+    await second.refresh("deck")
+
+    expect(survives(keeps().at(-1)!, "r1")).toBe(true)
+  })
+
   it("prunes again once both files have saved", async () => {
     const first = await boot()
     renderTo("r2")
