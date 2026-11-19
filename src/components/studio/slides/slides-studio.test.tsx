@@ -11,6 +11,8 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
 }))
+const { askMock } = vi.hoisted(() => ({ askMock: vi.fn() }))
+vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: askMock, open: vi.fn(), save: vi.fn() }))
 // A disk the tests control: a write can be held back or made to fail.
 const disk = vi.hoisted(() => ({
   staged: null as unknown,
@@ -42,7 +44,6 @@ import {
   hydratePresentations,
   usePresentationStore,
 } from "@/stores/presentation-store"
-import { island } from "@/engine/island"
 import type { Presentation } from "@/types/presentation"
 import { SlidesStudio } from "./slides-studio"
 import { studioUi } from "./studio-ui"
@@ -109,6 +110,7 @@ const order = () => ps().draft!.slides.map((s) => s.id)
 
 beforeEach(() => {
   Object.assign(disk, { hold: null, fail: false })
+  askMock.mockReset()
   studioUi.reset()
   openDeck()
   host = document.createElement("div")
@@ -248,6 +250,39 @@ describe("SlidesStudio", () => {
       for (const name of ["Effects", "Position", "Animate"]) get("menuitem", name)
       click(get("menuitem", "Effects"))
       expect(studioUi.get().panel).toBe("effects")
+    })
+
+    it("keeps Cancel and Apply on a crop bar at 1024 wide with the drawer open", () => {
+      act(() => ps().addImage("photo.png", 1600, 900))
+      click(get("button", "Crop"))
+      const bar = get("toolbar", "Crop tools")
+      // Under 1200px the shapes fold into one menu and Reset shows its icon.
+      const shapes = bar.querySelector<HTMLElement>("[data-crop-shapes]")!
+      expect(shapes.className).toContain("hidden")
+      expect(shapes.className).toContain("@min-[1200px]/stage:flex")
+      const menu = get("button", "Shape: Free")
+      expect(menu.className).toContain("@min-[1200px]/stage:hidden")
+      expect(get("button", "Reset").querySelector(".hidden")?.textContent).toBe("Reset")
+      // Under 760px the size boxes go too. That is the stage at 1024 wide
+      // with the drawer open.
+      const size = bar.querySelector<HTMLElement>("[data-crop-size]")!
+      expect(size.className).toContain("hidden")
+      expect(size.className).toContain("@min-[760px]/stage:flex")
+      // Cancel and Apply never hide, and keep their words.
+      for (const name of ["Cancel", "Apply crop"]) {
+        const b = get("button", name)
+        expect(b.className).toContain("shrink-0")
+        for (let el: HTMLElement | null = b; el && el !== bar; el = el.parentElement)
+          expect(el.className).not.toMatch(/(^|\s)hidden(\s|$)/)
+      }
+      // The menu picks a shape the same way the buttons do.
+      act(() => menu.focus())
+      key(menu, "Enter")
+      click(get("menuitem", /^16:9/))
+      expect(studioUi.get().crop?.ratio).toBe("16:9")
+      expect(nameOf(get("button", "Shape: 16:9"))).toBe("Shape: 16:9")
+      click(get("button", "Apply crop"))
+      expect(studioUi.get().crop).toBeNull()
     })
 
     it("keeps each hint on one line and clips the ones that don't fit", () => {
@@ -414,6 +449,43 @@ describe("SlidesStudio", () => {
       expect(document.activeElement).toBe(canvas())
     })
 
+    it("keeps the canvas keys off the slide under a trial", () => {
+      // One change first, so Undo would have something to take back.
+      const c = focusCanvas()
+      key(c, "a", { ctrlKey: true })
+      key(c, "ArrowRight")
+      usePresentationStore.setState({ selectedIds: [] })
+      const draft = ps().draft
+      click(get("button", "Try Title on this slide"))
+      act(() => c.focus())
+
+      const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })
+      act(() => void c.dispatchEvent(tab))
+      // Tab picks nothing and leaves the canvas.
+      expect(tab.defaultPrevented).toBe(false)
+      expect(ps().selectedIds).toEqual([])
+      for (const [k, mods] of [
+        ["Delete", {}],
+        ["ArrowRight", {}],
+        ["Enter", {}],
+        ["a", { ctrlKey: true }],
+        ["d", { ctrlKey: true }],
+        ["v", { ctrlKey: true }],
+        ["z", { ctrlKey: true }],
+      ] as const) {
+        key(c, k, mods)
+        expect(ps().selectedIds).toEqual([])
+        expect(ps().draft).toBe(draft)
+        expect(trialShown()).not.toBeNull()
+      }
+
+      // Esc goes back, and the keys reach the slide again.
+      key(c, "Escape")
+      expect(trialShown()).toBeNull()
+      key(c, "Tab")
+      expect(ps().selectedIds).toHaveLength(1)
+    })
+
     it("Use on slide N keeps the template as one undo step", async () => {
       const before = els().map((e) => e.id)
       click(get("button", "Try Title on this slide"))
@@ -554,17 +626,54 @@ describe("SlidesStudio", () => {
         ).toBe(moved)
       })
 
-      it("Done stays open and says why when the write fails, then closes on a second try", async () => {
-        disk.fail = true
+      it("Done saves an edit made while its write runs before closing", async () => {
         nudge()
+        const release = hold()
         click(get("button", "Done"))
         await wait(0)
+        act(() => ps().setTitle("Renamed during Done"))
+        await release()
+        expect(ps().isEditorOpen).toBe(false)
+        expect((disk.items as Presentation[])[0].title).toBe("Renamed during Done")
+        expect(askMock).not.toHaveBeenCalled()
+      })
+
+      it("Done asks before closing when the write fails, even after a failed autosave", async () => {
+        disk.fail = true
+        nudge()
+        await wait(700)
+        // The autosave failed first. Done must still ask, not close.
+        expect(saveLabel()).toBe("Not saved")
+        askMock.mockResolvedValueOnce(false)
+        click(get("button", "Done"))
+        await wait(0)
+        expect(askMock).toHaveBeenCalledTimes(1)
+        expect(askMock.mock.calls[0][1]).toMatchObject({
+          okLabel: "Close anyway",
+          cancelLabel: "Keep editing",
+        })
         expect(ps().isEditorOpen).toBe(true)
         expect(saveLabel()).toBe("Not saved")
-        expect(island.get().notice?.title).toBe("The deck didn't save")
+
+        askMock.mockResolvedValueOnce(true)
         click(get("button", "Done"))
         await wait(0)
         expect(ps().isEditorOpen).toBe(false)
+      })
+
+      it("Done closes without asking once the disk works again", async () => {
+        disk.fail = true
+        nudge()
+        await wait(700)
+        disk.fail = false
+        const moved = shape().x
+        click(get("button", "Done"))
+        await wait(0)
+        expect(askMock).not.toHaveBeenCalled()
+        expect(ps().isEditorOpen).toBe(false)
+        expect(
+          (disk.items as Presentation[])[0].slides[0].elements.find((e) => e.type === "shape")?.x,
+        ).toBe(moved)
       })
     })
 
@@ -669,6 +778,41 @@ describe("SlidesStudio", () => {
       expect(counter().textContent).toBe("1 of 2 · Build 0 of 1")
     })
 
+    it("keeps focus inside while open, leaves Space to its buttons and gives focus back", async () => {
+      buildDeck()
+      const open = get("button", "Preview")
+      act(() => open.focus())
+      click(open)
+      await frames()
+      const preview = get("dialog", /^Preview, slide 1 of 2$/)
+      expect(document.activeElement).toBe(preview)
+
+      // Tab past the last button comes round to the first one in the preview.
+      const close = get("button", "Close preview")
+      act(() => close.focus())
+      key(close, "Tab")
+      expect(preview.contains(document.activeElement)).toBe(true)
+      expect(document.activeElement).not.toBe(close)
+      // Focus can't land on the studio behind.
+      act(() => get("button", "Done").focus())
+      expect(preview.contains(document.activeElement)).toBe(true)
+
+      // Space on Close preview is the button's, not a step forward.
+      act(() => close.focus())
+      const space = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })
+      act(() => void close.dispatchEvent(space))
+      expect(space.defaultPrevented).toBe(false)
+      expect(counter().textContent).toBe("1 of 2 · Build 0 of 1")
+      // Space on the preview itself still steps.
+      key(preview, " ")
+      expect(counter().textContent).toBe("1 of 2 · Build 1 of 1")
+
+      click(close)
+      await act(() => new Promise((r) => setTimeout(r, 0)))
+      expect(all("dialog", /^Preview/)).toHaveLength(0)
+      expect(document.activeElement).toBe(open)
+    })
+
     it("says why nothing shows when every slide is hidden", () => {
       const d = ps().draft!
       usePresentationStore.setState({
@@ -715,6 +859,21 @@ describe("SlidesStudio", () => {
       expect(second.querySelector("[data-current-mark]")?.textContent).toBe("On canvas")
       expect(first.querySelector("[data-current-mark]")).toBeNull()
       expect(third.querySelector("[data-current-mark]")).toBeNull()
+    })
+
+    it("Esc goes back to the slide being edited, not the selected tile", async () => {
+      const [first, second] = order()
+      const tile = openGrid()
+      key(tile, "ArrowRight")
+      await frames()
+      expect(studioUi.get().slideSel).toEqual([second])
+      const other = get("option", /^Slide 2,/)
+      expect(document.activeElement).toBe(other)
+      key(other, "Escape")
+      await frames()
+      expect(all("main", "All slides")).toHaveLength(0)
+      expect(ps().activeSlideId).toBe(first)
+      expect(document.activeElement).toBe(canvas())
     })
 
     it("moves focus with the arrows and extends with Shift", async () => {

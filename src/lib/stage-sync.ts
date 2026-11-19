@@ -1,6 +1,6 @@
 import { create } from "zustand"
 import { invoke } from "@tauri-apps/api/core"
-import { useScheduleStore } from "@/stores/schedule-store"
+import { currentItem, neighborWithSlides, useScheduleStore } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { slidesForItem } from "@/lib/schedule-slides"
 
@@ -42,17 +42,14 @@ function computeNext(): StageNext | null {
   const bs = useBroadcastStore.getState()
   const theme = bs.themes.find((t) => t.id === bs.scriptureThemeId)
 
-  const slides = slidesForItem(s.liveItem, theme)
+  const slides = slidesForItem(currentItem(s.liveItem), theme)
   const within = slides[s.liveSlideIndex + 1]
   if (within) return { label: within.label, text: textOf(within.render.segments) }
 
+  // Next skips a deck with every slide hidden, so the stage does too.
   const idx = s.items.findIndex((i) => i.id === s.liveItem?.id)
-  const neighbor = idx >= 0 ? s.items[idx + 1] : undefined
-  if (neighbor) {
-    const first = slidesForItem(neighbor, theme)[0]
-    if (first) return { label: first.label, text: textOf(first.render.segments) }
-  }
-  return null
+  const first = idx >= 0 ? neighborWithSlides(s.items, idx, 1)?.slides[0] : undefined
+  return first ? { label: first.label, text: textOf(first.render.segments) } : null
 }
 
 let started = false

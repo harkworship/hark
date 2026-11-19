@@ -2,6 +2,7 @@ import { create } from "zustand"
 import { load, type Store } from "@tauri-apps/plugin-store"
 import type {
   ScheduleItem,
+  ScheduleSlide,
   ScheduleSource,
   ScriptureScheduleItem,
   SongScheduleItem,
@@ -19,6 +20,7 @@ import type { BroadcastTheme } from "@/types/broadcast"
 import { pairSections, type HymnDisplayMode } from "@/lib/hymn-pairing"
 import { visibleSlides } from "@/lib/presentation-migrate"
 import { notify } from "@/engine/notify"
+import { usePresentationStore } from "@/stores/presentation-store"
 
 interface ScheduleState {
   items: ScheduleItem[]
@@ -392,6 +394,39 @@ function scriptureTheme(): BroadcastTheme | undefined {
 }
 
 /**
+ * A deck item as the library holds the deck now, so slides hidden or edited in
+ * the Studio after the deck was scheduled air as saved. The item's own copy is
+ * used only when the deck is no longer in the library.
+ */
+export function currentItem(item: ScheduleItem): ScheduleItem {
+  if (item.kind !== "presentation") return item
+  const deck = usePresentationStore.getState().items.find((p) => p.id === item.presentationId)
+  if (!deck) return item
+  return { ...item, title: deck.title, slides: visibleSlides(deck.slides), master: deck.master }
+}
+
+/** Slides of an item as it airs now. */
+function liveSlidesOf(item: ScheduleItem) {
+  return slidesForItem(currentItem(item), scriptureTheme())
+}
+
+/**
+ * The nearest schedule item after (`dir` 1) or before (`dir` -1) index `from`
+ * that has a slide to show. A deck with every slide hidden is passed over.
+ */
+export function neighborWithSlides(
+  items: readonly ScheduleItem[],
+  from: number,
+  dir: 1 | -1,
+): { item: ScheduleItem; slides: ScheduleSlide[] } | null {
+  for (let i = from + dir; i >= 0 && i < items.length; i += dir) {
+    const slides = liveSlidesOf(items[i])
+    if (slides.length > 0) return { item: items[i], slides }
+  }
+  return null
+}
+
+/**
  * Say why a deck shows nothing. A deck always keeps one slide, so a deck with
  * no slides to show has every slide hidden.
  */
@@ -404,7 +439,8 @@ function sayNothingToShow(item: ScheduleItem, slides: unknown[]): void {
 }
 
 /** Cue an item's slide into Preview on single click. Nothing airs. */
-function cueItem(item: ScheduleItem, index: number): void {
+function cueItem(scheduled: ScheduleItem, index: number): void {
+  const item = currentItem(scheduled)
   const slides = slidesForItem(item, scriptureTheme())
   sayNothingToShow(item, slides)
   const slide = slides[index]
@@ -420,7 +456,8 @@ function cueItem(item: ScheduleItem, index: number): void {
 }
 
 /** Move the live program to a slide of the live item. The strip and ↑/↓ keys use this. */
-function liveGoto(item: ScheduleItem, index: number): void {
+function liveGoto(scheduled: ScheduleItem, index: number): void {
+  const item = currentItem(scheduled)
   const slides = slidesForItem(item, scriptureTheme())
   sayNothingToShow(item, slides)
   const slide = slides[index]
@@ -497,7 +534,7 @@ export const scheduleActions = {
   },
   lastSlide: () => {
     const { liveItem } = useScheduleStore.getState()
-    if (liveItem) liveGoto(liveItem, slidesForItem(liveItem, scriptureTheme()).length - 1)
+    if (liveItem) liveGoto(liveItem, liveSlidesOf(liveItem).length - 1)
   },
 
   nextItem: () => {
@@ -531,7 +568,8 @@ export const scheduleActions = {
   /**
    * Advance the live program without touching Preview. Steps within the live
    * item. Stepping past its last or first slide moves to the next or previous
-   * schedule item, but only when the live item is in the schedule.
+   * schedule item that has a slide to show, but only when the live item is in
+   * the schedule.
    */
   liveAdvance: (delta: number) => {
     // Consume the live slide's click builds before moving slides. This sits
@@ -539,7 +577,7 @@ export const scheduleActions = {
     if (useBroadcastStore.getState().stepProgramBuild(delta > 0 ? 1 : -1)) return
     const s = useScheduleStore.getState()
     if (!s.liveItem) return
-    const slides = slidesForItem(s.liveItem, scriptureTheme())
+    const slides = liveSlidesOf(s.liveItem)
     const target = s.liveSlideIndex + delta
     if (target >= 0 && target < slides.length) {
       liveGoto(s.liveItem, target)
@@ -547,10 +585,9 @@ export const scheduleActions = {
     }
     const idx = s.items.findIndex((i) => i.id === s.liveItem?.id)
     if (idx === -1) return // ephemeral live item, no cross-item advance
-    const neighbor = s.items[idx + (delta > 0 ? 1 : -1)]
-    if (!neighbor) return
-    const nSlides = slidesForItem(neighbor, scriptureTheme())
-    liveGoto(neighbor, delta > 0 ? 0 : nSlides.length - 1)
+    const dir = delta > 0 ? 1 : -1
+    const neighbor = neighborWithSlides(s.items, idx, dir)
+    if (neighbor) liveGoto(neighbor.item, dir > 0 ? 0 : neighbor.slides.length - 1)
   },
 }
 

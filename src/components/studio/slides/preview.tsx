@@ -6,6 +6,7 @@
  */
 import { useCallback, useMemo, useState } from "react"
 import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react"
+import { FocusScope } from "radix-ui/internal"
 import { Button } from "@/components/ui/button"
 import { outputSlides } from "@/lib/flatten-slide"
 import { nextBuildStep, totalClickSteps } from "@/lib/element-builds"
@@ -54,11 +55,12 @@ export function DeckPreview({ onClose }: { onClose: () => void }) {
   )
 
   // Keys go to the preview while it is up, so the canvas behind never sees them.
+  // A focused button keeps Space for itself.
   const ref = useCallback(
     (node: HTMLDivElement | null) => {
       if (!node) return
-      node.focus()
       const onKey = (e: KeyboardEvent) => {
+        if (e.key === " " && e.target !== node) return
         if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") step(1)
         else if (e.key === "ArrowLeft" || e.key === "PageUp") step(-1)
         else if (e.key === "Home") setPlace({ at: 0, build: 0 })
@@ -82,67 +84,78 @@ export function DeckPreview({ onClose }: { onClose: () => void }) {
   const canBack = i > 0 || build > 0
   const canNext = i < slides.length - 1 || build < builds
 
+  // Tab stays inside the preview, and focus goes back to where it was on close.
   return (
-    <div
-      ref={ref}
-      tabIndex={-1}
-      role="dialog"
-      aria-modal
-      aria-label={
-        slide ? `Preview, slide ${i + 1} of ${slides.length}` : "Preview, nothing to show"
-      }
-      className="fixed inset-0 z-[80] flex flex-col bg-black outline-none"
+    <FocusScope.Root
+      asChild
+      trapped
+      loop
+      onMountAutoFocus={(e) => {
+        e.preventDefault()
+        ;(e.currentTarget as HTMLElement).focus()
+      }}
     >
-      <div className="relative min-h-0 flex-1" onClick={() => step(1)}>
-        {slide && transition ? (
-          <div className="absolute inset-0 m-auto aspect-video max-h-full max-w-full">
-            <LayeredTransition
-              transition={transition}
-              {...slideFrameKeys(slide)}
-              {...slideLayers(slide, transition, build)}
+      <div
+        ref={ref}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal
+        aria-label={
+          slide ? `Preview, slide ${i + 1} of ${slides.length}` : "Preview, nothing to show"
+        }
+        className="fixed inset-0 z-[80] flex flex-col bg-black outline-none"
+      >
+        <div className="relative min-h-0 flex-1" onClick={() => step(1)}>
+          {slide && transition ? (
+            <div className="absolute inset-0 m-auto aspect-video max-h-full max-w-full">
+              <LayeredTransition
+                transition={transition}
+                {...slideFrameKeys(slide)}
+                {...slideLayers(slide, transition, build)}
+              />
+            </div>
+          ) : (
+            <p className="absolute inset-0 m-auto h-fit text-center text-[15px] text-text-2">
+              Every slide is hidden, so nothing shows on screen.
+            </p>
+          )}
+        </div>
+        <div className="flex h-16 shrink-0 items-center gap-4 px-6 text-text">
+          <Button
+            variant="secondary"
+            size="icon-sm"
+            aria-label="Previous slide"
+            onClick={() => step(-1)}
+            disabled={!canBack}
+          >
+            <ChevronLeftIcon />
+          </Button>
+          <span className="min-w-24 text-center text-[14px]" aria-live="polite">
+            {slide ? `${i + 1} of ${slides.length}` : "No slides"}
+            {builds > 0 && ` · Build ${build} of ${builds}`}
+          </span>
+          <Button
+            variant="secondary"
+            size="icon-sm"
+            aria-label="Next slide"
+            onClick={() => step(1)}
+            disabled={!canNext}
+          >
+            <ChevronRightIcon />
+          </Button>
+          <div className="flex-1">
+            <HintRow
+              hints={[
+                ["←→", "Step"],
+                ["Esc", "Close preview"],
+              ]}
             />
           </div>
-        ) : (
-          <p className="absolute inset-0 m-auto h-fit text-center text-[15px] text-text-2">
-            Every slide is hidden, so nothing shows on screen.
-          </p>
-        )}
-      </div>
-      <div className="flex h-16 shrink-0 items-center gap-4 px-6 text-text">
-        <Button
-          variant="secondary"
-          size="icon-sm"
-          aria-label="Previous slide"
-          onClick={() => step(-1)}
-          disabled={!canBack}
-        >
-          <ChevronLeftIcon />
-        </Button>
-        <span className="min-w-24 text-center text-[14px]" aria-live="polite">
-          {slide ? `${i + 1} of ${slides.length}` : "No slides"}
-          {builds > 0 && ` · Build ${build} of ${builds}`}
-        </span>
-        <Button
-          variant="secondary"
-          size="icon-sm"
-          aria-label="Next slide"
-          onClick={() => step(1)}
-          disabled={!canNext}
-        >
-          <ChevronRightIcon />
-        </Button>
-        <div className="flex-1">
-          <HintRow
-            hints={[
-              ["←→", "Step"],
-              ["Esc", "Close preview"],
-            ]}
-          />
+          <Button variant="secondary" onClick={onClose}>
+            <XIcon /> Close preview
+          </Button>
         </div>
-        <Button variant="secondary" onClick={onClose}>
-          <XIcon /> Close preview
-        </Button>
       </div>
-    </div>
+    </FocusScope.Root>
   )
 }

@@ -17,6 +17,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 
 import { useScheduleStore, scheduleActions, programShows } from "./schedule-store"
 import { useBroadcastStore } from "./broadcast-store"
+import { usePresentationStore } from "./presentation-store"
 import { island } from "@/engine/island"
 
 const SONG: Song = {
@@ -442,6 +443,68 @@ describe("updatePresentationItem", () => {
       // The hidden build would have taken this press before.
       scheduleActions.nextSlide()
       expect(live().programSlide?.elements.map((e) => e.id)).toEqual(["s2-t"])
+    })
+  })
+
+  describe("a deck edited in the Studio after it was scheduled", () => {
+    const shown = () => useBroadcastStore.getState().programSlide?.elements.map((e) => e.id) ?? null
+    const itemFor = (deckId: string) =>
+      useScheduleStore
+        .getState()
+        .items.find((i) => i.kind === "presentation" && i.presentationId === deckId)!.id
+
+    beforeEach(() => {
+      useBroadcastStore.getState().clearProgram()
+      usePresentationStore.setState({ items: [] })
+    })
+
+    it("airs the deck as saved: a slide hidden since is skipped", () => {
+      const d = deck("d1", "Notices", [slide("s1", "one"), slide("s2", "two")])
+      usePresentationStore.getState().upsert(d)
+      useScheduleStore.getState().addPresentation(d)
+
+      // Hide the first slide in the Studio and save.
+      const ps = usePresentationStore.getState()
+      ps.openEditor("d1")
+      usePresentationStore.setState({
+        draft: { ...d, slides: [{ ...d.slides[0], hidden: true }, d.slides[1]] },
+      })
+      usePresentationStore.getState().saveEditor()
+      usePresentationStore.getState().closeEditor()
+
+      scheduleActions.takeItem(itemFor("d1"))
+      expect(shown()).toEqual(["s2-t"])
+      expect(useScheduleStore.getState().liveItem).toMatchObject({ slides: [{ id: "s2" }] })
+    })
+
+    it("falls back to the scheduled copy when the deck is gone", () => {
+      const d = deck("d1", "Notices", [slide("s1", "one")])
+      useScheduleStore.getState().addPresentation(d)
+      scheduleActions.takeItem(itemFor("d1"))
+      expect(shown()).toEqual(["s1-t"])
+    })
+
+    it("steps over a deck with every slide hidden, both ways", () => {
+      const a = deck("a", "A", [slide("a1", "a")])
+      const empty = deck("e", "Empty", [slide("e1", "e")])
+      const b = deck("b", "B", [slide("b1", "b")])
+      for (const d of [a, empty, b]) {
+        usePresentationStore.getState().upsert(d)
+        useScheduleStore.getState().addPresentation(d)
+      }
+      // Every slide of the middle deck is hidden after it was scheduled.
+      usePresentationStore
+        .getState()
+        .upsert({ ...empty, slides: [{ ...empty.slides[0], hidden: true }] })
+
+      scheduleActions.takeItem(itemFor("a"))
+      expect(shown()).toEqual(["a1-t"])
+      scheduleActions.nextSlide()
+      expect(shown()).toEqual(["b1-t"])
+      expect(useScheduleStore.getState().liveItem?.id).toBe(itemFor("b"))
+      scheduleActions.prevSlide()
+      expect(shown()).toEqual(["a1-t"])
+      expect(useScheduleStore.getState().liveItem?.id).toBe(itemFor("a"))
     })
   })
 

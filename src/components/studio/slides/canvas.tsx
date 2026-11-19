@@ -524,8 +524,14 @@ export function SlidesCanvas() {
     }
     const cmd = canvasCommand(e)
     if (!cmd) return
-    // A template on trial or an open panel goes first; the studio backs out of those.
-    if (cmd.kind === "escape" && (ui.templatePreview || ui.panel)) return
+    // A template on trial covers the slide, so nothing under it can be picked
+    // or changed from the keys. Tab moves on and Esc goes back to the slide.
+    if (ui.templatePreview) {
+      if (cmd.kind !== "cycle" && cmd.kind !== "escape") e.preventDefault()
+      return
+    }
+    // An open panel goes first; the studio backs out of it.
+    if (cmd.kind === "escape" && ui.panel) return
     if (cmd.kind === "cycle") {
       // Tab walks through the items in stacking order, each group as one stop.
       // Past either end the selection clears and Tab moves on, so the keyboard

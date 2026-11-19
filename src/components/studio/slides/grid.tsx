@@ -177,6 +177,9 @@ export function SlideGrid() {
     if (!id) return
     const cmd = gridCommand(e, cols)
     if (!cmd) return
+    // Esc narrows a selection of several to this slide. Otherwise it goes on
+    // to the studio, which backs out of the grid to the slide being edited.
+    if (cmd.kind === "escape" && picked.length <= 1) return
     e.preventDefault()
     e.stopPropagation()
     const i = slides.findIndex((s) => s.id === id)
@@ -224,8 +227,7 @@ export function SlideGrid() {
         setSel(slides.map((s) => s.id))
         return
       case "escape":
-        if (picked.length > 1) setSel([id])
-        else openSlide(id)
+        setSel([id])
         return
     }
   }

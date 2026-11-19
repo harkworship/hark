@@ -58,12 +58,14 @@ function ScheduleRow({
         : item.kind === "presentation"
           ? MonitorPlayIcon
           : BookOpenIcon
+  // A deck counts the slides it airs now, from the library copy when there is one.
+  const deckSlides = usePresentationStore((s) =>
+    item.kind === "presentation"
+      ? (s.items.find((p) => p.id === item.presentationId)?.slides ?? item.slides)
+      : null,
+  )
   const slideCount =
-    item.kind === "song"
-      ? item.sections.length
-      : item.kind === "presentation"
-        ? visibleSlides(item.slides).length
-        : 1
+    item.kind === "song" ? item.sections.length : deckSlides ? visibleSlides(deckSlides).length : 1
 
   return (
     <div

@@ -567,40 +567,72 @@ function CropBar() {
     const rect = clampRect({ ...crop.rect, w, h }, crop.full)
     studioUi.set({ crop: { ...crop, rect: ratio ? fitRatio(rect, ratio, crop.full) : rect } })
   }
+  const shape = CROP_RATIOS.find((r) => r.id === crop.ratio) ?? CROP_RATIOS[0]
+  const shapes: MenuSpec = CROP_RATIOS.map((r) => ({
+    label: r.label,
+    checked: crop.ratio === r.id,
+    onSelect: () => setRatio(r.id),
+  }))
+  // On a stage under 1200px the shapes move into a menu and Reset keeps only
+  // its icon. Under 760px, as at 1024 wide with the drawer open, the size
+  // boxes go too, and the handles still size the crop. Cancel and Apply
+  // always show.
   return (
     <FloatingBar label="Crop tools">
-      <span className="px-3 text-[14px] font-medium text-text-2">Crop</span>
-      {CROP_RATIOS.map((r) => (
-        <ToolButton
-          key={r.id}
-          label={r.label}
-          tip={`Shape: ${r.label}`}
-          pressed={crop.ratio === r.id}
-          onClick={() => setRatio(r.id)}
-        >
-          {r.label}
-        </ToolButton>
-      ))}
-      <BarDivider />
-      <CropSize label="W" value={crop.rect.w} onCommit={(v) => setSize("w", v)} />
-      <span aria-hidden className="px-0.5 text-[13px] text-text-3">
-        ×
+      <span className="hidden px-3 text-[14px] font-medium text-text-2 @min-[1200px]/stage:inline">
+        Crop
       </span>
-      <CropSize label="H" value={crop.rect.h} onCommit={(v) => setSize("h", v)} />
+      <span data-crop-shapes className="hidden items-center gap-0.5 @min-[1200px]/stage:flex">
+        {CROP_RATIOS.map((r) => (
+          <ToolButton
+            key={r.id}
+            label={r.label}
+            tip={`Shape: ${r.label}`}
+            pressed={crop.ratio === r.id}
+            onClick={() => setRatio(r.id)}
+          >
+            {r.label}
+          </ToolButton>
+        ))}
+      </span>
+      <StudioMenu
+        spec={shapes}
+        onOpenChange={(menuOpen) => studioUi.set({ menuOpen })}
+        trigger={
+          <ToolButton
+            label={`Shape: ${shape.label}`}
+            data-crop-shape-menu
+            className="@min-[1200px]/stage:hidden"
+          >
+            {shape.label}
+            <ChevronDownIcon className="size-4" aria-hidden />
+          </ToolButton>
+        }
+      />
       <BarDivider />
+      <span data-crop-size className="hidden items-center @min-[760px]/stage:flex">
+        <CropSize label="W" value={crop.rect.w} onCommit={(v) => setSize("w", v)} />
+        <span aria-hidden className="px-0.5 text-[13px] text-text-3">
+          ×
+        </span>
+        <CropSize label="H" value={crop.rect.h} onCommit={(v) => setSize("h", v)} />
+        <BarDivider />
+      </span>
       <Button
         variant="outline"
         size="sm"
+        aria-label="Reset"
+        className="shrink-0 @max-[1200px]/stage:px-2"
         onClick={() => studioUi.set({ crop: { ...crop, rect: { ...crop.full, x: 0, y: 0 } } })}
       >
         <RotateCcwIcon />
-        Reset
+        <Words>Reset</Words>
       </Button>
-      <Button variant="outline" size="sm" className="ml-1" onClick={act.cancelCrop}>
+      <Button variant="outline" size="sm" className="ml-1 shrink-0" onClick={act.cancelCrop}>
         <XIcon />
         Cancel
       </Button>
-      <Button size="sm" className="ml-1" onClick={act.applyCrop}>
+      <Button size="sm" className="ml-1 shrink-0" onClick={act.applyCrop}>
         <CheckIcon />
         Apply crop
       </Button>

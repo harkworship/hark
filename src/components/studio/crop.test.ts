@@ -55,9 +55,14 @@ describe("resizeRect", () => {
   })
 
   it("keeps the ratio while dragging a corner", () => {
-    const r = resizeRect({ x: 0, y: 0, w: 160, h: 90 }, "se", 160, 0, full, 16 / 9)
+    const r = resizeRect({ x: 0, y: 0, w: 160, h: 90 }, "se", 160, 90, full, 16 / 9)
     expect(r.w).toBeCloseTo(320)
     expect(r.h).toBeCloseTo(180)
+    // A drag off the diagonal lands on its nearest point.
+    const side = resizeRect({ x: 0, y: 0, w: 160, h: 90 }, "se", 160, 0, full, 16 / 9)
+    const t = (160 * 160) / (160 * 160 + 90 * 90)
+    expect(side.w).toBeCloseTo(160 * (1 + t))
+    expect(side.h).toBeCloseTo(90 * (1 + t))
   })
 
   it("refuses a ratio drag that would leave the picture", () => {

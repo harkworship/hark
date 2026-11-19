@@ -15,7 +15,7 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { flushPresentations, usePresentationStore } from "@/stores/presentation-store"
-import { notify } from "@/engine/notify"
+import { saveBeforeLeaving } from "@/lib/save-on-close"
 import { HintRow, StudioRail, StudioTopBar, type RailTab } from "../shell"
 import { KEY } from "../keys"
 import { SlidesCanvas } from "./canvas"
@@ -97,33 +97,25 @@ function startStudio(): () => void {
   }
 }
 
+/** True while Done waits on the disk or on the question, so a second press waits too. */
+let leaving = false
+
 /**
- * Save the deck and wait for the disk before the studio closes. If the write
- * fails the studio stays open with the changes and says so. A second failed
- * try closes it anyway, so a broken disk can't trap the operator.
+ * Save the latest deck and wait for the disk before the studio closes. If the
+ * write fails, ask before closing; Keep editing leaves the studio open with
+ * the changes.
  */
 async function saveAndClose() {
-  const failedBefore = studioUi.get().saveState === "failed"
-  for (;;) {
-    const draft = ps().draft
-    if (!draft) return
-    ps().saveEditor()
+  if (leaving || !ps().isEditorOpen) return
+  leaving = true
+  try {
     studioUi.set({ saveState: "saving" })
-    const ok = await flushPresentations()
-    if (!ok && !failedBefore) {
-      studioUi.set({ saveState: "failed" })
-      notify.warn("The deck didn't save", {
-        id: "studio-save-failed",
-        detail:
-          "Your changes are kept until Hark closes, but not on disk. Done again closes anyway.",
-      })
-      return
-    }
-    if (!ok) break
-    // A change made while the write ran goes round again.
-    if (ps().draft === draft) break
+    const saved = await saveBeforeLeaving("studio")
+    if (saved) ps().closeEditor()
+    else studioUi.set({ saveState: "failed" })
+  } finally {
+    leaving = false
   }
-  ps().closeEditor()
 }
 
 /**

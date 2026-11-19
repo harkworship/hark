@@ -84,25 +84,43 @@ describe("resizeBox", () => {
     expect(resizeBox(start, "n", 999, -30)).toEqual({ x: 100, y: 70, w: 200, h: 130 })
   })
 
-  it("keeps the ratio on a corner, following the side that moved further", () => {
+  it("keeps the ratio on a corner, following the drag along the diagonal", () => {
+    // 200x100 dragged (100, 10): the drag projects onto the (200, 100) diagonal.
     const b = resizeBox(start, "se", 100, 10, { keepAspect: true })
-    expect(b.w).toBe(300)
-    expect(b.h).toBe(150)
+    expect(b.w).toBeCloseTo(284)
+    expect(b.h).toBeCloseTo(142)
     expect(b.x).toBe(100)
     expect(b.y).toBe(100)
+    // Straight along the diagonal it follows the pointer exactly.
+    expect(resizeBox(start, "se", 100, 50, { keepAspect: true })).toEqual({
+      x: 100,
+      y: 100,
+      w: 300,
+      h: 150,
+    })
   })
 
   it("shrinks with the ratio kept when a corner moves inward on one axis only", () => {
     // 200x100: dragging the south-east corner 80 px left and not down at all.
     const b = resizeBox(start, "se", -80, 0, { keepAspect: true })
-    expect(b.w).toBe(120)
-    expect(b.h).toBe(60)
+    expect(b.w).toBeCloseTo(136)
+    expect(b.h).toBeCloseTo(68)
     expect(b.x).toBe(100)
     expect(b.y).toBe(100)
     // And the same straight up.
     const up = resizeBox(start, "se", 0, -40, { keepAspect: true })
-    expect(up.w).toBe(120)
-    expect(up.h).toBe(60)
+    expect(up.w).toBeCloseTo(184)
+    expect(up.h).toBeCloseTo(92)
+  })
+
+  it("changes size smoothly when the corner drag leans across the diagonal", () => {
+    // A 200 px square, dragged out on x and in on y by about the same amount.
+    const square = { x: 0, y: 0, w: 200, h: 200 }
+    const sizes = [-78, -79, -80, -81, -82].map(
+      (dy) => resizeBox(square, "se", 80, dy, { keepAspect: true }).w,
+    )
+    for (let i = 1; i < sizes.length; i++) expect(Math.abs(sizes[i] - sizes[i - 1])).toBeLessThan(1)
+    expect(sizes[2]).toBeCloseTo(200)
   })
 
   it("keeps the ratio on an edge and grows evenly on the other axis", () => {
