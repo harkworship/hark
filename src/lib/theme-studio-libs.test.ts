@@ -152,6 +152,12 @@ describe("readability on a photo", () => {
       { rect: { x: 0, y: 0, width: 5, height: 5 }, colour: "#222222" },
     ])
     expect(r.ok).toBe(false)
+    // Listed first, the hard area still decides.
+    const first = judgeReadability(img, [
+      { rect: { x: 0, y: 0, width: 5, height: 5 }, colour: "#222222" },
+      { rect: words, colour: "#ffffff" },
+    ])
+    expect(first).toEqual(r)
   })
 })
 

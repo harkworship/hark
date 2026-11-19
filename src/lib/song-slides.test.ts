@@ -108,6 +108,27 @@ describe("buildSongSlides", () => {
     expect(partLabel("Refrain", 0)).toBe("Refrain a")
   })
 
+  it("balances a split section and puts the credit on every part", () => {
+    const seven = ["1", "2", "3", "4", "5", "6", "7"].join("\n")
+    const slides = buildSongSlides(
+      {
+        song: SONG,
+        id: "s",
+        credit: "Words and music: E. E. Hewitt",
+        sections: [{ position: 1, label: "Verse 1", kind: "verse", text: seven }],
+      },
+      { titleSlide: false, linesPerSlide: 3 },
+    )
+    expect(slides.map((s) => s.render.segments.map((g) => g.text).join("\n"))).toEqual([
+      "1\n2\n3",
+      "4\n5",
+      "6\n7",
+    ])
+    expect(slides.map((s) => s.render.song?.credit)).toEqual(
+      Array(3).fill("Words and music: E. E. Hewitt"),
+    )
+  })
+
   it("splits the paired language into the same number of parts", () => {
     const twi: SongSection[] = SECTIONS.map((s) => ({ ...s, text: s.text.toUpperCase() }))
     const slides = buildSongSlides(

@@ -699,6 +699,23 @@ describe("Song theme studio stage in a small window", () => {
     expect(px(get("group", "Slide").style.width)).toBe(Math.round(1920 * fit))
   })
 
+  it("gives no line to a fit chip that is not showing", async () => {
+    // The row is 480 px: room for the 472 px bar, not for the bar and a gap.
+    const stage = { width: 544, height: 290 }
+    MeasuredObserver.stage = stage
+    open()
+    await settle()
+    click(get("button", "Layouts"))
+    click(get("switch", "Include choruses"))
+    await frames()
+    MeasuredObserver.fireAll()
+    expect(document.querySelector("[data-testid=fit-chip]")).toBeNull()
+    expect(px(q("stage-toolbar-row").style.width)).toBe(480)
+    expect(q("stage-toolbar-row").hasAttribute("data-chip-line")).toBe(false)
+    const fit = Math.min((stage.width - PAD * 2) / 1920, (stage.height - PAD * 2 - 64) / 1080)
+    expect(themeUi.get().fitScale).toBeCloseTo(fit, 6)
+  })
+
   it("keeps one row at 1440, the bar from the slide's left edge and the chip at its right", async () => {
     const stage = { width: 980, height: 600 }
     await crowdedRow(stage)

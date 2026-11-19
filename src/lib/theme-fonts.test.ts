@@ -52,6 +52,21 @@ describe("theme fonts", () => {
     expect(redraw).toHaveBeenCalledTimes(1)
   })
 
+  it("tries a face again after an earlier load of it failed", async () => {
+    const fonts = {
+      check: () => false,
+      load: vi.fn(async (): Promise<FontFace[]> => {
+        throw new Error("offline")
+      }),
+    }
+    Object.defineProperty(document, "fonts", { value: fonts, configurable: true })
+    const redraw = vi.fn()
+    expect(ensureThemeFonts(chalk, redraw)).toBe(false)
+    await vi.waitFor(() => expect(redraw).toHaveBeenCalledTimes(1))
+    expect(ensureThemeFonts(chalk, redraw)).toBe(false)
+    expect(fonts.load).toHaveBeenCalledTimes(4)
+  })
+
   it("bundles Caveat as one small latin woff2 with its licence", () => {
     // Read from disk: Vitest replaces imported CSS with an empty string.
     const css = readFileSync(join(here, "../index.css"), "utf8")
