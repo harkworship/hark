@@ -311,6 +311,52 @@ describe("DeskView", () => {
         expect(take).not.toHaveBeenCalled()
       })
 
+      it("hands Enter and Space to the next grip when a piece is removed by keyboard", async () => {
+        act(() => desks.startEdit())
+        tabTo(byLabel("Remove Heard today"))
+        enter(byLabel("Remove Heard today"))
+        expect(desks.get().edit!.draft.heard).toBeUndefined()
+        await frame()
+
+        const grip = byLabel("Move Transcript")
+        expect(document.activeElement).toBe(grip)
+        enter(grip)
+        key(grip, { code: "Space", key: " " })
+        expect(take).not.toHaveBeenCalled()
+
+        // Take from the page is unchanged.
+        grip.blur()
+        key(document.body, { code: "Space", key: " " })
+        expect(take).toHaveBeenCalledTimes(1)
+      })
+
+      it("leaves the grip without the keys when Remove was clicked", async () => {
+        act(() => desks.startEdit())
+        const remove = byLabel("Remove Heard today")
+        remove.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }))
+        remove.focus()
+        act(() => remove.click())
+        await frame()
+
+        expect(document.activeElement).toBe(byLabel("Move Transcript"))
+        key(document.activeElement as HTMLElement, { code: "Space", key: " " })
+        expect(take).toHaveBeenCalledTimes(1)
+      })
+
+      it("moves focus off Done to the desk button, so the next Enter does not open Screens", async () => {
+        act(() => desks.startEdit())
+        const done = [...document.querySelectorAll("button")].find((b) => b.textContent === "Done")!
+        tabTo(done)
+        enter(done)
+        expect(desks.get().edit).toBeNull()
+        await frame()
+
+        expect(document.activeElement).toBe(document.querySelector("[data-desk-button]"))
+        enter(document.activeElement as HTMLElement)
+        expect(document.querySelector('[role="dialog"]')).toBeNull()
+        expect(take).not.toHaveBeenCalled()
+      })
+
       it("leaves focus on the page after ⌥E and Esc, so Space still Takes", async () => {
         document.body.focus()
         key(document.body, { code: "KeyE", key: "´", altKey: true })

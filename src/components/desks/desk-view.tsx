@@ -27,6 +27,7 @@ import {
 import { changeEdit } from "@/desks/focus"
 import { say } from "@/desks/said"
 import { activeDesk, desks, shownLayout, useDesks } from "@/desks/store"
+import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
 import { cn } from "@/lib/utils"
 import { Said } from "./said"
 
@@ -316,15 +317,17 @@ function PieceHandles({
 /**
  * Take a piece off and put focus on the next piece's handle, so the keyboard
  * keeps its place. With no piece left it goes to Add piece, not the page,
- * where the next Enter would Take.
+ * where the next Enter would Take. If Remove had Space and Enter, the next
+ * handle keeps them too.
  */
 function removePiece(id: PieceId) {
+  const held = focusHoldsKeys()
   desks.removePiece(id)
   requestAnimationFrame(() => {
     const next =
       document.querySelector<HTMLElement>("[data-edit-layer] [data-grip]") ??
       document.querySelector<HTMLElement>("[data-add-piece]")
-    next?.focus()
+    if (next) keepFocus(next, held)
   })
 }
 

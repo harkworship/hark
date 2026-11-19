@@ -48,18 +48,24 @@ afterEach(() => {
 const status = () => document.querySelector('[role="status"]')!
 
 describe("Add piece", () => {
-  it("adds the piece once the menu has stopped hiding the window from readers", async () => {
+  it("adds the piece on select, and says so once the menu has stopped hiding the window", async () => {
     act(() => {
       desks.startEdit()
       desks.removePiece("heard")
     })
-    // Where the status line is at the moment the piece goes in.
-    const hiddenWhenAdded: (Element | null)[] = []
+    // Whether the menu was still up when the piece went in.
+    const menuWhenAdded: boolean[] = []
     const add = desks.add.bind(desks)
     vi.spyOn(desks, "add").mockImplementation((id: PieceId) => {
-      hiddenWhenAdded.push(status().closest('[aria-hidden="true"]'))
+      menuWhenAdded.push(document.querySelector('[role="menu"]') !== null)
       return add(id)
     })
+    // Whether the status line was hidden from readers each time its words changed.
+    const hiddenWhenSaid: (Element | null)[] = []
+    const watch = new MutationObserver(() =>
+      hiddenWhenSaid.push(status().closest('[aria-hidden="true"]')),
+    )
+    watch.observe(status(), { childList: true, characterData: true, subtree: true })
 
     const trigger = document.querySelector<HTMLElement>('button[title="Add piece"]')!
     act(() => {
@@ -73,10 +79,15 @@ describe("Add piece", () => {
       (m) => m.textContent === "Heard today",
     )!
     act(() => item.click())
-    await act(() => new Promise((r) => setTimeout(r, 20)))
-
-    expect(hiddenWhenAdded).toEqual([null])
+    // The piece does not wait for the menu to finish closing. Only the words do.
+    expect(menuWhenAdded).toEqual([true])
     expect(desks.get().edit!.draft.heard).toBeDefined()
-    expect(status().textContent!.trim()).toBe("Heard today added")
+
+    await act(() =>
+      vi.waitFor(() => expect(status().textContent!.trim()).toBe("Heard today added")),
+    )
+    watch.disconnect()
+    expect(hiddenWhenSaid.length).toBeGreaterThan(0)
+    expect(hiddenWhenSaid.every((h) => h === null)).toBe(true)
   })
 })

@@ -19,7 +19,7 @@ import {
   TEMPLATE_NAME,
   templateLayout,
 } from "./model"
-import { say } from "./said"
+import { say, tell } from "./said"
 
 /**
  * The desks and which one is up. A plain module store like the island, so
@@ -125,16 +125,19 @@ export const desks = {
       return
     }
     const back = shortcutFor(state.desks.indexOf(from))
-    island.notify({
-      id: SWITCH_NOTICE,
-      tone: "info",
-      title: `${to.name} desk`,
-      ms: 2000,
-      action: {
-        label: back ? `${from.name} ${back}` : `Back to ${from.name}`,
-        run: () => desks.switchTo(from.id),
-      },
-    })
+    // The island reads the notice out, so it waits with what is said.
+    tell(() =>
+      island.notify({
+        id: SWITCH_NOTICE,
+        tone: "info",
+        title: `${to.name} desk`,
+        ms: 2000,
+        action: {
+          label: back ? `${from.name} ${back}` : `Back to ${from.name}`,
+          run: () => desks.switchTo(from.id),
+        },
+      }),
+    )
   },
 
   /** ⌥1 to ⌥9. */
@@ -246,11 +249,13 @@ export const desks = {
     if (!edit || edit.draft[id]) return false
     const spot = freeSpot(edit.draft)
     if (!spot) {
-      island.notify({
-        tone: "warn",
-        title: `No room for ${PIECE_NAME[id]}`,
-        detail: "Make a piece smaller or remove one first.",
-      })
+      tell(() =>
+        island.notify({
+          tone: "warn",
+          title: `No room for ${PIECE_NAME[id]}`,
+          detail: "Make a piece smaller or remove one first.",
+        }),
+      )
       return false
     }
     commitDraft({ ...edit.draft, [id]: spot })
@@ -309,6 +314,13 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined
 let pendingSave: Promise<boolean> = Promise.resolve(true)
 /** The last snapshot sent to the store. */
 let written: Saved | null = null
+/** check_saved_file refused desks.json the last time it ran. */
+let refused = false
+/**
+ * The operator knows saves are failing. Later failures stay quiet until a
+ * save works, so a warning does not come up again on every desk switch.
+ */
+let saveFailing = false
 
 /**
  * Open desks.json through the store plugin, but only once it parses. The
@@ -318,7 +330,13 @@ let written: Saved | null = null
  */
 async function getStore(): Promise<Store> {
   if (!tauriStore) {
-    await invoke("check_saved_file", { name: FILE })
+    try {
+      await invoke("check_saved_file", { name: FILE })
+      refused = false
+    } catch (e) {
+      refused = true
+      throw e
+    }
     tauriStore = await load(FILE, { autoSave: STORE_AUTOSAVE_MS, defaults: {} })
   }
   return tauriStore
@@ -406,10 +424,14 @@ async function persist(): Promise<boolean> {
     await store.set(KEY, snap)
     await store.save()
     written = snap
+    saveFailing = false
     return true
   } catch (e) {
     console.warn("[desks] could not save", e)
-    island.notify({ tone: "warn", title: "Desks were not saved", detail: String(e) })
+    if (!saveFailing) {
+      island.notify({ tone: "warn", title: "Desks were not saved", detail: String(e) })
+    }
+    saveFailing = true
     return false
   }
 }
@@ -442,7 +464,14 @@ export function hydrateDesks(): Promise<void> {
       }
     } catch (e) {
       console.warn("[desks] could not load, using the first-run desks", e)
-      island.notify({ tone: "warn", title: "Saved desks did not load", detail: String(e) })
+      // Each save checks the file again, so a refused file stops saves until
+      // it is moved away or fixed. This notice is the one warning about that.
+      saveFailing = refused
+      island.notify({
+        tone: "warn",
+        title: "Saved desks did not load",
+        detail: refused ? `${String(e)} Desk changes are not saved while it is there.` : String(e),
+      })
     } finally {
       // Count what is on screen as saved, even after a failed or empty load.
       // Only a real change writes, so a close with no change never puts the

@@ -69,6 +69,23 @@ describe("saving desks as the window goes", () => {
     expect(save).toHaveBeenCalledTimes(1)
   })
 
+  it("saves an edit when Quit comes right after Done", async () => {
+    // Quit in the macOS menu closes the main window (src-tauri/src/quit.rs),
+    // so it reaches the page as this close request.
+    desks.switchTo("sermon")
+    desks.startEdit()
+    desks.removePiece("heard")
+    desks.finishEdit()
+    expect(save).not.toHaveBeenCalled()
+
+    await close.handler!()
+    const sermon = (saved.get("saved") as { desks: { id: string; pieces: object }[] }).desks.find(
+      (d) => d.id === "sermon",
+    )!
+    expect(sermon.pieces).not.toHaveProperty("heard")
+    expect(one().activeId).toBe("sermon")
+  })
+
   it("hands the store the desks on a reload before the page can go", () => {
     desks.switchTo("sermon")
     desks.rename("sermon", "Talk")

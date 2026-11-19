@@ -24,8 +24,9 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { missingPieces, PIECE_NAME, type PieceId } from "@/desks/model"
+import { missingPieces, PIECE_NAME } from "@/desks/model"
 import { changeEdit } from "@/desks/focus"
+import { holdSaid } from "@/desks/said"
 import { desks, useDesks } from "@/desks/store"
 import { toggleMode, useMode } from "@/lib/mode"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
@@ -70,7 +71,14 @@ export function TopBar() {
           <>
             <BlankButton />
             <AddPiece />
-            <Button onClick={() => changeEdit(desks.finishEdit)} aria-keyshortcuts="Alt+E">
+            {/* Done and Screens sit in the same place. Their keys keep React
+                from turning one into the other, so focus on Done never lands
+                on Screens. */}
+            <Button
+              key="done"
+              onClick={() => changeEdit(desks.finishEdit)}
+              aria-keyshortcuts="Alt+E"
+            >
               <CheckIcon />
               Done
             </Button>
@@ -80,6 +88,7 @@ export function TopBar() {
             <MoreMenu onCountdown={() => setCountdownOpen(true)} />
             <BlankButton />
             <Button
+              key="screens"
               variant="secondary"
               className={NARROW_CIRCLE}
               title="Screens"
@@ -139,9 +148,9 @@ function AddPiece() {
   const draft = useDesks((s) => s.edit?.draft)
   const ids = draft ? missingPieces(draft) : []
   // While the menu is open the rest of the window is hidden from screen
-  // readers, so "added" would go unheard. The piece goes in once the menu has
-  // closed and let go of the window.
-  const chosen = useRef<PieceId | null>(null)
+  // readers, so "added" would go unheard. The piece goes in on select, and
+  // what it says waits until the menu has let go of the window.
+  const said = useRef<(() => void) | null>(null)
 
   return (
     <DropdownMenu>
@@ -155,16 +164,19 @@ function AddPiece() {
         align="end"
         className="w-56 bg-popover"
         onCloseAutoFocus={() => {
-          const id = chosen.current
-          chosen.current = null
-          if (id) desks.add(id)
+          const speak = said.current
+          said.current = null
+          speak?.()
         }}
       >
         {ids.length === 0 ? (
           <DropdownMenuItem disabled>Every piece is on this desk</DropdownMenuItem>
         ) : (
           ids.map((id) => (
-            <DropdownMenuItem key={id} onSelect={() => (chosen.current = id)}>
+            <DropdownMenuItem
+              key={id}
+              onSelect={() => (said.current = holdSaid(() => desks.add(id)))}
+            >
               {PIECE_NAME[id]}
             </DropdownMenuItem>
           ))

@@ -1,6 +1,7 @@
 mod commands;
 mod events;
 mod memstats;
+mod quit;
 mod state;
 
 use std::sync::Mutex;
@@ -11,7 +12,12 @@ pub fn run() {
     // Load src-tauri/.env first, then ../.env from the project root.
     dotenvy::dotenv().ok();
     dotenvy::from_filename("../.env").ok();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Quit saves first, like closing the window (see quit.rs).
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(quit::menu);
+    builder
+        .on_menu_event(quit::on_menu_event)
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(tauri_plugin_log::log::LevelFilter::Info)

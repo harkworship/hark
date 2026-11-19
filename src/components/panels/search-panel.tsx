@@ -537,8 +537,9 @@ export function SearchPanel() {
       onKeyDown={activeTab === "book" ? handleKeyDown : undefined}
       tabIndex={-1}
     >
-      <div className="flex min-h-11 shrink-0 items-center gap-0 border-b border-border">
-        <div className="flex items-center gap-1 px-3 py-1.5">
+      {/* In a narrow piece the field and the tabs wrap onto more lines rather than clip. */}
+      <div className="flex min-h-11 shrink-0 flex-wrap items-center border-b border-border">
+        <div className="flex flex-wrap items-center gap-1 py-1.5 pl-3">
           <button
             onClick={() => setActiveTab("book")}
             className={cn(
@@ -634,7 +635,7 @@ export function SearchPanel() {
         </div>
 
         {activeTab === "book" ? (
-          <div className="flex flex-1 items-center gap-2 pr-3">
+          <div className="flex min-w-56 flex-1 items-center gap-2 px-3 py-1.5">
             <div className="relative flex-1">
               {/* Ghost text for the suggestion, drawn over a transparent input */}
               {quickSuggestion && quickSuggestion !== quickInput && (
@@ -703,7 +704,7 @@ export function SearchPanel() {
             </Select>
           </div>
         ) : activeTab === "context" ? (
-          <div className="flex flex-1 items-center gap-2 pr-3">
+          <div className="flex min-w-56 flex-1 items-center gap-2 px-3 py-1.5">
             <Input
               placeholder="Search verse text..."
               value={contextQuery}

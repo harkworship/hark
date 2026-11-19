@@ -22,8 +22,16 @@ async function loadBooks(translationId?: number) {
 
 const chapterRequests = new Map<string, Promise<Verse[]>>()
 
+/** A chapter in one translation. */
+export interface ChapterRef {
+  translationId: number
+  bookNumber: number
+  chapter: number
+}
+
 /** The chapter asked for last. Only its lookup may replace the one shown. */
-let wantedChapter = ""
+let wanted: ChapterRef | null = null
+let wantedKey = ""
 
 /**
  * Load a chapter into the store. A chapter already showing is not fetched
@@ -38,7 +46,8 @@ function loadChapter(
 ): Promise<Verse[]> {
   const id = translationId ?? useBibleStore.getState().activeTranslationId
   const key = `${id}:${bookNumber}:${chapter}`
-  wantedChapter = key
+  wanted = { translationId: id, bookNumber, chapter }
+  wantedKey = key
   const shown = useBibleStore.getState().currentChapter
   const head = shown[0]
   if (
@@ -55,7 +64,7 @@ function loadChapter(
 
   const request = invoke<Verse[]>("get_chapter", { translationId: id, bookNumber, chapter })
     .then((verses) => {
-      if (wantedChapter === key) useBibleStore.getState().setCurrentChapter(verses)
+      if (wantedKey === key) useBibleStore.getState().setCurrentChapter(verses)
       return verses
     })
     .finally(() => chapterRequests.delete(key))
@@ -113,6 +122,8 @@ export const bibleActions = {
   loadTranslations,
   loadBooks,
   loadChapter,
+  /** The chapter asked for last, which may still be loading. */
+  wantedChapter: (): ChapterRef | null => wanted,
   fetchVerse,
   searchVerses,
   semanticSearch,

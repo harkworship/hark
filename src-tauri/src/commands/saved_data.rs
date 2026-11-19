@@ -10,7 +10,7 @@ use tauri::AppHandle;
 /// next save would then write over the operator's data. This runs first. A
 /// file that does not parse is copied next to itself with a `.corrupt` name,
 /// and the error tells the frontend not to open the store, so nothing saves
-/// over it. A missing file is fine: the store starts empty as normal.
+/// over it. A missing or empty file is fine: the store starts empty as normal.
 #[tauri::command]
 pub fn check_saved_file(app: AppHandle, name: String) -> Result<(), String> {
     // Only plain names from the app's own stores, never a path.
@@ -50,6 +50,11 @@ fn check_file(path: &Path, now: u128) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(format!("Could not read {}: {e}", path.display())),
     };
+    // A write cut off by a crash or a full disk can leave nothing. There is
+    // nothing in it to keep, so it counts as missing and the store starts empty.
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(());
+    }
     // The plugin reads a store as one JSON object of keys to values.
     let Err(parse) = serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes)
     else {
@@ -152,6 +157,18 @@ mod tests {
         assert_eq!(read_key(&file, "aiAcceleration"), None);
         // Nothing was written over it, so check_saved_file can still keep a copy.
         assert_eq!(std::fs::read(&file).unwrap(), br#"{"aiAccel"#);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_empty_file_counts_as_missing() {
+        let dir = dir("empty");
+        let file = dir.join("desks.json");
+        for bytes in [&b""[..], b" \n\t\r\n"] {
+            std::fs::write(&file, bytes).unwrap();
+            assert!(check_file(&file, 1).is_ok());
+        }
+        assert!(!dir.join("desks.json.corrupt").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -95,6 +95,31 @@ describe("loading desks.json", () => {
     expect(disk.get("desks.json")).toBe(BAD)
   })
 
+  it("warns once while the file is refused, and saves again once it is gone", async () => {
+    disk.set("desks.json", BAD)
+    const { desks, flushDesks, hydrateDesks } = await freshStore()
+    const { island } = await import("@/engine/island")
+    await hydrateDesks()
+    expect(island.get().notice?.detail).toContain("Desk changes are not saved while it is there.")
+
+    // Each switch saves and is refused, but the switch notice and its way back stay up.
+    island.reset()
+    desks.switchTo("sermon")
+    await flushDesks()
+    expect(island.get().notice?.title).toBe("Sermon desk")
+    desks.switchTo("worship")
+    await flushDesks()
+    expect(island.get().notice?.title).toBe("Worship desk")
+    expect(disk.get("desks.json")).toBe(BAD)
+
+    // The operator moves the file away. The next save works.
+    disk.delete("desks.json")
+    desks.switchTo("sermon")
+    await flushDesks()
+    expect(JSON.parse(disk.get("desks.json")!)).toMatchObject({ saved: { activeId: "sermon" } })
+    expect(island.get().notice?.title).toBe("Sermon desk")
+  })
+
   it("writes nothing for a missing file until the operator changes something", async () => {
     const { desks, flushDesks, hydrateDesks } = await freshStore()
     await hydrateDesks()

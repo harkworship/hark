@@ -194,15 +194,20 @@ describe("desk button dialogs, by keyboard", () => {
 
 describe("desk menu changes a screen reader hears", () => {
   const status = () => document.querySelector('[role="status"]')!
-  // Whether the status line was hidden from readers each time a change ran.
-  let hiddenWhenRun: (Element | null)[]
+  // Whether the menu was still up each time a change ran.
+  let menuWhenRun: boolean[]
+  // Whether the status line was hidden from readers each time its words changed.
+  let hiddenWhenSaid: (Element | null)[]
+  let watch: MutationObserver
+  const menuOpen = () => document.querySelector('[role="menu"]') !== null
 
   beforeEach(() => {
-    hiddenWhenRun = []
+    menuWhenRun = []
+    hiddenWhenSaid = []
     for (const name of ["switchTo", "toggleEdit"] as const) {
       const real = desks[name].bind(desks)
       vi.spyOn(desks, name).mockImplementation((...args: unknown[]) => {
-        hiddenWhenRun.push(status().closest('[aria-hidden="true"]'))
+        menuWhenRun.push(menuOpen())
         return (real as (...a: unknown[]) => void)(...args)
       })
     }
@@ -214,11 +219,19 @@ describe("desk menu changes a screen reader hears", () => {
         </>,
       ),
     )
+    watch = new MutationObserver(() =>
+      hiddenWhenSaid.push(status().closest('[aria-hidden="true"]')),
+    )
+    watch.observe(status(), { childList: true, characterData: true, subtree: true })
   })
 
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => {
+    watch.disconnect()
+    vi.restoreAllMocks()
+  })
 
-  async function pick(item: string) {
+  /** Open the menu and click an item. Resolves once focus is back on the desk button. */
+  async function pick(item: string, check: () => void) {
     const trigger = document.querySelector<HTMLElement>("[data-desk-button]")!
     act(() => {
       trigger.dispatchEvent(
@@ -231,22 +244,39 @@ describe("desk menu changes a screen reader hears", () => {
       m.textContent!.includes(item),
     )!
     act(() => entry.click())
-    await act(() => new Promise((r) => setTimeout(r, 20)))
+    // The change does not wait for the menu to finish closing. Only the words do.
+    expect(menuWhenRun).toEqual([true])
+    expect(status().textContent!.trim()).toBe("")
+    check()
+    await act(() => vi.waitFor(() => expect(document.activeElement).toBe(trigger)))
+    expect(hiddenWhenSaid.every((h) => h === null)).toBe(true)
   }
 
-  it("switches desk once the menu has closed", async () => {
+  it("switches desk on select, and says so once the menu has closed", async () => {
     // With a warning standing in the island, the switch is said on the status line.
     island.notify({ tone: "warn", title: "Mic lost" })
-    await pick("Worship")
-    expect(hiddenWhenRun).toEqual([null])
-    expect(activeDesk(desks.get()).name).toBe("Worship")
+    await pick("Worship", () => expect(activeDesk(desks.get()).name).toBe("Worship"))
     expect(status().textContent!.trim()).toBe("Worship desk")
+    expect(hiddenWhenSaid.length).toBeGreaterThan(0)
   })
 
-  it("starts editing once the menu has closed", async () => {
-    await pick("Edit layout")
-    expect(hiddenWhenRun).toEqual([null])
-    expect(desks.get().edit).not.toBeNull()
+  it("shows the switch notice once the menu has closed", async () => {
+    // Clear the notice from the switch to Sermon before each test.
+    island.reset()
+    const notify = island.notify.bind(island)
+    const menuWhenShown: boolean[] = []
+    vi.spyOn(island, "notify").mockImplementation((n) => {
+      menuWhenShown.push(menuOpen())
+      return notify(n)
+    })
+    await pick("Worship", () => expect(island.get().notice).toBeNull())
+    expect(menuWhenShown).toEqual([false])
+    expect(island.get().notice?.title).toBe("Worship desk")
+  })
+
+  it("starts editing on select, and says so once the menu has closed", async () => {
+    await pick("Edit layout", () => expect(desks.get().edit).not.toBeNull())
     expect(status().textContent!.trim()).toMatch(/^Editing Sermon\./)
+    expect(hiddenWhenSaid.length).toBeGreaterThan(0)
   })
 })

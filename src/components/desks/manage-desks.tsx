@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { type Desk, shortcutFor } from "@/desks/model"
+import { holdSaid } from "@/desks/said"
 import { desks, NAME_MAX, useDesks } from "@/desks/store"
 import { cn } from "@/lib/utils"
 import { Said } from "./said"
@@ -209,9 +210,10 @@ function DeskRow({
   // so after Rename in the menu the field takes focus once the menu is gone.
   const [fromMenu, setFromMenu] = useState(false)
   // A move says where the desk went, which a screen reader would not hear
-  // while the menu hides the rest of the dialog. The move runs once the menu
-  // has closed, and the row's ··· button keeps focus as the row moves.
-  const move = useRef<number | null>(null)
+  // while the menu hides the rest of the dialog. The move runs on select, and
+  // what it says waits until the menu has closed. Focus then goes back to the
+  // row's ··· button, wherever the row is now.
+  const moved = useRef<(() => void) | null>(null)
 
   return (
     <li ref={rowRef} data-desk-row={desk.id} className="relative">
@@ -317,11 +319,11 @@ function DeskRow({
                 align="end"
                 className="w-48 bg-popover"
                 onCloseAutoFocus={(e) => {
-                  const to = move.current
-                  move.current = null
-                  if (to !== null) {
+                  const speak = moved.current
+                  moved.current = null
+                  if (speak) {
                     e.preventDefault()
-                    desks.reorder(desk.id, to)
+                    speak()
                     requestAnimationFrame(() =>
                       rowRef.current?.querySelector<HTMLElement>("[data-more]")?.focus(),
                     )
@@ -348,14 +350,18 @@ function DeskRow({
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={index === 0}
-                  onSelect={() => (move.current = index - 1)}
+                  onSelect={() =>
+                    (moved.current = holdSaid(() => desks.reorder(desk.id, index - 1)))
+                  }
                 >
                   <ArrowUpIcon />
                   Move up
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={index === count - 1}
-                  onSelect={() => (move.current = index + 1)}
+                  onSelect={() =>
+                    (moved.current = holdSaid(() => desks.reorder(desk.id, index + 1)))
+                  }
                 >
                   <ArrowDownIcon />
                   Move down

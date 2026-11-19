@@ -35,10 +35,14 @@ const translations: Translation[] = [1, 2].map((id) => ({
   is_downloaded: true,
 }))
 
-// Chapter requests, and a gate that holds them back while a test needs them in flight.
+// Chapter requests, and a gate that holds them back while a test needs them
+// in flight. With `queue` set, each request waits until the test answers it.
 const { asked, gate } = vi.hoisted(() => ({
   asked: [] as number[],
-  gate: { held: null as null | Promise<void> },
+  gate: {
+    held: null as null | Promise<void>,
+    queue: null as null | { name: string; answer: () => void }[],
+  },
 }))
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -47,6 +51,12 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (cmd === "get_chapter") {
       asked.push(args!.chapter)
       await gate.held
+      const queue = gate.queue
+      if (queue) {
+        await new Promise<void>((answer) =>
+          queue.push({ name: `t${args!.translationId} ${args!.chapter}`, answer }),
+        )
+      }
       return chapter(args!.chapter, args!.translationId)
     }
     if (cmd === "list_translations") return translations
@@ -116,6 +126,21 @@ describe("Bible panel navigation", () => {
 
     expect(useBibleStore.getState().selectedVerse?.verse).toBe(1)
     expect(document.activeElement).toBe(field)
+  })
+
+  // jsdom has no layout, so this checks what lets the row wrap at 1024x600.
+  it("lets the tabs and the reference field wrap in a narrow piece rather than clip", () => {
+    const book = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent === "Book search",
+    )!
+    const tabs = book.parentElement!
+    const row = tabs.parentElement!
+    const fields = tabs.nextElementSibling!
+    expect(row.classList).toContain("flex-wrap")
+    expect(tabs.classList).toContain("flex-wrap")
+    // The field keeps a usable width and goes to its own line when it can not have it.
+    expect(fields.querySelector('[role="combobox"]')).not.toBeNull()
+    expect([...fields.classList].some((c) => c.startsWith("min-w-"))).toBe(true)
   })
 
   it("takes focus when the operator navigates from outside a field", async () => {
@@ -200,6 +225,81 @@ describe("a translation that loads while Search is off the desk", () => {
     expect(cuedReference()).toBe("John 3:16 t2")
     // The translation picker coming back does not reset the translation.
     expect(useBibleStore.getState().activeTranslationId).toBe(2)
+  })
+})
+
+describe("a translation picked while a turned chapter loads", () => {
+  let root: Root
+  let stop: () => void
+
+  beforeEach(async () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    Element.prototype.scrollIntoView = () => {}
+    useBibleStore.setState({
+      activeTranslationId: 1,
+      selectedVerse: null,
+      currentChapter: [],
+      pendingNavigation: null,
+      landed: null,
+    })
+    useScheduleStore.setState({ cuedItem: null, cuedIndex: 0 })
+    document.body.innerHTML = ""
+    root = createRoot(document.body.appendChild(document.createElement("div")))
+    await act(async () => root.render(<SearchPanel />))
+    stop = startBible()
+    await settle()
+    act(() =>
+      useBibleStore
+        .getState()
+        .setPendingNavigation({ bookNumber: 43, chapter: 1, verse: 1, cue: false }),
+    )
+    await settle()
+  })
+
+  afterEach(() => {
+    // Answer anything a failed test left waiting, so it can not hold up the next.
+    for (const q of gate.queue ?? []) q.answer()
+    gate.queue = null
+    stop()
+    act(() => root.unmount())
+  })
+
+  const heading = () => document.querySelector("h3")!.textContent
+  const shownChapter = () => {
+    const head = useBibleStore.getState().currentChapter[0]!
+    return `t${head.translation_id} ${head.chapter}`
+  }
+
+  async function turnThenTranslate() {
+    const queue: { name: string; answer: () => void }[] = []
+    gate.queue = queue
+    const next = document.querySelector("h3")!.nextElementSibling!.querySelectorAll("button")[1]!
+    act(() => next.click())
+    act(() => useBibleStore.getState().setActiveTranslation(2))
+    await settle()
+    return queue
+  }
+
+  it("loads the turned chapter in the new translation when the replies come in order", async () => {
+    expect(shownChapter()).toBe("t1 1")
+    const queue = await turnThenTranslate()
+    expect(queue.map((q) => q.name)).toEqual(["t1 2", "t2 2"])
+    for (const q of queue) q.answer()
+    await settle()
+
+    expect(heading()).toBe("John 2")
+    expect(shownChapter()).toBe("t2 2")
+  })
+
+  it("loads the turned chapter in the new translation when the replies come reversed", async () => {
+    const queue = await turnThenTranslate()
+    for (const q of [...queue].reverse()) {
+      q.answer()
+      await settle()
+    }
+
+    expect(heading()).toBe("John 2")
+    expect(shownChapter()).toBe("t2 2")
   })
 })
 

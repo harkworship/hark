@@ -44,17 +44,26 @@ export function startBible(): () => void {
       })
   }
 
-  // A new translation reloads the chapter on screen in it, whether or not
-  // Search is on the desk. A navigation still loading starts again in the new
-  // translation instead, so it lands where it was going.
+  // A new translation reloads the chapter in it, whether or not Search is on
+  // the desk. That is the chapter asked for last, which can still be loading
+  // when the operator has just turned to it, not the one on screen. A
+  // navigation still loading starts again in the new translation instead, so
+  // it lands where it was going.
   function retranslate(s: BibleState) {
     if (s.pendingNavigation) {
       handled = null
       return
     }
     const head = s.currentChapter[0]
-    if (!head || head.translation_id === s.activeTranslationId) return
-    bibleActions.loadChapter(head.book_number, head.chapter).catch(console.error)
+    const want =
+      bibleActions.wantedChapter() ??
+      (head && {
+        translationId: head.translation_id,
+        bookNumber: head.book_number,
+        chapter: head.chapter,
+      })
+    if (!want || want.translationId === s.activeTranslationId) return
+    bibleActions.loadChapter(want.bookNumber, want.chapter).catch(console.error)
   }
 
   const off = useBibleStore.subscribe((s, prev) => {

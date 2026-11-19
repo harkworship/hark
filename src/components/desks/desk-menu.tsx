@@ -26,6 +26,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { altKey, shortcutFor, TEMPLATE_NAME, templateLayout } from "@/desks/model"
+import { holdSaid } from "@/desks/said"
 import { activeDesk, type DeskStart, desks, NAME_MAX, useDesks } from "@/desks/store"
 import { cn } from "@/lib/utils"
 import { DeskKey, DeskThumb } from "./thumb"
@@ -44,9 +45,9 @@ export function DeskButton() {
   const key = shortcutFor(all.indexOf(current))
   const buttonRef = useRef<HTMLButtonElement>(null)
   // While the menu is open the rest of the window is hidden from screen
-  // readers, so what a desk change says would go unheard. The change runs once
-  // the menu has closed and let go of the window.
-  const chosen = useRef<(() => void) | null>(null)
+  // readers, so what a desk change says would go unheard. The change runs on
+  // select, and what it says waits until the menu has let go of the window.
+  const said = useRef<(() => void) | null>(null)
   // The dialogs open from a menu item that is gone by the time they close, so
   // focus would land on the page, where Enter takes. Put it on the desk button
   // instead, unless the next dialog already has it.
@@ -75,9 +76,9 @@ export function DeskButton() {
         <DropdownMenuContent
           className="w-72 bg-popover p-1.5"
           onCloseAutoFocus={() => {
-            const run = chosen.current
-            chosen.current = null
-            run?.()
+            const speak = said.current
+            said.current = null
+            speak?.()
           }}
         >
           <div className="max-h-[min(22rem,50vh)] overflow-y-auto">
@@ -85,7 +86,7 @@ export function DeskButton() {
               <DropdownMenuItem
                 key={desk.id}
                 disabled={editing && desk.id !== current.id}
-                onSelect={() => (chosen.current = () => desks.switchTo(desk.id))}
+                onSelect={() => (said.current = holdSaid(() => desks.switchTo(desk.id)))}
                 className="gap-3 py-1.5"
               >
                 <DeskThumb layout={desk.pieces} />
@@ -101,7 +102,7 @@ export function DeskButton() {
           </div>
           <DropdownMenuSeparator />
           <DropdownMenuItem
-            onSelect={() => (chosen.current = desks.toggleEdit)}
+            onSelect={() => (said.current = holdSaid(desks.toggleEdit))}
             className="gap-3 py-2"
           >
             <span className="grid w-11 place-items-center">

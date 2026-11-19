@@ -47,6 +47,9 @@ const byLabel = (label: string) => document.querySelector<HTMLElement>(`[aria-la
 const button = (text: string) =>
   [...document.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent === text)!
 
+/** Wait until `check` passes. Menus hand focus back a task after they close, then a frame later. */
+const until = (check: () => void) => act(() => vi.waitFor(check))
+
 function key(el: Element, k: string) {
   act(() => {
     el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }))
@@ -90,11 +93,9 @@ describe("ManageDesksDialog", () => {
       (m) => m.textContent === "Rename",
     )!
     act(() => item.click())
-    await act(() => new Promise((r) => setTimeout(r, 20)))
+    await until(() => expect(document.activeElement).toBe(byLabel("Name for Worship")))
 
     const input = byLabel("Name for Worship") as HTMLInputElement
-    expect(input).not.toBeNull()
-    expect(document.activeElement).toBe(input)
     type(input, "Songs")
     key(input, "Enter")
     expect(names()).toEqual(["Main", "Songs", "Sermon"])
@@ -214,14 +215,21 @@ describe("ManageDesksDialog", () => {
     expect(status()).not.toBe(once)
   })
 
-  it("moves a desk from the ··· menu once the menu has closed", async () => {
+  it("moves a desk from the ··· menu on select, and says so once the menu has closed", async () => {
     const status = () => document.querySelector('[role="status"]')!
-    const hiddenWhenMoved: (Element | null)[] = []
+    // Whether the menu was still up when the move ran.
+    const menuWhenMoved: boolean[] = []
     const reorder = desks.reorder.bind(desks)
     vi.spyOn(desks, "reorder").mockImplementation((id: string, to: number) => {
-      hiddenWhenMoved.push(status().closest('[aria-hidden="true"]'))
+      menuWhenMoved.push(document.querySelector('[role="menu"]') !== null)
       return reorder(id, to)
     })
+    // Whether the status line was hidden from readers each time its words changed.
+    const hiddenWhenSaid: (Element | null)[] = []
+    const watch = new MutationObserver(() =>
+      hiddenWhenSaid.push(status().closest('[aria-hidden="true"]')),
+    )
+    watch.observe(status(), { childList: true, characterData: true, subtree: true })
     try {
       const more = byLabel("More for Main")
       act(() => more.focus())
@@ -232,13 +240,17 @@ describe("ManageDesksDialog", () => {
         (m) => m.textContent === "Move down",
       )!
       act(() => down.click())
-      await act(() => new Promise((r) => setTimeout(r, 20)))
-
-      expect(hiddenWhenMoved).toEqual([null])
+      // The move does not wait for the menu to finish closing. Only the words do.
+      expect(menuWhenMoved).toEqual([true])
       expect(names()).toEqual(["Worship", "Main", "Sermon"])
+      expect(status().textContent!.trim()).toBe("")
+
+      await until(() => expect(document.activeElement).toBe(byLabel("More for Main")))
       expect(status().textContent!.trim()).toBe("Main is now 2 of 3")
-      expect(document.activeElement).toBe(byLabel("More for Main"))
+      expect(hiddenWhenSaid.length).toBeGreaterThan(0)
+      expect(hiddenWhenSaid.every((h) => h === null)).toBe(true)
     } finally {
+      watch.disconnect()
       vi.restoreAllMocks()
     }
   })

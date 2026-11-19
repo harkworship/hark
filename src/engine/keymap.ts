@@ -24,8 +24,10 @@ import { island } from "./island"
  * designer keep their own keys, except that ⌥1 to ⌥9 still go to a desk from
  * a field or a menu while no modal dialog is open. Space and Enter on a button
  * reached with Tab press the button and never Take. A button that only has focus because it was
- * clicked does not keep the keys, so Space after a click still Takes. Held keys
- * don't repeat Take or Black.
+ * clicked does not keep the keys, so Space after a click still Takes. When a
+ * control goes away under the operator, keepFocus moves focus to one that
+ * stays, and it keeps the keys if they had them. Held keys don't repeat Take
+ * or Black.
  */
 /** Open dialogs and popovers. */
 const DIALOGS = '[role="dialog"],[role="alertdialog"]'
@@ -52,6 +54,26 @@ const PRESSABLE =
  */
 let tabbedTo: Element | null = null
 let tabPending = false
+
+/**
+ * Whether Space and Enter belong to the focused control now, because Tab or
+ * keepFocus put it there. Read it before that control goes away, and hand the
+ * answer to keepFocus.
+ */
+export function focusHoldsKeys(): boolean {
+  const active = document.activeElement
+  return !!active && active !== document.body && active === tabbedTo
+}
+
+/**
+ * The control the operator pressed is going away. Put focus on `to`, which
+ * stays, so it does not drop to the page where Space is Take. If the keys
+ * were theirs where focus was, `to` keeps Space and Enter as well.
+ */
+export function keepFocus(to: HTMLElement, held = focusHoldsKeys()): void {
+  to.focus()
+  if (held && document.activeElement === to) tabbedTo = to
+}
 
 function onFocusIn(e: FocusEvent): void {
   tabbedTo = tabPending && e.target instanceof Element ? e.target : null
