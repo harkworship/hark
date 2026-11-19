@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils"
 export function SlideStrip() {
   const liveItem = useScheduleStore((s) => s.liveItem)
   const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
+  const liveSlideId = useScheduleStore((s) => s.liveSlideId)
   const programMedia = useBroadcastStore((s) => s.programMedia)
   const onAir = useLiveOnAir()
   // Scripture passages reflow against the active scripture theme.
@@ -100,9 +101,11 @@ export function SlideStrip() {
         slides.map((slide, idx) => {
           const firstLine = slide.render.segments[0]?.text?.split("\n")[0] ?? ""
           // The cursor stays put after Black or Clear so the arrows still work
-          // from there, but it is only red while Program shows it.
+          // from there, but it is only red while Program shows it. A deck
+          // slide is red by the on-air slide's id, since the cursor moves off
+          // a slide hidden in the Studio while Program still shows it.
           const isCursor = idx === liveSlideIndex
-          const isLive = isCursor && onAir
+          const isLive = onAir && (slide.slide ? slide.slide.id === liveSlideId : isCursor)
           return (
             <button
               key={slide.id}

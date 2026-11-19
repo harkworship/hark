@@ -2,6 +2,7 @@ import { create } from "zustand"
 import { invoke } from "@tauri-apps/api/core"
 import { currentItem, neighborWithSlides, useScheduleStore } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { usePresentationStore } from "@/stores/presentation-store"
 import { slidesForItem } from "@/lib/schedule-slides"
 
 /**
@@ -54,8 +55,8 @@ function computeNext(): StageNext | null {
 
 let started = false
 
-/** Start pushing `{ next, message }` whenever the live cursor or the operator
- *  message changes. Runs once in the control window. */
+/** Start pushing `{ next, message }` whenever the live cursor, the operator
+ *  message or a saved deck changes. Runs once in the control window. */
 export function initStageSync(): void {
   if (started) return
   started = true
@@ -76,6 +77,11 @@ export function initStageSync(): void {
   useStageStore.subscribe(push)
   useBroadcastStore.subscribe((state, prev) => {
     if (state.scriptureThemeId !== prev.scriptureThemeId || state.themes !== prev.themes) push()
+  })
+  // A deck saved in the Studio can change the next slide, or hide every slide
+  // of the next deck so Next passes over it.
+  usePresentationStore.subscribe((state, prev) => {
+    if (state.items !== prev.items) push()
   })
   push()
 }

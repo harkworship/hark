@@ -1,8 +1,14 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 // A disk the tests control: each write takes a moment, as a real disk does,
 // and can be made to fail.
-const disk = vi.hoisted(() => ({ staged: null as unknown, items: null as unknown, fail: false }))
+const disk = vi.hoisted(() => ({
+  staged: null as unknown,
+  items: null as unknown,
+  fail: false,
+  // A write waits on this before it lands, so a test can hold the disk.
+  hold: null as Promise<void> | null,
+}))
 const { askMock } = vi.hoisted(() => ({ askMock: vi.fn() }))
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(() => Promise.resolve()),
@@ -16,23 +22,20 @@ vi.mock("@tauri-apps/plugin-store", () => ({
       set: vi.fn((key: string, value: unknown) => {
         if (key === "items") disk.staged = structuredClone(value)
       }),
-      save: vi.fn(
-        () =>
-          new Promise<void>((resolve, reject) =>
-            setTimeout(() => {
-              if (disk.fail) return reject(new Error("disk full"))
-              disk.items = disk.staged
-              resolve()
-            }, 20),
-          ),
-      ),
+      save: vi.fn(async () => {
+        const staged = disk.staged
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        await disk.hold
+        if (disk.fail) throw new Error("disk full")
+        disk.items = staged
+      }),
     }),
   ),
 }))
 
 import { hydratePresentations, usePresentationStore } from "@/stores/presentation-store"
 import type { Presentation } from "@/types/presentation"
-import { saveOnClose } from "./save-on-close"
+import { SAVE_STALL_MS, saveOnClose } from "./save-on-close"
 
 type Handler = (event: { preventDefault: () => void }) => Promise<void>
 
@@ -60,6 +63,7 @@ beforeAll(() => hydratePresentations())
 
 beforeEach(() => {
   disk.fail = false
+  disk.hold = null
   askMock.mockReset()
   usePresentationStore.getState().openNew()
 })
@@ -115,21 +119,105 @@ describe("saveOnClose", () => {
     err.mockRestore()
   })
 
-  it("lets a second close through while the first still waits", async () => {
-    let handler: Handler | null = null
-    await saveOnClose({
-      onCloseRequested: async (h: Handler) => {
-        handler = h
-        return () => {}
-      },
-    } as never)
-    disk.fail = true
-    // The question never gets an answer.
-    askMock.mockReturnValue(new Promise(() => {}))
+  it("stops a second close while the write runs, and closes once the write lands", async () => {
+    const handler = await listen()
+    let release!: () => void
+    disk.hold = new Promise((resolve) => (release = resolve))
+    usePresentationStore.getState().setTitle("Held write")
+    const id = usePresentationStore.getState().draft!.id
+
     const first = { preventDefault: vi.fn() }
-    void handler!(first)
+    const closing = handler(first)
     const second = { preventDefault: vi.fn() }
-    await handler!(second)
-    expect(second.preventDefault).not.toHaveBeenCalled()
+    await handler(second)
+    expect(second.preventDefault).toHaveBeenCalled()
+    expect(onDisk(disk.items, id)?.title).not.toBe("Held write")
+
+    release()
+    await closing
+    expect(first.preventDefault).not.toHaveBeenCalled()
+    expect(onDisk(disk.items, id)?.title).toBe("Held write")
+    expect(askMock).not.toHaveBeenCalled()
+  })
+
+  describe("a write that stalls", () => {
+    let release: () => void
+    beforeEach(() => {
+      vi.useFakeTimers()
+      disk.hold = new Promise((resolve) => (release = resolve))
+    })
+    // Let the held write land, so the next test's write isn't queued behind it.
+    afterEach(async () => {
+      release()
+      await vi.runAllTimersAsync()
+      vi.useRealTimers()
+    })
+
+    it("asks once whether to quit without saving, and Quit closes", async () => {
+      const handler = await listen()
+      let answer!: (quit: boolean) => void
+      askMock.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+
+      const first = { preventDefault: vi.fn() }
+      let closed = false
+      void handler(first).then(() => (closed = true))
+      await vi.advanceTimersByTimeAsync(SAVE_STALL_MS - 100)
+      expect(askMock).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(200)
+      expect(askMock).toHaveBeenCalledTimes(1)
+      expect(askMock).toHaveBeenCalledWith(
+        expect.stringContaining("still writing"),
+        expect.objectContaining({
+          title: "Quit without saving?",
+          okLabel: "Quit without saving",
+          cancelLabel: "Wait",
+        }),
+      )
+
+      // Closing again while the question is open does not close or ask again.
+      const second = { preventDefault: vi.fn() }
+      await handler(second)
+      await vi.advanceTimersByTimeAsync(SAVE_STALL_MS * 2)
+      expect(second.preventDefault).toHaveBeenCalled()
+      expect(askMock).toHaveBeenCalledTimes(1)
+      expect(closed).toBe(false)
+
+      answer(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(closed).toBe(true)
+      expect(first.preventDefault).not.toHaveBeenCalled()
+    })
+
+    it("Wait keeps the window until the write lands", async () => {
+      const handler = await listen()
+      askMock.mockResolvedValue(false)
+      usePresentationStore.getState().setTitle("Slow write")
+      const id = usePresentationStore.getState().draft!.id
+
+      const first = { preventDefault: vi.fn() }
+      let closed = false
+      void handler(first).then(() => (closed = true))
+      await vi.advanceTimersByTimeAsync(SAVE_STALL_MS + 100)
+      expect(askMock).toHaveBeenCalledTimes(1)
+      expect(closed).toBe(false)
+
+      release()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(closed).toBe(true)
+      expect(first.preventDefault).not.toHaveBeenCalled()
+      expect(onDisk(disk.items, id)?.title).toBe("Slow write")
+    })
   })
 })
+
+/** Install the close handler and hand it back, as Tauri would call it. */
+async function listen(): Promise<Handler> {
+  let handler: Handler | null = null
+  await saveOnClose({
+    onCloseRequested: async (h: Handler) => {
+      handler = h
+      return () => {}
+    },
+  } as never)
+  return handler!
+}

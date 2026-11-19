@@ -44,7 +44,9 @@ import {
   hydratePresentations,
   usePresentationStore,
 } from "@/stores/presentation-store"
+import { useMediaStore } from "@/stores/media-store"
 import type { Presentation } from "@/types/presentation"
+import { saveOnClose } from "@/lib/save-on-close"
 import { SlidesStudio } from "./slides-studio"
 import { studioUi } from "./studio-ui"
 
@@ -1057,6 +1059,91 @@ describe("SlidesStudio", () => {
     })
   })
 
+  it("quitting while the name field has focus saves the name typed in it", async () => {
+    const id = ps().draft!.id
+    click(get("button", /^Name: .*Rename$/))
+    const field = studio().querySelector<HTMLInputElement>('input[aria-label="Name"]')!
+    expect(document.activeElement).toBe(field)
+    field.value = "Harvest Sunday"
+
+    let close!: (e: { preventDefault: () => void }) => Promise<void>
+    await saveOnClose({
+      onCloseRequested: async (h: typeof close) => {
+        close = h
+        return () => {}
+      },
+    } as never)
+    const event = { preventDefault: vi.fn() }
+    await act(() => close(event))
+
+    expect(event.preventDefault).not.toHaveBeenCalled()
+    const saved = (disk.items as Presentation[]).find((p) => p.id === id)
+    expect(saved?.title).toBe("Harvest Sunday")
+  })
+
+  describe("adding a photo from Uploads", () => {
+    // Photos load their size before they are added. Each load waits here
+    // until the test finishes it.
+    const loads: (() => void)[] = []
+    const RealImage = globalThis.Image
+    beforeEach(() => {
+      loads.length = 0
+      globalThis.Image = class {
+        naturalWidth = 1600
+        naturalHeight = 900
+        onload: (() => void) | null = null
+        onerror: (() => void) | null = null
+        set src(_: string) {
+          loads.push(() => this.onload?.())
+        }
+      } as unknown as typeof Image
+      useMediaStore.setState({
+        items: [
+          {
+            id: "m1",
+            kind: "image",
+            src: "photo.png",
+            path: "/media/photo.png",
+            name: "Photo",
+            fit: "cover",
+            loop: false,
+            mute: false,
+          } as never,
+        ],
+      })
+      act(() => studioUi.openTab("uploads"))
+    })
+    afterEach(() => {
+      globalThis.Image = RealImage
+      useMediaStore.setState({ items: [] })
+    })
+    const images = (slideId: string) =>
+      ps()
+        .draft!.slides.find((x) => x.id === slideId)!
+        .elements.filter((e) => e.type === "image")
+
+    it("lands on the slide it was picked on, though the operator moved on while it loaded", async () => {
+      const [first, second] = order()
+      click(get("button", "Add Photo to the slide"))
+      act(() => ps().setActiveSlide(second))
+      await act(async () => loads.forEach((done) => done()))
+
+      expect(images(first)).toHaveLength(1)
+      expect(images(second)).toHaveLength(0)
+      expect(ps().selectedIds).toEqual([])
+    })
+
+    it("is dropped when another deck opened while it loaded", async () => {
+      click(get("button", "Add Photo to the slide"))
+      act(() => ps().openNew())
+      const other = ps().draft!.id
+      await act(async () => loads.forEach((done) => done()))
+
+      expect(ps().draft!.id).toBe(other)
+      expect(ps().draft!.slides.flatMap((x) => x.elements)).toEqual([])
+    })
+  })
+
   describe("crop", () => {
     const photo = () => els().find((e) => e.type === "image")!
 
@@ -1094,6 +1181,23 @@ describe("SlidesStudio", () => {
       key(c, "y", { ctrlKey: true })
       expect(studioUi.get().crop).toBeNull()
     })
+
+    for (const end of ["Apply crop", "Cancel"]) {
+      it(`${end} on the crop bar puts focus back on the canvas, so an arrow nudges`, async () => {
+        act(() => ps().addImage("photo.png", 1600, 900))
+        click(get("button", "Crop"))
+        const button = get("button", end)
+        act(() => button.focus())
+        click(button)
+        await frames()
+        expect(all("toolbar", "Crop tools")).toHaveLength(0)
+        expect(document.activeElement).toBe(canvas())
+
+        const x = photo().x
+        key(document.activeElement!, "ArrowRight")
+        expect(photo().x).toBe(x + 1)
+      })
+    }
 
     it("moving to another slide ends the crop and leaves no crop bar", () => {
       const ids = order()

@@ -257,7 +257,11 @@ interface PresentationState {
 
   addText: () => void
   addShape: (shape: ShapeElement["shape"]) => void
-  addImage: (src: string, naturalW: number, naturalH: number) => void
+  /**
+   * Add a photo to `place`, or to the master or slide being edited when no
+   * place is given. Nothing is added when that slide is gone.
+   */
+  addImage: (src: string, naturalW: number, naturalH: number, place?: ElementPlace) => void
   addVideo: (src: string, path?: string) => void
   updateElement: (id: string, patch: Partial<SlideElement>, history?: boolean) => void
   updateElementNested: (id: string, path: string, value: unknown, history?: boolean) => void
@@ -306,6 +310,12 @@ interface PresentationState {
   setSlideBackground: (bg: SlideBackground, history?: boolean) => void
   /** Give every slide this background. */
   setBackgroundOnAll: (bg: SlideBackground) => void
+}
+
+/** Where an element goes: the master, or a slide by id. */
+export interface ElementPlace {
+  masterMode: boolean
+  slideId: string | null
 }
 
 /** The elements being edited, either the master's or the active slide's. */
@@ -684,14 +694,21 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
       selectedIds: [el.id],
     })
   },
-  addImage: (src, naturalW, naturalH) => {
+  addImage: (src, naturalW, naturalH, place) => {
     const s = get()
     if (!s.draft) return
+    const at = place ?? { masterMode: s.masterMode, slideId: s.activeSlideId }
+    const there = at.masterMode
+      ? s.draft.master.elements
+      : s.draft.slides.find((x) => x.id === at.slideId)?.elements
+    if (!there) return
     s.snapshot()
-    const el = makeImage(editableElements(get()), src, naturalW, naturalH)
+    const el = makeImage(there, src, naturalW, naturalH)
+    // Select the photo only when it lands on the slide in view.
+    const here = at.masterMode ? s.masterMode : !s.masterMode && at.slideId === s.activeSlideId
     set({
-      draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, (e) => [...e, el]),
-      selectedIds: [el.id],
+      draft: withEditableElements(get().draft!, at.masterMode, at.slideId, (e) => [...e, el]),
+      ...(here && { selectedIds: [el.id] }),
     })
   },
   addVideo: (src, path) => {

@@ -39,6 +39,13 @@ interface ScheduleState {
   cuedIndex: number
   liveItem: ScheduleItem | null
   liveSlideIndex: number
+  /**
+   * The id of the deck slide that went on air, or null for other items. It is
+   * kept apart from `liveSlideIndex`, the cursor that Next steps from. When the
+   * on-air slide is hidden in the Studio the cursor moves to the slide before
+   * the gap, but this still names the slide Program shows.
+   */
+  liveSlideId: string | null
 
   // Pure setters
   addScripture: (
@@ -101,6 +108,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
   cuedIndex: 0,
   liveItem: null,
   liveSlideIndex: 0,
+  liveSlideId: null,
 
   addScripture: (verses, reference, opts) =>
     set((state) => {
@@ -213,7 +221,8 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
 
   setActiveItem: (activeItemId) => set({ activeItemId }),
   setCued: (cuedItem, cuedIndex) => set({ cuedItem, cuedIndex }),
-  setLive: (liveItem, liveSlideIndex) => set({ liveItem, liveSlideIndex }),
+  setLive: (liveItem, liveSlideIndex) =>
+    set({ liveItem, liveSlideIndex, liveSlideId: deckSlideId(liveItem, liveSlideIndex) }),
 
   findDuplicateScripture: (bookNumber, chapter, verse) =>
     get().items.findIndex(
@@ -380,6 +389,12 @@ function presentationItem(p: Presentation): PresentationScheduleItem {
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(n, hi))
 
+/** The id of a deck item's slide at `index`, or null for other items. */
+function deckSlideId(item: ScheduleItem | null, index: number): string | null {
+  if (item?.kind !== "presentation") return null
+  return slidesForItem(item)[index]?.slide?.id ?? null
+}
+
 // Action helpers that drive both the schedule and broadcast stores.
 
 /** The per-type theme kind for an item (media/presentation don't use one). */
@@ -407,44 +422,62 @@ export function currentItem(item: ScheduleItem): ScheduleItem {
 
 /**
  * The item and cursor after its deck changed in the library, or null when the
- * item is not a deck or its deck did not change. The cursor follows its slide
- * to the slide's new place. When that slide was hidden or deleted, the cursor
- * sits just before the gap it left (-1 at the start), so Next airs the slide
- * that came after it. No tile is red then, since Program shows a slide the
- * strip no longer has.
+ * item is not a deck or its deck did not change. The cursor follows `anchor`,
+ * then the slide at the cursor, to its new place. When neither is left, the
+ * cursor sits just before the gap (-1 at the start), so Next airs the slide
+ * that came after it, and `kept` is false.
  */
 function followDeck(
   item: ScheduleItem | null,
   index: number,
   decks: readonly Presentation[],
   before: readonly Presentation[],
-): { item: ScheduleItem; index: number } | null {
+  anchor: string | null = null,
+): { item: ScheduleItem; index: number; kept: boolean } | null {
   if (item?.kind !== "presentation") return null
   const deck = decks.find((p) => p.id === item.presentationId)
   if (!deck || deck === before.find((p) => p.id === item.presentationId)) return null
-  const slideId = slidesForItem(item)[index]?.slide?.id
+  const slideId = deckSlideId(item, index)
   const next = currentItem(item)
   const slides = slidesForItem(next)
-  const moved = slides.findIndex((s) => s.slide?.id === slideId)
-  return { item: next, index: moved >= 0 ? moved : clamp(index - 1, -1, slides.length - 1) }
+  const at = (id: string | null) => (id ? slides.findIndex((s) => s.slide?.id === id) : -1)
+  const moved = at(anchor) >= 0 ? at(anchor) : at(slideId)
+  if (moved >= 0) return { item: next, index: moved, kept: true }
+  return { item: next, index: clamp(index - 1, -1, slides.length - 1), kept: false }
 }
 
 /**
  * Keep the live and cued decks as the library holds them. When the Studio
  * saves a deck that is live or cued, the strip, the Program count and a click
  * on a tile all use the saved slides, so the tile clicked is the slide that airs.
+ *
+ * The live cursor returns to the on-air slide when that slide is shown again.
+ * The cue moves with its slide and Preview shows the saved slide. When the
+ * cued slide is hidden or deleted, the cue and Preview both clear, so Take
+ * cannot air a slide the operator is not looking at.
  */
 export function startDeckFollow(): () => void {
   return usePresentationStore.subscribe((s, prev) => {
     if (s.items === prev.items) return
     const st = useScheduleStore.getState()
-    const live = followDeck(st.liveItem, st.liveSlideIndex, s.items, prev.items)
+    const live = followDeck(st.liveItem, st.liveSlideIndex, s.items, prev.items, st.liveSlideId)
     const cued = followDeck(st.cuedItem, st.cuedIndex, s.items, prev.items)
     if (!live && !cued) return
     useScheduleStore.setState({
       ...(live && { liveItem: live.item, liveSlideIndex: live.index }),
-      ...(cued && { cuedItem: cued.item, cuedIndex: cued.index }),
+      ...(cued &&
+        (cued.kept
+          ? { cuedItem: cued.item, cuedIndex: cued.index }
+          : { cuedItem: null, cuedIndex: 0 })),
     })
+    if (!cued) return
+    // Preview follows the cue only while it still shows the cued slide.
+    const bs = useBroadcastStore.getState()
+    const cuedId = deckSlideId(st.cuedItem, st.cuedIndex)
+    if (!cuedId || bs.previewSlide?.id !== cuedId) return
+    const slide = cued.kept ? slidesForItem(cued.item)[cued.index] : undefined
+    if (slide) bs.setPreview(slide.render, null, slide.slide ?? null, null)
+    else bs.setPreview(null)
   })
 }
 
@@ -512,6 +545,11 @@ function liveGoto(scheduled: ScheduleItem, index: number): void {
 }
 
 type ProgramState = ReturnType<typeof useBroadcastStore.getState>
+
+/** Whether Preview holds anything to take. An empty Preview never airs black. */
+function hasPreview(s: ProgramState): boolean {
+  return s.preview !== null || s.previewMedia !== null || s.previewSlide !== null
+}
 
 /**
  * Whether Program is showing `item` right now. Black, Clear and a countdown
@@ -600,7 +638,7 @@ export const scheduleActions = {
     const s = useScheduleStore.getState()
     if (s.cuedItem) {
       liveGoto(s.cuedItem, s.cuedIndex)
-    } else {
+    } else if (hasPreview(useBroadcastStore.getState())) {
       // Nothing was cued from the schedule. Publish whatever Preview holds as
       // a one-off with no live item, so the strip stays empty.
       s.setLive(null, 0)

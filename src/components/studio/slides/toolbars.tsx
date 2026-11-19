@@ -62,7 +62,7 @@ import {
 } from "../shell"
 import { NumberField, SliderRow, Stepper } from "../fields"
 import { CROP_RATIOS, clampRect, fitRatio } from "../crop"
-import { act, liveText, patchSelected } from "./actions"
+import { act, liveText, patchSelected, refocusIfLost } from "./actions"
 import { alignItems, elementMenu } from "./menus"
 import { useSelected } from "./hooks"
 import { studioUi, useStudioUi, type SidePanel } from "./studio-ui"
@@ -629,11 +629,27 @@ function CropBar() {
         <RotateCcwIcon />
         <Words>Reset</Words>
       </Button>
-      <Button variant="outline" size="sm" className="ml-1 shrink-0" onClick={act.cancelCrop}>
+      <Button
+        variant="outline"
+        size="sm"
+        className="ml-1 shrink-0"
+        onClick={() => {
+          act.cancelCrop()
+          refocusIfLost()
+        }}
+      >
         <XIcon />
         Cancel
       </Button>
-      <Button size="sm" className="ml-1 shrink-0" onClick={act.applyCrop}>
+      {/* The crop bar goes with the crop, so focus returns to the canvas. */}
+      <Button
+        size="sm"
+        className="ml-1 shrink-0"
+        onClick={() => {
+          act.applyCrop()
+          refocusIfLost()
+        }}
+      >
         <CheckIcon />
         Apply crop
       </Button>

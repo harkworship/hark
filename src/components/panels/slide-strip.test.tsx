@@ -18,7 +18,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { scheduleActions, startDeckFollow, useScheduleStore } from "@/stores/schedule-store"
-import type { Presentation, Slide } from "@/types"
+import type { Presentation, Slide, TextElement } from "@/types"
 import { ProgramPanel } from "./program-panel"
 import { SlideStrip } from "./slide-strip"
 
@@ -174,6 +174,64 @@ describe("live deck edited in the Studio", () => {
     await act(async () => scheduleActions.nextSlide())
     expect(onAir()).toBe("s3")
     expect(redTile()).toBe(1)
+  })
+
+  it("a live slide hidden and shown again is red again, and the cursor returns to it", async () => {
+    usePresentationStore.getState().upsert(DECK)
+    useScheduleStore.getState().addPresentation(DECK)
+    scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+    scheduleActions.selectSlide(1)
+    await act(async () => root.render(<SlideStrip />))
+
+    const [s1, s2, s3, s4] = DECK.slides
+    await act(async () => saveInStudio([s1, { ...s2, hidden: true }, s3, s4]))
+    expect(redTile()).toBe(-1)
+    await act(async () => saveInStudio([s1, s2, s3, s4]))
+
+    expect(onAir()).toBe("s2")
+    expect(tileText()).toEqual(["s1", "s2", "s3", "s4"])
+    expect(redTile()).toBe(1)
+    // Next steps on from the slide on air.
+    await act(async () => scheduleActions.nextSlide())
+    expect(onAir()).toBe("s3")
+    expect(redTile()).toBe(2)
+  })
+
+  it("hiding the cued slide clears the cue and Preview, so Take airs nothing new", () => {
+    usePresentationStore.getState().upsert(DECK)
+    useScheduleStore.getState().addPresentation(DECK)
+    scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+    scheduleActions.selectSlide(3)
+    scheduleActions.cuePresentation(DECK, 1)
+    expect(useBroadcastStore.getState().previewSlide?.id).toBe("s2")
+
+    const [s1, s2, s3, s4] = DECK.slides
+    saveInStudio([s1, { ...s2, hidden: true }, s3, s4])
+    expect(useBroadcastStore.getState().previewSlide).toBeNull()
+    expect(useScheduleStore.getState().cuedItem).toBeNull()
+
+    scheduleActions.commitLive()
+    expect(onAir()).toBe("s4")
+  })
+
+  it("moving the cued slide keeps Preview on it, and Take airs what Preview shows", () => {
+    usePresentationStore.getState().upsert(DECK)
+    useScheduleStore.getState().addPresentation(DECK)
+    scheduleActions.cuePresentation(DECK, 1)
+    const [s1, s2, s3, s4] = DECK.slides
+    saveInStudio([
+      s1,
+      s3,
+      s4,
+      { ...s2, elements: [{ ...(s2.elements[0] as TextElement), text: "text s2 new" }] },
+    ])
+
+    const preview = useBroadcastStore.getState().previewSlide
+    expect(preview?.id).toBe("s2")
+    expect(preview?.elements.some((e) => e.type === "text" && e.text === "text s2 new")).toBe(true)
+    scheduleActions.commitLive()
+    expect(onAir()).toBe(preview?.id)
+    expect(useBroadcastStore.getState().programSlide).toEqual(preview)
   })
 
   it("Take after a save airs the cued slide, not the slide now at its old place", () => {

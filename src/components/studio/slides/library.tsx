@@ -223,8 +223,13 @@ async function addMedia(m: MediaItem) {
     ps().addVideo(m.src, m.path)
     return
   }
+  // The photo goes where the operator picked it, even if they move on while
+  // its size loads. It is dropped when that deck or slide is gone.
+  const { draft, masterMode, activeSlideId } = ps()
+  if (!draft) return
   const { w, h } = await loadSize(m.src)
-  ps().addImage(m.src, w, h)
+  if (ps().draft?.id !== draft.id) return
+  ps().addImage(m.src, w, h, { masterMode, slideId: activeSlideId })
 }
 
 function MediaGrid({
