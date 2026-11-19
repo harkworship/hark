@@ -20,7 +20,7 @@ import type { BroadcastTheme } from "@/types/broadcast"
 import { pairSections, type HymnDisplayMode } from "@/lib/hymn-pairing"
 import { visibleSlides } from "@/lib/presentation-migrate"
 import { notify } from "@/engine/notify"
-import { usePresentationStore } from "@/stores/presentation-store"
+import { usePresentationStore, writeBeforeLibrary } from "@/stores/presentation-store"
 
 /**
  * Where an on-air slide the deck no longer shows was: the id of the deck slide
@@ -849,7 +849,8 @@ export const scheduleActions = {
 let tauriStore: Store | null = null
 let hydrationPromise: Promise<void> | null = null
 let saveTimer: ReturnType<typeof setTimeout> | null = null
-let pendingSave: Promise<void> = Promise.resolve()
+/** The schedule's last write. It resolves true once that write reached the disk. */
+let pendingSave: Promise<boolean> = Promise.resolve(true)
 const SAVE_DEBOUNCE_MS = 500
 
 async function getScheduleStore(): Promise<Store> {
@@ -897,11 +898,11 @@ export function hydrateSchedule(): Promise<void> {
       useScheduleStore.subscribe((state, prev) => {
         if (state.items === prev.items) return
         if (saveTimer) clearTimeout(saveTimer)
-        saveTimer = setTimeout(() => {
-          saveTimer = null
-          pendingSave = pendingSave.then(() => persistSchedule(useScheduleStore.getState().items))
-        }, SAVE_DEBOUNCE_MS)
+        saveTimer = setTimeout(writeSchedule, SAVE_DEBOUNCE_MS)
       })
+      // A row keeps its deck's last saved copy for when the deck leaves the
+      // library, so that copy reaches the disk before the library does.
+      writeBeforeLibrary(flushSchedule)
     } catch {
       console.warn("[schedule] Failed to load persisted schedule, using empty")
     }
@@ -909,12 +910,29 @@ export function hydrateSchedule(): Promise<void> {
   return hydrationPromise
 }
 
-async function persistSchedule(items: ScheduleItem[]): Promise<void> {
+function writeSchedule(): Promise<boolean> {
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = null
+  pendingSave = pendingSave.then(() => persistSchedule(useScheduleStore.getState().items))
+  return pendingSave
+}
+
+/**
+ * Write the schedule now instead of after the pause, and wait for it. Resolves
+ * false if the write failed.
+ */
+export function flushSchedule(): Promise<boolean> {
+  return saveTimer ? writeSchedule() : pendingSave
+}
+
+async function persistSchedule(items: ScheduleItem[]): Promise<boolean> {
   try {
     const store = await getScheduleStore()
     await store.set("items", items)
     await store.save()
+    return true
   } catch {
     console.warn("[schedule] Failed to persist schedule")
+    return false
   }
 }

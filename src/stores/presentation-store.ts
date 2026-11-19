@@ -1178,10 +1178,24 @@ export function hydratePresentations(): Promise<void> {
   return libHydration
 }
 
+/** Runs before each library write, which waits for it. */
+let beforeLibraryWrite: () => Promise<unknown> = () => Promise.resolve()
+
+/**
+ * Have each library write wait for `fn` first. The schedule uses this so a
+ * row's copy of a deck is on disk before the deck's delete is.
+ */
+export function writeBeforeLibrary(fn: () => Promise<unknown>): void {
+  beforeLibraryWrite = fn
+}
+
 function writeLibrary(): Promise<boolean> {
   if (libTimer) clearTimeout(libTimer)
   libTimer = null
-  libPending = libPending.then(() => persistItems(usePresentationStore.getState().items))
+  libPending = libPending.then(async () => {
+    await beforeLibraryWrite()
+    return persistItems(usePresentationStore.getState().items)
+  })
   return libPending
 }
 
