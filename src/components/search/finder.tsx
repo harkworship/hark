@@ -200,10 +200,13 @@ function FinderList({
     setLead({ key: listKey, row: top.key })
   }
   // Until the rows answer the text, Enter waits for the answer and sends its
-  // top row, so mark no row and keep the send button waiting too. A row the
+  // top row, so mark no row and keep the send button waiting too. The same
+  // holds while only the fuzzy match can bring a row Enter acts on. A row the
   // operator moved to stays marked, since Enter sends that one.
   const unanswered =
-    loading && answered !== answerKey(scope, query, translationId) && cursor.key !== listKey
+    loading &&
+    cursor.key !== listKey &&
+    (answered !== answerKey(scope, query, translationId) || !rows.some((r) => actsOn(r, false)))
   const at = unanswered ? -1 : placeCursor(rows, cursor, lead, listKey)
   const row = rows[at]
 

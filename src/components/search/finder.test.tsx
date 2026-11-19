@@ -663,6 +663,18 @@ describe("Finder", () => {
         expect(options()).toHaveLength(1)
       }
 
+      it("marks no row while only the fuzzy match can find the verse", async () => {
+        await onlyPicker()
+        expect(picked()).toBeNull()
+        const send = [...document.querySelectorAll("button")].find((b) =>
+          b.textContent?.startsWith("Send"),
+        )
+        expect(send?.disabled).toBe(true)
+        await act(async () => release())
+        await settle()
+        expect(picked()?.textContent).toContain("John 3:16")
+      })
+
       it("sends the fuzzy verse on Enter once it lands", async () => {
         const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
         await onlyPicker()
