@@ -43,10 +43,19 @@ function DialogOverlay({
 /**
  * The notice slot is a row of its own at the end of the dialog, so it never
  * covers the form. Its height is capped and it scrolls inside, so a pile of
- * errors leaves the form in view. It sticks to the bottom of a dialog that
- * scrolls.
+ * errors leaves the form in view. A dialog taller than the window scrolls its
+ * form in a DIALOG_BODY, above this row, never under it.
  */
-const NOTICE_ROW = "sticky bottom-0 max-h-36 shrink-0"
+const NOTICE_ROW = "max-h-36 shrink-0"
+
+/**
+ * The part of a height-capped dialog that scrolls. Give the dialog
+ * `flex flex-col overflow-hidden` and a max height, and this class to the
+ * element that holds its form. The notice row stays below it, so it can't
+ * cover the controls at the end of the form. It reaches the dialog's sides,
+ * so focus rings at its edges are not clipped.
+ */
+export const DIALOG_BODY = "-mx-6 min-h-0 flex-1 overflow-y-auto px-6 py-1"
 
 function DialogContent({
   className,

@@ -18,6 +18,7 @@ const det = (
   auto_queued: false,
   transcript_snippet: "",
   is_chapter_only: false,
+  translation_id: 1,
   ...over,
 })
 

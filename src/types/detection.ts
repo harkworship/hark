@@ -11,6 +11,11 @@ export interface DetectionResult {
   transcript_snippet: string
   /** True when detected from a chapter-only reference (verse defaults to 1, may be refined). */
   is_chapter_only: boolean
+  /**
+   * The translation `verse_text` is in, or 0 when there is no text. The
+   * picker may have moved on since.
+   */
+  translation_id: number
 }
 
 export interface ReadingAdvance {

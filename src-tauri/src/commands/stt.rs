@@ -462,9 +462,11 @@ pub async fn start_transcription(
         });
         // The flag is still set only when the provider ended on its own. A stop
         // from the frontend clears it first and the frontend already knows.
-        if conn_active.swap(false, Ordering::SeqCst) {
+        let managed: State<'_, Mutex<AppState>> = ended_app.state();
+        let ended = end_session(&lock_or_recover(&managed), &conn_active);
+        if let Some(translation_id) = ended {
             conn_audio.store(false, Ordering::SeqCst);
-            emit_tagged(&ended_app, "stt_ended", session, error);
+            emit_tagged(&ended_app, "stt_ended", session, SttEnded { error, translation_id });
         }
         log::info!("[STT-{provider_log_name}] Provider task exited");
     });
@@ -804,6 +806,8 @@ fn run_direct_detection(app: &AppHandle, live: &Live, transcript: &str) -> bool 
                     auto_queued: m.auto_queued,
                     transcript_snippet: m.detection.transcript_snippet.clone(),
                     is_chapter_only: m.detection.is_chapter_only,
+                    // No words, so no translation either.
+                    translation_id: 0,
                 }
             })
             .collect();
@@ -1313,6 +1317,22 @@ fn switch_translation(app_state: &mut AppState, live: &Live, id: i64) -> bool {
     current
 }
 
+/// Why a session ended on its own, and the active translation once it did. A
+/// voice command's event can come after `stt_ended`, and the frontend drops it
+/// then, so the picker takes the translation from here.
+#[derive(Clone, serde::Serialize)]
+struct SttEnded {
+    error: Option<String>,
+    translation_id: i64,
+}
+
+/// Clear a session that ended on its own and return the active translation,
+/// or None when a stop cleared it first. It runs under the state lock, like
+/// [`stop_session`], so no voice command from this session can switch after.
+fn end_session(app_state: &AppState, active: &AtomicBool) -> Option<i64> {
+    active.swap(false, Ordering::SeqCst).then_some(app_state.active_translation_id)
+}
+
 /// Stop the transcription pipeline, both audio capture and the STT provider.
 /// Replies with the active translation (see [`stop_session`]).
 #[tauri::command]
@@ -1468,6 +1488,25 @@ mod tests {
         // Nothing from the stopped session can switch after the reply.
         assert!(!switch_translation(&mut app_state, &live, 5));
         assert_eq!(app_state.active_translation_id, 3);
+    }
+
+    #[test]
+    fn an_ended_session_carries_a_translation_it_switched_to() {
+        let mut app_state = AppState::new();
+        app_state.stt_active = Arc::new(AtomicBool::new(true));
+        let live = Live { active: app_state.stt_active.clone(), session: 1 };
+
+        // "read in NIV" lands just before the provider dies.
+        assert!(switch_translation(&mut app_state, &live, 3));
+        let translation_id = end_session(&app_state, &live.active).unwrap();
+        let json = serde_json::to_value(SttEnded { error: Some("closed".into()), translation_id })
+            .unwrap();
+        assert_eq!(json, serde_json::json!({ "error": "closed", "translation_id": 3 }));
+
+        // Nothing from the ended session can switch after it, and a second end
+        // (or a stop that got there first) sends nothing.
+        assert!(!switch_translation(&mut app_state, &live, 5));
+        assert_eq!(end_session(&app_state, &live.active), None);
     }
 
     #[test]

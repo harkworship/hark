@@ -110,7 +110,9 @@ describe("sermon.toggle", () => {
       await switchMic("usb-2")
       expect(useTranscriptStore.getState().isTranscribing).toBe(true)
       // The usb-1 provider winding down reports its end after usb-2 started.
-      handlers.get("stt_ended")!({ payload: { session: old, data: "socket closed" } })
+      handlers.get("stt_ended")!({
+        payload: { session: old, data: { error: "socket closed", translation_id: 1 } },
+      })
 
       expect(useTranscriptStore.getState().isTranscribing).toBe(true)
       expect(notify.error).not.toHaveBeenCalled()

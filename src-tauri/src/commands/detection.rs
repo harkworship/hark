@@ -35,6 +35,9 @@ pub struct DetectionResult {
     /// True when the reference named only a chapter. The verse defaults to 1
     /// and may be refined later.
     pub is_chapter_only: bool,
+    /// The translation `verse_text` is in. The picker may have moved on by the
+    /// time the frontend reads it.
+    pub translation_id: i64,
 }
 
 fn source_to_string(source: &hark_detection::DetectionSource) -> String {
@@ -72,14 +75,26 @@ pub fn to_result(state: &AppState, merged: &MergedDetection) -> DetectionResult 
         None
     });
 
-    let (reference, verse_text, book_name, book_number, chapter, verse) = match resolved {
+    result(merged, resolved, state.active_translation_id)
+}
+
+/// Build the result from the verse the database found, if any. Without one
+/// the text is empty and it names the active translation.
+fn result(
+    merged: &MergedDetection,
+    resolved: Option<hark_bible::Verse>,
+    active_translation_id: i64,
+) -> DetectionResult {
+    let vr = &merged.detection.verse_ref;
+    let (reference, verse_text, book_name, book_number, chapter, verse, translation_id) = match resolved {
         Some(v) => {
             let r = format!("{} {}:{}", v.book_name, v.chapter, v.verse);
-            (r, v.text, v.book_name, v.book_number, v.chapter, v.verse)
+            (r, v.text, v.book_name, v.book_number, v.chapter, v.verse, v.translation_id)
         }
         None => {
             let r = format!("{} {}:{}", vr.book_name, vr.chapter, vr.verse_start);
-            (r, String::new(), vr.book_name.clone(), vr.book_number, vr.chapter, vr.verse_start)
+            let name = vr.book_name.clone();
+            (r, String::new(), name, vr.book_number, vr.chapter, vr.verse_start, active_translation_id)
         }
     };
 
@@ -95,6 +110,7 @@ pub fn to_result(state: &AppState, merged: &MergedDetection) -> DetectionResult 
         auto_queued: merged.auto_queued,
         transcript_snippet: merged.detection.transcript_snippet.clone(),
         is_chapter_only: merged.detection.is_chapter_only,
+        translation_id,
     }
 }
 
@@ -304,8 +320,54 @@ pub fn stop_reading_mode(
 
 #[cfg(test)]
 mod tests {
-    use super::source_to_string;
-    use hark_detection::DetectionSource;
+    use super::{result, source_to_string};
+    use hark_detection::{Detection, DetectionSource, MergedDetection, VerseRef};
+
+    fn john_3_16() -> MergedDetection {
+        MergedDetection {
+            detection: Detection {
+                verse_ref: VerseRef {
+                    book_number: 43,
+                    book_name: "John".into(),
+                    chapter: 3,
+                    verse_start: 16,
+                    verse_end: None,
+                },
+                verse_id: None,
+                confidence: 0.95,
+                source: DetectionSource::DirectReference,
+                transcript_snippet: String::new(),
+                detected_at: 0,
+                is_chapter_only: false,
+            },
+            auto_queued: true,
+        }
+    }
+
+    #[test]
+    fn a_result_names_the_translation_its_words_are_in() {
+        // Looked up in KJV (1) while the operator has since picked NIV (3).
+        let kjv = hark_bible::Verse {
+            id: 1,
+            translation_id: 1,
+            book_number: 43,
+            book_name: "John".into(),
+            book_abbreviation: "Jn".into(),
+            chapter: 3,
+            verse: 16,
+            text: "For God so loved the world".into(),
+        };
+        let found = result(&john_3_16(), Some(kjv), 3);
+        assert_eq!(found.translation_id, 1);
+        assert_eq!(found.verse_text, "For God so loved the world");
+        let json = serde_json::to_value(&found).unwrap();
+        assert_eq!(json["translation_id"], 1);
+
+        // Nothing found: no words, and the active translation.
+        let missing = result(&john_3_16(), None, 3);
+        assert_eq!(missing.translation_id, 3);
+        assert_eq!(missing.verse_text, "");
+    }
 
     #[test]
     fn source_labels_are_direct_quote_vector() {

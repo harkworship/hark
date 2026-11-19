@@ -192,7 +192,7 @@ describe("backend events", () => {
     startEvents()
     transcript.getState().setTranscribing(true)
     transcript.getState().setPartial("for God so")
-    emit("stt_ended", "socket closed")
+    emit("stt_ended", { error: "socket closed", translation_id: 1 })
 
     expect(transcript.getState().isTranscribing).toBe(false)
     expect(transcript.getState().currentPartial).toBe("")
@@ -207,12 +207,26 @@ describe("backend events", () => {
     startEvents()
 
     const pending = transcription.start()
-    emit("stt_ended", "socket closed")
+    emit("stt_ended", { error: "socket closed", translation_id: 1 })
     resolve()
     await pending
 
     expect(transcript.getState().isTranscribing).toBe(false)
     expect(transcript.getState().connectionStatus).toBe("error")
+  })
+
+  it("stt_ended moves the picker to a translation a voice command switched to", async () => {
+    const { startEvents } = await load()
+    const { useBibleStore } = await import("@/stores/bible-store")
+    useBibleStore.getState().setActiveTranslation(1)
+    startEvents()
+    const ended = current()
+
+    // "read in NIV" switched Rust, then the provider died before its event went out.
+    emit("stt_ended", { error: "socket closed", translation_id: 3 })
+    // The command's event, if it comes now, is from an ended session and is dropped.
+    emit("translation_command", { abbreviation: "NIV", translation_id: 3 }, ended)
+    expect(useBibleStore.getState().activeTranslationId).toBe(3)
   })
 
   it("transcript_final appends a segment and clears the partial", async () => {
@@ -302,10 +316,30 @@ describe("backend events", () => {
 
     const stopping = transcription.stop()
     // The operator picks ESV in Settings before the stop's reply lands.
-    useBibleStore.setState({ activeTranslationId: 5 })
+    useBibleStore.getState().setActiveTranslation(5)
     reply(1)
     await stopping
     expect(useBibleStore.getState().activeTranslationId).toBe(5)
+  })
+
+  it("keeps the last pick when the picker went away and back while a stop's reply was on its way", async () => {
+    let reply: (id: number) => void = () => {}
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription" ? new Promise<number>((r) => (reply = r)) : Promise.resolve(1),
+    )
+    const { transcription } = await load()
+    const { useBibleStore } = await import("@/stores/bible-store")
+    useBibleStore.getState().setActiveTranslation(1)
+    await transcription.start()
+
+    const stopping = transcription.stop()
+    // KJV, then ESV, then KJV again before the reply lands. The reply says ESV,
+    // as Rust saw the middle pick last.
+    useBibleStore.getState().setActiveTranslation(5)
+    useBibleStore.getState().setActiveTranslation(1)
+    reply(5)
+    await stopping
+    expect(useBibleStore.getState().activeTranslationId).toBe(1)
   })
 
   it("moves a start still in flight to a mic picked meanwhile", async () => {

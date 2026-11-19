@@ -24,20 +24,25 @@ let heard = 0
 /**
  * Detections can carry empty or partial `verse_text`, direct hits most of all.
  * Load the full verse before staging or queuing it, or the output shows only
- * the verse number.
+ * the verse number. If the lookup fails, the detection's own text stands in,
+ * labelled with the translation it is in. When that is not the Bible the
+ * operator has picked since, there is nothing to offer: null.
  */
-async function resolveDetectionVerse(d: DetectionResult): Promise<Verse> {
+async function resolveDetectionVerse(d: DetectionResult): Promise<Verse | null> {
   const translationId = useBibleStore.getState().activeTranslationId
-  const fallback: Verse = {
-    id: 0,
-    translation_id: translationId,
-    book_number: d.book_number,
-    book_name: d.book_name,
-    book_abbreviation: "",
-    chapter: d.chapter,
-    verse: d.verse,
-    text: d.verse_text,
-  }
+  const fallback: Verse | null =
+    d.translation_id === translationId
+      ? {
+          id: 0,
+          translation_id: d.translation_id,
+          book_number: d.book_number,
+          book_name: d.book_name,
+          book_abbreviation: "",
+          chapter: d.chapter,
+          verse: d.verse,
+          text: d.verse_text,
+        }
+      : null
   try {
     const full = await invoke<Verse | null>("get_verse", {
       translationId,
@@ -91,20 +96,23 @@ function onAir() {
   return programShows(useBroadcastStore.getState(), liveItem) ? liveItem : null
 }
 
-type VerseAt = Pick<Verse, "book_number" | "chapter" | "verse">
-
 /**
- * The slide on Program already shows this verse, so offering it again would
- * be noise. A passage spans several slides, so a verse on a later slide of
- * the live passage is still offered.
+ * The slide on Program already shows this verse in this translation, so
+ * offering it again would be noise. A passage spans several slides, so a verse
+ * on a later slide of the live passage is still offered, and so is the same
+ * verse in another translation.
  */
-function verseOnAir(d: VerseAt): boolean {
+function verseOnAir(d: Verse): boolean {
   const live = onAir()
   const slide = useBroadcastStore.getState().program
   return (
     live?.kind === "scripture" &&
     live.verses.some(
-      (v) => v.book_number === d.book_number && v.chapter === d.chapter && v.verse === d.verse,
+      (v) =>
+        v.translation_id === d.translation_id &&
+        v.book_number === d.book_number &&
+        v.chapter === d.chapter &&
+        v.verse === d.verse,
     ) &&
     !!slide?.segments.some((s) => s.verseNumber === d.verse)
   )
@@ -148,9 +156,10 @@ function offerVerse(verse: Verse, title: string, seq: number, maybe: boolean): v
 export async function handleDetections(detections: DetectionResult[]): Promise<void> {
   const batch = detections.some(isStageable) ? ++heard : heard
   const session = transcription.session()
-  const resolved = await Promise.all(
+  const looked = await Promise.all(
     detections.map(async (d) => ({ d, verse: await resolveDetectionVerse(d) })),
   )
+  const resolved = looked.flatMap(({ d, verse }) => (verse ? [{ d, verse }] : []))
   // Heard in a transcription that has since stopped: nothing may stage or queue.
   if (session !== transcription.session()) return
   const newest = batch === heard

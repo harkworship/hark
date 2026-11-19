@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react"
 import { outputs } from "@/engine"
 import { availableMonitors, type Monitor } from "@tauri-apps/api/window"
 import {
+  DIALOG_BODY,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -85,7 +86,7 @@ export function BroadcastSettings({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-h-[85vh] gap-4 overflow-y-auto sm:max-w-[440px]"
+        className="flex max-h-[85vh] flex-col gap-4 overflow-hidden sm:max-w-[440px]"
         showCloseButton={true}
       >
         <DialogHeader>
@@ -93,7 +94,7 @@ export function BroadcastSettings({
           <DialogDescription>Send the live verse to a fullscreen display.</DialogDescription>
         </DialogHeader>
 
-        <Tabs defaultValue="themes" className="w-full">
+        <Tabs defaultValue="themes" className={cn("w-full", DIALOG_BODY)}>
           <TabsList className="grid w-full grid-cols-4">
             <TabsTrigger value="themes" className="gap-1 text-xs">
               <PaletteIcon className="size-3.5" /> Themes

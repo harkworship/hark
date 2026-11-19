@@ -293,6 +293,19 @@ export function isHeld(
   )
 }
 
+/**
+ * Nothing held behind Blank screen. New content on air replaces what was held,
+ * since B would blank it and hold it instead.
+ */
+const NOTHING_HELD = {
+  preBlackProgram: null,
+  preBlackMedia: null,
+  preBlackSlide: null,
+  preBlackCountdown: null,
+  preBlackKind: null,
+  preBlackBuildStep: 0,
+} as const
+
 /** A go-black countdown past its deadline. */
 function countdownEnded(c: CountdownState | null): boolean {
   return c !== null && c.onZero === "black" && c.endsAtEpochMs <= Date.now()
@@ -417,6 +430,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programKind: s.previewKind,
       programCountdown: null,
       programBuildStep: 0,
+      ...(s.preview || s.previewMedia || s.previewSlide ? NOTHING_HELD : {}),
     }))
     get().syncProgramToOutput()
   },
@@ -428,6 +442,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programKind: kind,
       programCountdown: null,
       programBuildStep: 0,
+      ...(program || media || slide ? NOTHING_HELD : {}),
     })
     get().syncProgramToOutput()
   },
@@ -450,12 +465,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programKind: null,
       programCountdown: null,
       programBuildStep: 0,
-      preBlackProgram: null,
-      preBlackMedia: null,
-      preBlackSlide: null,
-      preBlackCountdown: null,
-      preBlackKind: null,
-      preBlackBuildStep: 0,
+      ...NOTHING_HELD,
     })
     get().syncProgramToOutput()
   },
@@ -467,6 +477,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programKind: null,
       programCountdown: countdown,
       programBuildStep: 0,
+      ...NOTHING_HELD,
     })
     get().syncProgramToOutput()
   },

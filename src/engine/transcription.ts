@@ -58,16 +58,20 @@ export function onSession<T>(event: string, handler: (data: T) => void): () => v
 }
 
 /**
- * Rust replies to a start or a stop with its active translation. A voice
- * command's event that arrives after its session ended is dropped, so the
- * picker takes the translation from the reply instead. A pick made while the
- * reply was on its way is newer, and stays.
+ * Rust replies to a start or a stop with its active translation, and sends it
+ * with stt_ended. A voice command's event that arrives after its session ended
+ * is dropped, so the picker takes the translation from here instead. A pick
+ * made while the reply was on its way is newer, and stays, even one that went
+ * back to the translation it started on.
  */
-function followTranslation(before: number, active: unknown): void {
+function followTranslation(picks: number, active: unknown): void {
   const bible = useBibleStore.getState()
-  if (typeof active !== "number" || bible.activeTranslationId !== before) return
+  if (typeof active !== "number" || bible.translationPicks !== picks) return
   bible.setActiveTranslation(active)
 }
+
+/** The picker's revision, for followTranslation. */
+const picks = () => useBibleStore.getState().translationPicks
 
 /**
  * Start capture with the current settings. The reply only counts if no stop,
@@ -80,7 +84,7 @@ async function open(): Promise<void> {
 
   const settings = useSettingsStore.getState()
   device = settings.audioDeviceId
-  const before = useBibleStore.getState().activeTranslationId
+  const before = picks()
   try {
     const active = await invoke<number>("start_transcription", {
       apiKey: settings.sttProvider === "deepgram" ? (settings.deepgramApiKey ?? "") : "",
@@ -115,7 +119,7 @@ async function open(): Promise<void> {
 async function close(): Promise<void> {
   const transcript = useTranscriptStore.getState()
   session++
-  const before = useBibleStore.getState().activeTranslationId
+  const before = picks()
   try {
     followTranslation(before, await invoke<number>("stop_transcription"))
   } catch (e) {
@@ -229,9 +233,11 @@ export function startTranscriptionEvents(): () => void {
     onSession("stt_connected", () => transcript().setConnectionStatus("connected")),
     onSession("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),
     // The provider ended without a stop from here, so nothing is listening now.
-    onSession<string | null>("stt_ended", (error) => {
+    onSession<{ error: string | null; translation_id: number }>("stt_ended", (ended) => {
+      const error = ended.error
       session++
       run++
+      followTranslation(picks(), ended.translation_id)
       const t = transcript()
       t.setTranscribing(false)
       t.setPartial("")
@@ -282,7 +288,7 @@ export function startTranscriptionEvents(): () => void {
 
     // "read in NIV", "switch to ESV". A command from a session already
     // stopped, by a mic switch say, is dropped here. The stop's reply carries
-    // the translation it switched to (see followTranslation).
+    // the translation it switched to, and so does stt_ended (see followTranslation).
     onSession<{ abbreviation: string; translation_id: number }>("translation_command", (data) =>
       useBibleStore.getState().setActiveTranslation(data.translation_id),
     ),

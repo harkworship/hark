@@ -19,6 +19,8 @@ interface PendingNavigation {
 interface BibleState {
   translations: Translation[]
   activeTranslationId: number
+  /** Counts translation picks, so a pick that lands back on the same one still counts. */
+  translationPicks: number
   books: Book[]
   searchResults: Verse[]
   semanticResults: SemanticSearchResult[]
@@ -41,6 +43,7 @@ interface BibleState {
 export const useBibleStore = create<BibleState>((set) => ({
   translations: [],
   activeTranslationId: 1, // KJV default
+  translationPicks: 0,
   books: [],
   searchResults: [],
   semanticResults: [],
@@ -50,7 +53,8 @@ export const useBibleStore = create<BibleState>((set) => ({
   pendingNavigation: null,
 
   setTranslations: (translations) => set({ translations }),
-  setActiveTranslation: (activeTranslationId) => set({ activeTranslationId }),
+  setActiveTranslation: (activeTranslationId) =>
+    set((s) => ({ activeTranslationId, translationPicks: s.translationPicks + 1 })),
   setBooks: (books) => set({ books }),
   setSearchResults: (searchResults) => set({ searchResults }),
   setSemanticResults: (semanticResults) => set({ semanticResults }),

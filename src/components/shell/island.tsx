@@ -389,8 +389,10 @@ function ProblemCard() {
  * it lifts, so the card can move on to the next item during a held press.
  * The click then does nothing, and the operator presses again for the new
  * item. A press that never clicks, because the keymap took its key or it was
- * dragged off, clears its mark one task after it is released. A click with no
- * press of its own, from a screen reader say, then acts.
+ * dragged off, clears its mark after it is released: one task after a key,
+ * and POINTER_GRACE_MS after a pointer, since a touch's click can come a task
+ * or more after it lifts. A click with no press of its own, from a screen
+ * reader say, then acts.
  */
 let pressedOn: Heard | undefined | null = null
 /** Counts presses, so a release clears only its own press's mark. */
@@ -411,15 +413,19 @@ function onPressKey(e: ReactKeyboardEvent) {
 }
 
 function onPressPointer() {
-  markPress(["pointerup", "pointercancel"])
+  markPress(["pointerup", "pointercancel"], undefined, POINTER_GRACE_MS)
 }
 
+/** How long a pointer press keeps its mark after it lifts, waiting for its click. */
+const POINTER_GRACE_MS = 500
+
 /**
- * Mark the item on screen for this press. The click, if one comes, follows
- * its release in the same task, so the mark is cleared one task later. The
- * window losing focus also ends the press, since its release goes elsewhere.
+ * Mark the item on screen for this press. A key's click follows its release
+ * in the same task, so its mark is cleared one task later. A pointer's mark
+ * waits `grace` ms for its click. The window losing focus also ends the
+ * press, since its release goes elsewhere.
  */
-function markPress(releases: string[], code?: string) {
+function markPress(releases: string[], code?: string, grace = 0) {
   const { heard, page } = island.get()
   pressedOn = heard[page]
   const id = ++presses
@@ -430,7 +436,7 @@ function markPress(releases: string[], code?: string) {
     for (const type of types) window.removeEventListener(type, release, true)
     setTimeout(() => {
       if (presses === id) pressedOn = null
-    })
+    }, grace)
   }
   for (const type of types) window.addEventListener(type, release, true)
 }

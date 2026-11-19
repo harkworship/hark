@@ -366,6 +366,38 @@ describe("Island", () => {
     expect(second.show).toHaveBeenCalledOnce()
   })
 
+  it("doesn't show a touch press whose click comes a task after it lifted", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    const first = item("John 3:16", 1)
+    const second = item("Romans 8:28", 2)
+    act(() => {
+      island.hear(first)
+      island.hear(second)
+    })
+    settle()
+    const show = button("Show")!
+    act(() => show.dispatchEvent(new Event("pointerdown", { bubbles: true })))
+    act(() => island.turn(-1))
+    settle()
+    window.dispatchEvent(new Event("pointerup"))
+    // On touch the click comes a task or more after the lift.
+    act(() => vi.advanceTimersByTime(50))
+    act(() => show.click())
+    expect(first.show).not.toHaveBeenCalled()
+    expect(second.show).not.toHaveBeenCalled()
+
+    // A touch that never clicks lets go of its mark after the grace time.
+    act(() => island.turn(1))
+    act(() => show.dispatchEvent(new Event("pointerdown", { bubbles: true })))
+    act(() => island.turn(-1))
+    window.dispatchEvent(new Event("pointerup"))
+    act(() => vi.advanceTimersByTime(500))
+    settle()
+    act(() => show.click())
+    expect(second.show).toHaveBeenCalledOnce()
+    expect(first.show).not.toHaveBeenCalled()
+  })
+
   it("acts on a click with no press of its own after Shift+Enter moved the card on", () => {
     const stop = startKeymap()
     try {
@@ -559,8 +591,7 @@ describe("Island", () => {
       expect(slot.textContent).toContain("Could not start transcription")
       expect(slot.hidden).toBe(false)
       // A row of its own after the content, so it covers none of it.
-      expect(slot.className).not.toMatch(/(^|\s)absolute(\s|$)/)
-      expect(slot.className).toMatch(/(^|\s)sticky(\s|$)/)
+      expect(slot.className).not.toMatch(/(^|\s)(absolute|sticky|fixed)(\s|$)/)
       expect(content.querySelector("h2")!.compareDocumentPosition(slot)).toBe(
         Node.DOCUMENT_POSITION_FOLLOWING,
       )

@@ -49,6 +49,7 @@ function detection(verse: number, source: DetectionResult["source"] = "direct"):
     auto_queued: true,
     transcript_snippet: "",
     is_chapter_only: false,
+    translation_id: 1,
   }
 }
 
@@ -177,6 +178,46 @@ describe("handleDetections", () => {
     expect(program?.segments[0]?.text).toBe("NIV words")
   })
 
+  it("moves a chapter item to the chapter of the verse that refines it", async () => {
+    const romans = (chapter: number, n: number, chapterOnly = false): DetectionResult => ({
+      ...detection(n),
+      verse_ref: chapterOnly ? `Romans ${chapter}` : `Romans ${chapter}:${n}`,
+      book_name: "Romans",
+      book_number: 45,
+      chapter,
+      is_chapter_only: chapterOnly,
+    })
+    const words = (chapter: number, n: number): Verse => ({
+      ...verse(n),
+      book_number: 45,
+      book_name: "Romans",
+      chapter,
+      text: `Romans ${chapter}:${n} words`,
+    })
+    // "Romans 8" queues a chapter item, then "Romans 12:1" refines it.
+    const chapter = handleDetections([romans(8, 1, true)])
+    pending.get(1)!(words(8, 1))
+    await chapter
+    const refine = handleDetections([romans(12, 1)])
+    pending.get(1)!(words(12, 1))
+    await refine
+
+    const [item] = useScheduleStore.getState().items
+    expect(item?.kind === "scripture" && item.reference).toBe("Romans 12:1")
+    expect(item?.kind === "scripture" && item.verses[0]).toMatchObject({ chapter: 12, verse: 1 })
+    scheduleActions.selectItem(item!.id)
+    expect(useBroadcastStore.getState().preview?.reference).toMatch(/^Romans 12:1\b/)
+    scheduleActions.commitLive()
+    expect(useBroadcastStore.getState().program?.reference).toMatch(/^Romans 12:1\b/)
+
+    // On air, so hearing it again offers nothing.
+    island.reset()
+    const again = handleDetections([romans(12, 1)])
+    pending.get(1)!(words(12, 1))
+    await again
+    expect(island.get().heard).toEqual([])
+  })
+
   it("does not let a semantic batch cancel a direct hit still being looked up", async () => {
     const direct = handleDetections([detection(16)])
     const semantic = handleDetections([detection(5, "vector")])
@@ -236,6 +277,56 @@ describe("handleDetections", () => {
     pending.get(16)!(verse(16))
     await again
     expect(heardTitles()).toEqual(["John 3:16"])
+  })
+
+  it("offers the verse on air again in another translation, but not in the same one", async () => {
+    useBibleStore.setState({ activeTranslationId: 1 })
+    putOnAir({ ...BASE, id: "s1", kind: "scripture", reference: "John 3:16", verses: [verse(16)] })
+    // The operator picks NIV and the preacher repeats the reference.
+    useBibleStore.setState({ activeTranslationId: 3 })
+    const niv = handleDetections([{ ...detection(16), translation_id: 3 }])
+    pending.get(16)!({ ...verse(16), translation_id: 3, text: "NIV words" })
+    await niv
+    expect(island.get().heard.map((h) => h.text)).toEqual(["NIV words"])
+
+    island.reset()
+    useBibleStore.setState({ activeTranslationId: 1 })
+    const kjv = handleDetections([detection(16)])
+    pending.get(16)!(verse(16))
+    await kjv
+    expect(island.get().heard).toEqual([])
+  })
+
+  it("offers no words under a Bible they are not in when the lookup fails", async () => {
+    const translation = (id: number, abbreviation: string) => ({
+      id,
+      abbreviation,
+      title: abbreviation,
+      language: "en",
+      is_copyrighted: false,
+      is_downloaded: true,
+    })
+    useBibleStore.setState({
+      translations: [translation(1, "KJV"), translation(3, "NIV")],
+      activeTranslationId: 1,
+    })
+    // Heard in KJV. The picker moves to NIV before the lookup, which fails.
+    const kjvHit = { ...detection(16), verse_text: "For God so loved", translation_id: 1 }
+    useBibleStore.setState({ activeTranslationId: 3 })
+    const after = handleDetections([kjvHit])
+    pending.get(16)!(null)
+    await after
+    expect(island.get().heard).toEqual([])
+    expect(useScheduleStore.getState().items).toEqual([])
+
+    // In the Bible it was heard in, the detection's own words stand in, under their own name.
+    useBibleStore.setState({ activeTranslationId: 1 })
+    const same = handleDetections([kjvHit])
+    pending.get(16)!(null)
+    await same
+    expect(island.get().heard).toMatchObject([{ text: "For God so loved", tag: "KJV" }])
+    const [item] = useScheduleStore.getState().items
+    expect(item?.kind === "scripture" && item.verses[0]?.translation_id).toBe(1)
   })
 
   it("offers a verse from a later slide of the passage on air", async () => {

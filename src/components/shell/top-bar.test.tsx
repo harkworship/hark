@@ -10,6 +10,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { TopBar } from "./top-bar"
 
 declare global {
@@ -93,6 +94,66 @@ describe("TopBar", () => {
     const blank = host.querySelector<HTMLButtonElement>('[aria-keyshortcuts="B"]')!
     expect(blank.disabled).toBe(true)
   })
+
+  it.each([
+    ["from the schedule", true],
+    ["from Preview alone", false],
+  ])(
+    "offers a new countdown once a verse taken live %s replaces a held one",
+    async (_, scheduled) => {
+      act(() =>
+        useBroadcastStore.getState().startCountdown({
+          endsAtEpochMs: Date.now() + 60_000,
+          message: "Starting soon",
+          onZero: "hold",
+        }),
+      )
+      act(() => useBroadcastStore.getState().toggleBlack())
+      const john = {
+        id: 1,
+        translation_id: 1,
+        book_number: 43,
+        book_name: "John",
+        book_abbreviation: "Jn",
+        chapter: 3,
+        verse: 16,
+        text: "For God so loved the world",
+      }
+      act(() => {
+        useScheduleStore.setState({ items: [], cuedItem: null })
+        if (scheduled) {
+          useScheduleStore.getState().addScripture([john], "John 3:16")
+          scheduleActions.selectItem(useScheduleStore.getState().items[0]!.id)
+        } else {
+          useBroadcastStore
+            .getState()
+            .setPreview({ reference: "John 3:16", segments: [] }, null, null, "scripture")
+        }
+        scheduleActions.commitLive()
+      })
+      expect(useBroadcastStore.getState().program).not.toBeNull()
+
+      const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
+      await act(async () => {
+        more.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+        )
+      })
+      const items = [...document.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent)
+      expect(items).toContain("Start a countdown")
+      expect(items).not.toContain("Stop the countdown")
+      await act(async () => {
+        document.activeElement?.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        )
+      })
+      // B blanks the verse and brings the verse back, not the countdown.
+      act(() => useBroadcastStore.getState().toggleBlack())
+      act(() => useBroadcastStore.getState().toggleBlack())
+      expect(useBroadcastStore.getState().programCountdown).toBeNull()
+      expect(useBroadcastStore.getState().program?.reference).toMatch(/^John 3:16/)
+    },
+  )
 
   it("edges the buttons on the canvas with the canvas edge, which is 3:1 on Booth", () => {
     const onCanvas = [

@@ -243,6 +243,8 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
         verses: [
           {
             ...item.verses[0],
+            // The book-only match may be another chapter: "Romans 8", then "Romans 12:1".
+            chapter,
             verse,
             text: resolved.text,
             translation_id: resolved.translation_id,
