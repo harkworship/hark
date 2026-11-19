@@ -274,6 +274,33 @@ describe("desk menu changes a screen reader hears", () => {
     expect(island.get().notice?.title).toBe("Worship desk")
   })
 
+  it("drops the menu's switch notice when ⌥3 switched again before the menu closed", async () => {
+    island.reset()
+    const stopKeys = startKeymap()
+    try {
+      await pick("Worship", () => {
+        const at = document.activeElement ?? document.body
+        act(() => {
+          at.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              code: "Digit3",
+              key: "£",
+              altKey: true,
+              bubbles: true,
+              cancelable: true,
+            }),
+          )
+        })
+        expect(activeDesk(desks.get()).name).toBe("Sermon")
+      })
+    } finally {
+      stopKeys()
+    }
+    // The Sermon notice stays, with the way back to Worship.
+    expect(island.get().notice?.title).toBe("Sermon desk")
+    expect(island.get().notice?.action?.label).toMatch(/^Worship /)
+  })
+
   it("starts editing on select, and says so once the menu has closed", async () => {
     await pick("Edit layout", () => expect(desks.get().edit).not.toBeNull())
     expect(status().textContent!.trim()).toMatch(/^Editing Sermon\./)

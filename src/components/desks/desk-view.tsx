@@ -282,7 +282,7 @@ function PieceHandles({
       <div className="flex items-center gap-1 p-2">
         <button
           type="button"
-          data-grip
+          data-grip={id}
           aria-label={`Move ${name}`}
           aria-description="Arrow keys move it. Shift and the arrow keys resize it."
           aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"
@@ -315,17 +315,21 @@ function PieceHandles({
 }
 
 /**
- * Take a piece off and put focus on the next piece's handle, so the keyboard
- * keeps its place. With no piece left it goes to Add piece, not the page,
- * where the next Enter would Take. If Remove had Space and Enter, the next
- * handle keeps them too.
+ * Take a piece off and put focus on the handle of the piece after it, or
+ * before it when it was last, so the keyboard keeps its place. With no piece
+ * left it goes to Add piece, not the page, where the next Enter would Take.
+ * If Remove had Space and Enter, that handle keeps them too.
  */
 function removePiece(id: PieceId) {
   const held = focusHoldsKeys()
+  const order = piecesOn(desks.get().edit?.draft ?? {})
+  const i = order.indexOf(id)
+  const neighbour = order[i + 1] ?? order[i - 1]
   desks.removePiece(id)
   requestAnimationFrame(() => {
     const next =
-      document.querySelector<HTMLElement>("[data-edit-layer] [data-grip]") ??
+      (neighbour &&
+        document.querySelector<HTMLElement>(`[data-edit-layer] [data-grip="${neighbour}"]`)) ||
       document.querySelector<HTMLElement>("[data-add-piece]")
     if (next) keepFocus(next, held)
   })

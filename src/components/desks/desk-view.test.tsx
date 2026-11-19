@@ -4,6 +4,20 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
+// desks.json, through the store plugin, so Done can say when it is saved.
+const store = vi.hoisted(() => ({
+  saved: new Map<string, unknown>(),
+  save: vi.fn(() => Promise.resolve()),
+}))
+vi.mock("@tauri-apps/plugin-store", () => ({
+  load: () =>
+    Promise.resolve({
+      get: (k: string) => Promise.resolve(store.saved.get(k)),
+      set: (k: string, v: unknown) => Promise.resolve(void store.saved.set(k, v)),
+      save: store.save,
+      close: () => Promise.resolve(),
+    }),
+}))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
@@ -50,7 +64,7 @@ vi.mock("@/components/panels/transcript-panel", () => ({
 }))
 
 import { TopBar } from "@/components/shell/top-bar"
-import { desks } from "@/desks/store"
+import { desks, flushDesks, hydrateDesks } from "@/desks/store"
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { scheduleActions } from "@/stores/schedule-store"
@@ -66,6 +80,8 @@ let host: HTMLElement
 
 beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  store.saved.set("saved", { desks: desks.get().desks, activeId: "main" })
+  return hydrateDesks()
 })
 
 beforeEach(() => {
@@ -244,9 +260,33 @@ describe("DeskView", () => {
       expect(said()).toBe("Undone. Nothing left to undo.")
       act(() => desks.cancelEdit())
       expect(said()).toBe("Edit cancelled. Sermon is as it was.")
+    })
+
+    it("says Done saved only once the file has it", async () => {
+      // A save a change in an earlier test left on its timer.
+      await act(() => flushDesks())
+      let finish = () => {}
+      store.save.mockImplementationOnce(() => new Promise<void>((r) => (finish = r)))
       act(() => desks.startEdit())
       act(() => desks.finishEdit())
+      await act(() => new Promise((r) => setTimeout(r, 0)))
+      expect(store.save).toHaveBeenCalled()
+      expect(said()).toBe("Editing Sermon. Done saves, Esc cancels.")
+      finish()
+      await act(() => flushDesks())
       expect(said()).toBe("Sermon saved")
+    })
+
+    it("says Done did not save when the write fails", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {})
+      await act(() => flushDesks())
+      store.save.mockRejectedValueOnce(new Error("The disk is full"))
+      act(() => desks.startEdit())
+      act(() => desks.finishEdit())
+      await act(() => flushDesks())
+      expect(said()).toBe("Sermon changed but not saved")
+      expect(island.get().notice?.title).toBe("Desks were not saved")
+      vi.restoreAllMocks()
     })
 
     it("removes a plain piece at once and keeps focus on the desk", async () => {
@@ -256,7 +296,7 @@ describe("DeskView", () => {
       expect(desks.get().edit!.draft.heard).toBeUndefined()
       expect(byLabel("Move Heard today")).toBeNull()
       await new Promise((r) => requestAnimationFrame(r))
-      expect(document.activeElement).toBe(byLabel("Move Transcript"))
+      expect(document.activeElement).toBe(byLabel("Move Search"))
     })
 
     describe("with the top bar and the operator keys", () => {
@@ -318,7 +358,7 @@ describe("DeskView", () => {
         expect(desks.get().edit!.draft.heard).toBeUndefined()
         await frame()
 
-        const grip = byLabel("Move Transcript")
+        const grip = byLabel("Move Search")
         expect(document.activeElement).toBe(grip)
         enter(grip)
         key(grip, { code: "Space", key: " " })
@@ -338,9 +378,37 @@ describe("DeskView", () => {
         act(() => remove.click())
         await frame()
 
-        expect(document.activeElement).toBe(byLabel("Move Transcript"))
+        expect(document.activeElement).toBe(byLabel("Move Search"))
         key(document.activeElement as HTMLElement, { code: "Space", key: " " })
         expect(take).toHaveBeenCalledTimes(1)
+      })
+
+      it("gives the keys back when Remove is clicked after Tab put focus on it", async () => {
+        act(() => desks.startEdit())
+        const remove = byLabel("Remove Heard today")
+        tabTo(remove)
+        remove.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }))
+        act(() => remove.click())
+        await frame()
+
+        expect(document.activeElement).toBe(byLabel("Move Search"))
+        key(document.activeElement as HTMLElement, { code: "Space", key: " " })
+        expect(take).toHaveBeenCalledTimes(1)
+      })
+
+      it("puts focus on the handle of the piece after the one removed, in desk order", async () => {
+        act(() => desks.startEdit())
+        tabTo(byLabel("Remove Search"))
+        enter(byLabel("Remove Search"))
+        await frame()
+        expect(document.activeElement).toBe(byLabel("Move Heard today"))
+
+        // The last piece hands focus back to the one before it.
+        tabTo(byLabel("Remove Heard today"))
+        enter(byLabel("Remove Heard today"))
+        expect(desks.get().edit!.draft.heard).toBeUndefined()
+        await frame()
+        expect(document.activeElement).toBe(byLabel("Move On screen"))
       })
 
       it("moves focus off Done to the desk button, so the next Enter does not open Screens", async () => {

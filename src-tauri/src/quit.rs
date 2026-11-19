@@ -6,6 +6,13 @@
 //! Here Quit is a plain item that closes the main window instead. The page
 //! saves on close, as it does for the close button, and the main window going
 //! away ends the app (see `live_output::on_window_event`).
+//!
+//! Quit from the Dock, a logout or a shutdown never comes here, and Hark can
+//! not hold them up: with Tauri 2.10 and tao 0.34, the system's `terminate:` goes
+//! straight to `applicationWillTerminate`, which ends the event loop. Tauri
+//! sends `RunEvent::Exit` then, not `ExitRequested`. The page hands each desk
+//! change to the store at once (src/desks/store.ts), and the store plugin
+//! saves its open stores on `RunEvent::Exit`, so those exits keep the change.
 
 use std::time::Duration;
 

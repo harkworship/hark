@@ -80,8 +80,11 @@ function onFocusIn(e: FocusEvent): void {
   tabPending = false
 }
 
+// A press with the pointer is not the keyboard's, even on the control Tab put
+// focus on, so that control gives Space and Enter back to Take.
 function onPointerDown(): void {
   tabPending = false
+  tabbedTo = null
 }
 
 function onKeyUp(e: KeyboardEvent): void {

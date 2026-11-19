@@ -13,12 +13,36 @@ use tauri::AppHandle;
 /// over it. A missing or empty file is fine: the store starts empty as normal.
 #[tauri::command]
 pub fn check_saved_file(app: AppHandle, name: String) -> Result<(), String> {
-    // Only plain names from the app's own stores, never a path.
+    check_file(&store_path(&app, &name)?, now_ms())
+}
+
+/// Where a store file lives. Only plain names from the app's own stores, never a path.
+fn store_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
         return Err(format!("Not a saved data file name: {name}"));
     }
-    let path = tauri_plugin_store::resolve_store_path(&app, &name).map_err(|e| e.to_string())?;
-    check_file(&path, now_ms())
+    tauri_plugin_store::resolve_store_path(app, name).map_err(|e| e.to_string())
+}
+
+/// Keep a copy of a saved data file that parses but holds nothing the
+/// frontend can use, before the frontend writes over it. The copy goes to
+/// `<file>.corrupt`, as for a file that does not parse. A missing file needs
+/// no copy.
+#[tauri::command]
+pub fn keep_saved_copy(app: AppHandle, name: String) -> Result<(), String> {
+    copy_file(&store_path(&app, &name)?, now_ms())
+}
+
+fn copy_file(path: &Path, now: u128) -> Result<(), String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("Could not read {}: {e}", path.display())),
+    };
+    let copy = keep_copy(path, &bytes, now)
+        .map_err(|e| format!("{} could not be copied: {e}", path.display()))?;
+    log::warn!("[saved-data] {} holds nothing usable. Copy kept at {}", path.display(), copy.display());
+    Ok(())
 }
 
 /// Read one key from a saved data file without the store plugin, for code
@@ -169,6 +193,25 @@ mod tests {
             assert!(check_file(&file, 1).is_ok());
         }
         assert!(!dir.join("desks.json.corrupt").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_parses_is_copied_before_it_is_written_over() {
+        let dir = dir("keep-copy");
+        let file = dir.join("desks.json");
+        assert!(copy_file(&file, 1).is_ok());
+        assert!(!dir.join("desks.json.corrupt").exists());
+
+        std::fs::write(&file, br#"{"saved":{"desks":{}}}"#).unwrap();
+        assert!(copy_file(&file, 1).is_ok());
+        assert_eq!(std::fs::read(dir.join("desks.json.corrupt")).unwrap(), br#"{"saved":{"desks":{}}}"#);
+        assert_eq!(std::fs::read(&file).unwrap(), br#"{"saved":{"desks":{}}}"#);
+        // A different file later keeps the first copy.
+        std::fs::write(&file, br#"{"saved":7}"#).unwrap();
+        assert!(copy_file(&file, 2).is_ok());
+        assert_eq!(std::fs::read(dir.join("desks.json.corrupt")).unwrap(), br#"{"saved":{"desks":{}}}"#);
+        assert_eq!(std::fs::read(dir.join("desks.json.2.corrupt")).unwrap(), br#"{"saved":7}"#);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

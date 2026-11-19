@@ -282,6 +282,58 @@ describe("Search off the desk", () => {
     expect(s.pendingNavigation).toBeNull()
   })
 
+  it("drops a navigation still loading when the operator turns a chapter by hand after it", async () => {
+    await open()
+    let releaseJohn = () => {}
+    let releaseGenesis = () => {}
+    held.set(43, new Promise<void>((r) => (releaseJohn = r)))
+    held.set(1, new Promise<void>((r) => (releaseGenesis = r)))
+
+    // A detection heads for John 3:16, then the operator turns to Genesis 2,
+    // then picks ESV, all before either chapter arrives.
+    act(() =>
+      useBibleStore
+        .getState()
+        .setPendingNavigation({ bookNumber: 43, chapter: 3, verse: 16, cue: true }),
+    )
+    act(() => void bibleActions.loadChapter(1, 2))
+    act(() => useBibleStore.getState().setActiveTranslation(2))
+    expect(useBibleStore.getState().pendingNavigation).toBeNull()
+    releaseJohn()
+    releaseGenesis()
+    await settle()
+
+    const s = useBibleStore.getState()
+    expect(s.currentChapter[0]).toMatchObject({ book_number: 1, chapter: 2, translation_id: 2 })
+    expect(s.selectedVerse?.book_number).not.toBe(43)
+    expect(s.pendingNavigation).toBeNull()
+    expect(useScheduleStore.getState().cuedItem).toBeNull()
+  })
+
+  it("lands a navigation made after a hand turn when the translation changes", async () => {
+    await open()
+    let releaseJohn = () => {}
+    let releaseGenesis = () => {}
+    held.set(43, new Promise<void>((r) => (releaseJohn = r)))
+    held.set(1, new Promise<void>((r) => (releaseGenesis = r)))
+
+    act(() => void bibleActions.loadChapter(1, 2))
+    act(() =>
+      useBibleStore
+        .getState()
+        .setPendingNavigation({ bookNumber: 43, chapter: 3, verse: 16, cue: false }),
+    )
+    act(() => useBibleStore.getState().setActiveTranslation(2))
+    releaseJohn()
+    releaseGenesis()
+    await settle()
+
+    const s = useBibleStore.getState()
+    expect(s.currentChapter[0]).toMatchObject({ book_number: 43, chapter: 3, translation_id: 2 })
+    expect(s.selectedVerse).toMatchObject({ book_number: 43, chapter: 3, verse: 16 })
+    expect(s.pendingNavigation).toBeNull()
+  })
+
   it("keeps the hymn search and its results when Search comes back", async () => {
     await open()
     act(() => tab("Hymns").click())

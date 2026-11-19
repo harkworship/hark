@@ -14,6 +14,9 @@ export function startBible(): () => void {
   let handled: BibleState["pendingNavigation"] = null
   // Each navigation gets a number. Only the latest may select a verse.
   let latest = 0
+  // The chapter the latest navigation asked for. A chapter asked for since,
+  // by hand, is the newer intent.
+  let navWant: ReturnType<typeof bibleActions.wantedChapter> = null
 
   function go(s: BibleState) {
     const nav = s.pendingNavigation
@@ -25,8 +28,9 @@ export function startBible(): () => void {
     const id = ++latest
     const { chapter, verse, cue = true } = nav
 
-    bibleActions
-      .loadChapter(nav.bookNumber, chapter)
+    const load = bibleActions.loadChapter(nav.bookNumber, chapter)
+    navWant = bibleActions.wantedChapter()
+    load
       .then((verses) => {
         const store = useBibleStore.getState()
         // A newer navigation, or a chapter picked by hand, owns the panel now.
@@ -48,11 +52,16 @@ export function startBible(): () => void {
   // the desk. That is the chapter asked for last, which can still be loading
   // when the operator has just turned to it, not the one on screen. A
   // navigation still loading starts again in the new translation instead, so
-  // it lands where it was going.
+  // it lands where it was going, unless the operator turned to a chapter by
+  // hand after it. The newest intent wins, so that drops the navigation.
   function retranslate(s: BibleState) {
     if (s.pendingNavigation) {
-      handled = null
-      return
+      if (bibleActions.wantedChapter() === navWant) {
+        handled = null
+        return
+      }
+      latest++
+      s.setPendingNavigation(null)
     }
     const head = s.currentChapter[0]
     const want =

@@ -71,6 +71,15 @@ function HighlightedText({ text, query }: { text: string; query: string }) {
 /** Stable empty selection set so an unselected chapter doesn't churn renders. */
 const NO_VERSES = new Set<number>()
 
+/**
+ * The field and translation picker. They want 224 px and wrap onto their own
+ * line when the row can not give it. In a piece narrower than 16 rem, such as
+ * a two-column Search at 1024x600, the picker goes under the field instead of
+ * being cut off.
+ */
+const FIELD_ROW =
+  "flex min-w-0 flex-1 basis-56 items-center gap-2 px-3 py-1.5 @max-3xs:flex-col @max-3xs:items-stretch"
+
 function isTextField(el: Element | null): boolean {
   if (!(el instanceof HTMLElement)) return false
   return (
@@ -538,7 +547,7 @@ export function SearchPanel() {
       tabIndex={-1}
     >
       {/* In a narrow piece the field and the tabs wrap onto more lines rather than clip. */}
-      <div className="flex min-h-11 shrink-0 flex-wrap items-center border-b border-border">
+      <div className="@container flex min-h-11 shrink-0 flex-wrap items-center border-b border-border">
         <div className="flex flex-wrap items-center gap-1 py-1.5 pl-3">
           <button
             onClick={() => setActiveTab("book")}
@@ -635,7 +644,7 @@ export function SearchPanel() {
         </div>
 
         {activeTab === "book" ? (
-          <div className="flex min-w-56 flex-1 items-center gap-2 px-3 py-1.5">
+          <div className={FIELD_ROW}>
             <div className="relative flex-1">
               {/* Ghost text for the suggestion, drawn over a transparent input */}
               {quickSuggestion && quickSuggestion !== quickInput && (
@@ -704,7 +713,7 @@ export function SearchPanel() {
             </Select>
           </div>
         ) : activeTab === "context" ? (
-          <div className="flex min-w-56 flex-1 items-center gap-2 px-3 py-1.5">
+          <div className={FIELD_ROW}>
             <Input
               placeholder="Search verse text..."
               value={contextQuery}

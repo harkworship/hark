@@ -138,9 +138,16 @@ describe("Bible panel navigation", () => {
     const fields = tabs.nextElementSibling!
     expect(row.classList).toContain("flex-wrap")
     expect(tabs.classList).toContain("flex-wrap")
-    // The field keeps a usable width and goes to its own line when it can not have it.
+    // The field asks for a usable width and goes to its own line when it can
+    // not have it. It can still shrink, so it never pushes the picker out.
     expect(fields.querySelector('[role="combobox"]')).not.toBeNull()
-    expect([...fields.classList].some((c) => c.startsWith("min-w-"))).toBe(true)
+    expect(fields.classList).toContain("basis-56")
+    expect(fields.classList).toContain("min-w-0")
+    expect(fields.classList).not.toContain("min-w-56")
+    // In a piece under 16 rem, such as a two-column Search at 1024x600, the
+    // picker goes under the field. The row is what the query measures.
+    expect(row.classList).toContain("@container")
+    expect(fields.classList).toContain("@max-3xs:flex-col")
   })
 
   it("takes focus when the operator navigates from outside a field", async () => {

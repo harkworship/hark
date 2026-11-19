@@ -15,6 +15,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
       get: (k: string) => Promise.resolve(saved.get(k)),
       set: (k: string, v: unknown) => Promise.resolve(void saved.set(k, v)),
       save,
+      close: () => Promise.resolve(),
     }),
   ),
 }))
@@ -29,7 +30,7 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }))
 
-import { desks, hydrateDesks, startDeskSaving } from "./store"
+import { desks, flushDesks, hydrateDesks, startDeskSaving } from "./store"
 
 interface Saved {
   desks: { name: string }[]
@@ -41,7 +42,11 @@ const savedNames = () => one().desks.map((d) => d.name)
 describe("saving desks as the window goes", () => {
   let stop: () => void
 
-  beforeAll(() => hydrateDesks())
+  // Start from desks the file holds, as on most launches.
+  beforeAll(() => {
+    saved.set("saved", { desks: desks.get().desks, activeId: "main" })
+    return hydrateDesks()
+  })
 
   beforeEach(() => {
     vi.useFakeTimers()
@@ -96,6 +101,34 @@ describe("saving desks as the window goes", () => {
     expect(save).toHaveBeenCalledTimes(1)
     // The store saves itself after a set, so the write does not need the page.
     expect(load).toHaveBeenCalledWith("desks.json", expect.objectContaining({ autoSave: 100 }))
+  })
+
+  it("hands each change to the store at once, so an exit the page never hears of keeps it", () => {
+    // Quit from the Dock or a logout ends Hark without a close request
+    // (src-tauri/src/quit.rs). The store plugin saves what it holds then.
+    desks.rename("main", "Front")
+    expect(savedNames()).toEqual(["Front", "Worship", "Sermon"])
+    desks.switchTo("sermon")
+    expect(one().activeId).toBe("sermon")
+    // The page's own save still waits for a pause.
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it("hands back the desk that a save in flight is replacing, on a reload", async () => {
+    await flushDesks()
+    save.mockClear()
+    let finish = () => {}
+    save.mockImplementationOnce(() => new Promise<void>((r) => (finish = r)))
+    desks.switchTo("worship")
+    await vi.advanceTimersByTimeAsync(500)
+    expect(save).toHaveBeenCalledTimes(1)
+
+    // Back to Main, the desk the file had before that save, then a reload.
+    desks.switchTo("main")
+    window.dispatchEvent(new Event("beforeunload"))
+    finish()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(one().activeId).toBe("main")
   })
 
   it("saves a change made during a slow close save before the window closes", async () => {

@@ -107,6 +107,8 @@ function copyName(name: string): string {
 
 const SWITCH_NOTICE = "desk-switch"
 const STANDING_TONES = new Set<NoticeTone>(["warn", "error", "busy"])
+/** Counts switches, so a notice kept back by an open menu is dropped once a newer switch came. */
+let switches = 0
 
 export const desks = {
   get: (): DesksState => state,
@@ -118,15 +120,17 @@ export const desks = {
     const to = state.desks.find((d) => d.id === id)
     if (!to) return
     set({ activeId: id })
-    // A warning, an error or a running job stays up. The switch is still said.
-    const standing = island.get().notice
-    if (standing && standing.id !== SWITCH_NOTICE && STANDING_TONES.has(standing.tone)) {
-      say(`${to.name} desk`)
-      return
-    }
+    const n = ++switches
     const back = shortcutFor(state.desks.indexOf(from))
     // The island reads the notice out, so it waits with what is said.
-    tell(() =>
+    tell(() => {
+      if (n !== switches) return
+      // A warning, an error or a running job stays up. The switch is still said.
+      const standing = island.get().notice
+      if (standing && standing.id !== SWITCH_NOTICE && STANDING_TONES.has(standing.tone)) {
+        say(`${to.name} desk`)
+        return
+      }
       island.notify({
         id: SWITCH_NOTICE,
         tone: "info",
@@ -136,8 +140,8 @@ export const desks = {
           label: back ? `${from.name} ${back}` : `Back to ${from.name}`,
           run: () => desks.switchTo(from.id),
         },
-      }),
-    )
+      })
+    })
   },
 
   /** ⌥1 to ⌥9. */
@@ -223,7 +227,9 @@ export const desks = {
       edit: null,
       desks: state.desks.map((d) => (d.id === edit.deskId ? { ...d, pieces: edit.draft } : d)),
     })
-    say(`${activeDesk(state).name} saved`)
+    // Said once the file has it. A failed save puts up its own warning.
+    const name = activeDesk(state).name
+    void flushDesks().then((ok) => say(ok ? `${name} saved` : `${name} changed but not saved`))
   },
 
   cancelEdit() {
@@ -294,12 +300,20 @@ function commitDraft(draft: Layout) {
 // Saved through tauri-plugin-store in desks.json. Only the desks and which one
 // is up are saved, together under one key, so a save is one snapshot. An open
 // edit is not saved.
+//
+// Each change goes to the store at once. The store writes itself to disk a
+// moment later, and the store plugin saves every open store when Hark exits,
+// so a quit the page never hears of (the Dock, a logout) still keeps the last
+// change. The page's own save, after a pause or on close, confirms the write
+// and warns when it fails.
 
 const SAVE_DEBOUNCE_MS = 500
 /** The store writes itself to disk this long after a set, without the page. */
 const STORE_AUTOSAVE_MS = 100
 const FILE = "desks.json"
 const KEY = "saved"
+/** One id for every notice about the file, so a newer one replaces the last. */
+const FILE_NOTICE = "desks-file"
 
 interface Saved {
   desks: Desk[]
@@ -307,20 +321,32 @@ interface Saved {
 }
 
 let tauriStore: Store | null = null
+/** A close still on its way. The plugin hands back an open store rather than read the file. */
+let closing: Promise<void> = Promise.resolve()
 let hydration: Promise<void> | null = null
 let hydrated = false
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 /** The save in flight. Saves run one at a time. False when the last one failed. */
 let pendingSave: Promise<boolean> = Promise.resolve(true)
-/** The last snapshot sent to the store. */
+/** The last snapshot handed to the store, which may still be on its way. */
+let sent: Saved | null = null
+/** The set that handed it over. */
+let lastSet: Promise<unknown> = Promise.resolve()
+/** The last snapshot a save confirmed on disk. */
 let written: Saved | null = null
+/**
+ * The load did not give the operator's desks: desks.json was refused, could
+ * not be read, or held no desks. The store is not kept open then, and nothing
+ * is written until the file has been read again.
+ */
+let unread = false
 /** check_saved_file refused desks.json the last time it ran. */
 let refused = false
 /**
- * The operator knows saves are failing. Later failures stay quiet until a
- * save works, so a warning does not come up again on every desk switch.
+ * The desks the last warning was about. A save that fails again warns only
+ * once the desks have changed, so a desk switch does not bring it back.
  */
-let saveFailing = false
+let warnedAbout: Desk[] | null = null
 
 /**
  * Open desks.json through the store plugin, but only once it parses. The
@@ -337,23 +363,70 @@ async function getStore(): Promise<Store> {
       refused = true
       throw e
     }
+    await closing
     tauriStore = await load(FILE, { autoSave: STORE_AUTOSAVE_MS, defaults: {} })
   }
   return tauriStore
+}
+
+/** Let the store go, so its save at exit can not write what it holds over the file. */
+function closeStore() {
+  const store = tauriStore
+  tauriStore = null
+  if (!store) return
+  closing = store
+    .close()
+    .catch((e: unknown) => console.warn("[desks] could not close the store", e))
 }
 
 function snapshot(): Saved {
   return { desks: state.desks, activeId: state.activeId }
 }
 
-/** True when the store already has what is on screen. Desks are never changed in place. */
-function upToDate(): boolean {
-  return written !== null && written.desks === state.desks && written.activeId === state.activeId
+/** True when `s` is what is on screen. Desks are never changed in place. */
+function isShown(s: Saved | null): boolean {
+  return s !== null && s.desks === state.desks && s.activeId === state.activeId
+}
+
+/** The desks in a saved value, or null when it holds none Hark can use. */
+function readSaved(raw: unknown): Saved | null {
+  const r = (raw ?? {}) as Partial<Record<keyof Saved, unknown>>
+  const desks = cleanDesks(r.desks)
+  if (!desks) return null
+  const activeId = desks.some((d) => d.id === r.activeId) ? (r.activeId as string) : desks[0]!.id
+  return { desks, activeId }
+}
+
+function warn(title: string, detail: string) {
+  warnedAbout = state.desks
+  island.notify({ id: FILE_NOTICE, tone: "warn", title, detail })
+}
+
+/** Hand what is on screen to the store now, with no await. */
+function send() {
+  const store = tauriStore
+  if (!store || unread || isShown(sent)) return
+  const snap = snapshot()
+  sent = snap
+  const set = store.set(KEY, snap)
+  lastSet = set
+  set.catch((e: unknown) => {
+    console.warn("[desks] could not save", e)
+    // The next save sends it again.
+    if (sent === snap) sent = null
+  })
 }
 
 function scheduleSave() {
   if (!hydrated) return
   clearTimeout(saveTimer)
+  saveTimer = undefined
+  // Read the file again now, before anything can be written to it.
+  if (unread) {
+    pendingSave = pendingSave.then(persist)
+    return
+  }
+  send()
   saveTimer = setTimeout(() => {
     saveTimer = undefined
     pendingSave = pendingSave.then(persist)
@@ -361,36 +434,40 @@ function scheduleSave() {
 }
 
 /**
- * Save now, and keep saving until the store has the latest desks. A change
- * made while a save is in flight is saved before this resolves. Stops early
- * if a save fails.
+ * Save now, and keep saving until the file has the latest desks. A change
+ * made while a save is in flight is saved before this resolves. Resolves
+ * false, early, if a save fails, or before the desks have loaded.
  */
-export async function flushDesks(): Promise<void> {
+export async function flushDesks(): Promise<boolean> {
+  if (!hydrated) return false
   do {
     clearTimeout(saveTimer)
     saveTimer = undefined
     pendingSave = pendingSave.then(persist)
-    if (!(await pendingSave)) return
-  } while (saveTimer !== undefined || !upToDate())
+    if (!(await pendingSave)) return false
+  } while (saveTimer !== undefined || !isShown(written))
+  return true
 }
 
 /**
- * Hand the latest desks to the store at once, with no await, so the call
- * leaves before the page goes. The store saves itself to disk after it, so
- * the write does not need the page to stay.
+ * On a reload, make sure the store has the latest desks, with no await, so
+ * the calls leave before the page goes. The store saves itself to disk after
+ * a set, so the write does not need the page to stay. What counts is what
+ * was sent, not what a save wrote, so going back to the desks that a save in
+ * flight is replacing still reaches the store.
  */
 function sendNow() {
   clearTimeout(saveTimer)
   saveTimer = undefined
-  if (!hydrated || upToDate()) return
-  if (!tauriStore) {
-    void flushDesks()
+  if (!hydrated) return
+  if (!tauriStore || unread) {
+    if (!isShown(written)) void flushDesks()
     return
   }
-  const snap = snapshot()
-  written = snap
-  tauriStore.set(KEY, snap).catch((e: unknown) => console.warn("[desks] could not save", e))
-  tauriStore.save().catch((e: unknown) => console.warn("[desks] could not save", e))
+  send()
+  if (!isShown(written)) {
+    tauriStore.save().catch((e: unknown) => console.warn("[desks] could not save", e))
+  }
 }
 
 /** The longest a close waits on the save, so a stuck disk never holds the window open. */
@@ -415,23 +492,58 @@ export function startDeskSaving(): () => void {
   }
 }
 
-/** Write one snapshot. Returns false when the save failed. */
+/**
+ * Read desks.json again, before the first write after a load that gave no
+ * desks. When it now holds desks, Hark takes them in place of what is on
+ * screen and returns true. When it holds something else, a copy is kept
+ * first, so the write that follows loses nothing.
+ */
+async function reread(): Promise<boolean> {
+  const store = await getStore()
+  const raw = await store.get<unknown>(KEY)
+  const saved = readSaved(raw)
+  if (saved) {
+    state = { ...state, ...saved, edit: null }
+    written = sent = snapshot()
+    unread = false
+    for (const l of listeners) l()
+    warnedAbout = null
+    island.notify({
+      id: FILE_NOTICE,
+      tone: "info",
+      title: "Saved desks loaded",
+      detail: `${FILE} can be read again, so Hark uses the desks in it. The last change was not kept.`,
+    })
+    return true
+  }
+  if (raw !== undefined) {
+    try {
+      await invoke("keep_saved_copy", { name: FILE })
+    } catch (e) {
+      closeStore()
+      throw e
+    }
+  }
+  unread = false
+  return false
+}
+
+/** Write what is on screen. Returns false when the save failed. */
 async function persist(): Promise<boolean> {
-  if (upToDate()) return true
-  const snap = snapshot()
+  if (isShown(written)) return true
   try {
+    if (unread && (await reread())) return true
     const store = await getStore()
-    await store.set(KEY, snap)
+    const snap = snapshot()
+    send()
+    await lastSet
     await store.save()
     written = snap
-    saveFailing = false
+    warnedAbout = null
     return true
   } catch (e) {
     console.warn("[desks] could not save", e)
-    if (!saveFailing) {
-      island.notify({ tone: "warn", title: "Desks were not saved", detail: String(e) })
-    }
-    saveFailing = true
+    if (state.desks !== warnedAbout) warn("Desks were not saved", String(e))
     return false
   }
 }
@@ -454,24 +566,31 @@ export function hydrateDesks(): Promise<void> {
   hydration ??= (async () => {
     try {
       const store = await getStore()
-      const raw = (await store.get<Partial<Record<keyof Saved, unknown>>>(KEY)) ?? {}
-      const saved = cleanDesks(raw.desks)
+      const raw = await store.get<unknown>(KEY)
+      const saved = readSaved(raw)
       if (saved) {
-        const id = raw.activeId
-        const activeId = saved.some((d) => d.id === id) ? (id as string) : saved[0]!.id
-        state = { ...state, desks: saved, activeId }
+        state = { ...state, ...saved }
         for (const l of listeners) l()
+        sent = snapshot()
+        return
+      }
+      unread = true
+      closeStore()
+      if (raw !== undefined) {
+        warn(
+          "Saved desks did not load",
+          `${FILE} holds no desks Hark can read. Hark keeps a copy of it before saving a change.`,
+        )
       }
     } catch (e) {
       console.warn("[desks] could not load, using the first-run desks", e)
+      unread = true
       // Each save checks the file again, so a refused file stops saves until
-      // it is moved away or fixed. This notice is the one warning about that.
-      saveFailing = refused
-      island.notify({
-        tone: "warn",
-        title: "Saved desks did not load",
-        detail: refused ? `${String(e)} Desk changes are not saved while it is there.` : String(e),
-      })
+      // it is moved away or fixed.
+      warn(
+        "Saved desks did not load",
+        refused ? `${String(e)} Desk changes are not saved while it is there.` : String(e),
+      )
     } finally {
       // Count what is on screen as saved, even after a failed or empty load.
       // Only a real change writes, so a close with no change never puts the
