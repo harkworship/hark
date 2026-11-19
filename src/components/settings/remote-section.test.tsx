@@ -116,3 +116,21 @@ it("says it is finding the address for control pads while their lookup runs", as
   expect(padStatus()).toBe("On. Point your pad at the address below.")
   expect(document.body.textContent).toContain("192.168.1.20 · port 8000")
 })
+
+it("says control pads can't reach the computer when the lookup finds no network", async () => {
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "start_osc") return Promise.resolve({ port: 8000, generation: 1 })
+    if (cmd === "get_remote_address")
+      return Promise.resolve({ ip: null, phoneUrl: null, qrSvg: null })
+    return Promise.resolve()
+  })
+  stopRemote = startRemote()
+  act(() => root.render(<RemoteSection />))
+  const padStatus = () => document.querySelectorAll('[role="status"]')[1].textContent
+
+  act(() => useSettingsStore.getState().setOscControl(true))
+  await settle()
+  expect(padStatus()).toBe("On, but control pads can't reach this computer yet.")
+  expect(document.body.textContent).toContain("isn't on a network")
+  expect(document.body.textContent).not.toContain("port 8000")
+})

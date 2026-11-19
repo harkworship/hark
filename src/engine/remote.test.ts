@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -222,7 +223,12 @@ describe("remote control switches", () => {
 
     expect(order().slice(-2)).toEqual(["start_http", "stop_http"])
     expect(settings().remoteControl).toBe(false)
-    expect(servers()).toMatchObject({ running: false, httpPort: null, error: "no address" })
+    expect(servers()).toMatchObject({
+      running: false,
+      httpPort: null,
+      error: "no address",
+      finding: false,
+    })
     stop()
   })
 
@@ -520,10 +526,155 @@ describe("remote control switches", () => {
     await flush()
     expect(servers()).toMatchObject({ running: true, finding: false })
 
-    // A failed lookup settles it too.
+    // Turning phones off settles it too.
     useSettingsStore.setState({ remoteControl: false })
     await flush()
     expect(servers().finding).toBe(false)
+    stop()
+  })
+
+  /**
+   * Address lookups that wait until the test answers them, each with its own
+   * reply, as if the computer moved networks between them.
+   */
+  function numberedLookups() {
+    const pending: ((reply: typeof address) => void)[] = []
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "start_http") return Promise.resolve(started(8080))
+      if (cmd === "start_osc") return Promise.resolve(started(8000))
+      if (cmd === "get_remote_address") return new Promise((r) => pending.push(r))
+      return Promise.resolve(undefined)
+    })
+    return pending
+  }
+  const at = (ip: string) => ({
+    ip,
+    phoneUrl: `http://${ip}:8080/#key=k`,
+    qrSvg: `<svg>${ip}</svg>`,
+  })
+
+  it("keeps the newest phone address when two lookups of one run land out of order", async () => {
+    const lookups = numberedLookups()
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+    // The start's lookup, then a second one when Settings opens Remote control.
+    useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
+    await flush()
+    expect(lookups).toHaveLength(2)
+    const [first, second] = lookups
+
+    second(at("10.0.0.5"))
+    await flush()
+    first(at("192.168.1.20"))
+    await flush()
+
+    expect(servers()).toMatchObject({
+      running: true,
+      finding: false,
+      ip: "10.0.0.5",
+      phoneUrl: "http://10.0.0.5:8080/#key=k",
+      qrSvg: "<svg>10.0.0.5</svg>",
+    })
+    stop()
+  })
+
+  it("keeps the newest pad address when an older lookup lands last", async () => {
+    const lookups = numberedLookups()
+    const stop = startRemote()
+    useSettingsStore.setState({ oscControl: true })
+    await flush()
+    useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
+    await flush()
+    expect(lookups).toHaveLength(2)
+    const [first, second] = lookups
+
+    second(at("10.0.0.5"))
+    await flush()
+    first(at("192.168.1.20"))
+    await flush()
+
+    expect(servers()).toMatchObject({ oscPort: 8000, oscFinding: false, ip: "10.0.0.5" })
+    stop()
+  })
+
+  it("keeps phone control on when the start's lookup fails after a newer one found the link", async () => {
+    let fail: (e: string) => void = () => {}
+    let lookups = 0
+    answer({
+      get_remote_address: () =>
+        ++lookups === 1 ? new Promise((_, reject) => (fail = reject)) : address,
+    })
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true })
+    await flush()
+    useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
+    await flush()
+    expect(servers().phoneUrl).toBe(address.phoneUrl)
+
+    fail("no network")
+    await flush()
+
+    expect(settings().remoteControl).toBe(true)
+    expect(servers()).toMatchObject({ running: true, finding: false, error: null })
+    expect(servers().phoneUrl).toBe(address.phoneUrl)
+    stop()
+  })
+
+  it.each(["online", "focus"])(
+    "reads the address again on the window's %s event after phones could not reach it",
+    async (event) => {
+      let reply = { ip: null as string | null, phoneUrl: null as string | null, qrSvg: null }
+      answer({ get_remote_address: () => reply })
+      const stop = startRemote()
+      useSettingsStore.setState({ remoteControl: true, oscControl: true })
+      await flush()
+      expect(servers()).toMatchObject({ running: true, ip: null, phoneUrl: null })
+
+      reply = { ...address, qrSvg: null }
+      window.dispatchEvent(new Event(event))
+      await flush()
+      expect(servers()).toMatchObject({ ip: address.ip, phoneUrl: address.phoneUrl })
+
+      // Once the engine stops, the window's events read nothing.
+      stop()
+      await flush()
+      mockInvoke.mockClear()
+      window.dispatchEvent(new Event(event))
+      await flush()
+      expect(calls()).not.toContain("get_remote_address")
+    },
+  )
+
+  it("does not read the address on the window's events while no server runs", async () => {
+    answer()
+    const stop = startRemote()
+    await flush()
+    mockInvoke.mockClear()
+    window.dispatchEvent(new Event("online"))
+    window.dispatchEvent(new Event("focus"))
+    await flush()
+    expect(calls()).not.toContain("get_remote_address")
+    stop()
+  })
+
+  it("keeps control pads on with no address when their lookup fails", async () => {
+    answer({
+      get_remote_address: () => {
+        throw "no address"
+      },
+    })
+    const stop = startRemote()
+    useSettingsStore.setState({ oscControl: true })
+    await flush()
+
+    expect(settings().oscControl).toBe(true)
+    expect(servers()).toMatchObject({
+      oscPort: 8000,
+      oscFinding: false,
+      oscError: null,
+      ip: null,
+    })
     stop()
   })
 

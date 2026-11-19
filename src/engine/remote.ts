@@ -188,19 +188,50 @@ function applyOsc(on: boolean): Promise<void> {
  * The address lookups after a start stay out of the start and stop queue, so
  * a switch turned off meanwhile stops its server without waiting for them. A
  * newer change to the switch makes the reply out of date, so it is dropped.
+ *
+ * Lookups are numbered as they are sent and can reply out of order. Settings
+ * keeps the address, and the phone link, from the newest lookup that set
+ * them, so an older reply that lands later is dropped.
  */
+
+/** The number the last lookup was sent with. */
+let asked = 0
+
+/** The newest lookups whose address and phone link Settings shows. */
+const shown = { ip: 0, phone: 0 }
+
+/** The parts of lookup `n`'s reply that are newer than what Settings shows. */
+function newer(n: number, address: RemoteAddress, phone: boolean): Partial<RemoteServers> {
+  const patch: Partial<RemoteServers> = {}
+  if (n > shown.ip) {
+    shown.ip = n
+    patch.ip = address.ip
+  }
+  if (phone && n > shown.phone) {
+    shown.phone = n
+    patch.phoneUrl = address.phoneUrl
+    patch.qrSvg = address.qrSvg
+  }
+  return patch
+}
 
 /**
  * The phone link and QR code for the phone server run `req` started. When
- * they can't be read, phones can't connect, so the switch goes back off.
+ * they can't be read, phones can't connect, so the switch goes back off,
+ * unless a newer lookup has already found them.
  */
 function lookUpPhoneAddress(req: number): void {
+  const n = ++asked
   invoke<RemoteAddress>("get_remote_address").then(
     (address) => {
-      if (latest.http === req) setServers({ ...address, finding: false })
+      if (latest.http === req) setServers({ ...newer(n, address, true), finding: false })
     },
     (e: unknown) => {
       if (latest.http !== req) return
+      if (shown.phone > n) {
+        setServers({ finding: false })
+        return
+      }
       setServers({ error: String(e), finding: false })
       useSettingsStore.getState().setRemoteControl(false)
     },
@@ -213,9 +244,10 @@ function lookUpPhoneAddress(req: number): void {
  * phone server started or after it stopped, so only the address is kept.
  */
 function lookUpPadAddress(req: number): void {
+  const n = ++asked
   invoke<RemoteAddress>("get_remote_address").then(
-    ({ ip }) => {
-      if (latest.osc === req) setServers({ ip, oscFinding: false })
+    (address) => {
+      if (latest.osc === req) setServers({ ...newer(n, address, false), oscFinding: false })
     },
     () => {
       if (latest.osc === req) setServers({ oscFinding: false })
@@ -235,10 +267,11 @@ function refreshAddress(): void {
   if (!running && oscPort === null) return
   const http = live.http
   const osc = latest.osc
+  const n = ++asked
   invoke<RemoteAddress>("get_remote_address").then(
     (address) => {
-      if (http !== null && live.http === http) setServers(address)
-      else if (latest.osc === osc) setServers({ ip: address.ip })
+      if (http !== null && live.http === http) setServers(newer(n, address, true))
+      else if (latest.osc === osc) setServers(newer(n, address, false))
     },
     // On failure the old address stays.
     () => {},
@@ -302,6 +335,10 @@ export function startRemote(): () => void {
 
   push()
   let viewing = viewingRemote()
+  // The network can come back while Hark has no address. Read it again when
+  // the computer goes online or the operator comes back to Hark, not on a timer.
+  window.addEventListener("online", refreshAddress)
+  window.addEventListener("focus", refreshAddress)
   return all([
     ...listeners,
     useBroadcastStore.subscribe(push),
@@ -316,6 +353,10 @@ export function startRemote(): () => void {
       if (now && !viewing) refreshAddress()
       viewing = now
     }),
+    () => {
+      window.removeEventListener("online", refreshAddress)
+      window.removeEventListener("focus", refreshAddress)
+    },
     // Queued behind any start still in flight, so that start cannot leave a server on.
     () => {
       void applyHttp(false)
