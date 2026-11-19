@@ -17,7 +17,7 @@
 //! Each imported deck has a folder `<app_local_data>/pptx/<id>/`. It holds the
 //! original `source.pptx`, kept so the deck can be opened and rendered again.
 //! Each render writes its `slideNNN.png` frames into a new `r<millis>/` folder
-//! there, and the folder before it stays until the next render starts.
+//! there. The two newest finished folders stay when the next render starts.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -74,11 +74,17 @@ fn render_stamp(name: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
-/// What to delete before a new render of `deck_dir`. Keep the newest finished
-/// render, because the page shows it until the new render's paths arrive.
-/// Decks rendered before render folders existed hold their frames at the top
-/// level. Those count as the current render while no finished folder exists.
-/// Unfinished folders always go.
+/// Finished renders kept when a new render starts. The page shows the newest
+/// until the new render's paths arrive. The one before it stays too, because
+/// the library saves new paths after a short delay: if Hark closes inside it,
+/// the saved deck still points at the older render.
+const KEPT_RENDERS: usize = 2;
+
+/// What to delete before a new render of `deck_dir`. Keep the newest
+/// `KEPT_RENDERS` finished renders. Decks rendered before render folders
+/// existed hold their frames at the top level. Those count as the oldest
+/// render, so they stay while fewer finished folders exist. Unfinished folders
+/// always go.
 fn stale_renders(deck_dir: &Path) -> Vec<PathBuf> {
     let mut finished: Vec<(u64, PathBuf)> = Vec::new();
     let mut legacy = Vec::new();
@@ -97,11 +103,11 @@ fn stale_renders(deck_dir: &Path) -> Vec<PathBuf> {
             legacy.push(path);
         }
     }
-    finished.sort_by_key(|(stamp, _)| *stamp);
-    if finished.pop().is_some() {
+    finished.sort_by_key(|(stamp, _)| std::cmp::Reverse(*stamp));
+    if finished.len() >= KEPT_RENDERS {
         stale.extend(legacy);
     }
-    stale.extend(finished.into_iter().map(|(_, path)| path));
+    stale.extend(finished.into_iter().skip(KEPT_RENDERS).map(|(_, path)| path));
     stale
 }
 
@@ -531,39 +537,56 @@ mod tests {
     }
 
     #[test]
-    fn a_render_keeps_only_the_newest_previous_render() {
+    fn a_render_keeps_the_two_newest_previous_renders() {
         let dir = deck();
         let first = render_dir("d", &dir, writes(1)).unwrap();
         let second = render_dir("d", &dir, writes(1)).unwrap();
+        let third = render_dir("d", &dir, writes(1)).unwrap();
         assert!(folder(&first).exists());
 
-        let third = render_dir("d", &dir, writes(1)).unwrap();
+        let fourth = render_dir("d", &dir, writes(1)).unwrap();
 
-        let mut want = vec![
-            "source.pptx".to_string(),
-            folder(&second).file_name().unwrap().to_string_lossy().into_owned(),
-            folder(&third).file_name().unwrap().to_string_lossy().into_owned(),
-        ];
+        let mut want = vec!["source.pptx".to_string()];
+        for r in [&second, &third, &fourth] {
+            want.push(folder(r).file_name().unwrap().to_string_lossy().into_owned());
+        }
         want.sort();
         assert_eq!(names(&dir), want);
         assert!(Path::new(&second.slide_paths[0]).exists());
     }
 
     #[test]
-    fn top_level_frames_stay_for_one_render_then_go() {
+    fn a_render_the_library_never_saved_does_not_cost_the_shown_one() {
+        // The library shows `shown`. Hark closed before it saved `unsaved`, so
+        // after a restart the deck still points at `shown`.
+        let dir = deck();
+        let shown = render_dir("d", &dir, writes(1)).unwrap();
+        let unsaved = render_dir("d", &dir, writes(1)).unwrap();
+
+        let next = render_dir("d", &dir, writes(1)).unwrap();
+
+        assert!(Path::new(&shown.slide_paths[0]).exists());
+        assert!(folder(&unsaved).exists());
+        assert!(folder(&next).exists());
+    }
+
+    #[test]
+    fn top_level_frames_stay_for_two_renders_then_go() {
         let dir = deck();
         std::fs::write(dir.join("slide001.png"), b"png").unwrap();
         std::fs::write(dir.join("slide002.png"), b"png").unwrap();
 
         let next = render_dir("d", &dir, writes(1)).unwrap();
+        let after = render_dir("d", &dir, writes(1)).unwrap();
         assert!(dir.join("slide001.png").exists());
         assert!(dir.join("slide002.png").exists());
 
         let last = render_dir("d", &dir, writes(1)).unwrap();
         assert!(!dir.join("slide001.png").exists());
         assert!(!dir.join("slide002.png").exists());
-        assert!(folder(&next).exists());
-        assert!(folder(&last).exists());
+        for r in [&next, &after, &last] {
+            assert!(folder(r).exists());
+        }
     }
 
     #[test]
