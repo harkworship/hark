@@ -19,12 +19,22 @@ interface TranscriptPayload {
   confidence: number
 }
 
+/**
+ * A provider status event with the session it came from. An old run's end can
+ * land after a new start, so each handler drops events from other sessions.
+ */
+interface Status<T> {
+  session: number
+  data: T
+}
+
 const MISSING_DEEPGRAM_KEY_MARKER = "No Deepgram API key"
 const NOT_RUNNING_ERROR = "Transcription is not running"
 
 /**
- * Bumped by every start, stop and stt_ended. A start reply that lands after
- * the session already ended (or was stopped) must not mark it running again.
+ * Bumped by every start, stop and stt_ended from the current run. A start
+ * reply that lands after the session already ended (or was stopped) must not
+ * mark it running again.
  */
 let session = 0
 
@@ -223,10 +233,15 @@ function clock(): string {
 export function startTranscriptionEvents(): () => void {
   const transcript = () => useTranscriptStore.getState()
   return all([
-    on("stt_connected", () => transcript().setConnectionStatus("connected")),
-    on("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),
+    on<Status<null>>("stt_connected", (e) => {
+      if (e.session === session) transcript().setConnectionStatus("connected")
+    }),
+    on<Status<null>>("stt_disconnected", (e) => {
+      if (e.session === session) transcript().setConnectionStatus("disconnected")
+    }),
     // The provider ended without a stop from here, so nothing is listening now.
-    on<string | null>("stt_ended", (error) => {
+    on<Status<string | null>>("stt_ended", ({ session: ran, data: error }) => {
+      if (ran !== session) return
       session++
       closeMicTest()
       const t = transcript()
@@ -238,7 +253,8 @@ export function startTranscriptionEvents(): () => void {
         detail: error ?? "The speech provider closed the connection.",
       })
     }),
-    on<string>("stt_error", (msg) => {
+    on<Status<string>>("stt_error", ({ session: ran, data: msg }) => {
+      if (ran !== session) return
       transcript().setConnectionStatus("error")
       notify.error("Transcription error", { detail: msg })
     }),

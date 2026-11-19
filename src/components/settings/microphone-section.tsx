@@ -372,21 +372,30 @@ function MicTest() {
   )
 }
 
-/** The words Hark heard since the test began. */
+/**
+ * The words Hark heard since the test began. The words still being heard
+ * change many times a second, so the card itself is not read out. A screen
+ * reader hears each finished phrase once, from a separate region.
+ */
 function HeardWords() {
   const from = useMicTest((s) => s.from)
   const words = useTranscriptStore((s) =>
     [...s.segments.slice(from).map((seg) => seg.text), s.currentPartial].join(" ").trim(),
   )
+  const newest = useTranscriptStore((s) => (s.segments.length > from ? s.segments.at(-1) : null))
   return (
-    <p
-      aria-live="polite"
-      className={cn(
-        "min-h-12 rounded-tile bg-inset px-4 py-3 text-sm",
-        words ? "text-text" : "text-text-3",
-      )}
-    >
-      {words || "Listening. Say a sentence."}
-    </p>
+    <>
+      <p
+        className={cn(
+          "min-h-12 rounded-tile bg-inset px-4 py-3 text-sm",
+          words ? "text-text" : "text-text-3",
+        )}
+      >
+        {words || "Listening. Say a sentence."}
+      </p>
+      <p aria-live="polite" className="sr-only" data-heard-phrase>
+        {newest && <span key={newest.id}>{newest.text}</span>}
+      </p>
+    </>
   )
 }

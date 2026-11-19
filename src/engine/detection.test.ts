@@ -344,6 +344,22 @@ describe("reading mode in hands-off mode", () => {
       expect(onAir()).toBe("John 3:16")
     })
 
+    it("does not air the held verse after the screens were blanked and restored", () => {
+      useBroadcastStore.getState().toggleBlack()
+      useBroadcastStore.getState().toggleBlack()
+      expect(onAir()).toBe("John 3:16")
+      wait(5000)
+      expect(onAir()).toBe("John 3:16")
+    })
+
+    it("does not air the held verse after Preview was changed and put back", () => {
+      const staged = useBroadcastStore.getState().preview
+      useBroadcastStore.getState().setPreview(null)
+      useBroadcastStore.setState({ preview: staged })
+      wait(5000)
+      expect(onAir()).toBe("John 3:16")
+    })
+
     it("does not air Preview after the operator cleared it", () => {
       useBroadcastStore.getState().setPreview(null)
       wait(5000)

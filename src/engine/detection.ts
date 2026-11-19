@@ -261,37 +261,54 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   }
 }
 
-/** What the room's screens show, to tell whether anything was taken live since. */
-function onScreen() {
-  const b = useBroadcastStore.getState()
-  return [b.program, b.programMedia, b.programSlide, b.programCountdown] as const
-}
+/** Cancels the verse reading mode is holding until the cooldown ends. */
+let cancelHeld: (() => void) | undefined
 
 /**
- * What Preview holds: the cued item and the layers it put there. Every cue
- * makes a new item and every Preview write replaces these objects, so a
- * match means nothing was cued or staged since.
+ * Hold a take until `ms` from now. Any write to Live or Preview in that time
+ * cancels it, even one that is put back before the timer ends, like blanking
+ * the screens and restoring them.
  */
-function inPreview() {
-  const b = useBroadcastStore.getState()
-  const { cuedItem, cuedIndex } = useScheduleStore.getState()
-  return [cuedItem, cuedIndex, b.preview, b.previewMedia, b.previewSlide] as const
+function holdTake(ms: number, take: () => void): void {
+  const timer = setTimeout(() => {
+    cancel()
+    take()
+  }, ms)
+  const offBroadcast = useBroadcastStore.subscribe((s, p) => {
+    if (
+      s.program !== p.program ||
+      s.programMedia !== p.programMedia ||
+      s.programSlide !== p.programSlide ||
+      s.programCountdown !== p.programCountdown ||
+      s.preview !== p.preview ||
+      s.previewMedia !== p.previewMedia ||
+      s.previewSlide !== p.previewSlide
+    )
+      cancel()
+  })
+  const offSchedule = useScheduleStore.subscribe((s, p) => {
+    if (s.cuedItem !== p.cuedItem || s.cuedIndex !== p.cuedIndex) cancel()
+  })
+  function cancel() {
+    clearTimeout(timer)
+    offBroadcast()
+    offSchedule()
+    if (cancelHeld === cancel) cancelHeld = undefined
+  }
+  cancelHeld = cancel
 }
-
-/** A verse reading mode moved to inside the cooldown, waiting to go live. */
-let waiting: ReturnType<typeof setTimeout> | undefined
 
 /**
  * Reading mode moved to a new verse: follow it in the Bible panel. Never
  * queues. Hands-off mode takes it live under the same cooldown as any other
  * hit, so a quick run of verses does not flicker the screen. A verse read
  * inside the cooldown goes live when it ends, unless something newer was
- * heard, anything else was cued into Preview, Live changed by hand, or
- * listening stopped.
+ * heard, anything was cued into Preview or Live was touched by hand in the
+ * meantime, or listening stopped.
  */
 export function handleReadingAdvance(advance: ReadingAdvance): void {
   if (advance.book_number <= 0 || transcription.testOnly()) return
-  clearTimeout(waiting)
+  cancelHeld?.()
   const seq = ++heard
   const verse: Verse = {
     id: 0,
@@ -311,22 +328,15 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
   const { autoTake, cooldownMs } = useSettingsStore.getState()
   if (!autoTake) return
   const session = transcription.session()
-  const screen = onScreen()
-  const staged = inPreview()
-  waiting = setTimeout(
-    () => {
-      const unchanged =
-        seq === heard &&
-        session === transcription.session() &&
-        useBibleStore.getState().selectedVerse === verse &&
-        inPreview().every((v, i) => v === staged[i]) &&
-        onScreen().every((v, i) => v === screen[i])
-      if (!unchanged || !useSettingsStore.getState().autoTake) return
-      lastAutoTake = Date.now()
-      scheduleActions.commitLive()
-    },
-    Math.max(0, lastAutoTake + cooldownMs - Date.now()),
-  )
+  holdTake(Math.max(0, lastAutoTake + cooldownMs - Date.now()), () => {
+    const unchanged =
+      seq === heard &&
+      session === transcription.session() &&
+      useBibleStore.getState().selectedVerse === verse
+    if (!unchanged || !useSettingsStore.getState().autoTake) return
+    lastAutoTake = Date.now()
+    scheduleActions.commitLive()
+  })
 }
 
 /**

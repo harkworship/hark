@@ -39,4 +39,59 @@ describe("applyNdiOutput", () => {
     ])
     expect(useNdiFeeds.getState().audience).toEqual({ on: true, error: null })
   })
+
+  it("says the feed is on when an Off fails after an earlier On started it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    useNdiFeeds.setState({ audience: NDI_FEED_OFF })
+    let finishStart: () => void = () => {}
+    let native = false
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "start_ndi") {
+        return new Promise<void>((resolve) => {
+          finishStart = () => {
+            native = true
+            resolve()
+          }
+        })
+      }
+      if (cmd === "stop_ndi") return Promise.reject("NDI runtime busy")
+      if (cmd === "get_ndi_status") return Promise.resolve(native ? { active: true } : null)
+      return Promise.resolve()
+    })
+    const set = (enabled: boolean) => {
+      useNdiStore.getState().setOutput("audience", { enabled })
+      return applyNdiOutput("audience")
+    }
+
+    // On, then Off while the start is still out. The start succeeds, the stop fails.
+    const applied = [set(true), set(false)]
+    await new Promise((r) => setTimeout(r, 0))
+    finishStart()
+    await Promise.all(applied)
+
+    expect(useNdiFeeds.getState().audience).toEqual({ on: true, error: "NDI runtime busy" })
+  })
+
+  it("falls back to the last confirmed state when the status cannot be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    useNdiFeeds.setState({ audience: NDI_FEED_OFF })
+    let finishStart: () => void = () => {}
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "start_ndi") return new Promise<void>((resolve) => (finishStart = resolve))
+      if (cmd === "stop_ndi") return Promise.reject("NDI runtime busy")
+      if (cmd === "get_ndi_status") return Promise.reject("lock poisoned")
+      return Promise.resolve()
+    })
+    const set = (enabled: boolean) => {
+      useNdiStore.getState().setOutput("audience", { enabled })
+      return applyNdiOutput("audience")
+    }
+
+    const applied = [set(true), set(false)]
+    await new Promise((r) => setTimeout(r, 0))
+    finishStart()
+    await Promise.all(applied)
+
+    expect(useNdiFeeds.getState().audience.on).toBe(true)
+  })
 })

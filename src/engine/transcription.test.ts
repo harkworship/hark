@@ -181,9 +181,13 @@ describe("transcription.stop", () => {
 
 describe("backend events", () => {
   it("stt_error sets the error state and reports it", async () => {
-    const { transcript, startEvents } = await load()
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcript, transcription, startEvents } = await load()
     startEvents()
-    handlers.get("stt_error")!({ payload: "WebSocket closed unexpectedly" })
+    await transcription.start()
+    handlers.get("stt_error")!({
+      payload: { session: transcription.session(), data: "WebSocket closed unexpectedly" },
+    })
 
     expect(transcript.getState().connectionStatus).toBe("error")
     expect(mockError).toHaveBeenCalledWith("Transcription error", {
@@ -192,11 +196,14 @@ describe("backend events", () => {
   })
 
   it("stt_ended stops listening when the provider ends on its own", async () => {
-    const { transcript, startEvents } = await load()
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcript, transcription, startEvents } = await load()
     startEvents()
-    transcript.getState().setTranscribing(true)
+    await transcription.start()
     transcript.getState().setPartial("for God so")
-    handlers.get("stt_ended")!({ payload: "socket closed" })
+    handlers.get("stt_ended")!({
+      payload: { session: transcription.session(), data: "socket closed" },
+    })
 
     expect(transcript.getState().isTranscribing).toBe(false)
     expect(transcript.getState().currentPartial).toBe("")
@@ -211,12 +218,42 @@ describe("backend events", () => {
     startEvents()
 
     const pending = transcription.start()
-    handlers.get("stt_ended")!({ payload: "socket closed" })
+    handlers.get("stt_ended")!({
+      payload: { session: transcription.session(), data: "socket closed" },
+    })
     resolve()
     await pending
 
     expect(transcript.getState().isTranscribing).toBe(false)
     expect(transcript.getState().connectionStatus).toBe("error")
+  })
+
+  it("ignores an end, error or status from an old run that lands after a new start", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcript, transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start()
+    const old = transcription.session()
+    // The old provider exits on its own, then the operator listens again
+    // before its end reaches the webview.
+    await transcription.stop()
+    await transcription.start()
+    const now = transcription.session()
+    handlers.get("stt_connected")!({ payload: { session: now, data: null } })
+
+    handlers.get("stt_ended")!({ payload: { session: old, data: "socket closed" } })
+    handlers.get("stt_error")!({ payload: { session: old, data: "socket closed" } })
+    handlers.get("stt_disconnected")!({ payload: { session: old, data: null } })
+
+    expect(transcription.session()).toBe(now)
+    expect(transcript.getState().isTranscribing).toBe(true)
+    expect(transcript.getState().connectionStatus).toBe("connected")
+    expect(mockError).not.toHaveBeenCalled()
+    // The new run's words still count.
+    handlers.get("transcript_final")!({
+      payload: { session: now, text: "for God so loved", is_final: true, confidence: 0.9 },
+    })
+    expect(transcript.getState().segments.map((s) => s.text)).toEqual(["for God so loved"])
   })
 
   it("transcript_final appends a segment and clears the partial", async () => {
@@ -279,7 +316,7 @@ describe("backend events", () => {
     const stop = startEvents()
     const handler = handlers.get("stt_connected")!
     stop()
-    handler({ payload: null })
+    handler({ payload: { session: 0, data: null } })
     expect(transcript.getState().connectionStatus).toBe("disconnected")
   })
 })

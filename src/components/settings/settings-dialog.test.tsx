@@ -10,7 +10,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
-import { useMicCheck } from "@/engine/mic"
+import { useMicCheck, useMicTest } from "@/engine/mic"
 import { openSettings, SETTINGS_SECTIONS, useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useServiceKeys } from "@/lib/service-keys"
 import { useAudioStore } from "@/stores/audio-store"
@@ -195,6 +195,49 @@ describe("SettingsDialog", () => {
     expect(yes.hidden).toBe(true)
     act(() => useMicCheck.setState({ failed: false }))
     expect(failed.hidden).toBe(true)
+  })
+
+  it("reads out each finished phrase of a mic test once, not the words still coming in", async () => {
+    useTranscriptStore.setState({ segments: [], currentPartial: "" })
+    act(() => useMicTest.setState({ open: true, ownsListening: true, from: 0 }))
+    open("audio")
+    await act(async () => {})
+    const live = [...dialog().querySelectorAll<HTMLElement>("[aria-live]")]
+    expect(live).toHaveLength(1)
+    const said = live[0]
+    const card = dialog().querySelector<HTMLElement>("[data-heard-phrase]")!.previousElementSibling!
+    expect(card.closest("[aria-live]")).toBeNull()
+
+    const segment = (id: string, text: string) => ({
+      id,
+      text,
+      is_final: true,
+      confidence: 1,
+      words: [],
+      timestamp: 0,
+    })
+    act(() => useTranscriptStore.setState({ currentPartial: "in the" }))
+    expect(card.textContent).toBe("in the")
+    expect(said.textContent).toBe("")
+
+    act(() =>
+      useTranscriptStore.setState({
+        segments: [segment("a", "In the beginning was the Word.")],
+        currentPartial: "",
+      }),
+    )
+    act(() => useTranscriptStore.setState({ currentPartial: "and the Word" }))
+    expect(card.textContent).toBe("In the beginning was the Word. and the Word")
+    expect(said.textContent).toBe("In the beginning was the Word.")
+
+    act(() =>
+      useTranscriptStore.setState((s) => ({
+        segments: [...s.segments, segment("b", "And the Word was with God.")],
+        currentPartial: "",
+      })),
+    )
+    expect(said.textContent).toBe("And the Word was with God.")
+    act(() => useMicTest.setState({ open: false, ownsListening: false, from: 0 }))
   })
 
   it("names the threshold and mic boost sliders on their thumbs", async () => {

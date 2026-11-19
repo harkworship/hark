@@ -16,6 +16,24 @@ const queues: Partial<Record<NdiOutputId, Promise<void>>> = {}
 const latest: Partial<Record<NdiOutputId, number>> = {}
 
 /**
+ * Whether the backend last confirmed each output on or off, from any request.
+ * An On that succeeds after a later Off was queued still turned the feed on,
+ * though its result never reaches `useNdiFeeds`.
+ */
+const confirmed: Partial<Record<NdiOutputId, boolean>> = {}
+
+/** Whether an output's feed is running, as the backend says. Null if it cannot say. */
+async function running(outputId: string): Promise<boolean | null> {
+  try {
+    return (
+      (await invoke<{ active: boolean } | null>("get_ndi_status", { outputId }))?.active ?? false
+    )
+  } catch {
+    return null
+  }
+}
+
+/**
  * Start or stop an output's NDI session to match its `enabled` flag, then ping
  * the capturing windows so they (re)bind their capture loop. Requests for one
  * output run in order. What the backend answers goes to `useNdiFeeds` only
@@ -42,15 +60,20 @@ export function applyNdiOutput(id: NdiOutputId): Promise<void> {
             alphaMode: cfg.alphaMode,
           },
         })
+        confirmed[id] = true
         report({ on: true, error: null })
       } else {
         await invoke("stop_ndi", { outputId })
+        confirmed[id] = false
         report(NDI_FEED_OFF)
       }
     } catch (e) {
       console.error(`[ndi] apply ${id} failed`, e)
-      // A failed start leaves the feed off. A failed stop may leave it on.
-      report({ on: !cfg.enabled && useNdiFeeds.getState()[id].on, error: String(e) })
+      // A failed start drops the session it replaced, so the feed is off. A
+      // failed stop may leave it on, so ask the backend.
+      const on = !cfg.enabled && ((await running(outputId)) ?? confirmed[id] ?? false)
+      confirmed[id] = on
+      report({ on, error: String(e) })
     }
     await emit(NDI_CONFIG_EVENT).catch(() => {})
   }

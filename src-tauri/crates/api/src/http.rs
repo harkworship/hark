@@ -267,9 +267,14 @@ async fn health_handler() -> impl IntoResponse {
 
 async fn status_handler<S: CommandSink + 'static>(
     AxumState(state): AxumState<Arc<AppState<S>>>,
-) -> impl IntoResponse {
-    let snapshot = state.status.read().await;
-    Json(snapshot.clone())
+) -> Response {
+    let snapshot = state.status.read().await.clone();
+    // The snapshot lock can be held for a while. Remote may have been turned
+    // off since the key check, and then nothing may go back to the phone.
+    match state.gate.run(|| snapshot) {
+        Some(snapshot) => Json(snapshot).into_response(),
+        None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -622,6 +627,33 @@ mod tests {
 
         assert!(response.contains("503"), "Expected 503, got: {response}");
         assert_eq!(sink.command_count(), 0, "Show must not run after Remote is off");
+    }
+
+    #[tokio::test]
+    async fn a_status_request_waiting_when_remote_turns_off_gets_nothing() {
+        let status = new_shared_status();
+        status.write().await.live_verse = Some("John 3:16".into());
+        let mut result =
+            start_http_server(local_config(0), Arc::new(MockSink::new()), status.clone())
+                .await
+                .expect("should bind");
+        let port = result.bound_port;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        // The frontend is writing the snapshot, so the request passes the key
+        // check and waits for the lock.
+        let writing = status.write().await;
+        let request =
+            tokio::spawn(async move { raw_http_request(port, "GET", "/api/v1/status", None).await });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        // Remote turns off. Then the write finishes.
+        result.handle.stop();
+        drop(writing);
+        let response = request.await.expect("request");
+
+        assert!(response.contains("503"), "Expected 503, got: {response}");
+        assert!(!response.contains("John 3:16"), "No status after Remote is off: {response}");
     }
 
     #[test]

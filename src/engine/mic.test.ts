@@ -334,7 +334,9 @@ describe("Test mic", () => {
     await micTest.start()
     expect(useMicTest.getState().open).toBe(true)
 
-    handlers.get("stt_ended")!({ payload: "socket closed" })
+    handlers.get("stt_ended")!({
+      payload: { session: transcription.session(), data: "socket closed" },
+    })
     expect(useMicTest.getState().open).toBe(false)
   })
 })
@@ -435,6 +437,38 @@ describe("mic watch", () => {
     expect(useTranscriptStore.getState().isTranscribing).toBe(false)
   })
 
+  it("keeps the service when Test mic is closed and opened again while a mic change stops it", async () => {
+    useSettingsDialogStore.setState({ isOpen: false })
+    cleanups.push(startMicWatch())
+    await transcription.start()
+    useSettingsDialogStore.setState({ isOpen: true, activeSection: "audio" })
+    await micTest.start()
+    expect(useMicTest.getState().ownsListening).toBe(false)
+
+    held.set("stop_transcription", () => {})
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    await micTest.stop()
+    const reopened = micTest.start()
+    expect(useMicTest.getState()).toMatchObject({ open: true, ownsListening: false })
+    held.get("stop_transcription")!()
+    await reopened
+    await tick()
+
+    // The service came back on the new mic, and the test shows its words.
+    expect(mics()).toEqual(["mic-1", "mic-2"])
+    expect(sent("start_transcription")[1]?.[1]).toMatchObject({ test: false })
+    expect(transcription.testOnly()).toBe(false)
+    expect(transcription.resumed()).toBe(true)
+    expect(useMicTest.getState().open).toBe(true)
+
+    // Closing Settings ends the test but leaves the service listening.
+    useSettingsDialogStore.setState({ isOpen: false })
+    await tick()
+    expect(useMicTest.getState().open).toBe(false)
+    expect(sent("stop_transcription")).toHaveLength(1)
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+  })
+
   it("still follows mic changes after a restart whose stop failed", async () => {
     useSettingsDialogStore.setState({ isOpen: false })
     cleanups.push(startMicWatch())
@@ -485,7 +519,7 @@ describe("mic watch", () => {
     cleanups.push(startTranscriptionEvents(), startMicWatch())
     const release = holdStart()
     const starting = transcription.start()
-    handlers.get("stt_connected")!({ payload: null })
+    handlers.get("stt_connected")!({ payload: { session: transcription.session(), data: null } })
     useSettingsStore.setState({ audioDeviceId: "mic-2" })
     release()
     await starting
@@ -501,7 +535,7 @@ describe("mic watch", () => {
     cleanups.push(startTranscriptionEvents(), startMicWatch())
     const release = holdStart()
     const starting = transcription.start()
-    handlers.get("stt_connected")!({ payload: null })
+    handlers.get("stt_connected")!({ payload: { session: transcription.session(), data: null } })
     switchToDefaultMic()
     release()
     await starting

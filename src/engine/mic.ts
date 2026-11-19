@@ -24,8 +24,14 @@ const RETRY_MS = 2000
  */
 export const micTest = {
   async start(): Promise<void> {
-    const listening = transcription.listening()
     const from = useTranscriptStore.getState().segments.length
+    // A mic change is between its stop and its start. The test joins that
+    // restart instead of starting its own, so the service keeps the mic.
+    if (restarting) {
+      useMicTest.setState({ open: true, ownsListening: restarting.test, from })
+      return
+    }
+    const listening = transcription.listening()
     useMicTest.setState({ open: true, ownsListening: !listening, from })
     if (listening) return
     await transcription.startTest()
@@ -162,11 +168,12 @@ export function startMicWatch(): () => void {
 }
 
 /**
- * A mic change is stopping listening to start it again. Another change in
- * that time joins it: the start reads the mic chosen by then. A second stop
- * would lose what kind of session was listening.
+ * A mic change is stopping listening to start it again, for the test or for
+ * the service. Another change in that time joins it: the start reads the mic
+ * chosen by then. A second stop would lose what kind of session was
+ * listening. Test mic opened in that time joins it too.
  */
-let restarting = false
+let restarting: { test: boolean } | null = null
 
 /**
  * Listen again so the new mic choice takes effect, for the service or for the
@@ -176,8 +183,8 @@ let restarting = false
  */
 async function restartListening(): Promise<void> {
   if (restarting) return
-  restarting = true
   const test = transcription.testOnly()
+  restarting = { test }
   const stopping = transcription.stop()
   const stopped = transcription.session()
   try {
@@ -186,7 +193,7 @@ async function restartListening(): Promise<void> {
     // The stop failed, so it is unclear what is listening. Start nothing.
     return
   } finally {
-    restarting = false
+    restarting = null
   }
   if (transcription.session() !== stopped) return
   if (test && !useMicTest.getState().ownsListening) return

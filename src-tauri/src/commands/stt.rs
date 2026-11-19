@@ -169,9 +169,10 @@ struct Live {
     session: u64,
 }
 
-/// A detection event's payload with the session it was heard in. An event
-/// can still be on its way to the webview when that session stops, so the
-/// frontend checks the id before it acts.
+/// A detection or provider status event's payload with the session it came
+/// from. An event can still be on its way to the webview when that session
+/// stops, so the frontend checks the id before it acts. An `stt_ended` from
+/// an old run can land after a new start, and must not end the new one.
 #[derive(Clone, serde::Serialize)]
 struct Tagged<T> {
     session: u64,
@@ -506,7 +507,7 @@ pub async fn start_transcription(
         // from the frontend clears it first and the frontend already knows.
         if conn_active.swap(false, Ordering::SeqCst) {
             conn_audio.store(false, Ordering::SeqCst);
-            let _ = ended_app.emit("stt_ended", error);
+            let _ = ended_app.emit("stt_ended", Tagged { session, data: error });
         }
         log::info!("[STT-{provider_log_name}] Provider task exited");
     });
@@ -737,15 +738,15 @@ pub async fn start_transcription(
                         }
                         TranscriptEvent::Error(msg) => {
                             log::error!("[STT] Error: {msg}");
-                            let _ = event_app.emit("stt_error", msg);
+                            let _ = event_app.emit("stt_error", Tagged { session, data: msg });
                         }
                         TranscriptEvent::Connected => {
                             log::info!("[STT] Connected");
-                            let _ = event_app.emit("stt_connected", ());
+                            let _ = event_app.emit("stt_connected", Tagged { session, data: () });
                         }
                         TranscriptEvent::Disconnected => {
                             log::warn!("[STT] Disconnected");
-                            let _ = event_app.emit("stt_disconnected", ());
+                            let _ = event_app.emit("stt_disconnected", Tagged { session, data: () });
                         }
                     }
                 }
@@ -1362,6 +1363,18 @@ mod tests {
         })
         .unwrap();
         assert_eq!(json, serde_json::json!({ "session": 7, "data": [1, 2] }));
+    }
+
+    #[test]
+    fn provider_status_events_carry_their_session() {
+        let ended = serde_json::to_value(Tagged {
+            session: 3,
+            data: Some("socket closed".to_string()),
+        })
+        .unwrap();
+        assert_eq!(ended, serde_json::json!({ "session": 3, "data": "socket closed" }));
+        let connected = serde_json::to_value(Tagged { session: 4, data: () }).unwrap();
+        assert_eq!(connected, serde_json::json!({ "session": 4, "data": null }));
     }
 
     #[test]
