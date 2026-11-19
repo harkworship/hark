@@ -305,7 +305,7 @@ function TextBar({ el, editing }: { el: TextElement; editing: boolean }) {
       <FontPicker value={el.fontFamily} onPick={setFont} />
       <Stepper
         label="Font size"
-        value={Math.round(el.fontSize)}
+        value={Math.round((editing && inline?.fontSize) || el.fontSize)}
         step={4}
         min={8}
         max={400}

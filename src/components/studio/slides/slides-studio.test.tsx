@@ -45,8 +45,13 @@ import {
   usePresentationStore,
 } from "@/stores/presentation-store"
 import { useMediaStore } from "@/stores/media-store"
-import type { Presentation } from "@/types/presentation"
+import type { Presentation, TextParagraph } from "@/types/presentation"
 import { saveOnClose } from "@/lib/save-on-close"
+import { liveText } from "./actions"
+import { slideLayers } from "@/components/broadcast/slide-layers"
+import { scheduleActions } from "@/stores/schedule-store"
+import { useBroadcastStore } from "@/stores/broadcast-store"
+import { DEFAULT_TRANSITION } from "@/types/transition"
 import { SlidesStudio } from "./slides-studio"
 import { studioUi } from "./studio-ui"
 
@@ -1321,6 +1326,198 @@ describe("SlidesStudio", () => {
       // The selection still covers what was styled, so a second pick restyles it.
       const s = window.getSelection()!
       expect(s.toString()).toBe("rstSec")
+    })
+  })
+
+  describe("styling typed text", () => {
+    const text = () => els().find((e) => e.type === "text")!
+    /** Open a box holding `paragraphs`. Opening it selects all its text. */
+    function openBox(paragraphs: TextParagraph[], fontSize = 48) {
+      const id = text().id
+      act(() =>
+        ps().updateElement(
+          id,
+          { fontWeight: 400, fontFamily: "Inter", color: "#ffffff", fontSize, paragraphs },
+          false,
+        ),
+      )
+      const c = focusCanvas()
+      act(() => ps().setSelection([id]))
+      key(c, "Enter")
+      // A browser says the box's select-all changed the selection; jsdom does not.
+      act(() => void document.dispatchEvent(new Event("selectionchange")))
+      return get("textbox", "Text box. Esc to finish.")
+    }
+    const runs = () => text().paragraphs!.map((p) => p.runs)
+    const sizeInput = () => all("group", "Font size")[0].querySelector("input") as HTMLInputElement
+
+    it("steps the size of a typed selection from the selection's size", () => {
+      openBox([{ runs: [{ text: "Grace" }] }])
+      expect(sizeInput().value).toBe("48")
+      click(get("button", "Bigger font size"))
+      click(get("button", "Bigger font size"))
+      expect(runs()).toEqual([[{ text: "Grace", fontSize: 56 }]])
+      expect(sizeInput().value).toBe("56")
+      click(get("button", "Smaller font size"))
+      expect(runs()).toEqual([[{ text: "Grace", fontSize: 52 }]])
+      expect(sizeInput().value).toBe("52")
+    })
+
+    it("picks a second font over two paragraphs that already have one", () => {
+      openBox([{ runs: [{ text: "First" }] }, { runs: [{ text: "Second" }] }])
+      for (const font of ["Georgia", "Arial"]) {
+        click(get("button", /^Font: /))
+        click(get("option", font))
+      }
+      expect(runs()).toEqual([
+        [{ text: "First", fontFamily: "Arial" }],
+        [{ text: "Second", fontFamily: "Arial" }],
+      ])
+    })
+
+    it("turns a red word white with the rest, and keeps a bold run bold", () => {
+      openBox([
+        {
+          runs: [
+            { text: "Bold", fontWeight: 700 },
+            { text: " and " },
+            { text: "red", color: "#ff0000" },
+          ],
+        },
+      ])
+      // The colour panel's pick, on release, over the whole box.
+      act(() => void liveText.current!.style("color", "#ffffff"))
+      expect(runs()).toEqual([[{ text: "Bold", fontWeight: 700 }, { text: " and red" }]])
+    })
+
+    /** Paste with `html` and `plain` on the clipboard, as a copy from a web page has. */
+    function paste(box: HTMLElement, plain: string, html = "") {
+      const event = new Event("paste", { bubbles: true, cancelable: true })
+      const data: Record<string, string> = { "text/plain": plain, "text/html": html }
+      Object.defineProperty(event, "clipboardData", {
+        value: { getData: (type: string) => data[type] ?? "", types: Object.keys(data) },
+      })
+      act(() => void box.dispatchEvent(event))
+      return event
+    }
+
+    it("pastes a web page's verse as plain paragraphs in the box's own style", () => {
+      const box = openBox([{ runs: [{ text: "Old" }] }])
+      const event = paste(
+        box,
+        "For God so loved the world,\r\nthat he gave\n\nJohn 3:16",
+        '<div style="font-size:12px;color:#222;font-family:Times"><p>For God so loved the world,' +
+          "<br>that he gave</p><p>John 3:16</p></div>",
+      )
+      expect(event.defaultPrevented).toBe(true)
+      expect(runs()).toEqual([
+        [{ text: "For God so loved the world," }],
+        [{ text: "that he gave" }],
+        [{ text: "" }],
+        [{ text: "John 3:16" }],
+      ])
+      // The caret ends after the pasted text, so typing carries on there.
+      const s = window.getSelection()!
+      expect(s.isCollapsed).toBe(true)
+      expect(s.anchorNode?.textContent).toBe("John 3:16")
+      expect(s.anchorOffset).toBe("John 3:16".length)
+    })
+
+    it("pastes at the caret and splits the paragraph there, keeping its runs", () => {
+      const box = openBox([
+        { runs: [{ text: "Grace " }, { text: "mercy", color: "#00ff00" }], align: "right" },
+      ])
+      const r = document.createRange()
+      r.setStart(box.firstChild!.firstChild!, 6)
+      r.collapse(true)
+      act(() => {
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(r)
+      })
+      paste(box, "and\npeace ")
+      expect(text().paragraphs).toEqual([
+        { runs: [{ text: "Grace and" }], align: "right" },
+        { runs: [{ text: "peace " }, { text: "mercy", color: "#00ff00" }], align: "right" },
+      ])
+    })
+
+    it("airs the pasted, refonted, resized and recoloured text as the Studio shows it", () => {
+      // A browser's computed style inherits the size from the span around a
+      // run; jsdom's does not, so this test gives it that.
+      const own = window.getComputedStyle.bind(window)
+      const inherited = vi.spyOn(window, "getComputedStyle").mockImplementation((elt, pseudo) => {
+        const cs = own(elt, pseudo)
+        if (cs.fontSize || !elt.parentElement) return cs
+        const fontSize = window.getComputedStyle(elt.parentElement).fontSize
+        return new Proxy(cs, {
+          get: (t, k) => (k === "fontSize" ? fontSize : Reflect.get(t, k)),
+        })
+      })
+      const box = openBox([
+        { runs: [{ text: "For God " }, { text: "so", color: "#ff0000" }] },
+        { runs: [{ text: "loved", fontFamily: "Georgia" }] },
+      ])
+      // The caret at the end, then a verse reference pasted from a web page.
+      const end = document.createRange()
+      end.selectNodeContents(box)
+      end.collapse(false)
+      act(() => {
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(end)
+      })
+      paste(box, " the world\nJohn 3:16", '<p style="color:#111;font-size:11px">x</p>')
+      const all = document.createRange()
+      all.selectNodeContents(box)
+      act(() => {
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(all)
+        document.dispatchEvent(new Event("selectionchange"))
+      })
+      click(get("button", /^Font: /))
+      click(get("option", "Arial"))
+      click(get("button", "Bigger font size"))
+      click(get("button", "Bigger font size"))
+      act(() => void liveText.current!.style("color", "#00ff00"))
+
+      // Save, cue the slide from the schedule's deck and take it, as Program does.
+      act(() => ps().saveEditor())
+      const deck = ps().items.find((p) => p.id === ps().draft!.id)!
+      act(() => {
+        scheduleActions.cuePresentation(deck, 0)
+        scheduleActions.commitLive()
+      })
+      const live = useBroadcastStore.getState().programSlide!
+      expect(live.id).toBe(deck.slides[0].id)
+      // Draw it with the output window's own layers.
+      const out = document.createElement("div")
+      document.body.appendChild(out)
+      const outRoot = createRoot(out)
+      act(() => outRoot.render(<>{slideLayers(live, DEFAULT_TRANSITION, 0).foreground}</>))
+      const drawn = [...out.querySelectorAll<HTMLElement>("span")].filter((n) =>
+        n.textContent?.trim(),
+      )
+      expect(drawn.map((n) => n.textContent)).toEqual([
+        "For God so",
+        "loved the world",
+        "John 3:16",
+      ])
+      for (const n of drawn) {
+        expect(n.style.fontFamily).toBe("Arial")
+        expect(n.style.fontSize).toBe("56px")
+        expect(n.style.color).toBe("rgb(0, 255, 0)")
+      }
+      act(() => outRoot.unmount())
+      out.remove()
+      inherited.mockRestore()
+    })
+
+    it("leaves the caret in the new empty paragraph after a paste that ends a line", () => {
+      const box = openBox([{ runs: [{ text: "Amen" }] }])
+      paste(box, "Psalm 23\n")
+      expect(runs()).toEqual([[{ text: "Psalm 23" }], [{ text: "" }]])
+      const s = window.getSelection()!
+      expect(s.anchorNode).toBe(box.lastChild)
+      expect(box.lastChild?.firstChild?.nodeName).toBe("BR")
     })
   })
 

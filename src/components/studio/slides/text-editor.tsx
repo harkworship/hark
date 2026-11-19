@@ -12,6 +12,90 @@ import { usePresentationStore } from "@/stores/presentation-store"
 import { beforeTyping, currentElements, focusCanvas, liveText, stopEditing } from "./actions"
 import { studioUi } from "./studio-ui"
 
+/**
+ * The font size a run inside the box sets where `range` starts, or null when
+ * the text there takes the box's own size.
+ */
+function sizeAt(box: HTMLElement, range: Range): number | null {
+  let at: Node | null = range.startContainer
+  if (at.nodeType !== Node.TEXT_NODE) {
+    const walker = document.createTreeWalker(at, NodeFilter.SHOW_TEXT)
+    let text = walker.nextNode()
+    while (text && !range.intersectsNode(text)) text = walker.nextNode()
+    at = text ?? at
+  }
+  for (let n = at instanceof HTMLElement ? at : at.parentElement; n && n !== box; ) {
+    const size = parseFloat(n.style.fontSize)
+    if (size > 0) return Math.round(size)
+    n = n.parentElement
+  }
+  return null
+}
+
+/**
+ * Put `text` in place of what `range` holds. Each line after the first starts
+ * a new paragraph, split from the one the range is in, with its alignment.
+ * The range ends collapsed after the text.
+ */
+function insertPlain(box: HTMLElement, range: Range, text: string): void {
+  // Text left straight in the box goes into a paragraph, so lines can split.
+  if (box.children.length === 0) {
+    const div = document.createElement("div")
+    div.append(...box.childNodes)
+    box.append(div)
+  }
+  const blocks = [...box.children]
+  const blockOf = (n: Node) => blocks.find((b) => b.contains(n))
+  // A range on the box itself, as select-all makes, moves its ends into the
+  // paragraphs, so the text lands in one.
+  const last = blocks[blocks.length - 1]
+  if (range.endContainer === box) {
+    const i = range.endOffset
+    if (i > 0) range.setEnd(blocks[i - 1], blocks[i - 1].childNodes.length)
+    else range.setEnd(blocks[0], 0)
+  }
+  if (range.startContainer === box) {
+    const i = range.startOffset
+    if (i < blocks.length) range.setStart(blocks[i], 0)
+    else range.setStart(last, last.childNodes.length)
+  }
+  const from = blockOf(range.startContainer)
+  const to = blockOf(range.endContainer)
+  range.deleteContents()
+  // A selection across paragraphs joins the two it ends in, as typing does.
+  if (from && to && from !== to) {
+    from.append(...to.childNodes)
+    to.remove()
+  }
+  const lines = text.replace(/\r\n?/g, "\n").split("\n")
+  const first = document.createTextNode(lines[0])
+  range.insertNode(first)
+  let end = first
+  let block = from
+  if (block && lines.length > 1) {
+    // What follows the caret moves to the last pasted line's paragraph.
+    const tail = document.createRange()
+    tail.setStartAfter(first)
+    tail.setEnd(block, block.childNodes.length)
+    const rest = tail.extractContents()
+    for (const line of lines.slice(1)) {
+      const next = block.cloneNode(false) as Element
+      end = document.createTextNode(line)
+      next.append(end)
+      block.after(next)
+      block = next
+    }
+    block.append(rest)
+  }
+  // An empty paragraph keeps a line break, or it has no height.
+  for (const b of box.children) {
+    if (!b.textContent) b.replaceChildren(document.createElement("br"))
+  }
+  if (end.isConnected) range.setStart(end, end.length)
+  else if (block) range.setStart(block, 0)
+  range.collapse(true)
+}
+
 export function TextEditor({ el, k }: { el: TextElement; k: number }) {
   const id = el.id
 
@@ -52,13 +136,15 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
           bold: document.queryCommandState("bold"),
           italic: document.queryCommandState("italic"),
           underline: document.queryCommandState("underline"),
+          fontSize: s.rangeCount > 0 ? sizeAt(node, s.getRangeAt(0)) : null,
         }
         const was = studioUi.get().inline
         if (
           !was ||
           was.bold !== next.bold ||
           was.italic !== next.italic ||
-          was.underline !== next.underline
+          was.underline !== next.underline ||
+          was.fontSize !== next.fontSize
         ) {
           studioUi.set({ inline: next })
         }
@@ -111,6 +197,14 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
               const span = document.createElement("span")
               span.style[prop] = value
               span.appendChild(part.extractContents())
+              // Runs inside that already set this property would win over
+              // the new span, so they drop it and keep their other styles.
+              for (const inner of span.querySelectorAll<HTMLElement>("span[style]")) {
+                inner.style[prop] = ""
+                if (inner.getAttribute("style")) continue
+                // A run left with no style of its own is unwrapped.
+                inner.replaceWith(...inner.childNodes)
+              }
               part.insertNode(span)
               return span
             })
@@ -128,13 +222,30 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
         focus: restore,
       }
 
+      // A paste takes only the plain text, so a web page's fonts, sizes and
+      // colours stay out of the slide.
+      const paste = (e: ClipboardEvent) => {
+        e.preventDefault()
+        const s = window.getSelection()
+        if (!e.clipboardData || !s || s.rangeCount === 0) return
+        const r = s.getRangeAt(0)
+        if (!node.contains(r.commonAncestorContainer)) return
+        insertPlain(node, r, e.clipboardData.getData("text/plain"))
+        s.removeAllRanges()
+        s.addRange(r)
+        remember()
+        flush()
+      }
+
       // The studio ends the edit when focus lands outside the box and its
       // toolbars and panels. See endEditOnFocus in slides-studio.tsx.
       node.addEventListener("input", flush)
+      node.addEventListener("paste", paste)
       document.addEventListener("selectionchange", remember)
       readInline()
       return () => {
         node.removeEventListener("input", flush)
+        node.removeEventListener("paste", paste)
         document.removeEventListener("selectionchange", remember)
         if (liveText.current) liveText.current = null
         // The box went (deleted, hidden, or off this slide) while it was open,

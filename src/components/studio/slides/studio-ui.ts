@@ -60,7 +60,13 @@ interface StudioUi {
   pasteCount: number
   copiedStyle: CopiedStyle | null
   /** Pressed state of B, I and U while typing inside a text box. */
-  inline: { bold: boolean; italic: boolean; underline: boolean } | null
+  inline: {
+    bold: boolean
+    italic: boolean
+    underline: boolean
+    /** The size a run sets at the selection, or null for the box's own size. */
+    fontSize: number | null
+  } | null
 }
 
 const initial: StudioUi = {
