@@ -362,8 +362,9 @@ export const search = {
   },
 
   /**
-   * Resolves once the songs and verses answer the text in the field, or the
-   * text moves on. A lookup still waiting for typing to pause runs now.
+   * Tests only. Resolves once every lookup for the text in the field is in,
+   * the fuzzy match too, or the text moves on. A lookup still waiting for
+   * typing to pause runs now.
    */
   async settle(): Promise<void> {
     if (timer !== undefined) void lookUp()
@@ -372,6 +373,24 @@ export const search = {
       await waiting
       if (waiting === landing) return
     }
+  },
+
+  /**
+   * Resolves once the songs and verses answer the text in the field, or the
+   * window closes. Unlike `settle`, it does not wait for the fuzzy match,
+   * whose hits land later, above the rows already shown.
+   */
+  answered(): Promise<void> {
+    if (timer !== undefined) void lookUp()
+    return new Promise((done) => {
+      const check = () => {
+        if (state.loading && state.answered !== answerKey(state.scope, state.query, bible())) return
+        listeners.delete(check)
+        done()
+      }
+      listeners.add(check)
+      check()
+    })
   },
 
   setScope(scope: Scope) {

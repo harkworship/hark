@@ -1,4 +1,4 @@
-import { Suspense, use, useMemo, useState } from "react"
+import { Suspense, use, useDeferredValue, useMemo, useState } from "react"
 import {
   ArrowUpRightIcon,
   BookOpenIcon,
@@ -69,8 +69,19 @@ export function Finder() {
   )
 }
 
+/**
+ * Where the cursor is: on which row, for which text and scope. The row is
+ * kept by key, so rows that land above it later don't move it. `i` places it
+ * if that row goes.
+ */
+interface Cursor {
+  key: string
+  row: string
+  i: number
+}
+
 function FinderBody() {
-  const [cursor, setCursor] = useState({ key: "", i: 0 })
+  const [cursor, setCursor] = useState<Cursor>({ key: "", row: "", i: 0 })
   const [detail, setDetail] = useState<SongHit | null>(null)
   // A send started in one view must not land after the operator moved to the other.
   const show = (hit: SongHit | null) => {
@@ -132,15 +143,17 @@ function FinderList({
   setCursor,
   onVerses,
 }: {
-  cursor: { key: string; i: number }
-  setCursor: (c: { key: string; i: number }) => void
+  cursor: Cursor
+  setCursor: (c: Cursor) => void
   onVerses: (hit: SongHit) => void
 }) {
   const translationId = useBibleStore((s) => s.activeTranslationId)
   const translation = useBibleStore(
     (s) => s.translations.find((t) => t.id === s.activeTranslationId)?.abbreviation ?? "",
   )
-  const books = use(booksOf(translationId))
+  // The book names trail a Bible switch while the new ones load, so the field
+  // stays shown and keeps focus. Typed references and Tab on a verse read them.
+  const books = use(booksOf(useDeferredValue(translationId)))
   const query = useSearch((s) => s.query)
   const scope = useSearch((s) => s.scope)
   const songs = useSearch((s) => s.songs)
@@ -157,12 +170,11 @@ function FinderList({
   )
   // The cursor belongs to one text and scope. New text starts it at the top.
   const listKey = `${scope}|${query}`
-  const at =
-    rows.length === 0 ? -1 : cursor.key === listKey ? Math.min(cursor.i, rows.length - 1) : 0
+  const at = placeCursor(rows, cursor, listKey)
   const row = rows[at]
 
   function move(i: number) {
-    setCursor({ key: listKey, i })
+    setCursor({ key: listKey, row: rows[i]?.key ?? "", i })
     document.getElementById(`finder-${rows[i]?.key}`)?.scrollIntoView({ block: "nearest" })
   }
 
@@ -242,20 +254,22 @@ function FinderList({
   }
 
   /**
-   * Enter acts on the top row, so it waits for the songs and verses that
-   * answer the text in the field. Typing on, closing, or a newer action
-   * drops it.
+   * Enter acts on the row the operator sees. Text typed faster than the
+   * lookup has no answer on screen yet, so Enter waits for the first one and
+   * takes its top row, or the row the operator moved to. It does not wait for
+   * the fuzzy match, whose rows would land above the one shown. Typing on,
+   * closing, or a newer action drops it.
    */
   async function enter(adding: boolean) {
     const live = search.begin()
     const act = (r: Row) => (adding ? add(r, live) : send(r, live))
     if (!loading) return row && act(row)
     const pointed = cursor.key === listKey ? row?.key : undefined
-    await search.settle()
+    await search.answered()
     const s = search.get()
     const same =
       answerKey(s.scope, s.query, translationId) === answerKey(scope, query, translationId)
-    if (!live() || s.open !== "finder" || !same || s.loading) return
+    if (!live() || s.open !== "finder" || !same) return
     const fresh = buildRows({
       query: s.query,
       scope,
@@ -381,6 +395,14 @@ function FinderList({
       </div>
     </>
   )
+}
+
+/** The cursor row's place in `rows`, or -1 when there are none. */
+function placeCursor(rows: Row[], cursor: Cursor, listKey: string): number {
+  if (rows.length === 0) return -1
+  if (cursor.key !== listKey) return 0
+  const i = rows.findIndex((r) => r.key === cursor.row)
+  return i >= 0 ? i : Math.min(cursor.i, rows.length - 1)
 }
 
 function RowIcon({ row }: { row: Row }) {

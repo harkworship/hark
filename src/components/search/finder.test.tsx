@@ -3,15 +3,17 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
+const { invoke, fuzzy } = vi.hoisted(() => ({ invoke: vi.fn(), fuzzy: vi.fn() }))
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
+vi.mock("@/lib/context-search", () => ({ searchContextWithFuse: fuzzy }))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
 }))
 
 import { island } from "@/engine/island"
-import { answer, BOOKS, GRACE, GRACE_HIT } from "@/search/fixtures"
+import { startKeymap } from "@/engine/keymap"
+import { answer, BOOKS, GRACE, GRACE_HIT, verse } from "@/search/fixtures"
 import { search, TYPE_MS } from "@/search/store"
 import { useBibleStore } from "@/stores/bible-store"
 import { useMediaStore } from "@/stores/media-store"
@@ -38,6 +40,8 @@ beforeEach(() => {
   island.reset()
   invoke.mockReset()
   invoke.mockImplementation(answer)
+  fuzzy.mockReset()
+  fuzzy.mockResolvedValue([])
   useBibleStore.setState({ activeTranslationId: 1, selectedVerse: null })
   useScheduleStore.setState({ items: [] })
   useSongStore.setState({ selectedSong: null, familySibling: null })
@@ -517,6 +521,115 @@ describe("Finder", () => {
       expect(search.get()).toMatchObject({ open: "picker", reference: "Juan 3:16" })
     } finally {
       useBibleStore.setState({ activeTranslationId: was })
+    }
+  })
+  describe("a misspelt line in the Bible scope", () => {
+    const LINE = "lord is my shepard"
+    /** Meaning finds only weak hits, so the fuzzy match runs. It waits for `release`. */
+    let release: () => void
+    beforeEach(() => {
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) =>
+        cmd === "semantic_search"
+          ? [2, 3].map((n) => ({
+              ...verse(1, 1, n),
+              verse_ref: "",
+              verse_text: `weak ${n}`,
+              similarity: 0.6,
+            }))
+          : answer(cmd, args),
+      )
+      const gate = new Promise<void>((r) => (release = r))
+      fuzzy.mockImplementation(async () => {
+        await gate
+        return [{ ...verse(43, 3, 16), verse_ref: "", verse_text: "fuzzy", similarity: 0.5 }]
+      })
+    })
+
+    it("sends the shown row on Enter while the fuzzy match still runs", async () => {
+      const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
+      await act(async () => search.openFinder({ scope: "bible", query: LINE }))
+      await settle()
+      expect(search.get().loading).toBe(true)
+      expect(picked()?.textContent).toContain("Genesis 1:2")
+      expect(document.body.textContent).toContain("Send Genesis 1:2 to Preview")
+      await press("Enter")
+      expect(cue).toHaveBeenCalledTimes(1)
+      expect(cue).toHaveBeenCalledWith(
+        expect.objectContaining({ book_number: 1, chapter: 1, verse: 2 }),
+        "Genesis 1:2",
+      )
+      expect(search.get().open).toBeNull()
+      await act(async () => release())
+      await settle()
+      expect(cue).toHaveBeenCalledTimes(1)
+    })
+
+    it("sends the first answer's top row when Enter comes before it, not a later fuzzy hit", async () => {
+      const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
+      await act(async () => search.openFinder({ scope: "bible" }))
+      await settle()
+      // Type and press Enter before the pause that starts the lookup.
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+      await act(async () => {
+        set.call(field(), LINE)
+        field().dispatchEvent(new Event("input", { bubbles: true }))
+        field().dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+        )
+      })
+      await settle()
+      expect(cue).toHaveBeenCalledWith(
+        expect.objectContaining({ book_number: 1, chapter: 1, verse: 2 }),
+        "Genesis 1:2",
+      )
+      await act(async () => release())
+      await settle()
+      expect(cue).toHaveBeenCalledTimes(1)
+    })
+
+    it("keeps the cursor on the row the operator moved to when fuzzy hits land above it", async () => {
+      const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
+      await act(async () => search.openFinder({ scope: "bible", query: LINE }))
+      await settle()
+      await press("ArrowDown")
+      expect(picked()?.textContent).toContain("Genesis 1:3")
+      await act(async () => release())
+      await settle()
+      expect(search.get().loading).toBe(false)
+      expect(options()[0]?.textContent).toContain("John 3:16")
+      expect(picked()?.textContent).toContain("Genesis 1:3")
+      await press("Enter")
+      expect(cue).toHaveBeenCalledWith(expect.objectContaining({ verse: 3 }), "Genesis 1:3")
+    })
+  })
+
+  it("keeps the field shown and focused while a new Bible's books load, so Space types", async () => {
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    let release = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "list_books" && args.translationId === 7) await gate
+      return answer(cmd, args)
+    })
+    const stop = startKeymap()
+    try {
+      await open("amazing")
+      expect(document.activeElement).toBe(field())
+      // A spoken "read in NIV" switches the Bible with the finder open.
+      await act(async () => useBibleStore.setState({ activeTranslationId: 7 }))
+      await settle()
+      const shown = (el: Element | null): boolean =>
+        !el || ((el as HTMLElement).style?.display !== "none" && shown(el.parentElement))
+      // jsdom keeps focus on a hidden field. The webview drops it to the page.
+      if (!shown(field())) field().blur()
+      expect(shown(field())).toBe(true)
+      expect(document.activeElement).toBe(field())
+      await press(" ", { code: "Space" })
+      expect(take).not.toHaveBeenCalled()
+    } finally {
+      await act(async () => release())
+      await settle()
+      stop()
     }
   })
 })
