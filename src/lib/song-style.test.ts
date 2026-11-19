@@ -9,7 +9,9 @@ import {
   fitFontSize,
   footerText,
   isChorusKind,
+  keepOwnArea,
   layoutFor,
+  ownAreaBox,
   SONG_MIN_PT,
   songBoxes,
   songDesignOf,
@@ -254,6 +256,31 @@ describe("saved themes", () => {
     expect(t.song?.chorus?.text.fontFamily).toBe(base.verseText.fontFamily)
     expect(t.song?.chorus?.effect).toBeNull()
     expect(t.song?.chorus?.darkness).toBe(100)
+  })
+
+  it("keep a theme's own text area through a save and load", () => {
+    const old = { ...JSON.parse(JSON.stringify(base)), builtin: false } as BroadcastTheme
+    delete old.song
+    const kept = keepOwnArea(old)
+    expect(kept.song?.ownArea).toBe(true)
+    const reloaded = normalizeTheme(JSON.parse(JSON.stringify(kept)) as BroadcastTheme)
+    expect(reloaded.song?.ownArea).toBe(true)
+  })
+
+  it("place the own text area inside the theme's padding", () => {
+    const theme: BroadcastTheme = {
+      ...base,
+      layout: {
+        ...base.layout,
+        anchor: "top-left",
+        backgroundWidth: 100,
+        backgroundHeight: 100,
+        textAreaWidth: 50,
+        textAreaHeight: 50,
+        padding: { top: 40, right: 20, bottom: 30, left: 80 },
+      },
+    }
+    expect(ownAreaBox(theme)).toEqual({ x: 80, y: 40, width: 960 - 100, height: 540 - 70 })
   })
 
   it("drop a chorus style with no text, so choruses look like verses", () => {

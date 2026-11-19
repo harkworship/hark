@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { BroadcastTheme } from "@/types/broadcast"
 
 const invokeMock = vi.fn()
 
@@ -149,5 +150,32 @@ describe("broadcast store preview/program", () => {
         payload: expect.objectContaining({ theme: expect.objectContaining({ id: song.id }) }),
       }),
     )
+  })
+})
+
+describe("loading saved themes", () => {
+  beforeEach(() => vi.resetModules())
+
+  /** Load the store over a disk holding `theme` saved in `format`. */
+  async function loadSaved(theme: BroadcastTheme, format: number | undefined) {
+    const { load } = await import("@tauri-apps/plugin-store")
+    const disk = await load("broadcast-themes.json")
+    vi.mocked(disk.get).mockImplementation(async (key: string) =>
+      key === "customThemes" ? [theme] : key === "themeFormat" ? format : undefined,
+    )
+    const store = await import("./broadcast-store")
+    await store.hydrateBroadcastThemes()
+    vi.mocked(disk.get).mockReset()
+    return store.useBroadcastStore.getState().themes.find((t) => t.id === theme.id)!
+  }
+
+  it("keeps the own text area only for a theme saved before the Song designer", async () => {
+    const { BUILTIN_THEMES } = await import("@/lib/builtin-themes")
+    const mine: BroadcastTheme = { ...BUILTIN_THEMES[0], id: "mine", name: "Mine", builtin: false }
+    delete (mine as { song?: unknown }).song
+    expect((await loadSaved(mine, undefined)).song?.ownArea).toBe(true)
+    vi.resetModules()
+    // Saved by this version without a hymn design: hymns take the default layout.
+    expect((await loadSaved(mine, 2)).song).toBeUndefined()
   })
 })

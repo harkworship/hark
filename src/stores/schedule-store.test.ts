@@ -213,6 +213,28 @@ describe("schedule live flow", () => {
     }
   })
 
+  it("leaves Preview alone after a save when it no longer shows the cued hymn", () => {
+    const base = BUILTIN_THEMES[1]
+    const plain = { ...base, id: "song-plain", song: { ...songDesignOf(base), titleSlide: false } }
+    const before = useBroadcastStore.getState()
+    useBroadcastStore.setState({ themes: [plain], songThemeId: plain.id })
+    const stop = startSongFollow()
+    const bs = () => useBroadcastStore.getState()
+    try {
+      scheduleActions.cueSong(SONG, 2)
+      // Other words go to Preview while the hymn stays cued.
+      const other = { ...bs().preview!, reference: "John 3:16" }
+      bs().setPreview(other)
+      useBroadcastStore.setState({
+        themes: [{ ...plain, song: { ...plain.song, titleSlide: true } }],
+      })
+      expect(bs().preview).toEqual(other)
+    } finally {
+      stop()
+      useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
+    }
+  })
+
   it("clicking a strip slide moves the live program", () => {
     scheduleActions.cueSong(SONG, 0)
     scheduleActions.commitLive()

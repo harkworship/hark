@@ -3,19 +3,19 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-// The hymnal the operator has, for the tests that read one. Empty means no hymnal.
-const hymnal = vi.hoisted(() => ({ songs: [] as Song[] }))
+// The hymnal the operator has, for the tests that read one. Empty means no
+// hymnal. While `gate` is set, searches wait for it.
+const hymnal = vi.hoisted(() => ({ songs: [] as Song[], gate: null as Promise<void> | null }))
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn((cmd: string, args?: { id?: number; query?: string }) => {
     if (cmd === "list_system_fonts") return Promise.resolve([])
     if (cmd === "list_songs") return Promise.resolve(hymnal.songs)
     if (cmd === "search_songs") {
       const q = (args?.query ?? "").toLowerCase()
-      return Promise.resolve(
-        hymnal.songs.filter(
-          (s) => String(s.number).startsWith(q) || s.title.toLowerCase().includes(q),
-        ),
+      const found = hymnal.songs.filter(
+        (s) => String(s.number).startsWith(q) || s.title.toLowerCase().includes(q),
       )
+      return (hymnal.gate ?? Promise.resolve()).then(() => found)
     }
     if (cmd === "get_song")
       return Promise.resolve(hymnal.songs.find((s) => s.id === args?.id) ?? null)
@@ -115,6 +115,7 @@ function open() {
 
 beforeEach(() => {
   hymnal.songs = []
+  hymnal.gate = null
   useSongStore.setState({ selectedSong: null, selectedHymnal: "sda" })
   useBroadcastStore.setState({
     themes: [...BUILTIN_THEMES],
@@ -449,6 +450,34 @@ describe("Song theme studio", () => {
       click(get("button", "Layouts"))
       expect(row.contains(get("group", "Layout"))).toBe(true)
       expect(get("group", "Slide").contains(chip)).toBe(false)
+    })
+  })
+
+  describe("a theme with its own text area", () => {
+    const own: BroadcastTheme = {
+      ...BUILTIN_THEMES[1],
+      id: "own",
+      name: "Own area",
+      builtin: false,
+      song: { ...songDesignOf(BUILTIN_THEMES[1]), ownArea: true },
+    }
+    beforeEach(() => {
+      useBroadcastStore.setState({ themes: [...BUILTIN_THEMES, own], songThemeId: own.id })
+      open()
+    })
+
+    it("marks no layout until one is picked, and a pick drops the own area", () => {
+      click(get("button", "Layouts"))
+      const pressed = () =>
+        [...get("group", "Layouts").querySelectorAll("button")].filter(
+          (b) => b.getAttribute("aria-pressed") === "true",
+        )
+      expect(pressed()).toHaveLength(0)
+      expect(studio().textContent).toContain("Hymns use this theme's own text area.")
+      click(get("button", "Centred"))
+      expect(d().song?.ownArea).toBeUndefined()
+      expect(pressed().map((b) => b.getAttribute("aria-label"))).toEqual(["Centred"])
+      expect(studio().textContent).not.toContain("Hymns use this theme's own text area.")
     })
   })
 
@@ -809,6 +838,35 @@ describe("Song theme studio hymns and slides", () => {
     key(search, "Enter")
     await settle()
     expect(hymnName()).toBe("Amazing Grace")
+  })
+
+  it("drops the rows for old words at once, and a late answer for them", async () => {
+    hymnal.songs = [HYMN, GRACE]
+    open()
+    await settle()
+    click(picker())
+    await settle()
+    const search = get("combobox", "Search hymns by number or title") as HTMLInputElement
+    const options = () => all("option", /./).map((o) => o.textContent)
+    type(search, "108")
+    await settle()
+    expect(options()).toEqual(["108Amazing GraceSDA Hymnal"])
+    // New words: the row found for "108" goes before their search runs.
+    type(search, "great")
+    expect(options()).toEqual([])
+
+    // A search for "108" is held back and answers after "great" is typed again.
+    let release = () => {}
+    hymnal.gate = new Promise<void>((r) => (release = r))
+    type(search, "108")
+    await settle()
+    hymnal.gate = null
+    type(search, "great")
+    release()
+    await wait(10)
+    expect(options()).toEqual([])
+    await settle()
+    expect(options()).toEqual(["100Great Is Thy FaithfulnessSDA Hymnal"])
   })
 
   it("closes the hymn list with Esc and keeps the hymn", async () => {
@@ -1183,6 +1241,70 @@ describe("Song theme studio thumbs", () => {
     expect(thumbs.length).toBeGreaterThan(1)
     for (const c of thumbs)
       expect([...c.getContext("2d")!.getImageData(1, 1, 1, 1).data]).toEqual([0, 255, 0, 255])
+  })
+
+  it("draws no logo, shape, label or hidden layer on a layout tile", async () => {
+    // A copy, so the tiles can't reuse a look drawn in an earlier test.
+    const base = JSON.parse(JSON.stringify(BUILTIN_THEMES[1])) as BroadcastTheme
+    // A red block over the top left, a green label at the bottom right, and the words hidden.
+    const decorated: BroadcastTheme = {
+      ...base,
+      id: "decorated",
+      builtin: false,
+      overlays: [
+        {
+          id: "block",
+          type: "shape",
+          shape: "rect",
+          fill: "#ff0000",
+          stroke: "#000000",
+          strokeWidth: 0,
+          radius: 0,
+          x: 0,
+          y: 0,
+          w: 960,
+          h: 540,
+          rotation: 0,
+          opacity: 1,
+          layer: "front",
+          zIndex: 1,
+        },
+      ],
+      label: {
+        text: "ADVENT",
+        fontFamily: "Inter",
+        fontSize: 200,
+        fontWeight: 800,
+        color: "#00ff00",
+        x: 1100,
+        y: 800,
+      },
+      layers: { verse: { hidden: true } },
+    }
+    useBroadcastStore.setState({
+      themes: [...BUILTIN_THEMES, decorated],
+      songThemeId: decorated.id,
+    })
+    open()
+    await settle()
+    click(get("button", "Layouts"))
+    await settle()
+    await frames()
+    const tile = get("button", "Centred").querySelector("canvas")!
+    const px = pixels(tile)
+    let red = 0
+    let green = 0
+    let light = 0
+    for (let i = 0; i < px.length; i += 4) {
+      const [r, g, b] = [px[i], px[i + 1], px[i + 2]]
+      if (r > 200 && g < 60 && b < 60) red++
+      if (g > 200 && r < 60 && b < 60) green++
+      if (r > 200 && g > 200 && b > 200) light++
+    }
+    expect(red).toBe(0)
+    expect(green).toBe(0)
+    // The words still draw.
+    expect(light).toBeGreaterThan(0)
   })
 
   it("redraws no layout tile for a new label, logo or shape, and redraws them for a new look", async () => {

@@ -50,7 +50,7 @@ vi.mock("@/lib/ndi-status", () => ({
 import type { Song } from "@/types"
 import type { BroadcastTheme, ThemeImageOverlay } from "@/types/broadcast"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
-import { defaultSongDesign, ownAreaBox, songBoxesFor } from "@/lib/song-style"
+import { defaultSongDesign, keepOwnArea, ownAreaBox, songBoxesFor } from "@/lib/song-style"
 import {
   hydrateBroadcastThemes,
   saveBroadcastThemes,
@@ -90,6 +90,8 @@ const SONG: Song = {
  * when the test says, the way a decoded data URL does in the app.
  */
 const pending: (() => void)[] = []
+/** Every URL a picture was asked to load, in order. */
+const requested: string[] = []
 const RealImage = globalThis.Image
 function fakeImages(colour: string) {
   globalThis.Image = class {
@@ -110,6 +112,7 @@ function fakeImages(colour: string) {
           get: () => src,
           set: (v: string) => {
             src = v
+            requested.push(v)
             pending.push(() => {
               loaded = true
               el.dispatchEvent(new Event("load"))
@@ -135,6 +138,7 @@ beforeEach(() => {
   live.payload = null
   live.disk.clear()
   pending.length = 0
+  requested.length = 0
   host = document.createElement("div")
   document.body.append(host)
   root = createRoot(host)
@@ -269,6 +273,29 @@ describe("hymns on the live output", () => {
     expect(pixel(back!, 20, 20)).toEqual([0, 255, 0, 255])
   })
 
+  it("loads the photo behind a hymn only for the layers that draw it", async () => {
+    fakeImages("#00ff00")
+    const url = "data:image/png;base64,YmVoaW5k"
+    const photo = songTheme({
+      background: {
+        ...base.background,
+        type: "image",
+        image: { url, fit: "cover", blur: 0, brightness: 100, tint: null },
+        adjust: null,
+        filter: null,
+      },
+    })
+    takeLive(photo, 0)
+    await imagesArrive()
+    // Each background canvas loads the photo once. The words layer, painted
+    // over it on a clear canvas, never does.
+    const backs = [...host.querySelectorAll("canvas")].filter(
+      (c) => c.style.background !== "transparent",
+    )
+    expect(backs.length).toBeGreaterThan(0)
+    expect(requested.filter((u) => u === url)).toHaveLength(backs.length)
+  })
+
   describe("a theme saved before the Song designer", () => {
     // A scripture theme the operator made with a narrow text area in the top left.
     const old: BroadcastTheme = {
@@ -314,6 +341,25 @@ describe("hymns on the live output", () => {
       // Saving writes the new format, so a theme made from now on is not marked.
       await saveBroadcastThemes()
       expect(live.disk.get("themeFormat")).toBe(2)
+    })
+
+    it("places the lyrics by the theme's text alignment, not its anchor", () => {
+      // A tall area in the middle of the screen, with the words set to its top.
+      const mid = keepOwnArea({
+        ...old,
+        layout: { ...old.layout, anchor: "center", textAreaHeight: 80 },
+      })
+      expect(mid.song?.ownArea).toBe(true)
+      expect(mid.verseText.verticalAlign).toBe("top")
+
+      takeLive(mid, 0)
+      const [, words] = layers()
+      const area = ownAreaBox(mid)
+      expect(area.y + area.height).toBeLessThan(songBoxesFor(mid, null).footer.y)
+      const ink = inkBox(words!, area.y + area.height)!
+      // The words start at the top of the area, with the spare room below them.
+      expect(ink.y0).toBeGreaterThanOrEqual(area.y - 2)
+      expect(ink.y0 - area.y).toBeLessThan(area.y + area.height - ink.y1)
     })
   })
 })
