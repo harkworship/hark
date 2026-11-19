@@ -32,6 +32,24 @@ afterEach(() => {
 })
 
 describe("theme fonts", () => {
+  it("lists the label's face, which the renderer draws with", () => {
+    const t = {
+      ...chalk,
+      label: {
+        text: "Evening service",
+        fontFamily: "Lora",
+        fontSize: 40,
+        fontWeight: 700,
+        color: "#ffffff",
+        x: 10,
+        y: 10,
+      },
+    }
+    expect(themeFaces(t)).toContain('700 40px "Lora"')
+    // An empty label draws nothing, so it needs no face.
+    expect(themeFaces({ ...t, label: { ...t.label, text: "" } })).not.toContain('700 40px "Lora"')
+  })
+
   it("lists the chorus face of a song look with the verse and title faces", () => {
     expect(themeFaces(chalk)).toEqual(['600 40px "Caveat"', '500 40px "Caveat"'])
     const night = SONG_LOOKS.find((l) => l.name === "Night sky")!.source

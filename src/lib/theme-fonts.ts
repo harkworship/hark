@@ -5,16 +5,19 @@
  */
 import type { BroadcastTheme } from "@/types/broadcast"
 
-type TextStyle = Pick<BroadcastTheme["verseText"], "fontFamily" | "fontWeight" | "fontStyle">
+type TextStyle = Pick<BroadcastTheme["verseText"], "fontFamily" | "fontWeight"> & {
+  fontStyle?: BroadcastTheme["verseText"]["fontStyle"]
+}
 
 const face = (r: TextStyle) =>
   `${r.fontStyle === "italic" ? "italic " : ""}${r.fontWeight} 40px "${r.fontFamily}"`
 
-/** The faces a theme draws with: verse text, title, and a song look's chorus. */
+/** The faces a theme draws with: verse text, title, a song look's chorus and the label. */
 export function themeFaces(theme: BroadcastTheme): string[] {
   const styles: TextStyle[] = [theme.verseText, theme.reference]
   const chorus = theme.song?.chorus?.text
   if (chorus) styles.push(chorus)
+  if (theme.label?.text) styles.push(theme.label)
   return [...new Set(styles.map(face))]
 }
 
