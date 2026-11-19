@@ -312,6 +312,86 @@
    outline instead. It sits outside every layer so it beats the outline-none
    utility on each control. */
 @media (forced-colors: active) {
+  /* The theme repaints every background as Canvas, so the switch, slider and
+     radio parts and the checkbox mark would vanish. Opt those parts out and
+     paint them in system colours: ButtonText edges and marks, Highlight when
+     on, GrayText when disabled. These come before the focus rule so its
+     outline still wins. */
+  [data-slot="switch"],
+  [data-slot="switch-thumb"],
+  [data-slot="slider-track"],
+  [data-slot="slider-range"],
+  [data-slot="slider-thumb"],
+  [data-slot="radio-group-item"],
+  [data-slot="radio-group-indicator"] > span {
+    forced-color-adjust: none;
+  }
+  [data-slot="switch"] {
+    background: Canvas;
+    box-shadow: inset 0 0 0 1px ButtonText;
+  }
+  [data-slot="switch-thumb"] {
+    background: ButtonText;
+  }
+  [data-slot="switch"][data-state="checked"] {
+    background: Highlight;
+    box-shadow: none;
+  }
+  [data-slot="switch"][data-state="checked"] > [data-slot="switch-thumb"] {
+    background: HighlightText;
+  }
+  [data-slot="slider-track"] {
+    background: ButtonText;
+  }
+  [data-slot="slider-range"],
+  [data-slot="slider-thumb"] {
+    background: Highlight;
+  }
+  [data-slot="slider-thumb"] {
+    box-shadow: 0 0 0 2px Canvas;
+  }
+  [data-slot="radio-group-item"] {
+    background: Canvas;
+    border-color: ButtonText;
+  }
+  [data-slot="radio-group-item"][data-state="checked"] {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  [data-slot="radio-group-indicator"] > span {
+    background: HighlightText;
+  }
+  /* Disabled parts read as GrayText at full strength, not faded. */
+  [data-slot="switch"]:disabled,
+  [data-slot="slider"][data-disabled],
+  [data-slot="radio-group-item"]:disabled {
+    opacity: 1;
+  }
+  [data-slot="switch"]:disabled,
+  [data-slot="switch"]:disabled[data-state="checked"] {
+    background: Canvas;
+    box-shadow: inset 0 0 0 1px GrayText;
+  }
+  [data-slot="switch"]:disabled > [data-slot="switch-thumb"],
+  [data-slot="slider"][data-disabled] [data-slot="slider-track"],
+  [data-slot="slider"][data-disabled] [data-slot="slider-range"],
+  [data-slot="slider"][data-disabled] [data-slot="slider-thumb"] {
+    background: GrayText;
+  }
+  [data-slot="radio-group-item"]:disabled,
+  [data-slot="radio-group-item"]:disabled[data-state="checked"] {
+    background: Canvas;
+    border-color: GrayText;
+  }
+  [data-slot="radio-group-item"]:disabled [data-slot="radio-group-indicator"] > span {
+    background: GrayText;
+  }
+  /* The native checkbox draws its box and mark in the theme's colours. */
+  input[type="checkbox"] {
+    appearance: auto;
+    border: 0;
+    background: none;
+  }
   :focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;

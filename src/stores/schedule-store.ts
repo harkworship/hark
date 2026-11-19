@@ -442,7 +442,7 @@ function contentRevision(item: ScheduleItem): string {
 }
 
 /** The key Program keeps for the item, its content and the slide it shows. */
-function programSourceKey(item: ScheduleItem, index: number): string {
+export function programSourceKey(item: ScheduleItem, index: number): string {
   return `${item.id}|${contentRevision(item)}|${index}`
 }
 

@@ -4,7 +4,12 @@ import { open } from "@tauri-apps/plugin-dialog"
 import { notify } from "@/engine/notify"
 import { usePresentationStore, defaultMaster } from "@/stores/presentation-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
-import { scheduleActions, programShows, useScheduleStore } from "@/stores/schedule-store"
+import {
+  scheduleActions,
+  programShows,
+  programSourceKey,
+  useScheduleStore,
+} from "@/stores/schedule-store"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { SLIDE_W, SLIDE_H } from "@/types/presentation"
 import {
@@ -161,11 +166,52 @@ export async function refreshRenderedDeck(id: string): Promise<void> {
         )
       }
     }
-    // Black keeps the live slide to restore later. Restore the new render.
-    const blacked = refreshedSlide(before.preBlackSlide, liveItem, updated)
-    if (blacked) useBroadcastStore.setState({ preBlackSlide: blacked })
-    const staged = refreshedSlide(before.previewSlide, cuedItem, updated)
-    if (staged) before.setPreview(before.preview, before.previewMedia, staged, before.previewKind)
+    // A shorter deck can drop the cued or live slide. Clamp both cursors to
+    // the last slide so Take and the strip still point at a real slide.
+    const last = updated.slides.length - 1
+    const slideAt = (item: ScheduleItem, index: number) => slidesForItem(item)[index]
+
+    // Black keeps the live slide and its source key to restore later. The key
+    // names the item's content, so rebuild it from the refreshed item, or B
+    // restores the slide without its on-air mark.
+    const heldLive =
+      isDeck(sched.liveItem, id) &&
+      before.preBlackSource !== null &&
+      before.preBlackSource === programSourceKey(sched.liveItem!, sched.liveSlideIndex)
+    if (isDeck(liveItem, id) && last >= 0 && sched.liveSlideIndex > last) {
+      useScheduleStore.getState().setLive(liveItem, last)
+    }
+    if (heldLive && last >= 0) {
+      const index = Math.min(sched.liveSlideIndex, last)
+      const held = slideAt(liveItem!, index)
+      useBroadcastStore.setState({
+        preBlackProgram: held.render,
+        preBlackMedia: held.media ?? null,
+        preBlackSlide: held.slide ?? null,
+        preBlackSource: programSourceKey(liveItem!, index),
+        preBlackBuildStep: index === sched.liveSlideIndex ? before.preBlackBuildStep : 0,
+      })
+    } else {
+      const blacked = refreshedSlide(before.preBlackSlide, liveItem, updated)
+      if (blacked) useBroadcastStore.setState({ preBlackSlide: blacked })
+    }
+
+    // Preview shows the cued slide. Re-cue it from the new render, clamped.
+    const cuedShown =
+      isDeck(sched.cuedItem, id) &&
+      before.previewSlide !== null &&
+      before.previewSlide.id === slideAt(sched.cuedItem!, sched.cuedIndex)?.slide?.id
+    if (isDeck(cuedItem, id) && last >= 0) {
+      const index = Math.min(sched.cuedIndex, last)
+      if (index !== sched.cuedIndex) useScheduleStore.getState().setCued(cuedItem, index)
+      if (cuedShown) {
+        const cued = slideAt(cuedItem!, index)
+        before.setPreview(cued.render, cued.media ?? null, cued.slide ?? null, before.previewKind)
+      }
+    } else {
+      const staged = refreshedSlide(before.previewSlide, cuedItem, updated)
+      if (staged) before.setPreview(before.preview, before.previewMedia, staged, before.previewKind)
+    }
 
     notify.success("Slides updated from PowerPoint")
   } catch (err) {

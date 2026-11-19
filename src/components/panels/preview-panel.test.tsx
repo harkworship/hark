@@ -54,4 +54,13 @@ describe("preview header", () => {
 
     expect(header.querySelector('button[aria-label="Clear preview"]')).not.toBeNull()
   })
+
+  it("fits the frame to both the body's width and height", async () => {
+    await act(async () => root.render(<PreviewPanel />))
+    const body = document.querySelector('[data-slot="preview-panel"]')!.lastElementChild!
+    const frame = body.firstElementChild!
+    expect(body.className).toContain("[container-type:size]")
+    expect(frame.className).toContain("w-[min(100cqw,100cqh*16/9)]")
+    expect(frame.className).not.toMatch(/(^|\s)w-full(\s|$)/)
+  })
 })

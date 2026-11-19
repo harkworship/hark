@@ -1,5 +1,5 @@
 import { PanelHeader } from "@/components/ui/panel-header"
-import { StagePreview } from "@/components/ui/stage-preview"
+import { StagePreview, STAGE_BODY, STAGE_FIT } from "@/components/ui/stage-preview"
 import { Button } from "@/components/ui/button"
 import { SendHorizonalIcon, XIcon } from "lucide-react"
 import { useBroadcastStore, scheduleActions } from "@/stores"
@@ -57,8 +57,9 @@ export function PreviewPanel() {
           <SendHorizonalIcon className="size-3.5 @max-3xs/panel-header:hidden" />
         </Button>
       </PanelHeader>
-      <div className="flex min-h-0 flex-1 items-center justify-center p-3">
+      <div className={STAGE_BODY}>
         <StagePreview
+          className={STAGE_FIT}
           theme={activeTheme}
           verse={preview}
           media={previewMedia}

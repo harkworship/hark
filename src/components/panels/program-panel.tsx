@@ -1,7 +1,7 @@
 import { outputs } from "@/engine"
 import { PanelHeader } from "@/components/ui/panel-header"
 import { Button } from "@/components/ui/button"
-import { StagePreview } from "@/components/ui/stage-preview"
+import { StagePreview, STAGE_BODY, STAGE_FIT } from "@/components/ui/stage-preview"
 import { useBroadcastStore, useScheduleStore, scheduleActions } from "@/stores"
 import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
@@ -24,6 +24,18 @@ import {
 const COMPACT_BUTTON = "@max-[25rem]/panel-header:size-6 @max-[25rem]/panel-header:px-0!"
 /** The label leaves the layout in a narrow header but still names the button. */
 const COMPACT_LABEL = "@max-[25rem]/panel-header:sr-only"
+// The compact title and controls with a 200/300 counter need 217px on one
+// row. Below 14rem (224px) the step group takes its own row under the title
+// and output buttons, so the header stays two rows and never three. The
+// header's wrapper and the controls row then dissolve (`contents`), so the
+// groups wrap as header items.
+/** Below 14rem the controls row dissolves into the header's own rows. */
+const TWO_ROW_CONTROLS = "@max-[14rem]/panel-header:contents"
+/** Below 14rem the step group fills the second row, aligned right. */
+const TWO_ROW_STEP =
+  "@max-[14rem]/panel-header:order-last @max-[14rem]/panel-header:basis-full @max-[14rem]/panel-header:justify-end"
+/** Below 14rem the output buttons sit at the right of the title row. */
+const TWO_ROW_OUTPUT = "@max-[14rem]/panel-header:ml-auto"
 
 /**
  * Program shows what is on the live output window. Only `take()` and
@@ -71,14 +83,19 @@ export function ProgramPanel() {
       className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-card-edge bg-card"
     >
       {/* At the 1024px minimum window Program can be 160px wide. Below 25rem
-          the buttons drop their visible labels (the text
-          stays for screen readers) and the build count. The controls wrap
-          under the title, and the step and output groups wrap apart, so a
-          long counter never pushes an arrow out of the header. */}
-      <PanelHeader title="Program" className="flex-wrap py-1.5">
-        <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 @max-[25rem]/panel-header:gap-x-1">
+          the buttons drop their visible labels (the text stays for screen
+          readers) and the build count. Below 14rem the output buttons share
+          the title row and the step group takes the second row. */}
+      <PanelHeader title="Program" className="flex-wrap gap-y-1 py-1.5 [&>div]:contents">
+        <div
+          data-slot="program-controls"
+          className={cn(
+            "flex flex-wrap items-center justify-end gap-x-2 gap-y-1 @max-[25rem]/panel-header:gap-x-1",
+            TWO_ROW_CONTROLS,
+          )}
+        >
           {canStep && (
-            <div data-slot="program-step" className="flex items-center gap-0.5">
+            <div data-slot="program-step" className={cn("flex items-center gap-0.5", TWO_ROW_STEP)}>
               <Button
                 variant="outline"
                 size="icon-xs"
@@ -111,7 +128,10 @@ export function ProgramPanel() {
           )}
           <div
             data-slot="program-output"
-            className="flex items-center gap-2 @max-[25rem]/panel-header:gap-1"
+            className={cn(
+              "flex items-center gap-2 @max-[25rem]/panel-header:gap-1",
+              TWO_ROW_OUTPUT,
+            )}
           >
             <Button
               variant="outline"
@@ -147,8 +167,9 @@ export function ProgramPanel() {
           {program.reference}
         </div>
       )}
-      <div className="flex min-h-0 flex-1 items-center justify-center p-3">
+      <div className={STAGE_BODY}>
         <StagePreview
+          className={STAGE_FIT}
           theme={activeTheme}
           verse={program}
           media={programMedia}

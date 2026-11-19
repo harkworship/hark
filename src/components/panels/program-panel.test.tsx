@@ -119,6 +119,48 @@ describe("program header", () => {
     expect(step.parentElement!.className).toContain("flex-wrap")
   })
 
+  it("keeps a 160px header to two rows and fits the frame in the body", async () => {
+    // Measured in headless Chrome at a 1024x600 window (panel 162x155) with
+    // a 200/300 counter: the controls row used to wrap into two rows under the
+    // title, leaving a 40px body under a 77px frame. Now the header is 65px,
+    // the body 64px and the frame 71x40.
+    const slides = Array.from({ length: 300 }, (_, i) => ({
+      position: i,
+      label: `Verse ${i + 1}`,
+      kind: "verse" as const,
+      text: `line ${i}`,
+    }))
+    scheduleActions.cueSong({ ...SONG, sections: slides }, 199)
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+
+    // Below 14rem the wrapper and the controls row dissolve, so the step and
+    // output groups wrap as header items: output on the title row, step on
+    // the second row.
+    const TWO_ROW = "@max-[14rem]/panel-header:"
+    expect(header().className).toContain("[&>div]:contents")
+    // The header is the container, so a container variant on it never applies.
+    expect(header().className).not.toContain("@max-")
+    expect(header().children).toHaveLength(2)
+    const step = button("Previous slide")!.parentElement!
+    const output = button("Black")!.parentElement!
+    expect(step.parentElement!.className).toContain(`${TWO_ROW}contents`)
+    expect(step.className).toContain(`${TWO_ROW}order-last`)
+    expect(step.className).toContain(`${TWO_ROW}basis-full`)
+    expect(output.className).toContain(`${TWO_ROW}ml-auto`)
+
+    // The body is a size container and the frame takes the widest 16:9 box
+    // that fits both its width and its height.
+    const panel = document.querySelector('[data-slot="program-panel"]')!
+    const body = panel.lastElementChild!
+    const frame = body.firstElementChild!
+    expect(body.className).toContain("[container-type:size]")
+    expect(body.className).toContain("min-h-0")
+    expect(frame.className).toContain("w-[min(100cqw,100cqh*16/9)]")
+    expect(frame.className).toContain("aspect-video")
+    expect(frame.className).not.toMatch(/(^|\s)w-full(\s|$)/)
+  })
+
   it("switches a single-slide item's controls to compact ones in a narrow header", async () => {
     scheduleActions.cueVerse(VERSE, "John 3:16")
     scheduleActions.commitLive()

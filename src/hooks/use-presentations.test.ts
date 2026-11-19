@@ -94,6 +94,64 @@ describe("refreshRenderedDeck", () => {
   })
 })
 
+describe("refreshRenderedDeck on a shorter deck", () => {
+  const shrinkTo = (n: number) =>
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === "rerender_pptx"
+        ? {
+            id: "deck",
+            sourcePath: "/deck.pptx",
+            slidePaths: paths.slice(0, n),
+            width: 1,
+            height: 1,
+          }
+        : undefined,
+    )
+
+  it("clamps the cue and keeps the held slide's on-air mark after Black", async () => {
+    const deck = seedDeck()
+    scheduleActions.cuePresentation(deck, 1)
+    scheduleActions.commitLive()
+    scheduleActions.cuePresentation(deck, 2)
+    useBroadcastStore.getState().toggleBlack()
+    shrinkTo(2)
+
+    await refreshRenderedDeck("deck")
+
+    const { cuedItem, cuedIndex } = useScheduleStore.getState()
+    expect(cuedIndex).toBe(1)
+    expect(srcOf(useBroadcastStore.getState().previewSlide)).toMatch(/2\.png\?v=(?!1$)/)
+
+    useBroadcastStore.getState().toggleBlack()
+    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
+    const bs = useBroadcastStore.getState()
+    expect(srcOf(bs.programSlide)).toMatch(/2\.png\?v=(?!1$)/)
+    expect(programShows(bs, liveItem, liveSlideIndex)).toBe(true)
+
+    scheduleActions.commitLive()
+    const after = useScheduleStore.getState()
+    expect(after.liveItem).toBe(cuedItem)
+    expect(programShows(useBroadcastStore.getState(), after.liveItem, 1)).toBe(true)
+  })
+
+  it("moves a held slide that was deleted to the new last slide", async () => {
+    const deck = seedDeck()
+    scheduleActions.cuePresentation(deck, 2)
+    scheduleActions.commitLive()
+    useBroadcastStore.getState().toggleBlack()
+    shrinkTo(2)
+
+    await refreshRenderedDeck("deck")
+    useBroadcastStore.getState().toggleBlack()
+
+    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
+    const bs = useBroadcastStore.getState()
+    expect(liveSlideIndex).toBe(1)
+    expect(srcOf(bs.programSlide)).toMatch(/2\.png\?v=(?!1$)/)
+    expect(programShows(bs, liveItem, liveSlideIndex)).toBe(true)
+  })
+})
+
 describe("programHasSlide", () => {
   it("does not match an older render of the same slide", () => {
     const deck = seedDeck()
