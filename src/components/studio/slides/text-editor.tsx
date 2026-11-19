@@ -224,6 +224,11 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
               part.insertNode(span)
               return span
             })
+          // Taking part of a run out leaves an empty copy of it at the edge.
+          // A caret placed in one would type in the old style, so they go.
+          for (const empty of node.querySelectorAll<HTMLElement>("span")) {
+            if (!empty.textContent && !empty.querySelector("br")) empty.remove()
+          }
           // Only a paragraph break was selected: there is no text to style.
           if (spans.length === 0) return true
           const after = document.createRange()

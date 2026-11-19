@@ -1382,6 +1382,23 @@ describe("SlidesStudio", () => {
       expect(dot()).toBe("rgb(255, 255, 255)")
     })
 
+    it("leaves no empty run behind for the caret to type into", () => {
+      const box = openBox([{ runs: [{ text: "Gr", color: "#ff0000" }, { text: "ace" }] }])
+      const red = box.querySelector("span")!.firstChild!
+      const r = document.createRange()
+      r.setStart(red, 0)
+      r.setEnd(box.firstElementChild!.lastChild!, 3)
+      act(() => {
+        const s = window.getSelection()!
+        s.removeAllRanges()
+        s.addRange(r)
+        document.dispatchEvent(new Event("selectionchange"))
+      })
+      click(get("button", "Bigger font size"))
+      expect(box.textContent).toBe("Grace")
+      expect([...box.querySelectorAll("span")].filter((s) => !s.textContent)).toEqual([])
+    })
+
     it("picks a second font over two paragraphs that already have one", () => {
       openBox([{ runs: [{ text: "First" }] }, { runs: [{ text: "Second" }] }])
       for (const font of ["Georgia", "Arial"]) {
