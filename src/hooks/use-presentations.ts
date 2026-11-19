@@ -57,9 +57,8 @@ async function fileToBase64(file: File): Promise<string> {
 
 /**
  * Slides for a rendered deck. Each is a full-bleed image of the real slide.
- * Re-rendering overwrites the same PNG paths, so we tag the URL with the render
- * version (`?v=`) to bust the webview's image cache. Without it a refreshed
- * deck keeps showing the old cached frame.
+ * Decks rendered before render folders existed reuse their PNG paths, so the
+ * URL carries the render version (`?v=`) to bust the webview's image cache.
  */
 export function renderedSlides(paths: string[], deckId: string, version: number): Slide[] {
   return paths.map((p, i) => ({
@@ -145,28 +144,11 @@ function clearDeckEverywhere(id: string, title: string): void {
 }
 
 /**
- * The re-render failed. PowerPoint exports no slides for an empty deck, and
- * the Rust side deletes the old slide images before it exports, so the old
- * render cannot stay up. Empty the deck in the library and clear it
- * everywhere else. The next save or refresh renders it again.
- */
-function dropLostDeck(id: string, title: string, err: unknown): void {
-  // The deck may have changed or been removed while PowerPoint ran.
-  const deck = usePresentationStore.getState().items.find((p) => p.id === id)
-  if (deck?.source?.kind === "pptx") {
-    const source = { ...deck.source, slidePaths: [] }
-    usePresentationStore.getState().upsert({ ...deck, slides: [], source, updatedAt: Date.now() })
-  }
-  clearDeckEverywhere(id, title)
-  notify.warn(`Couldn't re-render ${title} from PowerPoint`, {
-    detail: `Its slides are cleared. Save it in PowerPoint or press its refresh button to try again. ${String(err)}`,
-  })
-}
-
-/**
  * Re-render a PowerPoint deck from its just-saved source and swap in the new
- * slides. Both the manual refresh and the file watcher call this. A failed
- * render takes the deck off air, because its old slide images are gone.
+ * slides. Both the manual refresh and the file watcher call this. Each render
+ * writes to a new folder and keeps the one before it, so a failed render
+ * leaves the deck, its schedule copies and every monitor on the last good
+ * render.
  */
 export async function refreshRenderedDeck(id: string): Promise<void> {
   const deck = usePresentationStore.getState().items.find((p) => p.id === id)
@@ -177,7 +159,9 @@ export async function refreshRenderedDeck(id: string): Promise<void> {
     if (r.slidePaths.length === 0) throw new Error("PowerPoint exported no slides")
   } catch (err) {
     console.error("[pptx] re-render failed", err)
-    dropLostDeck(id, deck.title, err)
+    notify.warn(`Couldn't re-render ${deck.title} from PowerPoint`, {
+      detail: `Showing the last good render. Save it again or press its refresh button to try. ${String(err)}`,
+    })
     return
   }
   const now = Date.now()

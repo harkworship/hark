@@ -15,8 +15,9 @@
 //! `POWERPOINT_UNAVAILABLE` and the frontend falls back to the parser import.
 //!
 //! Each imported deck has a folder `<app_local_data>/pptx/<id>/`. It holds the
-//! original `source.pptx`, kept so the deck can be opened and rendered again,
-//! and the exported `slideNNN.png` frames.
+//! original `source.pptx`, kept so the deck can be opened and rendered again.
+//! Each render writes its `slideNNN.png` frames into a new `r<millis>/` folder
+//! there, and the folder before it stays until the next render starts.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -60,26 +61,109 @@ fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-/// Render the `source.pptx` in `deck_dir` into `slideNNN.png` frames and
-/// return the finished `RenderedDeck`.
-fn render_dir(id: &str, deck_dir: &Path) -> Result<RenderedDeck, String> {
+/// Written into a render folder once every slide is in it. A folder without
+/// it is a render that never finished, for example after a crash.
+const DONE: &str = "done";
+
+/// The time stamp in a render folder name `r<millis>`.
+fn render_stamp(name: &str) -> Option<u64> {
+    let digits = name.strip_prefix('r')?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// What to delete before a new render of `deck_dir`. Keep the newest finished
+/// render, because the page shows it until the new render's paths arrive.
+/// Decks rendered before render folders existed hold their frames at the top
+/// level. Those count as the current render while no finished folder exists.
+/// Unfinished folders always go.
+fn stale_renders(deck_dir: &Path) -> Vec<PathBuf> {
+    let mut finished: Vec<(u64, PathBuf)> = Vec::new();
+    let mut legacy = Vec::new();
+    let mut stale = Vec::new();
+    for e in std::fs::read_dir(deck_dir).into_iter().flatten().flatten() {
+        let path = e.path();
+        if path.is_dir() {
+            if let Some(stamp) = e.file_name().to_str().and_then(render_stamp) {
+                if path.join(DONE).exists() {
+                    finished.push((stamp, path));
+                } else {
+                    stale.push(path);
+                }
+            }
+        } else if path.extension().and_then(|x| x.to_str()) == Some("png") {
+            legacy.push(path);
+        }
+    }
+    finished.sort_by_key(|(stamp, _)| *stamp);
+    if finished.pop().is_some() {
+        stale.extend(legacy);
+    }
+    stale.extend(finished.into_iter().map(|(_, path)| path));
+    stale
+}
+
+/// Create an empty render folder `r<millis>`, stamped later than any already there.
+fn new_render_folder(deck_dir: &Path) -> Result<PathBuf, String> {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let newest = std::fs::read_dir(deck_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().and_then(render_stamp))
+        .max();
+    let stamp = newest.map_or(now, |n| now.max(n.saturating_add(1)));
+    let dir = deck_dir.join(format!("r{stamp}"));
+    std::fs::create_dir(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+/// Export into `out_dir`, check every reported slide is there, then mark the
+/// folder done.
+fn export_into<E>(source: &Path, out_dir: &Path, export: E) -> Result<(usize, u32, u32), String>
+where
+    E: FnOnce(&Path, &Path, u32) -> Result<(usize, u32, u32), String>,
+{
+    let (count, width, height) = export(source, out_dir, RENDER_WIDTH)?;
+    if count == 0 {
+        return Err("PowerPoint exported no slides".to_string());
+    }
+    if let Some(i) = (1..=count).find(|i| !out_dir.join(format!("slide{i:03}.png")).exists()) {
+        return Err(format!("PowerPoint did not write slide {i}"));
+    }
+    std::fs::write(out_dir.join(DONE), b"").map_err(|e| e.to_string())?;
+    Ok((count, width, height))
+}
+
+/// Render the `source.pptx` in `deck_dir` into a new folder of `slideNNN.png`
+/// frames and return the finished `RenderedDeck`. A failed render removes its
+/// own folder and leaves the previous render on disk, so the deck still shows.
+fn render_dir<E>(id: &str, deck_dir: &Path, export: E) -> Result<RenderedDeck, String>
+where
+    E: FnOnce(&Path, &Path, u32) -> Result<(usize, u32, u32), String>,
+{
     let source = deck_dir.join("source.pptx");
     if !source.exists() {
         return Err(format!("source.pptx missing in {}", deck_dir.display()));
     }
-    // A re-render reuses the folder, so clear the old frames.
-    if let Ok(entries) = std::fs::read_dir(deck_dir) {
-        for e in entries.flatten() {
-            let p = e.path();
-            if p.extension().and_then(|x| x.to_str()) == Some("png") {
-                let _ = std::fs::remove_file(p);
-            }
-        }
+    for path in stale_renders(deck_dir) {
+        let _ = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
     }
 
-    let (count, width, height) = export_slides(&source, deck_dir, RENDER_WIDTH)?;
+    let out_dir = new_render_folder(deck_dir)?;
+    let (count, width, height) = export_into(&source, &out_dir, export).inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&out_dir);
+    })?;
     let slide_paths: Vec<String> = (1..=count)
-        .map(|i| deck_dir.join(format!("slide{i:03}.png")).to_string_lossy().into_owned())
+        .map(|i| out_dir.join(format!("slide{i:03}.png")).to_string_lossy().into_owned())
         .collect();
 
     Ok(RenderedDeck {
@@ -100,7 +184,7 @@ pub fn render_pptx(app: AppHandle, path: String) -> Result<RenderedDeck, String>
     let deck_dir = pptx_root(&app)?.join(&id);
     std::fs::create_dir_all(&deck_dir).map_err(|e| e.to_string())?;
     std::fs::copy(&path, deck_dir.join("source.pptx")).map_err(|e| format!("copy {path}: {e}"))?;
-    render_dir(&id, &deck_dir)
+    render_dir(&id, &deck_dir, export_slides)
 }
 
 /// One `.pptx` dragged in from the OS. There is no real path, so the bytes
@@ -126,7 +210,7 @@ pub fn render_pptx_bytes(app: AppHandle, files: Vec<PptxUpload>) -> Result<Vec<R
         std::fs::create_dir_all(&deck_dir).map_err(|e| e.to_string())?;
         std::fs::write(deck_dir.join("source.pptx"), &bytes)
             .map_err(|e| format!("write {}: {e}", f.name))?;
-        out.push(render_dir(&id, &deck_dir)?);
+        out.push(render_dir(&id, &deck_dir, export_slides)?);
     }
     Ok(out)
 }
@@ -138,7 +222,7 @@ pub fn rerender_pptx(app: AppHandle, id: String) -> Result<RenderedDeck, String>
     if !deck_dir.exists() {
         return Err(format!("deck {id} not found"));
     }
-    render_dir(&id, &deck_dir)
+    render_dir(&id, &deck_dir, export_slides)
 }
 
 /// Open a deck's kept `source.pptx` in PowerPoint for editing, then watch the
@@ -337,4 +421,163 @@ fn export_slides(_source: &Path, _out_dir: &Path, _width: u32) -> Result<(usize,
 #[cfg(not(target_os = "windows"))]
 fn open_document(_path: &Path) -> Result<(), String> {
     Err(UNAVAILABLE.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+    /// A deck folder holding only `source.pptx`.
+    fn deck() -> PathBuf {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("hark_pptx_{}_{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("source.pptx"), b"pptx").unwrap();
+        dir
+    }
+
+    /// A stand-in exporter that writes `count` frames.
+    fn writes(count: usize) -> impl FnOnce(&Path, &Path, u32) -> Result<(usize, u32, u32), String> {
+        move |_, out, w| {
+            for i in 1..=count {
+                std::fs::write(out.join(format!("slide{i:03}.png")), b"png").unwrap();
+            }
+            Ok((count, w, 1080))
+        }
+    }
+
+    /// The entries of `dir`, sorted, as names.
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// The render folder a deck's slide paths point into.
+    fn folder(r: &RenderedDeck) -> PathBuf {
+        Path::new(&r.slide_paths[0]).parent().unwrap().to_path_buf()
+    }
+
+    #[test]
+    fn renders_into_a_new_folder_and_returns_its_paths() {
+        let dir = deck();
+        let r = render_dir("d", &dir, writes(2)).unwrap();
+        let out = folder(&r);
+        assert_eq!(out.parent(), Some(dir.as_path()));
+        assert!(render_stamp(out.file_name().unwrap().to_str().unwrap()).is_some());
+        assert_eq!(r.slide_paths.len(), 2);
+        assert!(r.slide_paths.iter().all(|p| Path::new(p).exists()));
+        assert_eq!(r.slide_count, 2);
+    }
+
+    #[test]
+    fn a_failed_render_keeps_the_old_one_and_removes_its_folder() {
+        let dir = deck();
+        let old = render_dir("d", &dir, writes(2)).unwrap();
+        let before = names(&dir);
+
+        let err = render_dir("d", &dir, |_, out: &Path, _| {
+            std::fs::write(out.join("slide001.png"), b"png").unwrap();
+            Err("PowerPoint export failed".to_string())
+        });
+
+        assert!(err.is_err());
+        assert_eq!(names(&dir), before);
+        assert!(old.slide_paths.iter().all(|p| Path::new(p).exists()));
+    }
+
+    #[test]
+    fn zero_slides_is_a_failure() {
+        let dir = deck();
+        let old = render_dir("d", &dir, writes(1)).unwrap();
+        let before = names(&dir);
+
+        let err = render_dir("d", &dir, |_, _: &Path, w| Ok((0, w, 1080)));
+
+        assert_eq!(err.err().as_deref(), Some("PowerPoint exported no slides"));
+        assert_eq!(names(&dir), before);
+        assert!(Path::new(&old.slide_paths[0]).exists());
+    }
+
+    #[test]
+    fn a_missing_frame_is_a_failure() {
+        let dir = deck();
+        let before = names(&dir);
+        let err = render_dir("d", &dir, |_, out: &Path, w| {
+            std::fs::write(out.join("slide001.png"), b"png").unwrap();
+            Ok((2, w, 1080))
+        });
+        assert!(err.is_err());
+        assert_eq!(names(&dir), before);
+    }
+
+    #[test]
+    fn a_missing_source_touches_nothing() {
+        let dir = deck();
+        let old = render_dir("d", &dir, writes(1)).unwrap();
+        std::fs::remove_file(dir.join("source.pptx")).unwrap();
+        let before = names(&dir);
+
+        assert!(render_dir("d", &dir, writes(1)).is_err());
+        assert_eq!(names(&dir), before);
+        assert!(Path::new(&old.slide_paths[0]).exists());
+    }
+
+    #[test]
+    fn a_render_keeps_only_the_newest_previous_render() {
+        let dir = deck();
+        let first = render_dir("d", &dir, writes(1)).unwrap();
+        let second = render_dir("d", &dir, writes(1)).unwrap();
+        assert!(folder(&first).exists());
+
+        let third = render_dir("d", &dir, writes(1)).unwrap();
+
+        let mut want = vec![
+            "source.pptx".to_string(),
+            folder(&second).file_name().unwrap().to_string_lossy().into_owned(),
+            folder(&third).file_name().unwrap().to_string_lossy().into_owned(),
+        ];
+        want.sort();
+        assert_eq!(names(&dir), want);
+        assert!(Path::new(&second.slide_paths[0]).exists());
+    }
+
+    #[test]
+    fn top_level_frames_stay_for_one_render_then_go() {
+        let dir = deck();
+        std::fs::write(dir.join("slide001.png"), b"png").unwrap();
+        std::fs::write(dir.join("slide002.png"), b"png").unwrap();
+
+        let next = render_dir("d", &dir, writes(1)).unwrap();
+        assert!(dir.join("slide001.png").exists());
+        assert!(dir.join("slide002.png").exists());
+
+        let last = render_dir("d", &dir, writes(1)).unwrap();
+        assert!(!dir.join("slide001.png").exists());
+        assert!(!dir.join("slide002.png").exists());
+        assert!(folder(&next).exists());
+        assert!(folder(&last).exists());
+    }
+
+    #[test]
+    fn an_unfinished_folder_is_not_kept_as_the_current_render() {
+        let dir = deck();
+        let good = render_dir("d", &dir, writes(1)).unwrap();
+        // A render cut off by a crash: newer stamp, frames, no done marker.
+        let cut = dir.join("r99999999999999");
+        std::fs::create_dir(&cut).unwrap();
+        std::fs::write(cut.join("slide001.png"), b"png").unwrap();
+
+        render_dir("d", &dir, writes(1)).unwrap();
+
+        assert!(!cut.exists());
+        assert!(Path::new(&good.slide_paths[0]).exists());
+    }
 }

@@ -158,19 +158,67 @@ describe("refreshRenderedDeck on a shorter deck", () => {
   })
 })
 
+describe("refreshRenderedDeck into a new render folder", () => {
+  // Each render writes to a new folder, and the one after it deletes this one.
+  const next = ["/r2/1.png", "/r2/2.png", "/r2/3.png"]
+  const renderNext = () =>
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === "rerender_pptx"
+        ? { id: "deck", sourcePath: "/deck.pptx", slidePaths: next, width: 1, height: 1 }
+        : undefined,
+    )
+
+  it("moves Program, Preview, the schedule copy and the library to the new folder", async () => {
+    const deck = seedDeck()
+    useScheduleStore.setState({ items: [] })
+    useScheduleStore.getState().addPresentation(deck)
+    scheduleActions.cuePresentation(deck, 1)
+    scheduleActions.commitLive()
+    scheduleActions.cuePresentation(deck, 2)
+    renderNext()
+
+    await refreshRenderedDeck("deck")
+
+    const bs = useBroadcastStore.getState()
+    expect(srcOf(bs.programSlide)).toMatch(/^asset:\/\/\/r2\/2\.png\?v=/)
+    expect(srcOf(bs.previewSlide)).toMatch(/^asset:\/\/\/r2\/3\.png\?v=/)
+    const item = useScheduleStore.getState().items[0]
+    expect(item.kind === "presentation" && item.slides.map(srcOf)).toEqual(
+      next.map((p) => expect.stringMatching(new RegExp(`^asset://${p}\\?v=`))),
+    )
+    const lib = usePresentationStore.getState().items[0]
+    expect(lib.source?.kind === "pptx" && lib.source.slidePaths).toEqual(next)
+  })
+
+  it("moves the Black snapshot to the new folder", async () => {
+    const deck = seedDeck()
+    scheduleActions.cuePresentation(deck, 1)
+    scheduleActions.commitLive()
+    useBroadcastStore.getState().toggleBlack()
+    renderNext()
+
+    await refreshRenderedDeck("deck")
+
+    expect(srcOf(useBroadcastStore.getState().preBlackSlide)).toMatch(/^asset:\/\/\/r2\/2\.png/)
+    useBroadcastStore.getState().toggleBlack()
+    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/^asset:\/\/\/r2\/2\.png/)
+  })
+})
+
 describe("refreshRenderedDeck when PowerPoint fails to render", () => {
-  // `export_slides` rejects with this when the saved deck has no slides, after
-  // `render_dir` has already deleted the old slide images.
+  // `rerender_pptx` rejects when the export fails or writes no slides. The
+  // last good render stays on disk.
   const reject = () =>
     invokeMock.mockImplementation(async (cmd: string) => {
       if (cmd === "rerender_pptx") throw "PowerPoint exported no slides"
     })
 
-  it("takes the live slide off Program, clears the cue and warns once", async () => {
+  it("keeps the live slide on Program and the cue in Preview, and warns once", async () => {
     const deck = seedDeck()
     scheduleActions.cuePresentation(deck, 1)
     scheduleActions.commitLive()
     scheduleActions.cuePresentation(deck, 2)
+    const before = useBroadcastStore.getState()
     reject()
     warnMock.mockClear()
 
@@ -178,22 +226,23 @@ describe("refreshRenderedDeck when PowerPoint fails to render", () => {
 
     const s = useScheduleStore.getState()
     const bs = useBroadcastStore.getState()
-    expect(s.liveItem).toBeNull()
-    expect(s.cuedItem).toBeNull()
-    expect(bs.programSlide).toBeNull()
-    expect(bs.previewSlide).toBeNull()
+    expect(s.liveItem?.kind === "presentation" && s.liveItem.presentationId).toBe("deck")
+    expect(s.liveSlideIndex).toBe(1)
+    expect(programShows(bs, s.liveItem, s.liveSlideIndex)).toBe(true)
+    expect(srcOf(bs.programSlide)).toBe(srcOf(before.programSlide))
+    expect(srcOf(bs.programSlide)).toMatch(/^asset:\/\/\/r\/2\.png/)
+    expect(s.cuedIndex).toBe(2)
+    expect(srcOf(bs.previewSlide)).toBe(srcOf(before.previewSlide))
     expect(warnMock).toHaveBeenCalledTimes(1)
-    // The library no longer lists the deleted images.
-    const lib = usePresentationStore.getState().items[0]
-    expect(lib.slides).toEqual([])
-    expect(lib.source?.kind === "pptx" && lib.source.slidePaths).toEqual([])
-    // Take and B have nothing of the deck left to air.
+    expect(warnMock.mock.calls[0][0]).toBe("Couldn't re-render Deck from PowerPoint")
+    expect(warnMock.mock.calls[0][1].detail).toMatch(/^Showing the last good render\./)
+    expect(usePresentationStore.getState().items[0]).toBe(deck)
+    // Take still airs the cued slide of the last good render.
     scheduleActions.commitLive()
-    useBroadcastStore.getState().toggleBlack()
-    expect(useBroadcastStore.getState().programSlide).toBeNull()
+    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/^asset:\/\/\/r\/3\.png/)
   })
 
-  it("drops the Black snapshot of the deck", async () => {
+  it("keeps the Black snapshot", async () => {
     const deck = seedDeck()
     scheduleActions.cuePresentation(deck, 2)
     scheduleActions.commitLive()
@@ -203,12 +252,13 @@ describe("refreshRenderedDeck when PowerPoint fails to render", () => {
     await refreshRenderedDeck("deck")
     useBroadcastStore.getState().toggleBlack()
 
-    expect(useBroadcastStore.getState().programSlide).toBeNull()
-    expect(useBroadcastStore.getState().preBlackSlide).toBeNull()
-    expect(useScheduleStore.getState().liveItem).toBeNull()
+    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
+    const bs = useBroadcastStore.getState()
+    expect(srcOf(bs.programSlide)).toMatch(/^asset:\/\/\/r\/3\.png/)
+    expect(programShows(bs, liveItem, liveSlideIndex)).toBe(true)
   })
 
-  it("empties the deck's schedule copy", async () => {
+  it("keeps the deck's schedule copy", async () => {
     const deck = seedDeck()
     useScheduleStore.setState({ items: [] })
     useScheduleStore.getState().addPresentation(deck)
@@ -217,24 +267,7 @@ describe("refreshRenderedDeck when PowerPoint fails to render", () => {
     await refreshRenderedDeck("deck")
 
     const item = useScheduleStore.getState().items[0]
-    expect(item.kind === "presentation" && item.slides).toEqual([])
-  })
-
-  it("leaves a different item on Program alone", async () => {
-    const deck = seedDeck()
-    const other: Presentation = { ...deck, id: "other", slides: renderedSlides(paths, "other", 1) }
-    scheduleActions.cuePresentation(other, 0)
-    scheduleActions.commitLive()
-    scheduleActions.cuePresentation(deck, 1)
-    reject()
-
-    await refreshRenderedDeck("deck")
-
-    const bs = useBroadcastStore.getState()
-    expect(bs.programSlide?.id).toBe("other-0")
-    expect(useScheduleStore.getState().liveItem?.id).toBe("p-other")
-    expect(useScheduleStore.getState().cuedItem).toBeNull()
-    expect(bs.previewSlide).toBeNull()
+    expect(item.kind === "presentation" && item.slides).toBe(deck.slides)
   })
 })
 
