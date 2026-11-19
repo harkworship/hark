@@ -351,8 +351,35 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       const { failed } = await start()
 
       expect(failed).toEqual([])
-      expect(cleanups()).toHaveLength(1)
+      await vi.waitFor(() => expect(cleanups()).toHaveLength(1))
       expect([...cleanups()[0][1].keepIds].sort()).toEqual(["gone", "kept"])
+    })
+
+    // The deck was removed while live, then the operator window reloaded.
+    it("keeps the deck whose frame the outputs still show", async () => {
+      const src = `asset://localhost/${encodeURIComponent("/data/pptx/onair/r12/slide001.png")}`
+      mockInvoke.mockImplementation((cmd: string) =>
+        Promise.resolve(
+          cmd === "get_live_output" ? { slide: { background: { image: { src } } } } : undefined,
+        ),
+      )
+
+      await start()
+
+      await vi.waitFor(() => expect(cleanups()).toHaveLength(1))
+      expect([...cleanups()[0][1].keepIds].sort()).toEqual(["gone", "kept", "onair"])
+    })
+
+    // No library file yet, or one that never saved a list, names no decks,
+    // so it cannot say which folders are unused.
+    it("removes nothing when the library file holds no list", async () => {
+      delete saved["presentations-library.json"]
+
+      const { failed } = await start()
+
+      expect(failed).toEqual([])
+      await new Promise((r) => setTimeout(r, 50))
+      expect(cleanups()).toEqual([])
     })
 
     it.each([

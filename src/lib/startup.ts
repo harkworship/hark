@@ -52,7 +52,7 @@ export async function loadSavedData(): Promise<string[]> {
   if (!failed.includes(BIBLE)) await initBiblePersistence()
   // A deck folder is safe to delete only when both saved files are known.
   if (!failed.includes(SCHEDULE) && !failed.includes(PRESENTATIONS)) {
-    cleanupRenderedDecks(savedScheduleItems())
+    void cleanupRenderedDecks(savedScheduleItems())
   }
   initStageSync()
   return failed

@@ -1039,11 +1039,31 @@ export function savedSlidePaths(id: string): string[] {
  * folder, so the folder stays while a saved row names the deck, even after
  * the library dropped it.
  */
-export function cleanupRenderedDecks(schedule: readonly ScheduleItem[]): void {
+export async function cleanupRenderedDecks(schedule: readonly ScheduleItem[]): Promise<void> {
   if (!savedItems || !fileHadItems) return
   const keepIds = new Set(savedItems.filter((p) => p.source?.kind === "pptx").map((p) => p.id))
   for (const item of schedule) if (item.kind === "presentation") keepIds.add(item.presentationId)
-  void invoke("cleanup_pptx", { keepIds: [...keepIds] }).catch(() => {})
+  try {
+    // After the operator window reloads, the outputs can still show a frame
+    // from a deck that was removed while it was live. Keep that folder.
+    const live = await invoke<{ slide?: Slide | null } | null>("get_live_output")
+    const held = heldDeckId(live?.slide?.background.image?.src ?? "")
+    if (held) keepIds.add(held)
+    await invoke("cleanup_pptx", { keepIds: [...keepIds] })
+  } catch {
+    // Folders that stay are removed at a later boot.
+  }
+}
+
+/** The deck whose render folder a slide path or image URL points into. */
+function heldDeckId(src: string): string | null {
+  let text = src
+  try {
+    text = decodeURIComponent(src)
+  } catch {
+    // Not URL-encoded. Read it as it is.
+  }
+  return /[\\/]pptx[\\/]([^\\/]+)[\\/](?:r\d+[\\/])?slide\d+\.png/.exec(text)?.[1] ?? null
 }
 
 function persistThemes(state: ThemesTrigger): Promise<void> {
