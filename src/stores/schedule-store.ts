@@ -852,6 +852,8 @@ let hydrationPromise: Promise<void> | null = null
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 /** The schedule's last write. It resolves true once that write reached the disk. */
 let pendingSave: Promise<boolean> = Promise.resolve(true)
+/** True when the last write failed, so the next flush writes again. */
+let scheduleUnsaved = false
 const SAVE_DEBOUNCE_MS = 500
 
 async function getScheduleStore(): Promise<Store> {
@@ -923,7 +925,7 @@ function writeSchedule(): Promise<boolean> {
  * false if the write failed.
  */
 export function flushSchedule(): Promise<boolean> {
-  return saveTimer ? writeSchedule() : pendingSave
+  return saveTimer || scheduleUnsaved ? writeSchedule() : pendingSave
 }
 
 async function persistSchedule(items: ScheduleItem[]): Promise<boolean> {
@@ -931,9 +933,11 @@ async function persistSchedule(items: ScheduleItem[]): Promise<boolean> {
     const store = await getScheduleStore()
     await store.set("items", items)
     await store.save()
+    scheduleUnsaved = false
     return true
   } catch {
     console.warn("[schedule] Failed to persist schedule")
+    scheduleUnsaved = true
     return false
   }
 }

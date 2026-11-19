@@ -1129,6 +1129,8 @@ let libTimer: ReturnType<typeof setTimeout> | null = null
 let themeTimer: ReturnType<typeof setTimeout> | null = null
 /** The library's last write. It resolves true once that write reached the disk. */
 let libPending: Promise<boolean> = Promise.resolve(true)
+/** True when the last library write failed, so the next flush writes again. */
+let libUnsaved = false
 /** True once the library has loaded and its changes are being written. */
 let libWriting = false
 let themePending: Promise<void> = Promise.resolve()
@@ -1207,7 +1209,7 @@ function writeLibrary(): Promise<boolean> {
 export async function flushPresentations(): Promise<boolean> {
   if (libHydration) await libHydration
   if (!libWriting) return false
-  return libTimer ? writeLibrary() : libPending
+  return libTimer || libUnsaved ? writeLibrary() : libPending
 }
 
 export function hydratePresentationThemes(): Promise<void> {
@@ -1251,9 +1253,11 @@ async function persistItems(items: Presentation[]): Promise<boolean> {
     const store = await getLibStore()
     await store.set("items", items)
     await store.save()
+    libUnsaved = false
     return true
   } catch {
     console.warn("[presentations] Failed to persist library")
+    libUnsaved = true
     return false
   }
 }

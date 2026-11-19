@@ -1372,6 +1372,8 @@ describe("SlidesStudio", () => {
       expect(dot()).toBe("rgb(255, 0, 0)")
       click(get("button", /^Font: /))
       click(get("option", "Arial"))
+      // The font alone changing is enough for the toolbar to follow.
+      expect(get("button", /^Font: /).getAttribute("aria-label")).toBe("Font: Arial")
       act(() => void liveText.current!.style("color", "#00ff00"))
       act(() => void document.dispatchEvent(new Event("selectionchange")))
       expect(get("button", /^Font: /).getAttribute("aria-label")).toBe("Font: Arial")

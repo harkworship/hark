@@ -14,6 +14,8 @@ const disk = vi.hoisted(() => ({
   /** The schedule on disk when the library last landed. */
   scheduleAtLibrary: null as unknown,
   fail: false,
+  /** A file whose writes fail, when only one does. */
+  failFile: null as string | null,
   // A write waits on this before it lands, so a test can hold the disk.
   hold: null as Promise<void> | null,
 }))
@@ -35,7 +37,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
         if (file !== "schedule.json") disk.libraryWrites++
         await new Promise((resolve) => setTimeout(resolve, 20))
         await disk.hold
-        if (disk.fail) throw new Error("disk full")
+        if (disk.fail || disk.failFile === file) throw new Error("disk full")
         if (file === "schedule.json") disk.schedule = staged
         else {
           disk.items = staged
@@ -54,7 +56,7 @@ import {
 import { hydrateSchedule, startDeckFollow, useScheduleStore } from "@/stores/schedule-store"
 import type { Presentation } from "@/types/presentation"
 import type { ScheduleItem } from "@/types/schedule"
-import { SAVE_STALL_MS, saveBeforeLeaving, saveOnClose } from "./save-on-close"
+import { SAVE_STALL_MS, saveBeforeLeaving, saveLatest, saveOnClose } from "./save-on-close"
 
 type Handler = (event: { preventDefault: () => void }) => Promise<void>
 
@@ -85,6 +87,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   disk.fail = false
+  disk.failFile = null
   disk.hold = null
   askMock.mockReset()
   usePresentationStore.getState().openNew()
@@ -205,6 +208,37 @@ describe("saveOnClose", () => {
       (r) => r.kind === "presentation" && r.presentationId === id,
     )
     expect(row?.kind === "presentation" && row.slides.map((x) => x.id)).toEqual([a])
+  })
+
+  it("fails when only the schedule write fails, and writes it again on the next try", async () => {
+    const ps = usePresentationStore.getState
+    ps().saveEditor()
+    const deck = ps().items.find((p) => p.id === ps().draft!.id)!
+    expect(await flushPresentations()).toBe(true)
+    ps().closeEditor()
+    disk.failFile = "schedule.json"
+    useScheduleStore.getState().addPresentation(deck)
+    const row = useScheduleStore.getState().items.at(-1)!
+    expect(await saveLatest()).toBe(false)
+    expect((disk.schedule as ScheduleItem[] | null)?.at(-1)?.id).not.toBe(row.id)
+
+    // Nothing has changed since, but the row never reached the disk.
+    disk.failFile = null
+    expect(await saveLatest()).toBe(true)
+    expect((disk.schedule as ScheduleItem[] | null)?.at(-1)?.id).toBe(row.id)
+  })
+
+  it("writes the library again on the next try after its write failed", async () => {
+    const ps = usePresentationStore.getState
+    ps().setTitle("Failed once")
+    const id = ps().draft!.id
+    disk.failFile = "presentations-library.json"
+    expect(await saveLatest()).toBe(false)
+    expect(onDisk(disk.items, id)).toBeUndefined()
+
+    disk.failFile = null
+    expect(await saveLatest()).toBe(true)
+    expect(onDisk(disk.items, id)?.title).toBe("Failed once")
   })
 
   it("waits for a schedule change still in its pause", async () => {
