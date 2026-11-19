@@ -205,6 +205,92 @@ describe("operator keys", () => {
     expect(take).toHaveBeenCalledTimes(1)
   })
 
+  it("forgets a lost home once focus comes back to another keyboard home", () => {
+    const first = button()
+    tabTo(first)
+    // Code moves focus on, so the first button is a keyboard home.
+    button().focus()
+    const second = button()
+    tabTo(second)
+    // A key opens a dialog, and the second button is a home too.
+    const d = dialog()
+    d.appendChild(document.createElement("button")).focus()
+    // The first leaves the page, and the dialog closes onto the second.
+    first.remove()
+    d.remove()
+    second.focus()
+    // Later, code moves focus to another button.
+    const other = button()
+    other.focus()
+    press(other, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not keep a control that left the page as a keyboard home", () => {
+    const row = button()
+    tabTo(row)
+    // The control Tab reached leaves the page, and code moves focus twice.
+    row.remove()
+    button().focus()
+    const other = button()
+    other.focus()
+    press(other, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("gives the keys in place of a lost home only once", () => {
+    const opener = button()
+    tabTo(opener)
+    // A key opens a dialog, which takes focus without Tab.
+    const inDialog = button()
+    inDialog.focus()
+    opener.remove()
+    inDialog.remove()
+    // The dialog closes onto the gear, which gets the keys in the opener's place.
+    const gear = button()
+    gear.focus()
+    // Later, code moves focus to another button.
+    const other = button()
+    other.focus()
+    press(other, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  /** The opener of a dialog leaves the page while focus moves inside the dialog. */
+  function loseHomeInDialog(): HTMLElement {
+    const opener = button()
+    tabTo(opener)
+    const d = dialog()
+    const first = d.appendChild(document.createElement("button"))
+    const second = d.appendChild(document.createElement("button"))
+    first.focus()
+    opener.remove()
+    second.focus()
+    return d
+  }
+
+  it("forgets a lost home on a pointer press", () => {
+    const d = loseHomeInDialog()
+    // The operator clicks a button on the page, and the dialog closes.
+    const b = button()
+    b.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    d.remove()
+    b.focus()
+    press(b, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("forgets a lost home when the keys stop", () => {
+    const d = loseHomeInDialog()
+    stop()
+    d.remove()
+    stop = startKeymap()
+    const b = button()
+    b.focus()
+    press(b, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
   it("leaves arrows to an open menu", () => {
     const menu = document.createElement("div")
     menu.setAttribute("role", "menu")
