@@ -350,6 +350,18 @@ describe("Bible picker", () => {
       expect(search.get().open).toBeNull()
     })
 
+    it("opens a book named in the new names once they arrive", async () => {
+      const release = slowBooks(83)
+      await open("John 3:16")
+      await act(async () => useBibleStore.setState({ activeTranslationId: 83 }))
+      await type("Juan")
+      await press("Enter")
+      expect(field().value).toBe("Juan")
+      release()
+      await settle()
+      expect(field().value).toBe("Juan 1")
+    })
+
     it("drops it if the operator types on before they arrive", async () => {
       const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
       const release = slowBooks(82)
