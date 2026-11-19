@@ -37,6 +37,23 @@ function plural(n: number, one: string, many: string) {
   return `${n.toLocaleString()} ${n === 1 ? one : many}`
 }
 
+/**
+ * A rewrite or a new sermon can take a row away while focus is on its Edit,
+ * its Drop or its editor. Put focus on the heading rather than let it fall
+ * to the page, where Space is Take. It keeps Space and Enter if the row had
+ * them. Stable, so React calls it only when the row goes, while it is still
+ * in the page.
+ */
+function holdFocus(row: HTMLLIElement) {
+  return () => {
+    if (!row.contains(document.activeElement)) return
+    const heading = row
+      .closest("[data-slot=summary-piece]")
+      ?.querySelector<HTMLElement>("[data-part=heading]")
+    if (heading) keepFocus(heading)
+  }
+}
+
 /** Drop a point, with Undo. Returns false if a rewrite moved it first. */
 function dropPoint(index: number, was: string): boolean {
   const store = useSermonSummaryStore.getState()
@@ -175,6 +192,7 @@ export function SummaryPiece() {
         <div className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-3 [@container(height<20rem)]:py-2">
           <h2
             ref={heading}
+            data-part="heading"
             tabIndex={-1}
             className="rounded-sm text-sm font-semibold text-text outline-none focus-visible:shadow-focus"
           >
@@ -232,7 +250,11 @@ export function SummaryPiece() {
                 the same key, for the same reason. */}
               {sermon.paragraphs
                 .map((text, i) => (
-                  <li key={i} className="flex items-start gap-3 rounded-md bg-inset px-3 py-2.5">
+                  <li
+                    key={i}
+                    ref={holdFocus}
+                    className="flex items-start gap-3 rounded-md bg-inset px-3 py-2.5"
+                  >
                     <span
                       aria-hidden
                       className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-control text-xs font-semibold text-text tabular-nums"
@@ -295,6 +317,7 @@ export function SummaryPiece() {
                   gone ? (
                     <li
                       key={editing.index}
+                      ref={holdFocus}
                       className="flex items-start gap-3 rounded-md bg-inset px-3 py-2.5"
                     >
                       <span

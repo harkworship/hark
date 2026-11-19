@@ -39,8 +39,9 @@ export interface Notice {
   /** How long it stays up, when not the usual time for its tone. */
   ms?: number
   /**
-   * Wait behind a notice that has a button, and show once it goes, instead of
-   * replacing it. For offers posted together, so neither is lost.
+   * Wait behind a notice that has a button, or an error, and show once it
+   * goes, instead of replacing it. For offers posted together, or while a
+   * problem is up, so neither is lost.
    */
   wait?: boolean
 }
@@ -92,6 +93,8 @@ let state = EMPTY
 const listeners = new Set<() => void>()
 let heardTimer: ReturnType<typeof setTimeout> | undefined
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
+/** When the notice up times out, in ms since the epoch. 0 when it stays until cleared. */
+let noticeEnds = 0
 let noticeCount = 0
 /** Notices waiting for the one up to go, oldest first. */
 let waiting: Notice[] = []
@@ -101,6 +104,7 @@ function showNotice(notice: Notice | null) {
   clearTimeout(noticeTimer)
   const ms = notice ? (notice.ms ?? NOTICE_MS[notice.tone]) : 0
   if (notice && ms > 0) noticeTimer = setTimeout(() => island.clearNotice(notice.id), ms)
+  noticeEnds = ms > 0 ? Date.now() + ms : 0
   set({ notice })
 }
 
@@ -170,15 +174,25 @@ export const island = {
 
   /**
    * Put up a notice. One with the same id, or any older one, is replaced. A
-   * notice that waits goes behind one with a button instead.
+   * notice that waits goes behind one with a button, or an error, instead.
+   * An older notice with a button goes back to the front of the wait with
+   * the time it had left, so its Save or Undo comes back.
    */
   notify(notice: Omit<Notice, "id"> & { id?: string }): string {
     const id = notice.id ?? `notice-${++noticeCount}`
     const next = { ...notice, id }
     waiting = waiting.filter((n) => n.id !== id)
-    const up = state.notice
-    if (notice.wait && up?.action && up.id !== id) waiting.push(next)
-    else showNotice(next)
+    const up = state.notice?.id === id ? null : state.notice
+    if (notice.wait && (up?.action || up?.tone === "error")) {
+      waiting.push(next)
+      return id
+    }
+    if (up?.action) {
+      const left = noticeEnds - Date.now()
+      if (noticeEnds === 0) waiting.unshift(up)
+      else if (left > 0) waiting.unshift({ ...up, ms: left })
+    }
+    showNotice(next)
     return id
   },
 
@@ -214,6 +228,7 @@ export const island = {
   reset() {
     clearTimeout(heardTimer)
     clearTimeout(noticeTimer)
+    noticeEnds = 0
     waiting = []
     state = EMPTY
     for (const l of listeners) l()

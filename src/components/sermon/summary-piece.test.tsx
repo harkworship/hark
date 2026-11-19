@@ -385,6 +385,51 @@ describe("SummaryPiece", () => {
       expect(take).not.toHaveBeenCalled()
     })
 
+    /** Tab to `el`, as the operator does, without pressing it. */
+    const tabTo = (el: HTMLElement) => {
+      key(document.activeElement ?? document.body, { key: "Tab" })
+      act(() => el.focus())
+    }
+    const heading = () => host.querySelector("h2")
+
+    it.each(["Edit point 2", "Drop point 2"])(
+      "keeps focus and the keys in the piece when a rewrite takes away the row with %s",
+      (label) => {
+        land(["One.", "Two."])
+        tabTo(button(label)!)
+        land(["Only one."])
+        expect(button(label)).toBeUndefined()
+        expect(document.activeElement).toBe(heading())
+        space()
+        press({ code: "Enter", key: "Enter" })
+        expect(take).not.toHaveBeenCalled()
+      },
+    )
+
+    it("keeps focus and the keys in the piece when a new sermon clears the points", () => {
+      land(["One.", "Two."])
+      tabTo(button("Edit point 1")!)
+      act(() => store().reset(0))
+      expect(host.querySelector("ol")).toBeNull()
+      expect(document.activeElement).toBe(heading())
+      space()
+      expect(take).not.toHaveBeenCalled()
+    })
+
+    it("keeps focus and the keys when the editor's row goes after a rewrite took its point", () => {
+      land(["One.", "Two.", "Three."])
+      tabAndPress(button("Edit point 2")!)
+      // A rewrite takes the point away. The editor stays, with focus in it.
+      land(["One."])
+      expect(document.activeElement).toBe(host.querySelector("textarea"))
+      // Cancel: the editor's row goes and focus lands on the last Edit.
+      tabAndPress(button("Cancel")!)
+      expect(host.querySelector("textarea")).toBeNull()
+      expect(document.activeElement).toBe(button("Edit point 1"))
+      space()
+      expect(take).not.toHaveBeenCalled()
+    })
+
     it("still takes on Space after the operator clicked Drop with the mouse", () => {
       land(["One.", "Two."])
       const drop = button("Drop point 2")!

@@ -13,11 +13,11 @@ import {
   shouldRefresh,
   useSermonSummaryStore,
 } from "@/stores/sermon-summary-store"
+import { useAudioStore } from "@/stores/audio-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
-import { island } from "./island"
 import { notify } from "./notify"
 import { followSermon } from "./sermon-timer"
 import { transcription } from "./transcription"
@@ -240,6 +240,9 @@ function unsaved(generation: number, paragraphs: string[]): boolean {
   )
 }
 
+const offerId = (generation: number) => `sermon-summary-ready-${generation}`
+const notSavedId = (generation: number) => `sermon-summary-not-saved-${generation}`
+
 /**
  * Save the summary as Markdown or plain text, picked in the save dialog.
  * `from` saves the summary of a sermon that ended instead of the current one.
@@ -272,10 +275,14 @@ async function exportSummary(from?: Ended): Promise<boolean> {
     })
     await writeTextFile(picked, text)
     saved = { generation, text: paragraphs.join("\n\n") }
+    // Its offer and any failed save, up or waiting, have nothing left to save.
+    notify.clear(offerId(generation))
+    notify.clear(notSavedId(generation))
     notify.success("Summary saved", { detail: picked })
     return true
   } catch (e) {
     notify.error("Summary was not saved", {
+      id: from ? notSavedId(generation) : undefined,
       detail: String(e),
       // The piece no longer shows an ended sermon's points, so try from here.
       action: from ? { label: "Save", run: () => void saveEnded(from) } : undefined,
@@ -287,7 +294,8 @@ async function exportSummary(from?: Ended): Promise<boolean> {
 /**
  * Save an ended sermon's points from its offer. Its points are kept until
  * they are written or the operator lets the offer go, so after a cancel the
- * offer comes back. After a failure its error has the Save button instead.
+ * offer comes back. After a failure its error has the Save button, and the
+ * offer comes back once the error goes.
  */
 async function saveEnded(e: Ended): Promise<void> {
   if (await exportSummary(e)) return
@@ -315,14 +323,10 @@ function endSermon() {
   offer(e)
 }
 
-const offerId = (generation: number) => `sermon-summary-ready-${generation}`
-
 /** Offer to save an ended sermon's points, unless a rewrite of them is still out or they are saved. */
 function offer(e: Ended) {
   if (inFlight === e.generation) return
   if (!unsaved(e.generation, pointsOf(e))) return
-  // A problem with the mic or the stop says more than this does.
-  if (island.get().notice?.tone === "error") return
   notify.info("Sermon summary is ready", {
     id: offerId(e.generation),
     detail: e.points
@@ -330,7 +334,8 @@ function offer(e: Ended) {
       : "Save it to keep it. Listening again after 10 minutes starts a new one.",
     action: { label: "Save", run: () => void saveEnded(e) },
     ms: 20_000,
-    // The sermon timer's Undo can go up at the same moment.
+    // A problem with the mic or the stop says more than this does, and the
+    // sermon timer's Undo can go up at the same moment. It shows after them.
     wait: true,
   })
 }
@@ -368,26 +373,30 @@ function beginSermon() {
 
 /**
  * The rolling summary loop. The timer only exists while the toggle is on and
- * speech is being transcribed for the service, and the sermon timer counts
- * only then. A new sermon clears the old summary. Test mic in Settings is not
- * the service, so it does none of this.
+ * speech is being transcribed for the service. The sermon timer counts only
+ * while the service is really heard: connected, with the mic not lost. A new
+ * sermon clears the old summary. Test mic in Settings is not the service, so
+ * it does none of this.
  */
 export function startSermonLoop(): () => void {
   let timer: ReturnType<typeof setInterval> | undefined
+  let counting = false
 
   const sync = () => {
+    const t = useTranscriptStore.getState()
     const want =
-      useSermonSummaryStore.getState().enabled &&
-      useTranscriptStore.getState().isTranscribing &&
-      !transcription.testOnly()
-    if (want && !timer) {
-      timer = setInterval(() => void summarize(false), POLL_INTERVAL_MS)
-      followSermon(true, useSermonSummaryStore.getState().generation)
-    }
+      useSermonSummaryStore.getState().enabled && t.isTranscribing && !transcription.testOnly()
+    if (want && !timer) timer = setInterval(() => void summarize(false), POLL_INTERVAL_MS)
     if (!want && timer) {
       clearInterval(timer)
       timer = undefined
-      followSermon(false, useSermonSummaryStore.getState().generation)
+    }
+    // A start can succeed while the mic still can't open, so listening alone
+    // is not hearing.
+    const heard = want && t.connectionStatus === "connected" && !useAudioStore.getState().sourceLost
+    if (heard !== counting) {
+      counting = heard
+      followSermon(heard, useSermonSummaryStore.getState().generation)
     }
   }
 
@@ -395,7 +404,10 @@ export function startSermonLoop(): () => void {
   // time a stop lands the session count has moved on, so it is noted at the start.
   let service = false
   const offTranscript = useTranscriptStore.subscribe((s, prev) => {
-    if (s.isTranscribing === prev.isTranscribing) return
+    if (s.isTranscribing === prev.isTranscribing) {
+      if (s.connectionStatus !== prev.connectionStatus) sync()
+      return
+    }
     if (s.isTranscribing) {
       service = !transcription.testOnly()
       if (service) beginSermon()
@@ -408,11 +420,15 @@ export function startSermonLoop(): () => void {
   const offSermon = useSermonSummaryStore.subscribe((s, prev) => {
     if (s.enabled !== prev.enabled) sync()
   })
+  const offAudio = useAudioStore.subscribe((s, prev) => {
+    if (s.sourceLost !== prev.sourceLost) sync()
+  })
   sync()
 
   return () => {
     offTranscript()
     offSermon()
+    offAudio()
     if (timer) clearInterval(timer)
   }
 }

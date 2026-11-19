@@ -23,6 +23,12 @@ import { keepFocus } from "./keymap"
 const now = () => performance.now()
 
 let clock: SermonClock = STOPPED
+/**
+ * Whether the sermon loop holds the clock: it started this count. Start,
+ * Pause, Reset and Undo of a Reset by hand give the clock to the operator
+ * until the loop starts a count for a new sermon.
+ */
+let auto = false
 const listeners = new Set<() => void>()
 
 function set(next: SermonClock) {
@@ -40,16 +46,22 @@ export function useSermonClock(): SermonClock {
   return useSyncExternalStore(subscribeSermonClock, () => clock)
 }
 
+/** The operator set the clock, so the sermon loop leaves it alone. */
+function byHand(next: SermonClock) {
+  auto = false
+  set(next)
+}
+
 export const sermonTimer = {
   get: (): SermonClock => clock,
   /** How long the sermon has run. */
   elapsed: (): number => elapsedMs(clock, now()),
-  start: () => set(start(clock, now())),
-  pause: () => set(pause(clock, now())),
+  start: () => byHand(start(clock, now())),
+  pause: () => byHand(pause(clock, now())),
   toggle: () => (clock.startedAt === null ? sermonTimer.start() : sermonTimer.pause()),
-  reset: () => set(STOPPED),
+  reset: () => byHand(STOPPED),
   /** Put back a clock from before, for Undo. A running one carries on as if never reset. */
-  restore: (c: SermonClock) => set(c),
+  restore: (c: SermonClock) => byHand(c),
   /** Add time counted before, for Undo after a new count began. Running or paused stays as it is. */
   addTime: (ms: number) => set({ ...clock, banked: clock.banked + ms }),
 }
@@ -71,22 +83,30 @@ let countedFor: number | null = null
 
 /**
  * The sermon loop drives the clock, on the same sermon boundary as the
- * summary. `heard` is whether Sermon is on and the service is being heard.
- * When that stops, the clock pauses. When it starts again on the sermon the
- * clock was counting, as after a dropped connection or Sermon off and on
- * within ten minutes, the count resumes. On a new sermon a fresh clock
- * starts, and a clock with time from an earlier sermon starts a new count,
- * with Undo. A clock the operator started by hand keeps running.
+ * summary. `heard` is whether Sermon is on and the service is really being
+ * heard. The loop pauses and resumes only a count it started. When hearing
+ * stops, that count pauses. When it starts again on the same sermon, as after
+ * a dropped connection, a lost mic or Sermon off and on within ten minutes,
+ * it resumes. On a new sermon a fresh clock starts, and a clock with time
+ * from an earlier sermon starts a new count, with Undo. A clock the operator
+ * started, paused or reset by hand stays as they left it until a new sermon,
+ * and one left running carries on.
  */
 export function followSermon(heard: boolean, sermon: number): void {
   const at = now()
   if (!heard) {
-    set(pause(clock, at))
+    if (auto) set(pause(clock, at))
     return
   }
   const same = countedFor === sermon
   countedFor = sermon
-  if (same || isFresh(clock) || isRunning(clock)) {
+  if (same) {
+    if (auto) set(start(clock, at))
+    return
+  }
+  if (isRunning(clock)) return
+  auto = true
+  if (isFresh(clock)) {
     set(start(clock, at))
     return
   }

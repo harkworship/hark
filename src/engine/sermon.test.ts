@@ -34,9 +34,19 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))
 
-vi.mock("./notify", () => ({
-  notify: { error: vi.fn(), info: vi.fn(), success: vi.fn(), warn: vi.fn(), clear: vi.fn() },
-}))
+// Calls are recorded and still reach the island, so its queue is real.
+vi.mock("./notify", async (importOriginal) => {
+  const { notify } = await importOriginal<typeof import("./notify")>()
+  return {
+    notify: {
+      error: vi.fn(notify.error),
+      info: vi.fn(notify.info),
+      success: vi.fn(notify.success),
+      warn: vi.fn(notify.warn),
+      clear: vi.fn(notify.clear),
+    },
+  }
+})
 
 // Listening again within ten minutes carries on the same sermon. `later()`
 // lets more than that pass, so the next start is a new one.
@@ -370,11 +380,77 @@ describe("offering to save at the end", () => {
     expect(title).toBe("Summary was not saved")
     expect(options?.action?.label).toBe("Save")
 
+    // The offer waits behind the error, so Save is still there once it goes.
+    expect(island.get().notice?.title).toBe("Summary was not saved")
+    island.clearNotice(island.get().notice!.id)
+    expect(island.get().notice?.title).toBe("Sermon summary is ready")
+
+    // Save from the offer, as the island does: the notice goes, then it runs.
     saveDialog.mockResolvedValueOnce("/tmp/summary.txt")
     writeTextFile.mockClear().mockResolvedValue(undefined)
-    options!.action!.run()
+    const offer = island.get().notice!
+    island.clearNotice(offer.id)
+    offer.action!.run()
     await tick()
     expect(writeTextFile.mock.calls[0]![1]).toMatch(/\n\nOld point\.\n$/)
+    // Saved, so neither the offer nor the error comes back.
+    expect(island.get().notice?.title).toBe("Summary saved")
+    island.clearNotice(island.get().notice!.id)
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("takes down the waiting offer once the failed save's own Save works", async () => {
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    listen(true)
+    useSermonSummaryStore.getState().applyResult("Old point.", ["Old point."], 0, 1)
+    listen(false)
+    stop()
+    const press = async () => {
+      const n = island.get().notice!
+      island.clearNotice(n.id)
+      n.action!.run()
+      await tick()
+    }
+
+    saveDialog.mockResolvedValueOnce("/locked/summary.md")
+    writeTextFile.mockClear().mockRejectedValueOnce(new Error("denied"))
+    await press()
+    expect(island.get().notice?.title).toBe("Summary was not saved")
+
+    // Its Save: the offer behind it comes up while the dialog is open.
+    saveDialog.mockResolvedValueOnce("/tmp/summary.md")
+    writeTextFile.mockClear().mockResolvedValue(undefined)
+    await press()
+    expect(writeTextFile).toHaveBeenCalledTimes(1)
+    expect(island.get().notice?.title).toBe("Summary saved")
+    island.clearNotice(island.get().notice!.id)
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("does not bring back a failed save's error once the summary is saved", async () => {
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    listen(true)
+    useSermonSummaryStore.getState().applyResult("Old point.", ["Old point."], 0, 1)
+    listen(false)
+    stop()
+
+    saveDialog.mockResolvedValueOnce("/locked/summary.md")
+    writeTextFile.mockClear().mockRejectedValueOnce(new Error("denied"))
+    const offer = island.get().notice!
+    island.clearNotice(offer.id)
+    offer.action!.run()
+    await tick()
+    expect(island.get().notice?.title).toBe("Summary was not saved")
+
+    // Saved from the piece while the error is up.
+    saveDialog.mockResolvedValueOnce("/tmp/summary.md")
+    writeTextFile.mockClear().mockResolvedValue(undefined)
+    expect(await sermon.exportSummary()).toBe(true)
+    expect(island.get().notice?.title).toBe("Summary saved")
+    island.clearNotice(island.get().notice!.id)
+    expect(island.get().notice).toBeNull()
   })
 
   it("does not offer again after a cancel once the same sermon carries on", async () => {
@@ -491,10 +567,10 @@ describe("offering to save at the end", () => {
     segments("the first half")
     useSermonSummaryStore.getState().applyResult("First half.", ["First half."], 3, 1)
     const generation = useSermonSummaryStore.getState().generation
-    // The connection drops. Its error is up, so no save offer shows.
-    island.notify({ tone: "error", title: "Transcription stopped" })
+    // The connection drops. Its error is up, so the save offer waits behind it.
+    const error = island.notify({ tone: "error", title: "Transcription stopped" })
     listen(false)
-    expect(saveOffers()).toHaveLength(0)
+    expect(island.get().notice?.title).toBe("Transcription stopped")
 
     listen(true)
     expect(useSermonSummaryStore.getState()).toMatchObject({
@@ -502,16 +578,48 @@ describe("offering to save at the end", () => {
       firstSegment: 0,
       generation,
     })
+    // The same sermon carries on, so its offer is gone from the wait.
+    island.clearNotice(error)
+    expect(island.get().notice).toBeNull()
+
     segments("the first half", "and the second")
     useSermonSummaryStore
       .getState()
       .applyResult("First half.\n\nSecond half.", ["First half.", "Second half."], 6, 2)
-    island.reset()
     listen(false)
     stop()
 
-    expect(saveOffers()).toHaveLength(1)
+    expect(island.get().notice?.title).toBe("Sermon summary is ready")
     expect(await saveFromOffer()).toMatch(/· 6 words heard\n\nFirst half\.\n\nSecond half\.\n$/)
+  })
+
+  it("keeps a new sermon's offer for the last one behind an error, and saves its points", async () => {
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    listen(true)
+    segments("old words")
+    useSermonSummaryStore.getState().applyResult("Old point.", ["Old point."], 2, 1)
+    listen(false)
+    // The operator lets the first offer go.
+    island.clearNotice(island.get().notice!.id)
+
+    // Later an unrelated error is up when the next sermon starts.
+    later()
+    const error = island.notify({ tone: "error", title: "Output lost" })
+    listen(true)
+    expect(useSermonSummaryStore.getState().paragraphs).toEqual([])
+    expect(island.get().notice?.title).toBe("Output lost")
+
+    island.clearNotice(error)
+    const offer = island.get().notice
+    expect(offer).toMatchObject({ title: "Sermon summary is ready", action: { label: "Save" } })
+    saveDialog.mockResolvedValueOnce("/tmp/old.txt")
+    writeTextFile.mockClear().mockResolvedValue(undefined)
+    island.clearNotice(offer!.id)
+    offer!.action!.run()
+    await tick()
+    stop()
+    expect(writeTextFile.mock.calls[0]![1]).toMatch(/· 2 words heard\n\nOld point\.\n$/)
   })
 
   it("takes down the save offer when the same sermon carries on", () => {
@@ -527,19 +635,22 @@ describe("offering to save at the end", () => {
     expect(notify.clear).toHaveBeenCalledWith(id)
   })
 
-  it("stays quiet with no points, or after a stop that went wrong", () => {
+  it("stays quiet with no points, and waits behind the error of a stop that went wrong", () => {
     const stop = startSermonLoop()
     useSermonSummaryStore.setState({ enabled: true })
     useTranscriptStore.setState({ isTranscribing: true })
     useTranscriptStore.setState({ isTranscribing: false })
+    expect(saveOffers()).toHaveLength(0)
 
     useTranscriptStore.setState({ isTranscribing: true })
     useSermonSummaryStore.getState().applyResult("a", ["a"], 0, 1)
-    island.notify({ tone: "error", title: "Microphone lost" })
+    const error = island.notify({ tone: "error", title: "Microphone lost" })
     useTranscriptStore.setState({ isTranscribing: false })
     stop()
 
-    expect(saveOffers()).toHaveLength(0)
+    expect(island.get().notice?.title).toBe("Microphone lost")
+    island.clearNotice(error)
+    expect(island.get().notice?.title).toBe("Sermon summary is ready")
   })
 })
 

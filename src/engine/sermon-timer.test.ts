@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { isRunning } from "@/lib/sermon-timer"
+import { useAudioStore } from "@/stores/audio-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { island } from "./island"
@@ -21,7 +22,12 @@ beforeEach(() => {
   sermonTimer.reset()
   useSermonSummaryStore.setState({ enabled: false })
   useSermonSummaryStore.getState().reset()
-  useTranscriptStore.setState({ isTranscribing: false, segments: [] })
+  useTranscriptStore.setState({
+    isTranscribing: false,
+    connectionStatus: "disconnected",
+    segments: [],
+  })
+  useAudioStore.setState({ sourceLost: false })
   stop = startSermonLoop()
 })
 
@@ -33,7 +39,12 @@ afterEach(() => {
 })
 
 const time = () => sermonTimer.elapsed()
-const listen = (on: boolean) => useTranscriptStore.setState({ isTranscribing: on })
+/** Listening starts and connects, or stops. */
+const listen = (on: boolean) =>
+  useTranscriptStore.setState({
+    isTranscribing: on,
+    connectionStatus: on ? "connected" : "disconnected",
+  })
 /** The Sermon toggle: it turns on, then listening starts, or it turns off, then listening stops. */
 const sermonOn = (on: boolean) => {
   useSermonSummaryStore.setState({ enabled: on })
@@ -173,6 +184,82 @@ describe("sermon timer", () => {
     sermonOn(true)
     expect(time()).toBe(30 * MIN)
     expect(isRunning(sermonTimer.get())).toBe(true)
+  })
+
+  it("keeps a clock started by hand running when listening stops", () => {
+    sermonTimer.start()
+    vi.advanceTimersByTime(5 * MIN)
+    sermonOn(true)
+    vi.advanceTimersByTime(5 * MIN)
+    listen(false)
+    expect(isRunning(sermonTimer.get())).toBe(true)
+    vi.advanceTimersByTime(5 * MIN)
+    expect(time()).toBe(15 * MIN)
+  })
+
+  it("pauses only a count it started, and leaves one paused by hand until a new sermon", () => {
+    sermonOn(true)
+    vi.advanceTimersByTime(5 * MIN)
+    listen(false)
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    listen(true)
+    expect(isRunning(sermonTimer.get())).toBe(true)
+
+    // Paused by hand: a short drop and return does not start it again.
+    sermonTimer.pause()
+    listen(false)
+    listen(true)
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(5 * MIN)
+
+    // A new sermon starts a count of its own, which the loop holds again.
+    listen(false)
+    vi.advanceTimersByTime(11 * MIN)
+    listen(true)
+    expect(isRunning(sermonTimer.get())).toBe(true)
+    expect(time()).toBe(0)
+    listen(false)
+    expect(isRunning(sermonTimer.get())).toBe(false)
+  })
+
+  it("counts only once the service connects with the mic heard", () => {
+    useSermonSummaryStore.setState({ enabled: true })
+    useAudioStore.setState({ sourceLost: true })
+    // The start replied, but the mic can't open and the provider is not connected.
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connecting" })
+    vi.advanceTimersByTime(MIN)
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    useTranscriptStore.setState({ connectionStatus: "connected" })
+    vi.advanceTimersByTime(MIN)
+    expect(isRunning(sermonTimer.get())).toBe(false)
+
+    useAudioStore.setState({ sourceLost: false })
+    expect(isRunning(sermonTimer.get())).toBe(true)
+    vi.advanceTimersByTime(MIN)
+    expect(time()).toBe(MIN)
+  })
+
+  it("pauses while the mic is lost and resumes on the same sermon when it comes back", () => {
+    const info = vi.spyOn(notify, "info")
+    sermonOn(true)
+    const generation = useSermonSummaryStore.getState().generation
+    vi.advanceTimersByTime(10 * MIN)
+    useAudioStore.setState({ sourceLost: true })
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    vi.advanceTimersByTime(15 * MIN)
+    useAudioStore.setState({ sourceLost: false })
+    expect(isRunning(sermonTimer.get())).toBe(true)
+    vi.advanceTimersByTime(MIN)
+    expect(time()).toBe(11 * MIN)
+    expect(useSermonSummaryStore.getState().generation).toBe(generation)
+    expect(info).not.toHaveBeenCalledWith("Sermon timer started again", expect.anything())
+
+    // A dropped provider connection pauses it the same way.
+    useTranscriptStore.setState({ connectionStatus: "error" })
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    useTranscriptStore.setState({ connectionStatus: "connected" })
+    expect(isRunning(sermonTimer.get())).toBe(true)
+    info.mockRestore()
   })
 
   it("pauses, resumes and resets", () => {
