@@ -1215,33 +1215,48 @@ struct TranslationSwitch {
     seq: u64,
 }
 
+/// A spoken Bible switch: its number, taken when it was heard, and the
+/// abbreviation it names.
+type VoiceSwitch = (u64, String);
+
 /// Spoken Bible switches wait here and apply in order on one thread of their
 /// own. The transcript loop hands a switch over and moves on, so it never
 /// waits on `AppState`, and a switch is never dropped because something else
 /// holds that lock.
-static VOICE_SWITCHES: std::sync::OnceLock<std::sync::mpsc::Sender<String>> =
+static VOICE_SWITCHES: std::sync::OnceLock<std::sync::mpsc::Sender<VoiceSwitch>> =
     std::sync::OnceLock::new();
 
 /// Start the thread that applies queued switches with `apply`, one at a time.
-fn start_switcher(apply: impl Fn(&str) + Send + 'static) -> std::sync::mpsc::Sender<String> {
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
+fn start_switcher(
+    apply: impl Fn(u64, &str) + Send + 'static,
+) -> std::sync::mpsc::Sender<VoiceSwitch> {
+    let (tx, rx) = std::sync::mpsc::channel::<VoiceSwitch>();
     std::thread::Builder::new()
         .name("voice-bible-switch".into())
         .spawn(move || {
-            for abbrev in rx {
-                apply(&abbrev);
+            for (seq, abbrev) in rx {
+                apply(seq, &abbrev);
             }
         })
         .expect("spawn the voice Bible switch thread");
     tx
 }
 
-/// Make the translation with this abbreviation the active one, waiting for
-/// `AppState` if it is busy. Returns what it put in force, or `None` if there
-/// is no such translation or a newer switch went in first. The database is
-/// read with the lock released.
-fn apply_translation_switch(state: &Mutex<AppState>, abbrev: &str) -> Option<ActiveTranslation> {
-    let seq = number_switch(state);
+/// Number a heard switch now and queue it. A switch made in the app after it
+/// was heard gets a higher number, so it wins even if this one applies later.
+fn hear_switch(switches: &std::sync::mpsc::Sender<VoiceSwitch>, abbrev: String) {
+    let _ = switches.send((number_switch(), abbrev));
+}
+
+/// Make the translation with this abbreviation the active one as switch
+/// `seq`, waiting for `AppState` if it is busy. Returns what it put in force,
+/// or `None` if there is no such translation or a newer switch went in first.
+/// The database is read with the lock released.
+fn apply_translation_switch(
+    state: &Mutex<AppState>,
+    seq: u64,
+    abbrev: &str,
+) -> Option<ActiveTranslation> {
     let db = lock_or_recover(state).bible_db.clone()?;
     let id = db
         .list_translations()
@@ -1262,9 +1277,9 @@ fn check_translation_command(app: &AppHandle, transcript: &str) {
     };
     let switches = VOICE_SWITCHES.get_or_init(|| {
         let app = app.clone();
-        start_switcher(move |abbrev| {
+        start_switcher(move |seq, abbrev| {
             let managed: State<'_, Mutex<AppState>> = app.state();
-            if let Some(won) = apply_translation_switch(&managed, abbrev) {
+            if let Some(won) = apply_translation_switch(&managed, seq, abbrev) {
                 log::info!(
                     "[STT] Voice command: switched to {abbrev} (id={})",
                     won.translation_id
@@ -1277,7 +1292,7 @@ fn check_translation_command(app: &AppHandle, transcript: &str) {
             }
         })
     });
-    let _ = switches.send(abbrev);
+    hear_switch(switches, abbrev);
 }
 
 /// Stop the transcription pipeline, both audio capture and the STT provider.
@@ -1334,25 +1349,63 @@ mod tests {
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let switches = start_switcher({
             let state = Arc::clone(&state);
-            move |abbrev| {
-                let _ = done_tx.send(apply_translation_switch(&state, abbrev).map(|w| w.translation_id));
+            move |seq, abbrev| {
+                let _ = done_tx.send(apply_translation_switch(&state, seq, abbrev).map(|w| w.translation_id));
             }
         });
         // Something else, such as a search, holds AppState when the switch is heard.
         let busy = state.lock().unwrap();
-        switches.send("NIV".into()).unwrap();
+        hear_switch(&switches, "NIV".into());
         assert!(done_rx.recv_timeout(Duration::from_millis(100)).is_err());
         drop(busy);
         assert_eq!(done_rx.recv_timeout(Duration::from_secs(5)).unwrap(), Some(2));
         assert_eq!(state.lock().unwrap().active_translation_id, 2);
         // Switches apply in the order they were heard.
-        switches.send("KJV".into()).unwrap();
-        switches.send("NIV".into()).unwrap();
-        switches.send("XYZ".into()).unwrap();
+        hear_switch(&switches, "KJV".into());
+        hear_switch(&switches, "NIV".into());
+        hear_switch(&switches, "XYZ".into());
         let got: Vec<_> = (0..3)
             .map(|_| done_rx.recv_timeout(Duration::from_secs(5)).unwrap())
             .collect();
         assert_eq!(got, [Some(1), Some(2), None]);
+        assert_eq!(state.lock().unwrap().active_translation_id, 2);
+    }
+
+    #[test]
+    fn a_switch_made_after_a_voice_switch_was_heard_wins_though_the_voice_one_applies_later() {
+        let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV"), (2, "NIV")]);
+        let db = Arc::new(db);
+        let state = Arc::new(Mutex::new(AppState::new()));
+        state.lock().unwrap().bible_db = Some(Arc::clone(&db));
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let switches = start_switcher({
+            let state = Arc::clone(&state);
+            move |seq, abbrev| {
+                let _ = done_tx.send(apply_translation_switch(&state, seq, abbrev));
+            }
+        });
+        // The database is busy, so the first spoken switch is stuck checking
+        // its name, and the second one waits in the queue behind it.
+        let scan = db.hold_connection();
+        hear_switch(&switches, "NIV".into());
+        std::thread::sleep(Duration::from_millis(100));
+        hear_switch(&switches, "KJV".into());
+        // Then the operator picks NIV in the app.
+        let (click_tx, click_rx) = std::sync::mpsc::channel();
+        std::thread::spawn({
+            let state = Arc::clone(&state);
+            move || {
+                let _ = click_tx.send(crate::commands::bible::switch_translation(&state, 2));
+            }
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        drop(scan);
+        let click = click_rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        for _ in 0..2 {
+            done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        // The pick came after both spoken switches were heard, so it stays.
+        assert_eq!(click.translation_id, 2);
         assert_eq!(state.lock().unwrap().active_translation_id, 2);
     }
 

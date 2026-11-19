@@ -226,7 +226,8 @@ async function ask(id: number) {
   }
   set({ loading: true })
   const wantMeaning = wantVerses && scope === "bible" && q.length >= MEANING_MIN
-  const [songs, verses, meaning] = await Promise.all([
+  const meaningOnWay = wantMeaning ? byMeaning(q, translationId) : Promise.resolve([])
+  const [songs, verses] = await Promise.all([
     wantSongs
       ? invoke<SongHit[]>("find_songs", {
           query: q,
@@ -241,11 +242,20 @@ async function ask(id: number) {
           limit: scope === "bible" ? 30 : 5,
         }).catch(() => [])
       : [],
-    wantMeaning ? byMeaning(q, translationId) : [],
   ])
   if (id !== asked) return
+  if (!wantMeaning) {
+    set({ songs, verses, answered, loading: false })
+    return
+  }
+  // Word hits show while the meaning search runs. Its hits go below them, so
+  // the row on top stays put. With no word hits, the meaning hits are the
+  // first answer.
+  if (verses.length > 0) set({ songs, verses, answered })
+  const meaning = await meaningOnWay
+  if (id !== asked) return
   const weak = meaning.map((h) => h.verse)
-  if (wantMeaning && verses.length === 0 && !meaning.some((h) => h.score > MEANING_FLOOR)) {
+  if (verses.length === 0 && !meaning.some((h) => h.score > MEANING_FLOOR)) {
     // The fuzzy match can take a while, longer when it loads the translation
     // first. The weak meaning hits show meanwhile and stay, after the fuzzy ones.
     set({ songs, verses: weak, answered })
@@ -370,10 +380,10 @@ export const search = {
   },
 
   /**
-   * Resolves once every lookup for the text in the field is in, the fuzzy
-   * match too, or the text moves on. A lookup still waiting for typing to
-   * pause runs now. Enter waits on it when only the fuzzy match can find the
-   * verse.
+   * Resolves once every lookup for the text in the field is in, the meaning
+   * search and fuzzy match too, or the text moves on. A lookup still waiting
+   * for typing to pause runs now. Enter waits on it when only those can find
+   * the verse.
    */
   async settle(): Promise<void> {
     if (timer !== undefined) void lookUp()
@@ -386,8 +396,8 @@ export const search = {
 
   /**
    * Resolves once the songs and verses answer the text in the field, or the
-   * window closes. Unlike `settle`, it does not wait for the fuzzy match,
-   * whose hits land later, above the rows already shown.
+   * window closes. Unlike `settle`, it does not wait for the meaning search
+   * or the fuzzy match, whose hits land later.
    */
   answered(): Promise<void> {
     if (timer !== undefined) void lookUp()

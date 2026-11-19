@@ -475,14 +475,17 @@ describe("Bible picker", () => {
     // Exodus 36 is not cached by an earlier test, so it waits.
     const status = () => document.querySelector('[role="status"]')!
     await open("Exodus 35:3")
+    expect(field().getAttribute("aria-expanded")).toBe("true")
     expect(field().getAttribute("aria-controls")).toBe("picker-grid")
     expect(field().getAttribute("aria-activedescendant")).not.toBeNull()
     await type("Exodus 36:3")
+    expect(field().getAttribute("aria-expanded")).toBe("false")
     expect(field().getAttribute("aria-controls")).toBeNull()
     expect(field().getAttribute("aria-activedescendant")).toBeNull()
     expect(status().textContent).toBe("Loading Exodus 36")
     release()
     await settle()
+    expect(field().getAttribute("aria-expanded")).toBe("true")
     expect(field().getAttribute("aria-controls")).toBe("picker-grid")
     const active = field().getAttribute("aria-activedescendant")!
     expect(document.getElementById(active)?.textContent).toBe("3")
@@ -626,6 +629,62 @@ describe("Bible picker", () => {
     expect(rustBible.id).toBe(1)
     expect(useBibleStore.getState().activeTranslationId).toBe(1)
     expect(field().value).toBe("John 3:16")
+  })
+
+  it("ends on a voice switch heard after two clicks, though the first click's books load last", async () => {
+    const named = (id: number, john: string) =>
+      BOOKS.map((b) => ({ ...b, translation_id: id, name: b.book_number === 43 ? john : b.name }))
+    useBibleStore.setState({
+      translations: [
+        ...useBibleStore.getState().translations,
+        ...[71, 72].map((id) => ({
+          id,
+          abbreviation: `T${id}`,
+          title: String(id),
+          language: "xx",
+          is_copyrighted: false,
+          is_downloaded: true,
+        })),
+      ],
+    })
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "list_books" && args.translationId === 71) {
+        await gate
+        return named(71, "Yohana")
+      }
+      if (cmd === "list_books" && args.translationId === 72) return named(72, "Juan")
+      if (cmd === "list_books" && args.translationId === 73) return named(73, "Jean")
+      return answer(cmd, args)
+    })
+    const radio = (name: string) =>
+      [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+        (b) => b.textContent === name,
+      )!
+    await open("John 3:16")
+    // T71's books are slow. T72 is clicked while they load, then "read in"
+    // a third Bible is heard, and Rust numbers it as it is heard.
+    await act(async () => radio("T71").click())
+    await act(async () => radio("T72").click())
+    await settle()
+    await voiceEvent(rustBible.apply(rustBible.number(), 73))
+    await settle()
+    release()
+    await settle()
+    expect(rustBible.id).toBe(73)
+    expect(useBibleStore.getState().activeTranslationId).toBe(73)
+    expect(field().value).toBe("Jean 3:16")
+  })
+
+  it("does nothing on Ctrl+Enter in the chapter grid", async () => {
+    await open("John ")
+    expect(tiles()).toHaveLength(21)
+    await press("Enter", { ctrlKey: true })
+    expect(field().value).toBe("John ")
+    expect(useScheduleStore.getState().items).toHaveLength(0)
+    await press("Enter")
+    expect(field().value).toBe("John 1")
   })
 
   it("goes back to the last chapter from one past the end of the book", async () => {

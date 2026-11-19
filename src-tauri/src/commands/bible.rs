@@ -5,6 +5,7 @@
 //! that waits behind a slow search then blocks neither the window nor
 //! detection's `try_lock` on `AppState`.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use serde::Serialize;
 use tauri::State;
@@ -98,11 +99,14 @@ pub struct ActiveTranslation {
     pub seq: u64,
 }
 
-/// Number a Bible switch as it arrives. A higher number is a newer switch.
-pub(crate) fn number_switch(state: &Mutex<AppState>) -> u64 {
-    let mut app_state = lock_or_recover(state);
-    app_state.translation_switches += 1;
-    app_state.translation_switches
+/// How many Bible switches have been numbered. It sits outside `AppState`,
+/// so a switch is numbered the moment it is asked for, even while something
+/// else holds that lock.
+static SWITCHES: AtomicU64 = AtomicU64::new(0);
+
+/// Number a Bible switch as it is asked for. A higher number is a newer switch.
+pub(crate) fn number_switch() -> u64 {
+    SWITCHES.fetch_add(1, Ordering::SeqCst) + 1
 }
 
 /// Put switch `seq` in force, unless a newer one already is. Returns what is
@@ -135,11 +139,11 @@ pub fn set_active_translation(
 
 /// Check the ID against the database without holding `AppState`, then set it
 /// if no newer switch came in meanwhile.
-fn switch_translation(
+pub(crate) fn switch_translation(
     state: &Mutex<AppState>,
     translation_id: i64,
 ) -> Result<ActiveTranslation, String> {
-    let seq = number_switch(state);
+    let seq = number_switch();
     // No database yet means nothing to check against.
     if let Ok(db) = bible_db(state) {
         let translations = db.list_translations().map_err(|e| e.to_string())?;
@@ -274,7 +278,7 @@ mod tests {
         });
         std::thread::sleep(Duration::from_millis(100));
         // A voice switch back to KJV arrives after it and goes in first.
-        let voice = apply_switch(&state, number_switch(&state), 1);
+        let voice = apply_switch(&state, number_switch(), 1);
         assert_eq!(voice.translation_id, 1);
         drop(scan);
         let picker = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();

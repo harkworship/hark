@@ -77,27 +77,21 @@ function PickerHead() {
   )
 }
 
-/** The switch running now. Switches run one after another, so the last one picked wins. */
-let switching: Promise<void> = Promise.resolve()
-
 /**
- * Switch the Bible. The search store keeps the place, writing the field again
- * in the new book names, as it does for a switch from anywhere.
+ * Switch the Bible. Rust numbers each switch as it arrives, a spoken one as
+ * it is heard, so the switch is asked for at once, not after an earlier one
+ * finishes. The newest switch then wins whichever one finishes last. The
+ * search store keeps the place, writing the field again in the new book
+ * names, as it does for a switch from anywhere.
  */
-function chooseTranslation(id: number): Promise<void> {
-  switching = switching.then(() => switchTo(id))
-  return switching
-}
-
-async function switchTo(id: number) {
+async function chooseTranslation(id: number) {
   const was = useBibleStore.getState().activeTranslationId
-  if (id === was) return
   try {
     // Rust answers with the Bible in force, which a newer switch may have set.
     const won = await askForBible(id)
     // The books load first, so the new Bible and its names show together.
     await Promise.all([booksOf(was), booksOf(won.translation_id)])
-    // A switch from elsewhere, such as a voice command, that is newer stays.
+    // A newer switch that is shown already, from here or a voice command, stays.
     showBible(won)
   } catch (err) {
     console.error(err)
@@ -238,9 +232,12 @@ function PickerBody() {
     const live = pickerStep(reference, books)
     if (e.key === "Enter") {
       e.preventDefault()
-      if (live.kind === "verses" && live.from != null) {
-        if (e.metaKey || e.ctrlKey) void add()
-        else void send()
+      const hasPick = live.kind === "verses" && live.from != null
+      // The add key only adds. With no verse picked it does nothing.
+      if (e.metaKey || e.ctrlKey) {
+        if (hasPick) void add()
+      } else if (hasPick) {
+        void send()
       } else if (pending) {
         return
       } else if (step.kind === "books" && tiles[at]) openBook(tiles[at])
@@ -305,8 +302,10 @@ function PickerBody() {
       : step.kind === "verses" && verses.length === 0
         ? `${bookLabel(step.book.name)} has ${step.book.chapters} ${step.book.chapters === 1 ? "chapter" : "chapters"} in ${abbreviation || "this Bible"}.`
         : null
-  // While the grid lags behind the field it is inert, so the field points at
-  // none of it, and the status line says which chapter is on its way.
+  // While the grid lags behind the field it is inert, so the field neither
+  // says it is open nor points at it, and the status line says which chapter
+  // is on its way.
+  const gridUp = empty == null && !pending
   const ahead = pending ? pickerStep(reference, books) : step
   const loadingChapter =
     pending &&
@@ -331,9 +330,9 @@ function PickerBody() {
             autoFocus
             role="combobox"
             aria-label="Reference"
-            aria-expanded={empty == null}
-            aria-controls={empty == null && !pending ? "picker-grid" : undefined}
-            aria-activedescendant={pending ? undefined : activeTile}
+            aria-expanded={gridUp}
+            aria-controls={gridUp ? "picker-grid" : undefined}
+            aria-activedescendant={gridUp ? activeTile : undefined}
             aria-autocomplete="list"
             value={reference}
             placeholder="Type a reference, like John 3:16"

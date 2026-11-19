@@ -168,6 +168,76 @@ describe("Finder", () => {
     expect(cue).toHaveBeenCalledWith(expect.objectContaining({ verse: 16 }), "John 3:16")
   })
 
+  it("marks a typed reference and sends it on Enter while the hymn lookup is held", async () => {
+    const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
+    let release = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "find_songs") await gate
+      return answer(cmd, args)
+    })
+    await open()
+    await type("joh 3:16")
+    expect(search.get().loading).toBe(true)
+    expect(picked()?.textContent).toContain("John 3:16")
+    const sendButton = [...document.querySelectorAll("button")].find((b) =>
+      b.textContent?.startsWith("Send"),
+    )!
+    expect(sendButton.textContent).toContain("Send John 3:16 to Preview")
+    expect(sendButton.disabled).toBe(false)
+    await press("Enter")
+    expect(cue).toHaveBeenCalledTimes(1)
+    expect(cue).toHaveBeenCalledWith(expect.objectContaining({ verse: 16 }), "John 3:16")
+    expect(search.get().open).toBeNull()
+    await act(async () => release())
+    await settle()
+    expect(cue).toHaveBeenCalledTimes(1)
+  })
+
+  it("shows the Add key only on a row it can add", async () => {
+    /** The labels in the footer's key hints. */
+    const hints = () =>
+      [...document.querySelectorAll("kbd")].map((k) =>
+        k.parentElement!.textContent!.slice(k.textContent!.length).trim(),
+      )
+    await open()
+    expect(picked()?.textContent).toContain("Open the Bible")
+    expect(hints()).not.toContain("Add")
+    await type("john 3")
+    expect(picked()?.textContent).toContain("John 3")
+    expect(hints()).not.toContain("Add")
+    await press("Enter", { ctrlKey: true })
+    expect(useScheduleStore.getState().items).toHaveLength(0)
+    await type("john 3:16")
+    expect(hints()).toContain("Add")
+  })
+
+  it("shows verse word hits while the meaning search is held, and keeps the cursor when it lands", async () => {
+    let release = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "semantic_search") {
+        await gate
+        return [{ ...verse(1, 1, 1), verse_ref: "", verse_text: "meaning", similarity: 0.9 }]
+      }
+      return answer(cmd, args)
+    })
+    await act(async () => search.openFinder({ scope: "bible", query: "god so love" }))
+    await settle()
+    expect(search.get().loading).toBe(true)
+    expect(options()[0]?.textContent).toContain("John 3:16")
+    expect(picked()?.textContent).toContain("John 3:16")
+    await act(async () => release())
+    await settle()
+    expect(search.get().loading).toBe(false)
+    expect(options().map((o) => o.textContent)).toEqual([
+      expect.stringContaining("John 3:16"),
+      expect.stringContaining("Genesis 1:1"),
+      expect.stringContaining("Open the Bible"),
+    ])
+    expect(picked()?.textContent).toContain("John 3:16")
+  })
+
   it("finds verse words and opens one in the Bible picker with Tab", async () => {
     await open()
     await type("god so love")
@@ -746,6 +816,28 @@ describe("Finder", () => {
       await act(async () => release())
       await settle()
       expect(search.get()).toMatchObject({ open: "picker", reference: "Juan 3:16" })
+    })
+
+    it("sends a reference typed in the new Bible's names on Enter once its books land", async () => {
+      const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
+      slowBooks(13)
+      await act(async () => search.openFinder({ scope: "bible" }))
+      await settle()
+      await act(async () => useBibleStore.setState({ activeTranslationId: 13 }))
+      await type("Juan 3:16")
+      // No row reads the reference yet, so none is marked and Enter waits.
+      expect(picked()).toBeNull()
+      await press("Enter")
+      expect(cue).not.toHaveBeenCalled()
+      expect(search.get().open).toBe("finder")
+      await act(async () => release())
+      await settle()
+      expect(cue).toHaveBeenCalledTimes(1)
+      expect(cue).toHaveBeenCalledWith(
+        expect.objectContaining({ book_number: 43, chapter: 3, verse: 16 }),
+        expect.any(String),
+      )
+      expect(search.get().open).toBeNull()
     })
 
     it("reads a typed reference only in the new Bible's book names", async () => {

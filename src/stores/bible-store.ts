@@ -2,21 +2,16 @@ import { create } from "zustand"
 import { load } from "@tauri-apps/plugin-store"
 import { invoke } from "@tauri-apps/api/core"
 import type { Translation, Verse, CrossReference } from "@/types"
-import type { SemanticSearchResult } from "@/types/detection"
 
 interface BibleState {
   translations: Translation[]
   activeTranslationId: number
-  searchResults: Verse[]
-  semanticResults: SemanticSearchResult[]
   selectedVerse: Verse | null
   currentChapter: Verse[]
   crossReferences: CrossReference[]
 
   setTranslations: (translations: Translation[]) => void
   setActiveTranslation: (id: number) => void
-  setSearchResults: (results: Verse[]) => void
-  setSemanticResults: (results: SemanticSearchResult[]) => void
   selectVerse: (verse: Verse | null) => void
   setCurrentChapter: (verses: Verse[]) => void
   setCrossReferences: (refs: CrossReference[]) => void
@@ -25,16 +20,12 @@ interface BibleState {
 export const useBibleStore = create<BibleState>((set) => ({
   translations: [],
   activeTranslationId: 1, // KJV default
-  searchResults: [],
-  semanticResults: [],
   selectedVerse: null,
   currentChapter: [],
   crossReferences: [],
 
   setTranslations: (translations) => set({ translations }),
   setActiveTranslation: (activeTranslationId) => set({ activeTranslationId }),
-  setSearchResults: (searchResults) => set({ searchResults }),
-  setSemanticResults: (semanticResults) => set({ semanticResults }),
   selectVerse: (selectedVerse) => set({ selectedVerse }),
   setCurrentChapter: (currentChapter) => set({ currentChapter }),
   setCrossReferences: (crossReferences) => set({ crossReferences }),
