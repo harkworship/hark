@@ -403,8 +403,10 @@ pub async fn start_transcription(
                             emit_tagged(&fan_app, EVENT_AUDIO_SOURCE_LOST, session, ());
                             announced_lost = true;
                             // Zero the level meter so the UI shows the gap.
-                            let _ = fan_app.emit(
+                            emit_tagged(
+                                &fan_app,
                                 EVENT_AUDIO_LEVEL,
+                                session,
                                 AudioLevelPayload { rms: 0.0, peak: 0.0 },
                             );
                         }
@@ -436,8 +438,10 @@ pub async fn start_transcription(
                         );
                         if !announced_lost {
                             emit_tagged(&fan_app, EVENT_AUDIO_SOURCE_LOST, session, ());
-                            let _ = fan_app.emit(
+                            emit_tagged(
+                                &fan_app,
                                 EVENT_AUDIO_LEVEL,
+                                session,
                                 AudioLevelPayload { rms: 0.0, peak: 0.0 },
                             );
                             announced_lost = true;
@@ -453,8 +457,10 @@ pub async fn start_transcription(
                             // Emit a level on every 4th frame to throttle audio_level events.
                             if frame_count % 4 == 0 {
                                 let level = hark_audio::meter::compute_level(&frame.samples);
-                                let _ = fan_app.emit(
+                                emit_tagged(
+                                    &fan_app,
                                     EVENT_AUDIO_LEVEL,
+                                    session,
                                     AudioLevelPayload {
                                         rms: level.rms,
                                         peak: level.peak,

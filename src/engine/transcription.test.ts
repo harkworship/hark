@@ -102,6 +102,27 @@ describe("transcription.start", () => {
     expect(transcript.getState().isTranscribing).toBe(true)
   })
 
+  it("keeps one start when the provider connects before the start replies", async () => {
+    let resolve: () => void = () => {}
+    mockInvoke.mockReturnValue(new Promise<void>((r) => (resolve = r)))
+    const { transcript, transcription, startEvents } = await load()
+    startEvents()
+
+    const pending = transcription.start()
+    const id = transcription.session()
+    emit("stt_connected", id)
+    expect(transcript.getState().connectionStatus).toBe("connected")
+
+    // A second click must not send a start the backend would refuse.
+    const second = transcription.start()
+    expect(mockInvoke.mock.calls.map(([cmd]) => cmd)).toEqual(["start_transcription"])
+    expect(transcription.session()).toBe(id)
+
+    resolve()
+    await Promise.all([pending, second])
+    expect(transcript.getState()).toMatchObject({ isTranscribing: true, isStarting: false })
+  })
+
   it("asks for the Deepgram key instead of showing an error when it is missing", async () => {
     mockInvoke.mockRejectedValue(
       "No Deepgram API key provided. Set it in Settings or via DEEPGRAM_API_KEY env var.",
@@ -232,6 +253,28 @@ describe("transcription.stop", () => {
     replyToStop(3)
     await stopping
     expect(bible.getState().activeTranslationId).toBe(3)
+  })
+
+  it("keeps a translation picked by hand while the stop reply was on its way", async () => {
+    let replyToStop: (translation: number) => void = () => {}
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription"
+        ? new Promise<number>((r) => (replyToStop = r))
+        : Promise.resolve(undefined),
+    )
+    const { transcription } = await load()
+    const bible = (await import("@/stores/bible-store")).useBibleStore
+    await transcription.start()
+    bible.getState().setActiveTranslation(1)
+
+    // The backend handles the stop first, holding KJV. The operator's pick of
+    // NIV reaches it next, and its reply lands here before the stop's.
+    const stopping = transcription.stop()
+    bible.getState().setActiveTranslation(4)
+    replyToStop(1)
+    await stopping
+
+    expect(bible.getState().activeTranslationId).toBe(4)
   })
 
   it("stays quiet when the backend says it was not running", async () => {
@@ -395,7 +438,8 @@ describe("backend events", () => {
 
 describe("mic meter", () => {
   const loud = { rms: 0.6, peak: 0.9 }
-  const level = (payload: unknown) => handlers.get("audio_level")!({ payload })
+  const quiet = { rms: 0, peak: 0 }
+  const level = (session: number, data = loud) => emit("audio_level", session, data)
 
   async function listening() {
     mockInvoke.mockResolvedValue(undefined)
@@ -403,35 +447,61 @@ describe("mic meter", () => {
     const { useAudioStore } = await import("@/stores/audio-store")
     loaded.startEvents()
     await loaded.transcription.start()
-    level(loud)
+    level(loaded.transcription.session())
     expect(useAudioStore.getState().level).toEqual(loud)
     return { ...loaded, audio: useAudioStore }
   }
 
   it("drops to zero on Stop and ignores levels the capture sends after it", async () => {
     const { transcription, audio } = await listening()
+    const first = transcription.session()
     mockInvoke.mockResolvedValue(1)
     await transcription.stop()
-    expect(audio.getState().level).toEqual({ rms: 0, peak: 0 })
+    expect(audio.getState().level).toEqual(quiet)
 
-    level(loud)
-    expect(audio.getState().level).toEqual({ rms: 0, peak: 0 })
+    level(first)
+    expect(audio.getState().level).toEqual(quiet)
+  })
+
+  it("ignores a late level from the last capture after a quick restart", async () => {
+    let replyToStart: () => void = () => {}
+    const { transcription, audio } = await listening()
+    const first = transcription.session()
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "start_transcription"
+        ? new Promise<void>((r) => (replyToStart = r))
+        : Promise.resolve(1),
+    )
+    await transcription.stop()
+    const starting = transcription.start()
+
+    // The old capture's last frame lands after the new start was sent.
+    level(first)
+    expect(audio.getState().level).toEqual(quiet)
+    replyToStart()
+    await starting
+    level(first)
+    expect(audio.getState().level).toEqual(quiet)
+
+    level(transcription.session())
+    expect(audio.getState().level).toEqual(loud)
   })
 
   it("drops to zero when the provider ends on its own", async () => {
     const { transcription, audio } = await listening()
-    emit("stt_ended", transcription.session(), "socket closed")
-    expect(audio.getState().level).toEqual({ rms: 0, peak: 0 })
+    const first = transcription.session()
+    emit("stt_ended", first, "socket closed")
+    expect(audio.getState().level).toEqual(quiet)
 
-    level(loud)
-    expect(audio.getState().level).toEqual({ rms: 0, peak: 0 })
+    level(first)
+    expect(audio.getState().level).toEqual(quiet)
   })
 
   it("shows no level before a start", async () => {
-    const { startEvents } = await load()
+    const { startEvents, transcription } = await load()
     const { useAudioStore } = await import("@/stores/audio-store")
     startEvents()
-    level(loud)
-    expect(useAudioStore.getState().level).toEqual({ rms: 0, peak: 0 })
+    level(transcription.session())
+    expect(useAudioStore.getState().level).toEqual(quiet)
   })
 })

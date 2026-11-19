@@ -25,7 +25,11 @@ vi.mock("./notify", () => ({ notify: { error: vi.fn(), info: vi.fn(), success: v
 beforeEach(() => {
   calls.length = 0
   useSermonSummaryStore.setState({ enabled: false })
-  useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
+  useTranscriptStore.setState({
+    isTranscribing: false,
+    isStarting: false,
+    connectionStatus: "disconnected",
+  })
 })
 
 describe("sermon.toggle", () => {
@@ -50,6 +54,16 @@ describe("sermon.toggle", () => {
 
     expect(calls).toEqual(["start_transcription"])
     expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+  })
+
+  it("does not start again when a start by hand has connected but not replied", async () => {
+    const byHand = transcription.start()
+    useTranscriptStore.getState().setConnectionStatus("connected")
+    sermon.toggle()
+    finishStart()
+    await byHand
+
+    expect(calls).toEqual(["start_transcription"])
   })
 
   it("leaves a transcription restarted by hand running when Sermon goes off", async () => {

@@ -44,6 +44,14 @@ interface BibleState {
   setPendingNavigation: (nav: PendingNavigation | null) => void
 }
 
+let translationChanges = 0
+
+/**
+ * Counts translation changes. A reply that read the translation before a
+ * newer change compares this, so it cannot put the older choice back.
+ */
+export const translationVersion = () => translationChanges
+
 export const useBibleStore = create<BibleState>((set) => ({
   translations: [],
   activeTranslationId: 1, // KJV default
@@ -56,7 +64,10 @@ export const useBibleStore = create<BibleState>((set) => ({
   pendingNavigation: null,
 
   setTranslations: (translations) => set({ translations }),
-  setActiveTranslation: (activeTranslationId) => set({ activeTranslationId }),
+  setActiveTranslation: (activeTranslationId) => {
+    translationChanges++
+    set({ activeTranslationId })
+  },
   setBooks: (books) => set({ books }),
   setSearchResults: (searchResults) => set({ searchResults }),
   setSemanticResults: (semanticResults) => set({ semanticResults }),

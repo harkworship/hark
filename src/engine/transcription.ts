@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { useAudioStore } from "@/stores/audio-store"
-import { useBibleStore } from "@/stores/bible-store"
+import { translationVersion, useBibleStore } from "@/stores/bible-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -65,11 +65,14 @@ export const transcription = {
 
   async start(): Promise<void> {
     const transcript = useTranscriptStore.getState()
-    // A second click while one start is in flight would race it.
-    if (transcript.isTranscribing || transcript.connectionStatus === "connecting") return
+    // A second start while one is in flight would take a new id, and the
+    // backend, still running the first, would refuse it. The pending flag is
+    // checked, not the status: stt_connected can land before the reply.
+    if (transcript.isTranscribing || transcript.isStarting) return
     const id = ++session
     lastStart = id
     metered = id
+    transcript.setStarting(true)
     transcript.setConnectionStatus("connecting")
 
     const settings = useSettingsStore.getState()
@@ -83,9 +86,12 @@ export const transcription = {
         // Every event from this session comes back tagged with it.
         session: id,
       })
-      if (id === session) transcript.setTranscribing(true)
+      if (id !== session) return
+      transcript.setTranscribing(true)
+      transcript.setStarting(false)
     } catch (e) {
       if (id !== session) return
+      transcript.setStarting(false)
       quietMeter()
       const msg = String(e)
       transcript.setConnectionStatus("error")
@@ -110,6 +116,8 @@ async function stopSession(): Promise<void> {
   // the id makes the backend refuse it when it does, so the mic stays shut.
   const id = ++session
   quietMeter()
+  // A translation picked while the stop is out is newer than its reply.
+  const translationAtStop = translationVersion()
   let translation: number | null = null
   let error: string | null = null
   try {
@@ -122,8 +130,13 @@ async function stopSession(): Promise<void> {
   if (lastStart > id) return
   // A spoken switch the backend made before the stop may not have reached
   // here, and its event is dropped now. The reply carries the translation
-  // the backend ended with, so reading mode and the panel agree.
-  if (translation !== null && useBibleStore.getState().activeTranslationId !== translation) {
+  // the backend ended with, so reading mode and the panel agree. A change
+  // made here since the stop was sent has also reached the backend, so it wins.
+  if (
+    translation !== null &&
+    translationVersion() === translationAtStop &&
+    useBibleStore.getState().activeTranslationId !== translation
+  ) {
     useBibleStore.getState().setActiveTranslation(translation)
   }
   // stt_ended came in while the stop ran. It already set the state and told
@@ -134,6 +147,7 @@ async function stopSession(): Promise<void> {
   }
   const transcript = useTranscriptStore.getState()
   transcript.setTranscribing(false)
+  transcript.setStarting(false)
   transcript.setPartial("")
   transcript.setConnectionStatus("disconnected")
 }
@@ -150,6 +164,7 @@ export function startTranscriptionEvents(): () => void {
       quietMeter()
       const t = transcript()
       t.setTranscribing(false)
+      t.setStarting(false)
       t.setPartial("")
       t.setConnectionStatus(error ? "error" : "disconnected")
       notify.error("Transcription stopped", {
@@ -175,7 +190,9 @@ export function startTranscriptionEvents(): () => void {
       notify.success("Audio source reconnected", { id: "audio-source-status" })
     }),
 
-    on<AudioLevel>("audio_level", (level) => {
+    // Levels are tagged too: one from the last capture can land after a
+    // quick restart, and the meter would light before this mic sends any.
+    onSession<AudioLevel>("audio_level", (level) => {
       if (metered === session) useAudioStore.getState().setLevel(level)
     }),
 

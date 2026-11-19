@@ -26,7 +26,11 @@ describe("transcript panel footer", () => {
   beforeEach(async () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     mockInvoke.mockClear()
-    useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
+    useTranscriptStore.setState({
+      isTranscribing: false,
+      isStarting: false,
+      connectionStatus: "disconnected",
+    })
     document.body.innerHTML = ""
     root = createRoot(document.body.appendChild(document.createElement("div")))
     await act(async () => root.render(<TranscriptPanel />))
@@ -47,5 +51,14 @@ describe("transcript panel footer", () => {
     })
     expect(useTranscriptStore.getState().connectionStatus).toBe("disconnected")
     expect(button("Start transcribing")).toBeDefined()
+  })
+
+  it("keeps Stop while a start that already connected waits for its reply", async () => {
+    await act(async () => button("Start transcribing")!.click())
+    // stt_connected for this session lands before start_transcription replies.
+    act(() => useTranscriptStore.getState().setConnectionStatus("connected"))
+
+    expect(button("Start transcribing")).toBeUndefined()
+    expect(button("Stop transcribing")).toBeDefined()
   })
 })
