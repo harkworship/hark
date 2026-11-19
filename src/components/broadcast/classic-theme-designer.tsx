@@ -2,12 +2,7 @@ import { Dialog as DialogPrimitive } from "radix-ui"
 import { useBroadcastStore } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { Button } from "@/components/ui/button"
-import { SaveIcon, TrashIcon, XIcon } from "lucide-react"
-import { Input } from "@/components/ui/input"
-import { ThemeLibrary } from "@/components/broadcast/theme-library"
-import { DesignCanvas } from "@/components/broadcast/design-canvas"
-import { PropertiesPanel } from "@/components/broadcast/properties-panel"
-import { LayersPanel } from "@/components/broadcast/layers-panel"
+import { XIcon } from "lucide-react"
 import { PresentationThemeDesigner } from "@/components/presentation/presentation-theme-designer"
 import { cn } from "@/lib/utils"
 
@@ -32,32 +27,17 @@ function openTab(tab: (typeof TABS)[number]["id"]) {
 }
 
 /**
- * The Presentation theme designer, and the older canvas designer behind it.
- * The theme designer loads it on demand, so the Studio opens without fabric
- * and moveable.
+ * The Presentation theme designer. The theme designer loads it on demand, so
+ * the Studio opens without it. Scripture and Song themes use the Studio.
  */
 export function ClassicThemeDesigner() {
   const isDesignerOpen = useBroadcastStore((s) => s.isDesignerOpen)
-  const draftTheme = useBroadcastStore((s) => s.draftTheme)
   const designerTab = useBroadcastStore((s) => s.designerTab)
 
-  const handleDiscard = () => {
-    useBroadcastStore.getState().discardDraft()
-  }
-
-  const handleSave = () => {
-    useBroadcastStore.getState().saveDraft()
-  }
-
-  // Closing the modal also discards the presentation theme draft. The broadcast
-  // store handles the Scripture and Song draft on its own.
+  // Closing the modal also discards the presentation theme draft.
   const handleOpenChange = (open: boolean) => {
     useBroadcastStore.getState().setDesignerOpen(open)
     if (!open) usePresentationStore.getState().closeThemeDesigner()
-  }
-
-  const handleClose = () => {
-    handleOpenChange(false)
   }
 
   return (
@@ -91,63 +71,15 @@ export function ClassicThemeDesigner() {
               ))}
             </div>
 
-            {designerTab !== "presentation" && draftTheme && (
-              <div className="ml-3 flex items-center gap-2">
-                <span className="text-xs text-muted-foreground">Name</span>
-                <Input
-                  value={draftTheme.name}
-                  onChange={(e) =>
-                    useBroadcastStore.getState().updateDraft({ name: e.target.value })
-                  }
-                  placeholder="Theme name"
-                  className="h-8 w-56 text-sm"
-                />
-              </div>
-            )}
-
             <div className="flex-1" />
 
-            {/* Scripture and Song save through the broadcast draft. Presentation has its own buttons. */}
-            {designerTab !== "presentation" && (
-              <>
-                <Button variant="outline" onClick={handleDiscard}>
-                  <TrashIcon className="size-4" />
-                  Discard
-                </Button>
-                <Button
-                  className="bg-primary text-primary-foreground hover:bg-primary/80"
-                  onClick={handleSave}
-                >
-                  <SaveIcon className="size-4" />
-                  Save Theme
-                </Button>
-              </>
-            )}
-            <Button variant="ghost" onClick={handleClose}>
+            <Button variant="ghost" onClick={() => handleOpenChange(false)}>
               <XIcon strokeWidth={2} />
               Close
             </Button>
           </div>
 
-          {designerTab === "presentation" ? (
-            <PresentationThemeDesigner />
-          ) : (
-            <div
-              className="min-h-0 flex-1"
-              style={{ display: "grid", gridTemplateColumns: "260px 1fr 320px" }}
-            >
-              <ThemeLibrary />
-
-              <DesignCanvas />
-
-              <div className="flex min-h-0 flex-col border-l border-border">
-                <LayersPanel />
-                <div className="min-h-0 flex-1">
-                  <PropertiesPanel />
-                </div>
-              </div>
-            </div>
-          )}
+          <PresentationThemeDesigner />
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
