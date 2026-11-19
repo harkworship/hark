@@ -158,6 +158,11 @@ describe("migrateScheduleItems hymnal back-fill", () => {
 
 describe("isScheduleItem", () => {
   const base = { id: "x", source: "manual", confidence: 1, addedAt: 0 }
+  const background = { type: "solid", color: "#000000" }
+  const deck = {
+    slides: [{ id: "s", background, elements: [] }],
+    master: { background, elements: [] },
+  }
 
   it("accepts each kind with the fields the panel reads", () => {
     expect(isScheduleItem({ ...base, kind: "scripture", verses: [verse(1)] })).toBe(true)
@@ -165,9 +170,13 @@ describe("isScheduleItem", () => {
       true,
     )
     expect(isScheduleItem({ ...base, kind: "media", media: { name: "bg.png" } })).toBe(true)
-    expect(
-      isScheduleItem({ ...base, kind: "presentation", title: "P", slides: [], master: {} }),
-    ).toBe(true)
+    expect(isScheduleItem({ ...base, kind: "presentation", title: "P", ...deck })).toBe(true)
+  })
+
+  it("rejects a deck the thumbnail or slide view would crash on", () => {
+    const item = { ...base, kind: "presentation", title: "P" }
+    expect(isScheduleItem({ ...item, ...deck, master: {} })).toBe(false)
+    expect(isScheduleItem({ ...item, ...deck, slides: [{ id: "s", elements: [] }] })).toBe(false)
   })
 
   it("rejects items the panel would crash on", () => {

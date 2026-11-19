@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import type { Store } from "@tauri-apps/plugin-store"
 import { openStore, saveOrReport } from "@/lib/saved-store"
-import { arrayOf, isObject } from "@/lib/saved-shape"
+import { arrayOf, isMaster, isObject, isSlide } from "@/lib/saved-shape"
 import type {
   ScheduleItem,
   ScheduleSource,
@@ -572,7 +572,7 @@ export function isScheduleItem(x: unknown): x is ScheduleItem {
     case "media":
       return isObject(x.media) && typeof x.media.name === "string"
     case "presentation":
-      return typeof x.title === "string" && Array.isArray(x.slides) && isObject(x.master)
+      return typeof x.title === "string" && arrayOf(x.slides, isSlide) && isMaster(x.master)
     default:
       return false
   }

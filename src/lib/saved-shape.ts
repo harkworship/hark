@@ -17,7 +17,13 @@ export function firstBad(items: unknown, what: string, check: (x: unknown) => bo
   return items.findIndex((x) => !check(x))
 }
 
-const isSlide = (s: unknown) => isObject(s) && typeof s.id === "string" && Array.isArray(s.elements)
+/** A slide as the slide view reads it: the background and the element list have no fallback. */
+export const isSlide = (s: unknown): boolean =>
+  isObject(s) && typeof s.id === "string" && isObject(s.background) && arrayOf(s.elements, isObject)
+
+/** A deck master as the thumbnails and the slide builder read it. */
+export const isMaster = (m: unknown): boolean =>
+  isObject(m) && isObject(m.background) && arrayOf(m.elements, isObject)
 
 /** A deck as the library, the thumbnails and the slide builder read it. The master may be missing: the loader adds one. */
 export const isPresentation = (x: unknown): boolean =>
@@ -25,7 +31,13 @@ export const isPresentation = (x: unknown): boolean =>
   typeof x.id === "string" &&
   typeof x.title === "string" &&
   arrayOf(x.slides, isSlide) &&
-  (x.master === undefined || isObject(x.master))
+  (x.master === undefined || isMaster(x.master))
+
+/** A saved presentation theme, which the theme picker draws from its master. */
+export const isPresentationTheme = (x: unknown): boolean =>
+  isObject(x) && typeof x.id === "string" && typeof x.name === "string" && isMaster(x.master)
+
+const isSize = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n > 0
 
 /** A media library entry as saved, before its display URL is made from `path`. */
 export const isSavedMedia = (x: unknown): boolean =>
@@ -40,6 +52,9 @@ export const isBroadcastTheme = (x: unknown): boolean =>
   isObject(x) &&
   typeof x.id === "string" &&
   typeof x.name === "string" &&
+  isObject(x.resolution) &&
+  isSize(x.resolution.width) &&
+  isSize(x.resolution.height) &&
   isObject(x.background) &&
   isObject(x.textBox) &&
   isObject(x.verseText) &&

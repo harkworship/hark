@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { BUILTIN_PRESENTATION_THEMES } from "./builtin-presentation-themes"
+import { BUILTIN_THEMES } from "./builtin-themes"
 
 const { mockLoad, mockInvoke, broken } = vi.hoisted(() => ({
   mockLoad: vi.fn(),
@@ -24,6 +26,18 @@ async function start() {
   const { loadSavedData } = await import("./startup")
   const { useSettingsStore } = await import("@/stores/settings-store")
   return { failed: await loadSavedData(), settings: useSettingsStore }
+}
+
+/** A deck with one slide and a master, with `patch` laid over it. */
+function deck(patch: Record<string, unknown>) {
+  const background = { type: "solid", color: "#000000" }
+  return {
+    id: "d1",
+    title: "Deck",
+    slides: [{ id: "s1", background, elements: [] }],
+    master: { background, elements: [], textDefaults: {}, shapeDefaults: {} },
+    ...patch,
+  }
 }
 
 const opened = (file: string) => mockLoad.mock.calls.filter(([name]) => name === file).length
@@ -119,6 +133,15 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
   // Each parses as JSON but holds an item a panel would crash on.
   it.each([
     ["presentations-library.json", "items", [{ id: "d1", title: "Deck" }], "presentations"],
+    // The thumbnail reads master.elements.length.
+    ["presentations-library.json", "items", [deck({ master: {} })], "presentations"],
+    // The slide view reads slide.background.type.
+    [
+      "presentations-library.json",
+      "items",
+      [deck({ slides: [{ id: "s1", elements: [] }] })],
+      "presentations",
+    ],
     ["media-library.json", "items", [{ id: "m1", kind: "image", path: "/a.png" }], "media library"],
     [
       "broadcast-themes.json",
@@ -126,7 +149,24 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       [{ id: "t1", name: "Mine", background: {} }],
       "scripture and song themes",
     ],
-  ])("reports %s with an invalid item and never saves over it", async (file, key, items, part) => {
+    // The verse canvas reads theme.resolution.width.
+    [
+      "broadcast-themes.json",
+      "customThemes",
+      [{ ...structuredClone(BUILTIN_THEMES[0]), id: "t1", builtin: false, resolution: undefined }],
+      "scripture and song themes",
+    ],
+    // The theme picker reads theme.master.background.
+    ["presentation-themes.json", "customThemes", [{}], "presentation themes"],
+    // A deck inside a schedule item is drawn by the same thumbnail.
+    [
+      "schedule.json",
+      "items",
+      [{ ...deck({ master: {} }), id: "i1", kind: "presentation" }],
+      "schedule",
+    ],
+  ])("reports %s with invalid item %# and never saves over it", async (file, key, items, part) => {
+    const original = saved[file]
     saved[file] = { [key]: items }
     const saves: string[] = []
     mockLoad.mockImplementation((name: string) => {
@@ -146,19 +186,55 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       expect(failed).toEqual([part])
 
       // A change this session must not write over the saved file.
-      const [{ usePresentationStore }, { useMediaStore }, { useBroadcastStore }] =
-        await Promise.all([
-          import("@/stores/presentation-store"),
-          import("@/stores/media-store"),
-          import("@/stores/broadcast-store"),
-        ])
-      usePresentationStore.setState({ items: [] })
+      const [
+        { usePresentationStore },
+        { useMediaStore },
+        { useBroadcastStore },
+        { useScheduleStore },
+      ] = await Promise.all([
+        import("@/stores/presentation-store"),
+        import("@/stores/media-store"),
+        import("@/stores/broadcast-store"),
+        import("@/stores/schedule-store"),
+      ])
+      expect(usePresentationStore.getState().themes).toEqual(BUILTIN_PRESENTATION_THEMES)
+      usePresentationStore.setState({
+        items: [],
+        themes: [...usePresentationStore.getState().themes],
+      })
       useMediaStore.setState({ items: [] })
       useBroadcastStore.setState({ themes: [...useBroadcastStore.getState().themes] })
+      useScheduleStore.setState({ items: [] })
       await new Promise((r) => setTimeout(r, 600))
       expect(saves).not.toContain(file)
     } finally {
-      delete saved[file]
+      if (original) saved[file] = original
+      else delete saved[file]
+    }
+  })
+
+  it("loads saved decks and themes that have the fields the renderers read", async () => {
+    saved["presentations-library.json"] = { items: [deck({})] }
+    saved["presentation-themes.json"] = {
+      customThemes: [
+        { ...structuredClone(BUILTIN_PRESENTATION_THEMES[0]), id: "p1", builtin: false },
+      ],
+    }
+    saved["broadcast-themes.json"] = {
+      customThemes: [{ ...structuredClone(BUILTIN_THEMES[0]), id: "t1", builtin: false }],
+    }
+    try {
+      const { failed } = await start()
+      expect(failed).toEqual([])
+      const { usePresentationStore } = await import("@/stores/presentation-store")
+      const { useBroadcastStore } = await import("@/stores/broadcast-store")
+      expect(usePresentationStore.getState().items.map((p) => p.id)).toContain("d1")
+      expect(usePresentationStore.getState().themes.map((t) => t.id)).toContain("p1")
+      expect(useBroadcastStore.getState().themes.map((t) => t.id)).toContain("t1")
+    } finally {
+      delete saved["presentations-library.json"]
+      delete saved["presentation-themes.json"]
+      delete saved["broadcast-themes.json"]
     }
   })
 

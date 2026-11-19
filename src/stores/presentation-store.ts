@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import type { Store } from "@tauri-apps/plugin-store"
 import { openStore, saveOrReport } from "@/lib/saved-store"
-import { firstBad, isPresentation } from "@/lib/saved-shape"
+import { firstBad, isPresentation, isPresentationTheme } from "@/lib/saved-shape"
 import { convertFileSrc, invoke } from "@tauri-apps/api/core"
 import type {
   Presentation,
@@ -938,11 +938,17 @@ export function hydratePresentationThemes(): Promise<void> {
   if (themeHydration) return themeHydration
   themeHydration = (async () => {
     const store = await getThemeStore()
-    const custom = (await store.get("customThemes")) as PresentationTheme[] | undefined
+    const raw = await store.get("customThemes")
+    if (raw !== undefined && raw !== null) {
+      // A bad theme rejects before anything is published or saved, as decks do.
+      const bad = firstBad(raw, "presentation themes", isPresentationTheme)
+      if (bad !== -1) throw new Error(`Presentation theme ${bad + 1} is not a valid theme`)
+    }
+    const custom = raw as PresentationTheme[] | undefined
     const activeId = (await store.get("activeThemeId")) as string | undefined
     const defaultId = (await store.get("defaultPresentationThemeId")) as string | undefined
     const patch: Partial<PresentationState> = {}
-    if (custom && Array.isArray(custom) && custom.length > 0) {
+    if (custom && custom.length > 0) {
       patch.themes = [...BUILTIN_PRESENTATION_THEMES, ...custom]
     }
     if (activeId) patch.activeThemeId = activeId
