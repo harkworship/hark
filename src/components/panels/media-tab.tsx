@@ -147,6 +147,7 @@ export function MediaTab() {
           {FILTERS.map((f) => (
             <button
               key={f.value}
+              aria-pressed={filter === f.value}
               onClick={() => setFilter(f.value)}
               className={cn(
                 "rounded-md border px-2 py-1 text-[0.6875rem] font-medium transition-colors",
@@ -184,6 +185,7 @@ export function MediaTab() {
               <button
                 key={value}
                 title={label}
+                aria-pressed={view === value}
                 onClick={() => setView(value)}
                 className={cn(
                   "flex size-6 items-center justify-center rounded transition-colors",
@@ -454,6 +456,7 @@ function MediaTile({
       onDragStart={mediaDragStart(media)}
       onClick={onPresent}
       onDoubleClick={onTake}
+      data-live={isLive || undefined}
       className={cn(
         "group relative aspect-video cursor-pointer overflow-hidden rounded-md border bg-black transition-colors",
         isLive ? "border-live" : "border-border hover:border-primary/50",
@@ -461,7 +464,10 @@ function MediaTile({
     >
       <MediaThumb media={media} missing={missing} onMissing={onMissing} />
       {isLive && (
-        <span className="absolute top-1.5 right-1.5 size-2 animate-pulse rounded-full bg-live" />
+        <span
+          data-slot="live-dot"
+          className="absolute top-1.5 right-1.5 size-2 animate-pulse rounded-full bg-live"
+        />
       )}
 
       {dense ? (
@@ -513,6 +519,7 @@ function MediaRow({
       onDragStart={mediaDragStart(media)}
       onClick={onPresent}
       onDoubleClick={onTake}
+      data-live={isLive || undefined}
       className={cn(
         "group flex cursor-pointer items-center gap-2.5 rounded-md border p-1.5 transition-colors",
         isLive ? "border-live bg-live/10" : "border-border hover:bg-control-hover",
@@ -538,7 +545,12 @@ function MediaRow({
           {media.kind}
         </span>
       </div>
-      {isLive && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-live" />}
+      {isLive && (
+        <span
+          data-slot="live-dot"
+          className="size-1.5 shrink-0 animate-pulse rounded-full bg-live"
+        />
+      )}
       <div className={cn("flex shrink-0 items-center gap-0.5", REVEAL_IN_ROW)}>
         <ActionButtons
           onAdd={onAdd}

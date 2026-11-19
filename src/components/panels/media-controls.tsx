@@ -188,6 +188,7 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
             <button
               key={f.value}
               title={f.hint}
+              aria-pressed={media.fit === f.value}
               onClick={() => apply({ fit: f.value })}
               className={cn(
                 "rounded border px-2 py-1 text-[0.625rem] font-medium transition-colors",
@@ -211,6 +212,7 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
                 <button
                   key={o.value}
                   title={o.hint}
+                  aria-pressed={(media.onEnd ?? "hold") === o.value}
                   onClick={() => apply({ onEnd: o.value })}
                   className={cn(
                     "rounded border px-2 py-1 text-[0.625rem] font-medium transition-colors",

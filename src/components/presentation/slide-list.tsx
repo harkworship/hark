@@ -20,6 +20,7 @@ export function SlideList() {
     <div className="flex h-full min-h-0 flex-col border-r border-border bg-card">
       <div className="flex shrink-0 gap-1 border-b border-border p-2">
         <button
+          aria-pressed={!masterMode}
           onClick={() => store.setMasterMode(false)}
           className={cn(
             "flex-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors",
@@ -31,6 +32,7 @@ export function SlideList() {
           Slides
         </button>
         <button
+          aria-pressed={masterMode}
           onClick={() => store.setMasterMode(true)}
           title="Edit the deck master (background + overlay applied to every slide)"
           className={cn(

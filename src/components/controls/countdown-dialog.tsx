@@ -85,6 +85,7 @@ export function CountdownDialog({
                 <button
                   key={o.value}
                   title={o.hint}
+                  aria-pressed={onZero === o.value}
                   onClick={() => setOnZero(o.value)}
                   className={cn(
                     "rounded border px-2 py-1 text-[0.6875rem] font-medium transition-colors",

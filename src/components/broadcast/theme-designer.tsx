@@ -68,6 +68,7 @@ export function ThemeDesigner() {
               {TABS.map((t) => (
                 <button
                   key={t.id}
+                  aria-pressed={designerTab === t.id}
                   onClick={() => useBroadcastStore.getState().setDesignerTab(t.id)}
                   className={cn(
                     "rounded px-3 py-1 text-sm font-medium transition-colors",

@@ -158,6 +158,7 @@ export function PresentationsTab() {
               <button
                 key={value}
                 title={label}
+                aria-pressed={view === value}
                 onClick={() => setView(value)}
                 className={cn(
                   "flex size-6 items-center justify-center rounded transition-colors",

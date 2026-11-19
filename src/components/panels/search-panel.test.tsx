@@ -438,7 +438,12 @@ describe("search segments", () => {
 
   afterEach(() => act(() => root.unmount()))
 
-  const segments = () => [...document.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")]
+  // The segment bar heads the panel. Tabs below it have pressed toggles of their own.
+  const segments = () => [
+    ...(document
+      .querySelector('[data-slot="search-panel"]')
+      ?.firstElementChild?.querySelectorAll<HTMLButtonElement>("button[aria-pressed]") ?? []),
+  ]
 
   it("edges every unselected segment with control-line, whichever one is selected", async () => {
     const labels = segments().map((b) => b.textContent)
