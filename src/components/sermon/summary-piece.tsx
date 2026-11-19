@@ -61,6 +61,23 @@ function holdFocus(part: HTMLElement | null) {
   }
 }
 
+/**
+ * Save can put focus on the confirmation, and another rewrite can take it
+ * away: the point goes, or listening starts again. The editor stays, so put
+ * focus back in its field rather than let it fall to the page, where Space is
+ * Take. If the whole row goes, its own holdFocus has already moved focus to
+ * the heading. Stable and on a child of the confirmation, so React calls it
+ * only when the confirmation goes, while it is still in the page.
+ */
+function backToField(part: HTMLElement | null) {
+  return () => {
+    const confirm = part?.closest("[data-part=confirm]")
+    if (!confirm?.contains(document.activeElement)) return
+    const field = confirm.closest("form")?.querySelector("textarea")
+    if (field) keepFocus(field)
+  }
+}
+
 /** A part of a point row that takes focus once it renders. */
 type FocusPart = "edit" | "drop" | "confirm"
 
@@ -567,7 +584,7 @@ function PointEditor({
           aria-labelledby={`${noteId} ${wordingId}`}
           className="flex flex-col gap-2 rounded-sm outline-none focus-visible:shadow-focus"
         >
-          <p id={noteId} className="text-xs text-warning">
+          <p ref={backToField} id={noteId} className="text-xs text-warning">
             {note}
           </p>
           <blockquote

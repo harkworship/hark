@@ -512,6 +512,27 @@ describe("SummaryPiece", () => {
       expect(store().paragraphs).toEqual(["Grace comes first, the preacher says."])
     })
 
+    it.each([
+      ["a rewrite drops the point", () => land(["Something else entirely."])],
+      ["listening starts again", () => store().reset(0)],
+    ])("keeps focus and the keys in the field when %s under the new wording", (_, change) => {
+      land(["Grace comes first."])
+      tabAndPress(button("Edit point 1")!)
+      type(host.querySelector("textarea")!, "Grace, always first.")
+      land(["Grace comes first, the preacher says."])
+      tabAndPress(button("Save")!)
+      expect(document.activeElement).toBe(host.querySelector("[data-part=confirm]"))
+      act(change)
+      // The editor stays with what was typed, and the confirmation goes.
+      expect(host.querySelector("[data-part=confirm]")).toBeNull()
+      const field = host.querySelector("textarea")!
+      expect(field.value).toBe("Grace, always first.")
+      expect(document.activeElement).toBe(field)
+      space()
+      press({ code: "Enter", key: "Enter" })
+      expect(take).not.toHaveBeenCalled()
+    })
+
     it("keeps focus and the keys in the piece after Turn on Sermon goes", () => {
       sermon.toggle.mockImplementation(() => useSermonSummaryStore.setState({ enabled: true }))
       act(() => useSermonSummaryStore.setState({ enabled: false }))
