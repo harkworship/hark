@@ -1,54 +1,47 @@
 #![expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
 
+//! Bible commands. The ones that read the database run off the main thread
+//! (`async`) and take the database out of `AppState` before reading. A read
+//! that waits behind a slow search then blocks neither the window nor
+//! detection's `try_lock` on `AppState`.
+
 use std::sync::Mutex;
 use serde::Serialize;
 use tauri::State;
 
-use crate::state::{bible_db, AppState};
+use crate::state::{bible_db, lock_or_recover, AppState};
 use hark_bible::{Book, CrossReference, Translation, Verse};
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_translations(
     state: State<'_, Mutex<AppState>>,
 ) -> Result<Vec<Translation>, String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
+    let db = bible_db(&state)?;
     db.list_translations().map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_books(
     state: State<'_, Mutex<AppState>>,
     translation_id: i64,
 ) -> Result<Vec<Book>, String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
+    let db = bible_db(&state)?;
     db.list_books(translation_id).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_chapter(
     state: State<'_, Mutex<AppState>>,
     translation_id: i64,
     book_number: i32,
     chapter: i32,
 ) -> Result<Vec<Verse>, String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
+    let db = bible_db(&state)?;
     db.get_chapter(translation_id, book_number, chapter)
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_verse(
     state: State<'_, Mutex<AppState>>,
     translation_id: i64,
@@ -56,11 +49,7 @@ pub fn get_verse(
     chapter: i32,
     verse: i32,
 ) -> Result<Option<Verse>, String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
+    let db = bible_db(&state)?;
     db.get_verse(translation_id, book_number, chapter, verse)
         .map_err(|e| e.to_string())
 }
@@ -79,18 +68,14 @@ pub fn search_verses(
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_cross_references(
     state: State<'_, Mutex<AppState>>,
     book_number: i32,
     chapter: i32,
     verse: i32,
 ) -> Result<Vec<CrossReference>, String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
+    let db = bible_db(&state)?;
     db.get_cross_references(book_number, chapter, verse)
         .map_err(|e| e.to_string())
 }
@@ -105,19 +90,24 @@ pub fn get_active_translation(
 }
 
 /// Set the active translation by ID
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_active_translation(
     state: State<'_, Mutex<AppState>>,
     translation_id: i64,
 ) -> Result<i64, String> {
-    let mut app_state = state.lock().map_err(|e| e.to_string())?;
-    if let Some(ref db) = app_state.bible_db {
+    switch_translation(&state, translation_id)
+}
+
+/// Check the ID against the database without holding `AppState`, then set it.
+fn switch_translation(state: &Mutex<AppState>, translation_id: i64) -> Result<i64, String> {
+    // No database yet means nothing to check against.
+    if let Ok(db) = bible_db(state) {
         let translations = db.list_translations().map_err(|e| e.to_string())?;
         if !translations.iter().any(|t| t.id == translation_id) {
             return Err(format!("Translation ID {translation_id} not found"));
         }
     }
-    app_state.active_translation_id = translation_id;
+    lock_or_recover(state).active_translation_id = translation_id;
     log::info!("[BIBLE] Active translation set to ID {translation_id}");
     Ok(translation_id)
 }
@@ -131,18 +121,23 @@ pub struct VerseSearchRow {
     pub text: String,
 }
 
-#[tauri::command]
+/// Every verse of a translation, for the finder's fuzzy match. It reads and
+/// sends a whole Bible, so it runs off the main thread and holds only the
+/// database, never `AppState`.
+#[tauri::command(async)]
 pub fn get_translation_verses_for_search(
     state: State<'_, Mutex<AppState>>,
     translation_id: i64,
 ) -> Result<Vec<VerseSearchRow>, String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
+    translation_rows(&state, translation_id)
+}
 
-    db.load_translation_verses_for_search(translation_id)
+fn translation_rows(
+    state: &Mutex<AppState>,
+    translation_id: i64,
+) -> Result<Vec<VerseSearchRow>, String> {
+    bible_db(state)?
+        .load_translation_verses_for_search(translation_id)
         .map(|rows| {
             rows.into_iter()
                 .map(|v| VerseSearchRow {
@@ -155,4 +150,65 @@ pub fn get_translation_verses_for_search(
                 .collect()
         })
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    /// A state whose database is busy, as during a ranked search.
+    fn busy_state() -> (
+        Arc<Mutex<AppState>>,
+        Arc<hark_bible::BibleDb>,
+        hark_bible::testing::TempDb,
+    ) {
+        let (db, file) = hark_bible::testing::bible_with(&[(1, "KJV"), (2, "NIV")]);
+        let db = Arc::new(db);
+        let state = Arc::new(Mutex::new(AppState::new()));
+        state.lock().unwrap().bible_db = Some(Arc::clone(&db));
+        (state, db, file)
+    }
+
+    #[test]
+    fn the_verses_for_search_load_without_holding_app_state() {
+        let (state, db, _file) = busy_state();
+        let scan = db.hold_connection();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn({
+            let state = Arc::clone(&state);
+            move || {
+                let _ = tx.send(translation_rows(&state, 2));
+            }
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        // Detection reads verse text meanwhile, and gets AppState at once.
+        drop(state.try_lock().expect("AppState is free while the verses load"));
+        drop(scan);
+        let rows = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].text, "For God so loved the world (NIV)");
+    }
+
+    #[test]
+    fn a_bible_switch_checks_the_id_without_holding_app_state() {
+        let (state, db, _file) = busy_state();
+        let scan = db.hold_connection();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn({
+            let state = Arc::clone(&state);
+            move || {
+                let _ = tx.send(switch_translation(&state, 2));
+            }
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        drop(state.try_lock().expect("AppState is free while the switch checks the id"));
+        drop(scan);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Ok(2));
+        assert_eq!(state.lock().unwrap().active_translation_id, 2);
+        assert!(switch_translation(&state, 9).is_err());
+        assert_eq!(state.lock().unwrap().active_translation_id, 2);
+    }
 }

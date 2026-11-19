@@ -53,18 +53,15 @@ pub fn list_songs(
 ///
 /// The hymnal slug is required with the id because each database has its own
 /// autoincrement ids, so the bundled and user DBs reuse the same numbers.
-#[tauri::command]
+/// It runs off the main thread, as the finder's send loads the hymn while
+/// `find_songs` may still hold the database.
+#[tauri::command(async)]
 pub fn get_song(
     state: State<'_, Mutex<AppState>>,
     hymnal: String,
     id: i64,
 ) -> Result<Option<Song>, String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
-    db.get_song(&hymnal, id).map_err(|e| e.to_string())
+    bible_db(&state)?.get_song(&hymnal, id).map_err(|e| e.to_string())
 }
 
 /// Fetch the family sibling of a hymn. That is the song with the same number
