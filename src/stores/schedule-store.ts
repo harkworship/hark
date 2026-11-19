@@ -591,7 +591,7 @@ export function startDeckFollow(): () => void {
  * shown slide after the gap's edge, or the slide before the gap. Null when
  * there is no gap.
  */
-export function gapTarget(
+function gapTarget(
   item: ScheduleItem,
   gap: LiveGap | null,
   slides: readonly ScheduleSlide[],
