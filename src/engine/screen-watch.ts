@@ -1,5 +1,5 @@
 import { availableMonitors, primaryMonitor } from "@tauri-apps/api/window"
-import type { Display, Placement, Screen } from "@/lib/screens"
+import { isOwnName, nameIsOwn, type Display, type Placement, type Screen } from "@/lib/screens"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useScheduleStore } from "@/stores/schedule-store"
@@ -45,8 +45,12 @@ interface Watched {
   onScreen: string | null
 }
 
+function sizeOf(m: Display): string {
+  return `${m.size.width}x${m.size.height}`
+}
+
 function placeOf(m: Display): string {
-  return `${m.position.x},${m.position.y} ${m.size.width}x${m.size.height}`
+  return `${m.position.x},${m.position.y} ${sizeOf(m)}`
 }
 
 /** The Screens dialog's value for a display: its name, place and size. */
@@ -58,11 +62,17 @@ function sameDisplay(a: Display, b: Display): boolean {
   return displayKey(a) === displayKey(b)
 }
 
+function sameSize(a: Display, b: Display): boolean {
+  return a.size.width === b.size.width && a.size.height === b.size.height
+}
+
 /**
  * Where a picked display is in `list`, or -1. The display with its name,
- * place and size counts first. Failing that, the only display with its name
- * counts, so a projector that comes back at another place or size is still
- * found. Two matches, or a nameless display that moved, give -1. The backend's
+ * place and size counts first. Failing that, a pick whose name was its own
+ * when it was made (`nameUnique`) is found by that name and its size, so a
+ * projector that moved to another port is still found. A name shared at the
+ * pick, or a Windows slot name, never finds a display that moved, since
+ * another display can have that name now. Two matches give -1. The backend's
  * `match_display` uses the same rule.
  */
 export function matchDisplay(list: Display[], want: Display): number {
@@ -71,15 +81,13 @@ export function matchDisplay(list: Display[], want: Display): number {
     return found.length === 1 ? found[0] : found.length === 0 ? -1 : null
   }
   const exact = only((m) => sameDisplay(m, want))
-  if (exact !== -1 || want.name === null) return exact ?? -1
-  return only((m) => m.name === want.name) ?? -1
+  if (exact !== -1 || !want.nameUnique || !isOwnName(want.name)) return exact ?? -1
+  return only((m) => m.name === want.name && sameSize(m, want)) ?? -1
 }
 
 /** Displays a watch can't tell apart by sight: same name and size. */
 function lookalikesOf(monitors: Display[], m: Display): number {
-  return monitors.filter(
-    (o) => o.name === m.name && o.size.width === m.size.width && o.size.height === m.size.height,
-  ).length
+  return monitors.filter((o) => o.name === m.name && sameSize(o, m)).length
 }
 
 /** The name the Screens dialog shows for the display. */
@@ -87,13 +95,18 @@ function nameOf(m: Display, index: number): string {
   return m.name ?? `Display ${index + 1}`
 }
 
+/**
+ * Start watching `m`. When `m` is already gone from `monitors`, it still
+ * counts itself, so a display left with its name never passes for it.
+ */
 function watch(monitors: Display[], m: Display, index: number): Watched {
+  const list = monitors.some((o) => sameDisplay(o, m)) ? monitors : [...monitors, m]
   return {
     name: m.name,
     label: nameOf(m, index),
     place: placeOf(m),
-    twins: m.name === null ? 0 : monitors.filter((o) => o.name === m.name).length,
-    lookalikes: lookalikesOf(monitors, m),
+    twins: isOwnName(m.name) ? list.filter((o) => o.name === m.name).length : 0,
+    lookalikes: lookalikesOf(list, m),
     lost: false,
     why: "missing",
     failed: false,
@@ -103,11 +116,12 @@ function watch(monitors: Display[], m: Display, index: number): Watched {
 
 /**
  * Where the watched display is in the list now, or -1 when it is gone. A
- * display with a name of its own may move in the layout and is still found.
- * One that shares its name with another, or has none, must also keep its
- * place and size, so the other one never stands in for it. When one of two
- * look-alike displays goes, the one left can take the lost one's place, so
- * that counts as gone too: the watch can't tell which one went.
+ * display with a name of its own may move to another port and is still
+ * found, in the same mode, as `matchDisplay` finds a pick. One that shares
+ * its name with another, has none, or has a Windows slot name must keep its
+ * place and size, so another display never stands in for it. When one of
+ * two look-alike displays goes, the one left can take the lost one's place,
+ * so that counts as gone too: the watch can't tell which one went.
  */
 export function findDisplay(
   monitors: Display[],
@@ -115,8 +129,9 @@ export function findDisplay(
 ) {
   const exact = monitors.findIndex((m) => m.name === w.name && placeOf(m) === w.place)
   if (exact !== -1 && lookalikesOf(monitors, monitors[exact]) < w.lookalikes) return -1
-  if (exact !== -1 || w.name === null || w.twins !== 1) return exact
-  const same = monitors.filter((m) => m.name === w.name)
+  if (exact !== -1 || !isOwnName(w.name) || w.twins !== 1) return exact
+  const size = w.place.split(" ")[1]
+  const same = monitors.filter((m) => m.name === w.name && sizeOf(m) === size)
   return same.length === 1 ? monitors.indexOf(same[0]) : -1
 }
 
@@ -143,12 +158,16 @@ function isOpen(screen: Screen): boolean {
   return screen === "live" ? s.outputOpen : s.stageOpen
 }
 
-/** Just the parts that name a display, so the saved choice holds no extras. */
-function identity(m: Display): Display {
+/**
+ * Just the parts that name a display, so the saved choice holds no extras,
+ * and whether its name was its own when it was picked.
+ */
+function identity(m: Display, nameUnique: boolean): Display {
   return {
     name: m.name,
     position: { x: m.position.x, y: m.position.y },
     size: { width: m.size.width, height: m.size.height },
+    nameUnique,
   }
 }
 
@@ -156,8 +175,14 @@ function identity(m: Display): Display {
  * Keep the screen's choice: the display, and where it is in the list now.
  * With `pick` the operator chose it, so it is saved from now on.
  */
-function setChoice(screen: Screen, index: number, display: Display, pick: boolean): void {
-  const monitor = identity(display)
+function setChoice(
+  screen: Screen,
+  index: number,
+  display: Display,
+  pick: boolean,
+  nameUnique: boolean,
+): void {
+  const monitor = identity(display, nameUnique)
   const s = useOutputStore.getState()
   const picked = pick ? { ...s.picked, [screen]: true } : s.picked
   useOutputStore.setState(
@@ -170,6 +195,16 @@ function setChoice(screen: Screen, index: number, display: Display, pick: boolea
 function chosenDisplay(screen: Screen): Display | null {
   const s = useOutputStore.getState()
   return screen === "live" ? s.monitor : s.stageMonitor
+}
+
+/**
+ * The saved choice's `nameUnique` for `display` when the watch only keeps
+ * the choice in step. It is the same display, so the flag set at the pick
+ * carries over. A display under another name was never picked: false.
+ */
+function carriedFlag(screen: Screen, display: Display): boolean {
+  const was = chosenDisplay(screen)
+  return !!was?.nameUnique && was.name === display.name
 }
 
 /** The running watch's moves, for `chooseScreen` and Try again. */
@@ -188,7 +223,7 @@ let watcher: {
  */
 export function chooseScreen(screen: Screen, index: number, display: Display): Promise<boolean> {
   if (watcher && isOpen(screen)) return watcher.pick(screen, display)
-  setChoice(screen, index, display, true)
+  setChoice(screen, index, display, true, !!display.nameUnique)
   return Promise.resolve(true)
 }
 
@@ -222,18 +257,25 @@ export async function pickScreen(screen: Screen, key: string): Promise<boolean> 
     return false
   }
   const [at] = matches
-  return chooseScreen(screen, at, monitors[at])
+  // Whether its name is its own is fixed now, at the pick, and saved with it.
+  return chooseScreen(screen, at, {
+    ...monitors[at],
+    nameUnique: nameIsOwn(monitors, monitors[at]),
+  })
 }
 
 /**
  * Why a shown window isn't where it was sent, or null when it is. The
- * backend reads the window's display back after the move, so a move the
- * system ignored shows up here.
+ * backend names the display it found for `expected`, as that display is now,
+ * and reads the window's display back after the move, so a move the system
+ * ignored shows up here. The backend's display must be one `matchDisplay`
+ * finds for `expected`. A projector that moved ports since the pick passes,
+ * at its new place, and the read-back is checked against that place.
  */
 function misplaced(placed: Placement, expected: Display | undefined): string | null {
   if (!placed.display) return "No display was found to show it on."
   if (!placed.chosen) return "The chosen display isn't connected now."
-  if (expected && !sameDisplay(placed.display, expected)) {
+  if (expected && matchDisplay([placed.display], expected) === -1) {
     return "The displays changed while it moved. Choose the screen again."
   }
   if (!placed.on) return "Hark couldn't confirm which display the window is on."
@@ -263,13 +305,23 @@ export function startScreenWatch(): () => void {
    * `pick` this only keeps a choice in step. It is saved only once the
    * operator has picked, so a first run's pick of a secondary screen stands.
    */
-  const setQuietly = (screen: Screen, index: number, display: Display, pick = false) => {
+  const setQuietly = (
+    screen: Screen,
+    index: number,
+    display: Display,
+    pick = false,
+    nameUnique = carriedFlag(screen, display),
+  ) => {
     const was = chosenDisplay(screen)
-    const same = index === wanted(screen) && was && sameDisplay(was, display)
+    const same =
+      index === wanted(screen) &&
+      was &&
+      sameDisplay(was, display) &&
+      !!was.nameUnique === nameUnique
     if (same && (!pick || useOutputStore.getState().picked[screen])) return
     quiet = true
     try {
-      setChoice(screen, index, display, pick)
+      setChoice(screen, index, display, pick, nameUnique)
     } finally {
       quiet = false
     }
@@ -330,7 +382,9 @@ export function startScreenWatch(): () => void {
       return false
     }
     if (placed?.index != null && placed.display) {
-      setQuietly(screen, placed.index, placed.display, pick)
+      // A pick keeps the flag it was made with. A move back keeps the saved one.
+      const flag = pick ? !!expected?.nameUnique : carriedFlag(screen, placed.display)
+      setQuietly(screen, placed.index, placed.display, pick, flag)
     }
     delete watched[screen]
     publish()
@@ -371,18 +425,26 @@ export function startScreenWatch(): () => void {
         if (!isOpen(screen) || moving.has(screen)) continue
         if (!w) {
           // Newly shown. Watch the display the backend put it on. A window
-          // that was already open when this window loaded has no placement
-          // here, so it is on the chosen display, or on the primary one when
-          // that index is gone.
+          // that was already open when this window loaded gets that display
+          // from the backend too. Only when the backend can't say is it taken
+          // to be on the chosen display, or on the primary one.
           const index = wanted(screen)
           const shown = useOutputStore.getState().shownOn[screen]
           const m = shown ?? monitors[index] ?? (await primaryMonitor()) ?? monitors[0]
           if (m && isOpen(screen) && !watched[screen]) {
             const at = monitors.findIndex((o) => sameDisplay(o, m))
-            watched[screen] = watch(monitors, m, at === -1 ? index : at)
-            // Keep the display it went to, which also names the display for
-            // settings saved with only an index.
-            if (shown && at !== -1) setQuietly(screen, at, shown)
+            const fresh = watch(monitors, m, at === -1 ? index : at)
+            watched[screen] = fresh
+            if (shown && at === -1) {
+              // Its display went before the watch saw it, as when the
+              // projector is unplugged while this window reloads.
+              fresh.lost = true
+              fresh.onScreen = onAirTitle()
+            } else if (shown) {
+              // Keep the display it went to, which also names the display
+              // for settings saved with only an index.
+              setQuietly(screen, at, shown)
+            }
           }
           continue
         }

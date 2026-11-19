@@ -487,6 +487,57 @@ describe("first launch setup", () => {
     }
   })
 
+  describe("switching speech by keyboard", () => {
+    const press = (el: Element, key: string, code = key) =>
+      el.dispatchEvent(new KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true }))
+
+    /** Tab to `name`, as the keymap sees it, then press it with Space. */
+    function tabAndPress(name: string) {
+      const el = button(name)!
+      press(document.activeElement ?? document.body, "Tab")
+      el.focus()
+      el.dispatchEvent(new KeyboardEvent("keyup", { key: "Tab", bubbles: true }))
+      act(() => {
+        press(el, " ", "Space")
+        el.click()
+      })
+      expect(el.isConnected).toBe(false)
+    }
+
+    /** Space where focus is now must not Take the queued verse. */
+    function spaceDoesNotTake() {
+      act(() => {
+        press(document.activeElement!, " ", "Space")
+      })
+      expect(useBroadcastStore.getState().program).toBeNull()
+    }
+
+    let stop: () => void
+    beforeEach(() => {
+      useBroadcastStore.setState({
+        preview: { reference: "John 3:16", segments: [] },
+        program: null,
+      })
+      stop = startKeymap()
+    })
+    afterEach(() => stop())
+
+    it("moves focus on from Try speech on this computer", () => {
+      tabAndPress("No key? Try speech on this computer")
+      expect(document.activeElement).toBe(button("Use a key instead"))
+      spaceDoesNotTake()
+    })
+
+    it("moves focus on from Use a key instead", () => {
+      act(() => button("No key? Try speech on this computer")!.click())
+      // The click left focus on Use a key instead. Tab to it afresh.
+      act(() => (document.activeElement as HTMLElement).blur())
+      tabAndPress("Use a key instead")
+      expect(document.activeElement).toBe(host.querySelector('[data-key-service="deepgram"]'))
+      spaceDoesNotTake()
+    })
+  })
+
   it("leaves focus where it is when it comes back", () => {
     act(() => button("Hide for now")!.click())
     const other = document.body.appendChild(document.createElement("button"))

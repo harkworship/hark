@@ -30,6 +30,7 @@ import {
   chooseScreen,
   displayKey,
   findDisplay,
+  matchDisplay,
   pickScreen,
   retryScreen,
   startScreenWatch,
@@ -181,6 +182,21 @@ describe("screen watch", () => {
     expect(findDisplay([LAPTOP, display("Epson Projector", -1920)], watched)).toBe(1)
     const unnamed = { name: null, place: "1920,0 1920x1080", twins: 0, lookalikes: 1 }
     expect(findDisplay([LAPTOP, display(null, -1920)], unnamed)).toBe(-1)
+    // A projector keeps its mode when it moves ports, so another size is not it.
+    const smaller = { ...display("Epson Projector", -1920), size: { width: 1280, height: 720 } }
+    expect(findDisplay([LAPTOP, smaller], watched)).toBe(-1)
+  })
+
+  it("warns when a Windows display slot is taken by another monitor", async () => {
+    // Windows names displays by output. The projector on DISPLAY2 is
+    // unplugged and another monitor comes up on DISPLAY2 elsewhere.
+    const slot1 = display("\\\\.\\DISPLAY1", 0)
+    monitors.list = [slot1, display("\\\\.\\DISPLAY2", 1920)]
+    await openScreen()
+    monitors.list = [slot1, display("\\\\.\\DISPLAY2", 3840)]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(lost()).toMatchObject({ screen: "live", why: "missing" })
+    expect(show).not.toHaveBeenCalled()
   })
 
   it("keeps Hide details while the display is still gone", async () => {
@@ -452,6 +468,41 @@ describe("screen watch", () => {
   })
 })
 
+describe("matching a saved pick", () => {
+  const OTHER_EPSON = display("Epson Projector", 3840)
+
+  it("refuses the twin left after the picked one is unplugged", () => {
+    // Two Epsons were connected at the pick, so its name wasn't its own.
+    expect(matchDisplay([LAPTOP, OTHER_EPSON], { ...PROJECTOR, nameUnique: false })).toBe(-1)
+  })
+
+  it("never finds a moved display by a Windows slot name", () => {
+    const picked = { ...display("\\\\.\\DISPLAY2", 1920), nameUnique: true }
+    const list = [display("\\\\.\\DISPLAY1", 0), display("\\\\.\\DISPLAY2", 3840)]
+    expect(matchDisplay(list, picked)).toBe(-1)
+  })
+
+  it("finds a projector with a name of its own on another port, in the same mode", () => {
+    const picked = { ...PROJECTOR, nameUnique: true }
+    expect(matchDisplay([LAPTOP, OTHER_EPSON], picked)).toBe(1)
+    const smaller = { ...OTHER_EPSON, size: { width: 1280, height: 720 } }
+    expect(matchDisplay([LAPTOP, smaller], picked)).toBe(-1)
+  })
+
+  it("saves whether the name was the display's own at the pick", async () => {
+    monitors.list = [LAPTOP, PROJECTOR, OTHER_EPSON]
+    expect(await pickScreen("live", displayKey(PROJECTOR))).toBe(true)
+    expect(useOutputStore.getState().monitor).toMatchObject({ nameUnique: false })
+    monitors.list = [LAPTOP, PROJECTOR]
+    expect(await pickScreen("live", displayKey(PROJECTOR))).toBe(true)
+    expect(useOutputStore.getState().monitor).toMatchObject({ nameUnique: true })
+    const slot = display("\\\\.\\DISPLAY2", 1920)
+    monitors.list = [LAPTOP, slot]
+    expect(await pickScreen("live", displayKey(slot))).toBe(true)
+    expect(useOutputStore.getState().monitor).toMatchObject({ nameUnique: false })
+  })
+})
+
 describe("picking a display in Screens", () => {
   it("uses the picked display even when its place in the list changed", async () => {
     const TV = display("Samsung TV", 3840)
@@ -494,11 +545,26 @@ describe("picking a display in Screens", () => {
     // now names another display.
     show.mockResolvedValue({ chosen: true, display: LAPTOP, index: 0, on: LAPTOP })
     expect(await pickScreen("live", displayKey(TV))).toBe(false)
-    expect(show).toHaveBeenCalledWith("live", TV, true)
+    expect(show).toHaveBeenCalledWith("live", { ...TV, nameUnique: true }, true)
     expect(error).toHaveBeenCalledWith("Couldn't move the room screen", {
       detail: "The displays changed while it moved. Choose the screen again.",
     })
     expect(useOutputStore.getState().monitorIndex).toBe(1)
+  })
+
+  it("keeps a pick the backend found on another port since", async () => {
+    useOutputStore.setState({ monitorIndex: 0 })
+    await openScreen()
+    // Between the pick and the move, the projector moved to another port.
+    // The backend finds it by its name and size, and the window lands there.
+    const moved = display("Epson Projector", 3840)
+    show.mockResolvedValue({ chosen: true, display: moved, index: 1, on: moved })
+    expect(await pickScreen("live", displayKey(PROJECTOR))).toBe(true)
+    expect(error).not.toHaveBeenCalled()
+    expect(useOutputStore.getState()).toMatchObject({
+      monitorIndex: 1,
+      monitor: { name: "Epson Projector", position: { x: 3840, y: 0 }, nameUnique: true },
+    })
   })
 
   it("keeps the pick at the index the backend found the display at", async () => {

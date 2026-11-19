@@ -170,20 +170,33 @@ describe("the Screens dialog", () => {
     expect(roomPicker().textContent).not.toContain("Samsung TV")
   })
 
-  it("finds the chosen projector when it comes back at another place and size", async () => {
-    const moved = {
-      ...display("Epson Projector", 3840),
-      size: { width: 1280, height: 720 },
-    }
-    monitors.list = [display("Built-in Display", 0), display("Samsung TV", 1920), moved]
+  it("finds the chosen projector when it comes back on another port", async () => {
+    monitors.list = [
+      display("Built-in Display", 0),
+      display("Samsung TV", 1920),
+      display("Epson Projector", 3840),
+    ]
     useOutputStore.setState({
       monitorIndex: 1,
-      monitor: display("Epson Projector", 1920),
+      monitor: { ...display("Epson Projector", 1920), nameUnique: true },
       outputOpen: false,
     })
     await openScreens()
     expect(roomPicker().textContent).toContain("Epson Projector")
     expect(roomPicker().textContent).not.toContain("not found")
+  })
+
+  it("won't take a moved display by a name it shared at the pick", async () => {
+    // Two Epsons were connected at the pick. The picked one is gone, and the
+    // other is the only one with the name now.
+    monitors.list = [display("Built-in Display", 0), display("Epson Projector", 3840)]
+    useOutputStore.setState({
+      monitorIndex: 1,
+      monitor: { ...display("Epson Projector", 1920), nameUnique: false },
+      outputOpen: false,
+    })
+    await openScreens()
+    expect(roomPicker().textContent).toContain("Epson Projector not found")
   })
 
   it("won't guess between two displays with the chosen name after it moved", async () => {

@@ -125,6 +125,33 @@ struct Extent {
     height: u32,
 }
 
+/// A saved pick: the display, and whether its name was its own when the
+/// operator picked it. Only then may the name find it after it moves.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Pick {
+    #[serde(flatten)]
+    display: Display,
+    /// No other display had its name at the pick, and the name is one the
+    /// display gives itself. Settings saved before this was kept read false.
+    #[serde(default)]
+    name_unique: bool,
+}
+
+/// Whether `name` belongs to the display rather than to a slot. On Windows
+/// tao 0.34 names a display by its adapter output, `\\.\DISPLAY2`, which
+/// any monitor on that output gets. On Linux the name is the GDK model and on
+/// macOS it is "Monitor #" and the model number, both read from the display,
+/// so two of the same model share one.
+fn is_own_name(name: &str) -> bool {
+    !name
+        .get(..SLOT_PREFIX.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(SLOT_PREFIX))
+}
+
+/// How Windows names a display output.
+const SLOT_PREFIX: &str = r"\\.\DISPLAY";
+
 impl From<&Monitor> for Display {
     fn from(m: &Monitor) -> Self {
         Self {
@@ -142,7 +169,8 @@ impl From<&Monitor> for Display {
 }
 
 /// Where a shown screen window went, so the frontend can check it before it
-/// says a screen is back.
+/// says a screen is back. `display` is the display as it is now, which a
+/// pick that moved since may no longer match field for field.
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Placement {
@@ -165,6 +193,9 @@ struct ShowGuard {
     hides: AtomicU64,
     /// Shows run one at a time, so an older show can't hide a newer one.
     shows: Mutex<()>,
+    /// The display the window was last shown on. A control window that
+    /// reloads while the screen stays up reads it to know what to watch.
+    shown_on: Mutex<Option<Display>>,
 }
 
 impl ShowGuard {
@@ -172,6 +203,7 @@ impl ShowGuard {
         Self {
             hides: AtomicU64::new(0),
             shows: Mutex::new(()),
+            shown_on: Mutex::new(None),
         }
     }
 }
@@ -225,18 +257,21 @@ fn only_one(list: &[Display], is: impl Fn(&Display) -> bool) -> Result<Option<us
 }
 
 /// Where `want` is in `list`. The display with its name, place and size
-/// counts first. Failing that, the only display with its name counts, so a
-/// projector that comes back at another place or size is still found. A
-/// display that is gone, or that two displays now match, is refused, so a
-/// window never goes to a display that only took the chosen one's place in
-/// the list. The frontend's `matchDisplay` uses the same rule.
-fn match_display(list: &[Display], want: &Display) -> Result<usize, String> {
-    let found = match only_one(list, |d| d == want)? {
+/// counts first. Failing that, a pick whose name was its own when it was made
+/// is found by that name and its size, so a projector that moved to another
+/// port is still found. Its mode stays the same, so a display of another size
+/// is not it. A name shared at the pick, or a Windows slot name, never finds
+/// a display that moved: another display can have that name now. A display
+/// that is gone, or that two displays now match, is refused, so a window
+/// never goes to a display that only took the chosen one's place. The
+/// frontend's `matchDisplay` uses the same rule.
+fn match_display(list: &[Display], want: &Pick) -> Result<usize, String> {
+    let d = &want.display;
+    let by_name = want.name_unique && d.name.as_deref().is_some_and(is_own_name);
+    let found = match only_one(list, |o| o == d)? {
         Some(i) => Some(i),
-        None => match &want.name {
-            Some(name) => only_one(list, |d| d.name.as_ref() == Some(name))?,
-            None => None,
-        },
+        None if by_name => only_one(list, |o| o.name == d.name && o.size == d.size)?,
+        None => None,
     };
     found.ok_or_else(|| "That display isn't connected now. Choose the screen again.".into())
 }
@@ -249,7 +284,7 @@ fn match_display(list: &[Display], want: &Display) -> Result<usize, String> {
 fn choose_display(
     list: &[Display],
     monitor_index: Option<usize>,
-    display: Option<&Display>,
+    display: Option<&Pick>,
 ) -> Result<Option<usize>, String> {
     match display {
         Some(want) => match_display(list, want).map(Some),
@@ -342,7 +377,7 @@ fn show_fullscreen_window(
     app: &AppHandle,
     label: &str,
     monitor_index: Option<usize>,
-    display: Option<&Display>,
+    display: Option<&Pick>,
     asked: u64,
     confirm: bool,
 ) -> Result<Placement, String> {
@@ -394,6 +429,9 @@ fn show_fullscreen_window(
     if !shown {
         return Ok(hidden(target));
     }
+    if let Ok(mut on) = guard(label).shown_on.lock() {
+        on.clone_from(&target);
+    }
     // Operator keys live in the main window. A screen on its own display
     // hands focus straight back, before any read-back, so no key lands on
     // the screen window while it waits. One covering the operator's display
@@ -444,7 +482,7 @@ fn show_fullscreen_window(
 pub async fn show_live_output(
     app: AppHandle,
     monitor_index: Option<usize>,
-    display: Option<Display>,
+    display: Option<Pick>,
     confirm: Option<bool>,
 ) -> Result<Placement, String> {
     show_off_loop(
@@ -466,7 +504,7 @@ async fn show_off_loop(
     app: AppHandle,
     label: &'static str,
     monitor_index: Option<usize>,
-    display: Option<Display>,
+    display: Option<Pick>,
     confirm: bool,
 ) -> Result<Placement, String> {
     let asked = guard(label).hides.load(Ordering::SeqCst);
@@ -539,13 +577,40 @@ pub fn live_output_is_open(app: AppHandle) -> bool {
         .unwrap_or(false)
 }
 
+/// The display a visible screen window was last shown on, or None when it is
+/// hidden or was never shown.
+fn shown_on(app: &AppHandle, label: &str) -> Option<Display> {
+    let visible = app
+        .get_webview_window(label)
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    if !visible {
+        return None;
+    }
+    guard(label).shown_on.lock().ok()?.clone()
+}
+
+/// Where the visible live output window was last shown, so a control window
+/// that reloaded watches that display and not whatever now has its index.
+#[tauri::command]
+pub fn live_output_shown_on(app: AppHandle) -> Option<Display> {
+    shown_on(&app, LIVE_LABEL)
+}
+
+/// Where the visible stage display was last shown, as for
+/// [`live_output_shown_on`].
+#[tauri::command]
+pub fn stage_display_shown_on(app: AppHandle) -> Option<Display> {
+    shown_on(&app, STAGE_LABEL)
+}
+
 /// Show the stage display window, the confidence monitor. `confirm` works as
 /// for [`show_live_output`].
 #[tauri::command]
 pub async fn show_stage_display(
     app: AppHandle,
     monitor_index: Option<usize>,
-    display: Option<Display>,
+    display: Option<Pick>,
     confirm: Option<bool>,
 ) -> Result<Placement, String> {
     show_off_loop(
@@ -587,19 +652,27 @@ mod tests {
         }
     }
 
+    /// A pick as the Screens dialog saves it.
+    fn pick(d: &Display, name_unique: bool) -> Pick {
+        Pick {
+            display: d.clone(),
+            name_unique,
+        }
+    }
+
     #[test]
     fn a_pick_is_found_where_it_is_now() {
         let projector = display(Some("Epson"), 1920);
         let list = [display(Some("Built-in"), 0), projector.clone()];
-        assert_eq!(match_display(&list, &projector), Ok(1));
+        assert_eq!(match_display(&list, &pick(&projector, false)), Ok(1));
         // The laptop panel went: the projector is first in the list now.
-        assert_eq!(match_display(&list[1..], &projector), Ok(0));
+        assert_eq!(match_display(&list[1..], &pick(&projector, false)), Ok(0));
     }
 
     #[test]
     fn a_gone_display_is_refused() {
         let list = [display(Some("Built-in"), 0), display(Some("Samsung"), 1920)];
-        let err = match_display(&list, &display(Some("Epson"), 1920)).unwrap_err();
+        let err = match_display(&list, &pick(&display(Some("Epson"), 1920), true)).unwrap_err();
         assert!(err.contains("isn't connected"), "{err}");
     }
 
@@ -607,22 +680,56 @@ mod tests {
     fn two_matching_displays_are_refused() {
         let twin = display(None, 0);
         let list = [twin.clone(), twin.clone()];
-        let err = match_display(&list, &twin).unwrap_err();
+        let err = match_display(&list, &pick(&twin, false)).unwrap_err();
         assert!(err.contains("Two displays"), "{err}");
     }
 
     #[test]
-    fn a_display_with_a_name_of_its_own_is_found_after_it_moves() {
+    fn a_display_with_a_name_of_its_own_is_found_after_it_moves_ports() {
         let laptop = display(Some("Built-in"), 0);
         let picked = display(Some("Epson"), 1920);
-        // It came back further right, at a lower resolution.
+        // It came back on another port, further right, in the same mode.
+        let moved = display(Some("Epson"), 3840);
+        let list = [laptop, display(Some("Samsung"), 1920), moved];
+        assert_eq!(match_display(&list, &pick(&picked, true)), Ok(2));
+    }
+
+    #[test]
+    fn a_moved_display_of_another_size_is_refused() {
+        let picked = display(Some("Epson"), 1920);
         let mut moved = display(Some("Epson"), 3840);
         moved.size = Extent {
             width: 1280,
             height: 720,
         };
-        let list = [laptop, display(Some("Samsung"), 1920), moved];
-        assert_eq!(match_display(&list, &picked), Ok(2));
+        let list = [display(Some("Built-in"), 0), moved];
+        let err = match_display(&list, &pick(&picked, true)).unwrap_err();
+        assert!(err.contains("isn't connected"), "{err}");
+    }
+
+    #[test]
+    fn a_twin_left_after_the_picked_one_goes_is_refused() {
+        // Two projectors of one model were connected at the pick, so its
+        // name was not its own. The picked one is unplugged before Show.
+        let picked = display(Some("Epson"), 1920);
+        let other = display(Some("Epson"), 3840);
+        let list = [display(Some("Built-in"), 0), other];
+        let err = match_display(&list, &pick(&picked, false)).unwrap_err();
+        assert!(err.contains("isn't connected"), "{err}");
+        let err = choose_display(&list, Some(1), Some(&pick(&picked, false))).unwrap_err();
+        assert!(err.contains("isn't connected"), "{err}");
+    }
+
+    #[test]
+    fn a_windows_slot_name_never_finds_a_moved_display() {
+        // Another monitor took the slot after the picked one was unplugged.
+        let picked = display(Some(r"\\.\DISPLAY2"), 1920);
+        let other = display(Some(r"\\.\DISPLAY2"), 3840);
+        let list = [display(Some(r"\\.\DISPLAY1"), 0), other];
+        let err = match_display(&list, &pick(&picked, true)).unwrap_err();
+        assert!(err.contains("isn't connected"), "{err}");
+        assert!(!is_own_name(r"\\.\display2"));
+        assert!(is_own_name("Monitor #41001"));
     }
 
     #[test]
@@ -632,7 +739,7 @@ mod tests {
             display(Some("Epson"), 3840),
             display(Some("Epson"), 5760),
         ];
-        let err = match_display(&list, &display(Some("Epson"), 1920)).unwrap_err();
+        let err = match_display(&list, &pick(&display(Some("Epson"), 1920), true)).unwrap_err();
         assert!(err.contains("Two displays"), "{err}");
     }
 
@@ -640,14 +747,32 @@ mod tests {
     fn the_exact_display_wins_over_another_with_its_name() {
         let picked = display(Some("Epson"), 1920);
         let list = [display(Some("Epson"), 3840), picked.clone()];
-        assert_eq!(match_display(&list, &picked), Ok(1));
+        assert_eq!(match_display(&list, &pick(&picked, false)), Ok(1));
     }
 
     #[test]
     fn a_nameless_display_that_moved_is_refused() {
         let list = [display(Some("Built-in"), 0), display(None, 3840)];
-        let err = match_display(&list, &display(None, 1920)).unwrap_err();
+        let err = match_display(&list, &pick(&display(None, 1920), true)).unwrap_err();
         assert!(err.contains("isn't connected"), "{err}");
+    }
+
+    #[test]
+    fn a_pick_reads_the_flag_the_frontend_saves() {
+        let saved = serde_json::json!({
+            "name": "Epson",
+            "position": { "x": 1920, "y": 0 },
+            "size": { "width": 1920, "height": 1080 },
+            "nameUnique": true,
+        });
+        let p: Pick = serde_json::from_value(saved).unwrap();
+        assert!(p.name_unique);
+        assert_eq!(p.display, display(Some("Epson"), 1920));
+        // Settings saved before the flag was kept.
+        let old: Pick = serde_json::to_value(display(Some("Epson"), 1920))
+            .and_then(serde_json::from_value)
+            .unwrap();
+        assert!(!old.name_unique);
     }
 
     #[test]
@@ -658,7 +783,7 @@ mod tests {
         // Picked at index 1. The TV came in ahead of it since.
         let list = [laptop, tv, projector.clone()];
         assert_eq!(
-            choose_display(&list, Some(1), Some(&projector)),
+            choose_display(&list, Some(1), Some(&pick(&projector, true))),
             Ok(Some(2))
         );
     }
@@ -666,7 +791,8 @@ mod tests {
     #[test]
     fn a_named_display_that_is_gone_is_refused_not_replaced_by_its_index() {
         let list = [display(Some("Built-in"), 0), display(Some("Samsung"), 1920)];
-        let err = choose_display(&list, Some(1), Some(&display(Some("Epson"), 1920))).unwrap_err();
+        let gone = pick(&display(Some("Epson"), 1920), true);
+        let err = choose_display(&list, Some(1), Some(&gone)).unwrap_err();
         assert!(err.contains("isn't connected"), "{err}");
     }
 

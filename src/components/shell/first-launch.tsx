@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
+import { flushSync } from "react-dom"
 import {
   CheckIcon,
   ExternalLinkIcon,
@@ -190,6 +191,19 @@ function keepMic(from: HTMLElement) {
   setup.keepMic()
 }
 
+/**
+ * Switch between a key and speech on this computer. The pressed button goes
+ * away with the switch, so the switch renders at once and focus moves to the
+ * speech step's first control. Without this it drops to the page, where the
+ * next Space is Take.
+ */
+function switchSpeech(from: HTMLElement, to: "key" | "offline") {
+  const list = from.closest("ol")
+  flushSync(() => (to === "key" ? setup.useKey() : setup.useOffline()))
+  const next = list?.querySelector<HTMLElement>(NEXT)
+  if (next) keepFocus(next, from)
+}
+
 /** The chosen mic's name, or the system default's. */
 function useMicName(): string {
   const id = useSettingsStore((s) => s.audioDeviceId)
@@ -260,7 +274,7 @@ function SpeechStep() {
             Hark will use Whisper on this computer, if this copy of Hark includes it. Start
             listening checks.
           </span>
-          <Button variant="ghost" size="sm" onClick={() => setup.useKey()}>
+          <Button variant="ghost" size="sm" onClick={(e) => switchSpeech(e.currentTarget, "key")}>
             Use a key instead
           </Button>
         </p>
@@ -279,7 +293,11 @@ function SpeechStep() {
                 <ExternalLinkIcon />
                 Get a key
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => setup.useOffline()}>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={(e) => switchSpeech(e.currentTarget, "offline")}
+              >
                 No key? Try speech on this computer
               </Button>
             </div>
@@ -324,7 +342,11 @@ function ListenStep() {
             <p className="mt-3 flex flex-wrap items-center gap-x-2 text-sm text-warning">
               <span>{error}</span>
               {offline && (
-                <Button variant="ghost" size="sm" onClick={() => setup.useKey()}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={(e) => switchSpeech(e.currentTarget, "key")}
+                >
                   Use a key instead
                 </Button>
               )}

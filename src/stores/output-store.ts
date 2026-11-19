@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import { load, type Store } from "@tauri-apps/plugin-store"
 import { availableMonitors } from "@tauri-apps/api/window"
-import type { Display } from "@/lib/screens"
+import { nameIsOwn, type Display } from "@/lib/screens"
 
 /**
  * Live-output display preferences shared by the broadcast-settings Output tab
@@ -80,7 +80,7 @@ function asDisplay(v: unknown): Display | null {
   const { x, y } = d.position
   const { width, height } = d.size
   if (![x, y, width, height].every((n) => typeof n === "number")) return null
-  return { name, position: { x, y }, size: { width, height } }
+  return { name, position: { x, y }, size: { width, height }, nameUnique: d.nameUnique === true }
 }
 
 // The target monitors persist to output.json. The Program panel and stage
@@ -112,9 +112,13 @@ export async function hydrateOutput(): Promise<void> {
         const primaryIdx = monitors.findIndex((m) => m.position.x === 0 && m.position.y === 0)
         const secondaryIdx = monitors.findIndex((_, i) => i !== primaryIdx)
         if (secondaryIdx >= 0) {
+          const picked = asDisplay(monitors[secondaryIdx])
           useOutputStore.setState({
             monitorIndex: secondaryIdx,
-            monitor: asDisplay(monitors[secondaryIdx]),
+            monitor: picked && {
+              ...picked,
+              nameUnique: nameIsOwn(monitors, monitors[secondaryIdx]),
+            },
           })
         }
       }

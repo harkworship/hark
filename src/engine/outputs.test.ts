@@ -28,9 +28,18 @@ describe("output visibility", () => {
     const stop = startOutputEvents()
     replies.get("live_output_is_open")!(true)
     await flush()
+    // An open screen also says which display it was last shown on.
+    const projector = {
+      name: "Epson",
+      position: { x: 1920, y: 0 },
+      size: { width: 1920, height: 1080 },
+    }
+    replies.get("live_output_shown_on")!(projector)
+    await flush()
     stop()
 
     expect(useOutputStore.getState().outputOpen).toBe(true)
+    expect(useOutputStore.getState().shownOn.live).toEqual(projector)
   })
 
   it("keeps a hide that lands while an older refresh is out", async () => {

@@ -123,7 +123,8 @@ describe("the first run's pick of a screen", () => {
     await app.outputs.toggle("live")
     await vi.advanceTimersByTimeAsync(0)
     expect(disk.get("monitorIndex")).toBe(1)
-    expect(disk.get("monitor")).toEqual(PROJECTOR)
+    // Named after the fact, not picked, so its name never finds it elsewhere.
+    expect(disk.get("monitor")).toEqual({ ...PROJECTOR, nameUnique: false })
   })
 
   it("is replaced and saved once the operator picks a screen", async () => {
@@ -137,11 +138,15 @@ describe("the first run's pick of a screen", () => {
     await app.pickScreen("live", app.displayKey(LAPTOP))
     await vi.advanceTimersByTimeAsync(0)
     expect(disk.get("monitorIndex")).toBe(0)
-    expect(disk.get("monitor")).toEqual(LAPTOP)
+    // No other display had its name at the pick, and that is saved with it.
+    expect(disk.get("monitor")).toEqual({ ...LAPTOP, nameUnique: true })
     // Nothing was picked for the stage screen, so nothing is saved for it.
     expect(disk.has("stageMonitorIndex")).toBe(false)
 
     const next = await start()
-    expect(next.useOutputStore.getState()).toMatchObject({ monitorIndex: 0, monitor: LAPTOP })
+    expect(next.useOutputStore.getState()).toMatchObject({
+      monitorIndex: 0,
+      monitor: { ...LAPTOP, nameUnique: true },
+    })
   })
 })

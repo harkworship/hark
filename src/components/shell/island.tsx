@@ -22,6 +22,7 @@ import { retryScreen } from "@/engine/screen-watch"
 import { transcription } from "@/engine/transcription"
 import { cn } from "@/lib/utils"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -279,7 +280,11 @@ function LostPill({
   )
 }
 
-/** On air with what, off air, or blank with something held to come back. */
+/**
+ * On air with what, off air, or blank with something held to come back.
+ * After this window reloads, Program is empty while the room screen can still
+ * show the frame it had. That is not off air, so the pill says so in amber.
+ */
 function AirPill() {
   const air = useBroadcastStore((s) =>
     isOnAir(s) ? "on" : s.preBlackProgram || s.preBlackMedia || s.preBlackSlide ? "held" : "off",
@@ -291,8 +296,20 @@ function AirPill() {
     return verse?.reference ?? media?.name ?? null
   })
   const liveTitle = useScheduleStore((s) => itemLabel(s.liveItem))
+  const retained = useOutputStore(roomShowsRetained)
   const what = label ?? liveTitle
 
+  if (air === "off" && retained) {
+    return (
+      <span
+        title="Hark reloaded, and the room screen kept what was showing. Black clears it."
+        className="flex h-9 items-center gap-2 rounded-full border-2 border-warning px-3.5 text-sm font-semibold whitespace-nowrap"
+      >
+        <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
+        Still on room screen
+      </span>
+    )
+  }
   if (air === "off") {
     return (
       <span className="flex items-center gap-2 text-sm font-semibold text-text-2">

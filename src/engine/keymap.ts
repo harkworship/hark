@@ -49,10 +49,11 @@ let tabPending = false
  * The control the operator pressed is going away, such as Reset or an Undo.
  * Put focus on `to`, a control that stays, so it does not drop to the page
  * where Space is Take. If they had tabbed to the control going away, `to`
- * keeps Space and Enter as well.
+ * keeps Space and Enter as well. Pass `from` when that control has already
+ * gone and focus with it.
  */
-export function keepFocus(to: HTMLElement): void {
-  const held = tabbedTo !== null && tabbedTo === document.activeElement
+export function keepFocus(to: HTMLElement, from: Element | null = document.activeElement): void {
+  const held = tabbedTo !== null && tabbedTo === from
   to.focus()
   if (held) tabbedTo = to
 }

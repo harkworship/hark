@@ -5,11 +5,17 @@ import { listen } from "@tauri-apps/api/event"
 export type Screen = "live" | "stage"
 
 export const commands = {
-  live: { show: "show_live_output", hide: "hide_live_output", isOpen: "live_output_is_open" },
+  live: {
+    show: "show_live_output",
+    hide: "hide_live_output",
+    isOpen: "live_output_is_open",
+    shownOn: "live_output_shown_on",
+  },
   stage: {
     show: "show_stage_display",
     hide: "hide_stage_display",
     isOpen: "stage_display_is_open",
+    shownOn: "stage_display_shown_on",
   },
 } as const
 
@@ -18,6 +24,29 @@ export interface Display {
   name: string | null
   position: { x: number; y: number }
   size: { width: number; height: number }
+  /**
+   * Set on a saved pick: no other display had its name when it was picked,
+   * and the name is the display's own. Only then may the name find it after
+   * it moves. Missing in settings saved before this was kept.
+   */
+  nameUnique?: boolean
+}
+
+/** How Windows names a display output. Any monitor on that output gets it. */
+const SLOT_PREFIX = "\\\\.\\display"
+
+/**
+ * Whether a display's name belongs to it rather than to a slot. On Windows,
+ * tao names a display by its output, such as `\\.\DISPLAY2`. On Linux and
+ * macOS the name comes from the display's model, which two of a kind share.
+ */
+export function isOwnName(name: string | null): name is string {
+  return name !== null && !name.toLowerCase().startsWith(SLOT_PREFIX)
+}
+
+/** Whether `m` has a name of its own that no other display in `list` has. */
+export function nameIsOwn(list: Display[], m: Display): boolean {
+  return isOwnName(m.name) && list.filter((o) => o.name === m.name).length === 1
 }
 
 /** Where the backend put a screen window it showed. */

@@ -15,7 +15,10 @@ vi.mock("@/engine/screen-watch", async (actual) => ({
   retryScreen,
 }))
 
+import { invoke } from "@tauri-apps/api/core"
 import { island } from "@/engine/island"
+import { startOutputEvents } from "@/engine/outputs"
+import { useOutputStore } from "@/stores/output-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -78,6 +81,33 @@ describe("Island", () => {
     act(() => useBroadcastStore.setState({ program: null, preBlackProgram: verse("John 3:16") }))
     expect(host.textContent).toContain("Screens blank")
     expect(host.textContent).toMatch(/John 3:16\s+is held/)
+  })
+
+  it("says the room still shows its frame after a reload, not off air", async () => {
+    // This window reloaded while the room screen stayed up with a verse.
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "live_output_is_open"
+          ? true
+          : cmd === "get_live_output"
+            ? { verse: verse("John 3:16") }
+            : null,
+      ),
+    )
+    const stop = startOutputEvents()
+    try {
+      await act(async () => {})
+      expect(useOutputStore.getState()).toMatchObject({ outputOpen: true, retainedOnAir: true })
+      expect(host.textContent).toContain("Still on room screen")
+      expect(host.textContent).not.toContain("Off air")
+      expect(host.querySelector(".bg-live")).toBeNull()
+      act(() => useBroadcastStore.setState({ program: verse("Psalm 23:1") }))
+      expect(host.textContent).toContain("On airPsalm 23:1")
+    } finally {
+      stop()
+      vi.mocked(invoke).mockImplementation(() => Promise.resolve(null))
+      useOutputStore.setState({ outputOpen: false, retainedOnAir: false })
+    }
   })
 
   it("opens the heard card and acts on the item on screen", () => {

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
-import { useBroadcastStore } from "@/stores"
+import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import {
   commands,
@@ -76,8 +76,13 @@ async function show(screen: Screen, display?: Display, confirm = false): Promise
   }
   if (asked !== hides[screen] || placed?.hidden) return null
   // The window pulls state when it loads. Push once more so it is in sync
-  // the moment it appears.
-  if (screen === "live") useBroadcastStore.getState().syncProgramToOutput()
+  // the moment it appears. Not while Program is empty and the room keeps a
+  // frame from before a reload: placing the window must not blank it. Black
+  // or a Take clears that frame.
+  const b = useBroadcastStore.getState()
+  if (screen === "live" && (isOnAir(b) || !useOutputStore.getState().retainedOnAir)) {
+    b.syncProgramToOutput()
+  }
   setOpen(screen, true, placed?.display ?? null)
   return placed ?? null
 }
@@ -93,13 +98,20 @@ function hasContent(p: Record<string, unknown> | null): boolean {
   return !!p && (["verse", "media", "slide", "countdown"] as const).some((k) => p[k] != null)
 }
 
-/** Ask the backend which windows are showing. */
+/**
+ * Ask the backend which windows are showing, and for an open one, the display
+ * it was last shown on. After this window reloads, that is how the screen
+ * watch knows which display to watch.
+ */
 function refresh() {
   for (const screen of ["live", "stage"] as const) {
     const asked = changes[screen]
     void invoke<boolean>(commands[screen].isOpen)
-      .then((open) => {
-        if (asked === changes[screen]) apply(screen, open)
+      .then(async (open) => {
+        const on = open
+          ? await invoke<Display | null>(commands[screen].shownOn).catch(() => null)
+          : null
+        if (asked === changes[screen]) apply(screen, open, on ?? undefined)
       })
       .catch(() => {})
   }
