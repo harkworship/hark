@@ -165,6 +165,23 @@ describe("Bible panel navigation", () => {
     expect(useBroadcastStore.getState().program?.segments[0]?.text).toBe("KJV 3:16")
   })
 
+  it("keeps the heard verse in Preview when its chapter loads in a newly picked translation", async () => {
+    await hearThenPickNiv(3, 17)
+    held.chapter = 3
+    act(() => island.previewHeard())
+    await settle()
+    expect(preview()).toBe("KJV 3:17")
+
+    // Another translation while John 3 still loads. The verse on Preview was
+    // not picked in the chapter that reloads, so it stays.
+    act(() => useBibleStore.getState().setActiveTranslation(3))
+    await settle()
+    expect(preview()).toBe("KJV 3:17")
+    held.release()
+    await settle()
+    expect(preview()).toBe("KJV 3:17")
+  })
+
   it("previews the heard verse itself when it is in the chapter on screen", async () => {
     await hearThenPickNiv(1, 5)
     act(() => island.previewHeard())
