@@ -115,6 +115,27 @@ impl Drop for Reservation {
     }
 }
 
+/// Whether the mic is reported lost. Opening the capture again proves
+/// nothing, since a stream can open and deliver no frames. Only a frame
+/// reports the mic back.
+#[derive(Default)]
+struct MicWatch {
+    lost: bool,
+}
+
+impl MicWatch {
+    /// Capture failed to open, errored, or went quiet. True the first time,
+    /// when the loss should be reported.
+    fn lose(&mut self) -> bool {
+        !std::mem::replace(&mut self.lost, true)
+    }
+
+    /// A frame arrived. True when it ends a reported loss.
+    fn frame(&mut self) -> bool {
+        std::mem::replace(&mut self.lost, false)
+    }
+}
+
 /// The session a detection worker runs for: its running flag, and the id the
 /// frontend gave it at start. Every detection event carries that id.
 #[derive(Clone)]
@@ -326,7 +347,7 @@ pub async fn start_transcription(
             // and rebuild capture once the device is back.
             let device_lost = Arc::new(AtomicBool::new(false));
             let mut frame_count: u64 = 0;
-            let mut announced_lost = false;
+            let mut mic = MicWatch::default();
 
             // Outer loop: rebuild `AudioCapture` each time the device is lost and comes
             // back. It exits only when `stop_transcription` clears `fan_active`.
@@ -349,21 +370,13 @@ pub async fn start_transcription(
                     audio_tx,
                     device_lost.clone(),
                 ) {
-                    Ok(c) => {
-                        if announced_lost {
-                            log::info!("[AUDIO] Source recovered, capture rebuilt");
-                            emit_tagged(&fan_app, EVENT_AUDIO_SOURCE_RECOVERED, session, ());
-                            announced_lost = false;
-                        }
-                        c
-                    }
+                    Ok(c) => c,
                     Err(e) => {
-                        if !announced_lost {
+                        if mic.lose() {
                             log::warn!(
                                 "[AUDIO] Source unavailable: {e}. Waiting for reconnect"
                             );
                             emit_tagged(&fan_app, EVENT_AUDIO_SOURCE_LOST, session, ());
-                            announced_lost = true;
                             // Zero the level meter so the UI shows the gap.
                             let _ = fan_app.emit(
                                 EVENT_AUDIO_LEVEL,
@@ -396,13 +409,12 @@ pub async fn start_transcription(
                             device_lost.load(Ordering::SeqCst),
                             last_frame_at.elapsed()
                         );
-                        if !announced_lost {
+                        if mic.lose() {
                             emit_tagged(&fan_app, EVENT_AUDIO_SOURCE_LOST, session, ());
                             let _ = fan_app.emit(
                                 EVENT_AUDIO_LEVEL,
                                 AudioLevelPayload { rms: 0.0, peak: 0.0 },
                             );
-                            announced_lost = true;
                         }
                         break; // drop `capture`, outer loop rebuilds
                     }
@@ -411,6 +423,10 @@ pub async fn start_transcription(
                         Ok(frame) => {
                             last_frame_at = Instant::now();
                             frame_count += 1;
+                            if mic.frame() {
+                                log::info!("[AUDIO] Source recovered, frames arriving");
+                                emit_tagged(&fan_app, EVENT_AUDIO_SOURCE_RECOVERED, session, ());
+                            }
 
                             // Emit a level on every 4th frame to throttle audio_level events.
                             if frame_count % 4 == 0 {
@@ -1366,6 +1382,22 @@ mod tests {
 
     fn flags() -> (Arc<AtomicBool>, Arc<AtomicBool>) {
         (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(true)))
+    }
+
+    #[test]
+    fn mic_is_back_only_once_a_frame_arrives() {
+        let mut mic = MicWatch::default();
+        assert!(!mic.frame(), "frames before any loss report nothing");
+        assert!(mic.lose(), "the first loss is reported");
+        // Capture reopens but stays silent, then is dropped again. No new
+        // loss is reported, and nothing said the mic was back.
+        assert!(!mic.lose());
+        assert!(
+            mic.frame(),
+            "the first frame after the loss reports the mic back"
+        );
+        assert!(!mic.frame());
+        assert!(mic.lose(), "a later loss is reported again");
     }
 
     #[test]

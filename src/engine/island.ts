@@ -36,6 +36,8 @@ export interface Notice {
   title: string
   detail?: string
   action?: { label: string; run: () => void }
+  /** Shown but not read out, because its words are read out on another line. */
+  quiet?: boolean
 }
 
 /** A standing problem that stays until it is fixed, such as a lost mic. */
@@ -65,6 +67,12 @@ export interface IslandState {
   said: string
   /** The latest warning or error, which screen readers hear straight away. */
   alarm: string
+  /**
+   * The standing problem and its fix, such as a lost mic and "Mic is back".
+   * Only `setProblem` and `fixProblem` write this line, so a notice in the
+   * same turn can't clear it.
+   */
+  problemSaid: string
 }
 
 /**
@@ -108,6 +116,7 @@ const EMPTY: IslandState = {
   serviceStart: 0,
   said: "",
   alarm: "",
+  problemSaid: "",
 }
 
 let state = EMPTY
@@ -123,8 +132,9 @@ let busy: Notice[] = []
 let alarmBy: string | null = null
 /** The notice whose words were put on the status line, and those words. */
 let saidBy: { id: string; words: string } | null = null
+type LiveLine = "said" | "alarm" | "problemSaid"
 /** Words waiting to go back on a live line that was cleared to repeat them. */
-const again: Partial<Record<"said" | "alarm", ReturnType<typeof setTimeout>>> = {}
+const again: Partial<Record<LiveLine, ReturnType<typeof setTimeout>>> = {}
 /** When the heard item on screen last changed. */
 let shownAt = 0
 /** Keys the operator said "Not now" to, with when that wears off. */
@@ -280,7 +290,7 @@ function spoken(n: { title: string; detail?: string }): string {
  * so words already there are cleared and put back on the next task, as long
  * as `still` says they are wanted and nothing else took the line meanwhile.
  */
-function speak(line: "said" | "alarm", words: string, still: () => boolean): Partial<IslandState> {
+function speak(line: LiveLine, words: string, still: () => boolean): Partial<IslandState> {
   clearTimeout(again[line])
   if (state[line] !== words) return { [line]: words }
   again[line] = setTimeout(() => {
@@ -426,6 +436,10 @@ export const island = {
       clearTimeout(noticeTimer)
       timed = next
       noticeTimer = setTimeout(() => island.clearNotice(id), NOTICE_MS[next.tone])
+      if (next.quiet) {
+        showNotice({ errors })
+        return id
+      }
       if (next.tone === "warn") alarmBy = id
       else saidBy = { id, words: spoken(next) }
       const words =
@@ -477,15 +491,20 @@ export const island = {
     pausedOn = undefined
   },
 
-  /** A problem is read out on the alarm line, which a dialog doesn't hide. */
+  /**
+   * A problem is read out on its own alert line, which a dialog doesn't hide.
+   * Null takes it down quietly, as when listening stops.
+   */
   setProblem(problem: Omit<Problem, "open"> | null) {
-    if (!problem) {
-      // Its words leave the alarm line with it, unless something newer is there.
-      const said = state.problem && state.alarm === spoken(state.problem)
-      return set({ problem: null, ...(said && { alarm: "" }) })
-    }
+    if (!problem) return set({ problem: null, problemSaid: "" })
     const open = { ...problem, open: true }
-    set({ problem: open, ...speak("alarm", spoken(problem), () => state.problem === open) })
+    set({ problem: open, ...speak("problemSaid", spoken(problem), () => state.problem === open) })
+  },
+
+  /** The problem is fixed. A short notice shows `words`, and the problem's line reads them. */
+  fixProblem(words: string) {
+    island.notify({ tone: "success", title: words, quiet: true })
+    set({ problem: null, ...speak("problemSaid", words, () => state.problem === null) })
   },
 
   /** Hide the problem down to the status row, or open it again. */
@@ -504,6 +523,7 @@ export const island = {
     clearTimeout(noticeTimer)
     clearTimeout(again.said)
     clearTimeout(again.alarm)
+    clearTimeout(again.problemSaid)
     timed = null
     busy = []
     alarmBy = null

@@ -256,8 +256,7 @@ export function startTranscriptionEvents(): () => void {
     }),
     onSession("audio_source_recovered", () => {
       useAudioStore.getState().setSourceLost(false)
-      island.setProblem(null)
-      notify.success("Mic is back")
+      island.fixProblem("Mic is back")
     }),
 
     on<AudioLevel>("audio_level", (level) => useAudioStore.getState().setLevel(level)),

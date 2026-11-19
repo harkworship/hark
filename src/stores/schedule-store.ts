@@ -502,8 +502,20 @@ export const scheduleActions = {
     if (prev) scheduleActions.selectItem(prev.id)
   },
 
-  /** Send the cued item to the live program. It becomes the live item. */
+  /** Empty Preview and drop the cue behind it, so nothing can take or re-cue it. */
+  clearCue: () => {
+    useScheduleStore.getState().setCued(null, 0)
+    useBroadcastStore.getState().setPreview(null)
+  },
+
+  /**
+   * Send the cued item to the live program. It becomes the live item. With
+   * Preview empty this does nothing, so Take never airs what the operator
+   * cleared.
+   */
   commitLive: () => {
+    const bs = useBroadcastStore.getState()
+    if (!bs.preview && !bs.previewMedia && !bs.previewSlide) return
     const s = useScheduleStore.getState()
     if (s.cuedItem) {
       liveGoto(s.cuedItem, s.cuedIndex)

@@ -26,8 +26,14 @@ function chapter(n: number, translationId = 1): Verse[] {
   }))
 }
 
-/** A chapter number whose load waits until the test releases it. */
-const held = { chapter: 0, release: () => {} }
+/** A chapter number whose loads wait until the test releases them. */
+const held = {
+  chapter: 0,
+  waiting: [] as (() => void)[],
+  release() {
+    for (const resolve of held.waiting.splice(0)) resolve()
+  },
+}
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: { chapter: number; verse: number; translationId: number }) => {
@@ -35,7 +41,7 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (cmd === "get_chapter") {
       const verses = chapter(args!.chapter, args!.translationId)
       if (args!.chapter !== held.chapter) return Promise.resolve(verses)
-      return new Promise((resolve) => (held.release = () => resolve(verses)))
+      return new Promise((resolve) => held.waiting.push(() => resolve(verses)))
     }
     if (cmd === "get_verse") {
       return Promise.resolve(chapter(args!.chapter, args!.translationId)[args!.verse - 1])
@@ -57,6 +63,8 @@ import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import type { DetectionResult } from "@/types"
+import { startKeymap } from "@/engine/keymap"
+import { PreviewPanel } from "./preview-panel"
 import { SearchPanel } from "./search-panel"
 
 const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
@@ -246,4 +254,150 @@ describe("Bible panel navigation", () => {
       expect(preview()).toBe(shown)
     },
   )
+})
+
+describe("Bible panel with Preview", () => {
+  let root: Root
+
+  const preview = () => useBroadcastStore.getState().preview?.segments[0]?.text
+  const program = () => useBroadcastStore.getState().program?.segments[0]?.text
+  const verseRow = (verse: number, translationId = 1) =>
+    document.getElementById(`verse-${translationId * 10_000 + 100 + verse}`)!
+  const click = (el: Element) =>
+    act(() => {
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+    })
+  const clear = () => click(document.querySelector('[title="Clear preview"]')!)
+  const takeButton = () =>
+    [...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Take"))!
+
+  const song: Song = {
+    id: 8,
+    number: 8,
+    title: "Live Hymn",
+    collection: "SDA Hymnal",
+    hymnalSlug: "sda",
+    sections: [{ position: 0, label: "Verse 1", kind: "verse", text: "on air" }],
+  }
+
+  beforeEach(async () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    Element.prototype.scrollIntoView = () => {}
+    // The stage preview measures its box. jsdom has no ResizeObserver.
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+    held.chapter = 0
+    useBibleStore.setState({
+      activeTranslationId: 1,
+      selectedVerse: null,
+      currentChapter: [],
+      pendingNavigation: null,
+    })
+    useScheduleStore.setState({ cuedItem: null, cuedIndex: 0, liveItem: null })
+    useBroadcastStore.setState({ preview: null, program: null })
+    // A song is on air, so a Take that airs anything shows up.
+    scheduleActions.cueSong(song, 0)
+    scheduleActions.commitLive()
+    useBroadcastStore.getState().setPreview(null)
+    useScheduleStore.setState({ cuedItem: null, cuedIndex: 0 })
+    document.body.innerHTML = ""
+    root = createRoot(document.body.appendChild(document.createElement("div")))
+    await act(async () =>
+      root.render(
+        <>
+          <SearchPanel />
+          <PreviewPanel />
+        </>,
+      ),
+    )
+    await settle()
+    act(() =>
+      useBibleStore
+        .getState()
+        .setPendingNavigation({ bookNumber: 43, chapter: 1, verse: 1, cue: false }),
+    )
+    await settle()
+    click(verseRow(3))
+    expect(preview()).toBe("KJV 1:3")
+  })
+
+  afterEach(() => act(() => root.unmount()))
+
+  it("airs nothing on Take or Space after Preview is cleared", () => {
+    clear()
+    expect(preview()).toBeUndefined()
+    expect(takeButton().disabled).toBe(true)
+
+    act(() => scheduleActions.commitLive())
+    const stop = startKeymap()
+    try {
+      act(() => {
+        document.body.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            code: "Space",
+            key: " ",
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+    } finally {
+      stop()
+    }
+    expect(program()).toBe("on air")
+    expect(useScheduleStore.getState().liveItem?.kind).toBe("song")
+  })
+
+  it("keeps Preview empty when the translation changes after a clear", async () => {
+    clear()
+    act(() => useBibleStore.getState().setActiveTranslation(2))
+    await settle()
+    expect(useBibleStore.getState().selectedVerse?.text).toBe("NIV 1:3")
+    expect(preview()).toBeUndefined()
+  })
+
+  it("keeps Preview empty when it is cleared while the new translation loads", async () => {
+    held.chapter = 1
+    act(() => useBibleStore.getState().setActiveTranslation(2))
+    await settle()
+    clear()
+    act(() => scheduleActions.commitLive())
+    expect(program()).toBe("on air")
+
+    held.release()
+    await settle()
+    expect(useBibleStore.getState().selectedVerse?.text).toBe("NIV 1:3")
+    expect(preview()).toBeUndefined()
+  })
+
+  it("previews a verse clicked while the new translation loads in that translation", async () => {
+    held.chapter = 1
+    act(() => useBibleStore.getState().setActiveTranslation(2))
+    await settle()
+    click(verseRow(4))
+    expect(preview()).toBe("KJV 1:4")
+
+    held.release()
+    await settle()
+    expect(useBibleStore.getState().selectedVerse?.text).toBe("NIV 1:4")
+    expect(preview()).toBe("NIV 1:4")
+  })
+
+  it("leaves the panel's cue alone when a verse it did not cue changes translation", async () => {
+    act(() =>
+      useBibleStore
+        .getState()
+        .setPendingNavigation({ bookNumber: 43, chapter: 3, verse: 16, cue: false }),
+    )
+    await settle()
+    expect(useBibleStore.getState().selectedVerse?.text).toBe("KJV 3:16")
+
+    act(() => useBibleStore.getState().setActiveTranslation(2))
+    await settle()
+    expect(useBibleStore.getState().selectedVerse?.text).toBe("NIV 3:16")
+    expect(preview()).toBe("KJV 1:3")
+  })
 })

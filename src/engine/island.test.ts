@@ -451,19 +451,43 @@ describe("problem", () => {
     expect(island.get().problem).toBeNull()
   })
 
-  it("reads a lost mic out on the alarm line, and again if it is lost again", () => {
+  it("reads a lost mic out on its own line, and again if it is lost again", () => {
     const lost = { title: "Hark can't hear the sermon", detail: "Check the mic cable." }
     island.setProblem(lost)
-    expect(island.get().alarm).toBe("Hark can't hear the sermon. Check the mic cable.")
+    expect(island.get().problemSaid).toBe("Hark can't hear the sermon. Check the mic cable.")
     island.setProblem(null)
-    expect(island.get().alarm).toBe("")
+    expect(island.get().problemSaid).toBe("")
     island.setProblem(lost)
-    expect(island.get().alarm).toBe("Hark can't hear the sermon. Check the mic cable.")
+    expect(island.get().problemSaid).toBe("Hark can't hear the sermon. Check the mic cable.")
     // Lost again while the first is still up: cleared, then read again.
     island.setProblem(lost)
-    expect(island.get().alarm).toBe("")
+    expect(island.get().problemSaid).toBe("")
     vi.advanceTimersByTime(0)
-    expect(island.get().alarm).toBe("Hark can't hear the sermon. Check the mic cable.")
+    expect(island.get().problemSaid).toBe("Hark can't hear the sermon. Check the mic cable.")
+  })
+
+  it("keeps a lost mic and its fix on their line when other notices land in the same turn", () => {
+    const lost = { title: "Hark can't hear the sermon", detail: "Check the mic cable." }
+    island.setProblem(lost)
+    island.notify({ tone: "info", title: "Saved" })
+    const busy = island.notify({ tone: "busy", title: "Importing" })
+    island.clearNotice(busy)
+    expect(island.get().problem?.open).toBe(true)
+    expect(island.get().problemSaid).toBe("Hark can't hear the sermon. Check the mic cable.")
+
+    island.fixProblem("Mic is back")
+    island.notify({ tone: "info", title: "Saved again" })
+    expect(island.get().problem).toBeNull()
+    expect(island.get().problemSaid).toBe("Mic is back")
+    // The fix shows as a notice, but is read out once, on the problem's line.
+    expect(island.get().notice?.title).toBe("Saved again")
+    vi.advanceTimersByTime(4000)
+    island.fixProblem("Mic is back")
+    expect(island.get().notice?.title).toBe("Mic is back")
+    expect(island.get().said).toBe("")
+    expect(island.get().problemSaid).toBe("")
+    vi.advanceTimersByTime(0)
+    expect(island.get().problemSaid).toBe("Mic is back")
   })
 })
 

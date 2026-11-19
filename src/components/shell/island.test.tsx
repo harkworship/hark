@@ -12,6 +12,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { HEARD_MS, island, SETTLE_MS, type Heard } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { startTranscriptionEvents, transcription } from "@/engine/transcription"
+import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions } from "@/stores/schedule-store"
@@ -155,6 +156,46 @@ describe("Island", () => {
     stop()
     await act(() => transcription.stop())
     vi.mocked(listen).mockImplementation(() => Promise.resolve(() => {}))
+  })
+
+  it("says Connecting when the provider connects before the start reply lands", async () => {
+    const handlers = new Map<string, (e: { payload: unknown }) => void>()
+    vi.mocked(listen).mockImplementation((event, handler) => {
+      handlers.set(event, handler as (e: { payload: unknown }) => void)
+      return Promise.resolve(() => {})
+    })
+    let reply = () => {}
+    vi.mocked(invoke).mockImplementation((cmd) =>
+      cmd === "start_transcription"
+        ? new Promise((resolve) => (reply = () => resolve(null)))
+        : Promise.resolve(null),
+    )
+    const stop = startTranscriptionEvents()
+    try {
+      act(() =>
+        useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" }),
+      )
+      await act(async () => button("Start listening")!.click())
+      expect(text()).toContain("Connecting…")
+
+      // Whisper's connected event beats the start reply to the webview.
+      act(() =>
+        handlers.get("stt_connected")!({
+          payload: { session: transcription.session(), data: null },
+        }),
+      )
+      expect(text()).toContain("Connecting…")
+      expect(button("Start listening")).toBeUndefined()
+
+      await act(async () => reply())
+      expect(text()).toContain("Listening")
+      expect(text()).not.toContain("Connecting…")
+    } finally {
+      stop()
+      await act(() => transcription.stop())
+      vi.mocked(listen).mockImplementation(() => Promise.resolve(() => {}))
+      vi.mocked(invoke).mockImplementation(() => Promise.resolve(null))
+    }
   })
 
   it("says Reconnecting, not Listening, while the speech provider is down", () => {
@@ -564,15 +605,36 @@ describe("Island", () => {
     expect(page().querySelector('[role="status"]')!.getAttribute("aria-live")).toBe("polite")
     act(() => island.notify({ tone: "error", title: "Could not save", detail: "Disk full" }))
     expect(alert.textContent).toBe("Could not save. Disk full")
-    expect(page().querySelectorAll('[role="alert"]')).toHaveLength(1)
+    expect(alerts().filter((a) => a === "Could not save. Disk full")).toHaveLength(1)
   })
 
-  it("reads a lost mic out from the alarm line, once", () => {
-    const alert = page().querySelector('[data-slot="island"] [role="alert"]')!
-    act(() => island.setProblem({ title: "Hark can't hear the sermon", detail: "Nothing heard." }))
+  /** The words on each of the island's alert lines. */
+  const alerts = () =>
+    [...page().querySelectorAll('[data-slot="island"] [role="alert"]')].map((a) => a.textContent)
+
+  it("reads a lost mic out once, and keeps it there when a notice lands in the same turn", () => {
+    act(() => {
+      island.setProblem({ title: "Hark can't hear the sermon", detail: "Nothing heard." })
+      island.notify({ tone: "info", title: "Saved" })
+      island.notify({ tone: "busy", title: "Importing" })
+    })
     expect(text()).toContain("Hark can't hear the sermon")
-    expect(alert.textContent).toBe("Hark can't hear the sermon. Nothing heard.")
-    expect(page().querySelectorAll('[role="alert"]')).toHaveLength(1)
+    expect(alerts().filter((a) => a === "Hark can't hear the sermon. Nothing heard.")).toHaveLength(
+      1,
+    )
+    expect(page().querySelectorAll('[role="alert"]')).toHaveLength(2)
+  })
+
+  it("reads the mic coming back once, even with a notice in the same turn", () => {
+    act(() => island.setProblem({ title: "Hark can't hear the sermon", detail: "Nothing heard." }))
+    act(() => {
+      island.fixProblem("Mic is back")
+      island.notify({ tone: "info", title: "Saved" })
+    })
+    expect(text()).not.toContain("Hark can't hear the sermon")
+    expect(alerts()).toContain("Mic is back")
+    const status = page().querySelector('[data-slot="island"] [role="status"]')!
+    expect(status.textContent).toBe("Saved")
   })
 
   it("drains the countdown bar from the time left, even after the card mounts again", () => {
@@ -635,9 +697,11 @@ describe("Island", () => {
       // Its buttons are in the dialog, inside the focus trap.
       const dismiss = slot.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]')!
       expect(dismiss.className).not.toContain("hidden")
-      // Only the island's alert line speaks.
+      // Only the island's alert lines speak, and the error is on one of them.
       expect(slot.querySelector("[aria-live],[role=alert],[role=status]")).toBeNull()
-      expect(page().querySelectorAll('[role="alert"]')).toHaveLength(1)
+      const lines = [...page().querySelectorAll('[role="alert"]')]
+      expect(lines.every((a) => a.closest('[data-slot="island"]'))).toBe(true)
+      expect(lines.filter((a) => a.textContent === "Could not start transcription")).toHaveLength(1)
 
       act(() => dismiss.click())
       expect(content.querySelector('[data-slot="dialog-notices"]')).toBeNull()

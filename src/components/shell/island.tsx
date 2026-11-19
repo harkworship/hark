@@ -79,6 +79,7 @@ function IslandBody() {
   const hasNotice = useIsland((s) => s.errors.length > 0 || s.notice !== null)
   const said = useIsland((s) => s.said)
   const alarm = useIsland((s) => s.alarm)
+  const problemSaid = useIsland((s) => s.problemSaid)
   const open = hasHeard || problemOpen || hasNotice
 
   // The status row stays put. The dark card behind it widens and grows down
@@ -93,14 +94,18 @@ function IslandBody() {
         ROW_WIDTH,
       )}
     >
-      {/* Screen readers hear the island through these two lines. They are
-          always there, and the explicit aria-live keeps them readable while a
-          dialog hides the rest of the page from screen readers. */}
+      {/* Screen readers hear the island through these lines. They are always
+          there, and the explicit aria-live keeps them readable while a dialog
+          hides the rest of the page from screen readers. The last one is the
+          standing problem's own, so a notice can't clear it. */}
       <p role="status" aria-live="polite" className="sr-only">
         {said}
       </p>
       <p role="alert" aria-live="assertive" className="sr-only">
         {alarm}
+      </p>
+      <p role="alert" aria-live="assertive" data-slot="problem-alert" className="sr-only">
+        {problemSaid}
       </p>
       <div
         ref={keepFocusHome}
@@ -223,6 +228,9 @@ function Hearing() {
   // meter, so hide it: nothing is being heard. Until the provider reports it
   // is connected, the start reply alone does not make it Listening.
   const dropped = listening && (status === "disconnected" || status === "error")
+  // Whisper can report it is connected before the start reply lands. Only a
+  // start in flight is connected without listening, so it still says Connecting.
+  const connecting = status === "connecting" || (status === "connected" && !listening)
 
   return (
     <span className="flex items-center gap-2.5 border-r border-hairline pr-3">
@@ -231,11 +239,11 @@ function Hearing() {
           <AlertCircleIcon className="size-4" aria-hidden />
           Reconnecting…
         </span>
-      ) : listening || status === "connecting" ? (
+      ) : listening || connecting ? (
         <>
           <LevelMeter tone="hear" bars={10} className="items-center" />
           <span className="text-sm font-semibold whitespace-nowrap">
-            {status === "connecting" ? "Connecting…" : "Listening"}
+            {connecting ? "Connecting…" : "Listening"}
           </span>
         </>
       ) : (
