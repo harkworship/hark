@@ -395,25 +395,26 @@ static BOOT_CLEANUP: AtomicBool = AtomicBool::new(false);
 /// Remove render folders for decks that are no longer in the library. Every
 /// boot calls this. `keep_ids` is the decks to keep, or null when the boot
 /// cannot tell which folders are unused. Only the first call in this process
-/// removes anything.
+/// removes anything. Returns true for that first call: its window read the
+/// saved files from disk, so it knows what they name.
 #[tauri::command]
-pub fn cleanup_pptx(app: AppHandle, keep_ids: Option<Vec<String>>) -> Result<(), String> {
+pub fn cleanup_pptx(app: AppHandle, keep_ids: Option<Vec<String>>) -> Result<bool, String> {
     cleanup_once(&BOOT_CLEANUP, keep_ids, || pptx_root(&app))
 }
 
 /// Remove the folders in `root` outside `keep_ids`, unless `done` says an
 /// earlier boot already came here. The first call sets `done` even when it
-/// removes nothing.
+/// removes nothing. Returns whether this was the first call.
 fn cleanup_once(
     done: &AtomicBool,
     keep_ids: Option<Vec<String>>,
     root: impl FnOnce() -> Result<PathBuf, String>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if done.swap(true, Ordering::SeqCst) {
-        return Ok(());
+        return Ok(false);
     }
     let Some(keep_ids) = keep_ids else {
-        return Ok(());
+        return Ok(true);
     };
     let root = root()?;
     let keep: HashSet<String> = keep_ids.into_iter().collect();
@@ -426,7 +427,7 @@ fn cleanup_once(
             }
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Delete deck `id` in `root` under its lock, so a running render finishes first.
@@ -1178,7 +1179,7 @@ mod tests {
         let root = root_with_decks();
         let done = AtomicBool::new(false);
 
-        cleanup_once(&done, Some(vec!["a".to_string()]), || Ok(root.clone())).unwrap();
+        assert!(cleanup_once(&done, Some(vec!["a".to_string()]), || Ok(root.clone())).unwrap());
 
         assert!(root.join("a").exists());
         assert!(!root.join("b").exists());
@@ -1192,7 +1193,8 @@ mod tests {
         let done = AtomicBool::new(false);
         cleanup_once(&done, Some(vec!["a".to_string(), "b".to_string()]), || Ok(root.clone())).unwrap();
 
-        cleanup_once(&done, Some(vec!["a".to_string()]), || Ok(root.clone())).unwrap();
+        // It says so, and the frontend keeps every render it cannot place.
+        assert!(!cleanup_once(&done, Some(vec!["a".to_string()]), || Ok(root.clone())).unwrap());
 
         assert!(root.join("a").exists());
         assert!(root.join("b").exists());
@@ -1204,9 +1206,10 @@ mod tests {
     fn a_first_boot_that_keeps_everything_stops_later_boots_too() {
         let root = root_with_decks();
         let done = AtomicBool::new(false);
-        cleanup_once(&done, None, || Ok(root.clone())).unwrap();
+        // It still read the files that loaded, so it says it was first.
+        assert!(cleanup_once(&done, None, || Ok(root.clone())).unwrap());
 
-        cleanup_once(&done, Some(Vec::new()), || Ok(root.clone())).unwrap();
+        assert!(!cleanup_once(&done, Some(Vec::new()), || Ok(root.clone())).unwrap());
 
         assert!(root.join("a").exists());
         assert!(root.join("b").exists());

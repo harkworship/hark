@@ -22,6 +22,7 @@ import type {
 } from "@/types"
 import { SLIDE_W, SLIDE_H } from "@/types/presentation"
 import { setNestedValue } from "@/lib/nested"
+import { scheduleFileRead } from "@/stores/schedule-store"
 import { flattenParagraphs, stripRunProp, RUN_STYLE_KEYS, type RunStyleKey } from "@/lib/rich-text"
 import { SAMPLE_PRESENTATION } from "@/lib/sample-presentation"
 import { BUILTIN_PRESENTATION_THEMES } from "@/lib/builtin-presentation-themes"
@@ -901,11 +902,12 @@ let heldItems: Presentation[] | null = null
 /** Whether the library file held a list of decks when it loaded. */
 let fileHadItems = false
 /**
- * Whether a save in this window wrote the library file. Until one does, the
- * file may not hold `savedItems`: a reloaded window loads the store plugin's
- * copy in memory, which a failed save never wrote.
+ * Whether `savedItems` is what the library file holds. It is once a save in
+ * this window wrote the file, or when this window is the first of the process
+ * and so read the file from disk. A reloaded window loads the store plugin's
+ * copy in memory instead, which a failed save never wrote.
  */
-let libWritten = false
+let libKnown = false
 let themePending: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 500
 
@@ -1009,7 +1011,7 @@ async function persistItems(items: Presentation[]): Promise<boolean> {
     })
     await store.save()
     savedItems = items
-    libWritten = true
+    libKnown = true
     saved = true
   })
   return saved
@@ -1030,11 +1032,11 @@ export function saveLibraryNow(): Promise<boolean> {
 
 /**
  * The slide paths for PowerPoint deck `id` that the library file holds, or
- * may yet hold once a save that started lands. Null until a save in this
- * window wrote the file, since what it holds is not known before.
+ * may yet hold once a save that started lands. Null while what the file
+ * holds is not known, as in a reloaded window before a save.
  */
 export function savedSlidePaths(id: string): string[] | null {
-  if (!libWritten) return null
+  if (!libKnown) return null
   return [savedItems, heldItems].flatMap((items) => {
     const deck = items?.find((p) => p.id === id)
     return deck?.source?.kind === "pptx" ? deck.source.slidePaths : []
@@ -1062,7 +1064,8 @@ export function afterDeckCleanup(): Promise<void> {
  * first boot of the process. A reloaded window reads the store plugin's copy
  * in memory, which can differ from the file after a failed save. A boot that
  * cannot tell which folders are unused passes null and still counts as that
- * first boot.
+ * first boot. Rust says whether this was the first boot. If it was, this
+ * window read both files from disk, so a re-render knows what they name.
  */
 export function cleanupRenderedDecks(schedule: readonly ScheduleItem[] | null): Promise<void> {
   deckCleanup = removeUnusedDecks(schedule)
@@ -1086,7 +1089,10 @@ async function removeUnusedDecks(schedule: readonly ScheduleItem[] | null): Prom
     }
   }
   try {
-    await invoke("cleanup_pptx", { keepIds })
+    if ((await invoke<boolean>("cleanup_pptx", { keepIds })) === true) {
+      if (savedItems !== null) libKnown = true
+      scheduleFileRead()
+    }
   } catch {
     // Folders that stay are removed at a later boot.
   }

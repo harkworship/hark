@@ -661,11 +661,12 @@ let savedItems: ScheduleItem[] | null = null
  */
 let heldItems: ScheduleItem[] | null = null
 /**
- * Whether a save in this window wrote the schedule file. Until one does, the
- * file may not hold `savedItems`: a reloaded window loads the store plugin's
- * copy in memory, which a failed save never wrote.
+ * Whether `savedItems` is what the schedule file holds. It is once a save in
+ * this window wrote the file, or when this window is the first of the process
+ * and so read the file from disk. A reloaded window loads the store plugin's
+ * copy in memory instead, which a failed save never wrote.
  */
-let fileWritten = false
+let fileKnown = false
 const SAVE_DEBOUNCE_MS = 500
 
 async function getScheduleStore(): Promise<Store> {
@@ -777,7 +778,7 @@ async function persistSchedule(items: ScheduleItem[]): Promise<boolean> {
     })
     await store.save()
     savedItems = items
-    fileWritten = true
+    fileKnown = true
     saved = true
   })
   return saved
@@ -803,9 +804,17 @@ export function savedScheduleItems(): readonly ScheduleItem[] {
 
 /**
  * The items the schedule file holds, or may yet hold, as `savedScheduleItems`.
- * Null until a save in this window wrote the file, since what it holds is not
- * known before.
+ * Null while what the file holds is not known, as in a reloaded window before
+ * a save.
  */
 export function writtenScheduleItems(): readonly ScheduleItem[] | null {
-  return fileWritten ? savedScheduleItems() : null
+  return fileKnown ? savedScheduleItems() : null
+}
+
+/**
+ * Called when this window is the first of the process. It read the schedule
+ * file from disk, so the file holds what loaded, unless it did not load.
+ */
+export function scheduleFileRead(): void {
+  if (savedItems !== null) fileKnown = true
 }

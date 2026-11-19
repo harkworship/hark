@@ -72,9 +72,13 @@ function savedDeck(folder: string): Presentation {
   }
 }
 
+/** What `cleanup_pptx` answers: whether it is the first call of the process. */
+let firstCleanup = false
+
 /** `rerender_pptx` writes `folder`, or fails like a stopped export. */
 function renderTo(folder: string | null) {
   invokeMock.mockImplementation(async (cmd: string) => {
+    if (cmd === "cleanup_pptx") return firstCleanup
     if (cmd !== "rerender_pptx") return undefined
     if (folder === null) throw "PowerPoint export failed"
     return {
@@ -98,6 +102,22 @@ async function boot() {
   return { refresh: refreshRenderedDeck, ...presentations, ...schedules }
 }
 
+/**
+ * Start Hark through startup. A new process reads both files from disk, and
+ * its first cleanup says so. A reloaded window reads the plugin's copy.
+ */
+async function start(newProcess: boolean) {
+  vi.resetModules()
+  if (newProcess) for (const f of [library, schedule]) f.cache = { ...f.disk }
+  firstCleanup = newProcess
+  const { loadSavedData } = await import("@/lib/startup")
+  await loadSavedData()
+  const presentations = await import("@/stores/presentation-store")
+  await presentations.afterDeckCleanup()
+  const { refreshRenderedDeck } = await import("./use-presentations")
+  return { refresh: refreshRenderedDeck }
+}
+
 const keeps = () =>
   invokeMock.mock.calls
     .filter(([cmd]) => cmd === "rerender_pptx")
@@ -109,6 +129,7 @@ const survives = (keep: string[] | null, name: string) => keep === null || keep.
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {})
   invokeMock.mockReset()
+  renderTo(null)
   for (const f of [library, schedule]) {
     f.readOnly = false
     f.cache = {}
@@ -220,5 +241,57 @@ describe("a re-render after the window reloads", () => {
 
     // Both files name r2 now, so r1 can go.
     expect(keeps().at(-1)).toEqual(["r2"])
+  })
+})
+
+// Each start imports every store fresh, which is slow on a busy machine.
+describe("a re-render in a new session", { timeout: 30_000 }, () => {
+  it("drops a render the files no longer name after a clean restart", async () => {
+    const first = await start(true)
+    renderTo("r2")
+    await first.refresh("deck")
+    expect(keeps().at(-1)).toEqual(["r1"])
+    expect((library.disk.items as Presentation[])[0].source).toMatchObject({
+      slidePaths: frames("r2"),
+    })
+
+    const second = await start(true)
+    renderTo("r3")
+    await second.refresh("deck")
+
+    // Both files name r2 now, so r1 goes.
+    expect(keeps().at(-1)).toEqual(["r2"])
+  })
+
+  it("keeps what a read-only library file names in that session", async () => {
+    library.readOnly = true
+    const hark = await start(true)
+    renderTo("r2")
+    await hark.refresh("deck")
+    renderTo("r3")
+    await hark.refresh("deck")
+
+    expect(survives(keeps().at(-1)!, "r1")).toBe(true)
+  })
+
+  it("keeps every render when the schedule file did not load", async () => {
+    schedule.disk = { items: "not a list" }
+    const hark = await start(true)
+    renderTo("r2")
+    await hark.refresh("deck")
+
+    expect(keeps().at(-1)).toBeNull()
+  })
+
+  it("still keeps every render in a reloaded window", async () => {
+    const first = await start(true)
+    renderTo("r2")
+    await first.refresh("deck")
+
+    const second = await start(false)
+    renderTo("r3")
+    await second.refresh("deck")
+
+    expect(keeps().at(-1)).toBeNull()
   })
 })
