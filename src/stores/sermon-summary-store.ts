@@ -20,6 +20,8 @@ interface SermonSummaryState {
   /** Final-transcript word count at the last successful refresh. */
   wordCountAtLastRun: number
   errorMessage: string | null
+  /** Epoch ms of the last failed rewrite, null since a success or a new sermon. */
+  failedAt: number | null
   /**
    * Stable deck id for "Present". Generated once per app session, so
    * re-presenting updates the same schedule item instead of adding another.
@@ -35,7 +37,7 @@ interface SermonSummaryState {
   setEnabled: (enabled: boolean) => void
   setStatus: (status: SummaryStatus) => void
   applyResult: (text: string, paragraphs: string[], wordCount: number, now: number) => void
-  setError: (message: string) => void
+  setError: (message: string, now?: number) => void
   /** Start a new sermon, whose transcript begins at segment `firstSegment`. */
   reset: (firstSegment?: number) => void
   /**
@@ -188,6 +190,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
   lastUpdatedAt: null,
   wordCountAtLastRun: 0,
   errorMessage: null,
+  failedAt: null,
   presentationId: initialPresentationId,
   generation: 0,
   revision: 0,
@@ -207,9 +210,11 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       lastUpdatedAt,
       status: "idle",
       errorMessage: null,
+      failedAt: null,
     })
   },
-  setError: (errorMessage) => set({ status: "error", errorMessage }),
+  setError: (errorMessage, failedAt = Date.now()) =>
+    set({ status: "error", errorMessage, failedAt }),
   reset: (firstSegment = 0) =>
     set((state) => ({
       firstSegment,
@@ -221,6 +226,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       lastUpdatedAt: null,
       wordCountAtLastRun: 0,
       errorMessage: null,
+      failedAt: null,
       // Preserve enabled and presentationId
       enabled: state.enabled,
       presentationId: state.presentationId,
@@ -279,14 +285,17 @@ export const REFRESH_MIN_INTERVAL_MS = 60_000
  * Should the rolling loop call the summarizer now? It is pure so the cadence
  * rules can be unit tested. At most one call is in flight, there must be enough
  * new material, and enough time must have passed since the last run. The first
- * run skips the clock and only the word count decides.
+ * run skips the clock and only the word count decides. After a failure it
+ * waits as long again before it tries by itself, so a bad key or no network
+ * is not retried on every poll. Try again does not wait.
  */
 export function shouldRefresh(
-  s: Pick<SermonSummaryState, "status" | "lastUpdatedAt" | "wordCountAtLastRun">,
+  s: Pick<SermonSummaryState, "status" | "lastUpdatedAt" | "wordCountAtLastRun" | "failedAt">,
   now: number,
   finalWordCount: number,
 ): boolean {
   if (s.status === "updating") return false
+  if (s.failedAt !== null && now - s.failedAt < REFRESH_MIN_INTERVAL_MS) return false
   if (finalWordCount - s.wordCountAtLastRun < REFRESH_MIN_NEW_WORDS) return false
   if (s.lastUpdatedAt !== null && now - s.lastUpdatedAt < REFRESH_MIN_INTERVAL_MS) return false
   return true

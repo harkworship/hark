@@ -10,13 +10,27 @@ import { island } from "./island"
 import { notify } from "./notify"
 import { startSermonLoop } from "./sermon"
 import { sermonTimer, subscribeSermonClock } from "./sermon-timer"
+import { startTranscriptionEvents, transcription } from "./transcription"
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
+const { handlers } = vi.hoisted(() => ({
+  handlers: new Map<string, (e: { payload: unknown }) => void>(),
+}))
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (event: string, handler: (e: { payload: unknown }) => void) => {
+    handlers.set(event, handler)
+    return Promise.resolve(() => void handlers.delete(event))
+  },
+}))
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }))
 vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile: vi.fn() }))
 
 const MIN = 60_000
 let stop: () => void
+let stopEvents: () => void
+
+/** The backend sends an event, as the speech provider does. */
+const emit = (event: string, payload: unknown = null) => handlers.get(event)!({ payload })
 
 beforeEach(() => {
   vi.useFakeTimers({ now: 0 })
@@ -31,10 +45,12 @@ beforeEach(() => {
   })
   useAudioStore.setState({ sourceLost: false })
   stop = startSermonLoop()
+  stopEvents = startTranscriptionEvents()
 })
 
 afterEach(() => {
   stop()
+  stopEvents()
   useSermonSummaryStore.setState({ enabled: false })
   useTranscriptStore.setState({ isTranscribing: false })
   vi.useRealTimers()
@@ -153,7 +169,7 @@ describe("sermon timer", () => {
   it("stops a dropped count where the drop began once ten minutes pass, then resumes it", () => {
     sermonOn(true)
     vi.advanceTimersByTime(20 * MIN)
-    useTranscriptStore.setState({ connectionStatus: "error" })
+    emit("stt_disconnected")
     vi.advanceTimersByTime(10 * MIN)
     expect(isRunning(sermonTimer.get())).toBe(false)
     expect(time()).toBe(20 * MIN)
@@ -161,6 +177,127 @@ describe("sermon timer", () => {
     // Still the same sermon: listening never stopped. The count resumes.
     useTranscriptStore.setState({ connectionStatus: "connected" })
     vi.advanceTimersByTime(MIN)
+    expect(time()).toBe(21 * MIN)
+  })
+
+  it("keeps counting after a provider error while the words keep coming", () => {
+    sermonOn(true)
+    vi.advanceTimersByTime(20 * MIN)
+    // Deepgram fell back to REST, or Whisper had one bad pass. No new
+    // "connected" comes, but listening carries on.
+    emit("stt_error", "Hybrid mode")
+    expect(useTranscriptStore.getState().connectionStatus).toBe("error")
+    for (let i = 0; i < 15; i++) {
+      vi.advanceTimersByTime(MIN)
+      emit("transcript_final", { text: "and so we go on", is_final: true, confidence: 1 })
+    }
+    expect(isRunning(sermonTimer.get())).toBe(true)
+    expect(time()).toBe(35 * MIN)
+  })
+
+  it("pauses at once when the operator stops listening with Sermon on", async () => {
+    useSermonSummaryStore.setState({ enabled: true })
+    await transcription.start()
+    emit("stt_connected")
+    vi.advanceTimersByTime(20 * MIN)
+    await transcription.stop()
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(20 * MIN)
+    vi.advanceTimersByTime(5 * MIN)
+    expect(time()).toBe(20 * MIN)
+
+    // Listening again within ten minutes carries on the same count.
+    await transcription.start()
+    emit("stt_connected")
+    vi.advanceTimersByTime(MIN)
+    expect(time()).toBe(21 * MIN)
+  })
+
+  it("keeps the ten minute rule when the provider ends listening, not the operator", async () => {
+    useSermonSummaryStore.setState({ enabled: true })
+    await transcription.start()
+    emit("stt_connected")
+    vi.advanceTimersByTime(20 * MIN)
+    emit("stt_ended", "The connection closed")
+    vi.advanceTimersByTime(5 * MIN)
+    expect(isRunning(sermonTimer.get())).toBe(true)
+    expect(time()).toBe(25 * MIN)
+    vi.advanceTimersByTime(5 * MIN)
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(20 * MIN)
+  })
+
+  it("counts the gap when listening restarts for a new mic", async () => {
+    useSermonSummaryStore.setState({ enabled: true })
+    await transcription.start()
+    emit("stt_connected")
+    vi.advanceTimersByTime(20 * MIN)
+    await transcription.stopToRestart()
+    vi.advanceTimersByTime(2_000)
+    await transcription.start()
+    emit("stt_connected")
+    vi.advanceTimersByTime(MIN)
+    expect(time()).toBe(21 * MIN + 2_000)
+  })
+
+  it("gives the clock back to Sermon on Undo of a Reset, so Sermon off pauses it", () => {
+    sermonOn(true)
+    vi.advanceTimersByTime(20 * MIN)
+    const was = sermonTimer.reset()
+    sermonTimer.restore(was)
+    vi.advanceTimersByTime(10 * MIN)
+    sermonOn(false)
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    vi.advanceTimersByTime(30 * MIN)
+    expect(time()).toBe(30 * MIN)
+  })
+
+  it("catches up on Undo with a Sermon off or a drop that came while reset", () => {
+    sermonOn(true)
+    vi.advanceTimersByTime(20 * MIN)
+    let was = sermonTimer.reset()
+    vi.advanceTimersByTime(MIN)
+    sermonOn(false)
+    vi.advanceTimersByTime(MIN)
+    sermonTimer.restore(was)
+    // Paused where Sermon went off.
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(21 * MIN)
+
+    sermonOn(true)
+    vi.advanceTimersByTime(MIN)
+    was = sermonTimer.reset()
+    emit("stt_disconnected")
+    vi.advanceTimersByTime(MIN)
+    sermonTimer.restore(was)
+    expect(isRunning(sermonTimer.get())).toBe(true)
+    // Nothing back ten minutes after the drop: the count stops where it began.
+    vi.advanceTimersByTime(9 * MIN)
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(22 * MIN)
+  })
+
+  it("stops a count at once on Undo when its drop ran out while it was reset", () => {
+    sermonOn(true)
+    vi.advanceTimersByTime(20 * MIN)
+    const was = sermonTimer.reset()
+    emit("stt_disconnected")
+    vi.advanceTimersByTime(12 * MIN)
+    sermonTimer.restore(was)
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    expect(time()).toBe(20 * MIN)
+  })
+
+  it("resumes a paused count on Undo when Sermon came back on while it was reset", () => {
+    sermonOn(true)
+    vi.advanceTimersByTime(20 * MIN)
+    sermonOn(false)
+    const was = sermonTimer.reset()
+    vi.advanceTimersByTime(MIN)
+    sermonOn(true)
+    vi.advanceTimersByTime(MIN)
+    sermonTimer.restore(was)
+    expect(isRunning(sermonTimer.get())).toBe(true)
     expect(time()).toBe(21 * MIN)
   })
 
@@ -409,8 +546,7 @@ describe("sermon timer", () => {
   it("puts a reset clock back on Undo, still running", () => {
     sermonTimer.start()
     vi.advanceTimersByTime(5 * MIN)
-    const was = sermonTimer.get()
-    sermonTimer.reset()
+    const was = sermonTimer.reset()
     vi.advanceTimersByTime(MIN)
     sermonTimer.restore(was)
     expect(time()).toBe(6 * MIN)

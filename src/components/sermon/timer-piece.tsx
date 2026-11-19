@@ -82,8 +82,7 @@ const RESET_ID = "sermon-timer-reset"
  * count starts, Undo would throw it away, so it goes.
  */
 function resetTimer() {
-  const was = sermonTimer.get()
-  sermonTimer.reset()
+  const was = sermonTimer.reset()
   focusTimer()
   notify.info("Sermon timer reset", {
     id: RESET_ID,

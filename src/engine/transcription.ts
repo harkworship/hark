@@ -28,6 +28,9 @@ let session = 0
 /** The session the mic test started, which only shows words. */
 let testSession: number | null = null
 
+/** The operator stopped listening. A drop or a restart for a new mic is not their stop. */
+let byHand = false
+
 export const transcription = {
   /**
    * The current session. Work that waits on the backend checks it afterwards:
@@ -51,21 +54,32 @@ export const transcription = {
   /** Start listening for Test mic only. See `testOnly`. */
   startTest: (): Promise<void> => begin(true),
 
-  async stop(): Promise<void> {
-    const transcript = useTranscriptStore.getState()
-    session++
-    try {
-      await invoke("stop_transcription")
-    } catch (e) {
-      if (String(e) !== NOT_RUNNING_ERROR) {
-        notify.error("Could not stop transcription", { detail: String(e) })
-      }
+  /** The operator's stop. Takes no arguments, so it can be a click handler. */
+  stop: (): Promise<void> => halt(true),
+
+  /** Stop so listening can start again at once, as for a new mic. */
+  stopToRestart: (): Promise<void> => halt(false),
+
+  /** Listening last ended with the operator's stop, not a drop or a restart. */
+  stoppedByHand: () => byHand,
+}
+
+/** Stop listening. `hand` says whether it is the operator's stop. */
+async function halt(hand: boolean): Promise<void> {
+  const transcript = useTranscriptStore.getState()
+  session++
+  byHand = hand
+  try {
+    await invoke("stop_transcription")
+  } catch (e) {
+    if (String(e) !== NOT_RUNNING_ERROR) {
+      notify.error("Could not stop transcription", { detail: String(e) })
     }
-    transcript.setTranscribing(false)
-    transcript.setPartial("")
-    transcript.setConnectionStatus("disconnected")
-    endMicProblem()
-  },
+  }
+  transcript.setTranscribing(false)
+  transcript.setPartial("")
+  transcript.setConnectionStatus("disconnected")
+  endMicProblem()
 }
 
 /** Start a session, for the service or for Test mic. */
@@ -82,6 +96,7 @@ async function begin(test: boolean): Promise<void> {
   }
   const transcript = useTranscriptStore.getState()
   const id = ++session
+  byHand = false
   testSession = test ? id : null
   transcript.setConnectionStatus("connecting")
 
@@ -132,6 +147,7 @@ export function startTranscriptionEvents(): () => void {
     // The provider ended without a stop from here, so nothing is listening now.
     on<string | null>("stt_ended", (error) => {
       session++
+      byHand = false
       const t = transcript()
       t.setTranscribing(false)
       t.setPartial("")

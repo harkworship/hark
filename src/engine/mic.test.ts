@@ -6,10 +6,12 @@ import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { DetectionResult } from "@/types"
+import { isRunning } from "@/lib/sermon-timer"
 import { startDetectionEvents } from "./detection"
 import { island } from "./island"
 import { micTest, startMicWatch, useMicTest } from "./mic"
 import { startSermonLoop } from "./sermon"
+import { sermonTimer } from "./sermon-timer"
 import { transcription } from "./transcription"
 
 const calls: Array<[string, Record<string, unknown> | undefined]> = []
@@ -208,6 +210,25 @@ describe("mic watch", () => {
       logTranscripts: false,
     })
     expect(transcription.testOnly()).toBe(true)
+  })
+
+  it("keeps the sermon timer counting while a mic change restarts listening", async () => {
+    sermonTimer.reset()
+    useSermonSummaryStore.getState().reset()
+    useSermonSummaryStore.setState({ enabled: true })
+    cleanups.push(startSermonLoop(), startMicWatch())
+    await transcription.start()
+    useTranscriptStore.setState({ connectionStatus: "connected" })
+    expect(isRunning(sermonTimer.get())).toBe(true)
+
+    // The old session has stopped and the new one is still starting.
+    held.set("start_transcription", () => {})
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    await tick()
+    expect(sent("stop_transcription")).toHaveLength(1)
+    expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+    // Not the operator's stop, so the count carries on through the gap.
+    expect(isRunning(sermonTimer.get())).toBe(true)
   })
 
   it("does not start listening again when the operator stops it during a mic change", async () => {

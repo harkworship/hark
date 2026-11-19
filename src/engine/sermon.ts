@@ -36,6 +36,8 @@ export function wordCount(text: string): number {
 
 /** The generation of the summary a rewrite is out for, or null when none is. */
 let inFlight: number | null = null
+/** The sermon the rolling loop last asked for the OpenRouter key in. */
+let askedForKey: number | null = null
 /** The transcription session the Sermon toggle started, so turning it off stops only that one. */
 let owned: number | null = null
 
@@ -88,7 +90,10 @@ async function summarize(force: boolean): Promise<void> {
 
   const { openrouterApiKey, summaryModel } = useSettingsStore.getState()
   if (!openrouterApiKey) {
-    useUiStore.getState().setKeyPrompt("openrouter")
+    // The loop asks once a sermon, so closing the ask does not bring it back
+    // on the next poll. Try again always asks.
+    if (force || askedForKey !== store.generation) useUiStore.getState().setKeyPrompt("openrouter")
+    askedForKey = store.generation
     return
   }
 
@@ -124,7 +129,8 @@ async function summarize(force: boolean): Promise<void> {
   } catch (e) {
     if (!current()) return
     useSermonSummaryStore.getState().setError(String(e))
-    notify.error("Sermon summary failed", { detail: String(e) })
+    // One notice for every failure, so a repeat replaces it.
+    notify.error("Sermon summary failed", { id: "sermon-summary-failed", detail: String(e) })
   } finally {
     inFlight = null
     settled(generation, revision, rewrite)
@@ -380,7 +386,8 @@ function beginSermon() {
 /**
  * The rolling summary loop. The timer only exists while the toggle is on and
  * speech is being transcribed for the service. The sermon timer is told
- * whether the service is really heard: connected, with the mic not lost. A
+ * whether the service is really heard: connected, or carrying on after an
+ * error, with the mic not lost, and whether the operator stopped it. A
  * new sermon clears the old summary. Test mic in Settings is not the
  * service, so it does none of this.
  */
@@ -398,9 +405,17 @@ export function startSermonLoop(): () => void {
       timer = undefined
     }
     // A start can succeed while the mic still can't open, so listening alone
-    // is not hearing.
-    const heard = want && t.connectionStatus === "connected" && !useAudioStore.getState().sourceLost
-    const next: Hearing = heard ? "heard" : enabled ? "dropped" : "off"
+    // is not hearing. An error mid-session is not a drop: Deepgram's fallback
+    // and Whisper carry on sending words after one, with no new "connected".
+    const linked = t.connectionStatus === "connected" || t.connectionStatus === "error"
+    const heard = want && linked && !useAudioStore.getState().sourceLost
+    const next: Hearing = heard
+      ? "heard"
+      : !enabled
+        ? "off"
+        : !t.isTranscribing && transcription.stoppedByHand()
+          ? "stopped"
+          : "dropped"
     if (next !== hearing) {
       hearing = next
       followSermon(next, useSermonSummaryStore.getState().generation)

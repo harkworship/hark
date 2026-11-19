@@ -1,0 +1,148 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { useAudioStore } from "@/stores/audio-store"
+import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
+import { useSettingsStore } from "@/stores/settings-store"
+import { useTranscriptStore } from "@/stores/transcript-store"
+import { useUiStore } from "@/stores/ui-store"
+import { island } from "./island"
+import { notify } from "./notify"
+import { sermon, startSermonLoop } from "./sermon"
+
+const { rewrite } = vi.hoisted(() => ({
+  rewrite: { calls: 0, fail: true },
+}))
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (cmd: string) => {
+    if (cmd !== "summarize_transcript") return Promise.resolve(null)
+    rewrite.calls++
+    return rewrite.fail
+      ? Promise.reject(new Error("401 Unauthorized"))
+      : Promise.resolve({ text: "Grace", paragraphs: ["Grace"] })
+  },
+}))
+vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }))
+vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile: vi.fn() }))
+
+const SEC = 1000
+let stop: () => void
+
+/** Sermon on and listening, with enough words for a rewrite. */
+function preaching() {
+  useSermonSummaryStore.setState({ enabled: true })
+  useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+  useTranscriptStore.getState().addSegment({
+    id: "s1",
+    text: "word ".repeat(200),
+    is_final: true,
+    confidence: 1,
+    words: [],
+    timestamp: 0,
+  })
+}
+
+const failures = () =>
+  vi.mocked(notify.error).mock.calls.filter(([title]) => title === "Sermon summary failed").length
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: 1_000_000 })
+  vi.spyOn(notify, "error")
+  island.reset()
+  rewrite.calls = 0
+  rewrite.fail = true
+  useSettingsStore.setState({ openrouterApiKey: "key" })
+  useUiStore.setState({ keyPrompt: null })
+  useAudioStore.setState({ sourceLost: false })
+  useSermonSummaryStore.setState({ enabled: false })
+  useSermonSummaryStore.getState().reset()
+  useTranscriptStore.setState({
+    isTranscribing: false,
+    connectionStatus: "disconnected",
+    segments: [],
+  })
+  stop = startSermonLoop()
+})
+
+afterEach(() => {
+  stop()
+  useSermonSummaryStore.setState({ enabled: false })
+  useTranscriptStore.setState({ isTranscribing: false })
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
+
+describe("the rolling summary after a failed rewrite", () => {
+  it("tries once and says so once in a minute of polls, with Try again there throughout", async () => {
+    preaching()
+    await vi.advanceTimersByTimeAsync(4 * SEC)
+    expect(rewrite.calls).toBe(1)
+    expect(useSermonSummaryStore.getState().status).toBe("error")
+
+    for (let s = 4; s < 60; s += 4) {
+      await vi.advanceTimersByTimeAsync(4 * SEC)
+      // The piece shows Try again only while the status is "error".
+      expect(useSermonSummaryStore.getState().status).toBe("error")
+    }
+    expect(rewrite.calls).toBe(1)
+    expect(failures()).toBe(1)
+  })
+
+  it("sends Try again at once, and a repeat failure replaces the notice", async () => {
+    preaching()
+    await vi.advanceTimersByTimeAsync(4 * SEC)
+    expect(rewrite.calls).toBe(1)
+
+    const again = sermon.refresh()
+    expect(rewrite.calls).toBe(2)
+    await again
+    expect(failures()).toBe(2)
+    expect(island.get().notice).toMatchObject({ title: "Sermon summary failed" })
+  })
+
+  it("keeps an Undo waiting behind the failure, and shows it once the failure goes", async () => {
+    preaching()
+    notify.info("Sermon timer reset", {
+      id: "sermon-timer-reset",
+      ms: 20 * SEC,
+      action: { label: "Undo", run: () => {} },
+    })
+    await vi.advanceTimersByTimeAsync(4 * SEC)
+    expect(island.get().notice).toMatchObject({ title: "Sermon summary failed" })
+
+    await sermon.refresh()
+    expect(island.get().notice).toMatchObject({ title: "Sermon summary failed" })
+    notify.clear("sermon-summary-failed")
+    expect(island.get().notice).toMatchObject({ title: "Sermon timer reset" })
+  })
+
+  it("tries again by itself after the minute, and a success clears the error", async () => {
+    preaching()
+    await vi.advanceTimersByTimeAsync(4 * SEC)
+    rewrite.fail = false
+    await vi.advanceTimersByTimeAsync(56 * SEC)
+    expect(rewrite.calls).toBe(1)
+
+    await vi.advanceTimersByTimeAsync(4 * SEC)
+    expect(rewrite.calls).toBe(2)
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      status: "idle",
+      errorMessage: null,
+      failedAt: null,
+      paragraphs: ["Grace"],
+    })
+  })
+
+  it("asks for a missing key once a sermon, and again on Try again", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "" })
+    preaching()
+    await vi.advanceTimersByTimeAsync(4 * SEC)
+    expect(useUiStore.getState().keyPrompt).toBe("openrouter")
+
+    // The operator closes the ask. The next polls leave it closed.
+    useUiStore.setState({ keyPrompt: null })
+    await vi.advanceTimersByTimeAsync(60 * SEC)
+    expect(useUiStore.getState().keyPrompt).toBe(null)
+
+    await sermon.refresh()
+    expect(useUiStore.getState().keyPrompt).toBe("openrouter")
+  })
+})

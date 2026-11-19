@@ -130,7 +130,7 @@ export function startMicWatch(): () => void {
  */
 async function restartListening(): Promise<void> {
   const test = transcription.testOnly()
-  const stopping = transcription.stop()
+  const stopping = transcription.stopToRestart()
   const stopped = transcription.session()
   await stopping
   if (transcription.session() !== stopped) return
