@@ -56,6 +56,8 @@ export interface LiveText {
   exec: (cmd: string) => void
   /** Style the typed selection. False when nothing is selected. */
   style: (prop: "color" | "fontFamily" | "fontSize", value: string) => boolean
+  /** Focus the box again with the caret where it was. */
+  focus: () => void
 }
 
 export const liveText: { current: LiveText | null } = { current: null }
@@ -66,16 +68,24 @@ export function focusCanvas() {
 }
 
 /**
+ * Focus is on nothing in particular: the page, a control that has gone, or
+ * the studio itself, where the dialog's focus trap puts a lost focus.
+ */
+export function focusLost(): boolean {
+  const a = document.activeElement
+  return !a || a === document.body || !a.isConnected || a.matches("[data-studio-root]")
+}
+
+/**
  * After something that removes the focused control (a delete from a toolbar or
- * menu), put focus back on the canvas once the old control has gone. The
- * dialog's focus trap catches a lost focus on the studio itself, so that
- * counts as lost too.
+ * menu, or a side panel closing), put focus back once the old control has
+ * gone: on the text box if one is still open, else on the canvas.
  */
 export function refocusIfLost() {
   requestAnimationFrame(() => {
-    const a = document.activeElement
-    if (!a || a === document.body || !a.isConnected || a.matches("[data-studio-root]"))
-      focusCanvas()
+    if (!focusLost()) return
+    if (studioUi.get().editingTextId && liveText.current) liveText.current.focus()
+    else focusCanvas()
   })
 }
 
@@ -140,6 +150,24 @@ export function naturalSizeOf(id: string): { w: number; h: number } | undefined 
 
 function commit(fn: (els: SlideElement[]) => SlideElement[]) {
   ps().commitElements(fn)
+}
+
+/** The undo step the last key press opened, which its held repeats join. */
+let held: Presentation | undefined
+
+/**
+ * Commit a key's change. A repeat from a held key joins the step its first
+ * press opened, so holding an arrow is one undo step and does not push older
+ * steps out of the history. If anything took a step since, it opens a new one.
+ */
+function commitKey(repeat: boolean, fn: (els: SlideElement[]) => SlideElement[]) {
+  const top = () => ps().past[ps().past.length - 1]
+  if (repeat && held && top() === held) {
+    ps().commitElements(fn, false)
+    return
+  }
+  ps().commitElements(fn)
+  held = top()
 }
 
 function ids(): string[] {
@@ -209,17 +237,18 @@ export const act = {
     if (ids().length < 3) return
     commit((els) => distributeEls(els, ids(), axis))
   },
-  nudge(dx: number, dy: number) {
+  /** `repeat` is true for a held key's repeats, which join the first press's undo step. */
+  nudge(dx: number, dy: number, repeat = false) {
     if (!selectedElements().some((e) => !e.locked)) return
-    commit((els) => nudgeEls(els, ids(), dx, dy))
+    commitKey(repeat, (els) => nudgeEls(els, ids(), dx, dy))
   },
-  resize(dw: number, dh: number) {
+  resize(dw: number, dh: number, repeat = false) {
     if (!selectedElements().some((e) => !e.locked)) return
-    commit((els) => resizeEls(els, ids(), dw, dh))
+    commitKey(repeat, (els) => resizeEls(els, ids(), dw, dh))
   },
-  rotate(deg: number) {
+  rotate(deg: number, repeat = false) {
     if (!selectedElements().some((e) => !e.locked)) return
-    commit((els) => rotateEls(els, ids(), deg))
+    commitKey(repeat, (els) => rotateEls(els, ids(), deg))
   },
   selectAll() {
     ps().setSelection(
@@ -293,21 +322,24 @@ export function scaleText(el: TextElement, s: number): Partial<TextElement> {
   }
 }
 
-/** Run a canvas key command. Returns false when there was nothing to do. */
-export function runCanvasCommand(cmd: CanvasCommand): boolean {
+/**
+ * Run a canvas key command. `repeat` is true when the key is held down.
+ * Returns false when there was nothing to do.
+ */
+export function runCanvasCommand(cmd: CanvasCommand, repeat = false): boolean {
   const hasSel = ids().length > 0
   switch (cmd.kind) {
     case "nudge":
       if (!hasSel) return false
-      act.nudge(cmd.dx, cmd.dy)
+      act.nudge(cmd.dx, cmd.dy, repeat)
       return true
     case "resize":
       if (!hasSel) return false
-      act.resize(cmd.dw, cmd.dh)
+      act.resize(cmd.dw, cmd.dh, repeat)
       return true
     case "rotate":
       if (!hasSel) return false
-      act.rotate(cmd.deg)
+      act.rotate(cmd.deg, repeat)
       return true
     case "delete":
       if (!hasSel) return false

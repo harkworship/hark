@@ -21,7 +21,8 @@ function commitFocusedField(): void {
 /**
  * Write the open deck and the library, and go round again while edits land
  * during the write. Resolves true once nothing is newer than the disk, and
- * false when a write fails.
+ * false when a write fails. A field can be typed in while the write runs, so
+ * it is committed again before the check.
  */
 export async function saveLatest(): Promise<boolean> {
   commitFocusedField()
@@ -31,6 +32,7 @@ export async function saveLatest(): Promise<boolean> {
     if (draft) s.saveEditor()
     const items = usePresentationStore.getState().items
     if (!(await flushPresentations())) return false
+    commitFocusedField()
     const now = usePresentationStore.getState()
     if ((now.isEditorOpen ? now.draft : null) === draft && now.items === items) return true
   }

@@ -642,6 +642,22 @@ describe("SlidesStudio", () => {
         expect(askMock).not.toHaveBeenCalled()
       })
 
+      it("Done saves a name still in its field when the write it waited on lands", async () => {
+        nudge()
+        const release = hold()
+        click(get("button", "Done"))
+        await wait(0)
+        // The name is typed while the write runs, and the field still has focus.
+        click(get("button", /^Name: .*Rename$/))
+        const field = studio().querySelector<HTMLInputElement>('input[aria-label="Name"]')!
+        expect(document.activeElement).toBe(field)
+        field.value = "Typed during Done"
+        await release()
+        expect(ps().isEditorOpen).toBe(false)
+        expect((disk.items as Presentation[])[0].title).toBe("Typed during Done")
+        expect(askMock).not.toHaveBeenCalled()
+      })
+
       it("Done asks before closing when the write fails, even after a failed autosave", async () => {
         disk.fail = true
         nudge()
@@ -733,6 +749,111 @@ describe("SlidesStudio", () => {
       click(close)
       await frames()
       expect(document.activeElement).toBe(canvas())
+    })
+
+    it("Esc in a Position box drops what was typed and closes the panel", async () => {
+      focusCanvas()
+      act(() => ps().setSelection([shape().id]))
+      const { x } = shape()
+      const steps = ps().past.length
+      click(get("button", "Position"))
+      const box = document.querySelector<HTMLInputElement>('input[aria-label="X"]')!
+      act(() => box.focus())
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, "999")
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      key(box, "Escape")
+      expect(box.value).toBe(String(x))
+      await frames(3)
+      expect(all("complementary", "Position")).toHaveLength(0)
+      expect(document.activeElement).toBe(canvas())
+      expect(shape().x).toBe(x)
+      expect(ps().past).toHaveLength(steps)
+      key(canvas(), "ArrowRight")
+      expect(shape().x).toBe(x + 1)
+    })
+  })
+
+  describe("a text edit ends with its box and its focus", () => {
+    const handles = () => document.querySelectorAll("[data-studio-handle]").length
+    const text = () => els().find((e) => e.type === "text")
+    /** Select the text box, open it with Enter and type into it. */
+    function startTyping() {
+      const c = focusCanvas()
+      act(() => ps().setSelection([text()!.id]))
+      key(c, "Enter")
+      const box = get("textbox", "Text box. Esc to finish.")
+      act(() => {
+        box.textContent = "Typed"
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      return box
+    }
+
+    it("Esc in a side panel opened while typing goes back to the text box", async () => {
+      const box = startTyping()
+      const id = text()!.id
+      click(get("button", "Position"))
+      const close = get("button", "Close Position")
+      act(() => close.focus())
+      expect(studioUi.get().editingTextId).toBe(id)
+      key(close, "Escape")
+      await frames(3)
+      expect(all("complementary", "Position")).toHaveLength(0)
+      // Still typing, in the box, so an arrow moves the caret and not the box.
+      expect(document.activeElement).toBe(box)
+      const { x } = text()!
+      key(box, "ArrowRight")
+      expect(text()!.x).toBe(x)
+      // Esc ends the edit: the handles come back and the arrow moves the box.
+      key(box, "Escape")
+      expect(studioUi.get().editingTextId).toBeNull()
+      expect(document.activeElement).toBe(canvas())
+      expect(handles()).toBeGreaterThan(0)
+      key(canvas(), "ArrowRight")
+      expect(text()!.x).toBe(x + 1)
+    })
+
+    it("focus that reaches the canvas while typing ends the edit", () => {
+      startTyping()
+      const id = text()!.id
+      const { x } = text()!
+      click(get("button", "Position"))
+      act(() => document.querySelector<HTMLInputElement>('input[aria-label="X"]')!.focus())
+      const c = focusCanvas()
+      expect(studioUi.get().editingTextId).toBeNull()
+      expect(ps().selectedIds).toEqual([id])
+      expect(handles()).toBeGreaterThan(0)
+      key(c, "ArrowRight")
+      expect(text()!.x).toBe(x + 1)
+    })
+
+    it.each(["Delete", "Hide"])("More > %s while typing ends the edit", async (name) => {
+      startTyping()
+      const more = get("button", "More")
+      act(() => more.focus())
+      expect(studioUi.get().editingTextId).not.toBeNull()
+      key(more, "Enter")
+      click(get("menuitem", new RegExp(`^${name}`)))
+      // The edit ends with the box, before focus moves anywhere.
+      expect(text()?.hidden ?? true).toBe(true)
+      expect(studioUi.get().editingTextId).toBeNull()
+      expect(studioUi.get().inline).toBeNull()
+      await frames(3)
+      // A delete takes the toolbar away, so focus lands on the canvas. A hide
+      // keeps the box selected and its toolbar, so focus stays on More.
+      if (name === "Delete") expect(document.activeElement).toBe(canvas())
+      // The shape takes handles and the arrow moves it.
+      const c = focusCanvas()
+      key(c, "Tab")
+      expect(ps().selectedIds).toEqual([shape().id])
+      expect(handles()).toBeGreaterThan(0)
+      const { x } = shape()
+      key(c, "ArrowRight")
+      expect(shape().x).toBe(x + 1)
+      // The hint row no longer offers typing keys.
+      expect(studio().querySelector("[data-hint-row]")!.textContent).not.toContain("Stop typing")
     })
   })
 
@@ -925,6 +1046,51 @@ describe("SlidesStudio", () => {
       expect(document.activeElement).toBe(canvas())
     })
 
+    it("Enter on a tile opens that slide with focus on the canvas", async () => {
+      const [first, second] = order()
+      ps().setActiveSlide(second)
+      const tile = openGrid()
+      key(tile, "Enter")
+      await frames()
+      expect(all("main", "All slides")).toHaveLength(0)
+      expect(ps().activeSlideId).toBe(first)
+      expect(document.activeElement).toBe(canvas())
+      // The canvas has the keys: Tab picks an item and an arrow moves it.
+      key(document.activeElement!, "Tab")
+      const [id] = ps().selectedIds
+      const x = () => els().find((e) => e.id === id)!.x
+      const before = x()
+      key(document.activeElement!, "ArrowRight")
+      expect(x()).toBe(before + 1)
+    })
+
+    it("Esc before the canvas is measured still lands on the canvas", async () => {
+      const tile = openGrid()
+      // The stage reports its size late, so the page is not there when Esc lands.
+      const late: (() => void)[] = []
+      globalThis.ResizeObserver = class extends SizedObserver {
+        observe(target: Element) {
+          late.push(() => super.observe(target))
+        }
+      } as unknown as typeof ResizeObserver
+      try {
+        key(tile, "Escape")
+        await frames()
+        expect(all("main", "All slides")).toHaveLength(0)
+        expect(all("application", /^Slide canvas/)).toHaveLength(0)
+        act(() => late.forEach((f) => f()))
+      } finally {
+        globalThis.ResizeObserver = SizedObserver as unknown as typeof ResizeObserver
+      }
+      expect(document.activeElement).toBe(canvas())
+      key(document.activeElement!, "Tab")
+      const [id] = ps().selectedIds
+      const x = () => els().find((e) => e.id === id)!.x
+      const before = x()
+      key(document.activeElement!, "ArrowRight")
+      expect(x()).toBe(before + 1)
+    })
+
     it("moves focus with the arrows and extends with Shift", async () => {
       const first = openGrid()
       key(first, "ArrowRight")
@@ -1014,6 +1180,38 @@ describe("SlidesStudio", () => {
       expect(ps().future).toHaveLength(0)
       key(c, "z", { ctrlKey: true })
       expect(els().find((e) => e.id === text.id)).toEqual(text)
+    })
+
+    it("a held arrow is one undo step and keeps the steps before it", () => {
+      const c = focusCanvas()
+      act(() => ps().setSelection([shape().id]))
+      // An earlier step: a turn of 15°.
+      key(c, "ArrowRight", { altKey: true, shiftKey: true })
+      const x = shape().x
+      // Held for longer than the history holds: one press, then 60 repeats.
+      key(c, "ArrowRight")
+      for (let n = 0; n < 60; n++) key(c, "ArrowRight", { repeat: true })
+      expect(shape().x).toBe(x + 61)
+      expect(ps().past).toHaveLength(2)
+      key(c, "z", { ctrlKey: true })
+      expect(shape().x).toBe(x)
+      expect(shape().rotation).toBe(15)
+      key(c, "z", { ctrlKey: true })
+      expect(shape().rotation).toBe(0)
+    })
+
+    it("a held arrow after an undo opens its own step", () => {
+      const c = focusCanvas()
+      act(() => ps().setSelection([shape().id]))
+      const x = shape().x
+      key(c, "ArrowRight")
+      key(c, "z", { ctrlKey: true })
+      act(() => ps().setSelection([shape().id]))
+      // A repeat with no first press of its own after the undo still takes a step.
+      key(c, "ArrowRight", { repeat: true })
+      expect(shape().x).toBe(x + 1)
+      key(c, "z", { ctrlKey: true })
+      expect(shape().x).toBe(x)
     })
 
     it("a slider press that changes nothing keeps redo and adds no step", () => {

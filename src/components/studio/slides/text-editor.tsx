@@ -104,6 +104,7 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
           flush()
           return true
         },
+        focus: restore,
       }
 
       const onBlur = (e: FocusEvent) => {
@@ -122,6 +123,11 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
         node.removeEventListener("blur", onBlur)
         document.removeEventListener("selectionchange", remember)
         if (liveText.current) liveText.current = null
+        // The box went (deleted, hidden, or off this slide) while it was open,
+        // so the edit ends with it. A box that is still there stays open, so
+        // a ref that only reattaches keeps typing.
+        const now = read()
+        if (studioUi.get().editingTextId === id && (!now || now.hidden)) stopEditing()
       }
     },
     [id],

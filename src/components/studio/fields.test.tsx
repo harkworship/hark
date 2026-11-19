@@ -66,6 +66,20 @@ describe("NumberField", () => {
     expect(onCommit).toHaveBeenCalledTimes(1)
     expect(onCommit).toHaveBeenCalledWith(55)
   })
+
+  it("commits nothing when an arrow presses against a limit", () => {
+    const onCommit = vi.fn()
+    const input = mount(<NumberField label="W" value={1} min={1} max={9} onCommit={onCommit} />)
+    act(() => input.focus())
+    const press = (key: string) =>
+      act(() => {
+        input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }))
+      })
+    press("ArrowDown")
+    expect(onCommit).not.toHaveBeenCalled()
+    press("ArrowUp")
+    expect(onCommit).toHaveBeenCalledWith(2)
+  })
 })
 
 describe("Stepper", () => {
@@ -75,5 +89,18 @@ describe("Stepper", () => {
     act(() => input.focus())
     act(() => input.blur())
     expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it("Esc drops a typed size and changes nothing", () => {
+    const onChange = vi.fn()
+    const input = mount(<Stepper label="Size" value={48} min={8} max={400} onChange={onChange} />)
+    act(() => input.focus())
+    typeInto(input, "72")
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+    })
+    expect(onChange).not.toHaveBeenCalled()
+    expect(document.activeElement).not.toBe(input)
+    expect(input.value).toBe("48")
   })
 })
