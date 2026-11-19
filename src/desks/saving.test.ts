@@ -5,7 +5,7 @@ const { saved, set, save, load, close } = vi.hoisted(() => {
   const saved = new Map<string, unknown>()
   return {
     saved,
-    set: vi.fn((k: string, v: unknown) => Promise.resolve(void saved.set(k, v))),
+    set: vi.fn((k: string, v: unknown): Promise<void> => Promise.resolve(void saved.set(k, v))),
     save: vi.fn(() => Promise.resolve()),
     load: vi.fn(),
     close: { handler: null as null | (() => Promise<void>) },
