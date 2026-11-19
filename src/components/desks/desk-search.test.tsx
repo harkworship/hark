@@ -80,6 +80,7 @@ vi.mock("@/components/panels/transcript-panel", () => ({
   TranscriptPanel: () => <p>transcript</p>,
 }))
 
+import { ROWS, templateLayout } from "@/desks/model"
 import { desks } from "@/desks/store"
 import { startBible } from "@/engine/bible"
 import { startSongs } from "@/engine/songs"
@@ -172,18 +173,42 @@ const tab = (name: string) =>
   [...host.querySelectorAll("button")].find((b) => b.textContent === name)!
 
 describe("Search in a short piece", () => {
-  // jsdom has no layout, so this checks the classes that make a two-row
-  // Search at 1024x600 scroll as a whole rather than clip.
-  it("keeps a usable height and lets the piece scroll", async () => {
+  // jsdom has no layout, so this works out the heights from the grid's own
+  // row math. Tailwind's spacing step is 4 px, so min-h-130 is 520 px.
+  const px = (el: Element, prefix: string) => {
+    const hit = [...el.classList].find((c) => new RegExp(`^${prefix}-\\d+$`).test(c))
+    expect(hit, `${prefix} on ${el.getAttribute("data-slot") ?? el.className}`).toBeDefined()
+    return Number(hit!.slice(prefix.length + 1)) * 4
+  }
+
+  it("fits the panel's minimum in a five-row Search at 1024x600", async () => {
     await open()
     const piece = host.querySelector('[data-piece="search"]')!
+    const grid = piece.parentElement!
+    const desk = grid.parentElement!
     const scroll = piece.firstElementChild!
     const panel = scroll.firstElementChild!
+    expect(panel.getAttribute("data-slot")).toBe("search-panel")
+
+    // The desk is at its 520 px floor in the 1024x600 window.
+    const deskHeight = px(desk, "min-h")
+    expect(deskHeight).toBe(520)
+    const gap = px(grid, "gap")
+    const row = (deskHeight - gap * (ROWS - 1)) / ROWS
+    const pieceHeight = (h: number) => h * row + gap * (h - 1)
+
+    const panelMin = px(panel, "min-h")
+    // Room for the tabs, the field and the chapter bar, with a verse or two under them.
+    expect(panelMin).toBeGreaterThanOrEqual(160)
+    for (const t of ["main", "worship", "sermon"] as const) {
+      const h = templateLayout(t).search!.h
+      // Fits, so the piece does not scroll the tabs and field out of sight.
+      expect(panelMin, t).toBeLessThanOrEqual(pieceHeight(h))
+    }
+    // A two-row piece is shorter, so there the piece scrolls as a whole.
+    expect(panelMin).toBeGreaterThan(pieceHeight(2))
     expect(scroll.classList).toContain("overflow-y-auto")
     expect(scroll.classList).toContain("min-h-0")
-    expect(panel.getAttribute("data-slot")).toBe("search-panel")
-    expect(panel.classList).toContain("min-h-96")
-    expect(panel.classList).not.toContain("min-h-0")
   })
 })
 

@@ -212,6 +212,34 @@ describe("saving desks as the window goes", () => {
     expect(save).toHaveBeenCalledTimes(1)
   })
 
+  it("waits for sets sent while it waits on an earlier one before it saves", async () => {
+    expect(await flushDesks()).toBe("saved")
+    save.mockClear()
+    // Worship with a slow set, and a flush that waits on it.
+    const landWorship = holdNextSet()
+    desks.switchTo("worship")
+    let result: string | null = null
+    void flushDesks().then((r) => (result = r))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save).not.toHaveBeenCalled()
+
+    // During that wait: Sermon with a slow set, then back to Main.
+    const landSermon = holdNextSet()
+    desks.switchTo("sermon")
+    desks.switchTo("main")
+    landWorship()
+    await vi.advanceTimersByTimeAsync(0)
+    // Sermon could still land over Main, so the flush is not done.
+    expect(result).toBeNull()
+    expect(save).not.toHaveBeenCalled()
+
+    landSermon()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(result).toBe("saved")
+    expect(one().activeId).toBe("main")
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
   it("does not count a save as the last word when a set sent during it lands later", async () => {
     expect(await flushDesks()).toBe("saved")
     save.mockClear()

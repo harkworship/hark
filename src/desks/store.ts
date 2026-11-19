@@ -560,8 +560,12 @@ async function persist(): Promise<boolean> {
     if (unread && (await reread())) return true
     const store = await getStore()
     // An earlier set can land after a later one, so once they have all
-    // landed, set what is on screen again and save that.
-    await lastSet
+    // landed, set what is on screen again and save that. Sets sent during
+    // the wait count too, so wait until no new one has been sent.
+    for (let seen: Promise<unknown> | null = null; seen !== lastSet; ) {
+      seen = lastSet
+      await seen
+    }
     const snap = snapshot()
     sent = snap
     await store.set(KEY, snap).catch((e: unknown) => {
