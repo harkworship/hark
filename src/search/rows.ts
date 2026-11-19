@@ -69,7 +69,9 @@ export function buildRows(src: RowSources): Row[] {
 
   if (all || scope === "bible") {
     const ref = q ? readReference(q, src.books) : null
-    if (ref) rows.push({ kind: "reference", key: "ref", ref, label: referenceLabel(ref) })
+    // A chapter past the end of the book is no place, so it does not take the top row.
+    if (ref && ref.chapter <= ref.book.chapters)
+      rows.push({ kind: "reference", key: "ref", ref, label: referenceLabel(ref) })
   }
   if (fresh && (all || scope === "songs")) {
     for (const hit of src.songs)

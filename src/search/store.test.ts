@@ -229,6 +229,39 @@ describe("search store", () => {
     }
   })
 
+  it("lets a picker closed during its rename leave a later action alone", async () => {
+    const { useBibleStore } = await import("@/stores/bible-store")
+    const was = useBibleStore.getState().activeTranslationId
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd === "list_books" && args.translationId === 23) {
+        await gate
+        return BOOKS.map((b) => ({
+          ...b,
+          translation_id: 23,
+          name: b.name === "John" ? "Juan" : b.name,
+        }))
+      }
+      return answer(cmd, args)
+    })
+    try {
+      search.openPicker("John 3:16")
+      // A spoken "read in RVR" switches the Bible, then Esc closes the picker.
+      useBibleStore.setState({ activeTranslationId: 23 })
+      search.close()
+      search.openFinder({ query: "Juan 3:16" })
+      const live = search.begin()
+      release()
+      await new Promise((r) => setTimeout(r, 0))
+      expect(live()).toBe(true)
+      expect(search.get().reference).toBe("John 3:16")
+    } finally {
+      search.close()
+      useBibleStore.setState({ activeTranslationId: was })
+    }
+  })
+
   it("still opens the picker when the Bible changes while its books load", async () => {
     const { useBibleStore } = await import("@/stores/bible-store")
     const was = useBibleStore.getState().activeTranslationId

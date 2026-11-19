@@ -376,6 +376,66 @@ describe("Bible picker", () => {
       expect(search.get()).toMatchObject({ open: "picker", reference: "Juan 3:18" })
     })
 
+    it("opens the chapter under the grid cursor once they arrive", async () => {
+      const release = slowBooks(87)
+      await open("John ")
+      await press("ArrowRight")
+      await press("ArrowRight")
+      expect(tileText(true)).toEqual(["3"])
+      await act(async () => useBibleStore.setState({ activeTranslationId: 87 }))
+      await press("Enter")
+      release()
+      await settle()
+      expect(field().value).toBe("Juan 3")
+    })
+
+    it("opens the book under the grid cursor once they arrive", async () => {
+      const release = slowBooks(88)
+      await open()
+      for (let i = 0; i < 3; i++) await press("ArrowRight")
+      expect(tileText(true)).toEqual(["John"])
+      await act(async () => useBibleStore.setState({ activeTranslationId: 88 }))
+      await press("Enter")
+      release()
+      await settle()
+      expect(field().value).toBe("Juan ")
+    })
+
+    it("sends a picked verse whose chapter loads after the new names rename its book", async () => {
+      const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
+      let releaseBooks!: () => void
+      let releaseChapter!: () => void
+      const books = new Promise<void>((r) => (releaseBooks = r))
+      const chapter = new Promise<void>((r) => (releaseChapter = r))
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "list_books" && args.translationId === 89) {
+          await books
+          return BOOKS.map((b) => ({
+            ...b,
+            translation_id: 89,
+            name: b.book_number === 43 ? "Juan" : b.name,
+          }))
+        }
+        if (cmd === "get_chapter" && args.translationId === 89) await chapter
+        return answer(cmd, args)
+      })
+      await open("John 3:16")
+      await act(async () => useBibleStore.setState({ activeTranslationId: 89 }))
+      await press("Enter")
+      releaseBooks()
+      await settle()
+      expect(field().value).toBe("Juan 3:16")
+      expect(cue).not.toHaveBeenCalled()
+      releaseChapter()
+      await settle()
+      expect(cue).toHaveBeenCalledTimes(1)
+      expect(cue).toHaveBeenCalledWith(
+        expect.objectContaining({ book_number: 43, chapter: 3, verse: 16 }),
+        expect.any(String),
+      )
+      expect(search.get().open).toBeNull()
+    })
+
     it("leaves a book name typed on before they arrive", async () => {
       const release = slowBooks(84)
       await open("John 3:16")

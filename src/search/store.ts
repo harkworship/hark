@@ -59,8 +59,13 @@ let acts = 0
 let opener: HTMLElement | null = null
 /** Stops watching the active Bible. Set while a window is open. */
 let unwatch: (() => void) | undefined
-/** Bumped when a window opens or closes, so a picker still loading its books opens only if no other open or close came since. */
-let opens = 0
+/**
+ * Bumped when a window opens or closes, and when the finder's view, text or
+ * scope changes. Unlike `acts`, a Bible switch leaves it. A picker still
+ * loading its books opens, and a picker's rename lands, only if this has not
+ * moved since they started.
+ */
+let views = 0
 /** The Bible whose book names the picker's field is written in. It trails the active Bible while the new books load. */
 let namesIn = 0
 
@@ -74,7 +79,7 @@ const bible = () => useBibleStore.getState().activeTranslationId
  * or anywhere else.
  */
 function opening() {
-  opens++
+  views++
   if (state.open === null) {
     const el = document.activeElement
     opener = el instanceof HTMLElement && el !== document.body ? el : null
@@ -86,6 +91,9 @@ function opening() {
     rename()
   })
 }
+
+/** The rename on its way, for `named`. */
+let naming: Promise<void> = Promise.resolve()
 
 /** A reference written in one Bible's book names, written in another's from the book number. */
 function renamed(reference: string, before: Book[], after: Book[]): string {
@@ -103,18 +111,21 @@ function renamed(reference: string, before: Book[], after: Book[]): string {
  * Write the picker's field in the active Bible's book names once both lists
  * of books are in. The field is read then, so a reference typed while they
  * load is written in the new names too. A rename that a newer switch has
- * overtaken does nothing. The newer one renames from the same names.
+ * overtaken does nothing. The newer one renames from the same names. A rename
+ * belongs to the picker that started it, so once that picker closes it does
+ * nothing. It keeps the place, so actions on their way go on.
  */
 function rename() {
   // The finder's field is not a reference. The picker writes its own when it opens.
   if (state.open !== "picker") return
   const from = namesIn
   const to = bible()
+  const view = views
   if (from === to) return
-  void Promise.all([booksOf(from), booksOf(to)]).then(([before, after]) => {
-    if (namesIn !== from || bible() !== to) return
+  naming = Promise.all([booksOf(from), booksOf(to)]).then(([before, after]) => {
+    if (views !== view || namesIn !== from || bible() !== to) return
     namesIn = to
-    search.setReference(renamed(state.reference, before, after))
+    set({ reference: renamed(state.reference, before, after) })
   })
 }
 
@@ -286,6 +297,7 @@ export const search = {
    */
   drop() {
     acts++
+    views++
   },
 
   openFinder(opts: { scope?: Scope; query?: string } = {}) {
@@ -304,7 +316,8 @@ export const search = {
    * or else at the last verse picked. A verse may come from another
    * translation, so its place is written in the active translation's book
    * names, once they load. If the Bible changes meanwhile, the picker still
-   * opens and the place is written again.
+   * opens and the place is written again. A handoff from the finder is
+   * dropped if the finder's text, scope or view changes first.
    */
   openPicker(at?: string | VersePlace) {
     const { selectedVerse, activeTranslationId: id } = useBibleStore.getState()
@@ -316,10 +329,10 @@ export const search = {
       set({ open: "picker", reference: typeof at === "string" ? at : "" })
       return
     }
-    const mine = opens
+    const mine = views
     void booksOf(id).then((books) => {
-      // Closed, or the finder opened instead.
-      if (mine !== opens) return
+      // Closed, the finder opened instead, or the finder moved on.
+      if (mine !== views) return
       const book = books.find((b) => b.book_number === place.book_number)
       namesIn = id
       set({
@@ -335,7 +348,7 @@ export const search = {
     timer = undefined
     asked++
     acts++
-    opens++
+    views++
     closing()
     set({ open: null, loading: false })
   },
@@ -354,7 +367,10 @@ export const search = {
   },
 
   setQuery(query: string) {
-    if (query !== state.query) acts++
+    if (query !== state.query) {
+      acts++
+      views++
+    }
     const { scope } = state
     if (answerKey(scope, query, 0) === answerKey(scope, state.query, 0)) {
       set({ query })
@@ -415,8 +431,21 @@ export const search = {
   setScope(scope: Scope) {
     if (scope === state.scope) return
     acts++
+    views++
     set({ scope })
     void lookUp()
+  },
+
+  /**
+   * Resolves once the renames on their way have landed, so the picker's field
+   * is written in the active Bible's book names, or the picker closed.
+   */
+  async named(): Promise<void> {
+    for (;;) {
+      const waiting = naming
+      await waiting
+      if (waiting === naming) return
+    }
   },
 
   setReference(reference: string) {
@@ -430,7 +459,7 @@ export const search = {
     timer = undefined
     asked++
     acts++
-    opens++
+    views++
     namesIn = 0
     closing()
     opener = null

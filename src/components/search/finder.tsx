@@ -293,15 +293,16 @@ function FinderList({
 
   /**
    * Enter acts on the row the operator sees. A marked row acts at once, and
-   * lookups still on their way only add rows. Text typed faster
-   * than the lookup has no answer on screen yet and no row marked, so Enter
-   * waits for the first answer and takes its top row, or the row the
-   * operator moved to. While the active Bible's book names load, Enter waits
-   * for them, so a reference typed in those names is read. It does not wait
-   * for the meaning search or the fuzzy match unless the first answer has no
-   * row this key can act on: then they are the only way to the verse, so
-   * Enter waits for them and takes the top row. Typing on, closing, a Bible
-   * switch or a newer action drops it.
+   * lookups still on their way only add rows. Text typed faster than the
+   * lookup has no answer on screen yet and no row marked, so Enter waits for
+   * the first answer and takes its top row, or the row the operator moved to.
+   * While the active Bible's book names load, Enter waits for them, so a
+   * reference typed in those names is read. A reference that reads in them
+   * goes at once, since it is the top row whatever the lookups bring. Enter
+   * does not wait for the meaning search or the fuzzy match unless the first
+   * answer has no row this key can act on: then they are the only way to the
+   * verse, so Enter waits for them and takes the top row. Typing on, closing,
+   * a Bible switch or a newer action drops it.
    */
   async function enter(adding: boolean) {
     const live = search.begin()
@@ -326,8 +327,12 @@ function FinderList({
         decks: usePresentationStore.getState().items,
       })
     }
-    await search.answered()
     let fresh = now()
+    if (!fresh) return
+    const ahead = fresh.find((f) => f.key === pointed) ?? fresh.find((f) => f.kind === "reference")
+    if (ahead) return act(ahead)
+    await search.answered()
+    fresh = now()
     if (!fresh) return
     const mine = fresh.find((f) => f.key === pointed)
     if (mine) return act(mine)

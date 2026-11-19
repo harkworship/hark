@@ -635,6 +635,21 @@ describe("Finder", () => {
     expect(options().some((o) => o.textContent?.includes("John 0"))).toBe(false)
   })
 
+  it("offers no reference for a chapter the book does not have", async () => {
+    usePresentationStore.setState({
+      items: [{ id: "d", title: "John 25 notes", slides: [] }] as unknown as Presentation[],
+    })
+    try {
+      await open()
+      await type("john 25")
+      expect(options().some((o) => o.textContent?.includes("John 25 ·"))).toBe(false)
+      expect(options()[0]?.textContent).toContain("John 25 notes")
+      expect(picked()?.textContent).toContain("John 25 notes")
+    } finally {
+      usePresentationStore.setState({ items: [] })
+    }
+  })
+
   it("does not send the row when its Add or Verses button is double-clicked", async () => {
     const cue = vi.spyOn(scheduleActions, "cueSong").mockImplementation(() => {})
     await open("amazing")
@@ -924,6 +939,79 @@ describe("Finder", () => {
         )
       } finally {
         usePresentationStore.setState({ items: [] })
+      }
+    })
+
+    it("drops a verse handed to the picker once the finder's text changes", async () => {
+      slowBooks(16)
+      await open()
+      await act(async () => useBibleStore.setState({ activeTranslationId: 16 }))
+      await type("god so love")
+      await press("Tab")
+      await type("amazing")
+      await act(async () => release())
+      await settle()
+      expect(search.get()).toMatchObject({ open: "finder", query: "amazing" })
+    })
+
+    it("drops a verse handed to the picker once the finder's scope changes", async () => {
+      slowBooks(19)
+      await open()
+      await act(async () => useBibleStore.setState({ activeTranslationId: 19 }))
+      await type("god so love")
+      await press("Tab")
+      await act(async () => search.setScope("bible"))
+      await act(async () => release())
+      await settle()
+      expect(search.get()).toMatchObject({ open: "finder", scope: "bible" })
+    })
+
+    it("drops a verse handed to the picker once Tab opens a hymn's verses", async () => {
+      slowBooks(18)
+      await open()
+      await act(async () => useBibleStore.setState({ activeTranslationId: 18 }))
+      await type("amazing love")
+      expect(options().map((o) => o.textContent)).toEqual([
+        expect.stringContaining("Amazing Grace"),
+        expect.stringContaining("3:16"),
+      ])
+      await press("ArrowDown")
+      await press("Tab")
+      await press("ArrowUp")
+      await press("Tab")
+      expect(document.body.textContent).toContain("Grace line 1")
+      await act(async () => release())
+      await settle()
+      expect(search.get().open).toBe("finder")
+      expect(document.body.textContent).toContain("Grace line 1")
+    })
+
+    it("sends a reference once the names arrive, without waiting for the hymn lookup", async () => {
+      const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
+      let releaseSongs = () => {}
+      const songs = new Promise<void>((r) => (releaseSongs = r))
+      slowBooks(17)
+      const books = invoke.getMockImplementation()!
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "find_songs") await songs
+        return books(cmd, args)
+      })
+      try {
+        await open()
+        await act(async () => useBibleStore.setState({ activeTranslationId: 17 }))
+        await type("Juan 3:16")
+        await press("Enter")
+        expect(cue).not.toHaveBeenCalled()
+        await act(async () => release())
+        await settle()
+        // The hymn lookup is still held.
+        expect(cue).toHaveBeenCalledTimes(1)
+        expect(cue).toHaveBeenCalledWith(
+          expect.objectContaining({ book_number: 43, chapter: 3, verse: 16 }),
+          expect.any(String),
+        )
+      } finally {
+        await act(async () => releaseSongs())
       }
     })
 

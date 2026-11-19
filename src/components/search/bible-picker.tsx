@@ -104,6 +104,23 @@ function tileOf(verses: Verse[], n: number): number {
   return verses.findIndex((v) => v.verse === n)
 }
 
+/** Which grid a step shows. The grid cursor belongs to one. */
+function stepKeyOf(step: PickerStep, text: string): string {
+  return step.kind === "books"
+    ? `b|${text.trim().toLowerCase()}`
+    : step.kind === "chapters"
+      ? `c|${step.book.book_number}`
+      : `v|${step.book.book_number}:${step.chapter}`
+}
+
+/** The book tiles in grid order, Old Testament first. */
+function bookTiles(books: Book[]): Book[] {
+  return [
+    ...books.filter((b) => b.testament === "OT"),
+    ...books.filter((b) => b.testament === "NT"),
+  ]
+}
+
 /** The verses a step has picked. A range that runs past the chapter picks none. */
 function pickedIn(step: PickerStep, verses: Verse[]): Verse[] {
   if (step.kind !== "verses" || step.from == null) return []
@@ -132,12 +149,7 @@ function PickerBody() {
   // In the verses grid, the end of the pick that Shift moves.
   const [end, setEnd] = useState({ key: "", n: 0 })
 
-  const stepKey =
-    step.kind === "books"
-      ? `b|${shown.trim().toLowerCase()}`
-      : step.kind === "chapters"
-        ? `c|${step.book.book_number}`
-        : `v|${step.book.book_number}:${step.chapter}`
+  const stepKey = stepKeyOf(step, shown)
   const at = cursor.key === stepKey ? cursor.i : 0
   // In the verses grid, the end of the pick the arrows move: the one moved
   // last, while it is still an end of the pick in the field.
@@ -149,9 +161,9 @@ function PickerBody() {
         ? end.n
         : pickTo
 
-  const ot = step.kind === "books" ? step.books.filter((b) => b.testament === "OT") : []
-  const nt = step.kind === "books" ? step.books.filter((b) => b.testament === "NT") : []
-  const tiles = [...ot, ...nt]
+  const tiles = step.kind === "books" ? bookTiles(step.books) : []
+  const ot = tiles.filter((b) => b.testament === "OT")
+  const nt = tiles.filter((b) => b.testament === "NT")
 
   // The grid and its buttons show the field as it was a beat ago. Acting on
   // them now would act on that, not on what the field says.
@@ -199,10 +211,10 @@ function PickerBody() {
    * "John 3:16" then a quick Enter sends verse 16 and not verse 1. The chapter
    * may still be loading, so the pick returns nothing once `live` says the
    * window closed, the field changed or a newer action began. `names` are the
-   * book names the field is read in.
+   * book names `text` is read in.
    */
-  async function livePick(live: () => boolean, names: Book[]): Promise<Verse[]> {
-    const at = pickerStep(reference, names)
+  async function livePick(live: () => boolean, names: Book[], text: string): Promise<Verse[]> {
+    const at = pickerStep(text, names)
     if (at.kind !== "verses" || at.from == null) return []
     const all = await chapterOf(liveTranslation, at.book.book_number, at.chapter)
     if (!live()) return []
@@ -217,34 +229,42 @@ function PickerBody() {
     return got
   }
 
-  async function send(live = search.begin(), names = books) {
-    const got = await livePick(live, names)
+  async function send(live = search.begin(), names = books, text = reference) {
+    const got = await livePick(live, names, text)
     if (got.length === 0) return
     sendVerses(got)
     search.close()
   }
 
-  async function add(live = search.begin(), names = books) {
-    addVerses(await livePick(live, names))
+  async function add(live = search.begin(), names = books, text = reference) {
+    addVerses(await livePick(live, names, text))
   }
 
   /**
-   * After a Bible switch, the field may be written in the new Bible's book
-   * names while they load. Enter waits for them and then reads the field,
-   * unless it changed, the window closed or a newer action began meanwhile.
+   * After a Bible switch, the field may be written in either Bible's book
+   * names while the new ones load. Enter waits for the field to be written in
+   * the new names and then reads it, unless it changed, the window closed or a
+   * newer action began meanwhile. In a grid it opens the tile under the
+   * cursor, as the grid shows it in the new names.
    */
   async function enterOnceNamed(adding: boolean) {
     const live = search.begin()
+    await search.named()
     const names = await booksOf(liveTranslation)
     if (!live()) return
-    const at = pickerStep(reference, names)
+    const text = search.get().reference
+    // The new Bible lacks the book, so the field was emptied. There is nothing to open.
+    if (!text.trim() && reference.trim()) return
+    const at = pickerStep(text, names)
+    const i = cursor.key === stepKeyOf(at, text) ? cursor.i : 0
     if (at.kind === "verses" && at.from != null)
-      void (adding ? add(live, names) : send(live, names))
+      void (adding ? add(live, names, text) : send(live, names, text))
     else if (adding) return
-    else if (at.kind === "chapters") search.setReference(referenceText(at.book, 1))
+    else if (at.kind === "chapters" && i < at.book.chapters)
+      search.setReference(referenceText(at.book, i + 1))
     else if (at.kind === "books") {
-      const first = at.books.find((b) => b.testament === "OT") ?? at.books[0]
-      if (first) search.setReference(referenceText(first))
+      const tile = bookTiles(at.books)[i]
+      if (tile) search.setReference(referenceText(tile))
     }
   }
 
