@@ -452,8 +452,9 @@ describe("a re-render keeps the render folders the deck still uses", () => {
     await refreshRenderedDeck("deck")
     renderTo(frames("r3"))
     await refreshRenderedDeck("deck")
+    await settle()
 
-    expect(savedLibraryDeck()?.source).toMatchObject({ slidePaths: frames("r2") })
+    expect(savedLibraryDeck()?.source).toMatchObject({ slidePaths: frames("r3") })
     expect(savedScheduleSrcs()[0]).toMatch(/r1\/slide001\.png/)
     expect(lastKeep()).toEqual(expect.arrayContaining(["r1", "r2"]))
   })
@@ -584,24 +585,32 @@ describe("refreshRenderedDeck when the deck changes while it renders", () => {
     expect((useScheduleStore.getState().items[0] as { title: string }).title).toBe("Renamed")
   })
 
-  it("runs one render for refreshes that arrive while one is running", async () => {
+  it("renders once more for refreshes that arrive while one is running", async () => {
     clearStage()
     seedDeck(frames("r1"))
     const render = renderLater()
 
     const first = refreshRenderedDeck("deck")
+    // PowerPoint saves again while the first render runs, and the watcher
+    // and a click both ask.
     const second = refreshRenderedDeck("deck")
     const third = refreshRenderedDeck("deck")
+    expect(renderCalls()).toHaveLength(1)
+    const again = renderLater()
     render.finish(frames("r2"))
+    await vi.waitFor(() => expect(renderCalls()).toHaveLength(2))
+    again.finish(frames("r3"))
     await Promise.all([first, second, third])
 
-    expect(renderCalls()).toHaveLength(1)
-    expect(successMock).toHaveBeenCalledTimes(1)
+    expect(renderCalls()).toHaveLength(2)
+    expect(successMock).toHaveBeenCalledTimes(2)
+    const lib = usePresentationStore.getState().items.find((p) => p.id === "deck")!
+    expect(lib.source).toMatchObject({ slidePaths: frames("r3") })
 
     // A refresh after it finished renders again.
-    renderTo(frames("r3"))
+    renderTo(frames("r4"))
     await refreshRenderedDeck("deck")
-    expect(renderCalls()).toHaveLength(2)
+    expect(renderCalls()).toHaveLength(3)
   })
 })
 

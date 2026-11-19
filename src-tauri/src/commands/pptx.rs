@@ -177,7 +177,11 @@ where
     }
 
     let out_dir = new_render_folder(deck_dir)?;
-    let (count, width, height) = export_into(&source, &out_dir, export).inspect_err(|_| {
+    let exported = {
+        let _alone = EXPORTS.lock().unwrap_or_else(PoisonError::into_inner);
+        export_into(&source, &out_dir, export)
+    };
+    let (count, width, height) = exported.inspect_err(|_| {
         let _ = std::fs::remove_dir_all(&out_dir);
     })?;
     let slide_paths: Vec<String> = (1..=count)
@@ -202,6 +206,11 @@ where
 {
     tauri::async_runtime::spawn_blocking(work).await.map_err(|e| e.to_string())?
 }
+
+/// PowerPoint runs as one instance that every export shares, and each export
+/// quits it when done. Exports of different decks therefore run one at a time,
+/// as they did when these commands ran on the main thread.
+static EXPORTS: Mutex<()> = Mutex::new(());
 
 /// One lock per deck id. A render and a delete of the same deck hold it, so a
 /// delete waits for a running render and two renders of one deck never overlap.
@@ -426,7 +435,9 @@ try {
   Write-Output ("OK {0} {1} {2}" -f $i, $w, $h)
 } finally {
   if ($pres) { try { $pres.Close() } catch {} }
-  try { $pp.Quit() } catch {}
+  # The operator may have PowerPoint open on their own decks, so quit only
+  # when nothing else is open.
+  try { if ($pp.Presentations.Count -eq 0) { $pp.Quit() } } catch {}
 }
 "#;
 
@@ -727,6 +738,35 @@ mod tests {
                 let (busy, overlapped) = (Arc::clone(&busy), Arc::clone(&overlapped));
                 std::thread::spawn(move || {
                     rerender_in(&root, &id, &[], move |_, out: &Path, w| {
+                        if busy.swap(true, Ordering::SeqCst) {
+                            overlapped.store(true, Ordering::SeqCst);
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                        std::fs::write(out.join("slide001.png"), b"png").unwrap();
+                        busy.store(false, Ordering::SeqCst);
+                        Ok((1, w, 1080))
+                    })
+                })
+            })
+            .collect();
+        for t in threads {
+            assert!(t.join().unwrap().is_ok());
+        }
+        assert!(!overlapped.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn exports_of_different_decks_never_overlap() {
+        use std::sync::atomic::AtomicBool;
+        let busy = Arc::new(AtomicBool::new(false));
+        let overlapped = Arc::new(AtomicBool::new(false));
+
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let dir = deck();
+                let (busy, overlapped) = (Arc::clone(&busy), Arc::clone(&overlapped));
+                std::thread::spawn(move || {
+                    render_dir("d", &dir, &[], move |_, out: &Path, w| {
                         if busy.swap(true, Ordering::SeqCst) {
                             overlapped.store(true, Ordering::SeqCst);
                         }

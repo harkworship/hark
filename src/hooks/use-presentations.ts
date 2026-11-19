@@ -206,19 +206,31 @@ function clearDeckEverywhere(id: string, title: string): void {
 
 /** Re-renders that are running, by deck id. */
 const rendering = new Map<string, Promise<void>>()
+/** Decks asked to render again while a render was running. */
+const renderAgain = new Set<string>()
 
 /**
  * Re-render a PowerPoint deck from its just-saved source and swap in the new
  * slides. Both the manual refresh and the file watcher call this. A call for
- * a deck that is already rendering gets the running render. Each render
+ * a deck that is already rendering waits for it, and the deck renders once
+ * more after it, since PowerPoint may have saved after that render read the
+ * file. Calls that come during one render share the one after it. Each render
  * writes to a new folder and keeps the folders the deck still uses, so a
  * failed render leaves the deck, its schedule copies and every monitor on
  * the last good render.
  */
 export function refreshRenderedDeck(id: string): Promise<void> {
   const running = rendering.get(id)
-  if (running) return running
-  const run = rerenderDeck(id).finally(() => rendering.delete(id))
+  if (running) {
+    renderAgain.add(id)
+    return running
+  }
+  const run = (async () => {
+    do {
+      renderAgain.delete(id)
+      await rerenderDeck(id)
+    } while (renderAgain.has(id))
+  })().finally(() => rendering.delete(id))
   rendering.set(id, run)
   return run
 }
