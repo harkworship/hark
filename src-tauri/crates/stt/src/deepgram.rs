@@ -574,4 +574,35 @@ mod tests {
         // And hears it come back.
         assert_eq!(link(false, true), "connected");
     }
+
+    #[tokio::test]
+    async fn rest_fallback_reports_a_request_that_never_answers() {
+        // A server that takes each request and never replies.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = listener.accept().await {
+                held.push(socket);
+            }
+        });
+        let client = crate::rest::DeepgramRestClient::with(
+            SttConfig::default(),
+            &format!("http://{addr}/v1/listen"),
+            Duration::from_millis(200),
+        );
+        let (tx, mut rx) = mpsc::channel(8);
+
+        // The fallback was working. The next request hangs, so it times out
+        // and the UI hears the link is gone.
+        let ok = tokio::time::timeout(
+            Duration::from_secs(10),
+            rest_flush(&client, &[1, 2, 3], &tx, true),
+        )
+        .await
+        .expect("the request should time out, not hang");
+        assert!(!ok);
+        assert!(matches!(rx.try_recv(), Ok(TranscriptEvent::Disconnected)));
+        assert!(rx.try_recv().is_err());
+    }
 }
