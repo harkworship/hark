@@ -623,8 +623,9 @@ function gapTarget(
 ): number | null {
   if (!gap || item.kind !== "presentation") return null
   const deck = usePresentationStore.getState().items.find((p) => p.id === item.presentationId)
-  if (!deck) return null
-  const order = deck.slides.map((x) => x.id)
+  // A deck no longer in the library airs from the item's copy, and its gap's
+  // edge is a slide of that copy.
+  const order = (deck?.slides ?? item.slides).map((x) => x.id)
   return delta > 0
     ? shownAfter(order, slides, gap.before) + delta - 1
     : shownBefore(order, slides, gap.before) + delta + 1

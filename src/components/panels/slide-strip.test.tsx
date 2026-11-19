@@ -307,6 +307,50 @@ describe("live deck edited in the Studio", () => {
       expect(onAir()).toBe("s1")
     })
 
+    describe("hiding the live B in A, B and C, then deleting the deck", () => {
+      const ABC: Presentation = { ...DECK, slides: [slide("a"), slide("b"), slide("c")] }
+      async function hideThenDelete() {
+        const PREV: Presentation = { ...DECK, id: "d0", title: "Before", slides: [slide("p1")] }
+        usePresentationStore.getState().upsert(PREV)
+        usePresentationStore.getState().upsert(ABC)
+        useScheduleStore.getState().addPresentation(PREV)
+        useScheduleStore.getState().addPresentation(ABC)
+        scheduleActions.takeItem(useScheduleStore.getState().items[1].id)
+        scheduleActions.selectSlide(1)
+        expect(onAir()).toBe("b")
+        await act(async () => root.render(<ProgramPanel />))
+        const [a, b, c] = ABC.slides
+        await act(async () => saveInStudio([a, { ...b, hidden: true }, c]))
+        await act(async () => {
+          usePresentationStore.getState().closeEditor()
+          usePresentationStore.getState().removeItem("d1")
+        })
+        expect(onAir()).toBe("b")
+        // The panel draws again, as any later change would make it.
+        await act(async () => root.render(<ProgramPanel />))
+      }
+      const button = (title: string) =>
+        host.querySelector<HTMLButtonElement>(`button[title^="${title}"]`)!
+
+      it("keeps both Program buttons open", async () => {
+        await hideThenDelete()
+        expect(button("Previous slide").disabled).toBe(false)
+        expect(button("Next slide").disabled).toBe(false)
+      })
+
+      it("Next airs C", async () => {
+        await hideThenDelete()
+        await act(async () => button("Next slide").click())
+        expect(onAir()).toBe("c")
+      })
+
+      it("Back airs A", async () => {
+        await hideThenDelete()
+        await act(async () => button("Previous slide").click())
+        expect(onAir()).toBe("a")
+      })
+    })
+
     describe("hiding the live A in a deck of A and B", () => {
       const TWO: Presentation = { ...DECK, slides: [slide("a"), slide("b")] }
       async function hideLiveA() {
