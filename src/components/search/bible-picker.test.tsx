@@ -375,6 +375,18 @@ describe("Bible picker", () => {
       expect(cue).not.toHaveBeenCalled()
       expect(search.get()).toMatchObject({ open: "picker", reference: "Juan 3:18" })
     })
+
+    it("leaves a book name typed on before they arrive", async () => {
+      const release = slowBooks(84)
+      await open("John 3:16")
+      await act(async () => useBibleStore.setState({ activeTranslationId: 84 }))
+      await type("Juan")
+      await press("Enter")
+      await type("Jua")
+      release()
+      await settle()
+      expect(field().value).toBe("Jua")
+    })
   })
 
   it("says the list is open only when it opens or closes, not on each key", async () => {
