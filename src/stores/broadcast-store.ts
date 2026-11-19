@@ -1,13 +1,7 @@
 import { create } from "zustand"
 import { invoke } from "@tauri-apps/api/core"
 import { load, type Store } from "@tauri-apps/plugin-store"
-import type {
-  BroadcastTheme,
-  VerseRenderData,
-  MediaItem,
-  Slide,
-  CountdownState,
-} from "@/types"
+import type { BroadcastTheme, VerseRenderData, MediaItem, Slide, CountdownState } from "@/types"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { normalizeLegacyTransition, resolveTransition } from "@/lib/transition"
 import { nextBuildStep } from "@/lib/element-builds"
