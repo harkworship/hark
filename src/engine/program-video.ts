@@ -1,4 +1,5 @@
-import { mediaTransition, useBroadcastStore } from "@/stores/broadcast-store"
+import { currentMediaTake, mediaTransition, useBroadcastStore } from "@/stores/broadcast-store"
+import { useOutputStore } from "@/stores/output-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import {
   loopFromStart,
@@ -9,7 +10,9 @@ import {
   trimStart,
 } from "@/lib/media-trim"
 import { transitionDurationSeconds } from "@/lib/transition"
+import { MEDIA_STARTED, type MediaStarted } from "@/lib/screens"
 import { setProgress } from "./program-progress"
+import { all, on } from "./tauri"
 import { objectFitOf } from "@/types/media"
 import type { MediaItem } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
@@ -25,11 +28,21 @@ import type { TransitionSpec } from "@/types/transition"
  * video that leaves the document. That way a hidden or closed monitor never
  * stops the end behavior.
  *
- * The output window mounts its own player only when the new frame enters,
- * which with a fade is after the old frame has faded out. So a new clip waits
- * here on its start frame until the incoming transition has finished. The room
- * then sees the whole clip before "next" or "black" runs.
+ * The output window mounts its own player when the new frame enters, which
+ * can be seconds after the take. So while the output is open, a new clip waits
+ * here on its start frame until the output says its player has started. Both
+ * then play from the start and end together, so "next" or "black" runs when
+ * the room has seen the whole clip. With no output open there is nothing to
+ * wait for and the clip plays at once.
  */
+
+/**
+ * Seconds added to the transition times before a hold stops waiting for the
+ * output, in case its start event never comes (for example the clip failed to
+ * load there). It covers an older exit of up to 5 s still running, plus load
+ * time.
+ */
+const HOLD_MARGIN_SECONDS = 10
 
 let video: HTMLVideoElement | null = null
 let holder: HTMLDivElement | null = null
@@ -37,7 +50,7 @@ let media: MediaItem | null = null
 let applied: ReturnType<typeof syncVideo> | null = null
 /** Set once the end behavior has run, so it runs once per play-through. */
 let finished = false
-/** Releases a new clip once the output has shown it. Null when not holding. */
+/** The fallback timer for a held clip. Null when not holding. */
 let hold: ReturnType<typeof setTimeout> | null = null
 
 function endHold() {
@@ -45,18 +58,27 @@ function endHold() {
   hold = null
 }
 
+/** Stop holding and play the clip if the controls say so. */
+function release() {
+  if (hold === null) return
+  endHold()
+  if (video && media) sync(video, media)
+}
+
+/** The output's player for this take of this clip has started. */
+function onOutputStarted({ id, take }: MediaStarted) {
+  if (media?.id === id && take === currentMediaTake()) release()
+}
+
 /** While holding, the clip stays paused whatever the controls say. */
 function sync(v: HTMLVideoElement, next: MediaItem) {
   applied = syncVideo(v, hold === null ? next : { ...next, paused: true }, applied, false)
 }
 
-/**
- * Seconds until the output has finished bringing in a new frame: the old
- * frame's exit, then the media frame's enter. A fade runs them one after the
- * other. Other transitions overlap, so this is an upper bound for them.
- */
-function holdSeconds(outgoing: TransitionSpec): number {
-  return transitionDurationSeconds(outgoing) + transitionDurationSeconds(mediaTransition())
+/** The longest a new clip waits for the output's start event. */
+function holdCeilingSeconds(outgoing: TransitionSpec | null): number {
+  const exit = outgoing ? transitionDurationSeconds(outgoing) : 0
+  return exit + transitionDurationSeconds(mediaTransition()) + HOLD_MARGIN_SECONDS
 }
 
 function runOnEnd() {
@@ -128,12 +150,8 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     applied = null
     finished = false
     setProgress({ currentTime: 0, duration: 0 })
-    const wait = outgoing ? holdSeconds(outgoing) : 0
-    if (wait > 0) {
-      hold = setTimeout(() => {
-        hold = null
-        if (video && media) sync(video, media)
-      }, wait * 1000)
+    if (useOutputStore.getState().outputOpen) {
+      hold = setTimeout(release, holdCeilingSeconds(outgoing) * 1000)
     }
   }
   media = next
@@ -161,9 +179,16 @@ export function startProgramVideo(): () => void {
   holder.appendChild(video)
 
   apply(useBroadcastStore.getState().programMedia)
-  const unsubscribe = useBroadcastStore.subscribe((s, prev) => {
-    if (s.programMedia !== prev.programMedia) apply(s.programMedia, prev.programTransition)
-  })
+  const unsubscribe = all([
+    useBroadcastStore.subscribe((s, prev) => {
+      if (s.programMedia !== prev.programMedia) apply(s.programMedia, prev.programTransition)
+    }),
+    // A closed output will never start the clip.
+    useOutputStore.subscribe((s) => {
+      if (!s.outputOpen) release()
+    }),
+    on<MediaStarted>(MEDIA_STARTED, onOutputStarted),
+  ])
 
   return () => {
     unsubscribe()

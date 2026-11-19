@@ -3,6 +3,7 @@ import { BUILTIN_PRESENTATION_THEMES } from "./builtin-presentation-themes"
 import { BUILTIN_THEMES } from "./builtin-themes"
 import { SAMPLE_PRESENTATION } from "./sample-presentation"
 import { isBroadcastTheme, isPresentation, isPresentationTheme } from "./saved-shape"
+import type { Presentation } from "@/types"
 
 /** Saved files hold copies of these, so the checks must never reject them. */
 describe("saved shape checks", () => {
@@ -23,5 +24,29 @@ describe("saved shape checks", () => {
         layout: { ...theme.layout, padding: { ...theme.layout.padding, left: Number.NaN } },
       }),
     ).toBe(false)
+  })
+
+  it("rejects a deck with a gradient stop the shape view cannot read", () => {
+    const deck = structuredClone(SAMPLE_PRESENTATION) as Presentation
+    const withStops = (stops: unknown[]) => ({
+      ...deck,
+      slides: [
+        {
+          ...deck.slides[0],
+          elements: [{ id: "e", type: "shape", fillGradient: { type: "linear", stops } }],
+        },
+      ],
+    })
+    expect(isPresentation(withStops([{ position: 0, color: "#000" }]))).toBe(true)
+    expect(isPresentation(withStops([null]))).toBe(false)
+    expect(isPresentation(withStops([{ position: "0", color: "#000" }]))).toBe(false)
+    expect(isPresentation(withStops([{ position: 0 }]))).toBe(false)
+  })
+
+  it("rejects a slide background with a bad gradient stop", () => {
+    const deck = structuredClone(SAMPLE_PRESENTATION) as Presentation
+    const slide = deck.slides[0]
+    const background = { ...slide.background, type: "gradient", gradient: { stops: [null] } }
+    expect(isPresentation({ ...deck, slides: [{ ...slide, background }] })).toBe(false)
   })
 })

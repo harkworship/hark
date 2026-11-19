@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
-import { listen } from "@tauri-apps/api/event"
+import { emit, listen } from "@tauri-apps/api/event"
 import { renderVerse } from "@/lib/verse-renderer"
 import { ensureThemeImages } from "@/lib/theme-images"
 import type { BroadcastTheme, VerseRenderData, CountdownState } from "@/types/broadcast"
@@ -10,7 +10,7 @@ import { buildStartDelaySeconds } from "@/lib/transition"
 import { objectFitOf } from "@/types/media"
 import { loopFromStart, nativeLoop, reachedOut, seekToStart, trimStart } from "@/lib/media-trim"
 import { useVideoSync } from "@/hooks/use-video-sync"
-import { followState, hideSelf } from "@/lib/screens"
+import { followState, hideSelf, MEDIA_STARTED, type MediaStarted } from "@/lib/screens"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { CountdownView } from "@/components/broadcast/countdown-view"
 import {
@@ -25,6 +25,8 @@ interface LivePayload {
   theme: BroadcastTheme
   verse: VerseRenderData | null
   media?: MediaItem | null
+  /** Counts each new media sent to the output. Echoed back when a clip starts. */
+  mediaTake?: number
   slide?: Slide | null
   countdown?: CountdownState | null
   /** Keys for the background and optional foreground frames, plus the resolved transition. */
@@ -201,7 +203,12 @@ function renderFrame(payload: LivePayload | null): {
       ),
     }
   }
-  if (media) return { background: <OutputMedia media={media} />, foreground: null }
+  if (media) {
+    return {
+      background: <OutputMedia media={media} take={payload.mediaTake} />,
+      foreground: null,
+    }
+  }
   if (countdown) {
     return {
       background: <CountdownView countdown={countdown} theme={theme} className="h-full w-full" />,
@@ -237,9 +244,19 @@ function BlackFrame() {
  * Fullscreen image or video layer. The media settings drive playback
  * imperatively. `paused` toggles playback and `restartToken` seeks to 0, so
  * the operator's controls steer the live video without remounting it.
+ *
+ * When a take of a clip first starts playing, it tells the main window, whose
+ * copy of the clip waits for that to stay in step with the room.
  */
-function OutputMedia({ media }: { media: MediaItem }) {
+function OutputMedia({ media, take }: { media: MediaItem; take?: number }) {
   const videoRef = useRef<HTMLVideoElement>(null)
+  const startedTake = useRef<number | null>(null)
+
+  const onPlaying = () => {
+    if (take === undefined || startedTake.current === take) return
+    startedTake.current = take
+    void emit<MediaStarted>(MEDIA_STARTED, { id: media.id, take }).catch(() => {})
+  }
 
   useVideoSync(videoRef, media, true)
 
@@ -274,6 +291,7 @@ function OutputMedia({ media }: { media: MediaItem }) {
       playsInline
       onLoadedMetadata={(e) => seekToStart(e.currentTarget, media)}
       onTimeUpdate={onTimeUpdate}
+      onPlaying={onPlaying}
       onEnded={(e) => loopFromStart(e.currentTarget, media)}
       style={style}
     />

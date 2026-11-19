@@ -34,6 +34,8 @@ let release: () => void = () => {}
 // Every get_chapter for this translation waits for releaseTranslation().
 let holdTranslation: number | null = null
 let held: Array<() => void> = []
+// The Context tab's search hits, each with text from the translation searched.
+let semanticHits = false
 const releaseTranslation = () => {
   holdTranslation = null
   held.forEach((reply) => reply())
@@ -53,6 +55,22 @@ vi.mock("@tauri-apps/api/core", () => ({
         release = () => resolve(verses)
       })
     }
+    if (cmd === "semantic_search")
+      return Promise.resolve(
+        semanticHits
+          ? [
+              {
+                verse_ref: "John 3:16",
+                verse_text: `God so loved, in ${useBibleStore.getState().activeTranslationId}`,
+                book_name: "John",
+                book_number: 43,
+                chapter: 3,
+                verse: 16,
+                similarity: 0.9,
+              },
+            ]
+          : null,
+      )
     if (cmd === "list_translations") return Promise.resolve([])
     return Promise.resolve(null)
   },
@@ -120,6 +138,7 @@ describe("Bible panel navigation", () => {
     holdNextChapter = false
     holdTranslation = null
     held = []
+    semanticHits = false
     useBibleStore.setState({
       activeTranslationId: 1,
       selectedVerse: null,
@@ -296,6 +315,57 @@ describe("Bible panel navigation", () => {
     ])
   })
 
+  it("hides the quick box's old chapter while the next one loads", async () => {
+    const quickRow = (verse: number) =>
+      [...document.querySelectorAll("button")].find((b) =>
+        b.textContent?.startsWith(`${verse}verse`),
+      )
+    quickBox().focus()
+    type("John 3:")
+    await settle()
+    const old = quickRow(16)!
+    expect(old).toBeDefined()
+
+    holdNextChapter = true
+    type("John 4:")
+    await settle()
+
+    // John 3 is not offered while John 4 loads, and its row picks nothing.
+    expect(quickRow(16)).toBeUndefined()
+    const navigation = useBibleStore.getState().pendingNavigation
+    act(() => old.click())
+    await settle()
+    expect(useBibleStore.getState().pendingNavigation).toBe(navigation)
+    expect(useScheduleStore.getState().cuedItem).toBeNull()
+    expect(useBibleStore.getState().selectedVerse).toBeNull()
+
+    release()
+    await settle()
+    act(() => quickRow(16)!.click())
+    await settle()
+    expect(useBibleStore.getState().selectedVerse).toMatchObject({ chapter: 4, verse: 16 })
+  })
+
+  it("hides the quick box's chapter while another translation of it loads", async () => {
+    const quickRow = () =>
+      [...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith("16verse"))
+    quickBox().focus()
+    type("John 3:")
+    await settle()
+    expect(quickRow()).toBeDefined()
+
+    holdTranslation = 2
+    act(() => useBibleStore.getState().setActiveTranslation(2))
+    await settle()
+    expect(quickRow()).toBeUndefined()
+
+    releaseTranslation()
+    await settle()
+    act(() => quickRow()!.click())
+    await settle()
+    expect(useBibleStore.getState().selectedVerse).toMatchObject({ translation_id: 2, verse: 16 })
+  })
+
   it("does not cue the old verse number in a chapter that lacks the typed verse", async () => {
     useScheduleStore.setState({ items: [hymn] })
     act(() =>
@@ -402,6 +472,45 @@ describe("Bible panel navigation", () => {
     expect(useBroadcastStore.getState().program?.reference).toMatch(/^John 3:16 /)
     const cued = useScheduleStore.getState().cuedItem
     expect(cued?.kind === "scripture" && cued.verses[0].translation_id).toBe(2)
+  })
+
+  it("keeps Context rows inert until the search reruns in a new translation", async () => {
+    semanticHits = true
+    useBroadcastStore.setState({ program: null, programMedia: null, programSlide: null })
+    const contextTab = [...document.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Context search"),
+    )!
+    act(() => contextTab.click())
+    const search = document.querySelector<HTMLInputElement>(
+      'input[placeholder="Search verse text..."]',
+    )!
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+    act(() => {
+      setValue.call(search, "so loved")
+      search.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    const debounce = () => act(() => new Promise<void>((r) => setTimeout(r, 300)))
+    await debounce()
+    const result = () =>
+      [...document.querySelectorAll<HTMLElement>("p")].find((p) =>
+        p.textContent?.startsWith("God so loved"),
+      )!.parentElement!
+    expect(result().textContent).toContain("in 1")
+
+    // A new translation, and a click inside the debounce.
+    act(() => useBibleStore.getState().setActiveTranslation(2))
+    act(() => result().click())
+    doubleClick(result())
+    expect(useBibleStore.getState().selectedVerse).toBeNull()
+    expect(useBroadcastStore.getState().program).toBeNull()
+
+    await debounce()
+    expect(result().textContent).toContain("in 2")
+    act(() => result().click())
+    expect(useBibleStore.getState().selectedVerse).toMatchObject({
+      translation_id: 2,
+      text: "God so loved, in 2",
+    })
   })
 
   it("cues the verse when nothing else was cued while its chapter loaded", async () => {

@@ -24,14 +24,21 @@ const isString = (x: unknown) => typeof x === "string"
 const isParagraph = (p: unknown) =>
   isObject(p) && arrayOf(p.runs, (r) => isObject(r) && isString(r.text))
 
+/** A gradient stop as the shape view and the background style read it. */
+const isStop = (s: unknown) => isObject(s) && typeof s.position === "number" && isString(s.color)
+
 /** A gradient fill whose stops the shape view maps over. */
-const isGradient = (g: unknown) => g === null || (isObject(g) && optional(g.stops, Array.isArray))
+const isGradient = (g: unknown) =>
+  g === null || (isObject(g) && optional(g.stops, (stops) => arrayOf(stops, isStop)))
+
+/** A slide or master background. A gradient one maps its stops like a shape. */
+const isBackground = (b: unknown) => isObject(b) && optional(b.gradient, isGradient)
 
 /**
  * A slide element of a known type, with the fields the slide view and the
  * thumbnails read without a fallback. Text splits `text` by line and maps its
- * paragraphs, a shape maps its gradient stops and a video turns `path` into a
- * URL. An image reads nothing that can throw.
+ * paragraphs, a shape reads each gradient stop's position and colour and a
+ * video turns `path` into a URL. An image reads nothing that can throw.
  */
 export function isSlideElement(e: unknown): boolean {
   if (!isObject(e)) return false
@@ -53,7 +60,7 @@ export function isSlideElement(e: unknown): boolean {
 export const isSlide = (s: unknown): boolean =>
   isObject(s) &&
   typeof s.id === "string" &&
-  isObject(s.background) &&
+  isBackground(s.background) &&
   arrayOf(s.elements, isSlideElement)
 
 /**
@@ -62,7 +69,7 @@ export const isSlide = (s: unknown): boolean =>
  */
 export const isMaster = (m: unknown): boolean =>
   isObject(m) &&
-  isObject(m.background) &&
+  isBackground(m.background) &&
   arrayOf(m.elements, isSlideElement) &&
   optional(m.textDefaults, isObject) &&
   optional(m.shapeDefaults, isObject)

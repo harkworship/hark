@@ -160,6 +160,16 @@ interface BroadcastState {
   setRenamingTheme: (id: string | null) => void
 }
 
+/** The media last sent to the output, as `id|src`, or null. */
+let takenMedia: string | null = null
+/** Counts each new clip or image sent to the output. Sent with the frame. */
+let mediaTake = 0
+
+/** The take number of the media now on the output. */
+export function currentMediaTake(): number {
+  return mediaTake
+}
+
 /** Push the live frame (content, transition keys, build cursor) to Rust, which owns it and forwards it to the live-output window. */
 function pushToOutput(
   theme: BroadcastTheme,
@@ -172,11 +182,17 @@ function pushToOutput(
   transition: TransitionSpec,
   buildStep: number,
 ): void {
+  const key = media ? `${media.id}|${media.src}` : null
+  if (key !== takenMedia) {
+    takenMedia = key
+    if (key) mediaTake++
+  }
   void invoke("set_live_output", {
     payload: {
       theme,
       verse,
       media,
+      mediaTake,
       slide,
       countdown,
       backgroundKey,

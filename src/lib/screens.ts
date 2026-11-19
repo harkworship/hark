@@ -17,6 +17,18 @@ export const commands = {
 export const HIDDEN = "screen-hidden"
 
 /**
+ * Sent by the output window when its player for a clip starts playing. `take`
+ * is the number the main window sent with that clip's frame, so the main
+ * window can ignore a late event from an earlier take.
+ */
+export const MEDIA_STARTED = "output-media-started"
+
+export interface MediaStarted {
+  id: string
+  take: number
+}
+
+/**
  * Called from inside a fullscreen window. The backend hides it and then tells
  * the main window, so a failed hide never shows the screen as closed.
  */
