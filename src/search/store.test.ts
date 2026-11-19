@@ -262,6 +262,46 @@ describe("search store", () => {
     }
   })
 
+  it("waits for the newest rename when a second switch lands while the first loads", async () => {
+    const { useBibleStore } = await import("@/stores/bible-store")
+    const was = useBibleStore.getState().activeTranslationId
+    const gates = new Map<number, () => void>()
+    const names = new Map([
+      [24, "Juan"],
+      [25, "Jean"],
+    ])
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) => {
+      const id = args.translationId as number
+      if (cmd === "list_books" && names.has(id)) {
+        await new Promise<void>((r) => gates.set(id, r))
+        return BOOKS.map((b) => ({
+          ...b,
+          translation_id: id,
+          name: b.name === "John" ? names.get(id)! : b.name,
+        }))
+      }
+      return answer(cmd, args)
+    })
+    try {
+      search.openPicker("John 3:16")
+      useBibleStore.setState({ activeTranslationId: 24 })
+      let seen: string | undefined
+      const named = search.named().then(() => (seen = search.get().reference))
+      // A second "read in" lands before the first Bible's names arrive.
+      useBibleStore.setState({ activeTranslationId: 25 })
+      await vi.waitFor(() => expect(gates.size).toBe(2))
+      gates.get(24)!()
+      await new Promise((r) => setTimeout(r, 0))
+      expect(seen).toBeUndefined()
+      gates.get(25)!()
+      await named
+      expect(seen).toBe("Jean 3:16")
+    } finally {
+      search.close()
+      useBibleStore.setState({ activeTranslationId: was })
+    }
+  })
+
   it("still opens the picker when the Bible changes while its books load", async () => {
     const { useBibleStore } = await import("@/stores/bible-store")
     const was = useBibleStore.getState().activeTranslationId

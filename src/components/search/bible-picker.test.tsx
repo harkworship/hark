@@ -436,6 +436,67 @@ describe("Bible picker", () => {
       expect(search.get().open).toBeNull()
     })
 
+    /** Translation `id` has the books `edit` returns, and they wait for the returned release. */
+    function slowBible(
+      id: number,
+      edit: (b: (typeof BOOKS)[number]) => (typeof BOOKS)[number] | null,
+    ) {
+      let release!: () => void
+      const gate = new Promise<void>((r) => (release = r))
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "list_books" && args.translationId === id) {
+          await gate
+          return BOOKS.flatMap((b) => edit({ ...b, translation_id: id }) ?? [])
+        }
+        if (cmd === "list_books" && args.translationId === 90)
+          return BOOKS.map((b) => ({
+            ...b,
+            translation_id: 90,
+            name: b.book_number === 43 ? "Juan" : b.name,
+          }))
+        return answer(cmd, args)
+      })
+      return release
+    }
+
+    it("opens the chapter of a book named only in the old names once the new ones arrive", async () => {
+      const release = slowBible(91, (b) =>
+        b.book_number === 43 ? { ...b, name: "Evangelium", abbreviation: "Ev" } : b,
+      )
+      await act(async () => useBibleStore.setState({ activeTranslationId: 90 }))
+      await open("Juan ")
+      await press("ArrowRight")
+      await press("ArrowRight")
+      expect(tileText(true)).toEqual(["3"])
+      await act(async () => useBibleStore.setState({ activeTranslationId: 91 }))
+      await press("Enter")
+      release()
+      await settle()
+      expect(field().value).toBe("Evangelium 3")
+    })
+
+    it("opens nothing when the new Bible lacks the book", async () => {
+      const release = slowBible(92, (b) => (b.book_number === 43 ? null : b))
+      await open("John ")
+      await act(async () => useBibleStore.setState({ activeTranslationId: 92 }))
+      await press("Enter")
+      release()
+      await settle()
+      expect(search.get()).toMatchObject({ open: "picker", reference: "" })
+    })
+
+    it("opens no chapter the new Bible's book lacks", async () => {
+      const release = slowBible(93, (b) => (b.book_number === 43 ? { ...b, chapters: 3 } : b))
+      await open("John ")
+      for (let i = 0; i < 4; i++) await press("ArrowRight")
+      expect(tileText(true)).toEqual(["5"])
+      await act(async () => useBibleStore.setState({ activeTranslationId: 93 }))
+      await press("Enter")
+      release()
+      await settle()
+      expect(field().value).toBe("John ")
+    })
+
     it("leaves a book name typed on before they arrive", async () => {
       const release = slowBooks(84)
       await open("John 3:16")
