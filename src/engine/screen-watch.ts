@@ -58,6 +58,23 @@ function sameDisplay(a: Display, b: Display): boolean {
   return displayKey(a) === displayKey(b)
 }
 
+/**
+ * Where a picked display is in `list`, or -1. The display with its name,
+ * place and size counts first. Failing that, the only display with its name
+ * counts, so a projector that comes back at another place or size is still
+ * found. Two matches, or a nameless display that moved, give -1. The backend's
+ * `match_display` uses the same rule.
+ */
+export function matchDisplay(list: Display[], want: Display): number {
+  const only = (is: (m: Display) => boolean) => {
+    const found = list.flatMap((m, i) => (is(m) ? [i] : []))
+    return found.length === 1 ? found[0] : found.length === 0 ? -1 : null
+  }
+  const exact = only((m) => sameDisplay(m, want))
+  if (exact !== -1 || want.name === null) return exact ?? -1
+  return only((m) => m.name === want.name) ?? -1
+}
+
 /** Displays a watch can't tell apart by sight: same name and size. */
 function lookalikesOf(monitors: Display[], m: Display): number {
   return monitors.filter(

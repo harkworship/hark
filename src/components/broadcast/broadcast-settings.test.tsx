@@ -169,6 +169,37 @@ describe("the Screens dialog", () => {
     expect(roomPicker().textContent).toContain("Epson Projector not found")
     expect(roomPicker().textContent).not.toContain("Samsung TV")
   })
+
+  it("finds the chosen projector when it comes back at another place and size", async () => {
+    const moved = {
+      ...display("Epson Projector", 3840),
+      size: { width: 1280, height: 720 },
+    }
+    monitors.list = [display("Built-in Display", 0), display("Samsung TV", 1920), moved]
+    useOutputStore.setState({
+      monitorIndex: 1,
+      monitor: display("Epson Projector", 1920),
+      outputOpen: false,
+    })
+    await openScreens()
+    expect(roomPicker().textContent).toContain("Epson Projector")
+    expect(roomPicker().textContent).not.toContain("not found")
+  })
+
+  it("won't guess between two displays with the chosen name after it moved", async () => {
+    monitors.list = [
+      display("Built-in Display", 0),
+      display("Epson Projector", 3840),
+      display("Epson Projector", 5760),
+    ]
+    useOutputStore.setState({
+      monitorIndex: 1,
+      monitor: display("Epson Projector", 1920),
+      outputOpen: false,
+    })
+    await openScreens()
+    expect(roomPicker().textContent).toContain("Epson Projector not found")
+  })
 })
 
 describe("picking in the Screens dialog", () => {

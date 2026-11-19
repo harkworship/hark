@@ -208,22 +208,37 @@ fn show_unless_hidden(
     Ok(true)
 }
 
-/// Where `want` is in `list`. A display that is gone, or that two displays
-/// now match, is refused, so a window never goes to a display that only took
-/// the chosen one's place in the list.
-fn match_display(list: &[Display], want: &Display) -> Result<usize, String> {
+/// The one display in `list` that `is` picks, or None when no display does.
+/// Two that do are refused.
+fn only_one(list: &[Display], is: impl Fn(&Display) -> bool) -> Result<Option<usize>, String> {
     let mut found = list
         .iter()
         .enumerate()
-        .filter(|(_, d)| *d == want)
+        .filter(|(_, d)| is(d))
         .map(|(i, _)| i);
     match (found.next(), found.next()) {
-        (Some(i), None) => Ok(i),
-        (None, _) => Err("That display isn't connected now. Choose the screen again.".into()),
         (Some(_), Some(_)) => {
             Err("Two displays match that choice. Choose the screen again.".into())
         }
+        (first, _) => Ok(first),
     }
+}
+
+/// Where `want` is in `list`. The display with its name, place and size
+/// counts first. Failing that, the only display with its name counts, so a
+/// projector that comes back at another place or size is still found. A
+/// display that is gone, or that two displays now match, is refused, so a
+/// window never goes to a display that only took the chosen one's place in
+/// the list. The frontend's `matchDisplay` uses the same rule.
+fn match_display(list: &[Display], want: &Display) -> Result<usize, String> {
+    let found = match only_one(list, |d| d == want)? {
+        Some(i) => Some(i),
+        None => match &want.name {
+            Some(name) => only_one(list, |d| d.name.as_ref() == Some(name))?,
+            None => None,
+        },
+    };
+    found.ok_or_else(|| "That display isn't connected now. Choose the screen again.".into())
 }
 
 /// Which display in `list` a show uses. A named `display` wins over the
@@ -282,6 +297,22 @@ fn read_back(
         }
     }
     last
+}
+
+/// Read the window's display back as [`read_back`] does, then look at the
+/// hide count again. Esc or Alt+F4 on a screen that shares the operator's
+/// display can hide it during the wait. None then, so the show reports the
+/// window hidden rather than open.
+fn read_back_unless_hidden(
+    hides: &AtomicU64,
+    asked: u64,
+    target: Option<&Display>,
+    tries: u32,
+    read: impl FnMut() -> Option<Display>,
+    pause: impl FnMut(),
+) -> Option<Option<Display>> {
+    let on = read_back(target, tries, read, pause);
+    (hides.load(Ordering::SeqCst) == asked).then_some(on)
 }
 
 /// Show a fullscreen window from `tauri.conf.json` on the chosen monitor.
@@ -345,6 +376,13 @@ fn show_fullscreen_window(
 
     let _ = win.unminimize();
     let target = monitor.as_ref().map(Display::from);
+    let hidden = |display| Placement {
+        chosen,
+        display,
+        index,
+        on: None,
+        hidden: true,
+    };
     let shown = show_unless_hidden(
         &guard(label).hides,
         asked,
@@ -354,13 +392,7 @@ fn show_fullscreen_window(
         },
     )?;
     if !shown {
-        return Ok(Placement {
-            chosen,
-            display: target,
-            index,
-            on: None,
-            hidden: true,
-        });
+        return Ok(hidden(target));
     }
     // Operator keys live in the main window. A screen on its own display
     // hands focus straight back, before any read-back, so no key lands on
@@ -380,7 +412,9 @@ fn show_fullscreen_window(
     } else if let Some(main) = main {
         let _ = main.set_focus();
     }
-    let on = read_back(
+    let Some(on) = read_back_unless_hidden(
+        &guard(label).hides,
+        asked,
         target.as_ref(),
         read_back_tries(confirm),
         || {
@@ -391,7 +425,9 @@ fn show_fullscreen_window(
                 .map(Display::from)
         },
         || std::thread::sleep(READ_BACK_WAIT),
-    );
+    ) else {
+        return Ok(hidden(target));
+    };
     Ok(Placement {
         chosen,
         display: target,
@@ -576,6 +612,45 @@ mod tests {
     }
 
     #[test]
+    fn a_display_with_a_name_of_its_own_is_found_after_it_moves() {
+        let laptop = display(Some("Built-in"), 0);
+        let picked = display(Some("Epson"), 1920);
+        // It came back further right, at a lower resolution.
+        let mut moved = display(Some("Epson"), 3840);
+        moved.size = Extent {
+            width: 1280,
+            height: 720,
+        };
+        let list = [laptop, display(Some("Samsung"), 1920), moved];
+        assert_eq!(match_display(&list, &picked), Ok(2));
+    }
+
+    #[test]
+    fn a_moved_display_is_refused_when_two_share_its_name() {
+        let list = [
+            display(Some("Built-in"), 0),
+            display(Some("Epson"), 3840),
+            display(Some("Epson"), 5760),
+        ];
+        let err = match_display(&list, &display(Some("Epson"), 1920)).unwrap_err();
+        assert!(err.contains("Two displays"), "{err}");
+    }
+
+    #[test]
+    fn the_exact_display_wins_over_another_with_its_name() {
+        let picked = display(Some("Epson"), 1920);
+        let list = [display(Some("Epson"), 3840), picked.clone()];
+        assert_eq!(match_display(&list, &picked), Ok(1));
+    }
+
+    #[test]
+    fn a_nameless_display_that_moved_is_refused() {
+        let list = [display(Some("Built-in"), 0), display(None, 3840)];
+        let err = match_display(&list, &display(None, 1920)).unwrap_err();
+        assert!(err.contains("isn't connected"), "{err}");
+    }
+
+    #[test]
     fn a_named_display_wins_over_its_old_index() {
         let laptop = display(Some("Built-in"), 0);
         let projector = display(Some("Epson"), 1920);
@@ -717,6 +792,38 @@ mod tests {
         );
         assert_eq!(on, Some(old));
         assert_eq!(waits, READ_BACK_TRIES - 1);
+    }
+
+    #[test]
+    fn a_hide_during_the_read_back_reports_the_window_hidden() {
+        let old = display(Some("Built-in"), 0);
+        let new = display(Some("Epson"), 1920);
+        let hides = AtomicU64::new(4);
+        let mut reads = 0;
+        // Esc on the screen hides it while the read-back waits.
+        let on = read_back_unless_hidden(
+            &hides,
+            4,
+            Some(&new),
+            3,
+            || {
+                reads += 1;
+                if reads == 2 {
+                    hides.fetch_add(1, Ordering::SeqCst);
+                }
+                Some(old.clone())
+            },
+            || {},
+        );
+        assert_eq!(on, None);
+    }
+
+    #[test]
+    fn a_read_back_with_no_hide_gives_the_display() {
+        let new = display(Some("Epson"), 1920);
+        let hides = AtomicU64::new(4);
+        let on = read_back_unless_hidden(&hides, 4, Some(&new), 3, || Some(new.clone()), || {});
+        assert_eq!(on, Some(Some(new)));
     }
 
     #[test]

@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useOutputStore } from "@/stores/output-store"
-import { startOutputEvents } from "./outputs"
+import { outputs, startOutputEvents } from "./outputs"
 
-const replies = new Map<string, (open: boolean) => void>()
+const replies = new Map<string, (answer: unknown) => void>()
 const handlers = new Map<string, (e: { payload: unknown }) => void>()
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -40,6 +40,33 @@ describe("output visibility", () => {
     handlers.get("screen-hidden")!({ payload: "live" })
     replies.get("live_output_is_open")!(true)
     await flush()
+    stop()
+
+    expect(useOutputStore.getState().outputOpen).toBe(false)
+  })
+
+  it("keeps a screen closed when it is hidden on its own while a show waits", async () => {
+    const stop = startOutputEvents()
+    replies.get("live_output_is_open")!(false)
+    await flush()
+    // A pick waits for the read-back. The screen covers the operator's
+    // display, and Esc there hides it before the reply comes.
+    const shown = outputs.show("live", undefined, true)
+    await flush()
+    handlers.get("screen-hidden")!({ payload: "live" })
+    const display = {
+      name: "Built-in",
+      position: { x: 0, y: 0 },
+      size: { width: 1920, height: 1080 },
+    }
+    replies.get("show_live_output")!({
+      chosen: true,
+      display,
+      index: 0,
+      on: display,
+      hidden: false,
+    })
+    expect(await shown).toBeNull()
     stop()
 
     expect(useOutputStore.getState().outputOpen).toBe(false)

@@ -19,8 +19,9 @@ import { on } from "./tauri"
 const changes: Record<Screen, number> = { live: 0, stage: 0 }
 
 /**
- * Bumped by every hide asked for here. A show reply that was asked for
- * before the latest hide is dropped, so it can't mark a hidden screen open.
+ * Bumped by every hide asked for here and every screen-hidden event, as when
+ * Esc or Alt+F4 hides a screen. A show reply that was asked for before the
+ * latest hide is dropped, so it can't mark a hidden screen open.
  */
 const hides: Record<Screen, number> = { live: 0, stage: 0 }
 
@@ -122,7 +123,10 @@ export const outputs = {
 
 export function startOutputEvents(): () => void {
   // Listen first, so a screen hidden while the first refresh is out is heard.
-  const off = on<Screen>(HIDDEN, (screen) => setOpen(screen, false))
+  const off = on<Screen>(HIDDEN, (screen) => {
+    hides[screen]++
+    setOpen(screen, false)
+  })
   refresh()
   // The backend keeps the live frame across a reload of this window, so the
   // room can show something while Program here is still empty.

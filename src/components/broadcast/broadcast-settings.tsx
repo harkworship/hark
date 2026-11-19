@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react"
 import { outputs } from "@/engine"
 import { island, useIsland } from "@/engine/island"
-import { displayKey, pickScreen } from "@/engine/screen-watch"
+import { displayKey, matchDisplay, pickScreen } from "@/engine/screen-watch"
 import { availableMonitors, type Monitor } from "@tauri-apps/api/window"
 import {
   Dialog,
@@ -91,20 +91,22 @@ export function BroadcastSettings({
     outputs.refresh()
   }, [open, fetchMonitors])
 
-  const listed = (m: Display) => monitors.some((o) => displayKey(o) === displayKey(m))
   /**
-   * The picker's value: the chosen display's key, or none while it is lost or
-   * not in the list. Settings saved before the display was kept have only an
-   * index, so that is read against the list.
+   * The picker's value: the chosen display's key in the list, or none while it
+   * is lost or not in the list. A display with a name of its own that moved
+   * or changed size is still found, as Show finds it. Settings saved before
+   * the display was kept have only an index, so that is read against the list.
    */
   const keyAt = (display: Display | null, index: number, lostName: string | null) => {
-    const m = display ?? monitors[index]
-    return !lostName && m && listed(m) ? displayKey(m) : ""
+    const m = monitors[display ? matchDisplay(monitors, display) : index]
+    return !lostName && m ? displayKey(m) : ""
   }
   /** The name to show as not found: the island's lost one, or a choice that left. */
   const missing = (display: Display | null, lostName: string | null) =>
     lostName ??
-    (display && monitors.length > 0 && !listed(display) ? (display.name ?? "Chosen display") : null)
+    (display && monitors.length > 0 && matchDisplay(monitors, display) === -1
+      ? (display.name ?? "Chosen display")
+      : null)
   const liveMissing = missing(monitor, liveLost)
   const stageMissing = missing(stageMonitor, stageLost)
 
