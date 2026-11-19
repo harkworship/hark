@@ -124,10 +124,13 @@ export function NumberField({
     setDraft(shown)
   }
   const clamp = (n: number) => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, n))
+  // An unchanged box commits nothing, so a blur adds no empty undo step.
   const commit = (raw: string) => {
     const n = Number(raw.replace(MINUS, "-"))
-    if (Number.isFinite(n)) onCommit(clamp(Math.round(n)))
-    else setDraft(shown)
+    if (!Number.isFinite(n) || raw === shown) return setDraft(shown)
+    const next = clamp(Math.round(n))
+    if (next === value) setDraft(shown)
+    else onCommit(next)
   }
   return (
     <label
@@ -185,7 +188,8 @@ export function Stepper({
   const commit = () => {
     if (draft === null) return
     const n = Number(draft)
-    if (Number.isFinite(n) && n > 0) onChange(clamp(Math.round(n)))
+    if (Number.isFinite(n) && n > 0 && clamp(Math.round(n)) !== value)
+      onChange(clamp(Math.round(n)))
     setDraft(null)
   }
   return (

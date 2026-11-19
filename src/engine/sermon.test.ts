@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { useScheduleStore } from "@/stores/schedule-store"
+import { scheduleActions, startDeckFollow, useScheduleStore } from "@/stores/schedule-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -253,5 +253,25 @@ describe("sermon.present", () => {
     useSermonSummaryStore.getState().dropPoint(1, "b")
     sermon.present()
     expect(useScheduleStore.getState().items).toHaveLength(1)
+  })
+
+  it("keeps a live summary on its point when presented again", () => {
+    const stop = startDeckFollow()
+    try {
+      useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+      useSermonSummaryStore.getState().reset()
+      useSermonSummaryStore.getState().applyResult("a\n\nb\n\nc", ["a", "b", "c"], 0, 1)
+      sermon.present()
+      scheduleActions.commitLive()
+      scheduleActions.nextSlide()
+      expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
+
+      sermon.present()
+      const s = useScheduleStore.getState()
+      expect(s.liveSlideIndex).toBe(1)
+      expect(s.liveSlideId).toBe(`${useSermonSummaryStore.getState().presentationId}-1`)
+    } finally {
+      stop()
+    }
   })
 })

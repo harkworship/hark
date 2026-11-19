@@ -20,10 +20,12 @@ export function summaryToPresentation(
   // Never return an empty deck. An empty summary still presents one blank slide.
   const bodies = paragraphs.length > 0 ? paragraphs : [""]
 
-  const slides: Slide[] = bodies.map((paragraph) => ({
-    id: crypto.randomUUID(),
+  // Ids by place, so presenting again keeps the live slide's id and the live
+  // deck stays on the point it shows.
+  const slides: Slide[] = bodies.map((paragraph, i) => ({
+    id: `${presentationId}-${i}`,
     background: structuredClone(master.background),
-    elements: [summarySlideText(paragraph, master.textDefaults)],
+    elements: [summarySlideText(`${presentationId}-${i}-text`, paragraph, master.textDefaults)],
   }))
 
   return {
@@ -44,9 +46,13 @@ export function summaryToPresentation(
  * the same way `makeText` and `addText` apply textDefaults last. The paragraph
  * `text` always wins, so textDefaults can't overwrite the content.
  */
-function summarySlideText(paragraph: string, textDefaults: Partial<TextElement>): TextElement {
+function summarySlideText(
+  id: string,
+  paragraph: string,
+  textDefaults: Partial<TextElement>,
+): TextElement {
   return {
-    id: crypto.randomUUID(),
+    id,
     type: "text",
     x: 160,
     y: 140,
