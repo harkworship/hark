@@ -242,6 +242,9 @@ export function SearchPanel() {
       lastHandledKey = pendingKey
       const id = ++latest
       applyNavigationSelection(book, navChapter)
+      // What Preview held when the navigation began. Something cued while the
+      // chapter loads, a heard song say, keeps Preview.
+      const cuedBefore = useScheduleStore.getState().cuedItem
 
       // Load the chapter, then select and scroll to the verse.
       bibleActions
@@ -250,9 +253,10 @@ export function SearchPanel() {
           // A newer navigation, or a chapter picked by hand, owns the panel now.
           if (id !== latest || useBibleStore.getState().currentChapter !== verses) return
           const target = verses.find((v) => v.verse === navVerse)
+          const cues = cue && useScheduleStore.getState().cuedItem === cuedBefore
           if (target) {
             setSelectedVerseId(target.id)
-            if (cue) cueVerse(target)
+            if (cues) cueVerse(target)
             else useBibleStore.getState().selectVerse(target)
             document
               .getElementById(`verse-${target.id}`)
@@ -262,7 +266,7 @@ export function SearchPanel() {
           // field being typed in. The quick box navigates while the operator is
           // still typing, and a slow chapter load would otherwise move focus
           // mid-word so the next Enter takes the half-typed verse.
-          if (cue && !isTextField(document.activeElement)) panelRef.current?.focus()
+          if (cues && !isTextField(document.activeElement)) panelRef.current?.focus()
         })
         .catch(console.error)
         .finally(() => {

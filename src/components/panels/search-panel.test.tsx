@@ -232,6 +232,25 @@ describe("Bible panel navigation", () => {
     sections: [{ position: 0, label: "Verse 1", kind: "verse", text: "line a" }],
   }
 
+  it("shows a late chapter but leaves a song cued while it loaded in Preview", async () => {
+    field.blur()
+    held.chapter = 3
+    act(() =>
+      useBibleStore.getState().setPendingNavigation({ bookNumber: 43, chapter: 3, verse: 16 }),
+    )
+    await settle()
+    // The operator previews a heard song before John 3 comes back.
+    act(() => scheduleActions.cueSong(song, 0))
+    expect(preview()).toBe("line a")
+
+    held.release()
+    await settle()
+    expect(useBibleStore.getState().currentChapter[0]?.chapter).toBe(3)
+    expect(useBibleStore.getState().selectedVerse?.text).toBe("KJV 3:16")
+    expect(preview()).toBe("line a")
+    expect(document.activeElement).not.toBe(document.querySelector('[data-slot="search-panel"]'))
+  })
+
   it.each([
     ["a song", () => scheduleActions.cueSong(song, 0), "line a"],
     ["nothing", () => {}, undefined],
