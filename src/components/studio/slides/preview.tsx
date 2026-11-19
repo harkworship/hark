@@ -97,6 +97,8 @@ export function DeckPreview({ onClose }: { onClose: () => void }) {
     >
       <div
         ref={ref}
+        // Every key stays here, so undo, redo and zoom can't change the deck behind.
+        onKeyDown={(e) => e.stopPropagation()}
         tabIndex={-1}
         role="dialog"
         aria-modal

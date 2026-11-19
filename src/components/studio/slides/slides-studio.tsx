@@ -58,7 +58,8 @@ function isTextField(t: EventTarget | null): boolean {
 /**
  * Save the deck a moment after each change. The bar says Saved only once the
  * write is on disk. A template on trial is not in the deck, so it never
- * saves; any change to the deck or a move to another slide ends the trial.
+ * saves; any change to the deck or a move to another slide ends the trial,
+ * and ends an open crop too.
  * Runs while the studio is open and starts a pending save on close.
  */
 function startStudio(): () => void {
@@ -84,6 +85,16 @@ function startStudio(): () => void {
     const trial = studioUi.get().templatePreview
     if (trial && (s.draft !== prev.draft || s.activeSlideId !== trial.slideId || s.masterMode))
       leaveTemplate()
+    // A crop holds the photo's place from when it opened. Undo, redo or a move
+    // to another slide would apply it to a photo that has moved or gone, so
+    // they end it.
+    if (
+      studioUi.get().crop &&
+      (s.draft !== prev.draft ||
+        s.activeSlideId !== prev.activeSlideId ||
+        s.masterMode !== prev.masterMode)
+    )
+      studioUi.set({ crop: null })
     if (s.draft && prev.draft && s.draft !== prev.draft) {
       edits++
       studioUi.set({ saveState: "saving" })

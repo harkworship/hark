@@ -5,7 +5,7 @@
  */
 import type { ImageCrop } from "@/types/presentation"
 import { clampCropRect, MIN_CROP_PX } from "@/lib/image-crop"
-import { resizeBox, type Box, type Handle } from "./geometry"
+import { HANDLE_DIR, resizeBox, type Box, type Handle } from "./geometry"
 
 export const FULL_CROP: ImageCrop = { x: 0, y: 0, w: 1, h: 1 }
 
@@ -60,7 +60,7 @@ export function resizeRect(
       next.x + next.w > full.w + 0.5 ||
       next.y + next.h > full.h + 0.5
     ) {
-      return shaped
+      return largestFromAnchor(shaped, handle, next.w, full, ratio)
     }
     return next
   }
@@ -71,6 +71,24 @@ export function resizeRect(
   const x2 = Math.min(full.w, next.x + next.w)
   const y2 = Math.min(full.h, next.y + next.h)
   return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }
+}
+
+/**
+ * A ratio drag that ran past the picture: the largest rectangle of that ratio,
+ * no wider than `w`, that grows from the same anchor as the drag and still
+ * fits. The anchor is the corner or edge middle opposite the handle.
+ */
+function largestFromAnchor(r: Box, handle: Handle, w: number, full: Box, ratio: number): Box {
+  const [sx, sy] = HANDLE_DIR[handle]
+  const ax = sx > 0 ? r.x : sx < 0 ? r.x + r.w : r.x + r.w / 2
+  const ay = sy > 0 ? r.y : sy < 0 ? r.y + r.h : r.y + r.h / 2
+  const room = (a: number, size: number, dir: number) =>
+    dir > 0 ? size - a : dir < 0 ? a : 2 * Math.min(a, size - a)
+  const fitW = Math.min(w, room(ax, full.w, sx), room(ay, full.h, sy) * ratio)
+  const fitH = fitW / ratio
+  const from = (a: number, size: number, dir: number) =>
+    dir > 0 ? a : dir < 0 ? a - size : a - size / 2
+  return { x: from(ax, fitW, sx), y: from(ay, fitH, sy), w: fitW, h: fitH }
 }
 
 /**

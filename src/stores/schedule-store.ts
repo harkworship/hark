@@ -405,6 +405,49 @@ export function currentItem(item: ScheduleItem): ScheduleItem {
   return { ...item, title: deck.title, slides: visibleSlides(deck.slides), master: deck.master }
 }
 
+/**
+ * The item and cursor after its deck changed in the library, or null when the
+ * item is not a deck or its deck did not change. The cursor follows its slide
+ * to the slide's new place. When that slide was hidden or deleted, the cursor
+ * sits just before the gap it left (-1 at the start), so Next airs the slide
+ * that came after it. No tile is red then, since Program shows a slide the
+ * strip no longer has.
+ */
+function followDeck(
+  item: ScheduleItem | null,
+  index: number,
+  decks: readonly Presentation[],
+  before: readonly Presentation[],
+): { item: ScheduleItem; index: number } | null {
+  if (item?.kind !== "presentation") return null
+  const deck = decks.find((p) => p.id === item.presentationId)
+  if (!deck || deck === before.find((p) => p.id === item.presentationId)) return null
+  const slideId = slidesForItem(item)[index]?.slide?.id
+  const next = currentItem(item)
+  const slides = slidesForItem(next)
+  const moved = slides.findIndex((s) => s.slide?.id === slideId)
+  return { item: next, index: moved >= 0 ? moved : clamp(index - 1, -1, slides.length - 1) }
+}
+
+/**
+ * Keep the live and cued decks as the library holds them. When the Studio
+ * saves a deck that is live or cued, the strip, the Program count and a click
+ * on a tile all use the saved slides, so the tile clicked is the slide that airs.
+ */
+export function startDeckFollow(): () => void {
+  return usePresentationStore.subscribe((s, prev) => {
+    if (s.items === prev.items) return
+    const st = useScheduleStore.getState()
+    const live = followDeck(st.liveItem, st.liveSlideIndex, s.items, prev.items)
+    const cued = followDeck(st.cuedItem, st.cuedIndex, s.items, prev.items)
+    if (!live && !cued) return
+    useScheduleStore.setState({
+      ...(live && { liveItem: live.item, liveSlideIndex: live.index }),
+      ...(cued && { cuedItem: cued.item, cuedIndex: cued.index }),
+    })
+  })
+}
+
 /** Slides of an item as it airs now. */
 function liveSlidesOf(item: ScheduleItem) {
   return slidesForItem(currentItem(item), scriptureTheme())

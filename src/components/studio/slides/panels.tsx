@@ -423,16 +423,23 @@ function PositionPanel({ sel }: { sel: SlideElement[] }) {
           }
         >
           <div className="grid grid-cols-2 gap-2">
-            <NumberField label="X" value={one.x} onCommit={(v) => setBox("x", v)} />
-            <NumberField label="Y" value={one.y} onCommit={(v) => setBox("y", v)} />
-            <NumberField label="W" value={one.w} min={1} onCommit={(v) => setBox("w", v)} />
-            <NumberField label="H" value={one.h} min={1} onCommit={(v) => setBox("h", v)} />
+            {(["x", "y", "w", "h"] as const).map((k) => (
+              <NumberField
+                key={k}
+                label={k.toUpperCase()}
+                value={one[k]}
+                min={k === "w" || k === "h" ? 1 : undefined}
+                disabled={locked}
+                onCommit={(v) => setBox(k, v)}
+              />
+            ))}
           </div>
           <NumberField
             className="mt-2"
             label="Rotate"
             unit="°"
             value={one.rotation}
+            disabled={locked}
             onCommit={(v) => ps().updateElement(one.id, { rotation: normalizeDeg(v) })}
           />
         </Section>
@@ -443,6 +450,7 @@ function PositionPanel({ sel }: { sel: SlideElement[] }) {
         value={Math.round((1 - opacity) * 100)}
         min={0}
         max={100}
+        disabled={locked}
         onStart={sliderStart}
         onChange={(t) => patchSelected(() => ({ opacity: Math.round(100 - t) / 100 }), false)}
       />

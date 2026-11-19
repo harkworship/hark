@@ -1,5 +1,5 @@
 /** Small Studio form controls: slider rows, number fields, a stepper and tiles. */
-import { useId, useState, type ReactNode } from "react"
+import { useId, useRef, useState, type ReactNode } from "react"
 import { MinusIcon, PlusIcon } from "lucide-react"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
@@ -13,8 +13,9 @@ function signed(n: number): string {
 }
 
 /**
- * A labelled slider. `onStart` runs once before a drag or key press so the
- * caller can take one undo step, then `onChange` runs live without history.
+ * A labelled slider. `onStart` runs once per drag or key press, just before
+ * its first change, so the caller can take one undo step. Then `onChange`
+ * runs live without history.
  */
 export function SliderRow({
   label,
@@ -24,6 +25,7 @@ export function SliderRow({
   step = 1,
   unit = "",
   centre,
+  disabled,
   onStart,
   onChange,
 }: {
@@ -35,10 +37,17 @@ export function SliderRow({
   unit?: string
   /** Draw a tick at this value, for sliders that run both ways from zero. */
   centre?: number
+  disabled?: boolean
   onStart: () => void
   onChange: (v: number) => void
 }) {
   const id = useId()
+  // A press arms the undo step and the first real change takes it, so a press
+  // that changes nothing leaves undo and redo alone.
+  const armed = useRef(false)
+  const arm = () => {
+    armed.current = true
+  }
   return (
     <div className="mt-3">
       <div className="mb-1.5 flex items-center justify-between text-[14px]">
@@ -52,13 +61,13 @@ export function SliderRow({
       </div>
       <div
         className="relative"
-        onPointerDownCapture={onStart}
+        onPointerDownCapture={arm}
         onKeyDownCapture={(e) =>
           e.key.startsWith("Arrow") ||
           e.key === "Home" ||
           e.key === "End" ||
           e.key.startsWith("Page")
-            ? onStart()
+            ? arm()
             : undefined
         }
       >
@@ -75,7 +84,12 @@ export function SliderRow({
           min={min}
           max={max}
           step={step}
-          onValueChange={(v) => onChange(v[0])}
+          disabled={disabled}
+          onValueChange={(v) => {
+            if (armed.current) onStart()
+            armed.current = false
+            onChange(v[0])
+          }}
         />
       </div>
     </div>
@@ -91,6 +105,7 @@ export function NumberField({
   min,
   max,
   className,
+  disabled,
 }: {
   label: string
   value: number
@@ -99,6 +114,7 @@ export function NumberField({
   min?: number
   max?: number
   className?: string
+  disabled?: boolean
 }) {
   const shown = String(Math.round(value))
   const [draft, setDraft] = useState(shown)
@@ -114,12 +130,18 @@ export function NumberField({
     else setDraft(shown)
   }
   return (
-    <label className={cn("flex h-10 items-center gap-2 rounded-full bg-control px-3", className)}>
+    <label
+      className={cn(
+        "flex h-10 items-center gap-2 rounded-full bg-control px-3 has-disabled:opacity-50",
+        className,
+      )}
+    >
       <span className="text-[13px] text-text-3">{label}</span>
       <input
         inputMode="numeric"
         value={draft}
         aria-label={label}
+        disabled={disabled}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={(e) => commit(e.target.value)}
         onKeyDown={(e) => {

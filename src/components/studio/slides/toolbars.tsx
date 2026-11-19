@@ -49,6 +49,7 @@ import type {
   TextElement,
   VideoElement,
 } from "@/types/presentation"
+import { flipPatch } from "@/lib/element-look"
 import { cn } from "@/lib/utils"
 import {
   BarDivider,
@@ -499,13 +500,13 @@ function ImageBar({ el }: { el: ImageElement }) {
       label: "Flip horizontal",
       icon: FlipHorizontal2Icon,
       checked: !!el.flipX,
-      onSelect: () => ps().updateElement(el.id, { flipX: !el.flipX }),
+      onSelect: () => ps().updateElement(el.id, flipPatch(el, "x")),
     },
     {
       label: "Flip vertical",
       icon: FlipVertical2Icon,
       checked: !!el.flipY,
-      onSelect: () => ps().updateElement(el.id, { flipY: !el.flipY }),
+      onSelect: () => ps().updateElement(el.id, flipPatch(el, "y")),
     },
   ]
   return (

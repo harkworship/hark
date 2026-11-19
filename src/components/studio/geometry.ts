@@ -224,7 +224,8 @@ export interface ResizeOpts {
   min?: number
 }
 
-const HANDLE_DIR: Record<Handle, [number, number]> = {
+/** Which way each handle moves the edges it holds. */
+export const HANDLE_DIR: Record<Handle, [number, number]> = {
   nw: [-1, -1],
   n: [0, -1],
   ne: [1, -1],

@@ -4,7 +4,7 @@
  * command behaves the same wherever it starts. Each one is a single undo step.
  */
 import { usePresentationStore } from "@/stores/presentation-store"
-import type { SlideElement, TextElement } from "@/types/presentation"
+import type { Presentation, SlideElement, TextElement } from "@/types/presentation"
 import { SLIDE_H, SLIDE_W } from "@/types/presentation"
 import type { CanvasCommand } from "../keys"
 import { applyCrop, startCropBoxes } from "../crop"
@@ -79,17 +79,40 @@ export function refocusIfLost() {
   })
 }
 
+/**
+ * The undo step a typing session opened, with the redo steps it cleared, so
+ * a session that changed nothing can give both back.
+ */
+let typing: { id: string; step: Presentation; future: Presentation[] } | null = null
+
+function elementIn(deck: Presentation, id: string): SlideElement | undefined {
+  for (const els of [deck.master.elements, ...deck.slides.map((x) => x.elements)]) {
+    const el = els.find((e) => e.id === id)
+    if (el) return el
+  }
+  return undefined
+}
+
 export function editText(id: string) {
   const el = currentElements().find((e) => e.id === id)
   if (!el || el.type !== "text" || el.locked) return
   // One undo step for the whole typing session.
+  const { future } = ps()
   ps().snapshot()
+  typing = { id, step: ps().past[ps().past.length - 1], future }
   ps().setSelection([id])
   studioUi.set({ editingTextId: id })
 }
 
 export function stopEditing() {
   studioUi.set({ editingTextId: null, inline: null })
+  const t = typing
+  typing = null
+  const { past, draft } = ps()
+  // Nothing else took a step since, and the box is as it was: drop the empty step.
+  if (!t || !draft || past[past.length - 1] !== t.step) return
+  if (JSON.stringify(elementIn(draft, t.id)) !== JSON.stringify(elementIn(t.step, t.id))) return
+  usePresentationStore.setState({ past: past.slice(0, -1), future: t.future })
 }
 
 /**

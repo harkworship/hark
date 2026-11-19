@@ -30,9 +30,13 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
       sel?.removeAllRanges()
       sel?.addRange(range)
 
+      // What the box last wrote back. Leaving a box untouched writes nothing,
+      // so it takes no undo step.
+      let written = node.innerHTML
       const flush = () => {
         const cur = read()
-        if (!cur) return
+        if (!cur || node.innerHTML === written) return
+        written = node.innerHTML
         const paragraphs = serialize(node, cur)
         const patch: Partial<TextElement> = { paragraphs }
         // The box grows to fit what is typed, the way a page would.

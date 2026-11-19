@@ -65,11 +65,36 @@ describe("resizeRect", () => {
     expect(side.h).toBeCloseTo(90 * (1 + t))
   })
 
-  it("refuses a ratio drag that would leave the picture", () => {
+  it("stops a ratio drag at the picture edge at the largest size that fits", () => {
     const start = { x: 0, y: 0, w: 160, h: 90 }
     const r = resizeRect(start, "se", 2000, 0, full, 16 / 9)
-    expect(r.x + r.w).toBeLessThanOrEqual(800.5)
-    expect(r.y + r.h).toBeLessThanOrEqual(400.5)
+    // 400 high is the most a 16:9 rectangle can be here; it grows from the top left.
+    expect(r.x).toBeCloseTo(0)
+    expect(r.y).toBeCloseTo(0)
+    expect(r.h).toBeCloseTo(400)
+    expect(r.w).toBeCloseTo(400 * (16 / 9))
+  })
+
+  it("keeps the opposite corner still when the ratio drag stops", () => {
+    // Bottom right corner at (700, 300); the top left handle goes far past the edge.
+    const start = { x: 540, y: 210, w: 160, h: 90 }
+    const r = resizeRect(start, "nw", -2000, -2000, full, 16 / 9)
+    expect(r.x + r.w).toBeCloseTo(700)
+    expect(r.y + r.h).toBeCloseTo(300)
+    expect(r.h).toBeCloseTo(300)
+    expect(r.w).toBeCloseTo(300 * (16 / 9))
+    expect(r.x).toBeGreaterThanOrEqual(0)
+  })
+
+  it("grows an edge handle evenly until a side runs out of room", () => {
+    // The right edge handle: the left edge stays, the height grows about the middle.
+    const start = { x: 100, y: 100, w: 160, h: 90 }
+    const r = resizeRect(start, "e", 2000, 0, full, 16 / 9)
+    expect(r.x).toBeCloseTo(100)
+    expect(r.y + r.h / 2).toBeCloseTo(145)
+    // The middle sits 145 from the top, so the height can reach 290.
+    expect(r.h).toBeCloseTo(290)
+    expect(r.y).toBeGreaterThanOrEqual(0)
   })
 })
 

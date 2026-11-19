@@ -98,7 +98,9 @@ export function frameRadius(frame: ImageElement["frame"]): string | undefined {
 
 /**
  * Size and place the <img> inside its box so only the cropped part shows.
- * With no crop it simply fills the box with the element's fit.
+ * With no crop it simply fills the box with the element's fit. The crop is
+ * measured on the picture as it shows, after any flip, as the crop editor
+ * draws it.
  */
 export function imageCropStyle(
   el: Pick<ImageElement, "crop" | "fit" | "flipX" | "flipY">,
@@ -125,6 +127,19 @@ export function imageCropStyle(
     objectFit: "fill",
     transform: flip,
   }
+}
+
+/**
+ * Flip a photo across one axis. The crop is measured on the flipped picture,
+ * so it mirrors too and the box keeps the same part of the photo, mirrored.
+ */
+export function flipPatch(
+  el: Pick<ImageElement, "crop" | "flipX" | "flipY">,
+  axis: "x" | "y",
+): Pick<ImageElement, "crop" | "flipX" | "flipY"> {
+  const c = el.crop
+  if (axis === "x") return { flipX: !el.flipX, ...(c && { crop: { ...c, x: 1 - c.x - c.w } }) }
+  return { flipY: !el.flipY, ...(c && { crop: { ...c, y: 1 - c.y - c.h } }) }
 }
 
 // Text effects

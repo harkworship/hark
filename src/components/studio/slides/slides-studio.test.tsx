@@ -78,6 +78,8 @@ beforeAll(async () => {
   Element.prototype.scrollBy ??= () => {}
   Element.prototype.hasPointerCapture ??= () => false
   Element.prototype.releasePointerCapture ??= () => {}
+  document.queryCommandState ??= () => false
+  document.execCommand ??= () => false
   window.matchMedia ??= ((q: string) => ({
     matches: false,
     media: q,
@@ -778,6 +780,35 @@ describe("SlidesStudio", () => {
       expect(counter().textContent).toBe("1 of 2 · Build 0 of 1")
     })
 
+    it("keeps undo, redo and zoom keys from the deck behind", () => {
+      const c = focusCanvas()
+      key(c, "Tab")
+      key(c, "ArrowRight", { shiftKey: true })
+      key(c, "z", { ctrlKey: true })
+      const before = ps().draft
+      const zoom = studioUi.get().zoom
+      expect(ps().future).toHaveLength(1)
+
+      click(get("button", "Preview"))
+      const preview = get("dialog", /^Preview, slide 1 of 3$/)
+      for (const mods of [{}, { shiftKey: true }]) {
+        key(preview, "z", { ctrlKey: true, ...mods })
+        expect(ps().draft).toBe(before)
+        expect(ps().future).toHaveLength(1)
+      }
+      key(preview, "y", { ctrlKey: true })
+      expect(ps().draft).toBe(before)
+      for (const k of ["=", "-", "0"]) {
+        key(preview, k, { ctrlKey: true })
+        expect(studioUi.get().zoom).toBe(zoom)
+      }
+      // Tab still goes round inside the preview.
+      const close = get("button", "Close preview")
+      act(() => close.focus())
+      key(close, "Tab")
+      expect(preview.contains(document.activeElement)).toBe(true)
+    })
+
     it("keeps focus inside while open, leaves Space to its buttons and gives focus back", async () => {
       buildDeck()
       const open = get("button", "Preview")
@@ -834,6 +865,22 @@ describe("SlidesStudio", () => {
       act(() => first.focus())
       return first
     }
+
+    it("puts options straight under the listbox, each with its own menu button", () => {
+      click(get("button", "Grid view"))
+      const list = get("listbox", /^Slides\./)
+      const items = [...list.children]
+      expect(items).toHaveLength(3)
+      for (const li of items) {
+        expect(li.getAttribute("role")).toBe("presentation")
+        const option = li.querySelector('[role="option"]')!
+        expect(option.parentElement).toBe(li)
+        // The menu button sits beside the option, not inside it, and Tab reaches it.
+        const menu = [...li.querySelectorAll("button")].find((b) => nameOf(b) === "Slide options")!
+        expect(option.contains(menu)).toBe(false)
+        expect(menu.tabIndex).toBe(0)
+      }
+    })
 
     it("marks the active slide when the grid opens, as the strip does", () => {
       ps().setActiveSlide(order()[1])
@@ -919,6 +966,192 @@ describe("SlidesStudio", () => {
       act(() => strip.focus())
       key(strip, "ArrowRight")
       expect(ps().activeSlideId).toBe(ids[1])
+    })
+  })
+
+  describe("undo steps", () => {
+    /** Three nudges of the shape, all undone, so three redo steps wait. */
+    function threeRedos() {
+      const c = focusCanvas()
+      act(() => ps().setSelection([shape().id]))
+      for (let n = 0; n < 3; n++) key(c, "ArrowRight")
+      for (let n = 0; n < 3; n++) key(c, "z", { ctrlKey: true })
+      expect(ps().future).toHaveLength(3)
+      expect(ps().past).toHaveLength(0)
+      // Undo clears the selection.
+      act(() => ps().setSelection([shape().id]))
+      return c
+    }
+
+    it("a text box left without typing keeps redo and adds no step", () => {
+      const c = threeRedos()
+      const text = els().find((e) => e.type === "text")!
+      act(() => ps().setSelection([text.id]))
+      key(c, "Enter")
+      expect(studioUi.get().editingTextId).toBe(text.id)
+      key(get("textbox", "Text box. Esc to finish."), "Escape")
+      expect(studioUi.get().editingTextId).toBeNull()
+      expect(ps().future).toHaveLength(3)
+      expect(ps().past).toHaveLength(0)
+      key(c, "y", { ctrlKey: true })
+      expect(ps().future).toHaveLength(2)
+    })
+
+    it("a text box with typing in it is one undo step", () => {
+      const c = threeRedos()
+      const text = els().find((e) => e.type === "text")!
+      act(() => ps().setSelection([text.id]))
+      key(c, "Enter")
+      const box = get("textbox", "Text box. Esc to finish.")
+      act(() => {
+        box.textContent = "Typed"
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      key(box, "Escape")
+      expect(ps().past).toHaveLength(1)
+      expect(ps().future).toHaveLength(0)
+      key(c, "z", { ctrlKey: true })
+      expect(els().find((e) => e.id === text.id)).toEqual(text)
+    })
+
+    it("a slider press that changes nothing keeps redo and adds no step", () => {
+      threeRedos()
+      click(get("button", "Position"))
+      const thumb = get("slider", "Transparency")
+      // Transparency is already 0, so Home changes nothing.
+      key(thumb, "Home")
+      expect(ps().future).toHaveLength(3)
+      expect(ps().past).toHaveLength(0)
+      key(thumb, "ArrowRight")
+      expect(shape().opacity).toBe(0.99)
+      expect(ps().past).toHaveLength(1)
+      key(thumb, "z", { ctrlKey: true })
+      expect(shape().opacity).toBe(1)
+    })
+  })
+
+  describe("lock", () => {
+    it("turns off the place, size, rotation and transparency fields", () => {
+      act(() => ps().setSelection([shape().id]))
+      click(get("button", "Position"))
+      const fields = ["X", "Y", "W", "H", "Rotate"].map(
+        (n) => document.querySelector<HTMLInputElement>(`input[aria-label="${n}"]`)!,
+      )
+      expect(fields.every((f) => !f.disabled)).toBe(true)
+
+      const lock = document.getElementById(
+        [...document.querySelectorAll("label")].find((l) => l.textContent === "Lock")!.htmlFor,
+      )!
+      click(lock)
+      expect(shape().locked).toBe(true)
+      for (const f of fields) {
+        expect(f.disabled).toBe(true)
+        act(() => f.focus())
+        expect(document.activeElement).not.toBe(f)
+      }
+      const thumb = get("slider", "Transparency")
+      expect(thumb.hasAttribute("data-disabled")).toBe(true)
+      const before = shape()
+      key(thumb, "ArrowRight")
+      expect(shape()).toBe(before)
+    })
+  })
+
+  describe("crop", () => {
+    const photo = () => els().find((e) => e.type === "image")!
+
+    it("Ctrl Z under an open crop ends it, so the next crop starts where the photo is", () => {
+      act(() => ps().addImage("photo.png", 1600, 900))
+      const start = { x: photo().x, y: photo().y }
+      const c = focusCanvas()
+      key(c, "ArrowRight", { shiftKey: true })
+      expect(photo().x).not.toBe(start.x)
+
+      key(c, "Enter")
+      expect(studioUi.get().crop).not.toBeNull()
+      key(c, "z", { ctrlKey: true })
+      expect(photo()).toMatchObject(start)
+      expect(studioUi.get().crop).toBeNull()
+
+      // Undo clears the selection. Enter then opens a fresh crop on the photo
+      // where it is now, and applies it.
+      act(() => ps().setSelection([photo().id]))
+      key(c, "Enter")
+      expect(studioUi.get().crop?.full).toMatchObject(start)
+      key(c, "Enter")
+      expect(studioUi.get().crop).toBeNull()
+      expect(photo()).toMatchObject(start)
+    })
+
+    it("Ctrl Y under an open crop ends it too", () => {
+      act(() => ps().addImage("photo.png", 1600, 900))
+      const c = focusCanvas()
+      key(c, "ArrowRight", { shiftKey: true })
+      key(c, "z", { ctrlKey: true })
+      act(() => ps().setSelection([photo().id]))
+      key(c, "Enter")
+      expect(studioUi.get().crop).not.toBeNull()
+      key(c, "y", { ctrlKey: true })
+      expect(studioUi.get().crop).toBeNull()
+    })
+
+    it("moving to another slide ends the crop and leaves no crop bar", () => {
+      const ids = order()
+      act(() => ps().addImage("photo.png", 1600, 900))
+      click(get("button", "Crop"))
+      expect(get("toolbar", "Crop tools")).toBeTruthy()
+      const strip = get("button", /^Slide 1,/)
+      act(() => strip.focus())
+      key(strip, "ArrowRight")
+      expect(ps().activeSlideId).toBe(ids[1])
+      expect(studioUi.get().crop).toBeNull()
+      expect(all("toolbar", "Crop tools")).toHaveLength(0)
+    })
+  })
+
+  describe("photo flip", () => {
+    /** The part of the source picture the slide shows across its box, left to right. */
+    function shown(img: HTMLImageElement): [number, number] {
+      const L = parseFloat(img.style.left) / 100
+      const W = parseFloat(img.style.width) / 100
+      // A flip mirrors the <img> about its own middle.
+      if (img.style.transform.startsWith("scale(-1")) return [(L + W) / W, (L + W - 1) / W]
+      return [-L / W, (1 - L) / W]
+    }
+    const photo = () => els().find((e) => e.type === "image")!
+    const slideImg = () =>
+      studio().querySelector<HTMLImageElement>(`[data-eid="${photo().id}"] img`)!
+
+    it("keeps the cropped part of the photo, mirrored, on the slide and in the crop", () => {
+      act(() => ps().addImage("photo.png", 1500, 500))
+      const box = { x: photo().x, y: photo().y, w: photo().w, h: photo().h }
+      // Keep the left third.
+      act(() =>
+        ps().updateElement(photo().id, { crop: { x: 0, y: 0, w: 1 / 3, h: 1 }, fit: "stretch" }),
+      )
+      expect(shown(slideImg())[0]).toBeCloseTo(0)
+      expect(shown(slideImg())[1]).toBeCloseTo(1 / 3)
+
+      const flip = get("button", "Flip")
+      act(() => flip.focus())
+      key(flip, "Enter")
+      click(get("menuitem", /^Flip horizontal/))
+
+      // The box still shows the left third of the photo, now running right to left.
+      const [from, to] = shown(slideImg())
+      expect(from).toBeCloseTo(1 / 3)
+      expect(to).toBeCloseTo(0)
+      expect(photo()).toMatchObject(box)
+
+      // The crop opens on that same part of the photo.
+      act(() => ps().setSelection([photo().id]))
+      click(get("button", "Crop"))
+      const { full, rect } = studioUi.get().crop!
+      expect(rect.x).toBeCloseTo(full.w * (2 / 3))
+      expect(full.x + rect.x).toBeCloseTo(box.x)
+      // On the flipped picture, the right third shows the photo's left third.
+      expect(1 - (rect.x + rect.w) / full.w).toBeCloseTo(0)
+      expect(1 - rect.x / full.w).toBeCloseTo(1 / 3)
     })
   })
 

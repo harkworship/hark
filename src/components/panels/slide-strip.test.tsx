@@ -1,0 +1,188 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(() => Promise.resolve()),
+  convertFileSrc: (p: string) => p,
+}))
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(() => Promise.resolve(() => {})),
+  emit: vi.fn(() => Promise.resolve()),
+}))
+vi.mock("@tauri-apps/plugin-store", () => ({
+  load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
+}))
+
+import { useBroadcastStore } from "@/stores/broadcast-store"
+import { usePresentationStore } from "@/stores/presentation-store"
+import { scheduleActions, startDeckFollow, useScheduleStore } from "@/stores/schedule-store"
+import type { Presentation, Slide } from "@/types"
+import { ProgramPanel } from "./program-panel"
+import { SlideStrip } from "./slide-strip"
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean
+}
+
+const slide = (id: string): Slide => ({
+  id,
+  background: { type: "solid", color: "#000000", gradient: null, image: null },
+  elements: [
+    {
+      id: `${id}-t`,
+      type: "text",
+      x: 0,
+      y: 0,
+      w: 100,
+      h: 100,
+      rotation: 0,
+      opacity: 1,
+      zIndex: 1,
+      text: `text ${id}`,
+      fontFamily: "Inter",
+      fontSize: 52,
+      fontWeight: 400,
+      color: "#fff",
+      italic: false,
+      underline: false,
+      align: "left",
+      vAlign: "middle",
+      lineHeight: 1.3,
+      letterSpacing: 0,
+      list: "none",
+      shadow: null,
+      outline: null,
+    },
+  ],
+})
+
+const DECK: Presentation = {
+  id: "d1",
+  title: "Notices",
+  size: { w: 1920, h: 1080 },
+  master: {
+    background: { type: "solid", color: "#000", gradient: null, image: null },
+    elements: [],
+    textDefaults: {},
+    shapeDefaults: {},
+  },
+  slides: ["s1", "s2", "s3", "s4"].map(slide),
+  createdAt: 0,
+  updatedAt: 0,
+}
+
+let root: Root
+let host: HTMLElement
+let stopFollow: () => void
+
+beforeAll(() => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  Element.prototype.scrollIntoView = () => {}
+  // Give each thumbnail a size so it renders its slide.
+  globalThis.ResizeObserver = class {
+    private cb: ResizeObserverCallback
+    constructor(cb: ResizeObserverCallback) {
+      this.cb = cb
+    }
+    observe() {
+      const entry = { contentRect: { width: 160, height: 90 } } as ResizeObserverEntry
+      this.cb([entry], this as unknown as ResizeObserver)
+    }
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver
+})
+
+beforeEach(() => {
+  useBroadcastStore.getState().clearProgram()
+  usePresentationStore.setState({ items: [] })
+  useScheduleStore.setState({ items: [], liveItem: null, liveSlideIndex: 0, cuedItem: null })
+  stopFollow = startDeckFollow()
+  host = document.body.appendChild(document.createElement("div"))
+  root = createRoot(host)
+})
+
+afterEach(() => {
+  stopFollow()
+  act(() => root.unmount())
+  host.remove()
+})
+
+const tiles = () => [
+  ...host.querySelectorAll<HTMLButtonElement>('[data-slot="slide-strip"] button'),
+]
+const tileText = () => tiles().map((t) => t.textContent?.match(/text (s\d)/)?.[1])
+const onAir = () => useBroadcastStore.getState().programSlide?.id
+const redTile = () => tiles().findIndex((t) => t.className.includes("border-live"))
+
+/** Save the deck from the Studio with these slides, as autosave does. */
+function saveInStudio(slides: Slide[]) {
+  const ps = usePresentationStore.getState()
+  ps.openEditor("d1")
+  usePresentationStore.setState({ draft: { ...usePresentationStore.getState().draft!, slides } })
+  usePresentationStore.getState().saveEditor()
+}
+
+describe("live deck edited in the Studio", () => {
+  it("the strip shows the saved order and a tile click airs that tile's slide", async () => {
+    usePresentationStore.getState().upsert(DECK)
+    useScheduleStore.getState().addPresentation(DECK)
+    const id = useScheduleStore.getState().items[0].id
+    scheduleActions.takeItem(id)
+    scheduleActions.selectSlide(1)
+    expect(onAir()).toBe("s2")
+
+    await act(async () =>
+      root.render(
+        <>
+          <SlideStrip />
+          <ProgramPanel />
+        </>,
+      ),
+    )
+    expect(tileText()).toEqual(["s1", "s2", "s3", "s4"])
+
+    // Move s2 to the end and hide s3.
+    const [s1, s2, s3, s4] = DECK.slides
+    await act(async () => saveInStudio([s1, { ...s3, hidden: true }, s4, s2]))
+
+    expect(tileText()).toEqual(["s1", "s4", "s2"])
+    expect(host.textContent).toContain("3/3")
+    // The red mark follows s2, which is still on air.
+    expect(redTile()).toBe(2)
+
+    await act(async () => tiles()[1].click())
+    expect(onAir()).toBe("s4")
+    expect(redTile()).toBe(1)
+  })
+
+  it("a hidden live slide leaves no tile red", async () => {
+    usePresentationStore.getState().upsert(DECK)
+    useScheduleStore.getState().addPresentation(DECK)
+    scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+    scheduleActions.selectSlide(1)
+    await act(async () => root.render(<SlideStrip />))
+
+    const [s1, s2, s3, s4] = DECK.slides
+    await act(async () => saveInStudio([s1, { ...s2, hidden: true }, s3, s4]))
+
+    expect(tileText()).toEqual(["s1", "s3", "s4"])
+    expect(redTile()).toBe(-1)
+    // Next airs the slide that came after the hidden one.
+    await act(async () => scheduleActions.nextSlide())
+    expect(onAir()).toBe("s3")
+    expect(redTile()).toBe(1)
+  })
+
+  it("Take after a save airs the cued slide, not the slide now at its old place", () => {
+    usePresentationStore.getState().upsert(DECK)
+    useScheduleStore.getState().addPresentation(DECK)
+    scheduleActions.cuePresentation(DECK, 2)
+    const [s1, s2, s3, s4] = DECK.slides
+    saveInStudio([s3, s1, s2, s4])
+    scheduleActions.commitLive()
+    expect(onAir()).toBe("s3")
+  })
+})

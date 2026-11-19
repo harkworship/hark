@@ -54,7 +54,13 @@ function GridTile({
 }) {
   const title = slideTitle(slide.elements)
   return (
-    <li className={cn("group relative", dragging && "opacity-40")} data-grid-slide={slide.id}>
+    // The button is the option. The list item only lays the tile out, so the
+    // listbox holds options, and the menu button stays a Tab stop of its own.
+    <li
+      role="presentation"
+      className={cn("group relative", dragging && "opacity-40")}
+      data-grid-slide={slide.id}
+    >
       {gap && (
         <span
           aria-hidden
