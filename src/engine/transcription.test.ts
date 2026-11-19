@@ -203,6 +203,38 @@ describe("transcription.stop", () => {
     expect(mockInvoke).toHaveBeenCalledWith("start_transcription", expect.anything())
   })
 
+  it("refuses a start after a failed stop without showing it connecting or taking it over", async () => {
+    mockInvoke.mockRejectedValue("IPC bridge closed")
+    const { transcript, transcription } = await load()
+    await transcription.start()
+    const owner = transcription.origin()
+    await transcription.stop()
+    expect(transcription.unconfirmed()).toBe(true)
+
+    const seen: string[] = []
+    const off = transcript.subscribe((s) => seen.push(s.connectionStatus))
+    await transcription.start()
+    off()
+    expect(seen).not.toContain("connecting")
+    expect(transcription.origin()).toBe(owner)
+  })
+
+  it("keeps the stop error when an earlier stop goes through after a later one failed", async () => {
+    let first!: () => void
+    mockInvoke
+      .mockImplementationOnce(() => new Promise<void>((r) => (first = r)))
+      .mockRejectedValueOnce("IPC bridge closed")
+    const { transcript, transcription } = await load()
+    const earlier = transcription.stop()
+    await transcription.stop()
+    expect(transcript.getState().stopError).toBe("IPC bridge closed")
+
+    first()
+    await earlier
+    expect(transcription.unconfirmed()).toBe(true)
+    expect(transcript.getState().stopError).toBe("IPC bridge closed")
+  })
+
   it("counts a retry the backend says found nothing running as a confirmed stop", async () => {
     mockInvoke.mockRejectedValue("IPC bridge closed")
     const { transcript, transcription } = await load()
