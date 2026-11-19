@@ -595,11 +595,17 @@ describe.each([
 
     it.each(["Edit point 2", "Drop point 2"])(
       "keeps focus and the keys in the piece when a rewrite takes away the row with %s",
-      (label) => {
+      async (label) => {
         land(["One.", "Two."])
         tabTo(button(label)!)
         land(["Only one."])
         expect(button(label)).toBeUndefined()
+        expect(document.activeElement).toBe(heading())
+        space()
+        press({ code: "Enter", key: "Enter" })
+        // The look again after React's commit leaves the keys on the heading
+        // too, not on the control that went with its row.
+        await act(async () => {})
         expect(document.activeElement).toBe(heading())
         space()
         press({ code: "Enter", key: "Enter" })

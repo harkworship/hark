@@ -4,6 +4,7 @@ import { programShows, scheduleActions, useScheduleStore } from "@/stores/schedu
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import { useUiStore } from "@/stores/ui-store"
 import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
 import { island } from "./island"
 import { notify } from "./notify"
@@ -791,6 +792,50 @@ describe("Sermon off and on with the mic left on", () => {
     useTranscriptStore.setState({ isTranscribing: false })
     stop()
   })
+
+  it("keeps the sermon listening began when Sermon goes on with the mic already on", () => {
+    const stop = startSermonLoop()
+    // Listening by hand with Sermon off begins the sermon. Try again in the
+    // piece still writes its points.
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    useTranscriptStore.setState({ segments: [{ text: "first words" }] as never })
+    useSermonSummaryStore.getState().applyResult("Old point.", ["Old point."], 2, 1)
+    const { generation } = useSermonSummaryStore.getState()
+
+    sermonOn(true)
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      generation,
+      paragraphs: ["Old point."],
+      firstSegment: 0,
+    })
+    expect(offers()).toHaveLength(0)
+
+    sermonOn(false)
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+  })
+
+  it("leaves the sermon alone when Sermon goes on and off while only Test mic listens", async () => {
+    const stop = startSermonLoop()
+    useTranscriptStore.setState({ segments: [{ text: "first words" }] as never })
+    useSermonSummaryStore.getState().applyResult("Old point.", ["Old point."], 2, 1)
+    const { generation } = useSermonSummaryStore.getState()
+    const test = transcription.startTest()
+    finishStart()
+    await test
+    expect(transcription.testOnly()).toBe(true)
+
+    sermonOn(true)
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      generation,
+      paragraphs: ["Old point."],
+    })
+    sermonOn(false)
+    expect(offers()).toHaveLength(0)
+
+    await transcription.stop()
+    stop()
+  })
 })
 
 describe("the last rewrite at the stop", () => {
@@ -857,6 +902,10 @@ describe("the last rewrite at the stop", () => {
     expect(offered("Sermon summary is ready")).toHaveLength(0)
     const [offer] = offered("Sermon summary misses the end")
     expect(offer![1]!.detail).toMatch(/^The last rewrite did not land, so it saves as a draft\./)
+    // A draft is a warning, in amber.
+    expect(vi.mocked(notify.warn).mock.calls.map(([t]) => t)).toEqual([
+      "Sermon summary misses the end",
+    ])
     const text = await save(offer!)
     expect(text).toMatch(/· 7 words heard\n\nDraft: it misses the end of the sermon/)
     expect(text).toMatch(/\n\nGrace\.\n$/)
@@ -878,6 +927,129 @@ describe("the last rewrite at the stop", () => {
 
     expect(calls).toEqual([])
     expect(offered("Sermon summary is ready")).toHaveLength(1)
+  })
+
+  it("does not rewrite at the stop before the first points, and has nothing to offer", () => {
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    useTranscriptStore.setState({ isTranscribing: true })
+    useTranscriptStore.setState({ segments: [{ text: "grace comes first" }] as never })
+    calls.length = 0
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+
+    expect(calls).toEqual([])
+    expect(useSermonSummaryStore.getState().status).toBe("idle")
+    expect(offered("Sermon summary is ready")).toHaveLength(0)
+    expect(offered("Sermon summary misses the end")).toHaveLength(0)
+  })
+
+  it("offers the points as they are at the stop when there is no OpenRouter key", () => {
+    useSettingsStore.setState({ openrouterApiKey: "" })
+    useUiStore.setState({ keyPrompt: null })
+    const stop = startSermonLoop()
+    stopAfterClosingPoint()
+    stop()
+
+    expect(calls).toEqual([])
+    expect(useUiStore.getState().keyPrompt).toBeNull()
+    expect(offered("Sermon summary misses the end")).toHaveLength(0)
+    expect(offered("Sermon summary is ready")).toHaveLength(1)
+  })
+
+  it("runs the last rewrite once a rewrite out at the stop lands, for the words after it", async () => {
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    useTranscriptStore.setState({ isTranscribing: true })
+    useTranscriptStore.setState({ segments: [{ text: "grace comes first" }] as never })
+    const pending = sermon.refresh()
+    // The closing point comes while that rewrite is out, then the stop.
+    useTranscriptStore.setState({
+      segments: [{ text: "grace comes first" }, { text: "and the closing point" }] as never,
+    })
+    calls.length = 0
+    useTranscriptStore.setState({ isTranscribing: false })
+    expect(calls).toEqual([])
+
+    finishSummary({ text: "Grace.", paragraphs: ["Grace."] })
+    await pending
+    expect(calls).toEqual(["summarize_transcript"])
+    expect(summaryArgs.at(-1)).toMatchObject({
+      transcript: "grace comes first\nand the closing point",
+    })
+    expect(offered("Sermon summary is ready")).toHaveLength(0)
+
+    finishSummary({ text: "Grace.\n\nThe close.", paragraphs: ["Grace.", "The close."] })
+    await tick()
+    stop()
+
+    const [offer] = offered("Sermon summary is ready")
+    expect(await save(offer!)).toMatch(/· 7 words heard\n\nGrace\.\n\nThe close\.\n$/)
+  })
+
+  it.each([
+    { when: "fails", edit: null, reply: () => failSummary(new Error("offline")), end: "Grace." },
+    {
+      when: "comes back after the operator edited the points",
+      edit: () => useSermonSummaryStore.getState().editPoint(0, "Grace.", "Grace, mine."),
+      reply: () => finishSummary({ text: "Grace.\n\nClose.", paragraphs: ["Grace.", "Close."] }),
+      end: "Grace, mine.",
+    },
+  ])("offers a draft when the last rewrite $when after a new sermon began", async (c) => {
+    const stop = startSermonLoop()
+    stopAfterClosingPoint()
+    expect(calls).toEqual(["summarize_transcript"])
+    c.edit?.()
+    later()
+    useTranscriptStore.setState({ isTranscribing: true })
+    c.reply()
+    await tick()
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+
+    expect(offered("Sermon summary is ready")).toHaveLength(0)
+    const [offer] = offered("Sermon summary misses the end")
+    expect(offer![1]!.detail).toBe(
+      "The last rewrite did not land, so it saves as a draft. The summary from before the new sermon started.",
+    )
+    const text = await save(offer!)
+    expect(text).toMatch(/\nDraft: /)
+    expect(text.endsWith(`\n\n${c.end}\n`)).toBe(true)
+  })
+
+  it("offers a sermon's points at once when an older sermon's rewrite is still out at its stop", async () => {
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    // Sermon A stops with a rewrite out.
+    useTranscriptStore.setState({ isTranscribing: true })
+    useTranscriptStore.setState({ segments: [{ text: "sermon a" }] as never })
+    useSermonSummaryStore.getState().applyResult("A early.", ["A early."], 2, 1)
+    const pending = sermon.refresh()
+    useTranscriptStore.setState({ isTranscribing: false })
+    // Sermon B starts and has words after its last rewrite when it stops.
+    later()
+    useTranscriptStore.setState({ isTranscribing: true })
+    useTranscriptStore.setState({
+      segments: [{ text: "sermon a" }, { text: "sermon b closing words" }] as never,
+    })
+    useSermonSummaryStore.getState().applyResult("B point.", ["B point."], 1, 2)
+    calls.length = 0
+    useTranscriptStore.setState({ isTranscribing: false })
+
+    // A's rewrite holds the only slot, so B is offered as it stands, not as a draft.
+    expect(calls).toEqual([])
+    expect(offered("Sermon summary misses the end")).toHaveLength(0)
+    const [b] = offered("Sermon summary is ready")
+    expect(b![1]!.detail).toBe(
+      "Save it to keep it. After 10 minutes, the next start is a new sermon.",
+    )
+
+    finishSummary({ text: "A final.", paragraphs: ["A final."] })
+    await pending
+    stop()
+    expect(calls).toEqual([])
+    expect(offered("Sermon summary is ready")).toHaveLength(2)
+    expect(await save(b!)).toMatch(/· 4 words heard\n\nB point\.\n$/)
   })
 })
 
