@@ -134,3 +134,51 @@ it("says control pads can't reach the computer when the lookup finds no network"
   expect(document.body.textContent).toContain("isn't on a network")
   expect(document.body.textContent).not.toContain("port 8000")
 })
+
+it("says phones may still control Hark after a failed stop, locks the switch and offers the stop again", async () => {
+  let reachable = true
+  let running = false
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "start_http") {
+      running = true
+      return Promise.resolve({ port: 8080, generation: 1 })
+    }
+    if (cmd === "stop_http") {
+      if (!reachable) return Promise.reject("IPC bridge closed")
+      if (!running) return Promise.reject("HTTP API server is not running")
+      running = false
+    }
+    if (cmd === "get_remote_address")
+      return Promise.resolve({ ip: "192.168.1.20", phoneUrl: "http://x/#key=a", qrSvg: null })
+    return Promise.resolve()
+  })
+  stopRemote = startRemote()
+  act(() => root.render(<RemoteSection />))
+  act(() => useSettingsStore.getState().setRemoteControl(true))
+  await settle()
+
+  reachable = false
+  act(() => useSettingsStore.getState().setRemoteControl(false))
+  await settle()
+  expect(running).toBe(true)
+  expect(status()).toBe(
+    "Phones may still be able to control Hark. Hark couldn't stop remote control: IPC bridge closed",
+  )
+  const toggle = document.getElementById("remote-control")!
+  expect(toggle.getAttribute("aria-disabled")).toBe("true")
+  act(() => toggle.click())
+  await settle()
+  expect(useSettingsStore.getState().remoteControl).toBe(false)
+
+  reachable = true
+  const retry = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent === "Try stopping again",
+  )!
+  retry.focus()
+  await act(async () => retry.click())
+  await settle()
+  expect(running).toBe(false)
+  expect(status()).toBe("Off. Phones and tablets can't control Hark.")
+  expect(document.body.textContent).not.toContain("Try stopping again")
+  expect(document.activeElement).toBe(toggle)
+})

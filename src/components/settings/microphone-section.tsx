@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { AudioLinesIcon, InfoIcon, MicIcon, TriangleAlertIcon } from "lucide-react"
+import { AudioLinesIcon, InfoIcon, MicIcon, MicOffIcon, TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Select,
@@ -11,6 +11,7 @@ import {
 import { Slider } from "@/components/ui/slider"
 import { micTest, switchToDefaultMic, useMicCheck, useMicTest } from "@/engine/mic"
 import { all } from "@/engine/tauri"
+import { transcription } from "@/engine/transcription"
 import { litBars } from "@/lib/level"
 import { cn } from "@/lib/utils"
 import { useAudioStore } from "@/stores/audio-store"
@@ -347,13 +348,22 @@ function MicBoost() {
 
 function MicTest() {
   const open = useMicTest((s) => s.open)
+  // A stop failed, so the backend may still be listening and no test can start.
+  const stopError = useTranscriptStore((s) => s.stopError)
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-4">
         <div className="flex flex-col gap-0.5">
           <p className="text-sm font-semibold text-text">Test the mic</p>
-          <p className="text-[13px] text-text-2">
-            Say a sentence out loud. Hark shows the words it heard.
+          <p role="status" className="text-[13px] text-text-2">
+            {stopError === null ? (
+              "Say a sentence out loud. Hark shows the words it heard."
+            ) : (
+              <span className="flex items-start gap-2 font-medium text-warning">
+                <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
+                Listening may still be on. Hark couldn't stop it: {stopError}
+              </span>
+            )}
           </p>
         </div>
         {open ? (
@@ -361,9 +371,12 @@ function MicTest() {
             Stop test
           </Button>
         ) : (
-          <Button onClick={() => void micTest.start()}>
-            <MicIcon />
-            Test mic
+          // The same button either way, so focus stays on it once the stop goes through.
+          <Button
+            onClick={() => void (stopError === null ? micTest.start() : transcription.stop())}
+          >
+            {stopError === null ? <MicIcon /> : <MicOffIcon />}
+            {stopError === null ? "Test mic" : "Try stopping again"}
           </Button>
         )}
       </div>

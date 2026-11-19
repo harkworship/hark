@@ -70,8 +70,15 @@ const stops = new Set<Promise<void>>()
 let stoppedThrough = -1
 let failedThrough = -1
 
+/**
+ * The stop of whatever ran before this webview failed. The backend numbers
+ * sessions from the old webview, so only a stop with no session can be sure
+ * to reach one, and every stop sends none until one is confirmed.
+ */
+let unscopedOwed = false
+
 /** A stop failed and no later stop has been confirmed. */
-const unconfirmed = () => failedThrough > stoppedThrough
+const unconfirmed = () => unscopedOwed || failedThrough > stoppedThrough
 
 /**
  * Every session Test mic started. Words heard in one can still arrive after
@@ -132,6 +139,9 @@ export const transcription = {
    */
   unconfirmed,
 
+  /** Put the failed stop's notice up again, with its retry. */
+  stopFailed,
+
   /** The mic the current session opened, or is opening. Null is the system default. */
   device: () => device,
 
@@ -153,36 +163,59 @@ export const transcription = {
    * session started since. When the stop fails, the backend may still be
    * listening, so `unconfirmed` holds until a stop goes through.
    */
-  async stop(): Promise<void> {
-    const transcript = useTranscriptStore.getState()
-    // A start still on its way to the backend is refused when it gets there.
-    const stopping = session++
-    // Sent first, so a mic check that starts when listening ends reaches the
-    // backend after it.
-    const reply = invoke("stop_transcription", { session: stopping }).then(
-      () => confirmStop(stopping),
-      (e: unknown) => {
-        const msg = String(e)
-        // Nothing was running, so nothing is left listening.
-        if (msg === NOT_RUNNING_ERROR) return confirmStop(stopping)
-        failedThrough = Math.max(failedThrough, stopping)
-        if (!unconfirmed()) return
-        useTranscriptStore.setState({ stopError: msg })
-        notify.error("Hark couldn't stop listening", { detail: msg, id: STOP_FAILED })
-      },
-    )
-    stops.add(reply)
-    transcript.setTranscribing(false)
-    transcript.setPartial("")
-    transcript.setConnectionStatus("disconnected")
-    endMicProblem()
-    await reply
-    stops.delete(reply)
-  },
+  stop: (): Promise<void> => halt(false),
+
+  /**
+   * Stop whatever the backend runs, from this webview or the one before a
+   * reload. Hark runs it once at boot. Until it is confirmed, nothing starts
+   * and every stop is sent like it.
+   */
+  stopAll: (): Promise<void> => halt(true),
 }
 
-/** The backend stopped every session up to `stopped`. */
-function confirmStop(stopped: number): void {
+/** Stop listening. See `transcription.stop`. */
+async function halt(all: boolean): Promise<void> {
+  const transcript = useTranscriptStore.getState()
+  // A start still on its way to the backend is refused when it gets there.
+  const stopping = session++
+  const unscoped = all || unscopedOwed
+  // Sent first, so a mic check that starts when listening ends reaches the
+  // backend after it.
+  const reply = invoke("stop_transcription", unscoped ? {} : { session: stopping }).then(
+    () => confirmStop(stopping, unscoped),
+    (e: unknown) => {
+      const msg = String(e)
+      // Nothing was running, so nothing is left listening.
+      if (msg === NOT_RUNNING_ERROR) return confirmStop(stopping, unscoped)
+      if (unscoped) unscopedOwed = true
+      failedThrough = Math.max(failedThrough, stopping)
+      if (!unconfirmed()) return
+      useTranscriptStore.setState({ stopError: msg })
+      stopFailed()
+    },
+  )
+  stops.add(reply)
+  transcript.setTranscribing(false)
+  transcript.setPartial("")
+  transcript.setConnectionStatus("disconnected")
+  endMicProblem()
+  await reply
+  stops.delete(reply)
+}
+
+/** Say a stop failed, while it is still unconfirmed. */
+function stopFailed(): void {
+  const detail = useTranscriptStore.getState().stopError
+  if (detail === null) return
+  notify.error("Hark couldn't stop listening", { detail, id: STOP_FAILED })
+}
+
+/**
+ * The backend stopped every session up to `stopped`. A stop with no session
+ * stopped whatever ran, from any webview.
+ */
+function confirmStop(stopped: number, unscoped: boolean): void {
+  if (unscoped) unscopedOwed = false
   stoppedThrough = Math.max(stoppedThrough, stopped)
   if (unconfirmed()) return
   useTranscriptStore.setState({ stopError: null })
@@ -195,6 +228,7 @@ async function begin(kind: "service" | "test" | "resume"): Promise<void> {
   // The backend may still be listening after a failed stop. Try stopping again first.
   if (unconfirmed()) {
     if (test) closeMicTest()
+    stopFailed()
     return
   }
   if (transcription.listening()) {

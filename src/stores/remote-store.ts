@@ -14,6 +14,11 @@ export interface RemoteServers {
   busy: boolean
   running: boolean
   error: string | null
+  /**
+   * Why the phone server's last stop failed. It may still run, with phones
+   * that have its key still able to read Hark's status, until a stop goes through.
+   */
+  stopError: string | null
   httpPort: number | null
   /** This computer's address on the network. */
   ip: string | null
@@ -26,6 +31,8 @@ export interface RemoteServers {
   /** Set while the control pad server runs. */
   oscPort: number | null
   oscError: string | null
+  /** Why the control pad server's last stop failed. It may still run. */
+  oscStopError: string | null
   /** The control pad server runs and the address is still being read. */
   oscFinding: boolean
 }
@@ -34,6 +41,7 @@ export const SERVERS_OFF: RemoteServers = {
   busy: false,
   running: false,
   error: null,
+  stopError: null,
   httpPort: null,
   ip: null,
   phoneUrl: null,
@@ -42,6 +50,7 @@ export const SERVERS_OFF: RemoteServers = {
   oscBusy: false,
   oscPort: null,
   oscError: null,
+  oscStopError: null,
   oscFinding: false,
 }
 

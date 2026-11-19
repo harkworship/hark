@@ -81,6 +81,11 @@ export const sermon = {
     const { enabled, setEnabled } = useSermonSummaryStore.getState()
     const listening = transcription.listening()
     if (!enabled) {
+      // A failed stop may have left the mic on, so nothing starts until a stop goes through.
+      if (transcription.unconfirmed()) {
+        transcription.stopFailed()
+        return
+      }
       setEnabled(true)
       // A start already on its way belongs to whoever began it, and so does
       // the service a mic change is starting again. A mic change restarting

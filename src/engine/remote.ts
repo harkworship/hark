@@ -74,7 +74,7 @@ const setServers = (patch: Partial<RemoteServers>) =>
 
 const PHONE_OFF = { running: false, httpPort: null, phoneUrl: null, qrSvg: null, finding: false }
 
-type Transport = "http" | "osc"
+export type Transport = "http" | "osc"
 
 /** What a server start returns: its port, and the number its events carry. */
 interface RemoteStart {
@@ -108,6 +108,27 @@ function request(transport: Transport): number {
   return ++latest[transport]
 }
 
+/** What the backend says when it was asked to stop a server that was not running. */
+const NOT_RUNNING: Record<Transport, string> = {
+  http: "HTTP API server is not running",
+  osc: "OSC listener is not running",
+}
+
+/**
+ * Stop a server. Null once the backend confirms it stopped or was not
+ * running. Otherwise why the stop failed: it may not have reached the
+ * backend, so the server may still run.
+ */
+async function stopServer(transport: Transport): Promise<string | null> {
+  try {
+    await invoke(transport === "http" ? "stop_http" : "stop_osc")
+    return null
+  } catch (e) {
+    const msg = String(e)
+    return msg === NOT_RUNNING[transport] ? null : msg
+  }
+}
+
 /**
  * Server starts and stops run one after another, so a quick off and on
  * cannot leave a server half started.
@@ -123,15 +144,21 @@ function queue(step: () => Promise<void>): Promise<void> {
  * first either way: after the window reloads, the one from before can still
  * be running. When it can't start, the switch goes back off and the error
  * stays until the switch is turned on again.
+ *
+ * When a stop fails, the server may still run, so nothing starts over it.
+ * `stopError` says so until a stop goes through, and Settings offers the stop
+ * again. Turning the switch back off sends that stop once more.
  */
 function applyHttp(on: boolean): Promise<void> {
   const req = request("http")
   const current = () => req === latest.http
   return queue(async () => {
     setServers(on ? { busy: true, error: null } : { busy: true })
-    await invoke("stop_http").catch(() => {})
-    setServers(PHONE_OFF)
-    if (on) {
+    const stopError = await stopServer("http")
+    setServers({ ...PHONE_OFF, stopError })
+    if (on && stopError !== null) {
+      if (current()) useSettingsStore.getState().setRemoteControl(false)
+    } else if (on) {
       try {
         const { port, generation } = await invoke<RemoteStart>("start_http", { port: HTTP_PORT })
         setServers({ running: true, httpPort: port })
@@ -141,8 +168,7 @@ function applyHttp(on: boolean): Promise<void> {
           lookUpPhoneAddress(req)
         }
       } catch (e) {
-        await invoke("stop_http").catch(() => {})
-        setServers(PHONE_OFF)
+        setServers({ ...PHONE_OFF, stopError: await stopServer("http") })
         // A newer change is already queued and decides the switch.
         if (current()) {
           setServers({ error: String(e) })
@@ -160,9 +186,11 @@ function applyOsc(on: boolean): Promise<void> {
   const current = () => req === latest.osc
   return queue(async () => {
     setServers(on ? { oscBusy: true, oscError: null } : { oscBusy: true })
-    await invoke("stop_osc").catch(() => {})
-    setServers({ oscPort: null, oscFinding: false })
-    if (on) {
+    const oscStopError = await stopServer("osc")
+    setServers({ oscPort: null, oscFinding: false, oscStopError })
+    if (on && oscStopError !== null) {
+      if (current()) useSettingsStore.getState().setOscControl(false)
+    } else if (on) {
       try {
         const { port, generation } = await invoke<RemoteStart>("start_osc", { port: OSC_PORT })
         setServers({ oscPort: port })
@@ -276,6 +304,14 @@ function refreshAddress(): void {
     // On failure the old address stays.
     () => {},
   )
+}
+
+/**
+ * Send a server's failed stop again. Its switch is already off, so this
+ * queues the same stop the switch sends.
+ */
+export function stopRemoteAgain(transport: Transport): Promise<void> {
+  return transport === "http" ? applyHttp(false) : applyOsc(false)
 }
 
 const viewingRemote = () => {

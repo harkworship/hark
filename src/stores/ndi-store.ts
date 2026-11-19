@@ -47,6 +47,11 @@ export const useNdiStore = create<NdiState>((set) => ({
 export interface NdiFeed {
   /** The backend started the session and it has not been stopped since. */
   on: boolean
+  /**
+   * The backend could not say whether the feed runs, and Hark has nothing
+   * confirmed to go by. It may still be on, so `on` says nothing.
+   */
+  unknown: boolean
   /** Why the last start or stop failed. Cleared when a new one is asked for. */
   error: string | null
   /**
@@ -57,7 +62,7 @@ export interface NdiFeed {
   busy: boolean
 }
 
-export const NDI_FEED_OFF: NdiFeed = { on: false, error: null, busy: false }
+export const NDI_FEED_OFF: NdiFeed = { on: false, unknown: false, error: null, busy: false }
 
 /** Each output's feed as the backend reports it, apart from what was asked for. */
 export const useNdiFeeds = create<Record<NdiOutputId, NdiFeed>>(() => ({

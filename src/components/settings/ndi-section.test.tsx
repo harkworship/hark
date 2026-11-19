@@ -204,3 +204,22 @@ it("drops an old start error once a new request is made, so Video doesn't say a 
   await act(() => Promise.all(applied))
   expect(useNdiFeeds.getState().audience).toMatchObject({ on: false, error: null })
 })
+
+it("keeps a feed's profile locked in Screens while Hark can't tell if it is off, and stops it", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  useNdiFeeds.setState({ audience: { ...NDI_FEED_OFF, unknown: true } })
+  invoke.mockImplementation(() => Promise.resolve(null))
+  act(() => root.render(<NdiSection />))
+  const sourceName = () => document.querySelector<HTMLInputElement>("input")!
+  expect(document.body.textContent).toContain("Hark can't tell if this feed is off.")
+  expect(sourceName().disabled).toBe(true)
+
+  const stop = [...document.querySelectorAll("button")].find((b) => b.textContent === "Stop")!
+  await act(async () => {
+    stop.click()
+    await new Promise((r) => setTimeout(r, 0))
+  })
+  expect(lastFeedCall()).toBe("stop_ndi")
+  expect(document.body.textContent).not.toContain("Hark can't tell if this feed is off.")
+  expect(sourceName().disabled).toBe(false)
+})

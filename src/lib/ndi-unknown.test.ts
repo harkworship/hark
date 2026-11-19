@@ -1,0 +1,156 @@
+import { beforeEach, expect, it, vi } from "vitest"
+
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
+vi.mock("@tauri-apps/api/core", () => ({ invoke }))
+vi.mock("@tauri-apps/api/event", () => ({ emit: vi.fn(() => Promise.resolve()) }))
+
+beforeEach(() => {
+  vi.resetModules()
+  invoke.mockReset()
+  vi.spyOn(console, "error").mockImplementation(() => {})
+})
+
+/** The lifecycle and stores fresh, as after a webview reload. */
+async function boot() {
+  const lifecycle = await import("@/lib/ndi-lifecycle")
+  const stores = await import("@/stores/ndi-store")
+  return { ...lifecycle, ...stores }
+}
+
+it("keeps a feed unknown and locked when the boot read fails, until a read or a stop settles it", async () => {
+  const { readNdiFeeds, readNdiFeed, useNdiFeeds } = await boot()
+  invoke.mockImplementation((cmd: string) =>
+    cmd === "get_ndi_status" ? Promise.reject("NDI runtime busy") : Promise.resolve(),
+  )
+  await readNdiFeeds()
+  expect(useNdiFeeds.getState().audience).toEqual({
+    on: false,
+    unknown: true,
+    error: null,
+    busy: false,
+  })
+
+  // Read again: the backend answers this time, and the feed is off.
+  invoke.mockImplementation(() => Promise.resolve(null))
+  await readNdiFeed("audience")
+  expect(useNdiFeeds.getState().audience).toEqual({
+    on: false,
+    unknown: false,
+    error: null,
+    busy: false,
+  })
+})
+
+it("stops a feed whose boot read failed, and stays unknown when the stop and its read-back fail too", async () => {
+  const { readNdiFeeds, applyNdiOutput, useNdiFeeds, useNdiStore } = await boot()
+  invoke.mockImplementation((cmd: string) =>
+    cmd === "get_ndi_status" || cmd === "stop_ndi"
+      ? Promise.reject("NDI runtime busy")
+      : Promise.resolve(),
+  )
+  await readNdiFeeds()
+  useNdiStore.getState().setOutput("audience", { enabled: false })
+  await applyNdiOutput("audience")
+  expect(useNdiFeeds.getState().audience).toMatchObject({ on: false, unknown: true })
+
+  // Stopping again goes through, and only then is the feed off.
+  invoke.mockImplementation(() => Promise.resolve(null))
+  await applyNdiOutput("audience")
+  expect(useNdiFeeds.getState().audience).toEqual({
+    on: false,
+    unknown: false,
+    error: null,
+    busy: false,
+  })
+})
+
+it("shows a feed the boot read found on as still on when a later stop and its read-back fail", async () => {
+  const { readNdiFeeds, applyNdiOutput, useNdiFeeds, useNdiStore } = await boot()
+  let statusFails = false
+  invoke.mockImplementation((cmd: string, args?: { outputId: string }) => {
+    if (cmd === "get_ndi_status") {
+      if (statusFails) return Promise.reject("NDI runtime busy")
+      return Promise.resolve(args?.outputId === "hark-audience" ? { active: true } : null)
+    }
+    if (cmd === "stop_ndi") return Promise.reject("NDI runtime busy")
+    return Promise.resolve()
+  })
+  await readNdiFeeds()
+  expect(useNdiStore.getState().audience.enabled).toBe(true)
+
+  statusFails = true
+  useNdiStore.getState().setOutput("audience", { enabled: false })
+  await applyNdiOutput("audience")
+  expect(useNdiFeeds.getState().audience).toEqual({
+    on: true,
+    unknown: false,
+    error: "NDI runtime busy",
+    busy: false,
+  })
+})
+
+it("keeps a feed on or unknown when a stop asked for during the boot read fails with its read-back, in either order", async () => {
+  // The boot read replies first, finding the feed on, then the stop fails.
+  {
+    const { readNdiFeeds, applyNdiOutput, useNdiFeeds, useNdiStore } = await boot()
+    let replyRead: () => void = () => {}
+    let failStop: () => void = () => {}
+    let statusFails = false
+    invoke.mockImplementation((cmd: string, args?: { outputId: string }) => {
+      if (cmd === "get_ndi_status") {
+        if (statusFails) return Promise.reject("NDI runtime busy")
+        const reply = args?.outputId === "hark-audience" ? { active: true } : null
+        return args?.outputId === "hark-audience"
+          ? new Promise((r) => (replyRead = () => r(reply)))
+          : Promise.resolve(reply)
+      }
+      if (cmd === "stop_ndi") return new Promise((_, reject) => (failStop = () => reject("busy")))
+      return Promise.resolve()
+    })
+    const read = readNdiFeeds()
+    useNdiStore.getState().setOutput("audience", { enabled: false })
+    const stop = applyNdiOutput("audience")
+    await new Promise((r) => setTimeout(r, 0))
+    replyRead()
+    await read
+    statusFails = true
+    failStop()
+    await stop
+    expect(useNdiFeeds.getState().audience).toEqual({
+      on: true,
+      unknown: false,
+      error: "busy",
+      busy: false,
+    })
+  }
+
+  // The stop fails first, then the boot read replies.
+  vi.resetModules()
+  invoke.mockReset()
+  {
+    const { readNdiFeeds, applyNdiOutput, useNdiFeeds, useNdiStore } = await boot()
+    let replyRead: () => void = () => {}
+    invoke.mockImplementation((cmd: string, args?: { outputId: string }) => {
+      if (cmd === "get_ndi_status") {
+        if (args?.outputId !== "hark-audience") return Promise.resolve(null)
+        // The first status call is the boot read. Later ones fail.
+        if (
+          invoke.mock.calls.filter(([c, a]) => c === cmd && a?.outputId === "hark-audience")
+            .length > 1
+        )
+          return Promise.reject("NDI runtime busy")
+        return new Promise((r) => (replyRead = () => r({ active: true })))
+      }
+      if (cmd === "stop_ndi") return Promise.reject("busy")
+      return Promise.resolve()
+    })
+    const read = readNdiFeeds()
+    useNdiStore.getState().setOutput("audience", { enabled: false })
+    await applyNdiOutput("audience")
+    expect(useNdiFeeds.getState().audience).toMatchObject({ on: false, unknown: true, busy: true })
+    replyRead()
+    await read
+    // Still unknown, not off, and the settings unlock only for the retry.
+    expect(useNdiFeeds.getState().audience).toMatchObject({ unknown: true, busy: false })
+  }
+})

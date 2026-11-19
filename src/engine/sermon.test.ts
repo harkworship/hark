@@ -2,10 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import { notify } from "./notify"
 import { sermon, startSermonLoop } from "./sermon"
 import { transcription } from "./transcription"
 
 const calls: string[] = []
+let stopFails: string | null = null
 let finishStart: () => void = () => {}
 let finishSummary: (r: { text: string; paragraphs: string[] }) => void = () => {}
 
@@ -14,6 +16,7 @@ vi.mock("@tauri-apps/api/core", () => ({
     calls.push(cmd)
     if (cmd === "start_transcription") return new Promise<void>((r) => (finishStart = r))
     if (cmd === "summarize_transcript") return new Promise((r) => (finishSummary = r))
+    if (cmd === "stop_transcription" && stopFails) return Promise.reject(stopFails)
     return Promise.resolve()
   },
 }))
@@ -65,6 +68,35 @@ describe("sermon.toggle", () => {
     sermon.toggle()
     expect(calls).toEqual([])
     expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+  })
+})
+
+describe("sermon.toggle after a failed stop", () => {
+  it("stays off and says the stop failed again instead of turning on", async () => {
+    stopFails = "IPC bridge closed"
+    await transcription.stop()
+    stopFails = null
+    expect(transcription.unconfirmed()).toBe(true)
+    vi.mocked(notify.error).mockClear()
+    calls.length = 0
+
+    sermon.toggle()
+    await tick()
+    expect(useSermonSummaryStore.getState().enabled).toBe(false)
+    expect(calls).not.toContain("start_transcription")
+    expect(notify.error).toHaveBeenCalledWith("Hark couldn't stop listening", {
+      detail: "IPC bridge closed",
+      id: "stop-failed",
+    })
+
+    // Once a stop goes through, Sermon starts listening.
+    await transcription.stop()
+    sermon.toggle()
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    expect(calls).toContain("start_transcription")
+    sermon.toggle()
+    finishStart()
+    await tick()
   })
 })
 

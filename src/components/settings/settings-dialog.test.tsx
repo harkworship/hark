@@ -11,6 +11,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { useMicCheck, useMicTest } from "@/engine/mic"
+import { transcription } from "@/engine/transcription"
 import { openSettings, SETTINGS_SECTIONS, useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useServiceKeys } from "@/lib/service-keys"
 import { useAudioStore } from "@/stores/audio-store"
@@ -240,6 +241,29 @@ describe("SettingsDialog", () => {
     act(() => useMicTest.setState({ open: false, ownsListening: false, from: 0 }))
   })
 
+  it("says listening may still be on after a failed stop and offers the stop again in place of Test mic", async () => {
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription" ? Promise.reject("IPC bridge closed") : Promise.resolve([]),
+    )
+    await act(() => transcription.stop())
+    open("audio")
+    await act(async () => {})
+
+    expect(hasButton("Test mic")).toBe(false)
+    expect(region().textContent).toContain(
+      "Listening may still be on. Hark couldn't stop it: IPC bridge closed",
+    )
+    const retry = button("Try stopping again")
+    retry.focus()
+
+    invoke.mockImplementation(() => Promise.resolve([]))
+    await act(async () => retry.click())
+    expect(invoke).toHaveBeenLastCalledWith("stop_transcription", { session: expect.any(Number) })
+    expect(button("Test mic")).toBe(retry)
+    expect(document.activeElement).toBe(retry)
+    expect(region().textContent).not.toContain("Listening may still be on")
+  })
+
   it("names the threshold and mic boost sliders on their thumbs", async () => {
     open("detection")
     const [threshold] = dialog().querySelectorAll("[role=slider]")
@@ -431,6 +455,14 @@ describe("SettingsDialog", () => {
     expect(invoke).toHaveBeenLastCalledWith("stop_ndi", expect.anything())
     expect(dialog().textContent).toContain("Video feed is off")
     expect(size().disabled).toBe(false)
+    // The retry is gone, so focus moves on to Open Screens, and the change is read out.
+    expect(hasButton("Try stopping again")).toBe(false)
+    expect(document.activeElement).toBe(button("Open Screens"))
+    expect(
+      [...dialog().querySelectorAll('[role="status"]')].some(
+        (s) => s.textContent === "Video feed is off",
+      ),
+    ).toBe(true)
   })
 
   it("says the same thing about the feed in its header and its lock note", async () => {

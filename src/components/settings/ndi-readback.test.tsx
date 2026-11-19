@@ -60,8 +60,18 @@ it("shows a feed the backend kept through a reload as on, locked until read, and
   held.splice(0).forEach((reply) => reply())
   await act(() => read)
 
-  expect(useNdiFeeds.getState().audience).toEqual({ on: true, error: null, busy: false })
-  expect(useNdiFeeds.getState().stage).toEqual({ on: false, error: null, busy: false })
+  expect(useNdiFeeds.getState().audience).toEqual({
+    on: true,
+    unknown: false,
+    error: null,
+    busy: false,
+  })
+  expect(useNdiFeeds.getState().stage).toEqual({
+    on: false,
+    unknown: false,
+    error: null,
+    busy: false,
+  })
   expect(useNdiStore.getState().stage.enabled).toBe(false)
   expect(document.body.textContent).toContain("Video feed is on")
   expect(size().disabled).toBe(true)

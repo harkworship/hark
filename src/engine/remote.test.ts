@@ -5,7 +5,7 @@ import { useBroadcastStore } from "@/stores/broadcast-store"
 import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
-import { startRemote } from "./remote"
+import { startRemote, stopRemoteAgain } from "./remote"
 
 const mockInvoke = vi.fn()
 
@@ -773,6 +773,116 @@ describe("remote control switches", () => {
     expect(settings().oscControl).toBe(true)
     expect(servers()).toMatchObject({ oscBusy: false, oscError: null, oscPort: 8000 })
     stop()
+  })
+
+  describe("when a stop fails", () => {
+    /**
+     * The backend as the stop commands see it: a server runs until a stop
+     * reaches it. While `reachable` is false, stops fail before they get there.
+     */
+    function backend() {
+      const state = { http: false, osc: false, reachable: true }
+      const stop = (t: "http" | "osc", notRunning: string) => () => {
+        if (!state.reachable) throw "IPC bridge closed"
+        if (!state[t]) throw notRunning
+        state[t] = false
+      }
+      answer({
+        start_http: () => ((state.http = true), started(8080)),
+        start_osc: () => ((state.osc = true), started(8000)),
+        stop_http: stop("http", "HTTP API server is not running"),
+        stop_osc: stop("osc", "OSC listener is not running"),
+      })
+      return state
+    }
+
+    it("treats a phone server that was not running as stopped", async () => {
+      backend()
+      const stop = startRemote()
+      await flush()
+      expect(servers()).toEqual(SERVERS_OFF)
+      stop()
+      await flush()
+    })
+
+    it("says the phone server may still run, and stops it on the retry", async () => {
+      const rust = backend()
+      const stop = startRemote()
+      useSettingsStore.setState({ remoteControl: true })
+      await flush()
+      expect(rust.http).toBe(true)
+
+      rust.reachable = false
+      useSettingsStore.setState({ remoteControl: false })
+      await flush()
+      expect(rust.http).toBe(true)
+      expect(servers()).toMatchObject({
+        running: false,
+        busy: false,
+        stopError: "IPC bridge closed",
+      })
+
+      rust.reachable = true
+      await stopRemoteAgain("http")
+      expect(rust.http).toBe(false)
+      expect(servers()).toMatchObject({ running: false, busy: false, stopError: null })
+      stop()
+      await flush()
+    })
+
+    it("does not start the phone server over one a failed stop may have left running", async () => {
+      const rust = backend()
+      rust.reachable = false
+      const stop = startRemote()
+      await flush()
+      expect(servers().stopError).toBe("IPC bridge closed")
+
+      const before = order().length
+      useSettingsStore.setState({ remoteControl: true })
+      await flush()
+      await flush()
+      // The stop first fails again, so nothing starts and the switch goes back off,
+      // which sends the stop once more.
+      expect(order().slice(before)).toEqual(["stop_http", "stop_http"])
+      expect(settings().remoteControl).toBe(false)
+      expect(servers()).toMatchObject({ running: false, stopError: "IPC bridge closed" })
+      rust.reachable = true
+      stop()
+      await flush()
+    })
+
+    it("says the control pad server may still run, and stops it on the retry", async () => {
+      const rust = backend()
+      const stop = startRemote()
+      useSettingsStore.setState({ oscControl: true })
+      await flush()
+      expect(rust.osc).toBe(true)
+
+      rust.reachable = false
+      useSettingsStore.setState({ oscControl: false })
+      await flush()
+      expect(rust.osc).toBe(true)
+      expect(servers()).toMatchObject({
+        oscPort: null,
+        oscBusy: false,
+        oscStopError: "IPC bridge closed",
+      })
+
+      // The pad switch cannot turn on over it either.
+      const before = order().length
+      useSettingsStore.setState({ oscControl: true })
+      await flush()
+      await flush()
+      expect(order().slice(before)).not.toContain("start_osc")
+      expect(settings().oscControl).toBe(false)
+
+      rust.reachable = true
+      await stopRemoteAgain("osc")
+      expect(rust.osc).toBe(false)
+      expect(servers()).toMatchObject({ oscPort: null, oscBusy: false, oscStopError: null })
+      stop()
+      await flush()
+    })
   })
 
   it("runs a quick off and on in order", async () => {

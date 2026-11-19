@@ -8,6 +8,7 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
+import { stopRemoteAgain, type Transport } from "@/engine/remote"
 import { cn } from "@/lib/utils"
 import { useRemoteStore } from "@/stores/remote-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -36,10 +37,22 @@ export function RemoteSection() {
             </>
           }
         >
-          <Switch id="remote-control" checked={on} onCheckedChange={setOn} />
+          <Switch
+            id="remote-control"
+            checked={on}
+            aria-disabled={servers.stopError !== null}
+            className={LOCKED}
+            onCheckedChange={(v) => servers.stopError === null && setOn(v)}
+          />
         </SwitchRow>
         <p role="status" className="text-[13px] font-medium">
-          {servers.error ? (
+          {servers.stopError ? (
+            <span className="flex items-start gap-2 text-warning">
+              <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
+              Phones may still be able to control Hark. Hark couldn't stop remote control:{" "}
+              {servers.stopError}
+            </span>
+          ) : servers.error ? (
             <span className="flex items-start gap-2 text-warning">
               <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
               Hark couldn't open remote control: {servers.error}
@@ -56,6 +69,7 @@ export function RemoteSection() {
             <span className="text-text-2">Off. Phones and tablets can't control Hark.</span>
           )}
         </p>
+        {servers.stopError && <StopAgain transport="http" switchId="remote-control" />}
       </Card>
       {servers.running && !servers.finding && <PhoneAddress />}
       <ControlPads />
@@ -113,7 +127,9 @@ function PhoneAddress() {
 function ControlPads() {
   const on = useSettingsStore((s) => s.oscControl)
   const setOn = useSettingsStore((s) => s.setOscControl)
-  const { ip, oscBusy, oscPort, oscError, oscFinding } = useRemoteStore((s) => s.servers)
+  const { ip, oscBusy, oscPort, oscError, oscStopError, oscFinding } = useRemoteStore(
+    (s) => s.servers,
+  )
 
   return (
     <Card>
@@ -141,11 +157,18 @@ function ControlPads() {
           id="osc-control"
           aria-describedby="osc-control-warning"
           checked={on}
-          onCheckedChange={setOn}
+          aria-disabled={oscStopError !== null}
+          className={LOCKED}
+          onCheckedChange={(v) => oscStopError === null && setOn(v)}
         />
       </SwitchRow>
       <p role="status" className="text-[13px] font-medium">
-        {oscError ? (
+        {oscStopError ? (
+          <span className="flex items-start gap-2 text-warning">
+            <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
+            Control pads may still be able to control Hark. Hark couldn't stop them: {oscStopError}
+          </span>
+        ) : oscError ? (
           <span className="flex items-start gap-2 text-warning">
             <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
             Hark couldn't open control pads: {oscError}
@@ -162,6 +185,7 @@ function ControlPads() {
           <span className="text-text-2">Off. Control pads can't reach Hark.</span>
         )}
       </p>
+      {oscStopError && <StopAgain transport="osc" switchId="osc-control" />}
       {oscPort !== null && (ip || !oscFinding) && (
         <>
           <Rule />
@@ -186,6 +210,38 @@ function ControlPads() {
         </>
       )}
     </Card>
+  )
+}
+
+/** A switch stays locked, though still focusable, while its server's stop is unconfirmed. */
+const LOCKED = "aria-disabled:cursor-not-allowed aria-disabled:opacity-40"
+
+/**
+ * Sends a server's failed stop again. It stays in place while the stop runs.
+ * Once the stop goes through it goes away, and focus moves to the switch.
+ */
+function StopAgain({ transport, switchId }: { transport: Transport; switchId: string }) {
+  const [retrying, setRetrying] = useState(false)
+  const retry = () => {
+    if (retrying) return
+    setRetrying(true)
+    void stopRemoteAgain(transport).then(() => {
+      setRetrying(false)
+      const { stopError, oscStopError } = useRemoteStore.getState().servers
+      if ((transport === "http" ? stopError : oscStopError) === null) {
+        document.getElementById(switchId)?.focus()
+      }
+    })
+  }
+  return (
+    <Button
+      variant="outline"
+      aria-disabled={retrying}
+      className="self-start aria-disabled:opacity-40"
+      onClick={retry}
+    >
+      Try stopping again
+    </Button>
   )
 }
 

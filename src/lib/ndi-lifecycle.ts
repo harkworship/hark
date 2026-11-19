@@ -16,8 +16,10 @@ const queues: Partial<Record<NdiOutputId, Promise<void>>> = {}
 const latest: Partial<Record<NdiOutputId, number>> = {}
 
 /**
- * Whether the backend last confirmed each output on or off, from any request.
- * An On that succeeds after a later Off was queued still turned the feed on.
+ * Whether the backend last confirmed each output on or off, from any request
+ * or read. An On that succeeds after a later Off was queued still turned the
+ * feed on. Missing means nothing is confirmed: after a reload the feed from
+ * before may still run.
  */
 const confirmed: Partial<Record<NdiOutputId, boolean>> = {}
 
@@ -53,9 +55,9 @@ export function applyNdiOutput(id: NdiOutputId): Promise<void> {
   useNdiFeeds.setState((s) => ({ [id]: { ...s[id], error: null, busy: true } }))
   const run = async () => {
     const outputId = NDI_OUTPUT_IDS[id]
-    const report = ({ on, error }: Pick<NdiFeed, "on" | "error">) =>
+    const report = ({ on, unknown, error }: Pick<NdiFeed, "on" | "unknown" | "error">) =>
       useNdiFeeds.setState((s) => ({
-        [id]: latest[id] === req ? { ...s[id], on, error } : { ...s[id], on },
+        [id]: latest[id] === req ? { ...s[id], on, unknown, error } : { ...s[id], on, unknown },
       }))
     try {
       if (cfg.enabled) {
@@ -69,7 +71,7 @@ export function applyNdiOutput(id: NdiOutputId): Promise<void> {
           },
         })
         confirmed[id] = true
-        report({ on: true, error: null })
+        report({ on: true, unknown: false, error: null })
       } else {
         await invoke("stop_ndi", { outputId })
         confirmed[id] = false
@@ -80,9 +82,11 @@ export function applyNdiOutput(id: NdiOutputId): Promise<void> {
       // Either failure can leave a feed running, so ask the backend. When it
       // cannot say, a failed start counts as off, since a start drops the
       // session it replaced, and a failed stop keeps the last confirmed state.
-      const on = (await running(outputId)) ?? (!cfg.enabled && (confirmed[id] ?? false))
-      confirmed[id] = on
-      report({ on, error: String(e) })
+      // With none, whether the feed runs is unknown, not off.
+      const on = (await running(outputId)) ?? (cfg.enabled ? false : confirmed[id])
+      if (on === undefined) delete confirmed[id]
+      else confirmed[id] = on
+      report({ on: on ?? false, unknown: on === undefined, error: String(e) })
     }
     await emit(NDI_CONFIG_EVENT).catch(() => {})
   }
@@ -99,26 +103,51 @@ function settle(id: NdiOutputId): void {
 }
 
 /**
+ * Ask the backend whether an output's feed runs. Its settings stay locked
+ * until the answer comes. When nothing was asked of the feed yet, one that
+ * runs shows as on with its switch on, so turning the switch off stops it,
+ * and one the backend cannot answer for shows as unknown. Otherwise a start
+ * or stop asked for meanwhile decides.
+ */
+async function read(id: NdiOutputId): Promise<void> {
+  pending[id] = (pending[id] ?? 0) + 1
+  useNdiFeeds.setState((s) => ({ [id]: { ...s[id], busy: true } }))
+  const asked = latest[id]
+  const on = await running(NDI_OUTPUT_IDS[id])
+  if (latest[id] === asked) {
+    if (on !== null) confirmed[id] = on
+    if (on && asked === undefined) useNdiStore.getState().setOutput(id, { enabled: true })
+    useNdiFeeds.setState((s) => ({
+      [id]:
+        on === null
+          ? { ...s[id], unknown: confirmed[id] === undefined }
+          : { ...s[id], on, unknown: false },
+    }))
+  } else if (on !== null && confirmed[id] === undefined && latest[id] !== undefined) {
+    // A start or stop asked for meanwhile decides. Until one is confirmed,
+    // this is the last state seen, which a failed stop falls back to.
+    confirmed[id] = on
+  }
+  settle(id)
+}
+
+/**
  * Ask the backend which feeds are running when Hark opens. A webview reload
- * keeps the backend's NDI senders, so a feed can still be on. Its settings
- * stay locked until the answer comes, and a feed that runs shows as on with
- * its switch on, so turning the switch off stops it. A start or stop asked
- * for meanwhile decides instead.
+ * keeps the backend's NDI senders, so a feed can still be on. See `read`.
  */
 export function readNdiFeeds(): Promise<void> {
   const ids = Object.keys(NDI_OUTPUT_IDS) as NdiOutputId[]
-  return Promise.all(
-    ids.map(async (id) => {
-      if (latest[id] !== undefined) return
-      pending[id] = (pending[id] ?? 0) + 1
-      useNdiFeeds.setState((s) => ({ [id]: { ...s[id], busy: true } }))
-      const on = await running(NDI_OUTPUT_IDS[id])
-      if (on && latest[id] === undefined) {
-        confirmed[id] = true
-        useNdiStore.getState().setOutput(id, { enabled: true })
-        useNdiFeeds.setState((s) => ({ [id]: { ...s[id], on: true } }))
-      }
-      settle(id)
-    }),
-  ).then(() => {})
+  return Promise.all(ids.map((id) => (latest[id] === undefined ? read(id) : undefined))).then(
+    () => {},
+  )
+}
+
+/**
+ * Ask the backend again whether a feed whose state is unknown runs. It waits
+ * for the output's starts and stops, so its answer is not older than theirs.
+ */
+export function readNdiFeed(id: NdiOutputId): Promise<void> {
+  const next = (queues[id] ?? Promise.resolve()).then(() => read(id))
+  queues[id] = next
+  return next
 }

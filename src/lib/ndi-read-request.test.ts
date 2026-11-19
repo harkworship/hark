@@ -27,5 +27,10 @@ it("lets a stop asked for during the boot read decide over a read that finds the
   held.splice(0).forEach((reply) => reply())
   await read
   expect(useNdiStore.getState().audience.enabled).toBe(false)
-  expect(useNdiFeeds.getState().audience).toEqual({ on: false, error: null, busy: false })
+  expect(useNdiFeeds.getState().audience).toEqual({
+    on: false,
+    unknown: false,
+    error: null,
+    busy: false,
+  })
 })

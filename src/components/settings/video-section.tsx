@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { CastIcon, TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -8,7 +8,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { applyNdiOutput } from "@/lib/ndi-lifecycle"
+import { applyNdiOutput, readNdiFeed } from "@/lib/ndi-lifecycle"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -39,21 +39,39 @@ export function VideoSection() {
   const feed = useNdiStore((s) => s.audience)
   const setOutput = useNdiStore((s) => s.setOutput)
   // What the backend reported, not the switch: a start can fail.
-  const { on, error, busy } = useNdiFeeds((s) => s.audience)
+  const { on, unknown, error, busy } = useNdiFeeds((s) => s.audience)
   // Changes reach a feed only when it starts, so they lock while one runs,
-  // even one a failed stop left on, and while a start or stop is out.
-  const locked = feed.enabled || on || busy
+  // even one a failed stop left on or one Hark can't tell is off, and while
+  // a start or stop is out.
+  const locked = feed.enabled || on || unknown || busy
   // The switch in Screens is off, but the feed still runs or a start or stop
   // has not replied yet.
   const stopping = !feed.enabled && (on || busy)
-  // Every request has replied, and the last stop failed with the feed on.
-  const stuck = on && !feed.enabled && !busy && error !== null
-  // "Try stopping again" stays in place while its stop runs, so focus stays on it.
-  const [retrying, setRetrying] = useState(false)
-  const retry = () => {
+  // Every request and read has replied, and the feed runs with its switch
+  // off: a stop failed, or a read found it still on.
+  const stuck = on && !feed.enabled && !busy
+  // A retry's button stays in place while it runs, so focus stays on it.
+  // Once the feed is known to be off the button goes, and focus moves on to
+  // Open Screens, unless it was moved somewhere else meanwhile.
+  const [retrying, setRetrying] = useState<"stop" | "read" | null>(null)
+  const openScreens = useRef<HTMLButtonElement>(null)
+  const retry = (kind: "stop" | "read", button: HTMLElement) => {
     if (retrying) return
-    setRetrying(true)
-    void applyNdiOutput("audience").finally(() => setRetrying(false))
+    setRetrying(kind)
+    if (kind === "stop") setOutput("audience", { enabled: false })
+    const done = kind === "stop" ? applyNdiOutput("audience") : readNdiFeed("audience")
+    void done.finally(() => {
+      setRetrying(null)
+      const now = useNdiFeeds.getState().audience
+      const settled = !now.unknown && !(now.on && !useNdiStore.getState().audience.enabled)
+      // Focus is still on the button, or went nowhere when its row went away.
+      const active = document.activeElement
+      const held =
+        active === button ||
+        (!button.isConnected &&
+          (active === document.body || active?.getAttribute("role") === "dialog"))
+      if (settled && held) openScreens.current?.focus()
+    })
   }
 
   return (
@@ -64,16 +82,21 @@ export function VideoSection() {
       />
       <Card>
         <div className="flex flex-col gap-1">
-          <p className="flex items-center gap-2.5 text-sm font-semibold text-text">
+          <p role="status" className="flex items-center gap-2.5 text-sm font-semibold text-text">
             <span
               aria-hidden
-              className={cn("size-2 rounded-full", on ? "bg-action" : "bg-text-3")}
+              className={cn(
+                "size-2 rounded-full",
+                on ? "bg-action" : unknown ? "bg-warning" : "bg-text-3",
+              )}
             />
-            {stopping && !error
-              ? "Video feed is stopping"
-              : on
-                ? "Video feed is on"
-                : "Video feed is off"}
+            {unknown
+              ? "Video feed may still be on"
+              : !feed.enabled && busy
+                ? "Video feed is stopping"
+                : on
+                  ? "Video feed is on"
+                  : "Video feed is off"}
           </p>
           {error ? (
             <p className="flex items-start gap-2 text-[13px] font-medium text-warning">
@@ -87,11 +110,13 @@ export function VideoSection() {
             </p>
           ) : (
             <p className="text-[13px] text-text-2">
-              {on
-                ? `OBS and vMix can add the NDI source "${feed.sourceName}".`
-                : feed.enabled
-                  ? "Starting the feed…"
-                  : `When on, add the NDI source "${feed.sourceName}" in OBS or vMix.`}
+              {unknown
+                ? "Hark couldn't read whether the feed is sending."
+                : on
+                  ? `OBS and vMix can add the NDI source "${feed.sourceName}".`
+                  : feed.enabled
+                    ? "Starting the feed…"
+                    : `When on, add the NDI source "${feed.sourceName}" in OBS or vMix.`}
             </p>
           )}
         </div>
@@ -130,7 +155,30 @@ export function VideoSection() {
         <p className="text-[13px] text-text-2">
           See-through places verses over camera video in OBS or vMix.
         </p>
-        {stuck || retrying ? (
+        {unknown ? (
+          <div className="flex items-center gap-4">
+            <p className="text-[13px] text-text-2">
+              These settings stay locked until Hark knows the feed is off. Read it again, or stop
+              it.
+            </p>
+            <Button
+              variant="outline"
+              aria-disabled={retrying !== null}
+              className="aria-disabled:opacity-40"
+              onClick={(e) => retry("read", e.currentTarget)}
+            >
+              Read again
+            </Button>
+            <Button
+              variant="outline"
+              aria-disabled={retrying !== null}
+              className="aria-disabled:opacity-40"
+              onClick={(e) => retry("stop", e.currentTarget)}
+            >
+              Stop feed
+            </Button>
+          </div>
+        ) : stuck || retrying === "stop" ? (
           <div className="flex items-center gap-4">
             <p className="text-[13px] text-text-2">
               {retrying
@@ -139,9 +187,9 @@ export function VideoSection() {
             </p>
             <Button
               variant="outline"
-              aria-disabled={retrying}
+              aria-disabled={retrying !== null}
               className="aria-disabled:opacity-40"
-              onClick={retry}
+              onClick={(e) => retry("stop", e.currentTarget)}
             >
               Try stopping again
             </Button>
@@ -157,6 +205,7 @@ export function VideoSection() {
         )}
         <div className="flex items-center gap-4">
           <Button
+            ref={openScreens}
             onClick={() => {
               useSettingsDialogStore.getState().closeSettings()
               useUiStore.getState().openScreens("ndi")

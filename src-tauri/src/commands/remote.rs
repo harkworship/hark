@@ -474,7 +474,9 @@ fn interface_addrs() -> Vec<InterfaceAddr> {
             if i32::from(addr.sa_family) != libc::AF_INET {
                 continue;
             }
-            let ip = (*e.ifa_addr.cast::<libc::sockaddr_in>()).sin_addr.s_addr;
+            // The OS gives no promise that the address is aligned for sockaddr_in.
+            let sin = std::ptr::read_unaligned(e.ifa_addr.cast::<libc::sockaddr_in>());
+            let ip = sin.sin_addr.s_addr;
             let has = |flag| libc::c_uint::try_from(flag).is_ok_and(|f| e.ifa_flags & f != 0);
             list.push(InterfaceAddr {
                 up: has(libc::IFF_UP) && has(libc::IFF_RUNNING),
@@ -492,13 +494,34 @@ fn interface_addrs() -> Vec<InterfaceAddr> {
 /// adapters that are down are already left out.
 #[cfg(windows)]
 fn interface_addrs() -> Vec<InterfaceAddr> {
-    sysinfo::Networks::new_with_refreshed_list()
-        .values()
-        .flat_map(|data| data.ip_networks().iter())
-        .map(|net| InterfaceAddr {
+    let networks = sysinfo::Networks::new_with_refreshed_list();
+    by_adapter(networks.iter().flat_map(|(name, data)| {
+        data.ip_networks()
+            .iter()
+            .map(move |net| (name.as_str(), net.addr))
+    }))
+}
+
+/// Names that Hyper-V, WSL, `VirtualBox` and `VMware` give their virtual
+/// adapters. Phones on the Wi-Fi can't reach the addresses on these.
+const VIRTUAL_ADAPTERS: [&str; 4] = ["vethernet", "virtualbox", "vmware", "wsl"];
+
+/// Adapter addresses in a fixed order, since Windows lists adapters in no
+/// set order. Real adapters come first, then each group by adapter name,
+/// ignoring case. An adapter keeps the order of its own addresses.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn by_adapter<'a>(adapters: impl IntoIterator<Item = (&'a str, IpAddr)>) -> Vec<InterfaceAddr> {
+    let mut list: Vec<_> = adapters.into_iter().collect();
+    list.sort_by_key(|&(name, _)| {
+        let lower = name.to_ascii_lowercase();
+        let virtual_adapter = VIRTUAL_ADAPTERS.iter().any(|v| lower.starts_with(v));
+        (virtual_adapter, lower, name)
+    });
+    list.into_iter()
+        .map(|(_, ip)| InterfaceAddr {
             up: true,
-            loopback: net.addr.is_loopback(),
-            ip: net.addr,
+            loopback: ip.is_loopback(),
+            ip,
         })
         .collect()
 }
@@ -582,7 +605,9 @@ mod start_tests {
 
 #[cfg(test)]
 mod address_tests {
-    use super::{first_private_ipv4, new_key, phone_url, pick_ip, qr_svg, InterfaceAddr};
+    use super::{
+        by_adapter, first_private_ipv4, new_key, phone_url, pick_ip, qr_svg, InterfaceAddr,
+    };
     use std::net::{IpAddr, Ipv4Addr};
 
     fn addr(up: bool, loopback: bool, ip: &str) -> InterfaceAddr {
@@ -633,6 +658,50 @@ mod address_tests {
         assert_eq!(pick_ip(None, Vec::new), None);
     }
 
+    #[test]
+    fn real_adapters_come_first_in_name_order_whatever_order_windows_lists_them() {
+        let listed = [
+            ("vEthernet (WSL)", "172.20.0.1"),
+            ("Wi-Fi", "192.168.1.30"),
+            ("VirtualBox Host-Only Network", "192.168.56.1"),
+            ("Ethernet", "10.0.0.4"),
+            ("Ethernet", "10.0.0.5"),
+            ("VMware Network Adapter VMnet8", "192.168.204.1"),
+            ("WSL", "172.21.0.1"),
+        ];
+        let picked = |order: &[usize]| {
+            let addrs = by_adapter(
+                order
+                    .iter()
+                    .map(|&i| (listed[i].0, listed[i].1.parse().unwrap())),
+            );
+            let all: Vec<String> = addrs.iter().map(|a| a.ip.to_string()).collect();
+            (first_private_ipv4(addrs), all)
+        };
+        let (first, all) = picked(&[0, 1, 2, 3, 4, 5, 6]);
+        assert_eq!(first, Some(Ipv4Addr::new(10, 0, 0, 4)));
+        assert_eq!(
+            all,
+            [
+                "10.0.0.4",
+                "10.0.0.5",
+                "192.168.1.30",
+                "172.20.0.1",
+                "192.168.56.1",
+                "192.168.204.1",
+                "172.21.0.1",
+            ]
+        );
+        // The same adapters listed in another order give the same choice.
+        assert_eq!(picked(&[6, 5, 2, 1, 0, 3, 4]), (first, all));
+        // With only virtual adapters, one is still used, by name.
+        assert_eq!(
+            picked(&[5, 0]).0,
+            Some(Ipv4Addr::new(172, 20, 0, 1))
+        );
+    }
+
+    #[cfg(unix)]
     #[test]
     fn this_computer_lists_its_loopback_as_loopback() {
         let addrs = super::interface_addrs();

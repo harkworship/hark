@@ -1,7 +1,6 @@
 import { StrictMode } from "react"
 import { flushSync } from "react-dom"
 import { createRoot } from "react-dom/client"
-import { invoke } from "@tauri-apps/api/core"
 
 import "./index.css"
 import App from "./App"
@@ -22,6 +21,7 @@ import { bibleActions } from "@/hooks/use-bible"
 import { initStageSync } from "@/lib/stage-sync"
 import { startEngine } from "@/engine"
 import { notify } from "@/engine/notify"
+import { transcription } from "@/engine/transcription"
 import { applyMode } from "@/lib/mode"
 
 applyMode()
@@ -50,9 +50,10 @@ const root = createRoot(document.getElementById("root")!)
 
 // A webview reload doesn't restart the Rust backend, so an STT pipeline left
 // running from the previous webview session still has `stt_active = true`.
-// Reset the backend to a clean state on boot, then hydrate persisted state.
-invoke("stop_transcription")
-  .catch(() => {})
+// Stop it on boot, then hydrate persisted state. Until that stop is
+// confirmed, Start and Test mic stay locked and the island offers the stop again.
+transcription
+  .stopAll()
   .then(() =>
     Promise.all([
       hydrateSettings(),

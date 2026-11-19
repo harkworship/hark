@@ -288,6 +288,73 @@ describe("transcription.stop", () => {
   })
 })
 
+describe("transcription.stopAll", () => {
+  /**
+   * The backend as stop_transcription sees it after a reload: the old
+   * webview's session 57 still listens. A numbered stop only stops sessions
+   * up to its number, and says "not running" for the rest.
+   */
+  function backend() {
+    const state = { listening: true, reachable: false }
+    mockInvoke.mockImplementation((cmd: string, args?: { session?: number }) => {
+      if (cmd !== "stop_transcription") return Promise.resolve(undefined)
+      if (!state.reachable) return Promise.reject("IPC bridge closed")
+      const stops = state.listening && (args?.session === undefined || 57 <= args.session)
+      if (!stops) return Promise.reject("Transcription is not running")
+      state.listening = false
+      return Promise.resolve(undefined)
+    })
+    return state
+  }
+
+  it("keeps Start and Test mic locked after a failed boot stop until a stop with no session goes through", async () => {
+    const rust = backend()
+    const { transcript, transcription } = await load()
+
+    await transcription.stopAll()
+    expect(mockInvoke).toHaveBeenLastCalledWith("stop_transcription", {})
+    expect(transcription.unconfirmed()).toBe(true)
+    expect(transcript.getState().stopError).toBe("IPC bridge closed")
+
+    await transcription.start()
+    await transcription.startTest()
+    expect(mockInvoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
+
+    // The retry from this webview carries no session, so it reaches the old one.
+    rust.reachable = true
+    await transcription.stop()
+    expect(mockInvoke).toHaveBeenLastCalledWith("stop_transcription", {})
+    expect(rust.listening).toBe(false)
+    expect(transcription.unconfirmed()).toBe(false)
+    expect(transcript.getState().stopError).toBeNull()
+
+    await transcription.start()
+    expect(mockInvoke).toHaveBeenCalledWith("start_transcription", expect.anything())
+  })
+
+  it("keeps Start locked when the retry fails too", async () => {
+    backend()
+    const { transcription } = await load()
+    await transcription.stopAll()
+    await transcription.stop()
+    expect(mockInvoke).toHaveBeenLastCalledWith("stop_transcription", {})
+    expect(transcription.unconfirmed()).toBe(true)
+    await transcription.start()
+    expect(mockInvoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
+  })
+
+  it("sends numbered stops again once the boot stop is confirmed", async () => {
+    mockInvoke.mockRejectedValue("Transcription is not running")
+    const { transcription } = await load()
+    await transcription.stopAll()
+    expect(transcription.unconfirmed()).toBe(false)
+    await transcription.stop()
+    expect(mockInvoke).toHaveBeenLastCalledWith("stop_transcription", {
+      session: expect.any(Number),
+    })
+  })
+})
+
 describe("backend events", () => {
   it("stt_error sets the error state and reports it", async () => {
     mockInvoke.mockResolvedValue(undefined)

@@ -39,7 +39,12 @@ describe("applyNdiOutput", () => {
       "stop_ndi",
       "start_ndi",
     ])
-    expect(useNdiFeeds.getState().audience).toEqual({ on: true, error: null, busy: false })
+    expect(useNdiFeeds.getState().audience).toEqual({
+      on: true,
+      unknown: false,
+      error: null,
+      busy: false,
+    })
   })
 
   it("says the feed is on when an Off fails after an earlier On started it", async () => {
@@ -73,6 +78,7 @@ describe("applyNdiOutput", () => {
 
     expect(useNdiFeeds.getState().audience).toEqual({
       on: true,
+      unknown: false,
       error: "NDI runtime busy",
       busy: false,
     })
@@ -92,6 +98,7 @@ describe("applyNdiOutput", () => {
     expect(invoke).toHaveBeenCalledWith("get_ndi_status", { outputId: expect.any(String) })
     expect(useNdiFeeds.getState().audience).toEqual({
       on: true,
+      unknown: false,
       error: "lock poisoned",
       busy: false,
     })
