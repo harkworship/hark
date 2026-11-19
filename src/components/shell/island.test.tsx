@@ -9,6 +9,12 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
+const { retryScreen } = vi.hoisted(() => ({ retryScreen: vi.fn() }))
+vi.mock("@/engine/screen-watch", async (actual) => ({
+  ...(await actual<typeof import("@/engine/screen-watch")>()),
+  retryScreen,
+}))
+
 import { island } from "@/engine/island"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -172,7 +178,9 @@ describe("Island", () => {
   it("warns in amber when a screen is lost, with what On screen held then", () => {
     act(() => useBroadcastStore.setState({ program: verse("Psalm 23:1") }))
     act(() =>
-      island.setScreenLost({ screen: "live", name: "Epson Projector", onScreen: "Psalm 23:1" }),
+      island.setScreenLost([
+        { screen: "live", name: "Epson Projector", onScreen: "Psalm 23:1", why: "missing" },
+      ]),
     )
     const alert = host.querySelector('[role="alert"]')!
     expect(alert.textContent).toContain("Hark can't find Epson Projector")
@@ -187,29 +195,121 @@ describe("Island", () => {
 
   it("opens the Output tab from Choose screen, and hides down to the pill", () => {
     useUiStore.setState({ screens: null })
-    act(() => island.setScreenLost({ screen: "stage", name: "Stage TV", onScreen: null }))
+    act(() =>
+      island.setScreenLost([{ screen: "stage", name: "Stage TV", onScreen: null, why: "missing" }]),
+    )
     expect(host.textContent).not.toContain("On screen when Hark noticed")
     act(() => button("Choose screen")!.click())
     expect(useUiStore.getState().screens).toBe("output")
 
     act(() => button("Hide details")!.click())
     expect(host.querySelector('[role="alert"]')).toBeNull()
-    expect(button("Screen lost")?.getAttribute("aria-expanded")).toBe("false")
-    act(() => button("Screen lost")!.click())
+    expect(button("Stage lost")?.getAttribute("aria-expanded")).toBe("false")
+    act(() => button("Stage lost")!.click())
+    expect(host.querySelector('[role="alert"]')).not.toBeNull()
+  })
+
+  it("keeps the on air pill when only the stage screen is lost", () => {
+    act(() => useBroadcastStore.setState({ program: verse("John 3:16") }))
+    act(() =>
+      island.setScreenLost([{ screen: "stage", name: "Stage TV", onScreen: null, why: "missing" }]),
+    )
+    expect(host.textContent).toContain("John 3:16")
+    expect(button("Stage lost")?.textContent).toContain("Stage TV")
+    expect(button("Screen lost")).toBeUndefined()
+  })
+
+  it("lists both lost screens on one card, with the stage pill beside the room's", () => {
+    act(() => useBroadcastStore.setState({ program: verse("John 3:16") }))
+    act(() =>
+      island.setScreenLost([
+        { screen: "live", name: "Epson Projector", onScreen: "John 3:16", why: "missing" },
+        { screen: "stage", name: "Stage TV", onScreen: "John 3:16", why: "missing" },
+      ]),
+    )
+    const alert = host.querySelector('[role="alert"]')!
+    expect(alert.textContent).toContain("Hark can't find Epson Projector")
+    expect(alert.textContent).toContain("Hark can't find Stage TV")
+    expect(button("Screen lost")).toBeDefined()
+    expect(button("Stage lost")).toBeDefined()
+    // One Choose screen for both.
+    expect(
+      [...host.querySelectorAll("button")].filter((b) => b.textContent === "Choose screen"),
+    ).toHaveLength(1)
+  })
+
+  it("says it can't tell which of two look-alike displays went", () => {
+    act(() =>
+      island.setScreenLost([{ screen: "live", name: "LG TV", onScreen: null, why: "unsure" }]),
+    )
+    const alert = host.querySelector('[role="alert"]')!
+    expect(alert.textContent).toContain("One of the two LG TV displays went")
+    expect(alert.textContent).toContain("it can't tell which one went")
+    expect(alert.textContent).not.toContain("Hark can't find LG TV")
+  })
+
+  it("tells a window it couldn't confirm apart from a missing display, with Try again", () => {
+    retryScreen.mockClear()
+    act(() =>
+      island.setScreenLost([
+        { screen: "live", name: "Epson Projector", onScreen: null, why: "unconfirmed" },
+      ]),
+    )
+    const alert = host.querySelector('[role="alert"]')!
+    expect(alert.textContent).toContain("Hark couldn't confirm the projector is on Epson Projector")
+    expect(alert.textContent).toContain("is connected again")
+    expect(alert.textContent).not.toContain("missing")
+    act(() => button("Try again")!.click())
+    expect(retryScreen).toHaveBeenCalledWith("live")
+  })
+
+  it("has no Try again for a display that is missing", () => {
+    act(() =>
+      island.setScreenLost([
+        { screen: "live", name: "Epson Projector", onScreen: null, why: "missing" },
+      ]),
+    )
+    expect(button("Try again")).toBeUndefined()
+  })
+
+  it("opens the card again when the same screen is lost for another reason", () => {
+    act(() =>
+      island.setScreenLost([
+        { screen: "live", name: "Epson Projector", onScreen: null, why: "missing" },
+      ]),
+    )
+    act(() => button("Hide details")!.click())
+    act(() =>
+      island.setScreenLost([
+        { screen: "live", name: "Epson Projector", onScreen: null, why: "unconfirmed" },
+      ]),
+    )
     expect(host.querySelector('[role="alert"]')).not.toBeNull()
   })
 
   it("leaves a repeated report of the same loss alone, hidden or not", () => {
-    act(() => island.setScreenLost({ screen: "live", name: "Epson Projector", onScreen: null }))
+    act(() =>
+      island.setScreenLost([
+        { screen: "live", name: "Epson Projector", onScreen: null, why: "missing" },
+      ]),
+    )
     act(() => button("Hide details")!.click())
     const before = island.get().screenLost
-    act(() => island.setScreenLost({ screen: "live", name: "Epson Projector", onScreen: null }))
+    act(() =>
+      island.setScreenLost([
+        { screen: "live", name: "Epson Projector", onScreen: null, why: "missing" },
+      ]),
+    )
     expect(island.get().screenLost).toBe(before)
     expect(host.querySelector('[role="alert"]')).toBeNull()
   })
 
   it("goes back to the on air pill once the screen is back", () => {
-    act(() => island.setScreenLost({ screen: "live", name: "Epson Projector", onScreen: null }))
+    act(() =>
+      island.setScreenLost([
+        { screen: "live", name: "Epson Projector", onScreen: null, why: "missing" },
+      ]),
+    )
     act(() => island.setScreenLost(null))
     expect(host.querySelector('[role="alert"]')).toBeNull()
     expect(button("Screen lost")).toBeUndefined()

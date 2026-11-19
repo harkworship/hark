@@ -25,7 +25,7 @@ function whatStillRuns() {
   const lost = island.get().screenLost
   return {
     screenOpen: useOutputStore.getState().outputOpen,
-    lost: lost?.screen === "live" ? lost.name : null,
+    lost: lost?.screens.find((l) => l.screen === "live")?.name ?? null,
     listening: useTranscriptStore.getState().isTranscribing,
   }
 }

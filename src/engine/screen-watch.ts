@@ -3,7 +3,7 @@ import type { Display, Placement, Screen } from "@/lib/screens"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useScheduleStore } from "@/stores/schedule-store"
-import { island } from "./island"
+import { island, type LostScreen, type LostWhy } from "./island"
 import { notify } from "./notify"
 import { outputs } from "./outputs"
 
@@ -37,6 +37,8 @@ interface Watched {
   /** How many displays had this name and size then, this one included. */
   lookalikes: number
   lost: boolean
+  /** Why it counts as lost, for the island's card. */
+  why: LostWhy
   /** Moving the window back failed, so the watch waits for the operator. */
   failed: boolean
   /** What On screen held when the loss was noticed. */
@@ -76,6 +78,7 @@ function watch(monitors: Monitor[], m: Monitor, index: number): Watched {
     twins: m.name === null ? 0 : monitors.filter((o) => o.name === m.name).length,
     lookalikes: lookalikesOf(monitors, m),
     lost: false,
+    why: "missing",
     failed: false,
     onScreen: null,
   }
@@ -129,33 +132,37 @@ function setIndex(screen: Screen, index: number): void {
   else s.setStageMonitorIndex(index)
 }
 
-/** The running watch's way to move a lost screen, for `chooseScreen`. */
-let moveLost: ((screen: Screen) => void) | null = null
-
-/** The display just picked, which the move it starts must land on. */
-const picked: Partial<Record<Screen, Display>> = {}
+/** The running watch's moves, for `chooseScreen` and Try again. */
+let watcher: {
+  moveTo: (screen: Screen, display: Display) => Promise<boolean>
+  retry: (screen: Screen) => void
+} | null = null
 
 /**
- * The Screens dialog's pick. A new display moves an open screen there. While
- * the screen is lost, picking the index it already has moves it too, since
- * the lost display's place in the list now belongs to another one. With
- * `display`, the move checks the window landed on that display.
+ * The Screens dialog's pick. An open screen moves to the display first, and
+ * the choice is kept only once the window is read back there, so a move that
+ * fails leaves the old choice in place. A closed screen keeps the choice for
+ * when it opens. While a screen is lost, picking the index it already has
+ * moves it too, since the lost display's place in the list now belongs to
+ * another one. Resolves true when the choice was kept.
  */
-export function chooseScreen(screen: Screen, index: number, display?: Display): void {
-  if (display) picked[screen] = display
-  try {
-    if (index !== wanted(screen)) setIndex(screen, index)
-    else moveLost?.(screen)
-  } finally {
-    delete picked[screen]
-  }
+export function chooseScreen(screen: Screen, index: number, display: Display): Promise<boolean> {
+  if (watcher && isOpen(screen)) return watcher.moveTo(screen, display)
+  if (index !== wanted(screen)) setIndex(screen, index)
+  return Promise.resolve(true)
+}
+
+/** Try the move back again, from the island's card. */
+export function retryScreen(screen: Screen): void {
+  watcher?.retry(screen)
 }
 
 /**
  * The Screens dialog's pick, by `displayKey`. The dialog's list can be out of
  * date by the time the operator picks, so the key is looked up in the list as
- * it is now. A display that has gone, or that two displays now match, is
- * refused with a message. True when the pick was used.
+ * it is now, and the backend checks the display again before it moves the
+ * window. A display that has gone, or that two displays now match, is
+ * refused with a message. True when the pick was kept.
  */
 export async function pickScreen(screen: Screen, key: string): Promise<boolean> {
   let monitors: Monitor[] = []
@@ -175,8 +182,7 @@ export async function pickScreen(screen: Screen, key: string): Promise<boolean> 
     return false
   }
   const [at] = matches
-  chooseScreen(screen, at, monitors[at])
-  return true
+  return chooseScreen(screen, at, monitors[at])
 }
 
 /**
@@ -200,64 +206,93 @@ function misplaced(placed: Placement | null, expected: Display | undefined): str
 export function startScreenWatch(): () => void {
   const watched: Partial<Record<Screen, Watched>> = {}
   const moving = new Set<Screen>()
+  /** The newest move asked for each screen. An older one still waiting is dropped. */
+  const latest: Record<Screen, number> = { live: 0, stage: 0 }
+  const queue: Record<Screen, Promise<unknown>> = {
+    live: Promise.resolve(),
+    stage: Promise.resolve(),
+  }
   let timer: ReturnType<typeof setInterval> | undefined
   let looking = false
   let stopped = false
   /** Set while the watch changes an index itself, so it doesn't move twice. */
   let quiet = false
 
+  const setQuietly = (screen: Screen, index: number) => {
+    if (index === wanted(screen)) return
+    quiet = true
+    try {
+      setIndex(screen, index)
+    } finally {
+      quiet = false
+    }
+  }
+
   const publish = () => {
+    const lost: LostScreen[] = []
     for (const screen of SCREENS) {
       const w = watched[screen]
-      if (w?.lost) return island.setScreenLost({ screen, name: w.label, onScreen: w.onScreen })
+      if (w?.lost) lost.push({ screen, name: w.label, onScreen: w.onScreen, why: w.why })
     }
-    island.setScreenLost(null)
+    island.setScreenLost(lost)
   }
 
   /**
-   * Show the window on the display its index points at, which should be
-   * `expected` when that is given. The warning stays until the window is
-   * read back on that display, and a failure is said. Then the display is
-   * watched afresh. True when the window moved.
+   * Show the window on `expected`, or on the display its index points at.
+   * The warning stays until the window is read back on that display. Then the
+   * index follows the display's place in the list and the display is watched
+   * afresh. A failed move the operator asked for is said in a notice. A failed
+   * move back to a display that returned stays on the island's card, with Try
+   * again. True when the window moved.
    */
-  const move = async (screen: Screen, expected = picked[screen]): Promise<boolean> => {
-    if (moving.has(screen)) return false
+  const show = async (screen: Screen, expected?: Display, recovering = false): Promise<boolean> => {
     moving.add(screen)
     let problem: string | null
+    let placed: Placement | null = null
     try {
-      problem = misplaced(await outputs.show(screen), expected)
+      placed = await outputs.show(screen, expected)
+      problem = misplaced(placed, expected)
     } catch (e) {
       problem = String(e)
     } finally {
       moving.delete(screen)
     }
+    if (stopped) return false
+    const w = watched[screen]
     if (problem !== null) {
-      const w = watched[screen]
-      if (w) w.failed = true
-      notify.error(
-        screen === "live" ? "Couldn't move the room screen" : "Couldn't move the stage screen",
-        { detail: problem },
-      )
+      if (recovering && w?.lost) {
+        // The island's card says it, with Try again.
+        w.failed = true
+        w.why = "unconfirmed"
+        publish()
+      } else {
+        notify.error(
+          screen === "live" ? "Couldn't move the room screen" : "Couldn't move the stage screen",
+          { detail: problem },
+        )
+      }
       return false
     }
-    if (stopped) return false
+    if (placed?.index != null) setQuietly(screen, placed.index)
     delete watched[screen]
     publish()
     void look()
     return true
   }
 
+  /** Moves run one at a time per screen. A newer pick replaces one still waiting. */
+  const move = (screen: Screen, expected?: Display, recovering = false): Promise<boolean> => {
+    const ticket = ++latest[screen]
+    const run = queue[screen].then(() =>
+      ticket === latest[screen] && isOpen(screen) ? show(screen, expected, recovering) : false,
+    )
+    queue[screen] = run.catch(() => {})
+    return run
+  }
+
   /** The display came back, maybe at a new place in the list. */
-  const back = async (screen: Screen, at: number, display: Display, label: string) => {
-    if (at !== wanted(screen)) {
-      quiet = true
-      try {
-        setIndex(screen, at)
-      } finally {
-        quiet = false
-      }
-    }
-    if (await move(screen, display)) notify.success("Screen is back", { detail: label })
+  const back = async (screen: Screen, display: Display, label: string) => {
+    if (await move(screen, display, true)) notify.success("Screen is back", { detail: label })
   }
 
   const look = async () => {
@@ -281,14 +316,19 @@ export function startScreenWatch(): () => void {
           continue
         }
         const at = findDisplay(monitors, w)
-        if (at === -1 && !w.lost) {
+        if (at === -1) {
+          // Still at its place under its name, so a look-alike went and the
+          // watch can't tell which.
+          const unsure = monitors.some((m) => m.name === w.name && placeOf(m) === w.place)
+          if (!w.lost) w.onScreen = onAirTitle()
           w.lost = true
           w.failed = false
-          w.onScreen = onAirTitle()
-        } else if (at === -1) {
-          w.failed = false
-        } else if (w.lost && !w.failed) {
-          void back(screen, at, monitors[at], w.label)
+          w.why = unsure ? "unsure" : "missing"
+        } else if (!w.lost) {
+          // Another display came or went before this one in the list.
+          setQuietly(screen, at)
+        } else if (!w.failed) {
+          void back(screen, monitors[at], w.label)
         }
       }
       publish()
@@ -314,22 +354,27 @@ export function startScreenWatch(): () => void {
   }
 
   const off = useOutputStore.subscribe((s, prev) => {
-    // A new display chosen while a screen is open moves it there, which is
-    // how Choose screen fixes a lost one.
+    // A new index set elsewhere while a screen is open moves it there.
     if (!quiet) {
       if (s.monitorIndex !== prev.monitorIndex && s.outputOpen) void move("live")
       if (s.stageMonitorIndex !== prev.stageMonitorIndex && s.stageOpen) void move("stage")
     }
     if (s.outputOpen !== prev.outputOpen || s.stageOpen !== prev.stageOpen) follow()
   })
-  moveLost = (screen) => {
-    if (isOpen(screen) && watched[screen]?.lost) void move(screen)
+  watcher = {
+    moveTo: move,
+    retry: (screen) => {
+      const w = watched[screen]
+      if (!w?.failed) return
+      w.failed = false
+      void look()
+    },
   }
   follow()
 
   return () => {
     stopped = true
-    moveLost = null
+    watcher = null
     off()
     clearInterval(timer)
     island.setScreenLost(null)

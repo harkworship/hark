@@ -67,8 +67,8 @@ export function BroadcastSettings({
   // A lost display shows as not found, not as the display that took its
   // place in the list, so picking any display moves the screen there.
   const lost = useIsland((s) => s.screenLost)
-  const liveLost = lost?.screen === "live" ? lost.name : null
-  const stageLost = lost?.screen === "stage" ? lost.name : null
+  const liveLost = lost?.screens.find((l) => l.screen === "live")?.name ?? null
+  const stageLost = lost?.screens.find((l) => l.screen === "stage")?.name ?? null
   const stageOpen = useOutputStore((s) => s.stageOpen)
   const stageMessage = useStageStore((s) => s.message)
 
@@ -95,11 +95,10 @@ export function BroadcastSettings({
     return lostName || !m ? "" : displayKey(m)
   }
   // The pick is by display, not by place in the list, which can change while
-  // the menu is open. A refused pick gets a fresh list to choose from.
+  // the menu is open. The list is fetched again after every pick, so the
+  // chosen index is read against the list it came from.
   const pick = (screen: Screen, key: string) =>
-    void pickScreen(screen, key).then((used) => {
-      if (!used) void fetchMonitors()
-    })
+    void pickScreen(screen, key).finally(() => void fetchMonitors())
 
   const toggleOutput = () => void outputs.toggle("live")
   const toggleStage = () => void outputs.toggle("stage")

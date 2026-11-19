@@ -228,7 +228,9 @@ describe("the tour", () => {
     // come back over that dialog and pull focus from it.
     const { from } = startFrom("Settings")
     key("ArrowRight")
-    act(() => island.setScreenLost({ screen: "live", name: "Projector", onScreen: null }))
+    act(() =>
+      island.setScreenLost([{ screen: "live", name: "Projector", onScreen: null, why: "missing" }]),
+    )
     expect(card()).toBeNull()
     expect(useTour.getState().steps).toBeNull()
     expect(document.activeElement).toBe(from)
@@ -241,7 +243,9 @@ describe("the tour", () => {
   })
 
   it("won't start while the island has a warning", () => {
-    act(() => island.setScreenLost({ screen: "live", name: "Projector", onScreen: null }))
+    act(() =>
+      island.setScreenLost([{ screen: "live", name: "Projector", onScreen: null, why: "missing" }]),
+    )
     const { started } = startFrom("Settings")
     expect(started).toBe(false)
     expect(card()).toBeNull()

@@ -3,22 +3,27 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { invoke, starts, handlers, emit } = vi.hoisted(() => {
+const { invoke, starts, handlers, emit, listening } = vi.hoisted(() => {
   const handlers = new Map<string, (e: { payload: unknown }) => void>()
   /** A backend event, as the transcription engine hears it. */
   const emit = (event: string, payload: unknown = null) => handlers.get(event)?.({ payload })
-  // What start_transcription answers. By default the speech service connects
-  // while the command runs, as Whisper does. Each test can make it fail or wait.
+  /** The speech service connects and the mic sends a level, so Hark is listening. */
+  const listening = () => {
+    emit("stt_connected")
+    emit("audio_level", { rms: 0.1, peak: 0.2 })
+  }
+  // What start_transcription answers. By default Hark is listening by the
+  // time the command returns. Each test can make it fail or wait.
   const starts = {
     next: (): Promise<unknown> => {
-      emit("stt_connected")
+      listening()
       return Promise.resolve(null)
     },
   }
   const invoke = vi.fn((cmd: string) =>
     cmd === "start_transcription" ? starts.next() : Promise.resolve([]),
   )
-  return { invoke, starts, handlers, emit }
+  return { invoke, starts, handlers, emit, listening }
 })
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@tauri-apps/api/event", () => ({
@@ -32,8 +37,17 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 
-import { startTranscriptionEvents } from "@/engine/transcription"
-import { CONNECT_WAIT_MS, setup, setupShowing, tourOffer, useSetup } from "@/lib/first-launch"
+import { island } from "@/engine/island"
+import { startKeymap } from "@/engine/keymap"
+import { startTranscriptionEvents, transcription } from "@/engine/transcription"
+import {
+  CONNECT_WAIT_MS,
+  WHISPER_WAIT_MS,
+  setup,
+  setupShowing,
+  tourOffer,
+  useSetup,
+} from "@/lib/first-launch"
 import { tour, useTour } from "@/lib/tour"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -55,10 +69,11 @@ beforeAll(() => {
 
 beforeEach(() => {
   setup.reset()
+  island.reset()
   invoke.mockClear()
   stopEvents = startTranscriptionEvents()
   starts.next = () => {
-    emit("stt_connected")
+    listening()
     return Promise.resolve(null)
   }
   useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
@@ -97,6 +112,21 @@ const startCalls = () => invoke.mock.calls.filter(([cmd]) => cmd === "start_tran
 
 async function startListening() {
   await act(async () => button("Start listening")!.click())
+}
+
+/** Steps 1 and 2 with speech on this computer. */
+function readyOffline() {
+  act(() => button("Choose microphone")!.click())
+  act(() => button("Use this mic")!.click())
+  act(() => button("No key? Try speech on this computer")!.click())
+}
+
+const stopped = () => invoke.mock.calls.some(([cmd]) => cmd === "stop_transcription")
+
+/** Nothing about it on the island: setup says it, once. */
+function islandQuiet() {
+  expect(island.get().notice).toBeNull()
+  expect(island.get().problem).toBeNull()
 }
 
 describe("first launch setup", () => {
@@ -178,6 +208,10 @@ describe("first launch setup", () => {
     expect(useSettingsStore.getState().setupDone).toBe(false)
     expect(button("Starting…")!.disabled).toBe(true)
     await act(async () => emit("stt_connected"))
+    // Connected, but no sound from the mic yet.
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+    expect(button("Starting…")!.disabled).toBe(true)
+    await act(async () => emit("audio_level", { rms: 0.1, peak: 0.2 }))
     expect(useSettingsStore.getState().setupDone).toBe(true)
     expect(setupCard()).toBeNull()
   })
@@ -239,13 +273,156 @@ describe("first launch setup", () => {
     expect(setupStatus()?.textContent).toBe("")
     expect(button("No key? Try speech on this computer")).toBeDefined()
     starts.next = () => {
-      emit("stt_connected")
+      listening()
       return Promise.resolve(null)
     }
     act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
     await startListening()
     expect(useSettingsStore.getState().sttProvider).toBe("deepgram")
     expect(useSettingsStore.getState().setupDone).toBe(true)
+  })
+
+  it("isn't done when the mic can't open, though the speech service connects", async () => {
+    starts.next = () => {
+      emit("stt_connected")
+      emit("audio_source_lost")
+      emit("audio_level", { rms: 0, peak: 0 })
+      return Promise.resolve(null)
+    }
+    readyOffline()
+    await startListening()
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+    expect(setupStatus()?.textContent).toContain("Hark can't open the microphone.")
+    // The session is stopped, so nothing listens behind the card.
+    expect(stopped()).toBe(true)
+    islandQuiet()
+  })
+
+  it("isn't done when the mic is lost while setup waits for sound", async () => {
+    starts.next = () => {
+      emit("stt_connected")
+      return Promise.resolve(null)
+    }
+    readyOffline()
+    await startListening()
+    expect(button("Starting…")).toBeDefined()
+    await act(async () => emit("audio_source_lost"))
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+    expect(setupStatus()?.textContent).toContain("Hark can't open the microphone.")
+    expect(stopped()).toBe(true)
+    islandQuiet()
+  })
+
+  it("isn't done when the Whisper model fails to load after the start returns", async () => {
+    starts.next = () => Promise.resolve(null)
+    readyOffline()
+    await startListening()
+    await act(async () => emit("audio_level", { rms: 0.1, peak: 0.2 }))
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+    await act(async () => emit("stt_error", "Failed to load Whisper model: bad magic"))
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+    expect(setupStatus()?.textContent).toContain(
+      "Hark couldn't start listening. Failed to load Whisper model: bad magic",
+    )
+    expect(stopped()).toBe(true)
+    islandQuiet()
+  })
+
+  it("gives Whisper longer to load, then says the mic sent nothing", async () => {
+    vi.useFakeTimers()
+    starts.next = () => Promise.resolve(null)
+    readyOffline()
+    await startListening()
+    await act(async () => vi.advanceTimersByTimeAsync(CONNECT_WAIT_MS))
+    expect(button("Starting…")).toBeDefined()
+    await act(async () => emit("stt_connected"))
+    await act(async () => vi.advanceTimersByTimeAsync(WHISPER_WAIT_MS - CONNECT_WAIT_MS))
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+    expect(setupStatus()?.textContent).toContain("Hark didn't get any sound from the microphone.")
+    expect(stopped()).toBe(true)
+  })
+
+  it("says a start that fails only on the card", async () => {
+    starts.next = () => Promise.reject(new Error("Audio device busy"))
+    readyOffline()
+    await startListening()
+    expect(setupStatus()?.textContent).toContain(
+      "Hark couldn't start listening. Error: Audio device busy",
+    )
+    islandQuiet()
+  })
+
+  it("says the speech service ending during setup only on the card", async () => {
+    starts.next = () => Promise.resolve(null)
+    act(() => button("Choose microphone")!.click())
+    act(() => button("Use this mic")!.click())
+    act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
+    await startListening()
+    await act(async () => emit("stt_ended", "Max reconnection attempts reached: HTTP 401"))
+    expect(setupStatus()?.textContent).toContain("HTTP 401")
+    islandQuiet()
+  })
+
+  it("is done once Hark listens from anywhere, after Hide for now", async () => {
+    act(() => button("Hide for now")!.click())
+    // The operator sets things up in Settings and starts from the island.
+    act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key", sttProvider: "deepgram" }))
+    await act(async () => void (await transcription.start()))
+    expect(useSettingsStore.getState().setupDone).toBe(true)
+    // The next launch has no setup card.
+    act(() => setup.reset())
+    expect(setupShowing()).toBe(false)
+    expect(setupCard()).toBeNull()
+  })
+
+  it("isn't done by Test mic, which only shows words", async () => {
+    await act(async () => void (await transcription.startTest()))
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+    await act(async () => transcription.stop())
+  })
+
+  it("still says an error from a session started elsewhere on the island", async () => {
+    act(() => button("Hide for now")!.click())
+    starts.next = () => Promise.reject(new Error("Audio device busy"))
+    await act(async () => void (await transcription.start()))
+    expect(island.get().notice).toMatchObject({ title: "Could not start transcription" })
+  })
+
+  it("takes focus on its heading when it opens, and Space still takes", () => {
+    const heading = host.querySelector("#setup-title")
+    expect(document.activeElement).toBe(heading)
+    const verse = { reference: "John 3:16", segments: [] }
+    useBroadcastStore.setState({ preview: verse, program: null })
+    const stop = startKeymap()
+    try {
+      act(() => {
+        heading!.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: " ",
+            code: "Space",
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      expect(useBroadcastStore.getState().program).toBe(verse)
+    } finally {
+      stop()
+    }
+  })
+
+  it("leaves focus where it is when it comes back", () => {
+    act(() => button("Hide for now")!.click())
+    const other = document.body.appendChild(document.createElement("button"))
+    try {
+      other.focus()
+      act(() => setup.reset())
+      expect(setupCard()).not.toBeNull()
+      expect(document.activeElement).toBe(other)
+    } finally {
+      other.remove()
+    }
   })
 
   it("closes the mic check when the tour starts from setup", () => {

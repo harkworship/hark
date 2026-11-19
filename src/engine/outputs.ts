@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { useBroadcastStore } from "@/stores"
 import { useOutputStore } from "@/stores/output-store"
-import { commands, HIDDEN, type Placement, type Screen } from "@/lib/screens"
+import { commands, HIDDEN, type Display, type Placement, type Screen } from "@/lib/screens"
 import { notify } from "./notify"
 import { on } from "./tauri"
 
@@ -25,11 +25,16 @@ function isOpen(screen: Screen) {
   return screen === "live" ? s.outputOpen : s.stageOpen
 }
 
-/** Show a screen window on its chosen display. Resolves to where it went. */
-async function show(screen: Screen): Promise<Placement | null> {
+/**
+ * Show a screen window on its chosen display, or on `display` wherever it now
+ * is in the list. The backend refuses a `display` that is gone or that two
+ * displays match. Resolves to where it went.
+ */
+async function show(screen: Screen, display?: Display): Promise<Placement | null> {
   const s = useOutputStore.getState()
   const placed = await invoke<Placement | null>(commands[screen].show, {
     monitorIndex: screen === "live" ? s.monitorIndex : s.stageMonitorIndex,
+    display: display ?? null,
   })
   // The window pulls state when it loads. Push once more so it is in sync
   // the moment it appears.

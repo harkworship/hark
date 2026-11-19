@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const { monitors, show, success, error } = vi.hoisted(() => ({
   monitors: { list: [] as unknown[] },
-  show: vi.fn<(screen: string) => Promise<unknown>>(),
+  show: vi.fn<(screen: string, display?: unknown) => Promise<unknown>>(),
   success: vi.fn(),
   error: vi.fn(),
 }))
@@ -22,6 +22,7 @@ vi.mock("@tauri-apps/api/window", () => ({
 vi.mock("./outputs", () => ({ outputs: { show } }))
 vi.mock("./notify", () => ({ notify: { success, error } }))
 
+import type { Display } from "@/lib/screens"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { island } from "./island"
@@ -30,6 +31,7 @@ import {
   displayKey,
   findDisplay,
   pickScreen,
+  retryScreen,
   startScreenWatch,
   WATCH_MS,
 } from "./screen-watch"
@@ -43,18 +45,35 @@ const display = (name: string | null, x: number) => ({
 const LAPTOP = display("Built-in Display", 0)
 const PROJECTOR = display("Epson Projector", 1920)
 
-const lost = () => island.get().screenLost
+/** The first lost screen, with whether the card is open. */
+const lost = () => {
+  const s = island.get().screenLost
+  return s ? { ...s.screens[0], open: s.open } : null
+}
+const lostScreens = () => island.get().screenLost?.screens.map((l) => l.screen) ?? []
 
 /**
- * What the backend answers for a show: the window goes to the display its
- * index points at, or the first one when that index is gone, and is read
- * back there.
+ * What the backend answers for a show: the window goes to the display asked
+ * for, found where it is in the list now, or else to the display its index
+ * points at, or the first one when that index is gone, and is read back
+ * there. A display asked for that isn't connected is refused.
  */
-function placed(screen: string) {
+function placed(screen: string, want?: unknown) {
+  const list = monitors.list as Display[]
   const s = useOutputStore.getState()
-  const index = screen === "live" ? s.monitorIndex : s.stageMonitorIndex
-  const display = monitors.list[index] ?? monitors.list[0] ?? null
-  return Promise.resolve({ chosen: index in monitors.list, display, on: display })
+  let index = screen === "live" ? s.monitorIndex : s.stageMonitorIndex
+  if (want) {
+    index = list.findIndex((m) => displayKey(m) === displayKey(want as Display))
+    if (index === -1) return Promise.reject(new Error("That display isn't connected now."))
+  }
+  const display = list[index] ?? list[0] ?? null
+  const at = display ? list.indexOf(display) : -1
+  return Promise.resolve({
+    chosen: index in list,
+    display,
+    index: at === -1 ? null : at,
+    on: display,
+  })
 }
 
 let stop: () => void
@@ -108,6 +127,7 @@ describe("screen watch", () => {
       screen: "live",
       name: "Epson Projector",
       onScreen: "Psalm 23:1",
+      why: "missing",
       open: true,
     })
   })
@@ -151,7 +171,8 @@ describe("screen watch", () => {
     await openScreen()
     monitors.list = [LAPTOP, display("LG TV", 3840)]
     await vi.advanceTimersByTimeAsync(WATCH_MS)
-    expect(lost()).toMatchObject({ screen: "live", name: "LG TV" })
+    // The card can't say this one is missing: one at its place is still there.
+    expect(lost()).toMatchObject({ screen: "live", name: "LG TV", why: "unsure" })
     expect(show).not.toHaveBeenCalled()
   })
 
@@ -184,7 +205,7 @@ describe("screen watch", () => {
     await vi.advanceTimersByTimeAsync(WATCH_MS)
     expect(lost()).toBeNull()
     expect(success).toHaveBeenCalledWith("Screen is back", { detail: "Epson Projector" })
-    expect(show).toHaveBeenCalledWith("live")
+    expect(show).toHaveBeenCalledWith("live", PROJECTOR)
   })
 
   it("follows the display to its new place in the list", async () => {
@@ -201,10 +222,11 @@ describe("screen watch", () => {
     await openScreen()
     monitors.list = [LAPTOP]
     await vi.advanceTimersByTimeAsync(WATCH_MS)
-    chooseScreen("live", 0)
+    void chooseScreen("live", 0, LAPTOP)
     await vi.advanceTimersByTimeAsync(0)
-    expect(show).toHaveBeenCalledWith("live")
+    expect(show).toHaveBeenCalledWith("live", LAPTOP)
     expect(lost()).toBeNull()
+    expect(useOutputStore.getState().monitorIndex).toBe(0)
 
     monitors.list = [LAPTOP]
     useOutputStore.setState({ outputOpen: false })
@@ -222,9 +244,9 @@ describe("screen watch", () => {
     await vi.advanceTimersByTimeAsync(WATCH_MS)
     expect(lost()).not.toBeNull()
 
-    chooseScreen("live", 1)
+    void chooseScreen("live", 1, TV)
     await vi.advanceTimersByTimeAsync(0)
-    expect(show).toHaveBeenCalledWith("live")
+    expect(show).toHaveBeenCalledWith("live", TV)
     expect(lost()).toBeNull()
     // Now the TV is watched.
     monitors.list = [LAPTOP]
@@ -238,20 +260,44 @@ describe("screen watch", () => {
     await vi.advanceTimersByTimeAsync(WATCH_MS)
     show.mockRejectedValue(new Error("no such window"))
 
-    chooseScreen("live", 0)
-    await vi.advanceTimersByTimeAsync(0)
+    expect(await chooseScreen("live", 0, LAPTOP)).toBe(false)
     expect(error).toHaveBeenCalledWith("Couldn't move the room screen", {
       detail: "Error: no such window",
     })
-    expect(lost()).not.toBeNull()
+    expect(lost()).toMatchObject({ why: "missing" })
+    // The failed pick isn't kept.
+    expect(useOutputStore.getState().monitorIndex).toBe(1)
 
-    // The display comes back, but the move fails again: still lost, and no
+    // The display comes back, but the move fails again: the card says the
+    // window couldn't be confirmed there, with no second notice and no
     // "Screen is back".
     error.mockClear()
     monitors.list = [LAPTOP, PROJECTOR]
     await vi.advanceTimersByTimeAsync(WATCH_MS)
-    expect(lost()).not.toBeNull()
+    expect(lost()).toMatchObject({ why: "unconfirmed" })
+    expect(error).not.toHaveBeenCalled()
     expect(success).not.toHaveBeenCalled()
+  })
+
+  it("tries the move again from the card and clears once it lands", async () => {
+    await openScreen()
+    monitors.list = [LAPTOP]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    show.mockRejectedValue(new Error("no such window"))
+    monitors.list = [LAPTOP, PROJECTOR]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(lost()).toMatchObject({ why: "unconfirmed" })
+    // It waits for the operator rather than trying every few seconds.
+    show.mockClear()
+    await vi.advanceTimersByTimeAsync(WATCH_MS * 2)
+    expect(show).not.toHaveBeenCalled()
+
+    show.mockImplementation(placed)
+    retryScreen("live")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(show).toHaveBeenCalledWith("live", PROJECTOR)
+    expect(lost()).toBeNull()
+    expect(success).toHaveBeenCalledWith("Screen is back", { detail: "Epson Projector" })
   })
 
   it("clears only once the window is back on the display", async () => {
@@ -259,10 +305,12 @@ describe("screen watch", () => {
     monitors.list = [LAPTOP]
     await vi.advanceTimersByTimeAsync(WATCH_MS)
     let done = () => {}
-    show.mockImplementation((screen) => new Promise((r) => (done = () => r(placed(screen)))))
+    show.mockImplementation(
+      (screen, want) => new Promise((r) => (done = () => r(placed(screen, want)))),
+    )
     monitors.list = [LAPTOP, PROJECTOR]
     await vi.advanceTimersByTimeAsync(WATCH_MS)
-    expect(show).toHaveBeenCalledWith("live")
+    expect(show).toHaveBeenCalledWith("live", PROJECTOR)
     expect(lost()).not.toBeNull()
     expect(success).not.toHaveBeenCalled()
     done()
@@ -276,22 +324,29 @@ describe("screen watch", () => {
     monitors.list = [LAPTOP]
     await vi.advanceTimersByTimeAsync(WATCH_MS)
     // The system ignored the move: the window still reports the laptop.
-    show.mockResolvedValue({ chosen: true, display: PROJECTOR, on: LAPTOP })
+    show.mockResolvedValue({ chosen: true, display: PROJECTOR, index: 1, on: LAPTOP })
     monitors.list = [LAPTOP, PROJECTOR]
     await vi.advanceTimersByTimeAsync(WATCH_MS)
-    expect(show).toHaveBeenCalledWith("live")
-    expect(lost()).not.toBeNull()
+    expect(show).toHaveBeenCalledWith("live", PROJECTOR)
+    expect(lost()).toMatchObject({ why: "unconfirmed" })
     expect(success).not.toHaveBeenCalled()
+  })
+
+  it("says so when a picked move is read back on another display", async () => {
+    await openScreen()
+    show.mockResolvedValue({ chosen: true, display: LAPTOP, index: 0, on: PROJECTOR })
+    expect(await chooseScreen("live", 0, LAPTOP)).toBe(false)
     expect(error).toHaveBeenCalledWith("Couldn't move the room screen", {
-      detail: "The window is still on Built-in Display.",
+      detail: "The window is still on Epson Projector.",
     })
+    expect(useOutputStore.getState().monitorIndex).toBe(1)
   })
 
   it("keeps the warning when the backend used another display than the chosen one", async () => {
     await openScreen()
     monitors.list = [LAPTOP]
     await vi.advanceTimersByTimeAsync(WATCH_MS)
-    show.mockResolvedValue({ chosen: false, display: LAPTOP, on: LAPTOP })
+    show.mockResolvedValue({ chosen: false, display: LAPTOP, index: 0, on: LAPTOP })
     monitors.list = [LAPTOP, PROJECTOR]
     await vi.advanceTimersByTimeAsync(WATCH_MS)
     expect(lost()).not.toBeNull()
@@ -302,7 +357,7 @@ describe("screen watch", () => {
     await openScreen()
     monitors.list = [LAPTOP]
     await vi.advanceTimersByTimeAsync(WATCH_MS)
-    show.mockResolvedValue({ chosen: true, display: PROJECTOR, on: null })
+    show.mockResolvedValue({ chosen: true, display: PROJECTOR, index: 1, on: null })
     monitors.list = [LAPTOP, PROJECTOR]
     await vi.advanceTimersByTimeAsync(WATCH_MS)
     expect(lost()).not.toBeNull()
@@ -315,6 +370,85 @@ describe("screen watch", () => {
     monitors.list = [LAPTOP]
     await vi.advanceTimersByTimeAsync(WATCH_MS * 2)
     expect(lost()).toBeNull()
+  })
+
+  it("keeps the index on the display when another one before it goes", async () => {
+    // The room screen's projector is index 1 and the stage TV index 2. The
+    // projector goes while only the stage is open, so the TV is index 1 now.
+    const TV = display("Samsung TV", 3840)
+    monitors.list = [LAPTOP, PROJECTOR, TV]
+    useOutputStore.setState({ stageMonitorIndex: 2 })
+    useOutputStore.setState({ stageOpen: true })
+    await vi.advanceTimersByTimeAsync(0)
+    monitors.list = [LAPTOP, TV]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(lost()).toBeNull()
+    expect(useOutputStore.getState().stageMonitorIndex).toBe(1)
+    // Following the list isn't a move.
+    expect(show).not.toHaveBeenCalled()
+  })
+
+  it("shows both screens lost and lets either come back first", async () => {
+    const TV = display("Samsung TV", 3840)
+    monitors.list = [LAPTOP, PROJECTOR, TV]
+    useOutputStore.setState({ stageMonitorIndex: 2 })
+    useOutputStore.setState({ stageOpen: true })
+    await openScreen()
+    monitors.list = [LAPTOP]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(lostScreens()).toEqual(["live", "stage"])
+    expect(island.get().screenLost?.screens[1]).toMatchObject({ name: "Samsung TV" })
+
+    // The stage TV comes back first.
+    monitors.list = [LAPTOP, TV]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(lostScreens()).toEqual(["live"])
+    expect(useOutputStore.getState().stageMonitorIndex).toBe(1)
+    expect(show).toHaveBeenCalledWith("stage", TV)
+
+    // Then the projector, ahead of the TV in the list again.
+    monitors.list = [LAPTOP, PROJECTOR, TV]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(lostScreens()).toEqual([])
+    expect(useOutputStore.getState().monitorIndex).toBe(1)
+    expect(useOutputStore.getState().stageMonitorIndex).toBe(2)
+  })
+
+  it("lets the operator move the room screen while the stage is still lost", async () => {
+    const TV = display("Samsung TV", 3840)
+    monitors.list = [LAPTOP, PROJECTOR, TV]
+    useOutputStore.setState({ stageMonitorIndex: 2 })
+    useOutputStore.setState({ stageOpen: true })
+    await openScreen()
+    monitors.list = [LAPTOP]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(await chooseScreen("live", 0, LAPTOP)).toBe(true)
+    expect(lostScreens()).toEqual(["stage"])
+  })
+
+  it("moves to the newest pick when picks overlap", async () => {
+    const TV = display("Samsung TV", 3840)
+    monitors.list = [LAPTOP, PROJECTOR, TV]
+    await openScreen()
+    let land = () => {}
+    show.mockImplementationOnce(
+      (screen, want) => new Promise((r) => (land = () => r(placed(screen, want)))),
+    )
+    const first = chooseScreen("live", 0, LAPTOP)
+    await vi.advanceTimersByTimeAsync(0)
+    // Two more picks while the first is still moving.
+    const second = chooseScreen("live", 1, PROJECTOR)
+    const third = chooseScreen("live", 2, TV)
+    await vi.advanceTimersByTimeAsync(0)
+    // One move at a time.
+    expect(show).toHaveBeenCalledTimes(1)
+    land()
+    expect(await first).toBe(true)
+    // The middle pick was replaced before it ran.
+    expect(await second).toBe(false)
+    expect(await third).toBe(true)
+    expect(show.mock.calls.map((c) => c[1])).toEqual([LAPTOP, TV])
+    expect(useOutputStore.getState().monitorIndex).toBe(2)
   })
 })
 
@@ -358,11 +492,22 @@ describe("picking a display in Screens", () => {
     await openScreen()
     // Between the pick and the move, the backend's list changed and index 2
     // now names another display.
-    show.mockResolvedValue({ chosen: true, display: LAPTOP, on: LAPTOP })
-    expect(await pickScreen("live", displayKey(TV))).toBe(true)
-    await vi.advanceTimersByTimeAsync(0)
+    show.mockResolvedValue({ chosen: true, display: LAPTOP, index: 0, on: LAPTOP })
+    expect(await pickScreen("live", displayKey(TV))).toBe(false)
+    expect(show).toHaveBeenCalledWith("live", TV)
     expect(error).toHaveBeenCalledWith("Couldn't move the room screen", {
       detail: "The displays changed while it moved. Choose the screen again.",
     })
+    expect(useOutputStore.getState().monitorIndex).toBe(1)
+  })
+
+  it("keeps the pick at the index the backend found the display at", async () => {
+    const TV = display("Samsung TV", 3840)
+    monitors.list = [LAPTOP, PROJECTOR, TV]
+    await openScreen()
+    // The backend's list has the TV first by the time it moves.
+    show.mockResolvedValue({ chosen: true, display: TV, index: 0, on: TV })
+    expect(await pickScreen("live", displayKey(TV))).toBe(true)
+    expect(useOutputStore.getState().monitorIndex).toBe(0)
   })
 })

@@ -111,7 +111,9 @@ describe("the crash card", () => {
   it("doesn't vouch for a room screen whose display was lost", () => {
     useOutputStore.setState({ outputOpen: true })
     useBroadcastStore.setState({ program: { reference: "Romans 8:28", segments: [] } })
-    island.setScreenLost({ screen: "live", name: "Epson Projector", onScreen: "Romans 8:28" })
+    island.setScreenLost([
+      { screen: "live", name: "Epson Projector", onScreen: "Romans 8:28", why: "missing" },
+    ])
     try {
       crash()
       expect(host.textContent).toContain(

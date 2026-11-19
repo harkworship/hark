@@ -38,6 +38,17 @@ function startTour() {
   if (tour.start()) useSettingsStore.getState().setTourOffered(true)
 }
 
+/**
+ * Puts focus on the setup heading when the card opens and nothing else has
+ * focus, so a screen reader starts here. When the card comes back after the
+ * tour, the tour has already handed focus back, and the card leaves it there.
+ * A heading is not a control, so Space and Enter still go to Take.
+ */
+function takeFocus(heading: HTMLHeadingElement | null) {
+  const active = document.activeElement
+  if (heading && (active === null || active === document.body)) heading.focus()
+}
+
 function Setup() {
   const blocked = useTourBlocked()
   return (
@@ -49,7 +60,12 @@ function Setup() {
       >
         <header className="flex items-start justify-between gap-6">
           <div className="flex flex-col gap-1">
-            <h2 id="setup-title" className="font-display text-3xl leading-tight font-semibold">
+            <h2
+              id="setup-title"
+              ref={takeFocus}
+              tabIndex={-1}
+              className="rounded-sm font-display text-3xl leading-tight font-semibold outline-none focus-visible:shadow-focus"
+            >
               Get Hark ready
             </h2>
             <p className="text-sm text-text-2">

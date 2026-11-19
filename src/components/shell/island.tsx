@@ -9,6 +9,7 @@ import {
   InfoIcon,
   LoaderIcon,
   MicIcon,
+  RotateCcwIcon,
   TriangleAlertIcon,
   TvIcon,
   XIcon,
@@ -16,7 +17,8 @@ import {
 import { Button } from "@/components/ui/button"
 import { LevelMeter } from "@/components/ui/level-meter"
 import { activeDesk, desks, useDesks } from "@/desks/store"
-import { elapsed, HEARD_MS, island, useIsland, type Notice } from "@/engine/island"
+import { elapsed, HEARD_MS, island, useIsland, type LostScreen, type Notice } from "@/engine/island"
+import { retryScreen } from "@/engine/screen-watch"
 import { transcription } from "@/engine/transcription"
 import { cn } from "@/lib/utils"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
@@ -227,23 +229,52 @@ function itemLabel(item: ScheduleItem | null): string {
   return item.title
 }
 
-/** A lost screen takes the pill's place, since what is on air may not be showing. */
+/**
+ * A lost room screen takes the pill's place, since what is on air may not be
+ * showing. A lost stage screen sits beside the pill: the room still shows.
+ */
 function AirOrLost() {
   const lost = useIsland((s) => s.screenLost)
-  if (!lost) return <AirPill />
+  const live = lost?.screens.find((l) => l.screen === "live")
+  const stage = lost?.screens.find((l) => l.screen === "stage")
+  if (!lost || (!live && !stage)) return <AirPill />
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      {live ? <LostPill label="Screen lost" name={live.name} open={lost.open} /> : <AirPill />}
+      {stage && <LostPill label="Stage lost" name={stage.name} open={lost.open} compact={!!live} />}
+    </span>
+  )
+}
+
+function LostPill({
+  label,
+  name,
+  open,
+  compact = false,
+}: {
+  label: string
+  name: string
+  open: boolean
+  /** Beside the room's lost pill: the name goes, so the row keeps its width. */
+  compact?: boolean
+}) {
   return (
     <button
       type="button"
-      aria-expanded={lost.open}
-      title={lost.open ? "Hide details" : "Show details"}
+      aria-expanded={open}
+      title={open ? "Hide details" : "Show details"}
       onClick={island.toggleScreenLost}
       className="flex h-9 min-w-0 cursor-pointer items-center gap-2 rounded-full border-2 border-warning px-3.5 text-sm font-semibold whitespace-nowrap outline-none focus-visible:shadow-focus"
     >
       <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
-      Screen lost
-      <span className="max-w-40 truncate font-medium" title={lost.name}>
-        {lost.name}
-      </span>
+      {label}
+      {compact ? (
+        <span className="sr-only">{name}</span>
+      ) : (
+        <span className="max-w-40 truncate font-medium" title={name}>
+          {name}
+        </span>
+      )}
     </button>
   )
 }
@@ -373,59 +404,100 @@ function ProblemCard() {
 
 /**
  * A screen's display went away. Hark only knows the display is missing and
- * what On screen held when it noticed, so that is what it says.
+ * what On screen held when it noticed, so that is what it says. Room and
+ * stage each get their part, and the operator can fix either first.
  */
 function ScreenLostCard() {
   const lost = useIsland((s) => s.screenLost)
   if (!lost) return null
-  const what = lost.screen === "live" ? "projector" : "stage screen"
-
   return (
-    <div role="alert" className="mx-4 flex flex-col gap-3 border-t border-hairline py-4">
+    <div role="alert" className="mx-4 flex flex-col gap-4 border-t border-hairline py-4">
+      {lost.screens.map((l) => (
+        <LostPart key={l.screen} lost={l} />
+      ))}
+      <div className="flex items-center justify-end gap-2">
+        <Button onClick={() => useUiStore.getState().openScreens("output")}>
+          <TvIcon />
+          Choose screen
+        </Button>
+        <Button variant="secondary" onClick={island.toggleScreenLost}>
+          <ChevronUpIcon />
+          Hide details
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** What the card says about one screen, by why it is in trouble. */
+function lostCopy(l: LostScreen): { title: string; lines: string[] } {
+  const what = l.screen === "live" ? "projector" : "stage screen"
+  if (l.why === "unsure") {
+    return {
+      title: `One of the two ${l.name} displays went`,
+      lines: [
+        `They look the same to Hark, so it can't tell which one went or whether the ${what} is still showing.`,
+        `Check both, then choose the screen again.`,
+      ],
+    }
+  }
+  if (l.why === "unconfirmed") {
+    return {
+      title: `Hark couldn't confirm the ${what} is on ${l.name}`,
+      lines: [
+        `${l.name} is connected again, but the window wasn't read back on it.`,
+        `Try again, or choose the screen again.`,
+      ],
+    }
+  }
+  return {
+    title: `Hark can't find ${l.name}`,
+    lines: [
+      `The display is missing from this computer, so Hark can't check what the ${what} shows.`,
+      `Check the cable and that the ${what} is on, then choose the screen again.`,
+    ],
+  }
+}
+
+function LostPart({ lost }: { lost: LostScreen }) {
+  const { title, lines } = lostCopy(lost)
+  return (
+    <div className="flex flex-col gap-3">
       <div className="flex items-start gap-3">
         <TriangleAlertIcon aria-hidden className="mt-0.5 size-5 shrink-0 text-warning" />
         <div className="min-w-0 flex-1">
-          <p className="font-display text-lg leading-tight font-semibold text-warning">
-            Hark can&apos;t find {lost.name}
-          </p>
-          <p className="text-sm text-text-2">
-            The display is missing from this computer, so Hark can&apos;t check what the {what}{" "}
-            shows.
-          </p>
-          <p className="mt-1 text-sm text-text-2">
-            Check the cable and that the {what} is on, then choose the screen again.
-          </p>
+          <p className="font-display text-lg leading-tight font-semibold text-warning">{title}</p>
+          <p className="text-sm text-text-2">{lines[0]}</p>
+          <p className="mt-1 text-sm text-text-2">{lines[1]}</p>
         </div>
       </div>
-      <div className="flex items-center gap-3">
-        {lost.onScreen && (
-          <div className="flex min-w-0 items-center gap-3">
-            <span
-              aria-hidden
-              className="flex h-10 w-16 shrink-0 flex-col justify-center gap-1 rounded-md border border-hairline bg-control px-3 opacity-70"
-            >
-              <span className="h-0.5 rounded-full bg-text-3" />
-              <span className="h-0.5 w-3/4 rounded-full bg-text-3" />
-            </span>
-            <span className="flex min-w-0 flex-col leading-tight">
-              <span className="text-xs text-text-2">On screen when Hark noticed</span>
-              <span className="truncate text-sm font-semibold" title={lost.onScreen}>
-                {lost.onScreen}
+      {(lost.onScreen || lost.why === "unconfirmed") && (
+        <div className="flex items-center gap-3 pl-8">
+          {lost.onScreen && (
+            <div className="flex min-w-0 items-center gap-3">
+              <span
+                aria-hidden
+                className="flex h-10 w-16 shrink-0 flex-col justify-center gap-1 rounded-md border border-hairline bg-control px-3 opacity-70"
+              >
+                <span className="h-0.5 rounded-full bg-text-3" />
+                <span className="h-0.5 w-3/4 rounded-full bg-text-3" />
               </span>
-            </span>
-          </div>
-        )}
-        <span className="ml-auto flex shrink-0 gap-2">
-          <Button onClick={() => useUiStore.getState().openScreens("output")}>
-            <TvIcon />
-            Choose screen
-          </Button>
-          <Button variant="secondary" onClick={island.toggleScreenLost}>
-            <ChevronUpIcon />
-            Hide details
-          </Button>
-        </span>
-      </div>
+              <span className="flex min-w-0 flex-col leading-tight">
+                <span className="text-xs text-text-2">On screen when Hark noticed</span>
+                <span className="truncate text-sm font-semibold" title={lost.onScreen}>
+                  {lost.onScreen}
+                </span>
+              </span>
+            </div>
+          )}
+          {lost.why === "unconfirmed" && (
+            <Button variant="outline" className="ml-auto" onClick={() => retryScreen(lost.screen)}>
+              <RotateCcwIcon />
+              Try again
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   )
 }

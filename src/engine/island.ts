@@ -49,8 +49,15 @@ export interface Problem {
   open: boolean
 }
 
+/**
+ * Why a screen is in trouble: its display is gone, one of two look-alike
+ * displays went and Hark can't tell which, or the display is back but Hark
+ * couldn't confirm the window landed on it.
+ */
+export type LostWhy = "missing" | "unsure" | "unconfirmed"
+
 /** A screen window whose display went away while it was showing. */
-export interface ScreenLost {
+export interface LostScreen {
   screen: "live" | "stage"
   /** The display's name as the Screens dialog lists it. */
   name: string
@@ -59,6 +66,12 @@ export interface ScreenLost {
    * tell what the display itself shows.
    */
   onScreen: string | null
+  why: LostWhy
+}
+
+/** The screens in trouble, room first, and whether the card is open. */
+export interface ScreenLost {
+  screens: LostScreen[]
   /** False once the operator hides the details down to the status row. */
   open: boolean
 }
@@ -198,17 +211,21 @@ export const island = {
     if (state.problem) set({ problem: { ...state.problem, open: !state.problem.open } })
   },
 
-  /** A screen's display went away, or null once it is back or closed. */
-  setScreenLost(lost: Omit<ScreenLost, "open"> | null) {
+  /** The screens whose display went away, or none once they are back or closed. */
+  setScreenLost(screens: LostScreen[] | null) {
     const was = state.screenLost
-    if (!lost) {
+    if (!screens?.length) {
       if (was) set({ screenLost: null })
       return
     }
-    // The watch reports the same loss every few seconds. Leave it as it is, so
-    // nothing re-renders and the operator's choice to hide it stays.
-    if (was?.screen === lost.screen && was.name === lost.name) return
-    set({ screenLost: { ...lost, open: true } })
+    // The watch reports the same losses every few seconds. Leave them as they
+    // are, so nothing re-renders and the operator's choice to hide them stays.
+    const key = (x: LostScreen) => `${x.screen} ${x.name} ${x.why}`
+    const before = new Set(was?.screens.map(key))
+    if (before.size === screens.length && screens.every((x) => before.has(key(x)))) return
+    // Only a screen fixed or closed keeps Hide details. Anything new opens the card.
+    const fresh = screens.some((x) => !before.has(key(x)))
+    set({ screenLost: { screens, open: fresh || !was ? true : was.open } })
   },
 
   /** Hide the lost screen's details down to the status row, or open them again. */

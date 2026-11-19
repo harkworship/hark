@@ -137,8 +137,6 @@ impl SttProvider for WhisperProvider {
             )));
         }
 
-        let _ = event_tx.send(TranscriptEvent::Connected).await;
-
         let model_path = self.model_path.clone();
         let language = self.language.clone();
         let n_threads = self.n_threads;
@@ -266,6 +264,9 @@ impl SttProvider for WhisperProvider {
             };
 
             log::info!("[Whisper] Model loaded, ready for inference");
+            // Connected only now: a model that fails to load is an error,
+            // never a session that looks ready.
+            let _ = inf_event_tx.blocking_send(TranscriptEvent::Connected);
 
             while let Some(audio_i16) = inference_rx.blocking_recv() {
                 if inf_cancelled.load(Ordering::SeqCst) {
@@ -333,5 +334,43 @@ impl SttProvider for WhisperProvider {
 
     fn name(&self) -> &'static str {
         "whisper"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Setup counts Connected as ready to listen, so a model that can't load
+    /// must say so with an error and never send Connected first.
+    #[tokio::test]
+    async fn a_model_that_fails_to_load_never_says_connected() {
+        let dir = std::env::temp_dir().join(format!("hark-whisper-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let model = dir.join("broken.bin");
+        std::fs::write(&model, b"not a whisper model").unwrap();
+
+        let provider = WhisperProvider::new(model, None, 1, false);
+        let (audio_tx, audio_rx) = crossbeam_channel::bounded::<Vec<i16>>(1);
+        // No audio: the buffering task ends once the load has failed.
+        drop(audio_tx);
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+        provider.start(audio_rx, event_tx).await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut events = Vec::new();
+        while let Ok(e) = event_rx.try_recv() {
+            events.push(e);
+        }
+        assert!(
+            matches!(events.first(), Some(TranscriptEvent::Error(m)) if m.contains("Failed to load Whisper model")),
+            "{events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, TranscriptEvent::Connected)),
+            "{events:?}"
+        );
     }
 }

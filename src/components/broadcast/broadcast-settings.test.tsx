@@ -78,7 +78,9 @@ const roomPicker = () =>
 
 describe("the Screens dialog", () => {
   it("shows a lost display as not found, not the one in its old place", async () => {
-    island.setScreenLost({ screen: "live", name: "Epson Projector", onScreen: null })
+    island.setScreenLost([
+      { screen: "live", name: "Epson Projector", onScreen: null, why: "missing" },
+    ])
     await openScreens()
     expect(roomPicker().textContent).toContain("Epson Projector not found")
     expect(roomPicker().textContent).not.toContain("Samsung TV")
@@ -139,5 +141,9 @@ describe("picking in the Screens dialog", () => {
     monitors.list = [LAPTOP, TV]
     await choose("Samsung TV")
     expect(useOutputStore.getState().monitorIndex).toBe(1)
+    // The dialog reads the list again, so index 1 names the TV, not the
+    // projector that was at index 1 in the old list.
+    expect(roomPicker().textContent).toContain("Samsung TV")
+    expect(roomPicker().textContent).not.toContain("Epson Projector")
   })
 })

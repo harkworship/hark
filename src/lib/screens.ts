@@ -26,6 +26,8 @@ export interface Placement {
   chosen: boolean
   /** The display the window was put on. */
   display: Display | null
+  /** Where that display is in the list now. */
+  index: number | null
   /** The display the window reports it is on, read back after the move. */
   on: Display | null
 }

@@ -3,6 +3,9 @@ import { useTranscriptStore } from "@/stores/transcript-store"
 
 export { transcription }
 
+/** Start listening for the service, from a button: the click isn't an option. */
+const start = () => transcription.start()
+
 /** Transcript state for components. The backend events live in the engine. */
 export function useTranscription() {
   const segments = useTranscriptStore((s) => s.segments)
@@ -12,7 +15,7 @@ export function useTranscription() {
     segments,
     isTranscribing,
     connectionStatus,
-    startTranscription: transcription.start,
+    startTranscription: start,
     stopTranscription: transcription.stop,
   }
 }
