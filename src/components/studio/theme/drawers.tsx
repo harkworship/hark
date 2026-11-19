@@ -48,7 +48,7 @@ import { LayoutsDrawer, SectionsDrawer, SongTextDrawer } from "./song-drawers"
 import { BUNDLED_FONTS, FONT_PAIRS } from "./fonts"
 import { SAMPLES } from "./samples"
 import { ThemeThumb } from "./thumb"
-import { lookTileTheme, TILE_ONE } from "./tiles"
+import { lookChorusTileTheme, lookTileTheme, TILE_CHORUS, TILE_ONE } from "./tiles"
 import { RoleRow } from "./role-row"
 import {
   applyBrandKit,
@@ -101,8 +101,12 @@ const tileVerse = (s: ReturnType<typeof themeUi.get>) =>
 function LookTile({ look, on, trying }: { look: Look; on: boolean; trying: boolean }) {
   const verse = useThemeUi(tileVerse)
   const song = useThemeUi((s) => s.mode === "song")
-  // A song look tile shows one hymn line big enough to read.
+  // A song look tile shows one hymn line big enough to read, and its chorus line.
   const theme = useMemo(() => (song ? lookTileTheme(look.source) : look.source), [song, look])
+  const chorus = useMemo(
+    () => (song ? { theme: lookChorusTileTheme(look.source), verse: TILE_CHORUS } : undefined),
+    [song, look],
+  )
   const picked = on || trying
   return (
     <button
@@ -127,7 +131,7 @@ function LookTile({ look, on, trying }: { look: Look; on: boolean; trying: boole
             picked && "ring-2 ring-chalk group-hover:ring-2 group-hover:ring-chalk",
           )}
         >
-          <ThemeThumb theme={theme} verse={song ? TILE_ONE : verse} width={136} />
+          <ThemeThumb theme={theme} verse={song ? TILE_ONE : verse} over={chorus} width={136} />
         </span>
         {picked && (
           <span
@@ -187,7 +191,7 @@ function LooksDrawer() {
           onKeyDown={(e) => e.stopPropagation()}
           placeholder="Search looks"
           aria-label="Search looks"
-          className="min-w-0 flex-1 bg-transparent text-[14px] text-text outline-none placeholder:text-text-3"
+          className="min-w-0 flex-1 bg-transparent text-[14px] text-text shadow-none outline-none placeholder:text-text-3"
         />
       </label>
       <div className="mt-3 flex gap-2" role="group" aria-label="Feel">

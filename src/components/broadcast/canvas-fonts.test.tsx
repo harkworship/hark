@@ -1,0 +1,126 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+const drawn = vi.hoisted(() => ({ themes: [] as string[], ndi: 0 }))
+vi.mock("@/lib/verse-renderer", () => ({
+  renderVerse: vi.fn((ctx: CanvasRenderingContext2D, theme: { id: string }) => {
+    // The output's hidden NDI mirror is the only aria-hidden canvas.
+    if (ctx.canvas.getAttribute("aria-hidden")) drawn.ndi++
+    else drawn.themes.push(theme.id)
+    return {}
+  }),
+}))
+// The live output follows one payload, straight away.
+const live = vi.hoisted(() => ({ payload: null as unknown }))
+vi.mock("@/lib/screens", () => ({
+  followState: (_e: string, _c: string, apply: (v: unknown) => void) => {
+    apply(live.payload)
+    return () => {}
+  },
+  hideSelf: vi.fn(),
+}))
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }))
+vi.mock("@/lib/ndi-status", () => ({
+  getNdiStatus: vi.fn(() => Promise.resolve(null)),
+  NDI_CONFIG_EVENT: "ndi-config-changed",
+  NDI_OUTPUT_IDS: { audience: "audience" },
+}))
+
+import { SONG_LOOKS } from "@/components/studio/theme/song-looks"
+import { CanvasVerse } from "@/components/ui/canvas-verse"
+import { TILE_ONE } from "@/components/studio/theme/tiles"
+import { CanvasFrame } from "./transition-compositor"
+import { LiveOutputView } from "./live-output-view"
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean
+}
+
+const chalk = SONG_LOOKS.find((l) => l.name === "Chalkboard")!.source
+const night = SONG_LOOKS.find((l) => l.name === "Night sky")!.source
+
+let finish: () => void = () => {}
+let root: Root
+let host: HTMLDivElement
+
+beforeEach(() => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  drawn.themes = []
+  drawn.ndi = 0
+  // Caveat is still loading. Every other face is ready.
+  let ready = false
+  const arrived = new Promise<void>((r) => (finish = r))
+  Object.defineProperty(document, "fonts", {
+    configurable: true,
+    value: {
+      check: (f: string) => ready || !f.includes("Caveat"),
+      load: async () => {
+        await arrived
+        ready = true
+        return []
+      },
+    },
+  })
+  globalThis.ResizeObserver = class {
+    private cb: ResizeObserverCallback
+    constructor(cb: ResizeObserverCallback) {
+      this.cb = cb
+    }
+    observe(el: Element) {
+      this.cb([{ contentRect: { width: 640 }, target: el } as ResizeObserverEntry], this)
+    }
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver
+  host = document.createElement("div")
+  document.body.append(host)
+  root = createRoot(host)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  Reflect.deleteProperty(document, "fonts")
+})
+
+const fontsArrive = async () => {
+  await act(async () => {
+    finish()
+    await new Promise((r) => setTimeout(r, 0))
+  })
+}
+
+describe("output canvases and web fonts", () => {
+  it("paints the output frame again once the hand-drawn face loads", async () => {
+    act(() => root.render(<CanvasFrame theme={chalk} verse={null} />))
+    expect(drawn.themes).toEqual([chalk.id])
+    await fontsArrive()
+    expect(drawn.themes).toEqual([chalk.id, chalk.id])
+  })
+
+  it("does not paint an old theme over a new one when the face arrives late", async () => {
+    act(() => root.render(<CanvasFrame theme={chalk} verse={null} />))
+    act(() => root.render(<CanvasFrame theme={night} verse={null} />))
+    drawn.themes = []
+    await fontsArrive()
+    expect(drawn.themes).not.toContain(chalk.id)
+  })
+
+  it("paints the NDI mirror again once the face loads", async () => {
+    live.payload = { theme: chalk, verse: TILE_ONE }
+    act(() => root.render(<LiveOutputView />))
+    expect(drawn.ndi).toBe(1)
+    await fontsArrive()
+    expect(drawn.ndi).toBe(2)
+  })
+
+  it("paints the monitor canvas again once the face loads", async () => {
+    act(() => root.render(<CanvasVerse theme={chalk} verse={null} />))
+    const before = drawn.themes.length
+    expect(before).toBeGreaterThan(0)
+    await fontsArrive()
+    expect(drawn.themes.length).toBe(before + 1)
+  })
+})

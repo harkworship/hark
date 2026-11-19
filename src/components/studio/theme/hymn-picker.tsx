@@ -148,7 +148,7 @@ export function HymnPicker() {
           collisionPadding={12}
           className="z-[60] flex max-h-[min(480px,var(--radix-popover-content-available-height))] w-[360px] flex-col rounded-[20px] border border-hairline bg-control p-2 text-text shadow-lifted outline-none"
         >
-          <label className="flex h-10 shrink-0 items-center gap-2 rounded-[12px] border border-control-line px-3 focus-within:shadow-focus">
+          <label className="flex h-10 shrink-0 items-center gap-2 rounded-[12px] border border-control-line px-3 focus-within:border-transparent focus-within:shadow-focus">
             <SearchIcon aria-hidden className="size-4 shrink-0 text-text-2" />
             <input
               role="combobox"
@@ -161,7 +161,7 @@ export function HymnPicker() {
               value={query}
               onChange={(e) => onType(e.target.value)}
               onKeyDown={onKey}
-              className="min-w-0 flex-1 bg-transparent text-[14px] text-text outline-none placeholder:text-text-2"
+              className="min-w-0 flex-1 bg-transparent text-[14px] text-text shadow-none outline-none placeholder:text-text-2"
             />
           </label>
           <div

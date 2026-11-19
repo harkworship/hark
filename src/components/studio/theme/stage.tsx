@@ -31,7 +31,7 @@ import { track } from "../gesture"
 import { resizeBox, type Handle } from "../geometry"
 import { chorusOnShow, sampleOf, themeUi, useThemeUi, type ThemeTarget } from "./studio-ui"
 import { fitChip } from "@/lib/song-style"
-import { loadThemeFonts } from "./fonts"
+import { loadThemeFonts } from "@/lib/theme-fonts"
 import {
   draft,
   edit,
@@ -53,6 +53,10 @@ import {
 const PAD = 32
 /** The toolbar row over the slide in the Song designer, with its gap. */
 const TOOLBAR_ROW = 64
+/** The fit chip's own line under the toolbar, when the row has no room for it. */
+const CHIP_LINE = 32
+/** Space between the toolbar and the fit chip on one line. */
+const CHIP_GAP = 12
 
 const ROLE_NAMES: Record<string, string> = {
   verse: "Verse text",
@@ -681,7 +685,7 @@ function FitChip() {
       role="status"
       data-testid="fit-chip"
       className={cn(
-        "ml-auto shrink-0 rounded-chip bg-ink/85 px-2.5 py-0.5 text-[13px] font-medium whitespace-nowrap text-white",
+        "block rounded-chip bg-ink/85 px-2.5 py-0.5 text-[13px] font-medium whitespace-nowrap text-white",
         fit?.overflow && "bg-warning text-ink",
       )}
     >
@@ -691,11 +695,39 @@ function FitChip() {
 }
 
 /**
- * The slide on the stage. A `toolbar` sits in a row above the slide, from its
- * left edge, with the fit chip at the row's right.
+ * Watch the toolbar row's width, the toolbar's and the fit chip's, and say
+ * whether the chip needs its own line. The toolbar is never narrowed by the
+ * chip, so the answer does not feed back into what it measures.
+ */
+function watchChipRoom(node: HTMLDivElement | null, onChange: (ownLine: boolean) => void) {
+  if (!node) return
+  const bar = node.querySelector("[data-stage-bar]")
+  const chip = node.querySelector("[data-stage-chip]")
+  if (!bar || !chip) return
+  const widths = new Map<Element, number>()
+  const ro = new ResizeObserver((entries) => {
+    for (const e of entries) widths.set(e.target, e.contentRect.width)
+    const room = widths.get(node) ?? 0
+    const c = widths.get(chip) ?? 0
+    onChange(c > 0 && (widths.get(bar) ?? 0) + CHIP_GAP + c > room)
+  })
+  ro.observe(node)
+  ro.observe(bar)
+  ro.observe(chip)
+  return () => ro.disconnect()
+}
+
+/**
+ * The slide on the stage, centred. A `toolbar` sits in a row above it, from
+ * the slide's left edge, with the fit chip at the slide's right edge. A row
+ * wider than the slide grows to the right, then to the left, and never past
+ * the stage. When the chip has no room beside the toolbar it takes its own
+ * line above the slide's right corner, and the slide fits under both.
  */
 export function ThemeStage({ toolbar }: { toolbar?: ReactNode } = {}) {
-  const row = toolbar ? TOOLBAR_ROW : 0
+  const [chipLine, setChipLine] = useState(false)
+  const rowRef = useCallback((node: HTMLDivElement | null) => watchChipRoom(node, setChipLine), [])
+  const row = toolbar ? TOOLBAR_ROW + (chipLine ? CHIP_LINE : 0) : 0
   const zoom = useThemeUi((s) => s.zoom)
   const edgeGuide = useThemeUi((s) => s.edgeGuide)
   const bgPicked = useThemeUi((s) => s.sel === "background")
@@ -739,10 +771,15 @@ export function ThemeStage({ toolbar }: { toolbar?: ReactNode } = {}) {
   const k = zoom ?? fit
   const pageW = Math.round(resW * k)
   const pageH = Math.round(resH * k)
+  // The slide's column spans the stage inside its padding, so the slide sits
+  // in the middle and the toolbar row can be wider than a small slide.
+  const colW = Math.max(pageW, Math.floor(size.w) - PAD * 2)
+  const side = (colW - pageW) / 2
 
   return (
     <div
       ref={stageRef}
+      data-testid="theme-stage"
       className="relative min-h-0 flex-1 overflow-auto"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) themeUi.set({ sel: null })
@@ -761,18 +798,39 @@ export function ThemeStage({ toolbar }: { toolbar?: ReactNode } = {}) {
         }}
       >
         {k > 0 && (
-          <div className="relative flex shrink-0 flex-col items-start">
+          <div
+            data-testid="stage-column"
+            className="relative flex shrink-0 flex-col items-start"
+            style={{ width: colW }}
+          >
             {toolbar ? (
+              // One line: [space][toolbar][grow][chip][space]. The spaces line
+              // the toolbar up with the slide's left edge and the chip with its
+              // right; the right one gives way first. With the chip on its own
+              // line, `contents` turns into two rows of the same pieces.
               <div
+                ref={rowRef}
                 data-testid="stage-toolbar-row"
-                className="flex h-14 w-max items-center gap-3"
-                style={{ minWidth: pageW, marginBottom: TOOLBAR_ROW - 56 }}
+                data-chip-line={chipLine ? "" : undefined}
+                className={cn("flex", chipLine ? "flex-col" : "h-14 items-center")}
+                style={{ width: colW, marginBottom: TOOLBAR_ROW - 56 }}
               >
-                {toolbar}
-                <FitChip />
+                <div className={chipLine ? "flex h-14 items-center" : "contents"}>
+                  <span style={{ flex: `0 1 ${side}px` }} />
+                  <div data-stage-bar className="flex w-max shrink-0" style={{ maxWidth: colW }}>
+                    {toolbar}
+                  </div>
+                </div>
+                <div className={chipLine ? "flex h-8 items-center" : "contents"}>
+                  <span className="flex-1" />
+                  <div data-stage-chip className="ml-3 w-max shrink-0 empty:hidden">
+                    <FitChip />
+                  </div>
+                  <span style={{ flex: `0 1000 ${side}px` }} />
+                </div>
               </div>
             ) : (
-              <span className="absolute right-0 bottom-full mb-1 flex">
+              <span className="absolute bottom-full mb-1 flex" style={{ right: side }}>
                 <FitChip />
               </span>
             )}
@@ -787,7 +845,7 @@ export function ThemeStage({ toolbar }: { toolbar?: ReactNode } = {}) {
                 "relative shrink-0 overflow-hidden rounded-[4px] bg-black outline-none focus-visible:shadow-focus",
                 bgPicked && "ring-2 ring-chalk",
               )}
-              style={{ width: pageW, height: pageH }}
+              style={{ width: pageW, height: pageH, marginLeft: side }}
             >
               <StageVideo />
               <StageCanvas k={k} width={pageW} height={pageH} />

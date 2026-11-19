@@ -95,15 +95,15 @@ export function LayoutBar() {
       role="group"
       aria-label="Layout"
       data-studio-keep-text
-      className="pointer-events-auto flex h-14 items-center gap-4 rounded-full border border-hairline bg-control py-1.5 pr-4 pl-5 text-text shadow-lifted"
+      className="pointer-events-auto flex h-14 min-w-0 items-center gap-4 rounded-full border border-hairline bg-control py-1.5 pr-4 pl-5 text-text shadow-lifted"
     >
-      <span className="flex flex-col leading-5">
-        <span className="text-[14px] font-semibold">{layoutName(layout)}</span>
-        <span className="text-[13px] text-text-2" data-testid="layout-scope">
+      <span className="flex min-w-0 flex-col leading-5">
+        <span className="truncate text-[14px] font-semibold">{layoutName(layout)}</span>
+        <span className="truncate text-[13px] text-text-2" data-testid="layout-scope">
           {scopeLine(withChoruses)}
         </span>
       </span>
-      <span className="flex items-center gap-2">
+      <span className="flex shrink-0 items-center gap-2">
         <Switch id={id} checked={withChoruses} onCheckedChange={setIncludeChoruses} />
         <label htmlFor={id} className="text-[14px]">
           Include choruses

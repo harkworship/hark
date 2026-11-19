@@ -42,12 +42,25 @@ import { songDesignOf } from "@/lib/song-style"
 import { songSlides } from "@/stores/schedule-store"
 import { themeUi, useThemeUi } from "./studio-ui"
 import { SONG_LOOKS } from "./song-looks"
-import { lookTileTheme, TILE_LINE, TILE_ONE } from "./tiles"
+import {
+  lookChorusTileTheme,
+  lookTileTheme,
+  TILE_CHORUS,
+  TILE_CHORUS_LINE,
+  TILE_LINE,
+  TILE_ONE,
+} from "./tiles"
+import { BUNDLED_FONTS } from "./fonts"
+import { colourLuminance, contrastRatio } from "@/lib/readability"
 import { HOVER_DELAY_MS } from "./actions"
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
 }
+
+// Each test mounts the whole studio and draws real canvases, which takes a
+// few seconds when the full suite shares the machine.
+vi.setConfig({ testTimeout: 15_000 })
 
 const bs = () => useBroadcastStore.getState()
 const d = () => bs().draftTheme!
@@ -583,6 +596,125 @@ const LONG: Song = {
   })),
 }
 
+/**
+ * A layout-less ResizeObserver with sizes for the stage and the toolbar row:
+ * the stage gets `stage`, the layout bar 472 px (its width with Include
+ * choruses on), the fit chip 200 px, and the row the width it was given.
+ */
+class MeasuredObserver {
+  static stage = { width: 564, height: 290 }
+  static live = new Set<MeasuredObserver>()
+  private cb: ResizeObserverCallback
+  private targets = new Set<Element>()
+  constructor(cb: ResizeObserverCallback) {
+    this.cb = cb
+    MeasuredObserver.live.add(this)
+  }
+  static sizeOf(el: HTMLElement) {
+    if (el.dataset.testid === "theme-stage") return MeasuredObserver.stage
+    if (el.hasAttribute("data-stage-bar")) return { width: el.textContent ? 472 : 0, height: 56 }
+    if (el.hasAttribute("data-stage-chip")) return { width: el.textContent ? 200 : 0, height: 24 }
+    if (el.dataset.testid === "stage-toolbar-row")
+      return { width: parseFloat(el.style.width), height: 56 }
+    return { width: 1280, height: 720 }
+  }
+  observe(target: Element) {
+    this.targets.add(target)
+    this.fire()
+  }
+  fire() {
+    this.cb(
+      [...this.targets].map(
+        (target) =>
+          ({
+            target,
+            contentRect: MeasuredObserver.sizeOf(target as HTMLElement),
+          }) as unknown as ResizeObserverEntry,
+      ),
+      this as unknown as ResizeObserver,
+    )
+  }
+  unobserve() {}
+  disconnect() {
+    MeasuredObserver.live.delete(this)
+  }
+  /** What a browser does after a layout change: tell every observer again. */
+  static fireAll() {
+    act(() => {
+      for (const o of [...MeasuredObserver.live]) o.fire()
+    })
+  }
+}
+
+describe("Song theme studio stage in a small window", () => {
+  const PAD = 32
+  const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid=${id}]`)!
+  const px = (v: string) => parseFloat(v || "0")
+
+  beforeEach(() => {
+    globalThis.ResizeObserver = MeasuredObserver as unknown as typeof ResizeObserver
+  })
+  afterEach(() => {
+    globalThis.ResizeObserver = SizedObserver as unknown as typeof ResizeObserver
+  })
+
+  /** The Layouts drawer open, Include choruses on, and the fit chip showing. */
+  async function crowdedRow(stage: { width: number; height: number }) {
+    MeasuredObserver.stage = stage
+    open()
+    await settle()
+    click(get("button", "Layouts"))
+    click(get("switch", "Include choruses"))
+    act(() => bs().updateDraft({ verseText: { ...d().verseText, fontSize: 400 } }))
+    await frames()
+    expect(q("fit-chip")).not.toBeNull()
+    MeasuredObserver.fireAll()
+    expect(themeUi.get().zoom).toBeNull()
+  }
+
+  /** Where the slide's middle sits from the stage's left edge. */
+  function slideMiddle() {
+    const slide = get("group", "Slide")
+    // The column is as wide as the stage inside its padding, so it starts at PAD.
+    expect(px(q("stage-column").style.width)).toBe(
+      Math.floor(MeasuredObserver.stage.width) - PAD * 2,
+    )
+    return PAD + px(slide.style.marginLeft) + px(slide.style.width) / 2
+  }
+
+  it("centres the slide at 1024 and keeps the toolbar row inside the stage", async () => {
+    const stage = { width: 564, height: 290 }
+    await crowdedRow(stage)
+    expect(slideMiddle()).toBeCloseTo(stage.width / 2, 0)
+    const row = q("stage-toolbar-row")
+    expect(row.contains(get("group", "Layout"))).toBe(true)
+    // The bar and the chip don't fit side by side, so the chip takes its own line.
+    expect(row.hasAttribute("data-chip-line")).toBe(true)
+    expect(px(row.style.width)).toBeLessThanOrEqual(stage.width - PAD * 2)
+    const bar = row.querySelector<HTMLElement>("[data-stage-bar]")!
+    expect(px(bar.style.maxWidth)).toBeLessThanOrEqual(stage.width - PAD * 2)
+    // The slide fits under the toolbar and the chip's line.
+    const fit = Math.min((stage.width - PAD * 2) / 1920, (stage.height - PAD * 2 - 64 - 32) / 1080)
+    expect(themeUi.get().fitScale).toBeCloseTo(fit, 6)
+    expect(px(get("group", "Slide").style.width)).toBe(Math.round(1920 * fit))
+  })
+
+  it("keeps one row at 1440, the bar from the slide's left edge and the chip at its right", async () => {
+    const stage = { width: 980, height: 600 }
+    await crowdedRow(stage)
+    expect(slideMiddle()).toBeCloseTo(stage.width / 2, 0)
+    const row = q("stage-toolbar-row")
+    expect(row.hasAttribute("data-chip-line")).toBe(false)
+    const fit = Math.min((stage.width - PAD * 2) / 1920, (stage.height - PAD * 2 - 64) / 1080)
+    expect(themeUi.get().fitScale).toBeCloseTo(fit, 6)
+    // The spaces either side are as wide as the gap beside the slide.
+    const side = px(get("group", "Slide").style.marginLeft)
+    const [left, right] = [...row.querySelectorAll<HTMLElement>("span[style]")]
+    expect(left.style.flex).toBe(`0 1 ${side}px`)
+    expect(right.style.flex).toBe(`0 1000 ${side}px`)
+  })
+})
+
 describe("Song theme studio hymns and slides", () => {
   it("picks a hymn from the list by keyboard, and focus goes back to the picker", async () => {
     hymnal.songs = [HYMN, GRACE]
@@ -617,6 +749,23 @@ describe("Song theme studio hymns and slides", () => {
     expect(all("listbox", "Hymns")).toHaveLength(0)
     expect(document.activeElement).toBe(picker())
     expect(themeUi.get().menuOpen).toBe(false)
+  })
+
+  it("rings the hymn search with one chalk focus ring", async () => {
+    hymnal.songs = [HYMN, GRACE]
+    open()
+    await settle()
+    click(picker())
+    await settle()
+    const search = get("combobox", "Search hymns by number or title")
+    const field = search.closest("label")!
+    // The field draws the ring. The input drops the base focus shadow, and
+    // the field's own edge hides while the ring shows.
+    expect(field.className).toMatch(/(^| )focus-within:shadow-focus( |$)/)
+    expect(field.className).toMatch(/(^| )focus-within:border-transparent( |$)/)
+    expect(search.className).toMatch(/(^| )shadow-none( |$)/)
+    expect(search.className).toMatch(/(^| )outline-none( |$)/)
+    expect(search.className).not.toMatch(/shadow-focus|ring-/)
   })
 
   it("closes the hymn list with Esc and keeps the hymn", async () => {
@@ -782,6 +931,120 @@ describe("Song theme studio looks drawer", () => {
     expect(g.feel).toBe("Bright gradient")
     expect(g.source.background.type).toBe("gradient")
     expect(g.source.background.image).toBeNull()
+  })
+
+  it("has nine looks, with a warm Sunset sky drawn with no image", () => {
+    expect(SONG_LOOKS).toHaveLength(9)
+    const sun = SONG_LOOKS.find((l) => l.name === "Sunset")!
+    expect(sun.feel).toBe("Warm evening sky")
+    expect(sun.tags).toEqual(["calm"])
+    const bg = sun.source.background
+    expect(bg.type).toBe("gradient")
+    expect(bg.image).toBeNull()
+    // Top to bottom: deep blue overhead, orange at the horizon.
+    expect(bg.gradient?.type).toBe("linear")
+    expect(bg.gradient?.angle).toBe(90)
+    const stops = bg.gradient!.stops
+    const rgb = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16))
+    const [tr, , tb] = rgb(stops[0].color)
+    const [br, bgn, bb] = rgb(stops[stops.length - 1].color)
+    expect(tb).toBeGreaterThan(tr)
+    expect(br).toBeGreaterThan(bgn)
+    expect(bgn).toBeGreaterThan(bb)
+  })
+
+  it("keeps every look's words, chorus and title at 4.5:1 on all of its background", () => {
+    for (const l of SONG_LOOKS) {
+      const bg = l.source.background
+      const behind = bg.gradient ? bg.gradient.stops.map((s) => s.color) : [bg.color]
+      const words = [
+        l.source.verseText.color,
+        songDesignOf(l.source).chorus?.text.color ?? l.source.verseText.color,
+        l.source.reference.color,
+      ]
+      for (const w of words)
+        for (const b of behind)
+          expect(
+            contrastRatio(colourLuminance(w), colourLuminance(b)),
+            `${l.name}: ${w} on ${b}`,
+          ).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it("writes Chalkboard in the bundled hand-drawn face", () => {
+    const chalk = SONG_LOOKS.find((l) => l.name === "Chalkboard")!
+    expect(chalk.feel).toBe("Hand-drawn chalk")
+    expect(chalk.source.verseText.fontFamily).toBe("Caveat")
+    expect(BUNDLED_FONTS.map((f) => f.family)).toContain("Caveat")
+  })
+
+  it("puts the chorus line under each tile's lyric, smaller and in the look's chorus style", () => {
+    const canvas = document.createElement("canvas")
+    canvas.width = 136
+    canvas.height = 77
+    const ctx = canvas.getContext("2d")!
+    // Measure about half an em a letter, like the bundled faces. The test
+    // canvas falls back to much wider system fonts.
+    ctx.measureText = (text: string) =>
+      ({ width: 0.55 * text.length * parseFloat(/([\d.]+)px/.exec(ctx.font)![1]) }) as TextMetrics
+    const scale = 136 / 1920
+    expect(TILE_CHORUS.segments.map((x) => x.text).join("")).toBe(TILE_CHORUS_LINE)
+    for (const l of SONG_LOOKS) {
+      const main = renderVerse(ctx, lookTileTheme(l.source), TILE_ONE, { scale })!
+      const chorus = renderVerse(ctx, lookChorusTileTheme(l.source), TILE_CHORUS, {
+        scale,
+        layer: "foreground",
+      })!
+      const a = main.verseRect!
+      const b = chorus.verseRect!
+      const mainText = main.scaledTheme.verseText
+      const text = chorus.scaledTheme.verseText
+      // Under the lyric, with no overlap, and inside the tile.
+      expect(a.y + a.height, l.name).toBeLessThanOrEqual(b.y)
+      expect(b.y + b.height, l.name).toBeLessThanOrEqual(77)
+      // Smaller, on one line.
+      expect(text.fontSize, l.name).toBeLessThan(mainText.fontSize)
+      expect(b.height, l.name).toBeLessThan(text.fontSize * text.lineHeight * 1.5)
+      // In the look's chorus colour, weight and case.
+      const style = songDesignOf(l.source).chorus?.text ?? l.source.verseText
+      expect(text.color, l.name).toBe(style.color)
+      expect(text.fontWeight, l.name).toBe(style.fontWeight)
+      expect(text.fontStyle ?? "normal", l.name).toBe(style.fontStyle ?? "normal")
+      expect(text.textTransform ?? "none", l.name).toBe(style.textTransform ?? "none")
+    }
+  })
+
+  it("draws the chorus line on every look tile", async () => {
+    const drawn = new Map<HTMLCanvasElement, string[]>()
+    const real = HTMLCanvasElement.prototype.getContext
+    const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
+      this: HTMLCanvasElement,
+      ...args: unknown[]
+    ) {
+      const ctx = (real as (...a: unknown[]) => CanvasRenderingContext2D | null).apply(this, args)
+      if (ctx && !drawn.has(this)) {
+        drawn.set(this, [])
+        const fill = ctx.fillText.bind(ctx)
+        ctx.fillText = (t: string, x: number, y: number, w?: number) => {
+          drawn.get(this)!.push(t)
+          fill(t, x, y, w)
+        }
+      }
+      return ctx
+    } as typeof real)
+    try {
+      open()
+      await settle()
+      await frames()
+      for (const l of SONG_LOOKS) {
+        const thumb = lookTile(l.name).querySelector("canvas")!
+        const words = (drawn.get(thumb) ?? []).join(" ").toLowerCase()
+        expect(words, l.name).toContain("heaven")
+        expect(words, l.name).toContain("wondrous")
+      }
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it("draws each tile's lyric big enough to read, on the look's own background", () => {

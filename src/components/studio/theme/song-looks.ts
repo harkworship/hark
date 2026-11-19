@@ -14,6 +14,8 @@ const SERIF = "Source Serif 4 Variable"
 const SANS = "Inter Variable"
 const GEIST = "Geist Variable"
 const CONDENSED = "Barlow Condensed"
+/** A hand-drawn face that ships in src/assets/fonts, under the OFL. */
+const HAND = "Caveat"
 
 const base = BUILTIN_THEMES[0]
 
@@ -40,6 +42,27 @@ function gradient(
     },
     image: null,
   }
+}
+
+/**
+ * An evening sky from top to bottom: deep blue overhead, through dusk purple,
+ * to burnt orange at the horizon. The orange stays dark enough for the white
+ * words and the gold chorus, so the footer reads at the very bottom too.
+ */
+const SUNSET_SKY: BroadcastTheme["background"] = {
+  type: "gradient",
+  color: "#9c431b",
+  gradient: {
+    type: "linear",
+    angle: 90,
+    stops: [
+      { color: "#0b1736", position: 0 },
+      { color: "#2a2a5c", position: 50 },
+      { color: "#7a3a5e", position: 78 },
+      { color: "#9c431b", position: 100 },
+    ],
+  },
+  image: null,
 }
 
 function solid(color: string): BroadcastTheme["background"] {
@@ -104,6 +127,24 @@ function songLook(s: Spec): Look {
 
 export const SONG_LOOKS: Look[] = [
   songLook({
+    id: "sunset",
+    name: "Sunset",
+    feel: "Warm evening sky",
+    tags: ["calm"],
+    background: SUNSET_SKY,
+    font: SANS,
+    weight: 600,
+    colour: "#ffffff",
+    titleFont: SANS,
+    titleColour: "#ffe9d6",
+    effect: makeEffect("shadow"),
+    chorus: (v) => ({
+      text: { ...v, color: "#ffd28a" },
+      effect: makeEffect("shadow"),
+      darkness: null,
+    }),
+  }),
+  songLook({
     id: "night-sky",
     name: "Night sky",
     feel: "Navy, gold chorus",
@@ -160,7 +201,7 @@ export const SONG_LOOKS: Look[] = [
     titleColour: "#f0c987",
     effect: makeEffect("shadow"),
     chorus: (v) => ({
-      text: { ...v, color: "#f0c987" },
+      text: { ...v, color: "#f0c987", fontStyle: "italic" },
       effect: makeEffect("shadow"),
       darkness: null,
     }),
@@ -176,6 +217,17 @@ export const SONG_LOOKS: Look[] = [
     colour: "#f2f2f2",
     titleFont: SANS,
     titleColour: "#b5b8bd",
+    chorus: (v) => ({
+      text: {
+        ...v,
+        color: "#b5b8bd",
+        fontWeight: 500,
+        textTransform: "uppercase",
+        letterSpacing: 6,
+      },
+      effect: null,
+      darkness: null,
+    }),
   }),
   songLook({
     id: "watercolour",
@@ -188,30 +240,36 @@ export const SONG_LOOKS: Look[] = [
     colour: "#23303d",
     titleFont: SANS,
     titleColour: "#4c5d70",
+    chorus: (v) => ({
+      text: { ...v, color: "#9c3a64", fontStyle: "italic" },
+      effect: null,
+      darkness: null,
+    }),
   }),
   songLook({
     id: "chalkboard",
     name: "Chalkboard",
-    feel: "Green board, chalk white",
+    feel: "Hand-drawn chalk",
     tags: ["classic"],
     background: gradient("radial", 0, "#2f4a3c", "#1a2a22"),
-    font: GEIST,
-    weight: 500,
+    font: HAND,
+    weight: 600,
     colour: "#f4f1e8",
-    titleFont: GEIST,
+    titleFont: HAND,
     titleColour: "#cfd8c8",
+    chorus: (v) => ({ text: { ...v, color: "#f2df8a" }, effect: null, darkness: null }),
   }),
   songLook({
     id: "gradient",
     name: "Gradient",
     feel: "Bright gradient",
     tags: ["bold"],
-    background: gradient("linear", 120, "#5a1fa8", "#d9465f"),
+    background: gradient("linear", 120, "#5a1fa8", "#c2364f"),
     font: CONDENSED,
     weight: 600,
     colour: "#ffffff",
     titleFont: SANS,
-    titleColour: "#ffe3ea",
+    titleColour: "#fff2f5",
     effect: makeEffect("shadow"),
   }),
 ]

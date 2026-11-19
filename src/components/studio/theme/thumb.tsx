@@ -7,7 +7,7 @@ import type { BroadcastTheme, ThemeTextEffect, VerseRenderData } from "@/types/b
 import { renderVerse } from "@/lib/verse-renderer"
 import { ensureThemeImages } from "@/lib/theme-images"
 import { drawLinePlate, drawStyledText, effectStyle } from "@/lib/text-effects"
-import { loadThemeFonts } from "./fonts"
+import { loadThemeFonts } from "@/lib/theme-fonts"
 
 /** Images for every tile, shared so each picture loads once. */
 const tileImages = new Map<string, HTMLImageElement>()
@@ -21,16 +21,21 @@ function sizeCanvas(canvas: HTMLCanvasElement, w: number, h: number) {
   return ctx
 }
 
-/** A theme drawn at tile size, the way the output draws it. */
+/**
+ * A theme drawn at tile size, the way the output draws it. `over` draws a
+ * second slide's words on top, without its background.
+ */
 export function ThemeThumb({
   theme,
   verse,
   width,
+  over,
   className,
 }: {
   theme: BroadcastTheme
   verse: VerseRenderData
   width: number
+  over?: { theme: BroadcastTheme; verse: VerseRenderData }
   className?: string
 }) {
   const height = Math.round((width * theme.resolution.height) / theme.resolution.width)
@@ -47,19 +52,23 @@ export function ThemeThumb({
           ctx.fillStyle = "#101114"
           ctx.fillRect(0, 0, width, height)
         }
-        renderVerse(ctx, theme, verse, {
-          scale: width / theme.resolution.width,
-          imageCache: tileImages,
-        })
+        const scale = width / theme.resolution.width
+        renderVerse(ctx, theme, verse, { scale, imageCache: tileImages })
+        if (over)
+          renderVerse(ctx, over.theme, over.verse, {
+            scale,
+            imageCache: tileImages,
+            layer: "foreground",
+          })
       }
       ensureThemeImages(theme, tileImages, draw)
       draw()
-      void loadThemeFonts(theme).then(draw)
+      void Promise.all([loadThemeFonts(theme), over && loadThemeFonts(over.theme)]).then(draw)
       return () => {
         alive = false
       }
     },
-    [theme, verse, width, height],
+    [theme, verse, width, height, over],
   )
   return (
     <canvas

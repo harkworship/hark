@@ -3,6 +3,7 @@ import { useReducedMotion } from "motion/react"
 import { animate } from "motion"
 import { renderVerse } from "@/lib/verse-renderer"
 import { ensureThemeImages } from "@/lib/theme-images"
+import { ensureThemeFonts } from "@/lib/theme-fonts"
 import { ThemeVideoBackground } from "@/components/broadcast/theme-video-background"
 import type { BroadcastTheme, VerseRenderData } from "@/types"
 import { cn } from "@/lib/utils"
@@ -75,9 +76,17 @@ export const CanvasVerse = memo(function CanvasVerse({
     })
   }, [theme, verse, containerWidth, layer, revealActive])
 
-  // Preload background and overlay images so the renderer finds them in the cache.
+  // Preload background and overlay images so the renderer finds them in the
+  // cache, and paint again once the theme's web fonts load.
   useEffect(() => {
     ensureThemeImages(theme, imageCacheRef.current, draw)
+    let alive = true
+    ensureThemeFonts(theme, () => {
+      if (alive) draw()
+    })
+    return () => {
+      alive = false
+    }
   }, [theme, draw])
 
   // Redraw when the theme, verse or container size changes. During a text

@@ -1,6 +1,4 @@
 /** The fonts the Theme Studio offers and how it sorts them. */
-import type { BroadcastTheme } from "@/types/broadcast"
-
 export interface FontInfo {
   family: string
   kind: "serif" | "sans" | "other"
@@ -13,6 +11,7 @@ export const BUNDLED_FONTS: FontInfo[] = [
   { family: "Geist Variable", kind: "sans" },
   { family: "Barlow Condensed", kind: "sans" },
   { family: "Geist Mono", kind: "other" },
+  { family: "Caveat", kind: "other" },
 ]
 
 const SERIF_NAMES =
@@ -42,27 +41,3 @@ export const FONT_PAIRS: { name: string; verse: string; reference: string }[] = 
   { name: "Bold", verse: "Barlow Condensed", reference: "Inter Variable" },
   { name: "Modern", verse: "Geist Variable", reference: "Source Serif 4 Variable" },
 ]
-
-const loading = new Map<string, Promise<unknown>>()
-
-/**
- * Ask the browser for the faces a theme uses. A canvas does not load a web
- * font by itself, so a theme drawn before this resolves would use a fallback.
- */
-export function loadThemeFonts(theme: BroadcastTheme): Promise<void> {
-  const fonts = typeof document !== "undefined" ? document.fonts : undefined
-  if (!fonts?.load) return Promise.resolve()
-  const faces = [theme.verseText, theme.reference].map(
-    (r) => `${r.fontStyle === "italic" ? "italic " : ""}${r.fontWeight} 40px "${r.fontFamily}"`,
-  )
-  return Promise.all(
-    faces.map((f) => {
-      let p = loading.get(f)
-      if (!p) {
-        p = fonts.load(f).catch(() => [])
-        loading.set(f, p)
-      }
-      return p
-    }),
-  ).then(() => undefined)
-}

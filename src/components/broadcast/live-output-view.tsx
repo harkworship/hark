@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { listen } from "@tauri-apps/api/event"
 import { renderVerse } from "@/lib/verse-renderer"
 import { ensureThemeImages } from "@/lib/theme-images"
+import { ensureThemeFonts } from "@/lib/theme-fonts"
 import type { BroadcastTheme, VerseRenderData, CountdownState } from "@/types/broadcast"
 import type { MediaItem, Slide } from "@/types"
 import { DEFAULT_TRANSITION } from "@/types/transition"
@@ -86,8 +87,11 @@ export function LiveOutputView() {
     (p: LivePayload | null) => {
       payloadRef.current = p
       setPayload(p)
-      if (p?.theme)
-        ensureThemeImages(p.theme, imageCacheRef.current, () => drawNdi(payloadRef.current))
+      if (p?.theme) {
+        const redraw = () => drawNdi(payloadRef.current)
+        ensureThemeImages(p.theme, imageCacheRef.current, redraw)
+        ensureThemeFonts(p.theme, redraw)
+      }
       drawNdi(p)
     },
     [drawNdi],
