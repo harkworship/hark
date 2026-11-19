@@ -399,7 +399,11 @@ function beginSermon() {
 export function startSermonLoop(): () => void {
   let timer: ReturnType<typeof setInterval> | undefined
   let hearing: Hearing = "off"
-  /** The session listening now has connected at least once. A new start clears it. */
+  /**
+   * The session listening now has connected at least once, or sent words,
+   * as Deepgram does on its REST fallback with no "connected" at all. A new
+   * start clears it.
+   */
   let connected = false
 
   const sync = () => {
@@ -435,10 +439,12 @@ export function startSermonLoop(): () => void {
   // time a stop lands the session count has moved on, so it is noted at the start.
   let service = false
   const offTranscript = useTranscriptStore.subscribe((s, prev) => {
+    const was = connected
     if (s.connectionStatus === "connected") connected = true
     else if (s.connectionStatus === "connecting" || !s.isTranscribing) connected = false
+    else if (s.segments.length > prev.segments.length) connected = true
     if (s.isTranscribing === prev.isTranscribing) {
-      if (s.connectionStatus !== prev.connectionStatus) sync()
+      if (s.connectionStatus !== prev.connectionStatus || connected !== was) sync()
       return
     }
     if (s.isTranscribing) {

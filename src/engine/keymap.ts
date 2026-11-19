@@ -87,13 +87,21 @@ export function keepFocus(to: HTMLElement, held = focusHoldsKeys()): void {
 }
 
 function onFocusIn(e: FocusEvent): void {
+  // React moving a row puts focus back on the same control. It keeps its keys.
+  if (e.target === tabbedTo) {
+    tabPending = false
+    return
+  }
   tabbedTo = tabPending && e.target instanceof Element ? e.target : null
   tabPending = false
   kept = null
 }
 
+// A press with the pointer is not the keyboard's, even on the control Tab put
+// focus on, so that control gives Space and Enter back to Take.
 function onPointerDown(): void {
   tabPending = false
+  tabbedTo = null
 }
 
 function onKeyUp(e: KeyboardEvent): void {

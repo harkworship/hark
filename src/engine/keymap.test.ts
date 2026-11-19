@@ -85,6 +85,25 @@ describe("operator keys", () => {
     expect(take).toHaveBeenCalledTimes(1)
   })
 
+  it("keeps Space on a button Tab moved to when its row is moved, until a click", () => {
+    const list = document.createElement("div")
+    document.body.appendChild(list)
+    const first = document.createElement("button")
+    const drop = document.createElement("button")
+    list.append(first, drop)
+    tabTo(drop)
+    // A rewrite swaps the rows. React moves the node and puts focus back on it.
+    list.insertBefore(drop, first)
+    drop.focus()
+    press(drop, { code: "Space", key: " " })
+    expect(take).not.toHaveBeenCalled()
+
+    // A click hands the keys back to Take.
+    drop.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    press(drop, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
   it("takes on Space when a closing dialog puts focus back on the button that opened it", () => {
     const trigger = button()
     trigger.dispatchEvent(new Event("pointerdown", { bubbles: true }))

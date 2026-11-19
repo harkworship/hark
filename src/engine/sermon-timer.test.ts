@@ -424,6 +424,26 @@ describe("sermon timer", () => {
     expect(time()).toBe(0)
   })
 
+  it("starts when words come on Deepgram's fallback with no connected at all", async () => {
+    useSermonSummaryStore.setState({ enabled: true })
+    await transcription.start()
+    // WebSockets are blocked, so Deepgram goes to REST from the first second.
+    emit("stt_error", "Hybrid mode")
+    vi.advanceTimersByTime(MIN)
+    expect(isRunning(sermonTimer.get())).toBe(false)
+    emit("transcript_final", { text: "good morning church", is_final: true, confidence: 1 })
+    expect(isRunning(sermonTimer.get())).toBe(true)
+    vi.advanceTimersByTime(4 * MIN)
+    expect(time()).toBe(4 * MIN)
+
+    // The next start begins unheard again until it sends words or connects.
+    await transcription.stop()
+    await transcription.start()
+    emit("stt_error", "401 Unauthorized")
+    vi.advanceTimersByTime(MIN)
+    expect(isRunning(sermonTimer.get())).toBe(false)
+  })
+
   it("counts an error only for the session that connected, not the next start", async () => {
     useSermonSummaryStore.setState({ enabled: true })
     await transcription.start()
