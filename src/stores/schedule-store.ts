@@ -15,6 +15,7 @@ import type {
   Slide,
 } from "@/types"
 import { slidesForItem } from "@/lib/schedule-slides"
+import { songSlideRules } from "@/lib/song-slides"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import type { BroadcastTheme } from "@/types/broadcast"
 import { pairSections, type HymnDisplayMode } from "@/lib/hymn-pairing"
@@ -505,6 +506,57 @@ export function startDeckFollow(): () => void {
     const slide = cued.kept ? slidesForItem(cued.item)[cued.index] : undefined
     if (slide) bs.setPreview(slide.render, null, slide.slide ?? null, null)
     else bs.setPreview(null)
+  })
+}
+
+/** The song default theme in a broadcast store state. */
+function songThemeIn(s: ReturnType<typeof useBroadcastStore.getState>) {
+  return s.themes.find((t) => t.id === s.songThemeId)
+}
+
+/**
+ * Where a hymn's cursor goes when its slide settings change. The slide keeps
+ * its section and part when the new slides have it. Otherwise it goes to the
+ * first slide of its section. The title slide goes to the new title slide, or
+ * to the first slide when there is none.
+ */
+function followSong(
+  item: ScheduleItem | null,
+  index: number,
+  before: BroadcastTheme | undefined,
+  after: BroadcastTheme | undefined,
+): number | null {
+  if (item?.kind !== "song") return null
+  const old = slidesForItem(item, undefined, before)[index]
+  if (!old) return null
+  const slides = slidesForItem(item, undefined, after)
+  const same = slides.findIndex((x) => x.id === old.id)
+  if (same >= 0) return same
+  const section = slides.findIndex((x) => x.section === old.section)
+  return section >= 0 ? section : 0
+}
+
+/**
+ * Keep a live or cued hymn's place when the song theme's slide settings
+ * change, such as a save in the Song designer. The live and cued index point
+ * at the same words in the new slides, so Next airs what follows them.
+ */
+export function startSongFollow(): () => void {
+  return useBroadcastStore.subscribe((s, prev) => {
+    if (s.themes === prev.themes && s.songThemeId === prev.songThemeId) return
+    const before = songThemeIn(prev)
+    const after = songThemeIn(s)
+    const a = songSlideRules(before)
+    const b = songSlideRules(after)
+    if (a.titleSlide === b.titleSlide && a.linesPerSlide === b.linesPerSlide) return
+    const st = useScheduleStore.getState()
+    const live = followSong(st.liveItem, st.liveSlideIndex, before, after)
+    const cued = followSong(st.cuedItem, st.cuedIndex, before, after)
+    if (live === null && cued === null) return
+    useScheduleStore.setState({
+      ...(live !== null && { liveSlideIndex: live }),
+      ...(cued !== null && { cuedIndex: cued }),
+    })
   })
 }
 

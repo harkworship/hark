@@ -127,7 +127,17 @@ export function buildSongSlides(src: SongSlideSource, rules: SongSlideRules): So
   }
   src.sections.forEach((section, idx) => {
     const paired = src.paired?.[idx] ?? null
-    const count = partsOf(section.text, rules.linesPerSlide)
+    // Count from the words on show. With both languages, the longer one sets
+    // the count, so neither runs over the limit.
+    const mineParts = partsOf(section.text, rules.linesPerSlide)
+    const theirParts = paired ? partsOf(paired.text, rules.linesPerSlide) : 0
+    const count = !paired
+      ? mineParts
+      : mode === "secondary"
+        ? theirParts
+        : mode === "both"
+          ? Math.max(mineParts, theirParts)
+          : mineParts
     if (count === 1) {
       const render = bilingualRenderData(src.song, section, mode, paired)
       if (src.credit && render.song) render.song = { ...render.song, credit: src.credit }
@@ -136,8 +146,19 @@ export function buildSongSlides(src: SongSlideSource, rules: SongSlideRules): So
     }
     const mine = chunkLines(linesOf(section.text), count)
     const theirs = paired ? chunkLines(linesOf(paired.text), count) : null
+    // Parts with nothing to show are left out, so a short side never makes a blank slide.
+    const words = (lines: string[] | undefined) => !!lines?.some((l) => l.trim())
+    const shows = (part: number) =>
+      mode === "secondary" && theirs
+        ? words(theirs[part])
+        : mode === "both" && theirs
+          ? words(mine[part]) || words(theirs[part])
+          : words(mine[part])
+    let shown = 0
     mine.forEach((lines, part) => {
-      const label = partLabel(section.label, part)
+      if (!shows(part)) return
+      // Letters run on without gaps. The id keeps the part, so a slide keeps its id.
+      const label = partLabel(section.label, shown++)
       const piece = { ...section, label, text: lines.join("\n") }
       const other = paired && theirs ? { ...paired, text: theirs[part].join("\n") } : null
       const render = bilingualRenderData(src.song, piece, mode, other)

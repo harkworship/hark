@@ -1,5 +1,5 @@
 import { refreshRenderedDeck } from "@/hooks/use-presentations"
-import { startDeckFollow } from "@/stores/schedule-store"
+import { startDeckFollow, startSongFollow } from "@/stores/schedule-store"
 import { startCountdownWatch } from "./countdown"
 import { startDetectionEvents } from "./detection"
 import { startKeymap } from "./keymap"
@@ -36,6 +36,8 @@ const parts: Record<string, () => () => void> = {
   "program video": startProgramVideo,
   // A live or cued deck saved in the Studio: the strip follows the saved slides.
   "live deck": startDeckFollow,
+  // The song theme's slide settings changed: a live or cued hymn keeps its place.
+  "live hymn": startSongFollow,
   // PowerPoint saved an edited deck: re-render it.
   decks: () => on<string>("pptx-changed", (id) => void refreshRenderedDeck(id)),
 }

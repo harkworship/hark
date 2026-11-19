@@ -141,6 +141,51 @@ describe("buildSongSlides", () => {
     expect(words).not.toContain("SING HIS MERCY")
   })
 
+  it("lets the longer language set the parts when they are uneven", () => {
+    // Two lines in English, five in the other language, two lines a slide.
+    const short: SongSection[] = [{ position: 1, label: "Verse 1", kind: "verse", text: "a\nb" }]
+    const long: SongSection[] = [{ ...short[0], text: "1\n2\n3\n4\n5" }]
+    const both = buildSongSlides(
+      { song: SONG, id: "u", sections: short, mode: "both", paired: long },
+      { titleSlide: false, linesPerSlide: 2 },
+    )
+    // Three parts, so the longer side never shows more than two lines.
+    expect(both.map((s) => s.label)).toEqual(["Verse 1a", "Verse 1b", "Verse 1c"])
+    for (const s of both)
+      expect(s.render.secondary!.segments[0].text.split("\n").length).toBeLessThanOrEqual(2)
+    const shown = (s: (typeof both)[number]) =>
+      [s.render.segments.map((g) => g.text).join("\n"), s.render.secondary?.segments[0].text]
+        .filter(Boolean)
+        .join("|")
+    // The short side runs out first. Its last part shows the long side alone.
+    expect(both.map(shown)).toEqual(["a|1\n2", "b|3\n4", "5"])
+
+    // Shown in the other language only, the parts follow that language.
+    const theirs = buildSongSlides(
+      { song: SONG, id: "u", sections: short, mode: "secondary", paired: long },
+      { titleSlide: false, linesPerSlide: 2 },
+    )
+    expect(theirs.map((s) => s.render.segments.map((g) => g.text).join("\n"))).toEqual([
+      "1\n2",
+      "3\n4",
+      "5",
+    ])
+  })
+
+  it("skips parts with nothing to show", () => {
+    // Blank lines inside a section, one line a slide.
+    const gappy: SongSection[] = [
+      { position: 1, label: "Verse 1", kind: "verse", text: "a\n\n \nb" },
+    ]
+    const slides = buildSongSlides(
+      { song: SONG, id: "e", sections: gappy },
+      { titleSlide: false, linesPerSlide: 1 },
+    )
+    expect(slides.map((s) => s.render.segments.map((g) => g.text).join("\n"))).toEqual(["a", "b"])
+    expect(slides.map((s) => s.id)).toEqual(["e:0:0", "e:0:3"])
+    expect(slides.map((s) => s.label)).toEqual(["Verse 1a", "Verse 1b"])
+  })
+
   it("finds the first slide of a section", () => {
     const slides = buildSongSlides(src, { titleSlide: true, linesPerSlide: 2 })
     expect(slideOfSection(slides, 1)).toBe(3)

@@ -15,7 +15,13 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn().mockResolvedValue({ get: vi.fn(), set: vi.fn(), save: vi.fn() }),
 }))
 
-import { useScheduleStore, scheduleActions, programShows, songSlides } from "./schedule-store"
+import {
+  useScheduleStore,
+  scheduleActions,
+  programShows,
+  songSlides,
+  startSongFollow,
+} from "./schedule-store"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { songDesignOf } from "@/lib/song-style"
 import { useBroadcastStore } from "./broadcast-store"
@@ -131,6 +137,43 @@ describe("schedule live flow", () => {
       scheduleActions.liveAdvance(-1)
       expect(useBroadcastStore.getState().program?.segments[0]?.text).toBe("ref b")
     } finally {
+      useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
+    }
+  })
+
+  it("keeps a live and cued hymn's place when its slide settings are saved", () => {
+    const base = BUILTIN_THEMES[1]
+    const plain = { ...base, id: "song-plain", song: { ...songDesignOf(base), titleSlide: false } }
+    const before = useBroadcastStore.getState()
+    useBroadcastStore.setState({ themes: [plain], songThemeId: plain.id })
+    const stop = startSongFollow()
+    try {
+      // Live on the refrain, the second verse cued.
+      scheduleActions.cueSong(SONG, 1)
+      scheduleActions.commitLive()
+      scheduleActions.cueSong(SONG, 2)
+      expect(useBroadcastStore.getState().program?.song?.label).toBe("Refrain")
+
+      // The Song designer saves a title slide and one line a slide.
+      const split = {
+        ...plain,
+        song: { ...plain.song, titleSlide: true, linesPerSlide: 1 },
+      }
+      useBroadcastStore.setState({ themes: [split] })
+      const st = useScheduleStore.getState()
+      const labels = songSlides(SONG).map((x) => x.label)
+      expect(labels[st.liveSlideIndex]).toBe("Refrain a")
+      expect(labels[st.cuedIndex]).toBe("Verse 2")
+      // Next airs the words after the refrain's first part, not a verse.
+      scheduleActions.liveAdvance(1)
+      expect(useBroadcastStore.getState().program?.song?.label).toBe("Refrain b")
+
+      // And back: the title slide goes, and the part goes back to its section.
+      useBroadcastStore.setState({ themes: [plain] })
+      expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
+      expect(useScheduleStore.getState().cuedIndex).toBe(2)
+    } finally {
+      stop()
       useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
     }
   })
