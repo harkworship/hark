@@ -246,8 +246,11 @@ export function startTranscriptionEvents(): () => void {
 
     on<AudioLevel>("audio_level", (level) => {
       useAudioStore.getState().setLevel(level)
-      // The zero level sent with a lost source isn't audio.
-      if (useAudioStore.getState().sourceLost || micFor === session) return
+      // Only a level this session's own capture measured says its mic works.
+      // The mic check's levels, its closing zero and the zero sent with a
+      // lost source carry no session.
+      if (level.session !== session || useAudioStore.getState().sourceLost) return
+      if (micFor === session) return
       micFor = session
       answerIfReady()
     }),

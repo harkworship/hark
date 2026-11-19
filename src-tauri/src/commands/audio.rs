@@ -104,7 +104,7 @@ pub fn start_mic_check(
                             let level = hark_audio::meter::compute_level(&frame.samples);
                             let _ = app.emit(
                                 EVENT_AUDIO_LEVEL,
-                                AudioLevelPayload { rms: level.rms, peak: level.peak },
+                                AudioLevelPayload { rms: level.rms, peak: level.peak, session: None },
                             );
                         }
                     }
@@ -113,7 +113,7 @@ pub fn start_mic_check(
                 }
             }
             capture.stop();
-            let _ = app.emit(EVENT_AUDIO_LEVEL, AudioLevelPayload { rms: 0.0, peak: 0.0 });
+            let _ = app.emit(EVENT_AUDIO_LEVEL, AudioLevelPayload::SILENT);
         })
         .map(|_| ())
         .map_err(|e| format!("Could not start the mic check: {e}"))

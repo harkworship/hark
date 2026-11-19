@@ -10,6 +10,7 @@ import {
 import { DeviceSelect, MicMeter } from "@/components/settings/microphone-section"
 import { KeyField } from "@/components/settings/keys-section"
 import { Button } from "@/components/ui/button"
+import { keepFocus } from "@/engine/keymap"
 import { setup, speechReady, tourOffer, useSetup } from "@/lib/first-launch"
 import { tour, useTour, useTourBlocked } from "@/lib/tour"
 import { cn } from "@/lib/utils"
@@ -115,7 +116,7 @@ function Step({
   children?: React.ReactNode
 }) {
   return (
-    <li className="grid grid-cols-[32px_minmax(0,1fr)] gap-x-4">
+    <li data-step={n} className="grid grid-cols-[32px_minmax(0,1fr)] gap-x-4">
       <div className="flex flex-col items-center">
         <span
           className={cn(
@@ -152,6 +153,21 @@ function Step({
   )
 }
 
+const NEXT = ["input", "button", "select"]
+  .map((t) => `[data-step="2"] ${t}:not([disabled])`)
+  .join(",")
+
+/**
+ * Keep the mic. Its button goes away, so focus moves on to the speech step
+ * first, while keepFocus can still see the button had it. Without this it
+ * drops to the page, where the next Space is Take.
+ */
+function keepMic(from: HTMLElement) {
+  const next = from.closest("ol")?.querySelector<HTMLElement>(NEXT)
+  if (next) keepFocus(next)
+  setup.keepMic()
+}
+
 /** The chosen mic's name, or the system default's. */
 function useMicName(): string {
   const id = useSettingsStore((s) => s.audioDeviceId)
@@ -176,7 +192,7 @@ function MicStep() {
         <div className="flex flex-col gap-4 rounded-tile bg-control p-5">
           <DeviceSelect id="setup-mic" aria-label="Microphone" />
           <MicMeter />
-          <Button className="w-fit" onClick={() => setup.keepMic()}>
+          <Button className="w-fit" onClick={(e) => keepMic(e.currentTarget)}>
             <CheckIcon />
             Use this mic
           </Button>

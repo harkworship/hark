@@ -3,14 +3,18 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { invoke, starts, handlers, emit, listening } = vi.hoisted(() => {
+const { invoke, starts, handlers, emit, heard, listening, live } = vi.hoisted(() => {
   const handlers = new Map<string, (e: { payload: unknown }) => void>()
   /** A backend event, as the transcription engine hears it. */
   const emit = (event: string, payload: unknown = null) => handlers.get(event)?.({ payload })
+  /** The running transcription session, filled in once the engine is imported. */
+  const live = { session: () => 0 }
+  /** A level the running session's own capture measured. */
+  const heard = () => emit("audio_level", { rms: 0.1, peak: 0.2, session: live.session() })
   /** The speech service connects and the mic sends a level, so Hark is listening. */
   const listening = () => {
     emit("stt_connected")
-    emit("audio_level", { rms: 0.1, peak: 0.2 })
+    heard()
   }
   // What start_transcription answers. By default Hark is listening by the
   // time the command returns. Each test can make it fail or wait.
@@ -23,7 +27,7 @@ const { invoke, starts, handlers, emit, listening } = vi.hoisted(() => {
   const invoke = vi.fn((cmd: string) =>
     cmd === "start_transcription" ? starts.next() : Promise.resolve([]),
   )
-  return { invoke, starts, handlers, emit, listening }
+  return { invoke, starts, handlers, emit, heard, listening, live }
 })
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@tauri-apps/api/event", () => ({
@@ -54,6 +58,8 @@ import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { VerseRenderData } from "@/types"
 import { FirstLaunch } from "./first-launch"
+
+live.session = transcription.session
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
@@ -211,7 +217,7 @@ describe("first launch setup", () => {
     // Connected, but no sound from the mic yet.
     expect(useSettingsStore.getState().setupDone).toBe(false)
     expect(button("Starting…")!.disabled).toBe(true)
-    await act(async () => emit("audio_level", { rms: 0.1, peak: 0.2 }))
+    await act(async () => heard())
     expect(useSettingsStore.getState().setupDone).toBe(true)
     expect(setupCard()).toBeNull()
   })
@@ -313,11 +319,30 @@ describe("first launch setup", () => {
     islandQuiet()
   })
 
+  it("isn't done by a stray level that isn't from the new session's capture", async () => {
+    starts.next = () => {
+      emit("stt_connected")
+      // The mic check closes as listening starts and sends a last zero.
+      emit("audio_level", { rms: 0, peak: 0, session: null })
+      return Promise.resolve(null)
+    }
+    readyOffline()
+    await startListening()
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+    expect(setupCard()).not.toBeNull()
+    // A level from an older session doesn't count either.
+    await act(async () => emit("audio_level", { rms: 0.1, peak: 0.2, session: 0 }))
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+
+    await act(async () => heard())
+    expect(useSettingsStore.getState().setupDone).toBe(true)
+  })
+
   it("isn't done when the Whisper model fails to load after the start returns", async () => {
     starts.next = () => Promise.resolve(null)
     readyOffline()
     await startListening()
-    await act(async () => emit("audio_level", { rms: 0.1, peak: 0.2 }))
+    await act(async () => heard())
     expect(useSettingsStore.getState().setupDone).toBe(false)
     await act(async () => emit("stt_error", "Failed to load Whisper model: bad magic"))
     expect(useSettingsStore.getState().setupDone).toBe(false)
@@ -407,6 +432,37 @@ describe("first launch setup", () => {
         )
       })
       expect(useBroadcastStore.getState().program).toBe(verse)
+    } finally {
+      stop()
+    }
+  })
+
+  it("moves focus on from Use this mic, so the next Space doesn't take", () => {
+    act(() => button("No key? Try speech on this computer")!.click())
+    act(() => button("Choose microphone")!.click())
+    const verse = { reference: "John 3:16", segments: [] }
+    useBroadcastStore.setState({ preview: verse, program: null })
+    const stop = startKeymap()
+    const press = (el: Element, key: string, code = key) =>
+      el.dispatchEvent(new KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true }))
+    try {
+      // Tab to the button, as the keymap sees it, then press it with Space.
+      const use = button("Use this mic")!
+      press(document.activeElement ?? document.body, "Tab")
+      use.focus()
+      use.dispatchEvent(new KeyboardEvent("keyup", { key: "Tab", bubbles: true }))
+      act(() => {
+        press(use, " ", "Space")
+        use.click()
+      })
+      expect(use.isConnected).toBe(false)
+      expect(document.activeElement).toBe(button("Use a key instead"))
+
+      // The next Space presses the focused button, never Take.
+      act(() => {
+        press(document.activeElement!, " ", "Space")
+      })
+      expect(useBroadcastStore.getState().program).toBeNull()
     } finally {
       stop()
     }

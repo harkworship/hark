@@ -362,7 +362,7 @@ pub async fn start_transcription(
                             // Zero the level meter so the UI shows the gap.
                             let _ = fan_app.emit(
                                 EVENT_AUDIO_LEVEL,
-                                AudioLevelPayload { rms: 0.0, peak: 0.0 },
+                                AudioLevelPayload::SILENT,
                             );
                         }
                         std::thread::sleep(Duration::from_millis(750));
@@ -395,7 +395,7 @@ pub async fn start_transcription(
                             let _ = fan_app.emit(EVENT_AUDIO_SOURCE_LOST, ());
                             let _ = fan_app.emit(
                                 EVENT_AUDIO_LEVEL,
-                                AudioLevelPayload { rms: 0.0, peak: 0.0 },
+                                AudioLevelPayload::SILENT,
                             );
                             announced_lost = true;
                         }
@@ -415,6 +415,7 @@ pub async fn start_transcription(
                                     AudioLevelPayload {
                                         rms: level.rms,
                                         peak: level.peak,
+                                        session: Some(session),
                                     },
                                 );
                             }
