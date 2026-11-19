@@ -14,6 +14,8 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 
 import { invoke } from "@tauri-apps/api/core"
 import { island } from "@/engine/island"
+import { startKeymap } from "@/engine/keymap"
+import { outputs } from "@/engine/outputs"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -73,6 +75,33 @@ describe("the Screens button", () => {
     act(() => island.setScreenLost(null))
     expect(screens().title).toBe("Screens")
     expect(screens().querySelector(".text-warning")).toBeNull()
+  })
+})
+
+describe("Retry on the room stays hidden notice", () => {
+  it("moves focus to Screens when no Program panel is on the desk", async () => {
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      cmd === "set_live_output" ? Promise.reject(new Error("refused")) : Promise.resolve(null),
+    )
+    const stop = startKeymap()
+    const press = (el: Element, key: string, code = key) =>
+      el.dispatchEvent(new KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true }))
+    try {
+      await act(() => outputs.toggle("live"))
+      const retry = [...host.querySelectorAll("button")].find((b) => b.textContent === "Retry")!
+      press(document.activeElement ?? document.body, "Tab")
+      retry.focus()
+      retry.dispatchEvent(new KeyboardEvent("keyup", { key: "Tab", bubbles: true }))
+      await act(async () => {
+        press(retry, " ", "Space")
+        retry.click()
+      })
+      expect(retry.isConnected).toBe(false)
+      expect(document.activeElement).toBe(screens())
+    } finally {
+      stop()
+      vi.mocked(invoke).mockImplementation(() => Promise.resolve(null))
+    }
   })
 })
 

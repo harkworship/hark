@@ -21,6 +21,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   }),
 }))
 
+import { MotionGlobalConfig } from "motion"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import type { MediaItem } from "@/types/media"
 import type { Slide } from "@/types"
@@ -48,6 +49,15 @@ const push = (payload: Record<string, unknown>) =>
       payload: { theme: BUILTIN_THEMES[0], verse: null, transition: crossfade, ...payload },
     }),
   )
+
+/**
+ * Put a frame up with nothing going out, as one on air for a while is. A cut
+ * does that here, since transitions don't finish in jsdom.
+ */
+const settle = (payload: Record<string, unknown>) => {
+  push({ ...payload, cut: 0 })
+  emitted.length = 0
+}
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
@@ -114,6 +124,63 @@ describe("the room window", () => {
   })
 })
 
+describe("a cut to the frame a push without a cut just brought", () => {
+  const fade = { ...crossfade, type: "fade" }
+
+  it("drops the crossfade's old frame before it answers", () => {
+    push({ media: image("old"), backgroundKey: "old" })
+    // The room is hidden. A Take crossfades, and the old frame is still going out.
+    push({ media: image("new"), backgroundKey: "new" })
+    expect(images()).toEqual(["old.png", "new.png"])
+
+    // Show sends the same frame as a cut.
+    push({ media: image("new"), backgroundKey: "new", cut: 13 })
+    expect(emitted).toEqual([{ event: "live-output-applied", payload: 13, images: ["new.png"] }])
+    expect(images()).toEqual(["new.png"])
+  })
+
+  it("puts up the new frame before it answers when a fade still waits on the old one", () => {
+    settle({ media: image("old"), backgroundKey: "old", transition: fade })
+    push({ media: image("new"), backgroundKey: "new", transition: fade })
+    // A fade lets the old frame out before the new one comes in.
+    expect(images()).toEqual(["old.png"])
+
+    push({ media: image("new"), backgroundKey: "new", transition: fade, cut: 14 })
+    expect(emitted).toEqual([{ event: "live-output-applied", payload: 14, images: ["new.png"] }])
+    expect(images()).toEqual(["new.png"])
+  })
+
+  it("drops an old foreground still going out over the same background", () => {
+    const verse = (text: string) => ({ reference: text, segments: [{ verse: 1, text }] })
+    push({ verse: verse("old"), backgroundKey: "bg", foregroundKey: "old" })
+    push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new" })
+    expect(document.querySelectorAll("canvas")).toHaveLength(4)
+
+    push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new", cut: 15 })
+    // The NDI canvas, the background and the new foreground.
+    expect(document.querySelectorAll("canvas")).toHaveLength(3)
+    expect(emitted).toEqual([{ event: "live-output-applied", payload: 15, images: [] }])
+  })
+
+  it("keeps the frame mounted once the old one is gone", async () => {
+    // Transitions don't run in jsdom unless motion skips them.
+    MotionGlobalConfig.skipAnimations = true
+    try {
+      push({ media: image("old"), backgroundKey: "old" })
+      push({ media: image("new"), backgroundKey: "new" })
+      await act(() => new Promise((r) => setTimeout(r, 50)))
+      expect(images()).toEqual(["new.png"])
+      const before = document.querySelector("img")
+
+      push({ media: image("new"), backgroundKey: "new", cut: 16 })
+      expect(document.querySelector("img")).toBe(before)
+      expect(emitted).toEqual([{ event: "live-output-applied", payload: 16, images: ["new.png"] }])
+    } finally {
+      MotionGlobalConfig.skipAnimations = false
+    }
+  })
+})
+
 describe("a cut while a video is on air", () => {
   const video = (name: string): MediaItem => ({ ...image(name), kind: "video", src: `${name}.mp4` })
   const videoEl = () => document.querySelector("video")
@@ -123,7 +190,7 @@ describe("a cut while a video is on air", () => {
   })
 
   it("keeps the video playing when the cut brings the same frame", () => {
-    push({ media: video("intro"), backgroundKey: "intro" })
+    settle({ media: video("intro"), backgroundKey: "intro" })
     const before = videoEl()
     expect(before).not.toBeNull()
 
@@ -185,7 +252,7 @@ describe("a cut on a slide over a video background", () => {
   })
 
   it("keeps the background video when the cut brings the same frame", () => {
-    push({ slide: slide("one"), backgroundKey: "loop", foregroundKey: "one" })
+    settle({ slide: slide("one"), backgroundKey: "loop", foregroundKey: "one" })
     const before = videoEl()
     expect(before).not.toBeNull()
 

@@ -23,6 +23,8 @@ interface TransitionCompositorProps {
   transition: TransitionSpec
   /** Seconds to delay the enter animation so the background can lead. */
   enterDelaySeconds?: number
+  /** Called once every frame going out has gone. */
+  onExitComplete?: () => void
   children: ReactNode
 }
 
@@ -41,6 +43,7 @@ export function TransitionCompositor({
   contentKey,
   transition,
   enterDelaySeconds = 0,
+  onExitComplete,
   children,
 }: TransitionCompositorProps) {
   const reduce = useReducedMotion()
@@ -62,7 +65,11 @@ export function TransitionCompositor({
   }
 
   return (
-    <AnimatePresence mode={animatePresenceMode(spec)} initial={false}>
+    <AnimatePresence
+      mode={animatePresenceMode(spec)}
+      initial={false}
+      onExitComplete={onExitComplete}
+    >
       <motion.div
         key={contentKey}
         variants={variants}
@@ -78,6 +85,9 @@ export function TransitionCompositor({
   )
 }
 
+/** A layer of {@link LayeredTransition}. */
+export type Layer = "background" | "foreground"
+
 /**
  * Stacks a background layer and an optional foreground layer, following
  * EasyWorship's model. The foreground enters late so the background settles
@@ -90,17 +100,24 @@ export function LayeredTransition({
   background,
   foregroundKey,
   foreground,
+  onExitComplete,
 }: {
   transition: TransitionSpec
   backgroundKey: string
   background: ReactNode
   foregroundKey?: string | null
   foreground?: ReactNode
+  /** Called when the frames going out of one layer have all gone. */
+  onExitComplete?: (layer: Layer) => void
 }) {
   const fgDelay = transitionDurationSeconds(transition) * FOREGROUND_DELAY_RATIO
   return (
     <>
-      <TransitionCompositor contentKey={backgroundKey} transition={transition}>
+      <TransitionCompositor
+        contentKey={backgroundKey}
+        transition={transition}
+        onExitComplete={() => onExitComplete?.("background")}
+      >
         {background}
       </TransitionCompositor>
       {foreground != null && foregroundKey != null && (
@@ -108,6 +125,7 @@ export function LayeredTransition({
           contentKey={foregroundKey}
           transition={transition}
           enterDelaySeconds={fgDelay}
+          onExitComplete={() => onExitComplete?.("foreground")}
         >
           {foreground}
         </TransitionCompositor>

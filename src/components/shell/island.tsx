@@ -201,7 +201,8 @@ function NoticeSlot() {
         <Button
           variant="secondary"
           size="sm"
-          onClick={() => {
+          onClick={(e) => {
+            handOffFocus(e.currentTarget, notice.action?.focus)
             island.clearNotice(notice.id)
             notice.action?.run()
           }}
@@ -221,6 +222,18 @@ function NoticeSlot() {
       )}
     </span>
   )
+}
+
+/**
+ * A notice's button goes with the notice. If it has focus, move focus to the
+ * first control `to` names, so it does not drop to the page.
+ */
+function handOffFocus(from: HTMLElement, to: string[] = []) {
+  if (document.activeElement !== from) return
+  for (const selector of to) {
+    const control = document.querySelector<HTMLElement>(selector)
+    if (control) return keepFocus(control, from)
+  }
 }
 
 /** What a schedule item is called on the air pill. */
@@ -285,6 +298,8 @@ function LostPill({
  * On air with what, off air, or blank with something held to come back.
  * After this window reloads, Program is empty while the room screen can still
  * show the frame it had. That is not off air, so the pill says so in amber.
+ * It says so only for that kept frame. Once the backend has taken a push
+ * since, the pill follows Program.
  */
 function AirPill() {
   const air = useBroadcastStore((s) =>
@@ -297,7 +312,7 @@ function AirPill() {
     return verse?.reference ?? media?.name ?? null
   })
   const liveTitle = useScheduleStore((s) => itemLabel(s.liveItem))
-  const retained = useOutputStore(roomShowsRetained)
+  const retained = useOutputStore((s) => roomShowsRetained(s) && s.retainedKept)
   const what = label ?? liveTitle
 
   if (air === "off" && retained) {

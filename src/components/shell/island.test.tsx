@@ -16,14 +16,16 @@ vi.mock("@/engine/screen-watch", async (actual) => ({
 }))
 
 import { invoke } from "@tauri-apps/api/core"
+import { listen } from "@tauri-apps/api/event"
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
-import { startOutputEvents } from "@/engine/outputs"
+import { outputs, startOutputEvents } from "@/engine/outputs"
 import { useOutputStore } from "@/stores/output-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
 import type { VerseRenderData } from "@/types"
+import { ProgramPanel } from "@/components/panels/program-panel"
 import { Island } from "./island"
 
 declare global {
@@ -106,6 +108,37 @@ describe("Island", () => {
       expect(host.textContent).toContain("On airPsalm 23:1")
     } finally {
       stop()
+      vi.mocked(invoke).mockImplementation(() => Promise.resolve(null))
+      useOutputStore.setState({ outputOpen: false, retainedOnAir: false })
+    }
+  })
+
+  it("says off air when Program is cleared while the room still holds a frame Hark sent", async () => {
+    const heard = new Map<string, (e: { payload: unknown }) => void>()
+    vi.mocked(listen).mockImplementation((event, handler) => {
+      heard.set(event, handler as (e: { payload: unknown }) => void)
+      return Promise.resolve(() => {})
+    })
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      Promise.resolve(cmd === "live_output_is_open" ? true : null),
+    )
+    const stop = startOutputEvents()
+    try {
+      await act(async () => {})
+      // A verse went to the room, and the backend took it.
+      act(() => useBroadcastStore.setState({ program: verse("John 3:16") }))
+      act(() => heard.get("live-output-changed")!({ payload: { verse: verse("John 3:16") } }))
+      expect(host.textContent).toContain("On airJohn 3:16")
+
+      // Program is cleared. Until the backend takes the empty frame, or if it
+      // refuses it, it still holds the verse. Hark didn't reload, so it is off air.
+      act(() => useBroadcastStore.setState({ program: null }))
+      expect(useOutputStore.getState()).toMatchObject({ outputOpen: true, retainedOnAir: true })
+      expect(host.textContent).toContain("Off air")
+      expect(host.textContent).not.toContain("Still on room screen")
+    } finally {
+      stop()
+      vi.mocked(listen).mockImplementation(() => Promise.resolve(() => {}))
       vi.mocked(invoke).mockImplementation(() => Promise.resolve(null))
       useOutputStore.setState({ outputOpen: false, retainedOnAir: false })
     }
@@ -313,6 +346,54 @@ describe("Island", () => {
       expect(useBroadcastStore.getState().program).toBeNull()
     } finally {
       stop()
+    }
+  })
+
+  it("moves focus to the room's Show control when Retry is pressed by keyboard", async () => {
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+    // The backend refuses the frame, so the room stays hidden.
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      cmd === "set_live_output" ? Promise.reject(new Error("refused")) : Promise.resolve(null),
+    )
+    const panelHost = document.body.appendChild(document.createElement("div"))
+    const panel = createRoot(panelHost)
+    act(() => panel.render(<ProgramPanel />))
+    useBroadcastStore.setState({ preview: verse("John 3:16") })
+    const stop = startKeymap()
+    const press = (el: Element, key: string, code = key) =>
+      el.dispatchEvent(new KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true }))
+    try {
+      await act(() => outputs.toggle("live"))
+      expect(host.textContent).toContain("The room screen stays hidden")
+
+      // Tab to Retry, as the keymap sees it, then press it with Space.
+      const retry = button("Retry")!
+      press(document.activeElement ?? document.body, "Tab")
+      retry.focus()
+      retry.dispatchEvent(new KeyboardEvent("keyup", { key: "Tab", bubbles: true }))
+      await act(async () => {
+        press(retry, " ", "Space")
+        retry.click()
+      })
+      expect(retry.isConnected).toBe(false)
+      expect(document.activeElement).toBe(
+        [...panelHost.querySelectorAll("button")].find((b) => b.title === "Show output"),
+      )
+
+      // The next Space presses that control, never Take.
+      act(() => {
+        press(document.activeElement!, " ", "Space")
+      })
+      expect(useBroadcastStore.getState().program).toBeNull()
+    } finally {
+      stop()
+      act(() => panel.unmount())
+      panelHost.remove()
+      vi.mocked(invoke).mockImplementation(() => Promise.resolve(null))
     }
   })
 

@@ -56,6 +56,11 @@ interface OutputState {
   /** What that frame shows, said as the on-air pill says it, or null. */
   retainedTitle: string | null
   /**
+   * That frame is the one the backend kept from before this window loaded.
+   * False once the backend has taken any push since.
+   */
+  retainedKept: boolean
+  /**
    * The operator picked the screen's display, in this run or an earlier one.
    * Only a picked choice is saved. Until then the screen watch may keep the
    * choice in step for this run, but the next start picks a secondary screen
@@ -79,6 +84,7 @@ export const useOutputStore = create<OutputState>((set) => ({
   shownAs: { live: SHOWN_AS_ASKED, stage: SHOWN_AS_ASKED },
   retainedOnAir: false,
   retainedTitle: null,
+  retainedKept: true,
   picked: { live: false, stage: false },
   setMonitorIndex: (monitorIndex) => set({ monitorIndex }),
   setOutputOpen: (outputOpen) => set({ outputOpen }),

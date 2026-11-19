@@ -1,4 +1,4 @@
-import { island, type NoticeTone } from "./island"
+import { island, type NoticeAction, type NoticeTone } from "./island"
 
 /**
  * Every operator-facing message goes through here and shows in the island.
@@ -11,7 +11,7 @@ export interface NotifyOptions {
   /** Messages with the same id replace each other. */
   id?: string
   /** Optional action button. */
-  action?: { label: string; run: () => void }
+  action?: NoticeAction
   /** How long it stays up, when the usual time for its tone is too short. */
   ms?: number
 }

@@ -115,6 +115,7 @@ export function ProgramPanel() {
             size="sm"
             className="h-7 gap-1.5 text-xs"
             title={outputOpen ? "Hide output" : "Show output"}
+            data-room-show
             onClick={() => void outputs.toggle("live")}
           >
             {outputOpen ? (

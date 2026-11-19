@@ -30,12 +30,24 @@ export interface Heard {
 
 export type NoticeTone = "info" | "success" | "warn" | "error" | "busy"
 
+/** A notice's button. The notice goes when it is pressed. */
+export interface NoticeAction {
+  label: string
+  run: () => void
+  /**
+   * Selectors for the control that takes focus from the button as it goes,
+   * first match wins. Without one, focus would drop to the page, where the
+   * next Space is Take.
+   */
+  focus?: string[]
+}
+
 export interface Notice {
   id: string
   tone: NoticeTone
   title: string
   detail?: string
-  action?: { label: string; run: () => void }
+  action?: NoticeAction
   /** How long it stays up, when not the usual time for its tone. */
   ms?: number
 }

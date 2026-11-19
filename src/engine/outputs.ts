@@ -96,7 +96,12 @@ function sayStillHidden() {
   notify.warn("The room screen stays hidden", {
     id: "room-still-hidden",
     detail: "The room window didn't confirm it has what is on screen now, so Hark didn't show it.",
-    action: { label: "Retry", run: () => void (isOpen("live") || toggle("live")) },
+    action: {
+      label: "Retry",
+      run: () => void (isOpen("live") || toggle("live")),
+      // The room's Show control, or Screens when no Program panel is on the desk.
+      focus: ["[data-room-show]", '[data-tour="screens"]'],
+    },
   })
 }
 
@@ -329,9 +334,14 @@ export function startOutputEvents(): () => void {
   // The backend keeps the live frame across a reload of this window, so the
   // room can show something while Program here is still empty.
   held = { keys: frameKeys(undefined, null), kept: true }
+  useOutputStore.setState({ retainedKept: true })
   const unfollow = followState<Frame>("live-output-changed", "get_live_output", (p, changed) => {
     held = { keys: frameKeys(p?.backgroundKey, p?.foregroundKey), kept: held.kept && !changed }
-    useOutputStore.setState({ retainedOnAir: hasContent(p), retainedTitle: titleOf(p) })
+    useOutputStore.setState({
+      retainedOnAir: hasContent(p),
+      retainedTitle: titleOf(p),
+      retainedKept: held.kept,
+    })
   })
   return () => {
     off()
