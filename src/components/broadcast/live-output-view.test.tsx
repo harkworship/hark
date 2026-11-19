@@ -18,7 +18,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
-import { MEDIA_STARTED } from "@/lib/screens"
+import { MEDIA_ENDED, MEDIA_STARTED } from "@/lib/screens"
 import { LiveOutputView } from "./live-output-view"
 import type { MediaItem } from "@/types"
 
@@ -87,5 +87,24 @@ describe("live output media", () => {
     await push({ ...clip, src: "asset://other.mp4" }, 8)
     playing()
     expect(emit).toHaveBeenLastCalledWith(MEDIA_STARTED, { id: "v1", take: 8, at: 0 })
+  })
+
+  it("waits for a seek to land before telling the main window a take started", async () => {
+    await push(clip, 3)
+    const v = document.querySelector("video")!
+    Object.defineProperty(v, "seeking", { value: true, configurable: true })
+    playing()
+    expect(emit.mock.calls.filter(([event]) => event === MEDIA_STARTED)).toEqual([])
+    Object.defineProperty(v, "seeking", { value: false, configurable: true })
+    playing()
+    expect(emit).toHaveBeenLastCalledWith(MEDIA_STARTED, { id: "v1", take: 3, at: 0 })
+  })
+
+  it("tells the main window when a clip plays to its own end", async () => {
+    await push(clip, 4)
+    await act(async () => {
+      document.querySelector("video")!.dispatchEvent(new Event("ended"))
+    })
+    expect(emit).toHaveBeenLastCalledWith(MEDIA_ENDED, { id: "v1", take: 4 })
   })
 })

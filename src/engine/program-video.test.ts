@@ -206,6 +206,16 @@ describe("program video", () => {
       expect(advance).toHaveBeenCalledTimes(1)
     })
 
+    it("stops waiting for the output's end after a seek back", () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+      outputStarted()
+      el().dispatchEvent(new Event("ended"))
+      el().dispatchEvent(new Event("seeking"))
+      vi.advanceTimersByTime(20_000)
+      expect(advance).not.toHaveBeenCalled()
+    })
+
     it("runs the end behavior at once when the output closes while it waits", () => {
       const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
