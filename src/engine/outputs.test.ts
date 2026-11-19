@@ -58,6 +58,16 @@ const laptop = {
 }
 
 describe("output visibility", () => {
+  it("counts the room's frame as kept from before a load each time the events start", async () => {
+    let stop = startOutputEvents()
+    handlers.get("live-output-changed")!({ payload: { backgroundKey: "sent" } })
+    expect(useOutputStore.getState().retainedKept).toBe(false)
+    stop()
+    stop = startOutputEvents()
+    expect(useOutputStore.getState().retainedKept).toBe(true)
+    stop()
+  })
+
   it("follows the backend's answer when nothing changed meanwhile", async () => {
     const stop = startOutputEvents()
     replies.get("live_output_is_open")!(true)

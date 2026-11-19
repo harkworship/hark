@@ -362,6 +362,9 @@ describe("Island", () => {
     const panelHost = document.body.appendChild(document.createElement("div"))
     const panel = createRoot(panelHost)
     act(() => panel.render(<ProgramPanel />))
+    // Screens is on the desk too. The Program panel's control is nearer the room, so it wins.
+    const screens = panelHost.appendChild(document.createElement("button"))
+    screens.dataset.tour = "screens"
     useBroadcastStore.setState({ preview: verse("John 3:16") })
     const stop = startKeymap()
     const press = (el: Element, key: string, code = key) =>
@@ -389,6 +392,13 @@ describe("Island", () => {
         press(document.activeElement!, " ", "Space")
       })
       expect(useBroadcastStore.getState().program).toBeNull()
+
+      // A mouse press on Retry leaves focus where it was.
+      await act(() => outputs.toggle("live"))
+      const other = panelHost.appendChild(document.createElement("button"))
+      other.focus()
+      await act(async () => button("Retry")!.click())
+      expect(document.activeElement).toBe(other)
     } finally {
       stop()
       act(() => panel.unmount())

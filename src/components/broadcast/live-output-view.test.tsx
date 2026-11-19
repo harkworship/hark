@@ -152,7 +152,7 @@ describe("a cut to the frame a push without a cut just brought", () => {
 
   it("drops an old foreground still going out over the same background", () => {
     const verse = (text: string) => ({ reference: text, segments: [{ verse: 1, text }] })
-    push({ verse: verse("old"), backgroundKey: "bg", foregroundKey: "old" })
+    settle({ verse: verse("old"), backgroundKey: "bg", foregroundKey: "old" })
     push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new" })
     expect(document.querySelectorAll("canvas")).toHaveLength(4)
 
@@ -160,6 +160,63 @@ describe("a cut to the frame a push without a cut just brought", () => {
     // The NDI canvas, the background and the new foreground.
     expect(document.querySelectorAll("canvas")).toHaveLength(3)
     expect(emitted).toEqual([{ event: "live-output-applied", payload: 15, images: [] }])
+  })
+
+  const verse = (text: string) => ({ reference: text, segments: [{ verse: 1, text }] })
+  const canvases = () => [...document.querySelectorAll("canvas")]
+
+  it("still drops an old foreground after the new one is pushed again", () => {
+    settle({ verse: verse("old"), backgroundKey: "bg", foregroundKey: "old" })
+    push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new" })
+    // The same frame again, say for a theme tweak. The old one is still going out.
+    push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new" })
+    push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new", cut: 17 })
+    expect(canvases()).toHaveLength(3)
+  })
+
+  it("keeps the frame for a cut after the frame up is pushed again", () => {
+    settle({ verse: verse("one"), backgroundKey: "bg", foregroundKey: "one" })
+    const [, back, front] = canvases()
+    push({ verse: verse("one"), backgroundKey: "bg", foregroundKey: "one" })
+    push({ verse: verse("one"), backgroundKey: "bg", foregroundKey: "one", cut: 18 })
+    const [, backNow, frontNow] = canvases()
+    expect(backNow).toBe(back)
+    expect(frontNow).toBe(front)
+  })
+
+  it("keeps the background for a cut once the foreground going out has unmounted", () => {
+    settle({ verse: verse("old"), backgroundKey: "bg", foregroundKey: "old" })
+    const back = canvases()[1]
+    push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new" })
+    // The foreground goes away, the one going out with it.
+    push({ verse: verse("new"), backgroundKey: "bg" })
+    push({ verse: verse("new"), backgroundKey: "bg", cut: 19 })
+    expect(canvases()[1]).toBe(back)
+    expect(canvases()).toHaveLength(2)
+  })
+
+  it("forgets what was going out once a cut has put a frame up alone", () => {
+    push({ media: image("old"), backgroundKey: "old" })
+    push({ media: image("new"), backgroundKey: "new" })
+    push({ media: image("next"), backgroundKey: "next", cut: 20 })
+    const before = document.querySelector("img")
+    push({ media: image("next"), backgroundKey: "next", cut: 21 })
+    expect(document.querySelector("img")).toBe(before)
+  })
+
+  it("keeps the frame once the old foreground is gone", async () => {
+    MotionGlobalConfig.skipAnimations = true
+    try {
+      settle({ verse: verse("old"), backgroundKey: "bg", foregroundKey: "old" })
+      push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new" })
+      await act(() => new Promise((r) => setTimeout(r, 50)))
+      const before = canvases()
+      expect(before).toHaveLength(3)
+      push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new", cut: 22 })
+      expect(canvases().every((c, i) => c === before[i])).toBe(true)
+    } finally {
+      MotionGlobalConfig.skipAnimations = false
+    }
   })
 
   it("keeps the frame mounted once the old one is gone", async () => {
