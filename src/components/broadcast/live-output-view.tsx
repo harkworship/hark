@@ -42,6 +42,11 @@ interface LivePayload {
   cut?: number
 }
 
+/** The keys `LayeredTransition` gets for a payload, as one string. */
+function frameKeys(p: LivePayload | null): string {
+  return JSON.stringify([p?.backgroundKey ?? "__black__", p?.foregroundKey ?? null])
+}
+
 /** True when the verse canvas is live. NDI captures nothing else. */
 function isVerseLive(p: LivePayload | null): boolean {
   return !!p?.theme && !!p.verse && !p.slide && !p.media && !p.countdown
@@ -97,12 +102,16 @@ export function LiveOutputView() {
 
   const apply = useCallback(
     (p: LivePayload | null) => {
+      const held = payloadRef.current
       payloadRef.current = p
       const cut = p?.cut
       if (cut !== undefined) {
+        // A cut to the frame already held keeps it mounted, so a video on air
+        // plays on rather than restart from its in-point.
+        const same = frameKeys(held) === frameKeys(p)
         flushSync(() => {
           setPayload(p)
-          setCuts((n) => n + 1)
+          if (!same) setCuts((n) => n + 1)
         })
         void emit(FRAME_APPLIED, cut).catch(() => {})
       } else {

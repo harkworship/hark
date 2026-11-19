@@ -146,6 +146,29 @@ describe("screen watch", () => {
     })
   })
 
+  it("names the room's kept frame on both cards when it arrives after the loss", async () => {
+    // After a reload, Program here is empty and the backend's frame isn't in yet.
+    const TV = display("Samsung TV", 3840)
+    monitors.list = [LAPTOP, PROJECTOR, TV]
+    useBroadcastStore.setState({ program: null })
+    useOutputStore.setState({
+      stageMonitorIndex: 2,
+      retainedOnAir: false,
+      retainedTitle: null,
+    })
+    useOutputStore.setState({ outputOpen: true, stageOpen: true })
+    await vi.advanceTimersByTimeAsync(0)
+    monitors.list = [LAPTOP]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(island.get().screenLost?.screens.map((l) => l.onScreen)).toEqual([null, null])
+
+    useOutputStore.setState({ retainedOnAir: true, retainedTitle: "John 3:16" })
+    expect(island.get().screenLost?.screens.map((l) => [l.screen, l.onScreen])).toEqual([
+      ["live", "John 3:16"],
+      ["stage", "John 3:16"],
+    ])
+  })
+
   it("tells two displays with the same name apart", async () => {
     // Two of the same TV. The room screen is on the second one.
     const tvA = display("LG TV", 1920)

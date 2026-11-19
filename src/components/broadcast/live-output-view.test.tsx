@@ -99,3 +99,32 @@ describe("the room window", () => {
     expect(images()).toContain("old.png")
   })
 })
+
+describe("a cut while a video is on air", () => {
+  const video = (name: string): MediaItem => ({ ...image(name), kind: "video", src: `${name}.mp4` })
+  const videoEl = () => document.querySelector("video")
+  beforeEach(() => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue()
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
+  })
+
+  it("keeps the video playing when the cut brings the same frame", () => {
+    push({ media: video("intro"), backgroundKey: "intro" })
+    const before = videoEl()
+    expect(before).not.toBeNull()
+
+    push({ media: video("intro"), backgroundKey: "intro", cut: 9 })
+    expect(videoEl()).toBe(before)
+    expect(emitted).toEqual([{ event: "live-output-applied", payload: 9, images: [] }])
+  })
+
+  it("replaces the video when the cut brings a different frame", () => {
+    push({ media: video("intro"), backgroundKey: "intro" })
+    const before = videoEl()
+
+    push({ media: video("next"), backgroundKey: "next", cut: 10 })
+    expect(document.querySelectorAll("video")).toHaveLength(1)
+    expect(videoEl()).not.toBe(before)
+    expect(videoEl()?.getAttribute("src")).toBe("next.mp4")
+  })
+})

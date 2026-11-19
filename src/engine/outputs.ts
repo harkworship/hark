@@ -242,23 +242,41 @@ function refresh() {
   }
 }
 
+/**
+ * The show a Show press started, per screen, until it ends. A room show can
+ * wait up to `APPLY_WAIT_MS` with the screen still closed, so a second press
+ * then must not start another show.
+ */
+const showing: Record<Screen, Promise<void> | null> = { live: null, stage: null }
+
+function toggle(screen: Screen): Promise<void> {
+  const open = isOpen(screen)
+  if (!open && showing[screen]) return showing[screen]
+  const run = (open ? hide(screen) : show(screen).then((p) => sayFallback(screen, p))).catch(
+    (e: unknown) => {
+      notify.error(
+        screen === "live" ? "Could not change the output" : "Could not change the stage display",
+        {
+          detail: String(e),
+        },
+      )
+      refresh()
+    },
+  )
+  if (open) return run
+  const pending = run.finally(() => {
+    if (showing[screen] === pending) showing[screen] = null
+  })
+  showing[screen] = pending
+  return pending
+}
+
 export const outputs = {
   show,
   hide,
   refresh,
   follow,
-  toggle: (screen: Screen) =>
-    (isOpen(screen) ? hide(screen) : show(screen).then((p) => sayFallback(screen, p))).catch(
-      (e: unknown) => {
-        notify.error(
-          screen === "live" ? "Could not change the output" : "Could not change the stage display",
-          {
-            detail: String(e),
-          },
-        )
-        refresh()
-      },
-    ),
+  toggle,
 }
 
 export function startOutputEvents(): () => void {

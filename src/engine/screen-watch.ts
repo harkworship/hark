@@ -584,14 +584,15 @@ export function startScreenWatch(): () => void {
     }
     if (s.outputOpen !== prev.outputOpen || s.stageOpen !== prev.stageOpen) follow()
     // After a reload, the room's kept frame can arrive after the watch saw
-    // the loss. It was on screen then too.
+    // a loss. It was on screen then too, on the room and the stage alike.
     if (s.retainedTitle !== prev.retainedTitle && !isOnAir(useBroadcastStore.getState())) {
       const title = keptTitle()
-      const w = watched.live
-      if (title && w?.lost && w.onScreen === null) {
-        w.onScreen = title
-        publish()
-      }
+      const late = SCREENS.flatMap((screen) => {
+        const w = watched[screen]
+        return title && w?.lost && w.onScreen === null ? [w] : []
+      })
+      for (const w of late) w.onScreen = title
+      if (late.length) publish()
     }
   })
   watcher = {

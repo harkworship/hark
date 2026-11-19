@@ -207,3 +207,28 @@ describe("showing a hidden room window", () => {
     }
   })
 })
+
+describe("pressing Show again while a show is out", () => {
+  it("starts no second show, and a later press works again", async () => {
+    const first = outputs.toggle("live")
+    const second = outputs.toggle("live")
+    await flush()
+    replies.get("set_live_output")!(undefined)
+    await flush()
+    expect(asked.map((a) => a.cmd)).toEqual(["set_live_output", "show_live_output"])
+    replies.get("show_live_output")!({ chosen: true, display: laptop, index: 0, on: laptop })
+    await Promise.all([first, second])
+    expect(asked.map((a) => a.cmd)).toEqual(["set_live_output", "show_live_output"])
+    expect(useOutputStore.getState().outputOpen).toBe(true)
+
+    // Once it ends, a press after the screen was hidden shows it again.
+    useOutputStore.setState({ outputOpen: false })
+    void outputs.toggle("live")
+    await flush()
+    expect(asked.map((a) => a.cmd)).toEqual([
+      "set_live_output",
+      "show_live_output",
+      "set_live_output",
+    ])
+  })
+})
