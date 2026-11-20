@@ -573,6 +573,38 @@ describe("Bible picker", () => {
       }
     })
 
+    describe("keeps the frozen grid's cursor when the letters typed only change case or spacing", () => {
+      for (const [n, typed] of ["COR", "cor "].entries()) {
+        it(JSON.stringify(typed), async () => {
+          const release = slowBible(114 + n, (b) => b)
+          await open("cor")
+          await press("ArrowRight")
+          await act(async () => useBibleStore.setState({ activeTranslationId: 114 + n }))
+          await type(typed)
+          expect(tileText(true)).toEqual(["2 Corinthians"])
+          await press("Enter")
+          release()
+          await settle()
+          expect(field().value).toBe("2 Corinthians ")
+        })
+      }
+    })
+
+    it("opens chapter 1 when the frozen grid is another book's chapters", async () => {
+      const release = slowBible(116, (b) => b)
+      await open("John ")
+      for (let i = 0; i < 4; i++) await press("ArrowRight")
+      expect(tileText(true)).toEqual(["5"])
+      await act(async () => useBibleStore.setState({ activeTranslationId: 116 }))
+      await type("Genesis ")
+      // John's chapters from before the switch are still up, with chapter 5 under the cursor.
+      expect(tileText(true)).toEqual(["5"])
+      await press("Enter")
+      release()
+      await settle()
+      expect(field().value).toBe("Genesis 1")
+    })
+
     it("opens chapter 1 when the frozen grid is not the typed book's chapters", async () => {
       const release = slowBible(113, (b) => b)
       await open("Genesis ")
