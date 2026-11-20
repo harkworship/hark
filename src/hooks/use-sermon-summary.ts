@@ -21,18 +21,30 @@ function wordsHeard(
   return cachedWords
 }
 
-/** Words in this sermon's final transcript. Renders on every final segment, so keep it in a small component. */
+/**
+ * Words in this sermon's final transcript, or the words at the stop while
+ * Sermon off has stopped it. Renders on every final segment, so keep it in a
+ * small component.
+ */
 export function useWordsHeard(): number {
   const first = useSermonSummaryStore((s) => s.firstSegment)
   const skipped = useSermonSummaryStore((s) => s.skipped)
-  return useTranscriptStore((s) => wordsHeard(s.segments, first, skipped))
+  const atStop = useSermonSummaryStore((s) => s.wordsAtStop)
+  const live = useTranscriptStore((s) =>
+    atStop === null ? wordsHeard(s.segments, first, skipped) : 0,
+  )
+  return atStop ?? live
 }
 
 /** Whether any of this sermon's words are heard yet. Renders only when that changes. */
 export function useHeardAny(): boolean {
   const first = useSermonSummaryStore((s) => s.firstSegment)
   const skipped = useSermonSummaryStore((s) => s.skipped)
-  return useTranscriptStore((s) => wordsHeard(s.segments, first, skipped) > 0)
+  const atStop = useSermonSummaryStore((s) => s.wordsAtStop)
+  const live = useTranscriptStore((s) =>
+    atStop === null ? wordsHeard(s.segments, first, skipped) > 0 : false,
+  )
+  return atStop === null ? live : atStop > 0
 }
 
 /** Sermon summary state for components. The refresh loop lives in the engine. */

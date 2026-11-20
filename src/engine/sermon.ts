@@ -59,8 +59,9 @@ interface Ended {
   /** performance.now() at the stop, to tell a restart of the same sermon from a new one. */
   stoppedAt: number
   /**
-   * The transcript's length when Sermon off stopped it, null for a mic stop.
-   * Segments after it, until the same sermon carries on, are not part of it.
+   * The transcript's length when Sermon went off at or after the stop, null
+   * while Sermon is still on. Segments after it, until the same sermon
+   * carries on, are not part of it.
    */
   offFrom: number | null
   /**
@@ -119,6 +120,8 @@ async function summarize(force: boolean): Promise<void> {
         .map((s) => s.text)
         .join("\n")
   const words = stopped ? stopped.words : wordCount(transcript)
+  // With no words there is nothing to rewrite.
+  if (words === 0) return
 
   if (!force && !shouldRefresh(store, Date.now(), words)) return
 
@@ -157,6 +160,9 @@ async function summarize(force: boolean): Promise<void> {
     if (!current()) return
     if (!unedited()) {
       useSermonSummaryStore.getState().setStatus("idle")
+      // The last rewrite at the stop runs again, with the edited points.
+      const e = ended.get(generation)
+      if (e) e.final = false
       return
     }
     useSermonSummaryStore.getState().applyResult(result.text, result.paragraphs, words, Date.now())
@@ -383,7 +389,32 @@ function endSermon(bySermon: boolean) {
     final: false,
   }
   ended.set(e.generation, e)
+  if (bySermon) useSermonSummaryStore.setState({ wordsAtStop: e.words })
   finish(e)
+}
+
+/**
+ * Sermon went off after the mic stop had already ended the sermon. Words heard
+ * from here on, as when the mic is started by hand for the announcements, are
+ * not part of it. Returns false when no sermon has ended.
+ */
+function sermonOffAfterStop(): boolean {
+  const e = ended.get(useSermonSummaryStore.getState().generation)
+  if (!e) return false
+  if (e.offFrom === null) e.offFrom = useTranscriptStore.getState().segments.length
+  useSermonSummaryStore.setState({ wordsAtStop: e.words })
+  return true
+}
+
+/**
+ * Sermon went on while the mic was already on by hand, so the sermon began at
+ * the mic start. Words heard before Sermon on, such as the worship, are not
+ * part of it, unless a rewrite has already taken them in or is out for them.
+ */
+function sermonOnWhileListening() {
+  const s = useSermonSummaryStore.getState()
+  if (s.lastUpdatedAt !== null || inFlight === s.generation) return
+  s.skip(s.firstSegment, useTranscriptStore.getState().segments.length)
 }
 
 /**
@@ -457,6 +488,7 @@ function beginSermon() {
   if (e && performance.now() - e.stoppedAt < RESUME_WITHIN_MS) {
     // What was said while Sermon was off, such as the announcements, stays out.
     if (e.offFrom !== null) s.skip(e.offFrom, useTranscriptStore.getState().segments.length)
+    useSermonSummaryStore.setState({ wordsAtStop: null })
     ended.delete(e.generation)
     notify.clear(offerId(e.generation))
     return
@@ -532,8 +564,9 @@ export function startSermonLoop(): () => void {
   // Sermon off ends it even when the mic stays on, and Sermon on begins one
   // again, so the ten-minute rule runs from Sermon's own stop.
   let open = false
-  // Sermon off ended it, so a mic start while Sermon is still off does not
-  // carry it on. Sermon on does, after the ten-minute check.
+  // Sermon off ended it, or went off after a mic stop ended it, so a mic start
+  // while Sermon is still off does not carry it on. Sermon on does, after the
+  // ten-minute check.
   let endedBySermon = false
   const begin = () => {
     if (open) return
@@ -573,8 +606,12 @@ export function startSermonLoop(): () => void {
   const offSermon = useSermonSummaryStore.subscribe((s, prev) => {
     if (s.enabled === prev.enabled) return
     if (service) {
-      if (s.enabled) begin()
-      else end(true)
+      if (!s.enabled) end(true)
+      else if (open) sermonOnWhileListening()
+      else begin()
+    } else if (!s.enabled && !open && sermonOffAfterStop()) {
+      // A mic start before Sermon is back on does not carry it on.
+      endedBySermon = true
     }
     sync()
   })

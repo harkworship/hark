@@ -111,6 +111,7 @@ describe("sermon.toggle", () => {
 describe("sermon.refresh", () => {
   beforeEach(() => {
     useSettingsStore.setState({ openrouterApiKey: "key" })
+    useTranscriptStore.setState({ segments: [{ text: "grace" }] as never })
     useSermonSummaryStore.getState().reset()
   })
 
@@ -946,10 +947,10 @@ describe("Sermon off and on with the mic left on", () => {
     stop()
   })
 
-  it("keeps the sermon listening began when Sermon goes on with the mic already on", () => {
+  it("keeps the words before Sermon on when a rewrite of them was already written", () => {
     const stop = startSermonLoop()
-    // Listening by hand with Sermon off begins the sermon. Try again in the
-    // piece still writes its points.
+    // Listening by hand with Sermon off begins the sermon. Rewrite now in the
+    // piece still writes its points, and they keep the words they took in.
     useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
     useTranscriptStore.setState({ segments: [{ text: "first words" }] as never })
     useSermonSummaryStore.getState().applyResult("Old point.", ["Old point."], 2, 1)
@@ -960,10 +961,113 @@ describe("Sermon off and on with the mic left on", () => {
       generation,
       paragraphs: ["Old point."],
       firstSegment: 0,
+      skipped: [],
     })
     expect(offers()).toHaveLength(0)
 
     sermonOn(false)
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+  })
+
+  it("leaves words heard before Sermon on out when the mic was on by hand first", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    // The mic is on from the start of the service for verse detection.
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    useTranscriptStore.getState().addSegment({ text: "worship before the sermon" } as never)
+    const { generation } = useSermonSummaryStore.getState()
+    // The preacher starts.
+    sermonOn(true)
+    useTranscriptStore.getState().addSegment({ text: "grace comes first" } as never)
+    expect(useSermonSummaryStore.getState()).toMatchObject({ generation, skipped: [[0, 1]] })
+
+    const pending = sermon.refresh()
+    finishSummary({ text: "Grace.", paragraphs: ["Grace."] })
+    await pending
+    expect(summaryArgs.at(-1)).toMatchObject({ transcript: "grace comes first" })
+    expect(useSermonSummaryStore.getState().wordCountAtLastRun).toBe(3)
+    saveDialog.mockResolvedValueOnce("/tmp/summary.txt")
+    writeTextFile.mockReset().mockResolvedValue(undefined)
+    await sermon.exportSummary()
+    expect(writeTextFile.mock.calls[0]![1]).toMatch(/· 3 words heard\n/)
+
+    sermonOn(false)
+    finishSummary({ text: "x", paragraphs: ["x"] })
+    await tick()
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+  })
+
+  it("keeps a sermon the mic stopped out of a mic start after Sermon off", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    sermonOn(true)
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    useTranscriptStore.getState().addSegment({ text: "sermon words" } as never)
+    useSermonSummaryStore.getState().applyResult("Point.", ["Point."], 2, 1)
+    const { generation } = useSermonSummaryStore.getState()
+    // The mic stops, then Sermon goes off, then the mic goes on by hand
+    // within ten minutes and an announcement is heard.
+    useTranscriptStore.setState({ isTranscribing: false })
+    sermonOn(false)
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    useTranscriptStore.getState().addSegment({ text: "coffee in the hall" } as never)
+    calls.length = 0
+    useTranscriptStore.setState({ isTranscribing: false })
+    expect(calls).not.toContain("summarize_transcript")
+    expect(useSermonSummaryStore.getState().wordsAtStop).toBe(2)
+
+    // Sermon on within ten minutes carries it on, without the announcement.
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    sermonOn(true)
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      generation,
+      skipped: [[1, 2]],
+      wordsAtStop: null,
+    })
+
+    sermonOn(false)
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+  })
+
+  it("starts a new sermon at Sermon on after ten minutes when the mic stopped before Sermon off", () => {
+    const stop = startSermonLoop()
+    sermonOn(true)
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    useTranscriptStore.getState().addSegment({ text: "sermon words" } as never)
+    useSermonSummaryStore.getState().applyResult("Point.", ["Point."], 2, 1)
+    const { generation } = useSermonSummaryStore.getState()
+    useTranscriptStore.setState({ isTranscribing: false })
+    sermonOn(false)
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    expect(useSermonSummaryStore.getState().generation).toBe(generation)
+    later()
+    sermonOn(true)
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      generation: generation + 1,
+      paragraphs: [],
+    })
+
+    sermonOn(false)
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+  })
+
+  it("does not send an empty sermon to be rewritten when words come after Sermon off", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    sermonOn(true)
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    // Sermon goes off before a word is heard, and an announcement follows.
+    sermonOn(false)
+    useTranscriptStore.getState().addSegment({ text: "coffee in the hall" } as never)
+    expect(useSermonSummaryStore.getState().wordsAtStop).toBe(0)
+    calls.length = 0
+    await sermon.refresh()
+    expect(calls).not.toContain("summarize_transcript")
+
     useTranscriptStore.setState({ isTranscribing: false })
     stop()
   })
@@ -1043,6 +1147,37 @@ describe("the last rewrite at the stop", () => {
     const [offer] = offered("Sermon summary is ready")
     expect(offered("Sermon summary misses the end")).toHaveLength(0)
     expect(await save(offer!)).toMatch(/· 7 words heard\n\nGrace\.\n\nThe close\.\n$/)
+  })
+
+  it("runs the last rewrite again with the edited points when an edit lands while it is out", async () => {
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    useTranscriptStore.setState({
+      segments: [{ text: "grace comes first" }, { text: "and the closing point" }] as never,
+    })
+    useSermonSummaryStore.getState().applyResult("Grace.", ["Grace."], 3, 1)
+    calls.length = 0
+    // Sermon off sends the last rewrite, and the operator fixes a word before it is back.
+    useSermonSummaryStore.setState({ enabled: false })
+    expect(calls).toEqual(["summarize_transcript"])
+    useSermonSummaryStore.getState().editPoint(0, "Grace.", "Grace comes first.")
+    finishSummary({ text: "Grace.\n\nThe close.", paragraphs: ["Grace.", "The close."] })
+    await tick()
+
+    expect(calls).toEqual(["summarize_transcript", "summarize_transcript"])
+    expect(summaryArgs.at(-1)).toMatchObject({ keep: ["Grace comes first."] })
+    finishSummary({
+      text: "Grace comes first.\n\nThe close.",
+      paragraphs: ["Grace comes first.", "The close."],
+    })
+    await tick()
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+
+    expect(offered("Sermon summary misses the end")).toHaveLength(0)
+    const [offer] = offered("Sermon summary is ready")
+    expect(await save(offer!)).toMatch(/· 7 words heard\n\nGrace comes first\.\n\nThe close\.\n$/)
   })
 
   it("saves the earlier points marked as a draft when the last rewrite fails", async () => {

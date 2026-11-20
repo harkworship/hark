@@ -54,6 +54,12 @@ interface SermonSummaryState {
    * between a stop and the same sermon carrying on. They are not part of it.
    */
   skipped: readonly (readonly [number, number])[]
+  /**
+   * Words heard by the stop once Sermon is off after this sermon stopped,
+   * until it carries on or a new one starts. The piece counts these, not
+   * words heard since, as its rewrites take in only these. Null otherwise.
+   */
+  wordsAtStop: number | null
 
   setEnabled: (enabled: boolean) => void
   setStatus: (status: SummaryStatus) => void
@@ -219,6 +225,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
   revision: 0,
   firstSegment: 0,
   skipped: [],
+  wordsAtStop: null,
 
   setEnabled: (enabled) => set({ enabled }),
   setStatus: (status) => set({ status }),
@@ -249,6 +256,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
     set((state) => ({
       firstSegment,
       skipped: [],
+      wordsAtStop: null,
       status: "idle",
       summaryText: "",
       paragraphs: [],

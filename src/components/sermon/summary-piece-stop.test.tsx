@@ -1,0 +1,80 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest"
+
+// The real engine runs. Only the calls into the app's Rust side are stood in for.
+const { pending } = vi.hoisted(() => ({
+  pending: { finish: (() => {}) as (r: { text: string; paragraphs: string[] }) => void },
+}))
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn((cmd: string) =>
+    cmd === "summarize_transcript"
+      ? new Promise((resolve) => (pending.finish = resolve))
+      : Promise.resolve(),
+  ),
+}))
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }))
+vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }))
+vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile: vi.fn() }))
+
+import { island } from "@/engine/island"
+import { startSermonLoop } from "@/engine/sermon"
+import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
+import { useSettingsStore } from "@/stores/settings-store"
+import { useTranscriptStore } from "@/stores/transcript-store"
+import { SummaryPiece } from "./summary-piece"
+
+let root: Root
+let host: HTMLElement
+let stopLoop: () => void
+
+beforeAll(() => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+})
+
+beforeEach(() => {
+  island.reset()
+  useSettingsStore.setState({ openrouterApiKey: "key" })
+  useSermonSummaryStore.getState().reset()
+  useTranscriptStore.setState({ isTranscribing: false, segments: [] })
+  stopLoop = startSermonLoop()
+  host = document.body.appendChild(document.createElement("div"))
+  root = createRoot(host)
+  act(() => root.render(<SummaryPiece />))
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  act(() => useTranscriptStore.setState({ isTranscribing: false }))
+  stopLoop()
+})
+
+const hear = (text: string) =>
+  act(() => useTranscriptStore.getState().addSegment({ text } as never))
+const sermonOn = (on: boolean) => act(() => useSermonSummaryStore.setState({ enabled: on }))
+const rewriteNow = () =>
+  [...host.querySelectorAll("button")].find((b) => b.textContent === "Rewrite now")!
+
+it("counts the stop's words, not the announcements, while the last rewrite after Sermon off is out", async () => {
+  sermonOn(true)
+  act(() => useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" }))
+  hear("grace comes first")
+  act(() => useSermonSummaryStore.getState().applyResult("Grace.", ["Grace."], 3, 1))
+  hear("and the close")
+  // Sermon off sends the last rewrite. The mic stays on for the announcements.
+  sermonOn(false)
+  hear("coffee is in the hall")
+  expect(host.textContent).toContain("Updating · 6 words heard")
+
+  await act(async () => pending.finish({ text: "Grace.", paragraphs: ["Grace."] }))
+})
+
+it("keeps Rewrite now off when Sermon off stopped a sermon with no words and an announcement follows", () => {
+  sermonOn(true)
+  act(() => useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" }))
+  sermonOn(false)
+  hear("coffee is in the hall")
+  expect(rewriteNow().disabled).toBe(true)
+})
