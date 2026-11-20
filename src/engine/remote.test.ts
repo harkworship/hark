@@ -835,6 +835,31 @@ describe("remote control switches", () => {
       await flush()
     })
 
+    it("keeps the launch notice up past the usual time while a server may still run", async () => {
+      const rust = backend()
+      rust.http = true
+      rust.reachable = false
+      island.clearNotice(island.get().notice?.id ?? "")
+      vi.useFakeTimers()
+      let stop = () => {}
+      try {
+        stop = startRemote()
+        await vi.advanceTimersByTimeAsync(0)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(island.get().notice?.title).toBe("Hark couldn't stop remote control")
+        // A phone may still be reading the on-air state, so the notice stays.
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(island.get().notice?.title).toBe("Hark couldn't stop remote control")
+      } finally {
+        vi.useRealTimers()
+        rust.reachable = true
+        await stopRemoteAgain("http")
+        await stopRemoteAgain("osc")
+        stop()
+        await flush()
+      }
+    })
+
     it("says in the island when only one server left from before a reload can't be stopped at launch", async () => {
       for (const t of ["http", "osc"] as const) {
         const rust = backend()

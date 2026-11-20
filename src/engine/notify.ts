@@ -12,6 +12,8 @@ export interface NotifyOptions {
   id?: string
   /** Optional action button. */
   action?: { label: string; run: () => void }
+  /** How long it stays up, when not the usual time for its tone. 0 keeps it up. */
+  ms?: number
 }
 
 function post(tone: NoticeTone, title: string, o?: NotifyOptions) {

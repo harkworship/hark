@@ -131,12 +131,16 @@ const STOP_FAILED = "remote-stop-failed"
 
 /**
  * Settings may be closed at launch, so a server left from before a reload
- * that can't be stopped is also said in the island.
+ * that can't be stopped is also said in the island. A paired phone may still
+ * read the on-air state, so the notice does not time out. It stays until
+ * the operator closes it, a newer notice replaces it, or both stops go
+ * through.
  */
 function launchStopFailed(detail: string): void {
   notify.error("Hark couldn't stop remote control", {
     detail,
     id: STOP_FAILED,
+    ms: 0,
     action: { label: "Open Settings", run: () => openSettings("remote") },
   })
 }
