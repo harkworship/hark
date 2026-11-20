@@ -402,6 +402,91 @@ describe("song bar", () => {
     expect(faded).toBeGreaterThan(100)
     expect(faded).toBeLessThan(220)
   })
+
+  it("fades the Box plate in with the lines, like Highlight's", () => {
+    // Black words on black, so only the white plate shows.
+    const t: BroadcastTheme = {
+      ...withBg("#000000", "#000000"),
+      resolution: { width: 640, height: 360 },
+      song: defaultSongDesign(base),
+      textEffect: { ...makeEffect("box"), color: "#ffffff", intensity: 100 },
+    }
+    const hymn: VerseRenderData = {
+      reference: "x",
+      segments: [{ text: "Sing the wondrous love of Jesus\nSing His mercy and His grace" }],
+      song: { kind: "verse", label: "Verse 1", title: "Hymn", number: 633 },
+    }
+    const plateAt = (progress?: number, opacity?: number) => {
+      const c = document.createElement("canvas")
+      c.width = 640
+      c.height = 360
+      const ctx = c.getContext("2d")!
+      const m = renderVerse(ctx, t, hymn, {
+        scale: 1,
+        opacity,
+        reveal: progress === undefined ? undefined : { progress },
+      })
+      // In the plate's padding just above the first line, clear of the words.
+      const r = m!.verseRect!
+      const px = ctx.getImageData(
+        Math.floor(r.x + r.width / 2),
+        Math.floor(r.y - t.verseText.fontSize * 0.17),
+        1,
+        1,
+      )
+      return px.data[0]
+    }
+    expect(plateAt()).toBeGreaterThan(240)
+    expect(plateAt(1)).toBeGreaterThan(240)
+    expect(plateAt(0)).toBe(0)
+    const early = plateAt(0.25)
+    expect(early).toBeGreaterThan(30)
+    expect(early).toBeLessThan(100)
+    const half = plateAt(0.5)
+    expect(half).toBeGreaterThan(100)
+    expect(half).toBeLessThan(160)
+    // The reveal joins the frame's own fade, never replaces it. The black
+    // behind is half faded too, so the half plate over it reads 170.
+    const faded = plateAt(1, 0.5)
+    expect(faded).toBeGreaterThan(150)
+    expect(faded).toBeLessThan(190)
+    expect(plateAt(0.5, 0.5)).toBeLessThan(faded - 30)
+    // Progress past either end is held there.
+    expect(plateAt(-1)).toBe(0)
+    expect(plateAt(2, 0.5)).toBe(faded)
+  })
+
+  it("keeps the Box plate's fade off the words", () => {
+    // White words on black with a clear plate: a line that is in is at full strength.
+    const t: BroadcastTheme = {
+      ...withBg("#000000", "#ffffff"),
+      resolution: { width: 640, height: 360 },
+      song: defaultSongDesign(base),
+      textEffect: { ...makeEffect("box"), color: "#000000", intensity: 0 },
+    }
+    const hymn: VerseRenderData = {
+      reference: "x",
+      segments: [{ text: "Sing the wondrous love of Jesus\nSing His mercy and His grace" }],
+      song: { kind: "verse", label: "Verse 1", title: "Hymn", number: 633 },
+    }
+    const firstLine = (progress?: number) => {
+      const c = document.createElement("canvas")
+      c.width = 640
+      c.height = 360
+      const ctx = c.getContext("2d")!
+      const m = renderVerse(ctx, t, hymn, {
+        scale: 1,
+        reveal: progress === undefined ? undefined : { progress },
+      })
+      const r = m!.verseRect!
+      const px = ctx.getImageData(r.x, r.y, r.width, t.verseText.fontSize).data
+      let brightest = 0
+      for (let i = 0; i < px.length; i += 4) brightest = Math.max(brightest, px[i])
+      return brightest
+    }
+    expect(firstLine()).toBeGreaterThan(240)
+    expect(firstLine(0.5)).toBe(firstLine())
+  })
 })
 
 describe("text effects", () => {

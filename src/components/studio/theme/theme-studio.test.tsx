@@ -437,6 +437,59 @@ describe("Theme Studio", () => {
       expect(get("status", "Easy to read · John 3:16")).toBeTruthy()
     })
 
+    it("ends a colour drag the picker closed under, so the next change is its own step", async () => {
+      click(get("button", "Background"))
+      click(get("button", "More colours"))
+      const square = () => get("slider", "Saturation and brightness")
+      const rect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect
+      square().getBoundingClientRect = rect
+      // A whole drag on the square is one step.
+      const start = themeUi.get().past.length
+      pointer(square(), "pointerdown", { clientX: 20, clientY: 20 })
+      pointer(square(), "pointerup", { clientX: 30, clientY: 30 })
+      await wait(0)
+      expect(themeUi.get().past.length).toBe(start + 1)
+      // Hold on the square, Esc closes the picker, and the release lands elsewhere.
+      pointer(square(), "pointerdown", { clientX: 60, clientY: 40 })
+      square().hasPointerCapture = () => true
+      pointer(square(), "pointermove", { clientX: 70, clientY: 45 })
+      expect(themeUi.get().past.length).toBe(start + 2)
+      const held = d().background
+      key(square(), "Escape")
+      expect(all("slider", "Saturation and brightness")).toHaveLength(0)
+      // It lands on something that keeps the release to itself.
+      const under = document.createElement("div")
+      under.addEventListener("pointerup", (e) => e.stopPropagation())
+      document.body.append(under)
+      const removed = vi.spyOn(window, "removeEventListener")
+      pointer(under, "pointerup", { clientX: 60, clientY: 40 })
+      under.remove()
+      await wait(0)
+      // The release listeners go once they have run.
+      expect(removed.mock.calls.filter(([type]) => /^pointer(up|cancel)$/.test(type))).toHaveLength(
+        2,
+      )
+      removed.mockRestore()
+      click(get("button", "Undo"))
+      expect(d().background).not.toEqual(held)
+      expect(themeUi.get().future).toHaveLength(1)
+      // The next colour change takes its own step and clears Redo.
+      click(get("button", "More colours"))
+      key(square(), "ArrowRight")
+      expect(themeUi.get().past.length).toBe(start + 2)
+      expect(themeUi.get().future).toHaveLength(0)
+      expect((get("button", "Redo") as HTMLButtonElement).disabled).toBe(true)
+      // A cancelled pointer, such as a touch the system takes, ends the drag too.
+      square().getBoundingClientRect = rect
+      pointer(square(), "pointerdown", { clientX: 10, clientY: 90 })
+      key(square(), "Escape")
+      pointer(window, "pointercancel")
+      await wait(0)
+      click(get("button", "More colours"))
+      key(square(), "ArrowLeft")
+      expect(themeUi.get().past.length).toBe(start + 4)
+    })
+
     it("warns on a light background and offers a shade", async () => {
       click(get("button", "Background"))
       click(get("button", "Colour #ffffff"))
@@ -866,6 +919,27 @@ describe("Theme Studio", () => {
       click(get("button", "Undo"))
       expect(d().label?.text).toBe("abc!")
       expect(d().name).toBe("Evening look")
+    })
+
+    it("ends a typing run on a save of your own theme, which keeps the draft", async () => {
+      click(get("button", "Text"))
+      click(get("button", "Add a label"))
+      click(saveButton())
+      await written()
+      expect(d().builtin).toBe(false)
+      const box = get("textbox", "Label text") as HTMLInputElement
+      typeInto(box, "Easter")
+      const before = d()
+      click(saveButton())
+      await written()
+      // Saving your own theme puts in no new draft and takes no step.
+      expect(d()).toBe(before)
+      expect(get("status", /All changes saved/)).toBeTruthy()
+      typeInto(box, "Easter 2026")
+      click(get("button", "Undo"))
+      expect(d().label?.text).toBe("Easter")
+      click(get("button", "Undo"))
+      expect(d().label?.text).toBe("Series title")
     })
   })
 

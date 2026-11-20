@@ -782,7 +782,9 @@ function drawVerseText(
         : Math.min(blockWidth, Math.max(1, ctx.measureText(line).width))
     const plateAlign = verseAlign === "justify" ? "left" : verseAlign
     if (style.plate?.kind === "block" && wrappedLines.length > 0) {
-      // One rounded plate around every line in the block.
+      // One rounded plate around every line in the block. It is part of the
+      // text effect, like Highlight's line plate, so it fades in with the
+      // reveal and is full once the last line is in. Shade is the backdrop.
       let left = Infinity
       let right = -Infinity
       for (const [index, line] of wrappedLines.entries()) {
@@ -792,12 +794,15 @@ function drawVerseText(
         right = Math.max(right, l + w)
       }
       const height = (wrappedLines.length - 1) * lineHeightPx + fontSize * 1.18
+      ctx.save()
+      if (reveal !== undefined) ctx.globalAlpha *= Math.min(1, Math.max(0, reveal))
       drawBlockPlate(
         ctx,
         style.plate.color,
         { x: left, y: blockStartY, width: right - left, height },
         fontSize,
       )
+      ctx.restore()
     }
 
     for (const [index, line] of wrappedLines.entries()) {

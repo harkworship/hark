@@ -608,8 +608,12 @@ function LabelBar() {
   const fontSize = useBroadcastStore((s) => s.draftTheme?.label?.fontSize ?? 0)
   const color = useBroadcastStore((s) => s.draftTheme?.label?.color ?? "")
   const bold = useBroadcastStore((s) => (s.draftTheme?.label?.fontWeight ?? 0) >= 600)
-  // The draft and the undo steps the last keystroke left.
-  const typed = useRef<{ draft: unknown; past: unknown }>({ draft: null, past: null })
+  // The draft, undo steps and saved draft the last keystroke left.
+  const typed = useRef<{ draft: unknown; past: unknown; saved: unknown }>({
+    draft: null,
+    past: null,
+    saved: null,
+  })
   if (text === undefined) return null
   return (
     <FloatingBar label="Label tools">
@@ -621,18 +625,21 @@ function LabelBar() {
         // click into the box keeps Redo. Any other edit, undo or redo since
         // the last keystroke starts a new run. Undo can put back the very
         // draft a keystroke left, so the steps are compared too: every step,
-        // undo and redo makes a new list.
+        // undo and redo makes a new list. A save ends the run as well, though
+        // saving your own theme keeps the same draft and steps.
         onChange={(e) => {
           const last = typed.current
           if (
             useBroadcastStore.getState().draftTheme !== last.draft ||
-            themeUi.get().past !== last.past
+            themeUi.get().past !== last.past ||
+            themeUi.get().savedDraft !== last.saved
           )
             step()
           setLabel({ text: e.target.value }, false)
           typed.current = {
             draft: useBroadcastStore.getState().draftTheme,
             past: themeUi.get().past,
+            saved: themeUi.get().savedDraft,
           }
         }}
         className="h-10 w-32 rounded-full border border-control-line bg-inset px-4 text-[14px] text-text outline-none focus-visible:shadow-focus @min-[1200px]/stage:w-48"

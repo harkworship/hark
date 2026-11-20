@@ -245,12 +245,33 @@ export function themeColours(t: BroadcastTheme | null): string[] {
 let colourDrag = false
 
 /**
+ * End the drag when the pointer is released anywhere, even when the picker
+ * closed under it and never made its last call. The capture listener sees the
+ * release before any handler can stop it, and clears the flag after the
+ * event, so the picker's own last call still counts as part of the drag.
+ */
+function endDragOnRelease() {
+  const end = () => {
+    window.removeEventListener("pointerup", end, true)
+    window.removeEventListener("pointercancel", end, true)
+    setTimeout(() => {
+      colourDrag = false
+    })
+  }
+  window.addEventListener("pointerup", end, true)
+  window.addEventListener("pointercancel", end, true)
+}
+
+/**
  * A colour change handler for ColourPicker that takes one undo step per
  * drag, not one per pointer move.
  */
 export function colourEdit(apply: (hex: string) => void) {
   return (hex: string, final: boolean) => {
-    if (!colourDrag) step()
+    if (!colourDrag) {
+      step()
+      if (!final) endDragOnRelease()
+    }
     colourDrag = !final
     apply(hex)
   }
