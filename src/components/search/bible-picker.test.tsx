@@ -522,6 +522,20 @@ describe("Bible picker", () => {
       expect(field().value).toBe("1 Corinthians ")
     })
 
+    it("opens the book under the cursor when its new name no longer fits the letters typed", async () => {
+      const release = slowBible(99, (b) =>
+        b.book_number === 43 ? { ...b, name: "Evangelium", abbreviation: "Ev" } : b,
+      )
+      await act(async () => useBibleStore.setState({ activeTranslationId: 90 }))
+      await open("Jua")
+      expect(tileText(true)).toEqual(["Juan"])
+      await act(async () => useBibleStore.setState({ activeTranslationId: 99 }))
+      await press("Enter")
+      release()
+      await settle()
+      expect(field().value).toBe("Evangelium ")
+    })
+
     it("opens nothing when the new Bible lacks the book under the cursor", async () => {
       const release = slowBible(96, (b) => (b.book_number === 43 ? null : b))
       await open()

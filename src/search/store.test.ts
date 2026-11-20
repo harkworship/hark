@@ -395,6 +395,47 @@ describe("search store", () => {
       }
     })
 
+    it("keeps a short name as typed when the book keeps its name", async () => {
+      expect(await switched("john 3:16-", 45, "John")).toBe("john 3:16-")
+    })
+
+    it("puts a space between a renamed book and a chapter typed against it", async () => {
+      expect(await switched("John3:", 46, "Juan")).toBe("Juan 3:")
+    })
+
+    it("writes the name out when the short name typed means another book in the new Bible", async () => {
+      const { useBibleStore } = await import("@/stores/bible-store")
+      const was = useBibleStore.getState().activeTranslationId
+      // "Xy" is John in the old Bible and Genesis in the new one.
+      const short = (id: unknown, n: number) =>
+        (id === 47 && n === 43) || (id === 48 && n === 1) ? "Xy" : undefined
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) =>
+        cmd === "list_books" && (args.translationId === 47 || args.translationId === 48)
+          ? BOOKS.map((b) => ({
+              ...b,
+              translation_id: args.translationId as number,
+              abbreviation: short(args.translationId, b.book_number) ?? b.abbreviation,
+            }))
+          : answer(cmd, args),
+      )
+      useBibleStore.setState({ activeTranslationId: 47 })
+      try {
+        search.openPicker("Xy 3:16-")
+        expect(
+          pickerStep(
+            "Xy 3:16-",
+            BOOKS.map((b) => (b.book_number === 43 ? { ...b, abbreviation: "Xy" } : b)),
+          ),
+        ).toMatchObject({ book: { book_number: 43 } })
+        useBibleStore.setState({ activeTranslationId: 48 })
+        await search.named()
+        expect(search.get().reference).toBe("John 3:16-")
+      } finally {
+        search.close()
+        useBibleStore.setState({ activeTranslationId: was })
+      }
+    })
+
     it("keeps a range open so the next digit ends it, not the verse", async () => {
       const typed = (await switched("John 1:2-", 41, "John")) + "5"
       expect(pickerStep(typed, BOOKS)).toMatchObject({ chapter: 1, from: 2, to: 5 })
