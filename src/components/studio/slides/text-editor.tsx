@@ -79,7 +79,6 @@ function wrapLoose(box: HTMLElement, range: Range): void {
     if ("c" in p) return set(p.c, p.o)
     const last = box.lastChild!
     if (!p.at) return set(last, last.childNodes.length)
-    if (isBlock(p.at)) return set(box, [...box.childNodes].indexOf(p.at))
     const parent = p.at.parentNode!
     set(parent, [...parent.childNodes].indexOf(p.at))
   }

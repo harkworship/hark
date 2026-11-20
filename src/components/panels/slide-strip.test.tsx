@@ -379,6 +379,11 @@ describe("live deck edited in the Studio", () => {
       const button = (title: string) =>
         host.querySelector<HTMLButtonElement>(`button[title^="${title}"]`)!
 
+      it("keeps the live cursor on A, the gap's edge, so Stage Next shows C", async () => {
+        await hideThenDelete()
+        expect(useScheduleStore.getState().liveSlideIndex).toBe(0)
+      })
+
       it("Next airs C", async () => {
         await hideThenDelete()
         await act(async () => button("Next slide").click())

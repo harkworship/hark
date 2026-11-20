@@ -1635,6 +1635,49 @@ describe("SlidesStudio", () => {
         expect(runs()).toEqual([[{ text: "Amen and amen" }]])
         expect(box.innerHTML).toBe("<div>Amen and amen</div>")
       })
+
+      it("gives a box the browser emptied a paragraph for the text", () => {
+        const box = openBox(TWO)
+        act(() => {
+          box.replaceChildren()
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        const r = document.createRange()
+        r.setStart(box, 0)
+        selectRange(r)
+        paste(box, "Hope")
+        expect(runs()).toEqual([[{ text: "Hope" }]])
+        expect(box.innerHTML).toBe("<div>Hope</div>")
+      })
+
+      it("keeps lines left straight in the box on either side of a paragraph in order", () => {
+        const box = openBox(TWO)
+        act(() => {
+          box.innerHTML = "Amen<div>and</div>amen"
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        const r = document.createRange()
+        r.setStart(box.lastChild!, 4)
+        selectRange(r)
+        paste(box, "!")
+        expect(runs()).toEqual([[{ text: "Amen" }], [{ text: "and" }], [{ text: "amen!" }]])
+        expect(box.innerHTML).toBe("<div>Amen</div><div>and</div><div>amen!</div>")
+      })
+
+      it("joins paragraphs held as p, as a dropped web page leaves them", () => {
+        const box = openBox(TWO)
+        act(() => {
+          box.innerHTML = "<p>Grace to you</p><p>and peace</p>"
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        const r = document.createRange()
+        r.setStart(box.children[0].firstChild!, "Grace ".length)
+        r.setEnd(box.children[1].firstChild!, "and ".length)
+        selectRange(r)
+        paste(box, "X ")
+        expect(runs()).toEqual([[{ text: "Grace X peace" }]])
+        expect(box.innerHTML).toBe("<p>Grace X peace</p>")
+      })
     })
 
     it("keeps the selection when the clipboard holds no text, only a picture", () => {
@@ -1710,6 +1753,17 @@ describe("SlidesStudio", () => {
         expect(box.innerHTML).toBe('<div style="">Grace to you</div>')
         const s = window.getSelection()!
         expect([s.anchorNode, s.anchorOffset]).toEqual([word, 1])
+        // A second press before the browser reports the moved caret keeps it too.
+        click(get("button", "Bigger font size"))
+        expect([s.anchorNode, s.anchorOffset]).toEqual([word, 1])
+      })
+
+      it("takes no undo step for a Bold that changes nothing after a box-wide size", () => {
+        caretInWord()
+        click(get("button", "Bigger font size"))
+        const steps = ps().past.length
+        click(get("button", "Bold"))
+        expect(ps().past).toHaveLength(steps)
       })
 
       it("shows and sets the box's font, and the word at the caret follows", () => {
@@ -1767,6 +1821,45 @@ describe("SlidesStudio", () => {
       click(get("button", "Text colour"))
       const hex = document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!
       expect(hex.value).toBe("#FF0000")
+    })
+
+    it("opens the colour panel on the box's colour once a template trial ended the typing", () => {
+      const box = openBox([{ runs: [{ text: "red", color: "#ff0000" }, { text: " word" }] }])
+      const r = document.createRange()
+      r.selectNodeContents(box.querySelector("span")!)
+      act(() => {
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(r)
+        document.dispatchEvent(new Event("selectionchange"))
+      })
+      click(get("button", "Try Title on this slide"))
+      expect(studioUi.get().editingTextId).toBeNull()
+      click(get("button", "Go back"))
+      act(() => ps().setSelection([text().id]))
+      click(get("button", "Text colour"))
+      const hex = document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!
+      expect(hex.value).toBe("#FFFFFF")
+    })
+
+    it("sends a hex typed again after a swatch changed the colour Enter sent", () => {
+      act(() => ps().updateElement(text().id, { color: "#ffffff" }, false))
+      act(() => ps().setSelection([text().id]))
+      click(get("button", "Text colour"))
+      const hex = () => document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!
+      const type = (v: string) =>
+        act(() => {
+          hex().focus()
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(hex(), v)
+          hex().dispatchEvent(new Event("input", { bubbles: true }))
+        })
+      type("#00ff00")
+      key(hex(), "Enter")
+      expect(text().color).toBe("#00ff00")
+      click(all("button", "#000000")[0])
+      expect(text().color).toBe("#000000")
+      type("#00ff00")
+      act(() => hex().blur())
+      expect(text().color).toBe("#00ff00")
     })
 
     it("reads a selection that starts at the end of the run before it from the run it holds", () => {
