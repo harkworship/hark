@@ -162,6 +162,7 @@ export function VideoSection() {
               it.
             </p>
             <Button
+              key="read"
               variant="outline"
               aria-disabled={retrying !== null}
               className="aria-disabled:opacity-40"
@@ -169,7 +170,9 @@ export function VideoSection() {
             >
               Read again
             </Button>
+            {/* Keyed like the stuck row's stop, so a failed stop keeps focus on it. */}
             <Button
+              key="stop"
               variant="outline"
               aria-disabled={retrying !== null}
               className="aria-disabled:opacity-40"
@@ -186,6 +189,7 @@ export function VideoSection() {
                 : "These settings lock while the feed is on. The feed is still running, so stop it again."}
             </p>
             <Button
+              key="stop"
               variant="outline"
               aria-disabled={retrying !== null}
               className="aria-disabled:opacity-40"
