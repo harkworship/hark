@@ -4,32 +4,53 @@ const { saved, save } = vi.hoisted(() => ({
   saved: new Map<string, unknown>(),
   save: vi.fn(() => Promise.resolve()),
 }))
+// desks.json parses, so the check before the store opens passes.
+// set_saved_value writes to the open store and answers with the set's number.
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (cmd: string, a: { key: string; value: unknown; order: number }) =>
+    Promise.resolve(cmd === "set_saved_value" ? (saved.set(a.key, a.value), a.order) : undefined),
+}))
 vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() =>
     Promise.resolve({
       get: (k: string) => Promise.resolve(saved.get(k)),
       set: (k: string, v: unknown) => Promise.resolve(void saved.set(k, v)),
       save,
+      length: () => Promise.resolve(saved.size),
     }),
   ),
 }))
 
 import { island } from "@/engine/island"
-import { templateLayout } from "./model"
-import { activeDesk, cleanDesks, desks, hydrateDesks, shownLayout } from "./store"
+import { shortcutFor, templateLayout } from "./model"
+import { activeDesk, cleanDesks, desks, hydrateDesks, NAME_MAX, shownLayout } from "./store"
 
 const ids = () => desks.get().desks.map((d) => d.id)
 const names = () => desks.get().desks.map((d) => d.name)
 
 describe("loading saved desks", () => {
   it("opens on the saved desk and drops what it can not trust", async () => {
-    saved.set("desks", [
-      { id: "a", name: "  Youth  ", pieces: { preview: { x: 0, y: 0, w: 4, h: 4 }, nope: {} } },
-      { id: "a", name: "Twin", pieces: {} },
-      { id: 7, name: "Bad id", pieces: {} },
-      { id: "b", name: "", pieces: null },
-    ])
-    saved.set("activeId", "b")
+    saved.set("saved", {
+      desks: [
+        {
+          id: "a",
+          name: "  Youth  ",
+          pieces: {
+            preview: { x: 0, y: 0, w: 4, h: 4 },
+            nope: {},
+            // Coercing this would throw. Only this piece is dropped.
+            program: { x: { toString: null }, y: 0, w: 4, h: 4 },
+          },
+        },
+        { id: "a", name: "Twin", pieces: {} },
+        { id: 7, name: "Bad id", pieces: {} },
+        { id: "b", name: "", pieces: null },
+      ],
+      activeId: "b",
+    })
+    // A fresh store module, since hydrating loads once per module.
+    vi.resetModules()
+    const { desks, hydrateDesks } = await import("./store")
     await hydrateDesks()
     const s = desks.get()
     expect(s.desks).toEqual([
@@ -49,6 +70,9 @@ describe("desks", () => {
   beforeAll(() => {
     // Keep notices from earlier tests out of the way.
     island.reset()
+    // Start from desks the file holds, so changes save after the wait.
+    saved.set("saved", { desks: desks.get().desks, activeId: "main" })
+    return hydrateDesks()
   })
 
   beforeEach(() => {
@@ -72,9 +96,27 @@ describe("desks", () => {
     expect(desks.get().activeId).toBe("sermon")
     const notice = island.get().notice!
     expect(notice.title).toBe("Sermon desk")
-    expect(notice.action!.label).toBe("Main ⌥1")
+    expect(notice.action!.label).toBe(`Main ${shortcutFor(0)}`)
     notice.action!.run()
     expect(desks.get().activeId).toBe("main")
+  })
+
+  it("leaves a warning, an error or a busy notice up when switching", () => {
+    for (const tone of ["warn", "error", "busy"] as const) {
+      desks.reset()
+      island.reset()
+      island.notify({ id: "disk", tone, title: "Disk is full" })
+      desks.switchTo("sermon")
+      expect(desks.get().activeId).toBe("sermon")
+      // An error stands in the island's error list, the others in the notice slot.
+      const standing = tone === "error" ? island.get().errors[0] : island.get().notice
+      expect(standing).toMatchObject({ id: "disk", title: "Disk is full" })
+      expect(island.get().notice?.id).not.toBe("desk-switch")
+    }
+    // An info notice is fine to replace.
+    island.notify({ tone: "info", title: "Saved" })
+    desks.switchTo("main")
+    expect(island.get().notice!.title).toBe("Main desk")
   })
 
   it("ignores a ⌥ number with no desk behind it", () => {
@@ -111,6 +153,51 @@ describe("desks", () => {
     desks.duplicate("main")
     desks.duplicate("main")
     expect(names()).toEqual(["Main", "Main copy 2", "Main copy", "Worship", "Sermon"])
+  })
+
+  it("keeps copies of a full-length name apart after a reload", () => {
+    const long = "A".repeat(NAME_MAX)
+    desks.rename("main", long)
+    desks.duplicate("main")
+    desks.duplicate("main")
+    const copies = names().slice(0, 3)
+    expect(copies).toEqual([
+      long,
+      `${"A".repeat(NAME_MAX - 7)} copy 2`,
+      `${"A".repeat(NAME_MAX - 5)} copy`,
+    ])
+    // A reload cleans each name, which cuts it at NAME_MAX.
+    const reloaded = cleanDesks(desks.get().desks)!.map((d) => d.name)
+    expect(reloaded.slice(0, 3)).toEqual(copies)
+  })
+
+  it("never cuts an emoji in half, so the desks still save", () => {
+    // Half an emoji is a lone surrogate. JSON sends it as \ud83c, and Rust
+    // refuses the save. Each name has an emoji right across one cut.
+    const loneHalf = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+    const sent = () => JSON.stringify({ desks: desks.get().desks })
+
+    // The cut at NAME_MAX, on rename and on reload.
+    desks.rename("main", `${"A".repeat(NAME_MAX - 1)}🎹`)
+    expect(names()[0]).toBe(`${"A".repeat(NAME_MAX - 1)}🎹`)
+    expect(
+      cleanDesks([{ id: "x", name: `${"B".repeat(NAME_MAX - 1)}🎹`, pieces: {} }])![0]!.name,
+    ).toBe(`${"B".repeat(NAME_MAX - 1)}🎹`)
+    // The cut before " copy".
+    desks.rename("worship", `${"W".repeat(NAME_MAX - 6)}🎹WWWW`)
+    desks.duplicate("worship")
+    // The cut before " copy 2".
+    desks.rename("sermon", `${"S".repeat(NAME_MAX - 8)}🎹SSSSSS`)
+    desks.duplicate("sermon")
+    desks.duplicate("sermon")
+    expect(names()).toContain(`${"W".repeat(NAME_MAX - 6)}🎹 copy`)
+    expect(names()).toContain(`${"S".repeat(NAME_MAX - 8)}🎹 copy 2`)
+
+    for (const name of names()) expect(name).not.toMatch(loneHalf)
+    expect(sent()).not.toMatch(/\\ud[89a-f]/i)
+    expect(JSON.parse(sent())).toEqual({ desks: desks.get().desks })
+    // A reload keeps every name as it is.
+    expect(cleanDesks(desks.get().desks)!.map((d) => d.name)).toEqual(names())
   })
 
   it("reorders, which moves the ⌥ keys", () => {
@@ -207,8 +294,9 @@ describe("desks", () => {
     expect(save).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(500)
     expect(save).toHaveBeenCalledTimes(1)
-    expect(saved.get("activeId")).toBe("worship")
-    expect((saved.get("desks") as { name: string }[])[1]!.name).toBe("Songs")
+    const one = saved.get("saved") as { desks: { name: string }[]; activeId: string }
+    expect(one.activeId).toBe("worship")
+    expect(one.desks[1]!.name).toBe("Songs")
 
     desks.startEdit()
     desks.removePiece("search")

@@ -60,6 +60,8 @@ pub fn set_mic_gain(state: State<'_, Mutex<AppState>>, gain: f32) {
 
 /// Open the mic so the settings can show its level while Hark is not
 /// listening. It emits `audio_level` like transcription does and nothing else.
+/// Its levels have no session, so they are tagged with `null` (see
+/// [`check_level`]).
 /// While transcription runs this does nothing, because transcription already
 /// sends levels from the same device.
 ///
@@ -114,10 +116,7 @@ pub fn start_mic_check(
                         count += 1;
                         if count % 4 == 0 {
                             let level = hark_audio::meter::compute_level(&frame.samples);
-                            let _ = app.emit(
-                                EVENT_AUDIO_LEVEL,
-                                AudioLevelPayload { rms: level.rms, peak: level.peak },
-                            );
+                            let _ = app.emit(EVENT_AUDIO_LEVEL, check_level(level.rms, level.peak));
                         }
                     }
                     Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
@@ -125,13 +124,21 @@ pub fn start_mic_check(
                 }
             }
             capture.stop();
-            let _ = app.emit(EVENT_AUDIO_LEVEL, AudioLevelPayload { rms: 0.0, peak: 0.0 });
+            let _ = app.emit(EVENT_AUDIO_LEVEL, check_level(0.0, 0.0));
             if !stop.load(Ordering::SeqCst) {
                 let _ = app.emit(EVENT_MIC_CHECK_ENDED, check);
             }
         })
         .map(|_| ())
         .map_err(|e| format!("Could not start the mic check: {e}"))
+}
+
+/// A mic check's level as `audio_level` carries it. Transcription sends
+/// `{ session, data }` and the webview drops a level from any session but the
+/// one it meters. A check belongs to no session, so its session is `null`, and
+/// the webview shows it only while nothing listens.
+fn check_level(rms: f32, peak: f32) -> serde_json::Value {
+    serde_json::json!({ "session": null, "data": AudioLevelPayload { rms, peak } })
 }
 
 /// Close the mic the settings opened. Does nothing when no check is running.
@@ -147,8 +154,16 @@ pub fn end_mic_check() {
 
 #[cfg(test)]
 mod tests {
-    use super::MicCheck;
+    use super::{check_level, MicCheck};
     use std::sync::atomic::Ordering;
+
+    #[test]
+    fn a_check_level_has_a_null_session_and_the_meter_reading() {
+        let json = check_level(0.25, 0.5);
+        assert_eq!(json["session"], serde_json::Value::Null);
+        assert_eq!(json["data"]["rms"], 0.25);
+        assert_eq!(json["data"]["peak"], 0.5);
+    }
 
     #[test]
     fn a_new_check_stops_the_one_before() {

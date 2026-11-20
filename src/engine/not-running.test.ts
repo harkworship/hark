@@ -14,7 +14,6 @@ function body(file: string, signature: string): string {
 }
 
 it.each([
-  ["stt.rs", "pub fn stop_transcription(", NOT_RUNNING.transcription],
   ["remote.rs", "pub async fn stop_http(", NOT_RUNNING.http],
   ["remote.rs", "pub async fn stop_osc(", NOT_RUNNING.osc],
 ])("matches what %s says from %s when nothing runs", (file, signature, message) => {

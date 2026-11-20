@@ -1,5 +1,6 @@
 import { create } from "zustand"
-import { load, type Store } from "@tauri-apps/plugin-store"
+import type { Store } from "@tauri-apps/plugin-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
 import type { NdiResolution, NdiFrameRate, NdiAlphaMode } from "@/types/ndi"
 
 export type NdiOutputId = "audience" | "stage"
@@ -89,44 +90,38 @@ let pendingSave: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 300
 
 async function getStore(): Promise<Store> {
-  if (!tauriStore) tauriStore = await load("ndi.json", { autoSave: false, defaults: {} })
+  if (!tauriStore) tauriStore = await openStore("ndi.json")
   return tauriStore
 }
 
 export function hydrateNdi(): Promise<void> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
-    try {
-      const store = await getStore()
-      const audience = (await store.get("audience")) as Partial<NdiProfile> | undefined
-      const stage = (await store.get("stage")) as Partial<NdiProfile> | undefined
-      useNdiStore.setState({
-        audience: { ...DEFAULT_AUDIENCE, ...audience, enabled: false },
-        stage: { ...DEFAULT_STAGE, ...stage, enabled: false },
-      })
-      useNdiStore.subscribe((state, prev) => {
-        if (state.audience === prev.audience && state.stage === prev.stage) return
-        if (saveTimer) clearTimeout(saveTimer)
-        saveTimer = setTimeout(() => {
-          saveTimer = null
-          pendingSave = pendingSave.then(persist)
-        }, SAVE_DEBOUNCE_MS)
-      })
-    } catch {
-      console.warn("[ndi] Failed to load persisted config, using defaults")
-    }
+    const store = await getStore()
+    const audience = (await store.get("audience")) as Partial<NdiProfile> | undefined
+    const stage = (await store.get("stage")) as Partial<NdiProfile> | undefined
+    useNdiStore.setState({
+      audience: { ...DEFAULT_AUDIENCE, ...audience, enabled: false },
+      stage: { ...DEFAULT_STAGE, ...stage, enabled: false },
+    })
+    useNdiStore.subscribe((state, prev) => {
+      if (state.audience === prev.audience && state.stage === prev.stage) return
+      if (saveTimer) clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => {
+        saveTimer = null
+        pendingSave = pendingSave.then(persist)
+      }, SAVE_DEBOUNCE_MS)
+    })
   })()
   return hydrationPromise
 }
 
-async function persist(): Promise<void> {
-  try {
+function persist(): Promise<void> {
+  return saveOrReport("ndi.json", "NDI outputs", async () => {
     const store = await getStore()
     const { audience, stage } = useNdiStore.getState()
     await store.set("audience", profileOf(audience))
     await store.set("stage", profileOf(stage))
     await store.save()
-  } catch {
-    console.warn("[ndi] Failed to persist config")
-  }
+  })
 }

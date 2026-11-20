@@ -7,6 +7,11 @@ interface TranscriptState {
   segments: TranscriptSegment[]
   currentPartial: string
   isTranscribing: boolean
+  /**
+   * A start is waiting on the backend. It is kept apart from the connection
+   * status, which the provider can change before the start replies.
+   */
+  isStarting: boolean
   connectionStatus: ConnectionStatus
   /**
    * Why the last stop failed. The backend may still be listening, so nothing
@@ -17,6 +22,7 @@ interface TranscriptState {
   addSegment: (segment: TranscriptSegment) => void
   setPartial: (text: string) => void
   setTranscribing: (transcribing: boolean) => void
+  setStarting: (starting: boolean) => void
   setConnectionStatus: (status: ConnectionStatus) => void
   clearTranscript: () => void
 }
@@ -25,6 +31,7 @@ export const useTranscriptStore = create<TranscriptState>((set) => ({
   segments: [],
   currentPartial: "",
   isTranscribing: false,
+  isStarting: false,
   connectionStatus: "disconnected",
   stopError: null,
 
@@ -35,6 +42,7 @@ export const useTranscriptStore = create<TranscriptState>((set) => ({
     })),
   setPartial: (currentPartial) => set({ currentPartial }),
   setTranscribing: (isTranscribing) => set({ isTranscribing }),
+  setStarting: (isStarting) => set({ isStarting }),
   setConnectionStatus: (connectionStatus) => set({ connectionStatus }),
   clearTranscript: () => set({ segments: [], currentPartial: "" }),
 }))

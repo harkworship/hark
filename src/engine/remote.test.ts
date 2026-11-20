@@ -804,16 +804,19 @@ describe("remote control switches", () => {
       return state
     }
 
+    /** The launch notice is an error, and the island keeps errors in their own list. */
+    const stopNotice = () => island.get().errors.find((n) => n.id === "remote-stop-failed") ?? null
+
     it("says in the island when a server left from before a reload can't be stopped at launch", async () => {
       const rust = backend()
       rust.http = true
       rust.osc = true
       rust.reachable = false
-      island.clearNotice(island.get().notice?.id ?? "")
+      island.clearNotice("remote-stop-failed")
       const stop = startRemote()
       await flush()
       await flush()
-      const notice = island.get().notice
+      const notice = stopNotice()
       expect(notice).toMatchObject({
         tone: "error",
         title: "Hark couldn't stop remote control",
@@ -828,9 +831,9 @@ describe("remote control switches", () => {
       // The retries from Settings go through, and the notice comes down.
       rust.reachable = true
       await stopRemoteAgain("http")
-      expect(island.get().notice).not.toBeNull()
+      expect(stopNotice()).not.toBeNull()
       await stopRemoteAgain("osc")
-      expect(island.get().notice).toBeNull()
+      expect(stopNotice()).toBeNull()
       stop()
       await flush()
     })
@@ -839,17 +842,17 @@ describe("remote control switches", () => {
       const rust = backend()
       rust.http = true
       rust.reachable = false
-      island.clearNotice(island.get().notice?.id ?? "")
+      island.clearNotice("remote-stop-failed")
       vi.useFakeTimers()
       let stop = () => {}
       try {
         stop = startRemote()
         await vi.advanceTimersByTimeAsync(0)
         await vi.advanceTimersByTimeAsync(0)
-        expect(island.get().notice?.title).toBe("Hark couldn't stop remote control")
+        expect(stopNotice()?.title).toBe("Hark couldn't stop remote control")
         // A phone may still be reading the on-air state, so the notice stays.
         await vi.advanceTimersByTimeAsync(60_000)
-        expect(island.get().notice?.title).toBe("Hark couldn't stop remote control")
+        expect(stopNotice()?.title).toBe("Hark couldn't stop remote control")
       } finally {
         vi.useRealTimers()
         rust.reachable = true
@@ -865,18 +868,18 @@ describe("remote control switches", () => {
         const rust = backend()
         rust[t] = true
         rust.stuck = t
-        island.clearNotice(island.get().notice?.id ?? "")
+        island.clearNotice("remote-stop-failed")
         const stop = startRemote()
         await flush()
         await flush()
-        expect(island.get().notice).toMatchObject({
+        expect(stopNotice()).toMatchObject({
           tone: "error",
           title: "Hark couldn't stop remote control",
         })
 
         rust.stuck = null
         await stopRemoteAgain(t)
-        expect(island.get().notice).toBeNull()
+        expect(stopNotice()).toBeNull()
         stop()
         await flush()
       }
@@ -887,20 +890,20 @@ describe("remote control switches", () => {
       rust.http = true
       rust.osc = true
       rust.reachable = false
-      island.clearNotice(island.get().notice?.id ?? "")
+      island.clearNotice("remote-stop-failed")
       const stop = startRemote()
       await flush()
       await flush()
-      expect(island.get().notice).not.toBeNull()
+      expect(stopNotice()).not.toBeNull()
 
       // The pads stop first this time. The phone server may still run.
       rust.reachable = true
       rust.stuck = "http"
       await stopRemoteAgain("osc")
-      expect(island.get().notice).not.toBeNull()
+      expect(stopNotice()).not.toBeNull()
       rust.stuck = null
       await stopRemoteAgain("http")
-      expect(island.get().notice).toBeNull()
+      expect(stopNotice()).toBeNull()
       stop()
       await flush()
     })
@@ -910,12 +913,12 @@ describe("remote control switches", () => {
       const stop = startRemote()
       useSettingsStore.setState({ oscControl: true })
       await flush()
-      island.clearNotice(island.get().notice?.id ?? "")
+      island.clearNotice("remote-stop-failed")
       rust.reachable = false
       useSettingsStore.setState({ oscControl: false })
       await flush()
       expect(servers().oscStopError).toBe("IPC bridge closed")
-      expect(island.get().notice).toBeNull()
+      expect(stopNotice()).toBeNull()
       stop()
       await flush()
     })
@@ -925,12 +928,12 @@ describe("remote control switches", () => {
       const stop = startRemote()
       useSettingsStore.setState({ remoteControl: true })
       await flush()
-      island.clearNotice(island.get().notice?.id ?? "")
+      island.clearNotice("remote-stop-failed")
       rust.reachable = false
       useSettingsStore.setState({ remoteControl: false })
       await flush()
       expect(servers().stopError).toBe("IPC bridge closed")
-      expect(island.get().notice).toBeNull()
+      expect(stopNotice()).toBeNull()
       stop()
       await flush()
     })

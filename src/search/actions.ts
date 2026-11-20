@@ -1,11 +1,18 @@
 import { invoke } from "@tauri-apps/api/core"
 import { island } from "@/engine/island"
-import { openSong } from "@/hooks/use-songs"
 import { formatPassageReference } from "@/lib/reference-parser"
 import { useBibleStore } from "@/stores/bible-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSongStore } from "@/stores/song-store"
-import type { HymnalInfo, MediaItem, Presentation, ScheduleItem, SongSummary, Verse } from "@/types"
+import type {
+  HymnalInfo,
+  MediaItem,
+  Presentation,
+  ScheduleItem,
+  Song,
+  SongSummary,
+  Verse,
+} from "@/types"
 
 /**
  * What the finder and the Bible picker do with a pick. Send puts it in
@@ -46,45 +53,81 @@ export function addVerses(verses: Verse[]) {
   added(reference, before)
 }
 
-/** The family sibling needs the hymnal list, which the Songs tab may not have loaded yet. */
-async function openForSending(hit: SongSummary) {
+/**
+ * Load a song and its family sibling, so a two-language hymn goes out
+ * paired. The Songs selection is left alone: the action may go stale while
+ * this loads, and a stale one must not change what the Songs tab shows. The
+ * sibling needs the hymnal list, which the Songs tab may not have loaded yet.
+ */
+async function loadForSending(
+  hit: SongSummary,
+): Promise<{ song: Song | null; sibling: Song | null }> {
   if (useSongStore.getState().hymnals.length === 0) {
     const hymnals = await invoke<HymnalInfo[]>("list_hymnals").catch(() => [])
     if (useSongStore.getState().hymnals.length === 0) useSongStore.getState().setHymnals(hymnals)
   }
-  return openSong(hit.hymnalSlug, hit.id, { waitForSibling: true })
+  const song = await invoke<Song | null>("get_song", { hymnal: hit.hymnalSlug, id: hit.id }).catch(
+    () => null,
+  )
+  const family = useSongStore.getState().hymnals.find((h) => h.slug === hit.hymnalSlug)?.family
+  if (!song || song.number == null || family == null) return { song, sibling: null }
+  const sibling = await invoke<Song | null>("get_family_sibling", {
+    hymnal: hit.hymnalSlug,
+    number: song.number,
+  }).catch(() => null)
+  return { song, sibling: sibling ?? null }
+}
+
+/** The action is current, so the Songs tab shows the song it sends or adds. */
+function select(song: Song, sibling: Song | null) {
+  useSongStore.getState().setSelectedSong(song)
+  useSongStore.getState().setFamilySibling(sibling)
 }
 
 /**
  * Open the song and cue it. `only` sends just those stanzas, by index, as one
  * item. The family sibling is waited for, so a two-language hymn goes out
- * paired.
+ * paired. Nothing happens once `live` says the send went stale while the song
+ * loaded. Resolves true when the song went to Preview.
  */
-export async function sendSong(hit: SongSummary, only?: number[]): Promise<void> {
-  const song = await openForSending(hit)
+export async function sendSong(
+  hit: SongSummary,
+  only?: number[],
+  live: () => boolean = () => true,
+): Promise<boolean> {
+  const { song, sibling } = await loadForSending(hit)
+  if (!live()) return false
   if (!song || song.sections.length === 0) {
     island.notify({ tone: "error", title: "Couldn't open that song", detail: hit.title })
-    return
+    return false
   }
-  const { displayMode, familySibling } = useSongStore.getState()
+  select(song, sibling)
+  const { displayMode } = useSongStore.getState()
   const picked = only?.length ? [...only].sort((a, b) => a - b) : undefined
   scheduleActions.cueSong(song, 0, {
     displayMode,
-    sibling: familySibling,
+    sibling,
     only: picked && picked.length < song.sections.length ? picked : undefined,
   })
   useSongStore.getState().setActiveSectionIndex(picked?.[0] ?? 0)
+  return true
 }
 
-export async function addSong(hit: SongSummary, again = false): Promise<void> {
-  const song = await openForSending(hit)
+export async function addSong(
+  hit: SongSummary,
+  again = false,
+  live: () => boolean = () => true,
+): Promise<void> {
+  const { song, sibling } = await loadForSending(hit)
+  if (!live()) return
   if (!song) {
     island.notify({ tone: "error", title: "Couldn't open that song", detail: hit.title })
     return
   }
-  const { displayMode, familySibling } = useSongStore.getState()
+  select(song, sibling)
+  const { displayMode } = useSongStore.getState()
   const before = count()
-  useScheduleStore.getState().addSong(song, { displayMode, sibling: familySibling, again })
+  useScheduleStore.getState().addSong(song, { displayMode, sibling, again })
   added(song.title, before)
 }
 

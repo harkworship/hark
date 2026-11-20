@@ -17,7 +17,7 @@ import {
   ListIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { cn } from "@/lib/utils"
+import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { flattenForDisplay } from "@/lib/flatten-slide"
 import { usePresentations } from "@/hooks/use-presentations"
@@ -127,16 +127,14 @@ export function PresentationsTab() {
 
   return (
     <div
-      className="relative flex min-h-0 flex-1 flex-col"
+      className="relative flex min-h-0 flex-auto flex-col"
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
       {dragOver && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-md border-2 border-dashed border-glacier-500/60 bg-glacier-500/10">
-          <span className="text-xs font-medium text-glacier-300">
-            Drop .pptx or .harkpres to import
-          </span>
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-md border-2 border-dashed border-action/60 bg-action/10">
+          <span className="text-xs font-medium text-action">Drop .pptx or .harkpres to import</span>
         </div>
       )}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
@@ -160,6 +158,7 @@ export function PresentationsTab() {
               <button
                 key={value}
                 title={label}
+                aria-pressed={view === value}
                 onClick={() => setView(value)}
                 className={cn(
                   "flex size-6 items-center justify-center rounded transition-colors",
@@ -205,7 +204,7 @@ export function PresentationsTab() {
           </p>
         </div>
       ) : view === "list" || view === "tiles" ? (
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        <div className="min-h-0 grow basis-12 overflow-y-auto p-2">
           <div className={cn("grid gap-1.5", view === "tiles" ? GRID_COLS.tiles : "grid-cols-1")}>
             {shown.map((p) => (
               <PresentationRow key={p.id} big={view === "tiles"} {...itemProps(p)} />
@@ -213,7 +212,7 @@ export function PresentationsTab() {
           </div>
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        <div className="min-h-0 grow basis-12 overflow-y-auto p-2">
           <div className={cn("grid gap-2", GRID_COLS[view])}>
             {shown.map((p) => (
               <PresentationCard key={p.id} dense={view === "small"} {...itemProps(p)} />
@@ -344,7 +343,7 @@ function Actions({
           <Button
             variant="ghost"
             size="icon-xs"
-            className="size-5 shrink-0 opacity-0 group-hover:opacity-100"
+            className={cn("size-5 shrink-0", REVEAL_IN_ROW)}
             title="Edit in PowerPoint"
             onClick={(e) => {
               e.stopPropagation()
@@ -356,7 +355,7 @@ function Actions({
           <Button
             variant="ghost"
             size="icon-xs"
-            className="size-5 shrink-0 opacity-0 group-hover:opacity-100"
+            className={cn("size-5 shrink-0", REVEAL_IN_ROW)}
             title="Refresh slides from PowerPoint"
             onClick={(e) => {
               e.stopPropagation()
@@ -370,7 +369,7 @@ function Actions({
         <Button
           variant="ghost"
           size="icon-xs"
-          className="size-5 shrink-0 opacity-0 group-hover:opacity-100"
+          className={cn("size-5 shrink-0", REVEAL_IN_ROW)}
           title="Edit"
           onClick={(e) => {
             e.stopPropagation()
@@ -383,7 +382,7 @@ function Actions({
       <Button
         variant="ghost"
         size="icon-xs"
-        className="size-5 shrink-0 opacity-0 group-hover:opacity-100"
+        className={cn("size-5 shrink-0", REVEAL_IN_ROW)}
         title="Add to schedule"
         onClick={(e) => {
           e.stopPropagation()
@@ -396,7 +395,7 @@ function Actions({
         <Button
           variant="ghost"
           size="icon-xs"
-          className="size-5 shrink-0 opacity-0 group-hover:opacity-100"
+          className={cn("size-5 shrink-0", REVEAL_IN_ROW)}
           title="Rename"
           onClick={(e) => {
             e.stopPropagation()
@@ -410,7 +409,7 @@ function Actions({
         <Button
           variant="ghost"
           size="icon-xs"
-          className="size-5 shrink-0 opacity-0 group-hover:opacity-100"
+          className={cn("size-5 shrink-0", REVEAL_IN_ROW)}
           title="Export as .harkpres"
           onClick={(e) => {
             e.stopPropagation()
@@ -423,7 +422,7 @@ function Actions({
       <Button
         variant="ghost"
         size="icon-xs"
-        className="size-5 shrink-0 opacity-0 group-hover:opacity-100 hover:text-warning"
+        className={cn("size-5 shrink-0 hover:text-warning", REVEAL_IN_ROW)}
         title="Remove from library"
         onClick={(e) => {
           e.stopPropagation()
@@ -516,7 +515,7 @@ function PresentationRow({
       onDragStart={dragStart(presentation)}
       onClick={onPresent}
       onDoubleClick={onTake}
-      className="group flex cursor-pointer items-center gap-2.5 rounded-md border border-border p-1.5 transition-colors hover:bg-muted/50"
+      className="group flex cursor-pointer items-center gap-2.5 rounded-md border border-border p-1.5 transition-colors hover:bg-control-hover"
     >
       <div
         className={cn("shrink-0 overflow-hidden rounded bg-black", big ? "h-14 w-24" : "h-9 w-16")}

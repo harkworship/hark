@@ -8,81 +8,81 @@
 //! Hymns share the SQLite file with the Bible, so they reuse
 //! `AppState.bible_db`. They are still a separate feature, with this command
 //! module and their own query module in `hark_bible::songs`.
+//!
+//! Every command here runs off the main thread (`async`) and takes the
+//! database out of `AppState` before it reads, as the Bible commands do. A
+//! read that waits behind a slow Bible search then blocks neither the window
+//! nor anything else that needs `AppState`.
 
 use std::sync::Mutex;
 
 use tauri::State;
 
-use crate::state::AppState;
+use crate::state::{bible_db, AppState};
 use serde::Serialize;
 
 use hark_bible::{HymnalInfo, Song, SongSummary};
 
 /// List all hymnal collections from both the bundled and user databases.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_hymnals(
     state: State<'_, Mutex<AppState>>,
 ) -> Result<Vec<HymnalInfo>, String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
-    db.list_hymnals().map_err(|e| e.to_string())
+    bible_db(&state)?.list_hymnals().map_err(|e| e.to_string())
 }
 
 /// List hymns ordered by number.
 ///
 /// `hymnal = Some(slug)` limits the list to that hymnal. `hymnal = None`
 /// covers every hymnal, ordered by hymnal and then number.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_songs(
     state: State<'_, Mutex<AppState>>,
     hymnal: Option<String>,
     limit: usize,
 ) -> Result<Vec<SongSummary>, String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
-    db.list_songs(hymnal.as_deref(), limit).map_err(|e| e.to_string())
+    bible_db(&state)?
+        .list_songs(hymnal.as_deref(), limit)
+        .map_err(|e| e.to_string())
 }
 
 /// Fetch one song with all of its sections.
 ///
 /// The hymnal slug is required with the id because each database has its own
 /// autoincrement ids, so the bundled and user DBs reuse the same numbers.
-#[tauri::command]
+/// It runs off the main thread, as the finder's send loads the hymn while
+/// `find_songs` may still hold the database.
+#[tauri::command(async)]
 pub fn get_song(
     state: State<'_, Mutex<AppState>>,
     hymnal: String,
     id: i64,
 ) -> Result<Option<Song>, String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
-    db.get_song(&hymnal, id).map_err(|e| e.to_string())
+    bible_db(&state)?.get_song(&hymnal, id).map_err(|e| e.to_string())
 }
 
 /// Fetch the family sibling of a hymn. That is the song with the same number
 /// in another hymnal of the same `family`, such as the Twi version of an
 /// English SDA hymn. Returns `None` when the hymnal has no family or no
-/// sibling has that number.
-#[tauri::command]
+/// sibling has that number. A send loads it, so it runs off the main thread
+/// and never holds `AppState` while it reads.
+#[tauri::command(async)]
 pub fn get_family_sibling(
     state: State<'_, Mutex<AppState>>,
     hymnal: String,
     number: i64,
 ) -> Result<Option<Song>, String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
-    db.get_family_sibling(&hymnal, number).map_err(|e| e.to_string())
+    family_sibling(&state, &hymnal, number)
+}
+
+fn family_sibling(
+    state: &Mutex<AppState>,
+    hymnal: &str,
+    number: i64,
+) -> Result<Option<Song>, String> {
+    bible_db(state)?
+        .get_family_sibling(hymnal, number)
+        .map_err(|e| e.to_string())
 }
 
 /// Search songs by number when the query is numeric, otherwise by title and
@@ -90,19 +90,16 @@ pub fn get_family_sibling(
 ///
 /// `hymnal = Some(slug)` limits the search to that hymnal. `hymnal = None`
 /// searches every hymnal.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn search_songs(
     state: State<'_, Mutex<AppState>>,
     query: String,
     hymnal: Option<String>,
     limit: usize,
 ) -> Result<Vec<SongSummary>, String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
-    db.search_songs(&query, hymnal.as_deref(), limit).map_err(|e| e.to_string())
+    bible_db(&state)?
+        .search_songs(&query, hymnal.as_deref(), limit)
+        .map_err(|e| e.to_string())
 }
 
 /// A song search result with what the finder shows under the title.
@@ -118,18 +115,16 @@ pub struct SongHit {
 }
 
 /// Search songs like [`search_songs`], adding each hit's first line and section count.
-#[tauri::command]
+/// Runs off the main thread, so a Take pressed while the finder types never
+/// waits behind a query.
+#[tauri::command(async)]
 pub fn find_songs(
     state: State<'_, Mutex<AppState>>,
     query: String,
     hymnal: Option<String>,
     limit: usize,
 ) -> Result<Vec<SongHit>, String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
+    let db = bible_db(&state)?;
     let found = db
         .search_songs(&query, hymnal.as_deref(), limit)
         .map_err(|e| e.to_string())?;
@@ -154,4 +149,36 @@ pub fn find_songs(
             }
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    #[test]
+    fn a_family_sibling_loads_without_holding_app_state() {
+        let (db, _bundled, _user) = hark_bible::testing::fixture();
+        let db = Arc::new(db);
+        let state = Arc::new(Mutex::new(AppState::new()));
+        state.lock().unwrap().bible_db = Some(Arc::clone(&db));
+        let expected = db.get_family_sibling("sda", 1).unwrap().map(|s| s.id);
+        // A long Bible read holds the database.
+        let scan = db.hold_connection();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn({
+            let state = Arc::clone(&state);
+            move || {
+                let _ = tx.send(family_sibling(&state, "sda", 1));
+            }
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(rx.try_recv().is_err(), "the sibling waits for the database");
+        drop(state.try_lock().expect("AppState is free while the sibling loads"));
+        drop(scan);
+        let got = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(got.map(|s| s.id), expected);
+    }
 }

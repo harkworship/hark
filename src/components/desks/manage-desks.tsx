@@ -27,19 +27,28 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { type Desk, shortcutFor } from "@/desks/model"
+import { holdSaid } from "@/desks/said"
 import { desks, NAME_MAX, useDesks } from "@/desks/store"
 import { cn } from "@/lib/utils"
+import { Said } from "./said"
 import { DeskKey, DeskThumb } from "./thumb"
+
+/** How near the list's top or bottom edge a drag scrolls it, in px. */
+const DRAG_EDGE = 32
+/** How far a drag scrolls the list each frame, in px. */
+const DRAG_STEP = 8
 
 /** Rename, reorder, duplicate and delete desks. The order sets the ⌥ keys. */
 export function ManageDesksDialog({
   open,
   onOpenChange,
   onNew,
+  onCloseAutoFocus,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   onNew: () => void
+  onCloseAutoFocus?: (e: Event) => void
 }) {
   const all = useDesks((s) => s.desks)
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -47,28 +56,53 @@ export function ManageDesksDialog({
   const [drag, setDrag] = useState<{ id: string; to: number } | null>(null)
   const listRef = useRef<HTMLOListElement>(null)
 
-  /** Drag a row by its grip. The drop line shows where it will go. */
+  /**
+   * Drag a row by its grip. The drop line shows where it will go. Near the
+   * list's top or bottom edge the list scrolls, so a far row can be reached.
+   */
   function beginDrag(e: React.PointerEvent, id: string) {
-    if (e.button !== 0 || !listRef.current) return
+    const list = listRef.current
+    if (e.button !== 0 || !list) return
     e.preventDefault()
     const el = e.currentTarget as HTMLElement
     el.setPointerCapture(e.pointerId)
-    const rows = [...listRef.current.querySelectorAll<HTMLElement>("[data-desk-row]")]
-    const mids = rows.map((r) => {
+    // Row middles from the top of the list's content, so a scroll does not move them.
+    const top = list.getBoundingClientRect().top - list.scrollTop
+    const mids = [...list.querySelectorAll<HTMLElement>("[data-desk-row]")].map((r) => {
       const b = r.getBoundingClientRect()
-      return b.top + b.height / 2
+      return b.top + b.height / 2 - top
     })
     const from = all.findIndex((d) => d.id === id)
     let to = from
-    const move = (ev: PointerEvent) => {
-      const below = mids.filter((m) => ev.clientY > m).length
+    let y = e.clientY
+    let frame = 0
+    const place = () => {
+      const at = y - list.getBoundingClientRect().top + list.scrollTop
+      const below = mids.filter((m) => at > m).length
       // Past its own row, a row lands one slot earlier, since it leaves its old place.
       const next = below > from ? below - 1 : below
       if (next === to) return
       to = next
       setDrag({ id, to })
     }
+    // One step a frame while the pointer is in an edge band and the list can go further.
+    const scroll = () => {
+      frame = 0
+      const box = list.getBoundingClientRect()
+      const way = y < box.top + DRAG_EDGE ? -1 : y > box.bottom - DRAG_EDGE ? 1 : 0
+      const before = list.scrollTop
+      if (way) list.scrollTop = before + way * DRAG_STEP
+      if (list.scrollTop === before) return
+      place()
+      frame = requestAnimationFrame(scroll)
+    }
+    const move = (ev: PointerEvent) => {
+      y = ev.clientY
+      place()
+      if (!frame) frame = requestAnimationFrame(scroll)
+    }
     const end = (ev: PointerEvent) => {
+      cancelAnimationFrame(frame)
       el.removeEventListener("pointermove", move)
       el.removeEventListener("pointerup", end)
       el.removeEventListener("pointercancel", end)
@@ -92,12 +126,16 @@ export function ManageDesksDialog({
     >
       <DialogContent
         className="gap-5 sm:max-w-xl"
+        onCloseAutoFocus={onCloseAutoFocus}
         // Esc first backs out of a rename or a delete question, then closes.
+        // Focus goes back to that row's ··· button.
         onEscapeKeyDown={(e) => {
-          if (renaming || confirming) {
+          const id = renaming ?? confirming
+          if (id) {
             e.preventDefault()
             setRenaming(null)
             setConfirming(null)
+            focusMore(listRef.current, id)
           }
         }}
       >
@@ -150,9 +188,20 @@ export function ManageDesksDialog({
             Done
           </Button>
         </div>
+        {/* The desk behind is hidden from readers while this is open, so it says moves here. */}
+        <Said />
       </DialogContent>
     </Dialog>
   )
+}
+
+/** Focus a row's ··· button once the row has drawn again. */
+function focusMore(list: HTMLElement | null, id: string) {
+  requestAnimationFrame(() => {
+    for (const row of list?.querySelectorAll<HTMLElement>("[data-desk-row]") ?? []) {
+      if (row.dataset.deskRow === id) row.querySelector<HTMLElement>("[data-more]")?.focus()
+    }
+  })
 }
 
 /** Which row the drop line sits above, counting the dragged row as gone. */
@@ -185,9 +234,19 @@ function DeskRow({
   onGrip: (e: React.PointerEvent, id: string) => void
 }) {
   const last = count <= 1
+  const rowRef = useRef<HTMLLIElement>(null)
+  // The open menu keeps focus inside it, then hands it back to its trigger as
+  // it closes. A name field focused before then would blur and save at once,
+  // so after Rename in the menu the field takes focus once the menu is gone.
+  const [fromMenu, setFromMenu] = useState(false)
+  // A move says where the desk went, which a screen reader would not hear
+  // while the menu hides the rest of the dialog. The move runs on select, and
+  // what it says waits until the menu has closed. Focus then goes back to the
+  // row's ··· button, wherever the row is now.
+  const moved = useRef<(() => void) | null>(null)
 
   return (
-    <li data-desk-row className="relative">
+    <li ref={rowRef} data-desk-row={desk.id} className="relative">
       {dropBefore && (
         <span aria-hidden className="absolute inset-x-0 -top-1.5 h-0.5 rounded-full bg-action" />
       )}
@@ -207,7 +266,10 @@ function DeskRow({
             const d = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0
             if (!d) return
             e.preventDefault()
+            const grip = e.currentTarget
             desks.reorder(desk.id, index + d)
+            // The row may have moved, which can drop focus. Keep it on the grip.
+            requestAnimationFrame(() => grip.focus())
           }}
           className="grid h-10 w-7 cursor-grab touch-none place-items-center rounded-full text-text-2 outline-none focus-visible:shadow-focus active:cursor-grabbing"
         >
@@ -221,7 +283,15 @@ function DeskRow({
               <span className="font-semibold">Delete {desk.name}?</span>{" "}
               <span className="text-text-2">Its layout is gone for good.</span>
             </p>
-            <Button size="sm" variant="outline" autoFocus onClick={() => onConfirm(false)}>
+            <Button
+              size="sm"
+              variant="outline"
+              autoFocus
+              onClick={() => {
+                onConfirm(false)
+                focusMore(rowRef.current?.parentElement ?? null, desk.id)
+              }}
+            >
               Keep
             </Button>
             <Button
@@ -246,7 +316,15 @@ function DeskRow({
         ) : (
           <>
             {renaming ? (
-              <RenameField desk={desk} onDone={() => onRename(false)} />
+              <RenameField
+                desk={desk}
+                autoFocus={!fromMenu}
+                onDone={(how) => {
+                  onRename(false)
+                  // Leaving the field by a click lets focus go where the click went.
+                  if (how === "enter") focusMore(rowRef.current?.parentElement ?? null, desk.id)
+                }}
+              />
             ) : (
               <span
                 className="min-w-0 flex-1 truncate text-sm font-semibold"
@@ -258,12 +336,41 @@ function DeskRow({
             <DeskKey shortcut={shortcutFor(index)} />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="icon-sm" aria-label={`More for ${desk.name}`}>
+                <Button
+                  data-more
+                  variant="outline"
+                  size="icon-sm"
+                  aria-label={`More for ${desk.name}`}
+                >
                   <EllipsisIcon />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48 bg-popover">
-                <DropdownMenuItem onSelect={() => onRename(true)}>
+              <DropdownMenuContent
+                align="end"
+                className="w-48 bg-popover"
+                onCloseAutoFocus={(e) => {
+                  const speak = moved.current
+                  moved.current = null
+                  if (speak) {
+                    e.preventDefault()
+                    speak()
+                    requestAnimationFrame(() =>
+                      rowRef.current?.querySelector<HTMLElement>("[data-more]")?.focus(),
+                    )
+                    return
+                  }
+                  if (!fromMenu) return
+                  e.preventDefault()
+                  setFromMenu(false)
+                  rowRef.current?.querySelector("input")?.focus()
+                }}
+              >
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setFromMenu(true)
+                    onRename(true)
+                  }}
+                >
                   <PencilIcon />
                   Rename
                 </DropdownMenuItem>
@@ -273,14 +380,18 @@ function DeskRow({
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={index === 0}
-                  onSelect={() => desks.reorder(desk.id, index - 1)}
+                  onSelect={() =>
+                    (moved.current = holdSaid(() => desks.reorder(desk.id, index - 1)))
+                  }
                 >
                   <ArrowUpIcon />
                   Move up
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={index === count - 1}
-                  onSelect={() => desks.reorder(desk.id, index + 1)}
+                  onSelect={() =>
+                    (moved.current = holdSaid(() => desks.reorder(desk.id, index + 1)))
+                  }
                 >
                   <ArrowDownIcon />
                   Move down
@@ -300,29 +411,38 @@ function DeskRow({
 }
 
 /** Inline rename. Enter or leaving the field saves, Esc (handled by the dialog) backs out. */
-function RenameField({ desk, onDone }: { desk: Desk; onDone: () => void }) {
+function RenameField({
+  desk,
+  autoFocus,
+  onDone,
+}: {
+  desk: Desk
+  autoFocus: boolean
+  onDone: (how: "enter" | "blur") => void
+}) {
   const [name, setName] = useState(desk.name)
-  // Esc unmounts the field, which can fire a blur. That blur must not save.
-  const cancelled = useRef(false)
-  const save = () => {
-    if (cancelled.current) return
+  // Esc or Enter unmounts the field, which can fire a blur. That blur must not save again.
+  const done = useRef(false)
+  const save = (how: "enter" | "blur") => {
+    if (done.current) return
+    done.current = true
     desks.rename(desk.id, name)
-    onDone()
+    onDone(how)
   }
   return (
     <Input
-      autoFocus
+      autoFocus={autoFocus}
       aria-label={`Name for ${desk.name}`}
       maxLength={NAME_MAX}
       value={name}
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => setName(e.target.value)}
-      onBlur={save}
+      onBlur={() => save("blur")}
       onKeyDown={(e) => {
-        if (e.key === "Escape") cancelled.current = true
+        if (e.key === "Escape") done.current = true
         if (e.key === "Enter") {
           e.preventDefault()
-          save()
+          save("enter")
         }
       }}
       className="h-9 flex-1"

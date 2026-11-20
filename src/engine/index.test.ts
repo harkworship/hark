@@ -6,6 +6,8 @@ vi.mock("./transcription", () => ({
     throw new Error("no listener")
   },
 }))
+vi.mock("@/desks/store", () => ({ startDeskSaving: () => () => {} }))
+vi.mock("./songs", () => ({ startSongs: () => () => {} }))
 vi.mock("./detection", () => ({ startDetectionEvents: () => detectionOff }))
 vi.mock("./sermon", () => ({ sermon: {}, startSermonLoop: () => () => {} }))
 vi.mock("./keymap", () => ({ startKeymap: () => () => {} }))

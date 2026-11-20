@@ -20,24 +20,26 @@ export function SlideList() {
     <div className="flex h-full min-h-0 flex-col border-r border-border bg-card">
       <div className="flex shrink-0 gap-1 border-b border-border p-2">
         <button
+          aria-pressed={!masterMode}
           onClick={() => store.setMasterMode(false)}
           className={cn(
             "flex-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors",
             !masterMode
               ? "border-sel-edge bg-sel text-sel-text"
-              : "border-border text-muted-foreground hover:text-foreground",
+              : "border-control-line text-muted-foreground hover:text-foreground",
           )}
         >
           Slides
         </button>
         <button
+          aria-pressed={masterMode}
           onClick={() => store.setMasterMode(true)}
           title="Edit the deck master (background + overlay applied to every slide)"
           className={cn(
             "flex-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors",
             masterMode
               ? "border-sel-edge bg-sel text-sel-text"
-              : "border-border text-muted-foreground hover:text-foreground",
+              : "border-control-line text-muted-foreground hover:text-foreground",
           )}
         >
           Master
@@ -61,7 +63,7 @@ export function SlideList() {
                 "flex cursor-pointer items-start gap-2 rounded-md border p-1 transition-colors",
                 !masterMode && slide.id === activeSlideId
                   ? "border-sel-edge/60 ring-1 ring-sel-edge/40"
-                  : "border-border hover:bg-muted/50",
+                  : "border-border hover:bg-control-hover",
               )}
             >
               <span className="w-4 shrink-0 pt-0.5 text-center text-[0.625rem] text-muted-foreground tabular-nums">

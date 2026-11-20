@@ -4,7 +4,6 @@
  * Rust strings exactly. not-running.test.ts checks them against the Rust.
  */
 export const NOT_RUNNING = {
-  transcription: "Transcription is not running",
   http: "HTTP API server is not running",
   osc: "OSC listener is not running",
 } as const

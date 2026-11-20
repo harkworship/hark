@@ -60,7 +60,9 @@ function holdStart(): (error?: string) => void {
 
 /** The backend sends words heard in a session, by default the current one. */
 function hear(text: string, session = transcription.session()) {
-  handlers.get("transcript_final")!({ payload: { session, text, is_final: true, confidence: 1 } })
+  handlers.get("transcript_final")!({
+    payload: { session, data: { text, is_final: true, confidence: 1 } },
+  })
 }
 
 function emit(event: string, data: unknown) {
@@ -72,6 +74,7 @@ const john316: DetectionResult = {
   verse_text: "For God so loved the world",
   book_name: "John",
   book_number: 43,
+  translation_id: 1,
   chapter: 3,
   verse: 16,
   confidence: 0.97,
@@ -185,6 +188,7 @@ describe("Test mic", () => {
   })
 
   it("gives way to listening for the service, which the test then leaves running", async () => {
+    cleanups.push(startTranscriptionEvents())
     useTranscriptStore.setState({ segments: [segment("before")] })
     await micTest.start()
     useTranscriptStore.getState().addSegment(segment("testing one two"))
@@ -196,6 +200,9 @@ describe("Test mic", () => {
     expect(sent("stop_transcription")).toHaveLength(1)
     expect(sent("start_transcription").at(-1)?.[1]).toMatchObject({ logTranscripts: true })
     expect(transcription.testOnly()).toBe(false)
+    // The service clock starts when the provider is ready, not on the reply.
+    expect(island.get().serviceStart).toBe(0)
+    handlers.get("stt_connected")!({ payload: { session: transcription.session(), data: null } })
     expect(island.get().serviceStart).toBeGreaterThan(0)
 
     useTranscriptStore.getState().addSegment(segment("in the beginning"))
@@ -303,7 +310,10 @@ describe("Test mic", () => {
     // The backend was slow to deliver the service's last words.
     hear("was the word", service)
     handlers.get("transcript_partial")!({
-      payload: { session: service, text: "and the word", is_final: false, confidence: 1 },
+      payload: {
+        session: service,
+        data: { text: "and the word", is_final: false, confidence: 1 },
+      },
     })
     hear("testing one two")
     const { from } = useMicTest.getState()
@@ -628,11 +638,11 @@ describe("mic watch", () => {
 
       expect(useAudioStore.getState().sourceLost).toBe(true)
       expect(island.get().problem?.title).toBe("Hark can't hear the sermon")
-      expect(notify.success).not.toHaveBeenCalled()
+      expect(island.get().problemSaid).not.toBe("Mic is back")
 
       emit("audio_source_recovered", null)
       expect(useAudioStore.getState().sourceLost).toBe(false)
-      expect(notify.success).toHaveBeenCalledWith("Mic is back")
+      expect(island.get().problemSaid).toBe("Mic is back")
     })
   })
 
@@ -838,7 +848,7 @@ describe("mic watch", () => {
     emit("stt_connected", null)
     expect(useTranscriptStore.getState().connectionStatus).toBe("connected")
 
-    emit("stt_ended", "connection reset")
+    emit("stt_ended", { error: "connection reset", translation_id: 1, revision: 1 })
     expect(useTranscriptStore.getState().isTranscribing).toBe(false)
     expect(useTranscriptStore.getState().connectionStatus).toBe("error")
     expect(useSermonSummaryStore.getState().enabled).toBe(true)

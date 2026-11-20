@@ -33,10 +33,19 @@ interface SettingsDialogState {
  */
 let opener: HTMLElement | null = null
 
-/** Put focus back where it was when Settings opened, if that is still on the page. */
-export function restoreSettingsFocus(): void {
-  if (opener?.isConnected) opener.focus()
+/** The top bar's Settings gear, where focus goes when the opener is gone. */
+const GEAR = "[data-settings-gear]"
+
+/**
+ * Put focus back where it was when Settings opened. When that is gone, such
+ * as Fix mic leaving once the mic came back, it goes to the Settings gear.
+ * False when neither is on the page, so Radix can put focus somewhere itself.
+ */
+export function restoreSettingsFocus(): boolean {
+  const back = opener?.isConnected ? opener : document.querySelector<HTMLElement>(GEAR)
   opener = null
+  back?.focus()
+  return back !== null
 }
 
 export const useSettingsDialogStore = create<SettingsDialogState>((set, get) => ({

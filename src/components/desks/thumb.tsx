@@ -38,7 +38,7 @@ export function DeskThumb({ layout, className }: { layout: Layout; className?: s
   )
 }
 
-/** A ⌥ key shown beside a desk name. */
+/** A desk key shown beside a desk name. */
 export function DeskKey({ shortcut }: { shortcut: string | null }) {
   return (
     <kbd

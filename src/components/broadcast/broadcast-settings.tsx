@@ -1,12 +1,14 @@
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, type ReactNode } from "react"
 import { outputs } from "@/engine"
 import { availableMonitors, type Monitor } from "@tauri-apps/api/window"
 import {
+  DIALOG_BODY,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog"
 import {
   Select,
@@ -39,14 +41,18 @@ import type { ScreensTab } from "@/stores/ui-store"
 /**
  * Live output settings. Pick themes and a target monitor, then open the
  * fullscreen `live-output` window, which the Rust backend drives.
+ * `children` is the button that opens it. Focus goes back to it on close.
  */
 export function BroadcastSettings({
   open,
   onOpenChange,
+  children,
   tab = "themes",
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** The button that opens it. Focus goes back to it on close. */
+  children?: ReactNode
   /** The tab it opens on. The content unmounts while closed, so each open reads it. */
   tab?: ScreensTab
 }) {
@@ -88,8 +94,9 @@ export function BroadcastSettings({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
+      {children && <DialogTrigger asChild>{children}</DialogTrigger>}
       <DialogContent
-        className="max-h-[85vh] gap-4 overflow-y-auto sm:max-w-[440px]"
+        className="flex max-h-[85vh] flex-col gap-4 overflow-hidden sm:max-w-[440px]"
         showCloseButton={true}
       >
         <DialogHeader>
@@ -97,7 +104,7 @@ export function BroadcastSettings({
           <DialogDescription>Send the live verse to a fullscreen display.</DialogDescription>
         </DialogHeader>
 
-        <Tabs defaultValue={tab} className="w-full">
+        <Tabs defaultValue={tab} className={DIALOG_BODY}>
           <TabsList className="grid w-full grid-cols-4">
             <TabsTrigger value="themes" className="gap-1 text-xs">
               <PaletteIcon className="size-3.5" /> Themes
