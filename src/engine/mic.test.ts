@@ -775,6 +775,72 @@ describe("mic watch", () => {
     expect(useSermonSummaryStore.getState().enabled).toBe(false)
   })
 
+  it("turns a Sermon already on back off when the mic change's start is refused", async () => {
+    useSettingsDialogStore.setState({ isOpen: false })
+    cleanups.push(startSermonLoop(), startMicWatch())
+    sermon.toggle()
+    await tick()
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+
+    failing.set("start_transcription", "Microphone is busy")
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    await tick()
+
+    expect(mics()).toEqual(["mic-1", "mic-2"])
+    expect(transcription.listening()).toBe(false)
+    expect(useSermonSummaryStore.getState().enabled).toBe(false)
+
+    // The next click starts listening again.
+    failing.clear()
+    sermon.toggle()
+    await tick()
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+  })
+
+  it("turns a Sermon already on back off when the mic change's stop fails", async () => {
+    useSettingsDialogStore.setState({ isOpen: false })
+    cleanups.push(startSermonLoop(), startMicWatch())
+    sermon.toggle()
+    await tick()
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+
+    failing.set("stop_transcription", "IPC bridge closed")
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    await tick()
+
+    expect(transcription.unconfirmed()).toBe(true)
+    expect(sent("start_transcription")).toHaveLength(1)
+    expect(useSermonSummaryStore.getState().enabled).toBe(false)
+    failing.clear()
+    await transcription.stop()
+  })
+
+  it("keeps Sermon on through a provider error mid-service and a stop by hand", async () => {
+    cleanups.push(startSermonLoop(), startTranscriptionEvents())
+    sermon.toggle()
+    await tick()
+
+    // The provider reports an error but keeps listening.
+    emit("stt_error", "slow network")
+    expect(useTranscriptStore.getState().connectionStatus).toBe("error")
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+
+    // A stop by hand leaves the Sermon toggle as it was.
+    await transcription.stop()
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+  })
+
+  it("keeps Sermon on when Test mic can't start", async () => {
+    cleanups.push(startSermonLoop())
+    useSermonSummaryStore.setState({ enabled: true })
+    failing.set("start_transcription", "no mic")
+    await micTest.start()
+
+    expect(useMicTest.getState().open).toBe(false)
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+  })
+
   it("keeps listening started by hand when Sermon goes on and off while a mic change restarts it", async () => {
     useSettingsDialogStore.setState({ isOpen: false })
     cleanups.push(startMicWatch())

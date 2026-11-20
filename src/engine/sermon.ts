@@ -176,6 +176,20 @@ export function startSermonLoop(): () => void {
   }
 
   const offTranscript = useTranscriptStore.subscribe((s, prev) => {
+    // A start the backend refused, or a stop that failed, leaves nothing
+    // listening for the service, for example when a mic change starts it
+    // again. Sermon goes back off, as it does when its own start ends that
+    // way, so it does not stay pressed and the next click tries again.
+    const refused =
+      s.connectionStatus === "error" &&
+      prev.connectionStatus !== "error" &&
+      !transcription.testOnly()
+    // A failed stop holds Sermon off until a stop goes through.
+    const stopFailed = s.stopError !== null
+    if ((refused || stopFailed) && !s.isTranscribing && useSermonSummaryStore.getState().enabled) {
+      owned = null
+      useSermonSummaryStore.getState().setEnabled(false)
+    }
     if (s.isTranscribing === prev.isTranscribing) return
     // The toggle and the stable deck id survive a reset. A mic change carries
     // on the same sermon, so it keeps the summary.

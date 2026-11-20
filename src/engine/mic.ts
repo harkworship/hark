@@ -35,10 +35,8 @@ export const micTest = {
     const listening = transcription.listening()
     useMicTest.setState({ open: true, ownsListening: !listening, from })
     if (listening) return
+    // A start that opens nothing closes the test itself.
     await transcription.startTest()
-    // Starting failed and was reported. There is nothing to test. A mic change
-    // may already be restarting it, so not listening right now isn't enough.
-    if (useTranscriptStore.getState().connectionStatus === "error") closeMicTest()
   },
 
   async stop(): Promise<void> {
