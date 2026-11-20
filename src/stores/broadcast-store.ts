@@ -128,7 +128,11 @@ interface BroadcastState {
     kind?: ThemeKind | null,
     source?: string | null,
   ) => void
-  /** Patch the live media layer's settings (fit/loop/mute/paused/…) and re-push. */
+  /**
+   * Patch the live media layer's settings (fit/loop/mute/paused/…) and re-push.
+   * Any `seekToken` or `restartToken` asks for a seek or restart, and the store
+   * gives it the next token.
+   */
   setProgramMedia: (patch: Partial<MediaItem>) => void
   /** Patch the staged media layer's settings (no effect on the live output). */
   setPreviewMedia: (patch: Partial<MediaItem>) => void
@@ -168,6 +172,49 @@ interface BroadcastState {
   setRenamingTheme: (id: string | null) => void
 }
 
+/** The media last sent to the output, as `id|src`, or null. */
+let takenMedia: string | null = null
+/** Counts each new clip or image sent to the output. Sent with the frame. */
+let mediaTake = 0
+
+/**
+ * The seek token the output's player must not apply when it mounts: one that
+ * came with the media from an earlier take, or one a restart has replaced.
+ */
+let staleSeek: number | undefined
+/** The restart and seek tokens last sent, to spot a restart or a seek. */
+let sentRestart: number | undefined
+let sentSeek: number | undefined
+/**
+ * Counts each new take, seek and restart of the live clip. It never goes back
+ * down, so the main window can tell an output event sent before the latest
+ * one from an event sent after it. A fresh copy of the clip taken in place
+ * drops its tokens, which moves neither player, so it does not count.
+ */
+let mediaRev = 0
+/**
+ * Numbers every seek and restart of the live clip. It never goes back down,
+ * so a fresh copy of a clip never reuses a token the output has applied: the
+ * output would take the new seek for one it already made and skip it.
+ */
+let playbackToken = 0
+
+/** The take number of the media now on the output. */
+export function currentMediaTake(): number {
+  return mediaTake
+}
+
+/** The playback revision of the media now on the output. */
+export function currentMediaRev(): number {
+  return mediaRev
+}
+
+/** The media as the output gets it, without a seek that is not this take's. */
+function outputMedia(media: MediaItem | null): MediaItem | null {
+  if (!media || media.seekToken === undefined || media.seekToken !== staleSeek) return media
+  return { ...media, seekToken: undefined, seekTime: undefined }
+}
+
 /** Push the live frame (content, transition keys, build cursor) to Rust, which owns it and forwards it to the live-output window. */
 function pushToOutput(
   theme: BroadcastTheme,
@@ -180,11 +227,28 @@ function pushToOutput(
   transition: TransitionSpec,
   buildStep: number,
 ): void {
+  const key = media ? `${media.id}|${media.src}` : null
+  const newTake = key !== takenMedia
+  const seeked = media?.seekToken !== undefined && media.seekToken !== sentSeek
+  const restarted = media?.restartToken !== undefined && media.restartToken !== sentRestart
+  if (newTake) {
+    takenMedia = key
+    if (key) mediaTake++
+    staleSeek = media?.seekToken
+  } else if (media && media.restartToken !== sentRestart) {
+    staleSeek = media.seekToken
+  }
+  sentRestart = media?.restartToken
+  sentSeek = media?.seekToken
+  if (media?.seekToken !== staleSeek) staleSeek = undefined
+  if (media && (newTake || seeked || restarted)) mediaRev++
   void invoke("set_live_output", {
     payload: {
       theme,
       verse,
-      media,
+      media: outputMedia(media),
+      mediaTake,
+      mediaRev,
       slide,
       countdown,
       backgroundKey,
@@ -457,7 +521,10 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   setProgramMedia: (patch) => {
     const current = get().programMedia
     if (!current) return
-    set({ programMedia: { ...current, ...patch } })
+    const next = { ...current, ...patch }
+    if (patch.seekToken !== undefined) next.seekToken = ++playbackToken
+    if (patch.restartToken !== undefined) next.restartToken = ++playbackToken
+    set({ programMedia: next })
     get().syncProgramToOutput()
   },
   setPreviewMedia: (patch) => {

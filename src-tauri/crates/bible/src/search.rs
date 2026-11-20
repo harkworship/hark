@@ -554,6 +554,30 @@ mod tests {
         }
 
         #[test]
+        fn verse_by_id_reads_in_the_asked_translation() {
+            let (db, tmp) = fixture();
+            {
+                let conn = Connection::open(tmp.path()).unwrap();
+                conn.execute(
+                    "INSERT INTO verses (id, translation_id, book_number, book_name, \
+                     book_abbreviation, chapter, verse, text) \
+                     VALUES (10, 2, 43, 'John', 'John', 3, 16, 'For this is how God loved the world')",
+                    [],
+                )
+                .unwrap();
+            }
+            // Id 1 is John 3:16 in translation 1.
+            let same = db.get_verse_in(1, 1).unwrap().unwrap();
+            assert_eq!((same.id, same.translation_id), (1, 1));
+            let other = db.get_verse_in(1, 2).unwrap().unwrap();
+            assert_eq!((other.translation_id, other.chapter, other.verse), (2, 3, 16));
+            assert_eq!(other.text, "For this is how God loved the world");
+            // Translation 2 has no James 1:22, so there is nothing to show.
+            assert!(db.get_verse_in(2, 2).unwrap().is_none());
+            assert!(db.get_verse_in(999, 1).unwrap().is_none());
+        }
+
+        #[test]
         fn phrase_tier_tags_verbatim_quote() {
             let (db, _tmp) = fixture();
             let results = db

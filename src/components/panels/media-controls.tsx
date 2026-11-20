@@ -76,11 +76,14 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
   const duration = progress.duration
   const fraction = duration > 0 ? Math.min(1, progress.currentTime / duration) : 0
 
+  // The bar spans the whole file, but a seek lands inside the trim.
   const seekFromClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (duration <= 0) return
     const rect = e.currentTarget.getBoundingClientRect()
     const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
-    apply({ seekToken: (media.seekToken ?? 0) + 1, seekTime: ratio * duration })
+    const end = Math.min(duration, media.outPoint ?? duration)
+    const seekTime = Math.min(end, Math.max(media.inPoint ?? 0, ratio * duration))
+    apply({ seekToken: (media.seekToken ?? 0) + 1, seekTime })
   }
 
   return (

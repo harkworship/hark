@@ -24,14 +24,21 @@ const isString = (x: unknown) => typeof x === "string"
 const isParagraph = (p: unknown) =>
   isObject(p) && arrayOf(p.runs, (r) => isObject(r) && isString(r.text))
 
+/** A gradient stop as the shape view and the background style read it. */
+const isStop = (s: unknown) => isObject(s) && typeof s.position === "number" && isString(s.color)
+
 /** A gradient fill whose stops the shape view maps over. */
-const isGradient = (g: unknown) => g === null || (isObject(g) && optional(g.stops, Array.isArray))
+const isGradient = (g: unknown) =>
+  g === null || (isObject(g) && optional(g.stops, (stops) => arrayOf(stops, isStop)))
+
+/** A slide or master background. A gradient one maps its stops like a shape. */
+const isBackground = (b: unknown) => isObject(b) && optional(b.gradient, isGradient)
 
 /**
  * A slide element of a known type, with the fields the slide view and the
  * thumbnails read without a fallback. Text splits `text` by line and maps its
- * paragraphs, a shape maps its gradient stops and a video turns `path` into a
- * URL. An image reads nothing that can throw.
+ * paragraphs, a shape reads each gradient stop's position and colour and a
+ * video turns `path` into a URL. An image reads nothing that can throw.
  */
 export function isSlideElement(e: unknown): boolean {
   if (!isObject(e)) return false
@@ -53,7 +60,7 @@ export function isSlideElement(e: unknown): boolean {
 export const isSlide = (s: unknown): boolean =>
   isObject(s) &&
   typeof s.id === "string" &&
-  isObject(s.background) &&
+  isBackground(s.background) &&
   arrayOf(s.elements, isSlideElement)
 
 /**
@@ -62,7 +69,7 @@ export const isSlide = (s: unknown): boolean =>
  */
 export const isMaster = (m: unknown): boolean =>
   isObject(m) &&
-  isObject(m.background) &&
+  isBackground(m.background) &&
   arrayOf(m.elements, isSlideElement) &&
   optional(m.textDefaults, isObject) &&
   optional(m.shapeDefaults, isObject)
@@ -89,6 +96,47 @@ export const isPresentationTheme = (x: unknown): boolean =>
 
 const isFiniteNumber = (n: unknown) => typeof n === "number" && Number.isFinite(n)
 const isSize = (n: unknown) => isFiniteNumber(n) && (n as number) > 0
+const isExtent = (n: unknown) => isFiniteNumber(n) && (n as number) >= 0
+
+/**
+ * A theme background gradient. Unlike a slide's, the theme renderer and the
+ * theme editor read its stops and angle with no fallback.
+ */
+const isThemeGradient = (g: unknown) =>
+  g === null || (isObject(g) && arrayOf(g.stops, isStop) && isFiniteNumber(g.angle))
+
+/**
+ * A theme overlay of a known type. The image collector and both renderers
+ * read every entry, and a gradient fill builds a canvas gradient from the
+ * box, which throws on a value that is not a finite number. An ellipse
+ * throws on a negative width or height.
+ */
+const isThemeOverlay = (o: unknown) =>
+  isObject(o) &&
+  isFiniteNumber(o.x) &&
+  isFiniteNumber(o.y) &&
+  isExtent(o.w) &&
+  isExtent(o.h) &&
+  (o.type === "image"
+    ? optional(o.src, isString)
+    : o.type === "shape" && optional(o.fillGradient, isGradient))
+
+/**
+ * A saved clip with its volume made safe to play. Setting a video's volume
+ * outside 0 to 1 throws, so a number outside that range is clamped and
+ * anything that is not a finite number is dropped, which plays at full volume.
+ */
+export function withSavedVolume<M extends object>(m: M): M {
+  const volume = (m as { volume?: unknown }).volume
+  if (volume === undefined) return m
+  if (typeof volume === "number" && Number.isFinite(volume)) {
+    if (volume >= 0 && volume <= 1) return m
+    return { ...m, volume: Math.min(1, Math.max(0, volume)) }
+  }
+  const rest: { volume?: unknown } = { ...m }
+  delete rest.volume
+  return rest as M
+}
 
 /** A media library entry as saved, before its display URL is made from `path`. */
 export const isSavedMedia = (x: unknown): boolean =>
@@ -107,6 +155,8 @@ export const isBroadcastTheme = (x: unknown): boolean =>
   isSize(x.resolution.width) &&
   isSize(x.resolution.height) &&
   isObject(x.background) &&
+  optional(x.background.gradient, isThemeGradient) &&
+  optional(x.overlays, (o) => arrayOf(o, isThemeOverlay)) &&
   isObject(x.textBox) &&
   isObject(x.verseText) &&
   isObject(x.verseNumbers) &&

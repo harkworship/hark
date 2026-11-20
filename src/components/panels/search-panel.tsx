@@ -85,6 +85,20 @@ function HighlightedText({ text, query }: { text: string; query: string }) {
 /** Stable empty selection set so an unselected chapter doesn't churn renders. */
 const NO_VERSES = new Set<number>()
 
+/** A Context tab result as a verse in the translation it was searched in. */
+function contextVerse(result: SemanticSearchResult, translationId: number): Verse {
+  return {
+    id: 0,
+    translation_id: translationId,
+    book_number: result.book_number,
+    book_name: result.book_name,
+    book_abbreviation: "",
+    chapter: result.chapter,
+    verse: result.verse,
+    text: result.verse_text,
+  }
+}
+
 function isTextField(el: Element | null): boolean {
   if (!(el instanceof HTMLElement)) return false
   return (
@@ -105,7 +119,13 @@ export function SearchPanel() {
   // Quick reference box with EasyWorship-style autocomplete
   const [quickInput, setQuickInput] = useState("")
   const [showQuickVerses, setShowQuickVerses] = useState(false)
-  const [quickVersesList, setQuickVersesList] = useState<Verse[]>([])
+  // The chapter under the quick box, with the request it was loaded for.
+  const [quickVerses, setQuickVerses] = useState<{
+    translationId: number
+    book: number
+    chapter: number
+    verses: Verse[]
+  } | null>(null)
 
   const quickInputRef = useRef<HTMLInputElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -406,25 +426,35 @@ export function SearchPanel() {
   // Context search uses the hybrid backend of vectors plus FTS5 BM25. It falls
   // back to Fuse.js when the semantic model isn't loaded.
   const contextSearchRequestIdRef = useRef(0)
+  // The translation the shown results were searched in. The rows act only
+  // while it is the active one, so a row never pairs one translation's text
+  // with another's id.
+  const [contextTranslationId, setContextTranslationId] = useState<number | null>(null)
+  const contextCurrent = contextTranslationId === activeTranslationId
 
   const runContextSearch = useCallback(async (query: string, translationId: number) => {
     const requestId = ++contextSearchRequestIdRef.current
     const isStale = () => requestId !== contextSearchRequestIdRef.current
 
+    // Rust reads the hits in this translation, so a Bible switch during the
+    // search cannot put another translation's text under this id.
     const hybridResults = await invoke<SemanticSearchResult[]>("semantic_search", {
       query,
       limit: 15,
+      translationId,
     }).catch(() => null)
 
     if (isStale()) return
 
     if (hybridResults && hybridResults.length > 0) {
+      setContextTranslationId(translationId)
       useBibleStore.getState().setSemanticResults(hybridResults)
       return
     }
 
     const fuseResults = await searchContextWithFuse(query, translationId, 15).catch(() => [])
     if (isStale()) return
+    setContextTranslationId(translationId)
     useBibleStore.getState().setSemanticResults(fuseResults)
   }, [])
 
@@ -454,16 +484,19 @@ export function SearchPanel() {
 
   // A complete reference jumps the Bible panel there. This runs on typing
   // only, so a translation change never re-navigates to stale input.
+  const quickNavigationRef = useRef<object | null>(null)
   const changeQuickInput = useCallback(
     (next: string) => {
       setQuickInput(next)
       const result = getAutocompleteSuggestion(next, books)
       if (!result.matchedBook || !result.chapter || !result.verse) return
-      useBibleStore.getState().setPendingNavigation({
+      const navigation = {
         bookNumber: result.matchedBook.book_number,
         chapter: result.chapter,
         verse: result.verse,
-      })
+      }
+      quickNavigationRef.current = navigation
+      useBibleStore.getState().setPendingNavigation(navigation)
     },
     [books],
   )
@@ -482,7 +515,12 @@ export function SearchPanel() {
     })
       .then((verses) => {
         if (stale) return
-        setQuickVersesList(verses)
+        setQuickVerses({
+          translationId: activeTranslationId,
+          book: quickBook,
+          chapter: quickChapter,
+          verses,
+        })
         setShowQuickVerses(true)
       })
       .catch(console.error)
@@ -490,6 +528,15 @@ export function SearchPanel() {
       stale = true
     }
   }, [quickBook, quickChapter, quickStage, activeTranslationId])
+
+  // The list shows only for the chapter and translation now asked for, so an
+  // older chapter still on screen while the next one loads cannot be picked.
+  const quickVersesList =
+    quickVerses?.translationId === activeTranslationId &&
+    quickVerses.book === quickBook &&
+    quickVerses.chapter === quickChapter
+      ? quickVerses.verses
+      : []
 
   // The verse dropdown only shows at the chapter and verse stages.
   const shouldShowVerseDropdown =
@@ -534,12 +581,13 @@ export function SearchPanel() {
             if (verses.length > 0)
               scheduleActions.cuePassage(verses, formatPassageReference(verses))
           }
-          // The list can still hold the last translation while the new one loads.
+          // The list can still hold another chapter or translation while the
+          // one asked for loads.
           const haveChapter =
-            quickVersesList[0]?.translation_id === activeTranslationId &&
-            quickVersesList[0]?.book_number === parsed.book.book_number &&
-            quickVersesList[0]?.chapter === parsed.chapter
-          if (haveChapter) present(quickVersesList)
+            quickVerses?.translationId === activeTranslationId &&
+            quickVerses.book === parsed.book.book_number &&
+            quickVerses.chapter === parsed.chapter
+          if (haveChapter) present(quickVerses.verses)
           else
             invoke<Verse[]>("get_chapter", {
               translationId: activeTranslationId,
@@ -554,14 +602,22 @@ export function SearchPanel() {
         return
       }
 
+      // Escape also drops the typed reference's navigation while its chapter
+      // loads, so it cannot cue the verse later. A navigation from elsewhere
+      // has replaced the pending one and keeps going.
       if (e.key === "Escape") {
         e.preventDefault()
+        const bible = useBibleStore.getState()
+        if (bible.pendingNavigation && bible.pendingNavigation === quickNavigationRef.current) {
+          cueRequestRef.current++
+          bible.setPendingNavigation(null)
+        }
         setQuickInput("")
         setShowQuickVerses(false)
         return
       }
     },
-    [quickInput, quickSuggestion, books, quickVersesList, activeTranslationId, changeQuickInput],
+    [quickInput, quickSuggestion, books, quickVerses, activeTranslationId, changeQuickInput],
   )
 
   const handleQuickVerseClick = useCallback((verse: Verse) => {
@@ -896,51 +952,32 @@ export function SearchPanel() {
             {semanticResults.map((result, idx) => (
               <div
                 key={`${result.book_number}-${result.chapter}-${result.verse}-${idx}`}
-                draggable
+                inert={!contextCurrent}
+                aria-busy={!contextCurrent}
+                draggable={contextCurrent}
                 onDragStart={(e) =>
                   e.dataTransfer.setData(
                     "application/json",
                     JSON.stringify({
                       kind: "scripture",
-                      verse: {
-                        id: 0,
-                        translation_id: activeTranslationId,
-                        book_number: result.book_number,
-                        book_name: result.book_name,
-                        book_abbreviation: "",
-                        chapter: result.chapter,
-                        verse: result.verse,
-                        text: result.verse_text,
-                      },
+                      verse: contextVerse(result, activeTranslationId),
                       reference: `${result.book_name} ${result.chapter}:${result.verse}`,
                     }),
                   )
                 }
-                onClick={() => {
-                  bibleActions.selectVerse({
-                    id: 0,
-                    translation_id: activeTranslationId,
-                    book_number: result.book_number,
-                    book_name: result.book_name,
-                    book_abbreviation: "",
-                    chapter: result.chapter,
-                    verse: result.verse,
-                    text: result.verse_text,
-                  })
-                }}
-                onDoubleClick={() => {
-                  bibleActions.selectVerse({
-                    id: 0,
-                    translation_id: activeTranslationId,
-                    book_number: result.book_number,
-                    book_name: result.book_name,
-                    book_abbreviation: "",
-                    chapter: result.chapter,
-                    verse: result.verse,
-                    text: result.verse_text,
-                  })
-                  scheduleActions.commitLive()
-                }}
+                onClick={
+                  contextCurrent
+                    ? () => bibleActions.selectVerse(contextVerse(result, activeTranslationId))
+                    : undefined
+                }
+                onDoubleClick={
+                  contextCurrent
+                    ? () => {
+                        bibleActions.selectVerse(contextVerse(result, activeTranslationId))
+                        scheduleActions.commitLive()
+                      }
+                    : undefined
+                }
                 className="group relative flex cursor-pointer flex-col gap-1 rounded-lg p-3 transition-colors hover:bg-control-hover"
               >
                 <div className="flex shrink-0 flex-row items-start gap-2">
@@ -997,22 +1034,14 @@ export function SearchPanel() {
                           )}
                           onClick={(e) => {
                             e.stopPropagation()
-                            useScheduleStore.getState().addScripture(
-                              [
-                                {
-                                  id: 0,
-                                  translation_id: activeTranslationId,
-                                  book_number: result.book_number,
-                                  book_name: result.book_name,
-                                  book_abbreviation: "",
-                                  chapter: result.chapter,
-                                  verse: result.verse,
-                                  text: result.verse_text,
-                                },
-                              ],
-                              `${result.book_name} ${result.chapter}:${result.verse}`,
-                              { source: "manual", confidence: result.similarity },
-                            )
+                            if (!contextCurrent) return
+                            useScheduleStore
+                              .getState()
+                              .addScripture(
+                                [contextVerse(result, activeTranslationId)],
+                                `${result.book_name} ${result.chapter}:${result.verse}`,
+                                { source: "manual", confidence: result.similarity },
+                              )
                           }}
                         >
                           <PlusIcon className="size-3" />

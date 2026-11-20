@@ -2,7 +2,7 @@ import { create } from "zustand"
 import { invoke, convertFileSrc } from "@tauri-apps/api/core"
 import type { Store } from "@tauri-apps/plugin-store"
 import { openStore, saveOrReport } from "@/lib/saved-store"
-import { firstBad, isSavedMedia } from "@/lib/saved-shape"
+import { firstBad, isSavedMedia, withSavedVolume } from "@/lib/saved-shape"
 import type { MediaItem } from "@/types"
 
 interface MediaState {
@@ -88,7 +88,7 @@ export function hydrateMedia(): Promise<void> {
     const saved = raw as PersistedMedia[] | undefined
     if (saved && saved.length > 0) {
       const items: MediaItem[] = saved.map((m) => ({
-        ...m,
+        ...withSavedVolume(m),
         src: convertFileSrc(m.path),
       }))
       useMediaStore.setState({ items })
