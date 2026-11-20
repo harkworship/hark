@@ -243,13 +243,61 @@ fn with_deck_lock<T>(id: &str, work: impl FnOnce() -> T) -> T {
 pub async fn render_pptx(app: AppHandle, path: String) -> Result<RenderedDeck, String> {
     let root = pptx_root(&app)?;
     blocking(move || {
-        let id = new_id();
-        let deck_dir = root.join(&id);
-        std::fs::create_dir_all(&deck_dir).map_err(|e| e.to_string())?;
-        std::fs::copy(&path, deck_dir.join("source.pptx")).map_err(|e| format!("copy {path}: {e}"))?;
-        with_deck_lock(&id, || render_dir(&id, &deck_dir, Some(&[]), export_slides))
+        import_into(
+            &root,
+            |source| {
+                std::fs::copy(&path, source)
+                    .map(drop)
+                    .map_err(|e| format!("copy {path}: {e}"))
+            },
+            export_slides,
+        )
     })
     .await
+}
+
+/// Make a new deck in `root`: `put` writes its `source.pptx`, then it renders.
+/// A deck that fails is removed whole, since the page never learns its id and
+/// it would sit on disk until a later boot.
+fn import_into<P, E>(root: &Path, put: P, export: E) -> Result<RenderedDeck, String>
+where
+    P: FnOnce(&Path) -> Result<(), String>,
+    E: FnOnce(&Path, &Path, u32) -> Result<(usize, u32, u32), String>,
+{
+    let id = new_id();
+    let deck_dir = root.join(&id);
+    with_deck_lock(&id, || {
+        let rendered = std::fs::create_dir_all(&deck_dir)
+            .map_err(|e| e.to_string())
+            .and_then(|()| put(&deck_dir.join("source.pptx")))
+            .and_then(|()| render_dir(&id, &deck_dir, Some(&[]), export));
+        if rendered.is_err() {
+            let _ = std::fs::remove_dir_all(&deck_dir);
+        }
+        rendered
+    })
+}
+
+/// Import every item with `import`, in order. The page gets no decks from a
+/// batch that fails, so the decks made before the failure are removed.
+fn import_all<T>(
+    root: &Path,
+    items: Vec<T>,
+    mut import: impl FnMut(T) -> Result<RenderedDeck, String>,
+) -> Result<Vec<RenderedDeck>, String> {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        match import(item) {
+            Ok(deck) => out.push(deck),
+            Err(e) => {
+                for deck in &out {
+                    let _ = delete_in(root, &deck.id);
+                }
+                return Err(e);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// One `.pptx` dragged in from the OS. There is no real path, so the bytes
@@ -265,22 +313,24 @@ pub struct PptxUpload {
 #[tauri::command]
 pub async fn render_pptx_bytes(app: AppHandle, files: Vec<PptxUpload>) -> Result<Vec<RenderedDeck>, String> {
     let root = pptx_root(&app)?;
-    blocking(move || {
-        let mut out = Vec::with_capacity(files.len());
-        for f in files {
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(f.data.as_bytes())
-                .map_err(|e| format!("decode {}: {e}", f.name))?;
-            let id = new_id();
-            let deck_dir = root.join(&id);
-            std::fs::create_dir_all(&deck_dir).map_err(|e| e.to_string())?;
-            std::fs::write(deck_dir.join("source.pptx"), &bytes)
-                .map_err(|e| format!("write {}: {e}", f.name))?;
-            out.push(with_deck_lock(&id, || render_dir(&id, &deck_dir, Some(&[]), export_slides))?);
-        }
-        Ok(out)
+    blocking(move || import_uploads(&root, files, export_slides)).await
+}
+
+/// Import dropped `files` into `root`, rendering each with `export`.
+fn import_uploads<E>(root: &Path, files: Vec<PptxUpload>, export: E) -> Result<Vec<RenderedDeck>, String>
+where
+    E: Fn(&Path, &Path, u32) -> Result<(usize, u32, u32), String>,
+{
+    import_all(root, files, |f| {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(f.data.as_bytes())
+            .map_err(|e| format!("decode {}: {e}", f.name))?;
+        import_into(
+            root,
+            |source| std::fs::write(source, &bytes).map_err(|e| format!("write {}: {e}", f.name)),
+            &export,
+        )
     })
-    .await
 }
 
 /// The folder of deck `id` in `root`. The id comes from the page, so it must
@@ -1088,6 +1138,92 @@ mod tests {
     /// The render folder a deck's slide paths point into.
     fn folder(r: &RenderedDeck) -> PathBuf {
         Path::new(&r.slide_paths[0]).parent().unwrap().to_path_buf()
+    }
+
+    /// An empty folder to import decks into.
+    fn root() -> PathBuf {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("hark_pptx_root_{}_{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn upload(data: &str) -> PptxUpload {
+        PptxUpload { name: "a.pptx".into(), data: data.into() }
+    }
+
+    /// An exporter that writes one frame, or fails on the calls `fails` names.
+    fn nth_fails(
+        calls: &AtomicU32,
+        fails: u32,
+    ) -> impl Fn(&Path, &Path, u32) -> Result<(usize, u32, u32), String> + '_ {
+        move |_, out, w| {
+            if calls.fetch_add(1, Ordering::Relaxed) == fails {
+                return Err(UNAVAILABLE.to_string());
+            }
+            std::fs::write(out.join("slide001.png"), b"png").unwrap();
+            Ok((1, w, 1080))
+        }
+    }
+
+    #[test]
+    fn an_import_that_fails_to_render_leaves_no_deck_behind() {
+        let root = root();
+        let put = |p: &Path| std::fs::write(p, b"pptx").map_err(|e| e.to_string());
+        let err = import_into(&root, put, |_, _, _| Err(UNAVAILABLE.to_string())).err();
+        assert_eq!(err.as_deref(), Some(UNAVAILABLE));
+        assert!(names(&root).is_empty(), "{:?}", names(&root));
+    }
+
+    #[test]
+    fn an_import_whose_copy_fails_leaves_no_deck_behind() {
+        let root = root();
+        let r = import_into(&root, |_| Err("copy failed".to_string()), writes(1));
+        assert!(r.is_err());
+        assert!(names(&root).is_empty(), "{:?}", names(&root));
+    }
+
+    #[test]
+    fn an_import_that_renders_keeps_its_deck() {
+        let root = root();
+        let put = |p: &Path| std::fs::write(p, b"pptx").map_err(|e| e.to_string());
+        let r = import_into(&root, put, writes(1)).unwrap();
+        assert_eq!(names(&root), vec![r.id.clone()]);
+        assert!(root.join(&r.id).join("source.pptx").exists());
+    }
+
+    #[test]
+    fn a_dropped_batch_that_fails_removes_the_decks_it_made() {
+        let root = root();
+        let calls = AtomicU32::new(0);
+        let files = (0..4).map(|_| upload("cHB0eA==")).collect();
+        assert!(import_uploads(&root, files, nth_fails(&calls, 2)).is_err());
+        assert_eq!(calls.load(Ordering::Relaxed), 3, "stops at the failure");
+        assert!(names(&root).is_empty(), "{:?}", names(&root));
+    }
+
+    #[test]
+    fn a_dropped_batch_with_bad_bytes_removes_the_decks_it_made() {
+        let root = root();
+        let calls = AtomicU32::new(0);
+        let files = vec![upload("cHB0eA=="), upload("not base64!")];
+        assert!(import_uploads(&root, files, nth_fails(&calls, u32::MAX)).is_err());
+        assert!(names(&root).is_empty(), "{:?}", names(&root));
+    }
+
+    #[test]
+    fn a_dropped_batch_that_renders_keeps_every_deck() {
+        let root = root();
+        let calls = AtomicU32::new(0);
+        let files = vec![upload("cHB0eA=="), upload("cHB0eA==")];
+        let decks = import_uploads(&root, files, nth_fails(&calls, u32::MAX)).unwrap();
+        let mut ids: Vec<String> = decks.iter().map(|d| d.id.clone()).collect();
+        ids.sort();
+        assert_eq!(names(&root), ids);
+        for d in &decks {
+            assert_eq!(std::fs::read(&d.source_path).unwrap(), b"pptx");
+        }
     }
 
     #[test]
