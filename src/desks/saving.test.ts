@@ -296,17 +296,19 @@ describe("saving desks as the window goes", () => {
     stop = startDeskSaving()
   })
 
-  it("saves on a reloaded page whose clock is behind the last save number", async () => {
+  it("saves on a reloaded page when the old page's last set lands after it opened", async () => {
     expect(await flushDesks()).toBe("saved")
     stop()
-    // Hark holds the last number until it quits. The clock was set back an
-    // hour, then the page reloaded, so the new page numbers from lower down.
-    const ahead = performance.timeOrigin + performance.now() + 3_600_000
-    last.set("saved", ahead)
     vi.resetModules()
     const next = await import("./store")
     await next.hydrateDesks()
     stop = next.startDeskSaving()
+    // Hark holds the last number until it quits. The clock was set back an
+    // hour before the reload, and the old page's last set, numbered from the
+    // old clock, lands after this page read Hark's number. So this page's
+    // first set is dropped and has to number past it and go again.
+    const ahead = performance.timeOrigin + performance.now() + 3_600_000
+    last.set("saved", ahead)
 
     next.desks.rename("main", "Front")
     expect(await next.flushDesks()).toBe("saved")
@@ -317,6 +319,20 @@ describe("saving desks as the window goes", () => {
     expect(one().activeId).toBe("sermon")
     expect(set).toHaveBeenCalledTimes(1)
     expect(last.get("saved")).toBeGreaterThan(ahead)
+  })
+
+  it("sends a save's own set again when a higher number lands just before it", async () => {
+    expect(await flushDesks()).toBe("saved")
+    desks.rename("main", "Front")
+    // The change's own set is in. Then a set from an older page, numbered
+    // from a clock that was ahead, lands before the save sets the desks again.
+    const ahead = performance.timeOrigin + performance.now() + 3_600_000
+    last.set("saved", ahead)
+    set.mockClear()
+    expect(await flushDesks()).toBe("saved")
+    expect(set).toHaveBeenCalledTimes(2)
+    expect(last.get("saved")).toBeGreaterThan(ahead)
+    expect(savedNames()).toEqual(["Front", "Worship", "Sermon"])
   })
 
   it("keeps a change sent as a reloaded page reloads again, when its clock is behind", async () => {
