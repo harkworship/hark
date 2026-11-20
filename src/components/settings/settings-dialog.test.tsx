@@ -284,11 +284,14 @@ describe("SettingsDialog", () => {
     expect(region().textContent).toContain("Listening may still be on")
     // The retry shows at once, not only after Stop test.
     expect(hasButton("Stop test")).toBe(false)
+    // Nothing is heard for the test now, so its words card goes with the stop.
+    expect(region().textContent).not.toContain("Listening. Say a sentence.")
     const retry = button("Try stopping again")
     // A retry that fails too leaves the test open behind the retry.
     await act(async () => retry.click())
     expect(useMicTest.getState().open).toBe(true)
     expect(region().textContent).toContain("Listening may still be on")
+    expect(region().textContent).not.toContain("Listening. Say a sentence.")
     invoke.mockImplementation(() => Promise.resolve([]))
     await act(async () => retry.click())
     expect(region().textContent).not.toContain("Listening may still be on")

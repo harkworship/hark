@@ -378,7 +378,8 @@ function MicTest() {
           </Button>
         )}
       </div>
-      {open && <HeardWords />}
+      {/* Behind a failed stop nothing more is heard for the test, so its card goes. */}
+      {open && stopError === null && <HeardWords />}
     </div>
   )
 }
