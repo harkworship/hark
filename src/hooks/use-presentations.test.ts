@@ -939,3 +939,35 @@ describe("the frame Rust holds for the output windows", () => {
     unmount()
   })
 })
+
+describe("PowerPoint going away part way through a batch", () => {
+  it("deletes the decks it already rendered before the parser imports the batch", async () => {
+    invokeMock.mockImplementation(async () => undefined)
+    clearStage()
+    vi.mocked(open).mockResolvedValueOnce(["/in/one.pptx", "/in/two.pptx"])
+    const order: string[] = []
+    invokeMock.mockImplementation(async (cmd: string, args?: { path?: string; id?: string }) => {
+      order.push(cmd)
+      if (cmd === "render_pptx") {
+        if (args!.path === "/in/one.pptx")
+          return {
+            id: "one",
+            sourcePath: "/data/pptx/one/source.pptx",
+            slidePaths: [],
+            width: 1,
+            height: 1,
+          }
+        throw new Error("POWERPOINT_UNAVAILABLE")
+      }
+      if (cmd === "import_pptx") throw new Error("parser failed")
+      return undefined
+    })
+    const { api, unmount } = await mountApi()
+    await act(async () => api.importPptx())
+
+    expect(invokeMock).toHaveBeenCalledWith("delete_pptx", { id: "one" })
+    expect(order.indexOf("delete_pptx")).toBeLessThan(order.indexOf("import_pptx"))
+    expect(usePresentationStore.getState().items.some((p) => p.id === "one")).toBe(false)
+    unmount()
+  })
+})

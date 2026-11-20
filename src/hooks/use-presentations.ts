@@ -432,6 +432,16 @@ export function usePresentations() {
         } catch (err) {
           if (isUnavailable(err)) {
             busy.done()
+            // The parser imports every file again, so the decks PowerPoint
+            // already rendered in this batch would never reach the library.
+            // Their folders go now rather than waiting for a later boot.
+            await Promise.all(
+              decks.map((d) =>
+                invoke("delete_pptx", { id: d.id }).catch((e: unknown) =>
+                  console.error("[pptx] cleanup failed", e),
+                ),
+              ),
+            )
             await importViaParser(pptx)
             return
           }
