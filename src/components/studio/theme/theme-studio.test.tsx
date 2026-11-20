@@ -838,6 +838,34 @@ describe("Theme Studio", () => {
       expect(themeUi.get().future).toHaveLength(0)
       click(get("button", "Undo"))
       expect(d().label?.text).toBe("Series title")
+      // Undo back to a keystroke's own draft: the next keystroke still steps,
+      // so Redo can't bring back the size and drop the new letter.
+      typeInto(box, "abc")
+      const size = d().label!.fontSize
+      click(get("button", "Bigger label size"))
+      expect(d().label?.fontSize).toBeGreaterThan(size)
+      click(get("button", "Undo"))
+      expect(d().label).toMatchObject({ text: "abc", fontSize: size })
+      typeInto(box, "abcd")
+      expect(themeUi.get().future).toHaveLength(0)
+      expect((get("button", "Redo") as HTMLButtonElement).disabled).toBe(true)
+      click(get("button", "Undo"))
+      expect(d().label).toMatchObject({ text: "abc", fontSize: size })
+      // Redo back to a keystroke's draft starts a new run too.
+      click(get("button", "Undo"))
+      click(get("button", "Redo"))
+      expect(d().label?.text).toBe("abc")
+      typeInto(box, "abcx")
+      click(get("button", "Undo"))
+      expect(d().label?.text).toBe("abc")
+      // A rename or a save puts in a new draft with no step: typing after it
+      // is a new run, so Undo goes back to the words it kept.
+      typeInto(box, "abc!")
+      act(() => bs().updateDraft({ name: "Evening look" }))
+      typeInto(box, "abc!?")
+      click(get("button", "Undo"))
+      expect(d().label?.text).toBe("abc!")
+      expect(d().name).toBe("Evening look")
     })
   })
 

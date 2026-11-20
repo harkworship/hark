@@ -1882,6 +1882,9 @@ function renderSong(
     if (m.verseRect && !isLayerHidden(t, "verse")) {
       if (song.bar) {
         ctx.save()
+        // The bar fades in with the lines beside it, full once the last is in.
+        const reveal = options?.reveal?.progress
+        if (reveal !== undefined) ctx.globalAlpha *= Math.min(1, Math.max(0, reveal))
         ctx.fillStyle = t.reference.color
         ctx.fillRect(song.bar.x, song.bar.y, song.bar.width, song.bar.height)
         ctx.restore()

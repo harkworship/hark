@@ -28,6 +28,7 @@ import {
 } from "./background-adjust"
 import { filterCss } from "./element-look"
 import { renderVerse } from "./verse-renderer"
+import { defaultSongDesign } from "./song-style"
 import {
   effectKindOf,
   effectStyle,
@@ -356,6 +357,50 @@ describe("theme label", () => {
     expect(
       measureReadability({ ...t, label, layers: { label: { hidden: true } } }, verse)?.ok,
     ).toBe(true)
+  })
+})
+
+describe("song bar", () => {
+  it("fades in with the lines on a Left aligned slide", () => {
+    const t: BroadcastTheme = {
+      ...withBg("#000000", "#ffffff"),
+      resolution: { width: 640, height: 360 },
+      song: { ...defaultSongDesign(base), layout: "left-aligned", chorusLayout: "left-aligned" },
+    }
+    const hymn: VerseRenderData = {
+      reference: "x",
+      segments: [{ text: "Sing the wondrous love of Jesus\nSing His mercy and His grace" }],
+      song: { kind: "verse", label: "Verse 1", title: "Hymn", number: 633 },
+    }
+    const barAt = (progress?: number, opacity?: number) => {
+      const c = document.createElement("canvas")
+      c.width = 640
+      c.height = 360
+      const ctx = c.getContext("2d")!
+      const m = renderVerse(ctx, t, hymn, {
+        scale: 1,
+        opacity,
+        reveal: progress === undefined ? undefined : { progress },
+      })
+      const bar = m!.song!.bar!
+      const px = ctx.getImageData(
+        Math.floor(bar.x + bar.width / 2),
+        Math.floor(bar.y + bar.height / 2),
+        1,
+        1,
+      )
+      return px.data[0]
+    }
+    expect(barAt()).toBeGreaterThan(200)
+    expect(barAt(1)).toBeGreaterThan(200)
+    expect(barAt(0)).toBe(0)
+    const half = barAt(0.5)
+    expect(half).toBeGreaterThan(60)
+    expect(half).toBeLessThan(200)
+    // The reveal joins the frame's own fade, never replaces it.
+    const faded = barAt(1, 0.5)
+    expect(faded).toBeGreaterThan(100)
+    expect(faded).toBeLessThan(220)
   })
 })
 
