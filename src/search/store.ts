@@ -112,8 +112,8 @@ function renamed(reference: string, before: Book[], after: Book[]): string {
   const again = pickerStep(reference, after)
   const same = again.kind !== "books" && again.book.book_number === book.book_number
   if (same && name === bookLabel(step.book.name)) return reference
-  // Book names end in a letter, so the place starts after the last one.
-  const rest = reference.replace(/^.*\p{L}/su, "")
+  // Book names end in a letter or a mark on one, so the place starts after the last.
+  const rest = reference.replace(/^.*[\p{L}\p{M}]/su, "")
   return /^\d/.test(rest) ? `${name} ${rest}` : `${name}${rest}`
 }
 

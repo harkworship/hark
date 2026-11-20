@@ -436,6 +436,37 @@ describe("search store", () => {
       }
     })
 
+    it("swaps the whole old name when it ends in a combining mark", async () => {
+      const { useBibleStore } = await import("@/stores/bible-store")
+      const was = useBibleStore.getState().activeTranslationId
+      // A decomposed "Josué" and a Devanagari name both end in a mark, not a letter.
+      const old: Record<number, string> = { 51: "Josue\u0301", 52: "यूहन्ना" }
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) =>
+        cmd === "list_books" && [51, 52, 53].includes(args.translationId as number)
+          ? BOOKS.map((b) => ({
+              ...b,
+              translation_id: args.translationId as number,
+              name: (b.book_number === 43 && old[args.translationId as number]) || b.name,
+            }))
+          : answer(cmd, args),
+      )
+      const got: string[] = []
+      try {
+        for (const id of [51, 52]) {
+          useBibleStore.setState({ activeTranslationId: id })
+          search.openPicker(`${old[id]} 3:16`)
+          useBibleStore.setState({ activeTranslationId: 53 })
+          await search.named()
+          got.push(search.get().reference)
+          search.close()
+        }
+        expect(got).toEqual(["John 3:16", "John 3:16"])
+      } finally {
+        search.close()
+        useBibleStore.setState({ activeTranslationId: was })
+      }
+    })
+
     it("keeps a range open so the next digit ends it, not the verse", async () => {
       const typed = (await switched("John 1:2-", 41, "John")) + "5"
       expect(pickerStep(typed, BOOKS)).toMatchObject({ chapter: 1, from: 2, to: 5 })
