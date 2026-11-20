@@ -32,7 +32,7 @@ import {
   transitionDurationSeconds,
 } from "@/lib/transition"
 import { measureReadability } from "@/lib/readability"
-import { ensureThemeImages } from "@/lib/theme-images"
+import { collectThemeImageUrls, ensureThemeImages } from "@/lib/theme-images"
 import { pickThemeBackgroundImage } from "@/lib/theme-designer-files"
 import { songDesignOf, type SongLetterCase } from "@/lib/song-style"
 import { documentColours } from "../colour"
@@ -601,11 +601,14 @@ export function deleteTheme(id: string): void {
 
 /**
  * Save the draft through the store and write it to disk. A look on trial is
- * never saved. The draft counts as saved only once the write lands. When the
- * write fails, the changes stay unsaved and the top bar says so.
+ * never saved. Like the Save button, it does nothing when there is nothing new
+ * to save or a save is still out. The draft counts as saved only once the
+ * write lands. When the write fails, the changes stay unsaved and the top bar
+ * says so.
  */
 export async function save(): Promise<boolean> {
-  if (themeUi.get().trial || !draft()) return false
+  const { trial, saving } = themeUi.get()
+  if (trial || !draft() || !isDirty() || saving === "saving") return false
   bs().saveDraft()
   const saved = draft()
   themeUi.set({ saving: "saving" })
@@ -663,8 +666,9 @@ export function measureAll(): void {
     return
   }
   const ready = ensureThemeImages(t, readCache, () => scheduleMeasure())
-  // An image still loading would read as black and pass. Wait for it.
-  if (!ready) return
+  // An image still loading would read as black and pass. Wait for it. One that
+  // failed is done: the output draws the fallback, so measure that.
+  if (!ready && collectThemeImageUrls(t).some((u) => !readCache.get(u)?.complete)) return
   themeUi.set({
     readability: samples.map((s) => measureReadability(t, s.verse, readCache)),
     readSkipped: false,

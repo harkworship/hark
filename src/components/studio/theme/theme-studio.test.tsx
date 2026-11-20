@@ -503,6 +503,46 @@ describe("Theme Studio", () => {
       expect(d().textBox.enabled).toBe(true)
     })
 
+    it("checks what the output draws when a photo fails to load", async () => {
+      click(get("button", "Background"))
+      click(get("button", "Colour #ffffff"))
+      await settle()
+      expect(get("status", /^Hard to read · John 3:16/)).toBeTruthy()
+      // The file is not a picture. It loads for a while, then finishes with no
+      // size, as a browser does.
+      const broken = "data:image/png;base64,bm90IGEgcGljdHVyZQ=="
+      const loading: HTMLImageElement[] = []
+      const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src")!
+      const spy = vi.spyOn(HTMLImageElement.prototype, "src", "set").mockImplementation(function (
+        this: HTMLImageElement,
+        url: string,
+      ) {
+        src.set!.call(this, url)
+        if (url === broken) loading.push(this)
+      })
+      picked.image = broken
+      await act(async () => {
+        get("button", "Photo").click()
+        await Promise.resolve()
+      })
+      await settle()
+      spy.mockRestore()
+      expect(d().background.type).toBe("image")
+      // While it loads, the check waits rather than judge a black frame.
+      expect(get("status", /^Hard to read · John 3:16/)).toBeTruthy()
+      expect(loading.length).toBeGreaterThan(0)
+      // It fails. The output draws its plain fallback, which is dark under
+      // white words, so the line must say so.
+      act(() => {
+        for (const img of loading) {
+          Object.defineProperty(img, "complete", { value: true })
+          img.dispatchEvent(new Event("error"))
+        }
+      })
+      await settle()
+      expect(get("status", "Easy to read · John 3:16")).toBeTruthy()
+    })
+
     it("checks the long sample too", async () => {
       click(get("button", "Psalm 23 (long)"))
       await settle()
@@ -551,6 +591,30 @@ describe("Theme Studio", () => {
     expect(bs().scriptureThemeId).toBe(saved.id)
     expect(bs().editingThemeId).toBe(saved.id)
     expect(get("status", /All changes saved/)).toBeTruthy()
+  })
+
+  it("saves once on Ctrl+S, and not again while that save is out", async () => {
+    // Nothing changed on Classic Dark: no copy, no write.
+    disk.save.mockClear()
+    key(slide(), "s", { ctrlKey: true })
+    await written()
+    expect(bs().themes).toEqual(BUILTIN_THEMES)
+    expect(disk.save).not.toHaveBeenCalled()
+
+    click(get("button", "Text"))
+    click(get("button", "Smaller"))
+    let land: () => void = () => {}
+    disk.save.mockImplementationOnce(() => new Promise<void>((r) => (land = r)))
+    key(slide(), "s", { ctrlKey: true })
+    await written()
+    key(slide(), "s", { ctrlKey: true })
+    await written()
+    expect(disk.save).toHaveBeenCalledTimes(1)
+    expect(bs().themes.filter((t) => !t.builtin)).toHaveLength(1)
+    await act(async () => land())
+    await written()
+    expect(get("status", /All changes saved/)).toBeTruthy()
+    expect(disk.save).toHaveBeenCalledTimes(1)
   })
 
   it("says saved only once the theme is on disk, and says so when the write fails", async () => {

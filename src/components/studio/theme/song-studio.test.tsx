@@ -27,8 +27,10 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
 }))
+// The themes file on disk, so a test can see whether anything was written.
+const disk = vi.hoisted(() => ({ save: vi.fn(() => Promise.resolve()) }))
 vi.mock("@tauri-apps/plugin-store", () => ({
-  load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
+  load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: disk.save })),
 }))
 
 import type { Song } from "@/types"
@@ -571,6 +573,16 @@ describe("Song theme studio", () => {
       key(stageCanvas(), "s", { ctrlKey: true })
       expect(bs().themes).toEqual(BUILTIN_THEMES)
       expect(themeUi.get().trial).not.toBeNull()
+    })
+
+    it("saves nothing on Ctrl+S when nothing changed, so a built-in gets no copy", async () => {
+      disk.save.mockClear()
+      key(stageCanvas(), "s", { ctrlKey: true })
+      await settle()
+      expect(bs().themes).toEqual(BUILTIN_THEMES)
+      expect(bs().songThemeId).toBe(BUILTIN_THEMES[1].id)
+      expect(disk.save).not.toHaveBeenCalled()
+      expect(saveButton()).toHaveProperty("disabled", true)
     })
   })
 
