@@ -40,12 +40,13 @@ vi.mock("./said", async (real) => ({
   say: (text: string) => spoken.push(text),
 }))
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string, args: { name: string; key: string; value: unknown }) => {
+  invoke: (cmd: string, args: { name: string; key: string; value: unknown; order: number }) => {
     if (cmd === "set_saved_value") {
       // Writes to the store Hark has open, as the plugin's own set does.
       const entries = open.get(args.name)
       if (!entries) return Promise.reject(new Error(`${args.name} is not open`))
-      return Promise.resolve(void entries.set(args.key, args.value))
+      entries.set(args.key, args.value)
+      return Promise.resolve(args.order)
     }
     const text = disk.get(args.name)
     if (cmd === "keep_saved_copy") {

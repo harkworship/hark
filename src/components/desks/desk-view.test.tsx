@@ -3,7 +3,12 @@ import { act, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
+// set_saved_value answers with the number the key holds, here always the set's own.
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn((cmd: string, a?: { order?: number }) =>
+    Promise.resolve(cmd === "set_saved_value" ? a!.order : null),
+  ),
+}))
 // desks.json, through the store plugin, so Done can say when it is saved.
 const store = vi.hoisted(() => ({
   saved: new Map<string, unknown>(),

@@ -43,16 +43,17 @@ pub struct SaveOrder(Mutex<HashMap<(String, String), f64>>);
 impl SaveOrder {
     /// Run `write` only when `order` is above the last one written to this
     /// key, so an older value that lands late never replaces a newer one.
-    /// Returns whether it ran.
-    fn write_if_newer(&self, name: &str, key: &str, order: f64, write: impl FnOnce()) -> bool {
+    /// Returns the order number the key holds after the call: `order` when
+    /// `write` ran, or the higher number that kept it from running.
+    fn write_if_newer(&self, name: &str, key: &str, order: f64, write: impl FnOnce()) -> f64 {
         let mut last = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let slot = (name.to_owned(), key.to_owned());
-        if last.get(&slot).is_some_and(|&l| order <= l) {
-            return false;
+        if let Some(&held) = last.get(&slot).filter(|&&l| order <= l) {
+            return held;
         }
         write();
         last.insert(slot, order);
-        true
+        order
     }
 }
 
@@ -63,7 +64,10 @@ impl SaveOrder {
 /// land in either order, and a set sent just before a reload can land after
 /// the reloaded page's set. The frontend numbers each value with a number
 /// that only grows, across reloads too, and this drops the older one.
-/// Returns false when the value was dropped.
+/// Returns the order number the key holds after the call. A number above
+/// `order` means the value was dropped. That number outlives a page reload,
+/// so a page whose clock is behind the last one can number past it and set
+/// again.
 #[tauri::command]
 pub fn set_saved_value(
     app: AppHandle,
@@ -72,7 +76,7 @@ pub fn set_saved_value(
     key: String,
     value: serde_json::Value,
     order: f64,
-) -> Result<bool, String> {
+) -> Result<f64, String> {
     store_path(&app, &name)?;
     if !order.is_finite() {
         return Err(format!("Not a save order: {order}"));
@@ -183,15 +187,33 @@ mod tests {
     fn an_older_value_never_replaces_a_newer_one() {
         let order = SaveOrder::default();
         let mut written = Vec::new();
-        assert!(order.write_if_newer("desks.json", "saved", 20.0, || written.push("new")));
+        let mut set =
+            |name, key, n, label| order.write_if_newer(name, key, n, || written.push(label));
+        assert_eq!(set("desks.json", "saved", 20.0, "new"), 20.0);
         // Sent before the one above, but landed after it.
-        assert!(!order.write_if_newer("desks.json", "saved", 10.0, || written.push("old")));
-        assert!(!order.write_if_newer("desks.json", "saved", 20.0, || written.push("same")));
+        assert_eq!(set("desks.json", "saved", 10.0, "old"), 20.0);
+        assert_eq!(set("desks.json", "saved", 20.0, "same"), 20.0);
         // Other keys and files keep their own order.
-        assert!(order.write_if_newer("desks.json", "other", 5.0, || written.push("other key")));
-        assert!(order.write_if_newer("settings.json", "saved", 5.0, || written.push("other file")));
-        assert!(order.write_if_newer("desks.json", "saved", 20.5, || written.push("newer")));
+        assert_eq!(set("desks.json", "other", 5.0, "other key"), 5.0);
+        assert_eq!(set("settings.json", "saved", 5.0, "other file"), 5.0);
+        assert_eq!(set("desks.json", "saved", 20.5, "newer"), 20.5);
         assert_eq!(written, ["new", "other key", "other file", "newer"]);
+    }
+
+    #[test]
+    fn a_dropped_value_hears_the_number_that_beat_it() {
+        // A page from before a reload numbered its last set from a clock that
+        // has since been set back. The reloaded page starts lower.
+        let order = SaveOrder::default();
+        let mut written = Vec::new();
+        let mut set =
+            |n, label| order.write_if_newer("desks.json", "saved", n, || written.push(label));
+        assert_eq!(set(1_000.0, "old page"), 1_000.0);
+        let held = set(400.0, "new page");
+        assert_eq!(held, 1_000.0);
+        // Numbered past what it heard, the set goes in.
+        assert_eq!(set(held + 0.001, "again"), held + 0.001);
+        assert_eq!(written, ["old page", "again"]);
     }
 
     #[test]

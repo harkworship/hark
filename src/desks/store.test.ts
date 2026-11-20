@@ -5,10 +5,10 @@ const { saved, save } = vi.hoisted(() => ({
   save: vi.fn(() => Promise.resolve()),
 }))
 // desks.json parses, so the check before the store opens passes.
-// set_saved_value writes to the open store.
+// set_saved_value writes to the open store and answers with the set's number.
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string, a: { key: string; value: unknown }) =>
-    Promise.resolve(void (cmd === "set_saved_value" && saved.set(a.key, a.value))),
+  invoke: (cmd: string, a: { key: string; value: unknown; order: number }) =>
+    Promise.resolve(cmd === "set_saved_value" ? (saved.set(a.key, a.value), a.order) : undefined),
 }))
 vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() =>

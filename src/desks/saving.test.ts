@@ -6,24 +6,26 @@ const { saved, last, apply, set, save, load, close } = vi.hoisted(() => {
   const last = new Map<string, number>()
   /**
    * A set as it lands, in arrival order. set_saved_value drops a value at or
-   * below the last order number written to its key. A plain store set has no
-   * number and always writes.
+   * below the last order number written to its key, and answers with the
+   * number the key holds. A plain store set has no number and always writes.
    */
-  const apply = (k: string, v: unknown, order?: number) => {
+  const apply = (k: string, v: unknown, order?: number): number | undefined => {
     if (order !== undefined) {
-      if (order <= (last.get(k) ?? -Infinity)) return
+      const held = last.get(k) ?? -Infinity
+      if (order <= held) return held
       last.set(k, order)
     }
     saved.set(k, v)
+    return order
   }
   return {
     saved,
     last,
     apply,
-    set: vi.fn((k: string, v: unknown, order?: number): Promise<void> => {
-      apply(k, v, order)
-      return Promise.resolve()
-    }),
+    set: vi.fn(
+      (k: string, v: unknown, order?: number): Promise<number | undefined> =>
+        Promise.resolve(apply(k, v, order)),
+    ),
     save: vi.fn(() => Promise.resolve()),
     load: vi.fn(),
     close: { handler: null as null | (() => Promise<void>) },
@@ -56,6 +58,7 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }))
 
+import { island } from "@/engine/island"
 import { desks, flushDesks, hydrateDesks, startDeskSaving } from "./store"
 
 interface Saved {
@@ -186,7 +189,7 @@ describe("saving desks as the window goes", () => {
     let land = () => {}
     set.mockImplementationOnce(
       (k: string, v: unknown, order?: number) =>
-        new Promise<void>((r) => (land = () => r(apply(k, v, order)))),
+        new Promise<number | undefined>((r) => (land = () => r(apply(k, v, order)))),
     )
     return () => land()
   }
@@ -228,7 +231,7 @@ describe("saving desks as the window goes", () => {
   })
 
   it("saves without waiting on a set that never lands", async () => {
-    set.mockImplementationOnce(() => new Promise<void>(() => {}))
+    set.mockImplementationOnce(() => new Promise<number | undefined>(() => {}))
     desks.rename("main", "Front")
     await vi.advanceTimersByTimeAsync(500)
     expect(save).toHaveBeenCalledTimes(1)
@@ -290,8 +293,49 @@ describe("saving desks as the window goes", () => {
     stop = startDeskSaving()
   })
 
+  it("saves on a reloaded page whose clock is behind the last save number", async () => {
+    expect(await flushDesks()).toBe("saved")
+    stop()
+    // Hark holds the last number until it quits. The clock was set back an
+    // hour, then the page reloaded, so the new page numbers from lower down.
+    const ahead = performance.timeOrigin + performance.now() + 3_600_000
+    last.set("saved", ahead)
+    vi.resetModules()
+    const next = await import("./store")
+    await next.hydrateDesks()
+    stop = next.startDeskSaving()
+
+    next.desks.rename("main", "Front")
+    expect(await next.flushDesks()).toBe("saved")
+    expect(savedNames()).toEqual(["Front", "Worship", "Sermon"])
+    // Later changes number past it too, without another drop.
+    set.mockClear()
+    next.desks.switchTo("sermon")
+    expect(one().activeId).toBe("sermon")
+    expect(set).toHaveBeenCalledTimes(1)
+    expect(last.get("saved")).toBeGreaterThan(ahead)
+  })
+
+  it("does not say saved when every set is dropped for a higher number", async () => {
+    expect(await flushDesks()).toBe("saved")
+    // Something keeps writing past whatever number this page sends.
+    set.mockImplementation((_k: string, _v: unknown, order?: number) =>
+      Promise.resolve((order ?? 0) + 1),
+    )
+    try {
+      desks.rename("main", "Front")
+      expect(await flushDesks()).toBe("failed")
+      expect(island.get().notice).toMatchObject({ tone: "warn", title: "Desks were not saved" })
+      expect(savedNames()).toEqual(["Main", "Worship", "Sermon"])
+    } finally {
+      set.mockImplementation((k: string, v: unknown, order?: number) =>
+        Promise.resolve(apply(k, v, order)),
+      )
+    }
+  })
+
   it("hands the store the desks again on a reload after a set failed", async () => {
-    set.mockImplementationOnce(() => Promise.reject(new Error("store busy")))
+    set.mockImplementationOnce(() => Promise.reject<number | undefined>(new Error("store busy")))
     desks.rename("main", "Front")
     await vi.advanceTimersByTimeAsync(0)
     expect(saved.get("saved")).toBeUndefined()

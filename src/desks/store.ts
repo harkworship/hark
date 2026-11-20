@@ -417,16 +417,37 @@ function warn(title: string, detail: string) {
   island.notify({ id: FILE_NOTICE, tone: "warn", title, detail })
 }
 
+/** How many times a set dropped for a higher number is sent again. */
+const SET_TRIES = 3
+
 /**
  * Hand a snapshot to the open store. Each set runs as its own async command,
  * so sets can land in any order, and one sent before a reload can land after
- * the reloaded page's. Each snapshot gets a number that only grows, across
- * reloads too, and set_saved_value drops a snapshot older than the last one
- * it wrote.
+ * the reloaded page's. Each snapshot gets a number that only grows, and
+ * set_saved_value drops a snapshot older than the last one it wrote.
+ *
+ * The number comes from the clock, which can be set back between reloads,
+ * while Hark keeps the last number until it quits. set_saved_value answers
+ * with the number it holds. When that is higher, the set was dropped: this
+ * numbers past it and sends the snapshot again, if it is still the latest.
+ * Rejects when it never got in.
  */
-function setSaved(snap: Saved): Promise<unknown> {
-  order = Math.max(order + 0.001, performance.timeOrigin + performance.now())
-  return invoke("set_saved_value", { name: FILE, key: KEY, value: snap, order })
+async function setSaved(snap: Saved): Promise<void> {
+  for (let tries = 0; tries < SET_TRIES; tries++) {
+    order = Math.max(order + 0.001, performance.timeOrigin + performance.now())
+    const mine = order
+    const held = await invoke<number>("set_saved_value", {
+      name: FILE,
+      key: KEY,
+      value: snap,
+      order,
+    })
+    if (held <= mine) return
+    order = Math.max(order, held)
+    // A newer snapshot went out after this one and gets its own answer.
+    if (sent !== snap) return
+  }
+  throw new Error(`${FILE} has a newer save than this one, so these desks were not set.`)
 }
 
 /** Hand what is on screen to the store now, with no await. */
