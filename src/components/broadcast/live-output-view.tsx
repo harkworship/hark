@@ -9,6 +9,7 @@ import type { TransitionSpec } from "@/types/transition"
 import { buildStartDelaySeconds } from "@/lib/transition"
 import { objectFitOf } from "@/types/media"
 import {
+  atEnd,
   loopFromStart,
   nativeLoop,
   reachedOut,
@@ -327,11 +328,19 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
       v.currentTime = trimStart(media)
     }
     const seeked = media.seekToken !== undefined && media.seekToken !== applied.current?.seekToken
+    const restarted =
+      media.restartToken !== undefined && media.restartToken !== applied.current?.restartToken
+    const resumed = applied.current?.paused === true && !media.paused
     applied.current = syncVideo(v, media, applied.current, true, true)
     syncedRev.current = rev
     // A clip that held its last frame paused itself there. A seek back plays
     // it again unless the operator paused it.
     if (seeked && !media.paused && v.paused) void v.play().catch(() => {})
+    // Resumed at its end or out-point, the player stays there with nothing
+    // left to play, so this is its end. A seek or restart moves it, though
+    // `ended` can stay true until that seek lands.
+    else if (resumed && !seeked && !restarted && !media.loop && atEnd(v, media))
+      tellEnded(media.id, take, rev)
   }, [media, take, rev])
 
   // Keep playback inside [inPoint, outPoint] and loop the trimmed segment by hand.

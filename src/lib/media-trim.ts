@@ -45,6 +45,11 @@ export function reachedOut(v: HTMLVideoElement, media: MediaItem): boolean {
   return media.outPoint != null && v.currentTime >= media.outPoint
 }
 
+/** True when the player has nothing left to play: at its real end or its out-point. */
+export function atEnd(v: HTMLVideoElement, media: MediaItem): boolean {
+  return v.ended || reachedOut(v, media)
+}
+
 /** What a video element last applied, so only real changes touch it. */
 interface Applied {
   paused?: boolean
@@ -79,9 +84,14 @@ export function syncVideo(
   const seek = media.seekToken !== prev.seekToken && media.seekToken !== undefined
   if (first || media.paused !== prev.paused) {
     if (media.paused) v.pause()
-    // `play()` on a player that played to its end starts it again from 0, so
-    // one that does not loop stays on its last frame unless a seek or restart moves it.
-    else if (!v.ended || media.loop || restart || seek) void v.play().catch(() => {})
+    // A player at its end or out-point stays on its last frame unless a seek
+    // or restart moves it. `play()` there would start it again from 0 or play
+    // trimmed footage. A looping clip goes back to its trim start.
+    else if (!atEnd(v, media) || restart || seek) void v.play().catch(() => {})
+    else if (media.loop) {
+      v.currentTime = trimStart(media)
+      void v.play().catch(() => {})
+    }
   }
   if (restart) {
     v.currentTime = trimStart(media)

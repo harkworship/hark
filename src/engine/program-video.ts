@@ -7,6 +7,7 @@ import {
 import { useOutputStore } from "@/stores/output-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import {
+  atEnd,
   loopFromStart,
   nativeLoop,
   reachedOut,
@@ -250,13 +251,22 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   }
   // The seek or restart has not reached the element yet, so `seeking` has not
   // fired. An end from before it no longer holds.
-  if (moved(next.seekToken, media?.seekToken) || moved(next.restartToken, media?.restartToken))
-    endedWhilePaused = false
+  const jumped =
+    moved(next.seekToken, media?.seekToken) || moved(next.restartToken, media?.restartToken)
+  if (jumped) endedWhilePaused = false
   media = next
+  // This copy at its end, waiting for the output's, while the output plays on.
+  const waiting = ending !== null
   if (next.paused || next.loop) endEnding()
   v.loop = nativeLoop(next)
   v.style.objectFit = objectFitOf(next.fit)
   sync(v, next)
+  // Loop went on while the output still plays, so the output will wrap and
+  // never end. Wrap this copy too, so the monitor does not stay frozen.
+  if (waiting && next.loop && !next.paused && hold === null) {
+    v.currentTime = trimStart(next)
+    void v.play().catch(() => {})
+  }
   if (!resumed) return
   // The players do not start a clip that played to its end again. So an end
   // that came while paused runs the end behavior now, once this store update
@@ -268,7 +278,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
       endEnding()
       runOnEnd()
     })
-  } else if (v.ended) reachEnd()
+  } else if (!jumped && !next.loop && atEnd(v, next)) reachEnd()
 }
 
 /** True when a seek or restart token is new. A fresh copy of the clip drops them, which moves nothing. */

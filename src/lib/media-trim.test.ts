@@ -90,6 +90,35 @@ describe("syncVideo", () => {
     expect(v.play).toHaveBeenCalled()
   })
 
+  it("does not play past the out-point when resumed there", () => {
+    const v = video()
+    const applied = syncVideo(v, { ...base, outPoint: 12, paused: true }, null, false)
+    syncVideo(v, { ...base, outPoint: 12, paused: false }, applied, false)
+    expect(v.play).not.toHaveBeenCalled()
+    expect(v.currentTime).toBe(12)
+  })
+
+  it("loops from the trim start when resumed at the end", () => {
+    const v = video()
+    let applied = syncVideo(
+      v,
+      { ...base, loop: true, inPoint: 3, outPoint: 12, paused: true },
+      null,
+      false,
+    )
+    syncVideo(v, { ...base, loop: true, inPoint: 3, outPoint: 12, paused: false }, applied, false)
+    expect(v.currentTime).toBe(3)
+    expect(v.play).toHaveBeenCalledTimes(1)
+
+    v.play.mockClear()
+    v.currentTime = 20
+    ;(v as { ended: boolean }).ended = true
+    applied = syncVideo(v, { ...base, loop: true, inPoint: 3, paused: true }, null, false)
+    syncVideo(v, { ...base, loop: true, inPoint: 3, paused: false }, applied, false)
+    expect(v.currentTime).toBe(3)
+    expect(v.play).toHaveBeenCalledTimes(1)
+  })
+
   it("restarts at the in-point and seeks on a new seek token", () => {
     const v = video()
     let applied = syncVideo(v, { ...base, inPoint: 5 }, null, false)

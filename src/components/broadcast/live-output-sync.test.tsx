@@ -437,6 +437,52 @@ describe("program video and output player together", () => {
     expect(advance).toHaveBeenCalledTimes(1)
   })
 
+  it("ends a clip resumed at its out-point without playing past it", async () => {
+    const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 9 }))
+    await deliver()
+    const player = output()
+    player.dispatchEvent(new Event("playing"))
+    useBroadcastStore.getState().setProgramMedia({ paused: true })
+    await deliver()
+    set(player, { paused: true })
+
+    // Scrubbed past the out-point while paused, both players land on it.
+    useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 9.5 })
+    await deliver()
+    player.dispatchEvent(new Event("timeupdate"))
+    engine().dispatchEvent(new Event("timeupdate"))
+    expect(player.currentTime).toBe(9)
+    expect(advance).not.toHaveBeenCalled()
+
+    // Play has nothing left to play, so the clip ends there.
+    play().mockClear()
+    useBroadcastStore.getState().setProgramMedia({ paused: false })
+    await deliver()
+    expect(play().mock.contexts).not.toContain(player)
+    expect(enginePlayed()).toBe(false)
+    expect(advance).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not end a clip the Restart button resumes from its end", async () => {
+    const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+    await deliver()
+    const player = output()
+    player.dispatchEvent(new Event("playing"))
+    useBroadcastStore.getState().setProgramMedia({ paused: true })
+    await deliver()
+    // Both players are at their end, and `ended` stays true until the
+    // restart's seek lands.
+    set(player, { paused: true, ended: true })
+    set(engine(), { ended: true })
+
+    useBroadcastStore.getState().setProgramMedia({ restartToken: 1, paused: false })
+    await deliver()
+    expect(player.currentTime).toBe(2)
+    expect(advance).not.toHaveBeenCalled()
+  })
+
   it("drops an end sent before the live clip was taken again in place", async () => {
     const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
     useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 9 }))

@@ -120,6 +120,29 @@ describe("program video", () => {
     expect(advance).toHaveBeenCalledTimes(2)
   })
 
+  it("ends a clip resumed at its out-point without playing past it", () => {
+    const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+    useBroadcastStore.setState({ programMedia: clip({ onEnd: "next", outPoint: 5 }) })
+    useBroadcastStore.getState().setProgramMedia({ paused: true })
+    // Scrubbed past the out-point while paused.
+    playTo(8)
+    expect(advance).not.toHaveBeenCalled()
+    vi.mocked(HTMLMediaElement.prototype.play).mockClear()
+    useBroadcastStore.getState().setProgramMedia({ paused: false })
+    expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled()
+    expect(advance).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not end a clip the Restart button resumes from its end", () => {
+    const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+    useBroadcastStore.setState({ programMedia: clip({ onEnd: "next" }) })
+    useBroadcastStore.getState().setProgramMedia({ paused: true })
+    // `ended` stays true until the restart's seek lands.
+    Object.defineProperty(el(), "ended", { value: true, configurable: true })
+    useBroadcastStore.getState().setProgramMedia({ restartToken: 1, paused: false })
+    expect(advance).not.toHaveBeenCalled()
+  })
+
   it("wraps a trimmed loop instead of ending", () => {
     const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
     useBroadcastStore.setState({
@@ -316,6 +339,43 @@ describe("program video", () => {
       playTo(8.2)
       vi.advanceTimersByTime(10_000)
       expect(advance).toHaveBeenCalledTimes(1)
+    })
+
+    it("plays from the trim start when Loop goes on while it waits for the output's end", () => {
+      useBroadcastStore
+        .getState()
+        .setProgram(null, clip({ onEnd: "black", inPoint: 2, outPoint: 5 }))
+      outputStarted()
+      // This copy reaches its out-point while the output's player is still playing.
+      playTo(5)
+      play().mockClear()
+      useBroadcastStore.getState().setProgramMedia({ loop: true })
+      expect(el().currentTime).toBe(2)
+      expect(play().mock.contexts).toContain(el())
+    })
+
+    it("plays again when Loop goes on after this copy ended and waits for the output's end", () => {
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "black" }))
+      outputStarted()
+      playTo(9)
+      Object.defineProperty(el(), "ended", { value: true, configurable: true })
+      el().dispatchEvent(new Event("ended"))
+      play().mockClear()
+      useBroadcastStore.getState().setProgramMedia({ loop: true })
+      expect(el().currentTime).toBe(0)
+      expect(play().mock.contexts).toContain(el())
+    })
+
+    it("does not restart a held last frame when Loop goes on", () => {
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "hold", outPoint: 5 }))
+      outputStarted()
+      playTo(5)
+      outputEnded()
+      play().mockClear()
+      // The room holds its last frame, so the monitor does too.
+      useBroadcastStore.getState().setProgramMedia({ loop: true })
+      expect(el().currentTime).toBe(5)
+      expect(play()).not.toHaveBeenCalled()
     })
 
     it("stops waiting for the output's end while the operator has it paused", () => {
