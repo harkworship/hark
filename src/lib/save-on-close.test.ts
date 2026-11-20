@@ -213,6 +213,36 @@ describe("saveOnClose", () => {
     expect(row?.kind === "presentation" && row.slides.map((x) => x.id)).toEqual([a])
   })
 
+  it("holds a deck's delete back while the row's copy fails to write, then writes both", async () => {
+    const ps = usePresentationStore.getState
+    ps().addSlide()
+    const [a, b] = ps().draft!.slides.map((x) => x.id)
+    ps().saveEditor()
+    const id = ps().draft!.id
+    useScheduleStore.getState().addPresentation(ps().items.find((p) => p.id === id)!)
+    expect(await flushPresentations()).toBe(true)
+    ps().setSlidesHidden([b], true)
+    ps().saveEditor()
+    ps().closeEditor()
+    ps().removeItem(id)
+
+    // The schedule write fails, so the library keeps the deck on disk.
+    disk.failFile = "schedule.json"
+    const writes = disk.libraryWrites
+    expect(await flushPresentations()).toBe(false)
+    expect(disk.libraryWrites).toBe(writes)
+    expect(onDisk(disk.items, id)).toBeDefined()
+
+    // The next try writes the row's copy, then the delete.
+    disk.failFile = null
+    expect(await flushPresentations()).toBe(true)
+    expect(onDisk(disk.items, id)).toBeUndefined()
+    const row = (disk.scheduleAtLibrary as ScheduleItem[] | null)?.find(
+      (r) => r.kind === "presentation" && r.presentationId === id,
+    )
+    expect(row?.kind === "presentation" && row.slides.map((x) => x.id)).toEqual([a])
+  })
+
   it("fails when only the schedule write fails, and writes it again on the next try", async () => {
     const ps = usePresentationStore.getState
     ps().saveEditor()

@@ -515,6 +515,17 @@ function followDeck(
   if (item?.kind !== "presentation") return null
   const deck = decks.find((p) => p.id === item.presentationId)
   const old = before.find((p) => p.id === item.presentationId)
+  if (!deck && old && oldGap) {
+    // The deck left the library, so the item airs from its copy, which holds
+    // only shown slides. The gap's edge moves to the nearest of those before it.
+    const shown = item.slides
+    const keep = new Set(shown.map((x) => x.id))
+    const was = old.slides.map((x) => x.id)
+    const gap = { before: nearestKept(was, oldGap.before, -1, keep) }
+    const order = shown.map((x) => x.id)
+    const slides = slidesForItem(item)
+    return { item, index: shownAfter(order, slides, gap.before) - 1, kept: false, gap }
+  }
   if (!deck || deck === old) return null
   const slideId = deckSlideId(item, index)
   const next = currentItem(item)

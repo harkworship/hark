@@ -19,6 +19,7 @@ import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { scheduleActions, startDeckFollow, useScheduleStore } from "@/stores/schedule-store"
 import type { Presentation, Slide, TextElement } from "@/types"
+import { startKeymap } from "@/engine/keymap"
 import { ProgramPanel } from "./program-panel"
 import { SchedulePanel } from "./schedule-panel"
 import { SlideStrip } from "./slide-strip"
@@ -348,6 +349,65 @@ describe("live deck edited in the Studio", () => {
         await hideThenDelete()
         await act(async () => button("Previous slide").click())
         expect(onAir()).toBe("a")
+      })
+    })
+
+    describe("hiding the live B in A, H (hidden), B and C, then deleting the deck", () => {
+      const AHBC: Presentation = {
+        ...DECK,
+        slides: [slide("a"), { ...slide("h"), hidden: true }, slide("b"), slide("c")],
+      }
+      async function hideThenDelete() {
+        const PREV: Presentation = { ...DECK, id: "d0", title: "Before", slides: [slide("p1")] }
+        usePresentationStore.getState().upsert(PREV)
+        usePresentationStore.getState().upsert(AHBC)
+        useScheduleStore.getState().addPresentation(PREV)
+        useScheduleStore.getState().addPresentation(AHBC)
+        scheduleActions.takeItem(useScheduleStore.getState().items[1].id)
+        scheduleActions.selectSlide(1)
+        expect(onAir()).toBe("b")
+        await act(async () => root.render(<ProgramPanel />))
+        const [a, h, b, c] = AHBC.slides
+        await act(async () => saveInStudio([a, h, { ...b, hidden: true }, c]))
+        await act(async () => {
+          usePresentationStore.getState().closeEditor()
+          usePresentationStore.getState().removeItem("d1")
+        })
+        expect(onAir()).toBe("b")
+        await act(async () => root.render(<ProgramPanel />))
+      }
+      const button = (title: string) =>
+        host.querySelector<HTMLButtonElement>(`button[title^="${title}"]`)!
+
+      it("Next airs C", async () => {
+        await hideThenDelete()
+        await act(async () => button("Next slide").click())
+        expect(onAir()).toBe("c")
+      })
+
+      it("Back is open and airs A", async () => {
+        await hideThenDelete()
+        expect(button("Previous slide").disabled).toBe(false)
+        await act(async () => button("Previous slide").click())
+        expect(onAir()).toBe("a")
+      })
+
+      it("PageUp airs A and stays in the deck", async () => {
+        await hideThenDelete()
+        const stopKeys = startKeymap()
+        try {
+          await act(async () => {
+            document.body.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "PageUp", bubbles: true, cancelable: true }),
+            )
+          })
+          expect(onAir()).toBe("a")
+          expect(useScheduleStore.getState().liveItem?.id).toBe(
+            useScheduleStore.getState().items[1].id,
+          )
+        } finally {
+          stopKeys()
+        }
       })
     })
 
