@@ -644,6 +644,18 @@ describe("first launch setup", () => {
       expect(document.activeElement).toBe(settings())
     })
 
+    it("doesn't move focus to the top bar when Hark can't start listening", async () => {
+      readyOffline()
+      starts.next = () => {
+        // The operator clicked the empty page while Hark tried to start.
+        ;(document.activeElement as HTMLElement | null)?.blur()
+        return Promise.reject(new Error("no mic"))
+      }
+      await startListening()
+      expect(setupCard()).not.toBeNull()
+      expect(document.activeElement).toBe(document.body)
+    })
+
     it("keeps focus on Start listening while Hark starts, and a second press does nothing", async () => {
       readyOffline()
       let answer: (rows: unknown) => void = () => {}
