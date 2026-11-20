@@ -399,23 +399,63 @@ static BOOT_CLEANUP: AtomicBool = AtomicBool::new(false);
 /// `stale_renders`. That deck's other renders go too. Only the first call in
 /// this process removes anything. Returns true for that first call: its
 /// window read the saved files from disk, so it knows what they name.
+///
+/// It removes folders, so it runs off the main thread like the other
+/// commands that delete.
 #[tauri::command]
-pub fn cleanup_pptx(
+pub async fn cleanup_pptx(
     app: AppHandle,
     keep_ids: Option<Vec<String>>,
     keep_renders: Option<HashMap<String, Vec<String>>>,
 ) -> Result<bool, String> {
-    cleanup_once(&BOOT_CLEANUP, keep_ids, keep_renders, || pptx_root(&app))
+    cleanup_in_background(&BOOT_CLEANUP, keep_ids, keep_renders, move || pptx_root(&app)).await
+}
+
+/// Run `cleanup_once` on a blocking thread, as of now. It takes deck locks and
+/// removes folders, which must not hold the main thread during first paint.
+async fn cleanup_in_background(
+    done: &'static AtomicBool,
+    keep_ids: Option<Vec<String>>,
+    keep_renders: Option<HashMap<String, Vec<String>>>,
+    root: impl FnOnce() -> Result<PathBuf, String> + Send + 'static,
+) -> Result<bool, String> {
+    blocking(move || cleanup_once(done, keep_ids, keep_renders, SystemTime::now(), root)).await
+}
+
+/// How long after it starts a deck folder or a render folder may still be in
+/// use by another Hark. The deck locks and `BOOT_CLEANUP` hold only inside one
+/// process, so a second Hark can boot while the first imports or refreshes a
+/// deck. Its saved files do not name that work yet. An export runs up to five
+/// minutes and can wait behind others, and the library saves after it. Keeping
+/// an unused folder a little longer costs only disk until a later boot.
+const IN_USE: Duration = Duration::from_secs(60 * 60);
+
+/// Whether a folder dated `at` may still be in use at `now`. A date up to
+/// `IN_USE` ahead counts too, in case the clock went back. A date further
+/// ahead is a wrong stamp, and the folder would otherwise never go.
+fn recent(at: SystemTime, now: SystemTime) -> bool {
+    match now.duration_since(at) {
+        Ok(age) => age < IN_USE,
+        Err(ahead) => ahead.duration() < IN_USE,
+    }
+}
+
+/// The time a render folder name `r<millis>` stands for.
+fn stamp_time(name: &str) -> Option<SystemTime> {
+    render_stamp(name).map(|ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms))
 }
 
 /// Remove the folders in `root` outside `keep_ids`, unless `done` says an
 /// earlier boot already came here. In each kept deck that `keep_renders`
-/// names, remove the renders it does not name. The first call sets `done`
-/// even when it removes nothing. Returns whether this was the first call.
+/// names, remove the renders it does not name. A deck folder changed, or a
+/// render folder started, within `IN_USE` of `now` stays, because another
+/// Hark may be writing it. The first call sets `done` even when it removes
+/// nothing. Returns whether this was the first call.
 fn cleanup_once(
     done: &AtomicBool,
     keep_ids: Option<Vec<String>>,
     keep_renders: Option<HashMap<String, Vec<String>>>,
+    now: SystemTime,
     root: impl FnOnce() -> Result<PathBuf, String>,
 ) -> Result<bool, String> {
     if done.swap(true, Ordering::SeqCst) {
@@ -430,7 +470,10 @@ fn cleanup_once(
         for e in entries.flatten() {
             let path = e.path();
             let name = e.file_name();
-            if path.is_dir() && name.to_str().is_some_and(|n| !keep.contains(n)) {
+            if path.is_dir()
+                && name.to_str().is_some_and(|n| !keep.contains(n))
+                && !modified(&path).is_some_and(|at| recent(at, now))
+            {
                 let _ = std::fs::remove_dir_all(&path);
             }
         }
@@ -441,7 +484,7 @@ fn cleanup_once(
             continue;
         }
         with_deck_lock(&id, || {
-            for path in unused_renders(&dir, &folders) {
+            for path in unused_renders(&dir, &folders, now) {
                 let _ = if path.is_dir() {
                     std::fs::remove_dir_all(&path)
                 } else {
@@ -456,8 +499,9 @@ fn cleanup_once(
 /// The renders in `deck_dir` that `keep` does not name: render folders,
 /// finished or not, and the frames at the top of the folder unless `keep`
 /// holds "". When no render `keep` names is on disk, the names do not match
-/// this deck, so nothing goes.
-fn unused_renders(deck_dir: &Path, keep: &[String]) -> Vec<PathBuf> {
+/// this deck, so nothing goes. A render folder started within `IN_USE` of
+/// `now` stays, because another Hark may be writing it or about to save it.
+fn unused_renders(deck_dir: &Path, keep: &[String], now: SystemTime) -> Vec<PathBuf> {
     let kept = |name: &str| keep.iter().any(|k| k == name);
     let mut named = false;
     let mut unused = Vec::new();
@@ -467,7 +511,7 @@ fn unused_renders(deck_dir: &Path, keep: &[String]) -> Vec<PathBuf> {
         if path.is_dir() && render_stamp(&name).is_some() {
             if kept(&name) {
                 named |= path.join(DONE).exists();
-            } else {
+            } else if !stamp_time(&name).is_some_and(|at| recent(at, now)) {
                 unused.push(path);
             }
         } else if path.is_file() && path.extension().and_then(|x| x.to_str()) == Some("png") {
@@ -1674,6 +1718,27 @@ mod tests {
         assert!(Path::new(&good.slide_paths[0]).exists());
     }
 
+    /// A time when every folder the test made counts as old.
+    fn later() -> SystemTime {
+        SystemTime::now() + IN_USE + Duration::from_secs(60)
+    }
+
+    /// Date `path` `age` ago.
+    fn age(path: &Path, age: Duration) {
+        let file = std::fs::File::open(path).unwrap();
+        file.set_modified(SystemTime::now() - age).unwrap();
+    }
+
+    /// A finished render folder in `dir` started `ago` before now.
+    fn old_render(dir: &Path, ago: Duration) -> PathBuf {
+        let at = (SystemTime::now() - ago).duration_since(SystemTime::UNIX_EPOCH).unwrap();
+        let out = dir.join(format!("r{}", at.as_millis()));
+        std::fs::create_dir(&out).unwrap();
+        std::fs::write(out.join("slide001.png"), b"png").unwrap();
+        std::fs::write(out.join(DONE), b"").unwrap();
+        out
+    }
+
     /// A pptx root holding deck folders `a` and `b`.
     fn root_with_decks() -> PathBuf {
         let root = deck();
@@ -1688,7 +1753,7 @@ mod tests {
         let root = root_with_decks();
         let done = AtomicBool::new(false);
 
-        assert!(cleanup_once(&done, Some(vec!["a".to_string()]), None, || Ok(root.clone())).unwrap());
+        assert!(cleanup_once(&done, Some(vec!["a".to_string()]), None, later(), || Ok(root.clone())).unwrap());
 
         assert!(root.join("a").exists());
         assert!(!root.join("b").exists());
@@ -1700,10 +1765,10 @@ mod tests {
     fn a_later_boot_in_the_same_process_removes_nothing() {
         let root = root_with_decks();
         let done = AtomicBool::new(false);
-        cleanup_once(&done, Some(vec!["a".to_string(), "b".to_string()]), None, || Ok(root.clone())).unwrap();
+        cleanup_once(&done, Some(vec!["a".to_string(), "b".to_string()]), None, later(), || Ok(root.clone())).unwrap();
 
         // It says so, and the frontend keeps every render it cannot place.
-        assert!(!cleanup_once(&done, Some(vec!["a".to_string()]), None, || Ok(root.clone())).unwrap());
+        assert!(!cleanup_once(&done, Some(vec!["a".to_string()]), None, later(), || Ok(root.clone())).unwrap());
 
         assert!(root.join("a").exists());
         assert!(root.join("b").exists());
@@ -1716,9 +1781,9 @@ mod tests {
         let root = root_with_decks();
         let done = AtomicBool::new(false);
         // It still read the files that loaded, so it says it was first.
-        assert!(cleanup_once(&done, None, None, || Ok(root.clone())).unwrap());
+        assert!(cleanup_once(&done, None, None, later(), || Ok(root.clone())).unwrap());
 
-        assert!(!cleanup_once(&done, Some(Vec::new()), None, || Ok(root.clone())).unwrap());
+        assert!(!cleanup_once(&done, Some(Vec::new()), None, later(), || Ok(root.clone())).unwrap());
 
         assert!(root.join("a").exists());
         assert!(root.join("b").exists());
@@ -1746,7 +1811,7 @@ mod tests {
         let renders = HashMap::from([("a".to_string(), vec![name(saved)])]);
 
         let ids = vec!["a".to_string(), "b".to_string()];
-        assert!(cleanup_once(&done, Some(ids), Some(renders), || Ok(root.clone())).unwrap());
+        assert!(cleanup_once(&done, Some(ids), Some(renders), later(), || Ok(root.clone())).unwrap());
 
         assert!(Path::new(&saved.slide_paths[0]).exists());
         assert!(!folder(unused).exists());
@@ -1764,7 +1829,7 @@ mod tests {
         let done = AtomicBool::new(false);
         let renders = HashMap::from([("a".to_string(), vec![String::new()])]);
 
-        cleanup_once(&done, Some(vec!["a".to_string()]), Some(renders), || Ok(root.clone())).unwrap();
+        cleanup_once(&done, Some(vec!["a".to_string()]), Some(renders), later(), || Ok(root.clone())).unwrap();
 
         assert!(root.join("a").join("slide001.png").exists());
         assert!(!folder(&a[0]).exists());
@@ -1779,7 +1844,7 @@ mod tests {
         let done = AtomicBool::new(false);
         let renders = HashMap::from([("a".to_string(), vec!["r1".to_string()])]);
 
-        cleanup_once(&done, Some(vec!["a".to_string()]), Some(renders), || Ok(root.clone())).unwrap();
+        cleanup_once(&done, Some(vec!["a".to_string()]), Some(renders), later(), || Ok(root.clone())).unwrap();
 
         assert!(a.iter().all(|r| Path::new(&r.slide_paths[0]).exists()));
     }
@@ -1795,7 +1860,7 @@ mod tests {
         let done = AtomicBool::new(false);
         let renders = HashMap::from([("a".to_string(), vec!["r5".to_string()])]);
 
-        cleanup_once(&done, Some(vec!["a".to_string()]), Some(renders), || Ok(root.clone())).unwrap();
+        cleanup_once(&done, Some(vec!["a".to_string()]), Some(renders), later(), || Ok(root.clone())).unwrap();
 
         assert!(folder(&a[0]).exists());
         assert!(cut.exists());
@@ -1811,7 +1876,7 @@ mod tests {
         let done = AtomicBool::new(false);
         let renders = HashMap::from([("a".to_string(), vec![name(&a[0])])]);
 
-        cleanup_once(&done, Some(vec!["a".to_string()]), Some(renders), || Ok(root.clone())).unwrap();
+        cleanup_once(&done, Some(vec!["a".to_string()]), Some(renders), later(), || Ok(root.clone())).unwrap();
 
         assert!(folder(&a[0]).exists());
         assert!(!folder(&a[1]).exists());
@@ -1825,8 +1890,90 @@ mod tests {
         let done = AtomicBool::new(true);
         let renders = HashMap::from([("a".to_string(), vec![name(&a[0])])]);
 
-        assert!(!cleanup_once(&done, Some(vec!["a".to_string()]), Some(renders), || Ok(root.clone())).unwrap());
+        assert!(!cleanup_once(&done, Some(vec!["a".to_string()]), Some(renders), later(), || Ok(root.clone())).unwrap());
 
         assert!(a.iter().all(|r| Path::new(&r.slide_paths[0]).exists()));
+    }
+
+    // Deck locks and BOOT_CLEANUP hold only in one process. A second Hark that
+    // boots while the first refreshes deck `a` must not take that render away,
+    // running or just finished, before the first saves its paths.
+    #[test]
+    fn a_boot_keeps_renders_another_hark_just_started() {
+        let root = deck();
+        let dir = root.join("a");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("source.pptx"), b"pptx").unwrap();
+        let hour = Duration::from_secs(60 * 60);
+        let saved = old_render(&dir, 3 * hour);
+        let unused = old_render(&dir, 2 * hour);
+        let finished = render_dir("a", &dir, None, writes(1)).unwrap();
+        let running = new_render_folder(&dir).unwrap();
+        let done = AtomicBool::new(false);
+        let name = saved.file_name().unwrap().to_string_lossy().into_owned();
+        let renders = HashMap::from([("a".to_string(), vec![name])]);
+
+        let keep = Some(vec!["a".to_string()]);
+        cleanup_once(&done, keep, Some(renders), SystemTime::now(), || Ok(root.clone())).unwrap();
+
+        assert!(saved.exists());
+        assert!(!unused.exists());
+        assert!(Path::new(&finished.slide_paths[0]).exists());
+        assert!(running.exists());
+    }
+
+    // The first Hark imports deck `new`. Its library has not saved it yet, so
+    // the second Hark's saved files do not name it.
+    #[test]
+    fn a_boot_keeps_a_deck_folder_another_hark_just_made() {
+        let root = root_with_decks();
+        std::fs::create_dir(root.join("new")).unwrap();
+        age(&root.join("b"), IN_USE + Duration::from_secs(60));
+        let done = AtomicBool::new(false);
+
+        let keep = Some(vec!["a".to_string()]);
+        cleanup_once(&done, keep, None, SystemTime::now(), || Ok(root.clone())).unwrap();
+
+        assert!(root.join("new").exists());
+        assert!(!root.join("b").exists());
+    }
+
+    // The boot cleanup takes deck locks and removes folders. Every other
+    // command that deletes runs on a blocking thread, so this one does too.
+    #[test]
+    fn the_boot_cleanup_runs_off_the_calling_thread() {
+        static DONE: AtomicBool = AtomicBool::new(false);
+        let root = root_with_decks();
+        let caller = std::thread::current().id();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let root_at = root.clone();
+
+        let first = tauri::async_runtime::block_on(cleanup_in_background(
+            &DONE,
+            Some(vec!["a".to_string()]),
+            None,
+            move || {
+                tx.send(std::thread::current().id()).unwrap();
+                Ok(root_at)
+            },
+        ))
+        .unwrap();
+
+        assert!(first);
+        assert_ne!(rx.recv().unwrap(), caller);
+        // Folders made just now may belong to another Hark, so both stay.
+        assert!(root.join("b").exists());
+    }
+
+    // A clock set back keeps a render it just started. A stamp far ahead is
+    // wrong, and a folder with it would otherwise never go.
+    #[test]
+    fn a_stamp_counts_as_recent_only_within_the_window() {
+        let now = SystemTime::now();
+        let minute = Duration::from_secs(60);
+        assert!(recent(now - minute, now));
+        assert!(recent(now + minute, now));
+        assert!(!recent(now - IN_USE - minute, now));
+        assert!(!recent(now + IN_USE + minute, now));
     }
 }
