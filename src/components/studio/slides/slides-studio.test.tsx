@@ -2496,8 +2496,17 @@ describe("SlidesStudio", () => {
       it("turns the whole box's underline off for a caret", () => {
         act(() => ps().updateElement(text().id, { underline: true }, false))
         const box = openBox([{ runs: [{ text: "Grace" }] }])
-        selectFrom([textNodes(box)[0], 2])
-        click(get("button", "Underline"))
+        // A browser reads underline at the caret while the box draws it.
+        const state = vi
+          .spyOn(document, "queryCommandState")
+          .mockImplementation((cmd) => cmd === "underline")
+        try {
+          selectFrom([textNodes(box)[0], 2])
+          expect(get("button", "Underline").getAttribute("aria-pressed")).toBe("true")
+          click(get("button", "Underline"))
+        } finally {
+          state.mockRestore()
+        }
         expect(text().underline).toBe(false)
         expect(box.style.textDecoration).toBe("none")
         expect(get("button", "Underline").getAttribute("aria-pressed")).toBe("false")
@@ -2505,10 +2514,24 @@ describe("SlidesStudio", () => {
         expect(runs()).toEqual([[{ text: "Grzace" }]])
         expect(text().underline).toBe(false)
       })
+
+      it("undoes a caret's underline change as its own step and keeps the typing", () => {
+        act(() => ps().updateElement(text().id, { underline: true }, false))
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        selectFrom([textNodes(box)[0], 5])
+        typeIn(box, " abc")
+        click(get("button", "Underline"))
+        expect(text().underline).toBe(false)
+        key(box, "z", { ctrlKey: true })
+        expect(text().underline).toBe(true)
+        expect(runs()).toEqual([[{ text: "Grace abc" }]])
+      })
     })
 
     describe("focus after an undo that clears the selection", () => {
-      it("returns to the canvas after Ctrl+Z and after the top bar Undo", async () => {
+      it("returns to the canvas after Ctrl+Z, the top bar Undo and Ctrl+Shift+Z", async () => {
+        // A frame an earlier test left could put focus on the canvas itself.
+        await frames()
         const id = text().id
         const c = focusCanvas()
         act(() => ps().setSelection([id]))
@@ -2527,6 +2550,16 @@ describe("SlidesStudio", () => {
         click(undo)
         // Undo has nothing left to take, so it goes disabled and drops focus.
         act(() => undo.blur())
+        await frames()
+        expect(document.activeElement).toBe(canvas())
+        // Redo that takes the selected element away again does the same.
+        act(() => ps().commitElements((els) => els.filter((e) => e.id !== id)))
+        act(() => ps().undo())
+        act(() => ps().setSelection([id]))
+        const bold = get("button", "Bold")
+        act(() => bold.focus())
+        key(bold, "z", { ctrlKey: true, shiftKey: true })
+        expect(bold.isConnected).toBe(false)
         await frames()
         expect(document.activeElement).toBe(canvas())
       })
