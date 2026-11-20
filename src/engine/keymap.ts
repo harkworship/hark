@@ -50,10 +50,13 @@ let tabPending = false
  * Put focus on `to`, a control that stays, so it does not drop to the page
  * where Space is Take. If they had tabbed to the control going away, `to`
  * keeps Space and Enter as well. Pass `from` when that control has already
- * gone and focus with it.
+ * gone and focus with it. If `from` has gone, a tabbed control that went
+ * with it counts too, such as another button on the same card. A tabbed
+ * control that went on its own, before a click, does not.
  */
 export function keepFocus(to: HTMLElement, from: Element | null = document.activeElement): void {
-  const held = tabbedTo !== null && tabbedTo === from
+  const gone = tabbedTo !== null && !tabbedTo.isConnected && from !== null && !from.isConnected
+  const held = tabbedTo !== null && (tabbedTo === from || gone)
   to.focus()
   if (held) tabbedTo = to
 }

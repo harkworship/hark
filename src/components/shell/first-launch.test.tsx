@@ -679,6 +679,32 @@ describe("first launch setup", () => {
       expect(document.activeElement).toBe(button("Not now"))
     })
 
+    it("keeps Space from Taking when the operator tabs to another card control while Hark starts", async () => {
+      readyOffline()
+      let answer: (rows: unknown) => void = () => {}
+      starts.next = () => new Promise((r) => (answer = r))
+      act(() => (document.activeElement as HTMLElement).blur())
+      const start = button("Start listening")!
+      tabTo(start)
+      await act(async () => {
+        press(start, "Enter")
+        start.click()
+      })
+      // Shift+Tab back up the card to the mic step's Change.
+      tabTo(button("Change")!)
+      await act(async () => {
+        listening()
+        answer(null)
+      })
+      expect(setupCard()).toBeNull()
+      expect(document.activeElement).toBe(button("Not now"))
+      spaceDoesNotTake()
+      act(() => {
+        press(document.activeElement!, "Enter")
+      })
+      expect(useBroadcastStore.getState().program).toBeNull()
+    })
+
     it("moves focus to Done from Hide for now while a desk is being edited", () => {
       // In desk edit mode the top bar holds Done, not Settings.
       top.innerHTML = "<button data-focus-home>Done</button>"

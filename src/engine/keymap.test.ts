@@ -12,7 +12,7 @@ import { search } from "@/search/store"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { island } from "./island"
-import { startKeymap } from "./keymap"
+import { keepFocus, startKeymap } from "./keymap"
 
 function press(target: Element, init: KeyboardEventInit) {
   target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }))
@@ -82,6 +82,18 @@ describe("operator keys", () => {
     b.blur()
     tabTo(b)
     press(b, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("doesn't hand Space to a control a click moves focus to after the tabbed one went alone", () => {
+    const gone = button()
+    tabTo(gone)
+    gone.remove()
+    // A webview that doesn't focus a clicked button: the click leaves tabbedTo as it was.
+    const clicked = button()
+    const to = button()
+    keepFocus(to, clicked)
+    press(to, { code: "Space", key: " " })
     expect(take).toHaveBeenCalledTimes(1)
   })
 
