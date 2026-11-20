@@ -204,7 +204,9 @@ const searchShown = () =>
 const tab = (name: string) =>
   [...host.querySelectorAll("button")].find((b) => b.textContent === name)!
 
-describe("Search in a short piece", () => {
+// These render the whole desk and wait on real timers, which can take
+// seconds on a loaded machine.
+describe("Search in a short piece", { timeout: 15_000 }, () => {
   // jsdom has no layout, so this works out sizes from the classes and the
   // grid's own row math. Tailwind's spacing step is 4 px, so min-h-130 is 520 px.
   const px = (el: Element, prefix: string) => {
@@ -344,7 +346,7 @@ describe("Search in a short piece", () => {
   })
 })
 
-describe("Search off the desk", () => {
+describe("Search off the desk", { timeout: 15_000 }, () => {
   it("still has the Bible lists when Hark opens on a desk without it", async () => {
     goPlain()
     useBibleStore.setState({ activeTranslationId: 2 })

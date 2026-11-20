@@ -267,6 +267,33 @@ describe("saving desks as the window goes", () => {
     expect(savedNames()).toEqual(["Front", "Worship", "Sermon"])
   })
 
+  it("saves again when a set sent during a save fails and the desk comes back", async () => {
+    expect(await flushDesks()).toBe("saved")
+    desks.rename("main", "Front")
+    await vi.advanceTimersByTimeAsync(0)
+    save.mockClear()
+    let finish = () => {}
+    save.mockImplementationOnce(() => new Promise<void>((r) => (finish = r)))
+    let result: string | null = null
+    void flushDesks().then((r) => (result = r))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save).toHaveBeenCalledTimes(1)
+
+    // While that save is on disk: Worship, whose set fails, then Main again.
+    // Main's set went out after the save's own, so the save is not the last word.
+    set.mockImplementationOnce(() => Promise.reject<number | undefined>(new Error("store busy")))
+    desks.switchTo("worship")
+    await vi.advanceTimersByTimeAsync(0)
+    desks.switchTo("main")
+    finish()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(result).toBe("saved")
+    expect(one().activeId).toBe("main")
+    expect(save).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(save).toHaveBeenCalledTimes(2)
+  })
+
   it("keeps the reloaded page's desks when a set from before the reload lands last", async () => {
     expect(await flushDesks()).toBe("saved")
     // Sol's run: a slow set for Worship, rename Worship, go to Sermon, reload.
@@ -307,11 +334,17 @@ describe("saving desks as the window goes", () => {
     // hour before the reload, and the old page's last set, numbered from the
     // old clock, lands after this page read Hark's number. So this page's
     // first set is dropped and has to number past it and go again.
-    const ahead = performance.timeOrigin + performance.now() + 3_600_000
+    // Past the number Hark holds too, which an earlier test can have raised.
+    const ahead =
+      Math.max(last.get("saved") ?? 0, performance.timeOrigin + performance.now()) + 3_600_000
     last.set("saved", ahead)
 
+    set.mockClear()
     next.desks.rename("main", "Front")
     expect(await next.flushDesks()).toBe("saved")
+    // The dropped set went again with a number past it.
+    expect(set.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(last.get("saved")).toBeGreaterThan(ahead)
     expect(savedNames()).toEqual(["Front", "Worship", "Sermon"])
     // Later changes number past it too, without another drop.
     set.mockClear()
