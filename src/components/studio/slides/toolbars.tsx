@@ -292,6 +292,8 @@ function TextBar({ el, editing }: { el: TextElement; editing: boolean }) {
       : { bold: el.fontWeight >= 600, italic: el.italic, underline: el.underline }
 
   const setFont = (fontFamily: string) => {
+    // A font picked from the list is done with the list, so typing goes on.
+    liveText.current?.focus()
     if (liveText.current?.style("fontFamily", fontFamily)) return
     patchSelected(textOnly(() => ({ fontFamily })))
   }

@@ -1946,7 +1946,7 @@ describe("SlidesStudio", () => {
       expect(hex.value).toBe("#FF0000")
     })
 
-    it("keeps a typed selection when Enter in the hex field sends focus back to the box", () => {
+    it("colours a typed selection on Enter in the hex field and keeps focus there", () => {
       const box = openBox([{ runs: [{ text: "Grace to you" }] }])
       const r = document.createRange()
       r.setStart(box.querySelector("div")!.firstChild!, 6)
@@ -1967,15 +1967,7 @@ describe("SlidesStudio", () => {
         hex.dispatchEvent(new Event("input", { bubbles: true }))
       })
       key(hex, "Enter")
-      expect(document.activeElement).toBe(box)
-      // The browser sends the same Enter on into the box, now focused.
-      const enter = new InputEvent("beforeinput", {
-        inputType: "insertParagraph",
-        bubbles: true,
-        cancelable: true,
-      })
-      box.dispatchEvent(enter)
-      expect(enter.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(hex)
       expect(box.querySelectorAll('span[style*="color"]')).toHaveLength(1)
       expect(runs()).toEqual([
         [{ text: "Grace " }, { text: "to", color: "#0000ff" }, { text: " you" }],
@@ -1992,9 +1984,17 @@ describe("SlidesStudio", () => {
         window.getSelection()!.addRange(r)
         document.dispatchEvent(new Event("selectionchange"))
       })
-      act(() => get("button", "Bigger font size").focus())
-      click(get("button", "Bigger font size"))
+      act(() => get("button", "Bold").focus())
+      click(get("button", "Bold"))
       expect(document.activeElement).toBe(box)
+      // The Enter that pressed the button lands in the box, now focused.
+      const enter = new InputEvent("beforeinput", {
+        inputType: "insertParagraph",
+        bubbles: true,
+        cancelable: true,
+      })
+      box.dispatchEvent(enter)
+      expect(enter.defaultPrevented).toBe(true)
       await act(() => new Promise((done) => setTimeout(done, 0)))
       const typing = new InputEvent("beforeinput", {
         inputType: "insertText",
@@ -2029,6 +2029,43 @@ describe("SlidesStudio", () => {
       const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT)
       for (let t = w.nextNode(); t; t = w.nextNode()) out.push(t as Text)
       return out
+    }
+    /** Find `word` in the box's text and select it. */
+    function selectWord(box: HTMLElement, word: string) {
+      const t = textNodes(box).find((n) => n.data.includes(word))!
+      const at = t.data.indexOf(word)
+      selectFrom([t, at], [t, at + word.length])
+    }
+
+    /** Type `text` at the caret a key at a time, as the browser does. */
+    function typeIn(box: HTMLElement, text: string) {
+      for (const ch of text) {
+        act(() => {
+          const e = new InputEvent("beforeinput", {
+            inputType: "insertText",
+            data: ch,
+            bubbles: true,
+            cancelable: true,
+          })
+          box.dispatchEvent(e)
+          if (e.defaultPrevented) return
+          const s = window.getSelection()!
+          const r = s.getRangeAt(0)
+          r.deleteContents()
+          const c = r.startContainer
+          if (c instanceof Text) {
+            const at = r.startOffset
+            c.insertData(at, ch)
+            s.collapse(c, at + 1)
+          } else {
+            const t = document.createTextNode(ch)
+            r.insertNode(t)
+            s.collapse(t, 1)
+          }
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+          document.dispatchEvent(new Event("selectionchange"))
+        })
+      }
     }
 
     describe("underline set around the text", () => {
@@ -2237,40 +2274,22 @@ describe("SlidesStudio", () => {
       expect(runs()).toEqual([[{ text: "Graceto you" }]])
     })
 
-    describe("a paste the browser can put in", () => {
-      // jsdom has no editing, so this stands in for the browser's own insert:
-      // the text goes in at the selection and the box hears an input.
-      let calls: unknown[][] = []
-      let was: typeof document.execCommand
-      beforeEach(() => {
-        calls = []
-        was = document.execCommand
-        document.execCommand = (...args: unknown[]) => {
-          calls.push(args)
-          if (args[0] !== "insertText") return false
-          const r = window.getSelection()!.getRangeAt(0)
-          r.deleteContents()
-          r.insertNode(document.createTextNode(args[2] as string))
-          r.commonAncestorContainer.parentElement
-            ?.closest("[data-studio-text-editor]")
-            ?.dispatchEvent(new Event("input", { bubbles: true }))
-          return true
-        }
-      })
-      afterEach(() => {
-        document.execCommand = was
-      })
-
-      it("goes through the browser's insert, so Ctrl+Z takes back only the paste", () => {
-        const box = openBox([{ runs: [{ text: "Grace" }] }])
-        const t = box.querySelector("div")!.firstChild!
-        selectFrom([t, 5])
+    describe("a paste or a drop", () => {
+      it("is one undo step of its own, so Ctrl+Z takes back only the paste", () => {
+        const box = openBox([{ runs: [{ text: "" }] }])
+        selectFrom([box.firstChild!, 0])
+        typeIn(box, "Grace")
         paste(box, " Hope\r\nand peace")
-        expect(calls).toEqual([["insertText", false, " Hope\nand peace"]])
-        expect(box.textContent).toBe("Grace Hope\nand peace")
+        expect(box.textContent).toBe("Grace Hopeand peace")
+        expect(runs()).toEqual([[{ text: "Grace Hope" }], [{ text: "and peace" }]])
+        key(box, "z", { ctrlKey: true })
+        expect(box.textContent).toBe("Grace")
+        expect(runs()).toEqual([[{ text: "Grace" }]])
+        key(box, "z", { ctrlKey: true, shiftKey: true })
+        expect(runs()).toEqual([[{ text: "Grace Hope" }], [{ text: "and peace" }]])
       })
 
-      it("puts a drop in through the browser's insert too", () => {
+      it("puts a drop in where it lands, as one undo step", () => {
         const box = openBox([{ runs: [{ text: "Grace" }] }])
         const t = box.querySelector("div")!.firstChild!
         const event = new Event("drop", { bubbles: true, cancelable: true })
@@ -2286,8 +2305,9 @@ describe("SlidesStudio", () => {
         } finally {
           delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint
         }
-        expect(calls).toEqual([["insertText", false, " Amen"]])
         expect(runs()).toEqual([[{ text: "Grace Amen" }]])
+        key(box, "z", { ctrlKey: true })
+        expect(runs()).toEqual([[{ text: "Grace" }]])
       })
 
       it("puts the text in a paragraph after Delete left the box holding a line break", () => {
@@ -2295,9 +2315,177 @@ describe("SlidesStudio", () => {
         chromeLeaves(box, "<br>")
         selectFrom([box, 0])
         paste(box, "Hope")
-        expect(calls).toEqual([["insertText", false, "Hope"]])
         expect(box.firstElementChild?.nodeName).toBe("DIV")
         expect(runs()).toEqual([[{ text: "Hope" }]])
+      })
+    })
+
+    describe("the open box's own undo", () => {
+      it("takes back a restyle on typed text without garbling it", () => {
+        const box = openBox([{ runs: [{ text: "x" }] }])
+        selectFrom([textNodes(box)[0], 0])
+        typeIn(box, "The Lord is my shepherd")
+        selectWord(box, "is")
+        click(get("button", "Bigger font size"))
+        expect(runs()).toEqual([
+          [{ text: "The Lord " }, { text: "is", fontSize: 52 }, { text: " my shepherdx" }],
+        ])
+        key(box, "z", { ctrlKey: true })
+        expect(box.textContent).toBe("The Lord is my shepherdx")
+        expect(box.querySelector("span")).toBeNull()
+        expect(runs()).toEqual([[{ text: "The Lord is my shepherdx" }]])
+        expect(window.getSelection()!.toString()).toBe("is")
+        // Typing goes back a word at a time.
+        key(box, "z", { ctrlKey: true })
+        expect(runs()).toEqual([[{ text: "The Lord is myx" }]])
+        // Redo brings both back, by either key.
+        key(box, "z", { ctrlKey: true, shiftKey: true })
+        expect(runs()).toEqual([[{ text: "The Lord is my shepherdx" }]])
+        key(box, "y", { ctrlKey: true })
+        expect(runs()).toEqual([
+          [{ text: "The Lord " }, { text: "is", fontSize: 52 }, { text: " my shepherdx" }],
+        ])
+        expect(box.textContent).toBe("The Lord is my shepherdx")
+      })
+
+      it("answers the browser's own undo and redo, as from the Edit menu", () => {
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        selectWord(box, "Grace")
+        click(get("button", "Bigger font size"))
+        const history = (inputType: string) => {
+          const e = new InputEvent("beforeinput", { inputType, bubbles: true, cancelable: true })
+          act(() => void box.dispatchEvent(e))
+          return e.defaultPrevented
+        }
+        expect(history("historyUndo")).toBe(true)
+        expect(runs()).toEqual([[{ text: "Grace" }]])
+        expect(history("historyRedo")).toBe(true)
+        expect(runs()).toEqual([[{ text: "Grace", fontSize: 52 }]])
+      })
+
+      it("hands an undo past the box's first state on to the studio's undo", () => {
+        act(() => ps().updateElement(shape().id, { x: shape().x + 40 }))
+        const x = shape().x
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        selectFrom([textNodes(box)[0], 5])
+        typeIn(box, "!")
+        key(box, "z", { ctrlKey: true })
+        // The typing goes first, with the box still open.
+        expect(studioUi.get().editingTextId).toBe(text().id)
+        expect(runs()).toEqual([[{ text: "Grace" }]])
+        key(box, "z", { ctrlKey: true })
+        expect(studioUi.get().editingTextId).toBeNull()
+        expect(shape().x).toBe(x - 40)
+      })
+    })
+
+    describe("focus outside the open box", () => {
+      // Chrome moves focus into an editable box a range is added in.
+      let addRange: typeof Selection.prototype.addRange
+      beforeEach(() => {
+        addRange = Selection.prototype.addRange
+        Selection.prototype.addRange = function (r: Range) {
+          addRange.call(this, r)
+          const host = r.startContainer.parentElement?.closest<HTMLElement>("[contenteditable]")
+          if (host && document.activeElement !== host) host.focus()
+        }
+      })
+      afterEach(() => {
+        Selection.prototype.addRange = addRange
+      })
+
+      it("stays on the Letter spacing slider while it steps the open box", () => {
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        selectFrom([textNodes(box)[0], 2])
+        click(get("button", "Paragraph"))
+        const slider = get("slider", "Letter spacing")
+        act(() => slider.focus())
+        // Chrome leaves the page selection in the box when a control takes
+        // focus. jsdom moves it, so put it back.
+        act(() => void window.getSelection()!.collapse(textNodes(box)[0], 2))
+        for (let i = 0; i < 3; i++) key(document.activeElement!, "ArrowRight")
+        expect(document.activeElement).toBe(get("slider", "Letter spacing"))
+        expect(studioUi.get().editingTextId).toBe(text().id)
+        expect(text().letterSpacing).toBe(3)
+        expect(box.style.letterSpacing).toBe("3px")
+      })
+
+      it("stays on Hue and the saturation square while they colour a typed word", () => {
+        const box = openBox([
+          { runs: [{ text: "Grace " }, { text: "to", color: "#cc0000" }, { text: " you" }] },
+        ])
+        selectWord(box, "to")
+        click(get("button", "Text colour"))
+        const seen = new Set<string>()
+        const word = () => runs()[0].find((r) => r.text === "to")?.color
+        for (const [name, k] of [
+          ["Hue", "ArrowRight"],
+          ["Saturation and brightness", "ArrowUp"],
+        ]) {
+          const control = get("slider", name)
+          act(() => control.focus())
+          for (let i = 0; i < 3; i++) {
+            key(control, k)
+            expect(document.activeElement).toBe(control)
+            expect(runs()[0].map((r) => r.text)).toEqual(["Grace ", "to", " you"])
+            seen.add(word()!)
+          }
+        }
+        // Each step took the colour on from the last.
+        expect(seen.size).toBe(6)
+        expect(studioUi.get().panel).toBe("colour")
+        expect(studioUi.get().editingTextId).toBe(text().id)
+        expect(box.querySelectorAll('span[style*="color"]')).toHaveLength(1)
+      })
+    })
+
+    describe("underline on part of an underlined box", () => {
+      /** Whether the closed slide draws a line under the run that reads `t`. */
+      function drawn(t: string) {
+        const shown = document.querySelector(`[data-eid="${text().id}"]`)!
+        const span = [...shown.querySelectorAll("span")].find((n) => n.textContent === t)!
+        let on = false
+        for (let e: HTMLElement | null = span; e && e !== shown; e = e.parentElement)
+          on ||= e.style.textDecoration.includes("underline")
+        return on
+      }
+
+      it("turns off for a selected word, and the closed slide shows the same", () => {
+        act(() => ps().updateElement(text().id, { underline: true }, false))
+        const box = openBox([{ runs: [{ text: "Grace to you" }] }])
+        selectWord(box, "to")
+        click(get("button", "Underline"))
+        expect(text().underline).toBe(false)
+        expect(runs()).toEqual([
+          [{ text: "Grace ", underline: true }, { text: "to" }, { text: " you", underline: true }],
+        ])
+        expect(box.style.textDecoration).toBe("none")
+        expect(window.getSelection()!.toString()).toBe("to")
+        // Pressed again, the word takes it back.
+        click(get("button", "Underline"))
+        expect(runs()).toEqual([[{ text: "Grace to you", underline: true }]])
+        key(box, "z", { ctrlKey: true })
+        key(box, "z", { ctrlKey: true })
+        expect(text().underline).toBe(true)
+        expect(runs()).toEqual([[{ text: "Grace to you" }]])
+        key(box, "z", { ctrlKey: true, shiftKey: true })
+        key(box, "Escape")
+        expect([drawn("Grace "), drawn("to"), drawn(" you")]).toEqual([true, false, true])
+      })
+
+      it("opens a box with a run that has it off without drawing it there", () => {
+        act(() => ps().updateElement(text().id, { underline: true }, false))
+        const box = openBox([{ runs: [{ text: "Grace " }, { text: "to", underline: false }] }])
+        expect(box.style.textDecoration).toBe("none")
+        const t = textNodes(box)[0]
+        act(() => {
+          t.appendData("!")
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        expect(runs()).toEqual([[{ text: "Grace !" }, { text: "to", underline: false }]])
+        expect(text().underline).toBe(true)
+        key(box, "Escape")
+        expect([drawn("Grace !"), drawn("to")]).toEqual([true, false])
       })
     })
   })

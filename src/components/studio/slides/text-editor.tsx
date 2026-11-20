@@ -14,7 +14,10 @@ import {
   currentElements,
   focusCanvas,
   liveText,
+  redo,
+  refocusIfLost,
   stopEditing,
+  undo,
   type RunCss,
 } from "./actions"
 import { studioUi } from "./studio-ui"
@@ -63,15 +66,23 @@ type Ends = readonly [Node, number, Node, number]
 const endsOf = (r: Range): Ends => [r.startContainer, r.startOffset, r.endContainer, r.endOffset]
 
 /**
- * Run `change`, which moves nodes in `box`, then put the selection back.
- * Moving a node takes any range end inside it out to where the node was.
+ * Run `change`, which moves nodes in `box`, then put the ranges back. Moving
+ * a node takes any range end inside it out to where the node was. The page's
+ * selection is kept only while the box has focus: setting it would pull focus
+ * into the box from a slider or field. `saved` is kept either way.
  */
-function keepSelection(box: HTMLElement, change: () => void): void {
+function keepSelection(box: HTMLElement, change: () => void, saved: Range | null): void {
   const s = window.getSelection()
-  const r = s && s.rangeCount > 0 ? s.getRangeAt(0) : null
-  const was = r && box.contains(r.startContainer) ? endsOf(r) : null
+  const live = document.activeElement === box && s && s.rangeCount > 0 ? s.getRangeAt(0) : null
+  const inBox = (e: Ends | null) => !!e && box.contains(e[0]) && box.contains(e[2])
+  const was = live && box.contains(live.startContainer) ? endsOf(live) : null
+  const keep = saved && box.contains(saved.startContainer) ? endsOf(saved) : null
   change()
-  if (!s || !was || !box.contains(was[0]) || !box.contains(was[2])) return
+  if (saved && keep && inBox(keep)) {
+    saved.setStart(keep[0], keep[1])
+    saved.setEnd(keep[2], keep[3])
+  }
+  if (!s || !was || !inBox(was)) return
   const back = document.createRange()
   back.setStart(was[0], was[1])
   back.setEnd(was[2], was[3])
@@ -86,25 +97,29 @@ const FONT_SIZES = ["x-small", "small", "medium", "large", "x-large", "xx-large"
  * Typing over styled text can make Chrome write `<font>` tags. They become
  * spans, so restyling the box and reading a run's style find them too.
  */
-function fontsToSpans(box: HTMLElement): void {
+function fontsToSpans(box: HTMLElement, saved: Range | null): void {
   const fonts = box.querySelectorAll("font")
   if (fonts.length === 0) return
-  keepSelection(box, () => {
-    for (const font of fonts) {
-      const span = document.createElement("span")
-      // The tag's style wins over its colour, face and size, as in the browser.
-      span.setAttribute("style", font.getAttribute("style") ?? "")
-      const color = font.getAttribute("color")
-      if (color && !span.style.color) span.style.color = color
-      const face = font.getAttribute("face")
-      if (face && !span.style.fontFamily) span.style.fontFamily = face
-      const size = FONT_SIZES[Number(font.getAttribute("size")) - 1]
-      if (size && !span.style.fontSize) span.style.fontSize = size
-      font.before(span)
-      span.append(...font.childNodes)
-      font.remove()
-    }
-  })
+  keepSelection(
+    box,
+    () => {
+      for (const font of fonts) {
+        const span = document.createElement("span")
+        // The tag's style wins over its colour, face and size, as in the browser.
+        span.setAttribute("style", font.getAttribute("style") ?? "")
+        const color = font.getAttribute("color")
+        if (color && !span.style.color) span.style.color = color
+        const face = font.getAttribute("face")
+        if (face && !span.style.fontFamily) span.style.fontFamily = face
+        const size = FONT_SIZES[Number(font.getAttribute("size")) - 1]
+        if (size && !span.style.fontSize) span.style.fontSize = size
+        font.before(span)
+        span.append(...font.childNodes)
+        font.remove()
+      }
+    },
+    saved,
+  )
 }
 
 /**
@@ -221,6 +236,153 @@ function caretAt(x: number, y: number): Range | null {
   return d.caretRangeFromPoint?.(x, y) ?? null
 }
 
+/** The paragraphs of `box`, or the box itself while it holds loose text. */
+function blocksOf(box: HTMLElement): HTMLElement[] {
+  const kids = [...box.childNodes]
+  return kids.length > 0 && kids.every(isBlock) ? ([...box.children] as HTMLElement[]) : [box]
+}
+
+/**
+ * A point in `box` as a count of characters from its start, with each
+ * paragraph break counted as one. It finds the same place again once the
+ * box's HTML is put back, where the nodes are new.
+ */
+function offsetOf(box: HTMLElement, c: Node, o: number): number {
+  const blocks = blocksOf(box)
+  let at = 0
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i]
+    if (c === box && b !== box) {
+      if (o <= i) return at
+    } else if (b.contains(c)) {
+      const r = document.createRange()
+      r.setStart(b, 0)
+      r.setEnd(c, o)
+      return at + r.toString().length
+    }
+    at += (b.textContent ?? "").length + 1
+  }
+  return Math.max(0, at - 1)
+}
+
+/** The point `n` characters into `box`, counted as `offsetOf` counts. */
+function pointAt(box: HTMLElement, n: number): [Node, number] {
+  const blocks = blocksOf(box)
+  let at = 0
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i]
+    const len = (b.textContent ?? "").length
+    if (n <= at + len || i === blocks.length - 1) {
+      let k = Math.min(Math.max(0, n - at), len)
+      const w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT)
+      for (let t = w.nextNode() as Text | null; t; t = w.nextNode() as Text | null) {
+        if (k <= t.length) return [t, k]
+        k -= t.length
+      }
+      return [b, 0]
+    }
+    at += len + 1
+  }
+  return [box, 0]
+}
+
+/** True when `e` draws an underline itself. It is not inherited, so text under it shows one. */
+const drawsUnderline = (e: Element) => {
+  const cs = getComputedStyle(e)
+  return (cs.textDecorationLine || cs.textDecoration || "").includes("underline")
+}
+
+/** True when the text `t` shows an underline from any element up to `box`. */
+function underlinedIn(box: HTMLElement, t: Node): boolean {
+  for (let e = t.parentElement; e; e = e.parentElement) {
+    if (drawsUnderline(e)) return true
+    if (e === box) break
+  }
+  return false
+}
+
+/**
+ * True when the open box draws the box's underline itself. A box whose own
+ * underline is on but has a run with it off draws it on each run instead, as
+ * the run could not clear an underline drawn around it.
+ */
+function boxDrawsUnderline(el: TextElement): boolean {
+  return (
+    el.underline && !effectiveParagraphs(el).some((p) => p.runs.some((r) => r.underline === false))
+  )
+}
+
+/**
+ * Turn underline on or off for the text in `r`. An underline drawn around
+ * the text cannot be cleared from inside it, so every underline in the box
+ * moves onto the text it is drawn under first, and the box drops its own.
+ * The range ends around the same text.
+ */
+function underlineRange(box: HTMLElement, r: Range): void {
+  // Split the text at the ends, so each text node is wholly in or out.
+  if (r.startContainer.nodeType === Node.TEXT_NODE) {
+    const t = r.startContainer as Text
+    if (r.startOffset > 0 && r.startOffset < t.length) {
+      const end = r.endContainer === t ? r.endOffset - r.startOffset : -1
+      const tail = t.splitText(r.startOffset)
+      r.setStart(tail, 0)
+      if (end >= 0) r.setEnd(tail, end)
+    }
+  }
+  if (r.endContainer.nodeType === Node.TEXT_NODE) {
+    const t = r.endContainer as Text
+    if (r.endOffset > 0 && r.endOffset < t.length) t.splitText(r.endOffset)
+  }
+  const texts: Text[] = []
+  const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
+  for (let t = w.nextNode() as Text | null; t; t = w.nextNode() as Text | null) texts.push(t)
+  const picked = texts.filter(
+    (t) => t.length > 0 && r.comparePoint(t, 0) >= 0 && r.comparePoint(t, t.length) <= 0,
+  )
+  if (picked.length === 0) return
+  const was = new Map(texts.map((t) => [t, underlinedIn(box, t)]))
+  const on = !picked.every((t) => was.get(t))
+  for (const e of [...box.querySelectorAll<HTMLElement>("*")]) {
+    if (!drawsUnderline(e)) continue
+    if (e.nodeName === "U") {
+      e.replaceWith(...e.childNodes)
+      continue
+    }
+    e.style.textDecoration = ""
+    if (e.nodeName === "SPAN" && !e.getAttribute("style")) e.replaceWith(...e.childNodes)
+  }
+  box.style.textDecoration = "none"
+  const chosen = new Set(picked)
+  for (const t of texts) {
+    if (!(chosen.has(t) ? on : was.get(t))) continue
+    const up = t.parentElement
+    if (up && up !== box && up.nodeName === "SPAN" && up.childNodes.length === 1) {
+      up.style.textDecoration = "underline"
+      continue
+    }
+    const span = document.createElement("span")
+    span.style.textDecoration = "underline"
+    t.before(span)
+    span.append(t)
+  }
+  r.setStart(picked[0], 0)
+  r.setEnd(picked[picked.length - 1], picked[picked.length - 1].length)
+}
+
+/** The open box as it was at one point, for its own undo list. */
+interface BoxState {
+  html: string
+  /** The selection as character offsets, or null when it was not in the box. */
+  sel: [number, number] | null
+  /** The box's own underline, which underlining a selection turns off. */
+  underline: boolean
+  /** The underline the open box drew around its text. */
+  drawn: string
+}
+
+/** Typing within this long of the last key joins the same undo step. */
+const TYPING_PAUSE_MS = 1000
+
 export function TextEditor({ el, k }: { el: TextElement; k: number }) {
   const id = el.id
 
@@ -231,7 +393,16 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
         currentElements().find((e): e is TextElement => e.id === id && e.type === "text")
       const start = read()
       if (!node || !start) return
-      node.innerHTML = buildHtml(effectiveParagraphs(start), start)
+      const paragraphs = effectiveParagraphs(start)
+      // A box that does not draw its own underline puts it on each run.
+      const shown =
+        start.underline && !boxDrawsUnderline(start)
+          ? paragraphs.map((p) => ({
+              ...p,
+              runs: p.runs.map((r) => ({ ...r, underline: r.underline ?? true })),
+            }))
+          : paragraphs
+      node.innerHTML = buildHtml(shown, start)
       node.focus({ preventScroll: true })
       const sel = window.getSelection()
       const range = document.createRange()
@@ -239,16 +410,33 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
       sel?.removeAllRanges()
       sel?.addRange(range)
 
+      let saved: Range | null = null
+      const focused = () => document.activeElement === node
+      /** The page's selection, while it is in the box. */
+      const pageRange = () => {
+        const s = window.getSelection()
+        return s && s.rangeCount > 0 && s.anchorNode && node.contains(s.anchorNode)
+          ? s.getRangeAt(0)
+          : null
+      }
+      /**
+       * The range a change works on: the page's selection while the box has
+       * focus, else the one kept from when focus left it.
+       */
+      const working = () => (focused() ? (pageRange() ?? saved) : saved)
+
       // What the box last wrote back. A box left as it was writes nothing, so
-      // it takes no undo step.
+      // it takes no undo step. `extra` is box settings written with the text.
       let written = node.innerHTML
-      const flush = () => {
-        fontsToSpans(node)
+      const flush = (extra: Partial<TextElement> = {}) => {
+        fontsToSpans(node, saved)
         const cur = read()
-        if (!cur || node.innerHTML === written) return
+        if (!cur) return
+        const more = (Object.keys(extra) as (keyof TextElement)[]).some((k) => cur[k] !== extra[k])
+        if (node.innerHTML === written && !more) return
         written = node.innerHTML
-        const paragraphs = serialize(node, cur)
-        const patch: Partial<TextElement> = { paragraphs }
+        const paragraphs = serialize(node, { ...cur, ...extra } as TextElement)
+        const patch: Partial<TextElement> = { ...extra, paragraphs }
         // The box grows to fit what is typed, the way a page would.
         const need = Math.ceil(node.scrollHeight)
         if (need > cur.h + 1) patch.h = need
@@ -256,17 +444,18 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
         usePresentationStore.getState().updateElement(cur.id, patch, false)
       }
       const readInline = () => {
-        const s = window.getSelection()
-        if (!s || !s.anchorNode || !node.contains(s.anchorNode)) return
-        const next = {
-          bold: document.queryCommandState("bold"),
-          italic: document.queryCommandState("italic"),
-          underline: document.queryCommandState("underline"),
-          ...(s.rangeCount > 0
-            ? stylesAt(node, s.getRangeAt(0))
-            : { fontSize: null, fontFamily: null, color: null }),
-        }
+        // Away from the box, bold, italic and underline stay as last read,
+        // as the browser reads them only from a focused selection.
+        const on = focused()
+        const r = on ? pageRange() : saved
+        if (!r) return
         const was = studioUi.get().inline
+        const next = {
+          bold: on ? document.queryCommandState("bold") : (was?.bold ?? false),
+          italic: on ? document.queryCommandState("italic") : (was?.italic ?? false),
+          underline: on ? document.queryCommandState("underline") : (was?.underline ?? false),
+          ...stylesAt(node, r),
+        }
         if (
           !was ||
           was.bold !== next.bold ||
@@ -280,21 +469,32 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
         }
       }
 
-      let saved: Range | null = null
+      // The selection changes on its own as text moves, and that must not
+      // replace the one kept while focus is in a slider or field.
       const remember = () => {
-        const s = window.getSelection()
-        if (s && s.rangeCount > 0 && node.contains(s.anchorNode))
-          saved = s.getRangeAt(0).cloneRange()
+        if (!focused()) return
+        const r = pageRange()
+        if (r) saved = r.cloneRange()
+        readInline()
+      }
+      /** Select `r`: kept always, and on the page only while the box has focus. */
+      const select = (r: Range) => {
+        saved = r.cloneRange()
+        if (focused()) {
+          const s = window.getSelection()
+          s?.removeAllRanges()
+          s?.addRange(r)
+        }
         readInline()
       }
       // Toolbar buttons may have taken focus, so focus comes back before the range.
       // Set while focus comes back from a field, until the key that sent it is done.
       let refocused = false
       const restore = () => {
-        if (document.activeElement !== node) {
+        if (!focused()) {
           node.focus({ preventScroll: true })
-          // Enter in the size or hex field lands in the box once focus is back,
-          // and would put a new paragraph over the selection.
+          // Enter on a button lands in the box once focus is back, and would
+          // put a new paragraph over the selection.
           refocused = true
           setTimeout(() => (refocused = false))
         }
@@ -304,118 +504,202 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
         s.addRange(saved)
       }
 
+      // The box keeps its own undo list. The browser's own list would replay
+      // its typing over text a restyle moved by hand, and garble it.
+      let back: BoxState[] = []
+      let ahead: BoxState[] = []
+      /** The typing run the newest step holds, which more typing joins. */
+      let run: { kind: string; at: number; time: number; space: boolean } | null = null
+      const offsets = (r: Range | null): BoxState["sel"] =>
+        r && node.contains(r.startContainer) && node.contains(r.endContainer)
+          ? [
+              offsetOf(node, r.startContainer, r.startOffset),
+              offsetOf(node, r.endContainer, r.endOffset),
+            ]
+          : null
+      const now = (): BoxState => ({
+        html: node.innerHTML,
+        sel: offsets(working()),
+        underline: read()?.underline ?? false,
+        drawn: node.style.textDecoration,
+      })
+      /** Make `change` one undo step, if it changes anything. */
+      const step = (change: () => void) => {
+        const was = now()
+        run = null
+        change()
+        if (node.innerHTML === was.html && (read()?.underline ?? false) === was.underline) return
+        back.push(was)
+        ahead = []
+      }
+      const put = (state: BoxState) => {
+        run = null
+        node.innerHTML = state.html
+        node.style.textDecoration = state.drawn
+        if (state.sel) {
+          const r = document.createRange()
+          r.setStart(...pointAt(node, state.sel[0]))
+          r.setEnd(...pointAt(node, state.sel[1]))
+          select(r)
+        }
+        flush({ underline: state.underline })
+      }
+      /** The newest state in `list` that differs from the box now. A key that changed nothing still opened one. */
+      const take = (list: BoxState[]) => {
+        const underline = read()?.underline ?? false
+        let state = list.pop()
+        while (state && state.html === node.innerHTML && state.underline === underline)
+          state = list.pop()
+        return state
+      }
+      // Past the box's first state, undo and redo are the studio's, which
+      // end the edit.
+      const undoBox = () => {
+        const state = take(back)
+        if (state) {
+          ahead.push(now())
+          put(state)
+        } else if (usePresentationStore.getState().past.length > 0) {
+          undo()
+          refocusIfLost()
+        }
+      }
+      const redoBox = () => {
+        const state = take(ahead)
+        if (state) {
+          back.push(now())
+          put(state)
+        } else if (usePresentationStore.getState().future.length > 0) {
+          redo()
+          refocusIfLost()
+        }
+      }
+
       // The whole box takes a new `prop`, which clears it from every run in
       // the model. The open box drops it too, so it shows what is saved and
-      // typing does not bring it back.
+      // typing does not bring it back. That change is the studio's undo step,
+      // so the box's own steps from before it go.
       const clear = (prop: RunCss) => {
-        const keep = saved && endsOf(saved)
-        keepSelection(node, () => {
-          for (const span of node.querySelectorAll<HTMLElement>("span[style]")) {
-            span.style[prop] = ""
-            if (!span.getAttribute("style")) span.replaceWith(...span.childNodes)
-          }
-        })
-        if (saved && keep && node.contains(keep[0]) && node.contains(keep[2])) {
-          saved.setStart(keep[0], keep[1])
-          saved.setEnd(keep[2], keep[3])
-        }
+        keepSelection(
+          node,
+          () => {
+            for (const span of node.querySelectorAll<HTMLElement>("span[style]")) {
+              span.style[prop] = ""
+              if (!span.getAttribute("style")) span.replaceWith(...span.childNodes)
+            }
+          },
+          saved,
+        )
         written = node.innerHTML
+        back = []
+        ahead = []
+        run = null
+      }
+
+      const underline = (r: Range) => {
+        const off = !!read()?.underline
+        step(() => {
+          underlineRange(node, r)
+          select(r)
+        })
+        flush(off ? { underline: false } : {})
       }
 
       liveText.current = {
         exec: (cmd) => {
           restore()
-          document.execCommand("styleWithCSS", false, "true")
-          document.execCommand(cmd)
+          const r = pageRange()
+          if (cmd === "underline" && r && !r.collapsed) {
+            underline(r)
+            return
+          }
+          step(() => {
+            document.execCommand("styleWithCSS", false, "true")
+            document.execCommand(cmd)
+          })
           remember()
           flush()
         },
         style: (prop, value) => {
-          restore()
-          const s = window.getSelection()
-          if (!s || s.rangeCount === 0 || s.isCollapsed) {
+          // Focus stays where it is, so a slider or field keeps it.
+          const r = working()
+          if (!r || r.collapsed) {
             // The caller changes the whole box.
             clear(prop)
             return false
           }
-          const r = s.getRangeAt(0)
-          // Wrap the selected part of each paragraph on its own, so the
-          // paragraphs and their alignment stay as they were.
-          const blocks = [...node.children].filter((b) => r.intersectsNode(b))
-          const parts = (blocks.length ? blocks : [node]).map((b) => {
-            const part = document.createRange()
-            part.selectNodeContents(b)
-            if (r.compareBoundaryPoints(Range.START_TO_START, part) > 0)
-              part.setStart(r.startContainer, r.startOffset)
-            if (r.compareBoundaryPoints(Range.END_TO_END, part) < 0)
-              part.setEnd(r.endContainer, r.endOffset)
-            return part
-          })
-          const spans = parts
-            .filter((part) => !part.collapsed)
-            .map((part) => {
-              const span = document.createElement("span")
-              span.style[prop] = value
-              span.appendChild(part.extractContents())
-              // Runs inside that already set this property would win over
-              // the new span, so they drop it and keep their other styles.
-              for (const inner of span.querySelectorAll<HTMLElement>("span[style]")) {
-                inner.style[prop] = ""
-                if (inner.getAttribute("style")) continue
-                // A run left with no style of its own is unwrapped.
-                inner.replaceWith(...inner.childNodes)
-              }
-              part.insertNode(span)
-              // A run the new span holds all the text of no longer sets this
-              // itself. Kept, a bigger size there would still make the line
-              // taller. One left with no style is unwrapped.
-              for (let up = span.parentElement; up && up !== node && up.nodeName === "SPAN"; ) {
-                if (up.textContent !== span.textContent) break
-                const next = up.parentElement
-                up.style[prop] = ""
-                if (!up.getAttribute("style")) up.replaceWith(...up.childNodes)
-                up = next
-              }
-              return span
+          let spans: HTMLElement[] = []
+          step(() => {
+            // Wrap the selected part of each paragraph on its own, so the
+            // paragraphs and their alignment stay as they were.
+            const blocks = [...node.children].filter((b) => r.intersectsNode(b))
+            const parts = (blocks.length ? blocks : [node]).map((b) => {
+              const part = document.createRange()
+              part.selectNodeContents(b)
+              if (r.compareBoundaryPoints(Range.START_TO_START, part) > 0)
+                part.setStart(r.startContainer, r.startOffset)
+              if (r.compareBoundaryPoints(Range.END_TO_END, part) < 0)
+                part.setEnd(r.endContainer, r.endOffset)
+              return part
             })
-          // Taking part of a run out leaves an empty copy of it at the edge.
-          // A caret placed in one would type in the old style, so they go.
-          for (const empty of node.querySelectorAll<HTMLElement>("span")) {
-            if (!empty.textContent && !empty.querySelector("br")) empty.remove()
-          }
-          // Taking text out also leaves empty text beside the span. Chrome
-          // can turn that into an empty paragraph on the next delete.
-          node.normalize()
+            spans = parts
+              .filter((part) => !part.collapsed)
+              .map((part) => {
+                const span = document.createElement("span")
+                span.style[prop] = value
+                span.appendChild(part.extractContents())
+                // Runs inside that already set this property would win over
+                // the new span, so they drop it and keep their other styles.
+                for (const inner of span.querySelectorAll<HTMLElement>("span[style]")) {
+                  inner.style[prop] = ""
+                  if (inner.getAttribute("style")) continue
+                  // A run left with no style of its own is unwrapped.
+                  inner.replaceWith(...inner.childNodes)
+                }
+                part.insertNode(span)
+                // A run the new span holds all the text of no longer sets this
+                // itself. Kept, a bigger size there would still make the line
+                // taller. One left with no style is unwrapped.
+                for (let up = span.parentElement; up && up !== node && up.nodeName === "SPAN"; ) {
+                  if (up.textContent !== span.textContent) break
+                  const next = up.parentElement
+                  up.style[prop] = ""
+                  if (!up.getAttribute("style")) up.replaceWith(...up.childNodes)
+                  up = next
+                }
+                return span
+              })
+            // Taking part of a run out leaves an empty copy of it at the edge.
+            // A caret placed in one would type in the old style, so they go.
+            for (const empty of node.querySelectorAll<HTMLElement>("span")) {
+              if (!empty.textContent && !empty.querySelector("br")) empty.remove()
+            }
+            // Taking text out also leaves empty text beside the span. Chrome
+            // can turn that into an empty paragraph on the next delete.
+            node.normalize()
+            if (spans.length === 0) return
+            const after = document.createRange()
+            after.setStart(spans[0], 0)
+            after.setEnd(spans[spans.length - 1], spans[spans.length - 1].childNodes.length)
+            select(after)
+          })
           // Only a paragraph break was selected: there is no text to style.
-          if (spans.length === 0) return true
-          const after = document.createRange()
-          after.setStart(spans[0], 0)
-          after.setEnd(spans[spans.length - 1], spans[spans.length - 1].childNodes.length)
-          s.removeAllRanges()
-          s.addRange(after)
-          remember()
-          flush()
+          if (spans.length > 0) flush()
           return true
         },
         clear,
         focus: restore,
       }
 
-      // Plain text in place of `r`, through the browser's own insert so it is
-      // an undo step of its own. Where the browser has no insert, by hand.
+      // Plain text in place of `r`, as one undo step.
       const putPlain = (r: Range, text: string) => {
         const s = window.getSelection()
         if (!s) return
-        wrapLoose(node, r)
-        // A new selection ends the typing before, so Ctrl+Z takes back the
-        // text and not that typing.
-        s.removeAllRanges()
-        s.addRange(r)
-        if (!document.execCommand("insertText", false, text.replace(/\r\n?/g, "\n"))) {
+        step(() => {
           insertPlain(node, r, text)
           s.removeAllRanges()
           s.addRange(r)
-        }
+        })
         remember()
         flush()
       }
@@ -451,33 +735,95 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
         putPlain(r, plain)
       }
 
+      const caret = () => {
+        const r = pageRange()
+        return r ? offsetOf(node, r.startContainer, r.startOffset) : -1
+      }
+      // Every change the browser makes opens an undo step first. Typing in a
+      // row joins it until a pause, a space after a word, or a caret moved.
+      const beforeInput = (e: InputEvent) => {
+        if (refocused) {
+          e.preventDefault()
+          return
+        }
+        if (e.inputType === "historyUndo" || e.inputType === "historyRedo") {
+          e.preventDefault()
+          if (e.inputType === "historyUndo") undoBox()
+          else redoBox()
+          return
+        }
+        const r = pageRange()
+        if (e.inputType === "formatUnderline" && r && !r.collapsed) {
+          e.preventDefault()
+          underline(r)
+          return
+        }
+        const kind =
+          e.inputType === "insertText" || e.inputType === "insertCompositionText"
+            ? "type"
+            : e.inputType === "deleteContentBackward" || e.inputType === "deleteContentForward"
+              ? "delete"
+              : e.inputType
+        const data = e.data ?? ""
+        const time = performance.now()
+        const joins =
+          !!run &&
+          !!r &&
+          r.collapsed &&
+          ((kind === run.kind &&
+            caret() === run.at &&
+            time - run.time < TYPING_PAUSE_MS &&
+            !(kind === "type" && /^\s/.test(data) && !run.space)) ||
+            (kind === "insertFromDrop" && run.kind === "deleteByDrag"))
+        if (!joins) {
+          back.push(now())
+          ahead = []
+        }
+        run = { kind, at: -1, time, space: /\s$/.test(data) }
+      }
+      const input = () => {
+        if (run) {
+          run.at = caret()
+          run.time = performance.now()
+        }
+        flush()
+      }
+      const keyDown = (e: KeyboardEvent) => {
+        if (!(e.ctrlKey || e.metaKey) || e.altKey) return
+        const z = e.key.toLowerCase() === "z" || e.code === "KeyZ"
+        const y = e.key.toLowerCase() === "y" || e.code === "KeyY"
+        if (!z && !y) return
+        e.preventDefault()
+        if (z && !e.shiftKey) undoBox()
+        else redoBox()
+      }
+
       // The studio ends the edit when focus lands outside the box and its
       // toolbars and panels. See endEditOnFocus in slides-studio.tsx.
-      node.addEventListener("input", flush)
+      node.addEventListener("input", input)
+      node.addEventListener("keydown", keyDown)
       node.addEventListener("dragstart", dragStart)
       node.addEventListener("dragend", dragEnd)
       node.addEventListener("drop", drop)
-      const stray = (e: InputEvent) => {
-        if (refocused) e.preventDefault()
-      }
       node.addEventListener("paste", paste)
-      node.addEventListener("beforeinput", stray)
+      node.addEventListener("beforeinput", beforeInput)
       document.addEventListener("selectionchange", remember)
-      readInline()
+      remember()
       return () => {
-        node.removeEventListener("input", flush)
+        node.removeEventListener("input", input)
+        node.removeEventListener("keydown", keyDown)
         node.removeEventListener("dragstart", dragStart)
         node.removeEventListener("dragend", dragEnd)
         node.removeEventListener("drop", drop)
         node.removeEventListener("paste", paste)
-        node.removeEventListener("beforeinput", stray)
+        node.removeEventListener("beforeinput", beforeInput)
         document.removeEventListener("selectionchange", remember)
         if (liveText.current) liveText.current = null
         // The box went (deleted, hidden, or off this slide) while it was open,
         // so the edit ends with it. A box that is still there stays open, so
         // a ref that only reattaches keeps typing.
-        const now = read()
-        if (studioUi.get().editingTextId === id && (!now || now.hidden)) stopEditing()
+        const gone = read()
+        if (studioUi.get().editingTextId === id && (!gone || gone.hidden)) stopEditing()
       }
     },
     [id],
@@ -500,7 +846,7 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
     fontSize: el.fontSize,
     fontWeight: el.fontWeight,
     fontStyle: el.italic ? "italic" : "normal",
-    textDecoration: el.underline ? "underline" : "none",
+    textDecoration: boxDrawsUnderline(el) ? "underline" : "none",
     color: el.color,
     textAlign: el.align,
     lineHeight: el.lineHeight,
