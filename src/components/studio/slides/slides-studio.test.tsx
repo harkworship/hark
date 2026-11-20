@@ -45,7 +45,8 @@ import {
   usePresentationStore,
 } from "@/stores/presentation-store"
 import { useMediaStore } from "@/stores/media-store"
-import type { Presentation, TextParagraph } from "@/types/presentation"
+import type { Presentation, TextElement, TextParagraph } from "@/types/presentation"
+import { effectiveParagraphs } from "@/lib/rich-text"
 import { saveOnClose } from "@/lib/save-on-close"
 import { liveText } from "./actions"
 import { slideLayers } from "@/components/broadcast/slide-layers"
@@ -2391,9 +2392,143 @@ describe("SlidesStudio", () => {
         // The typing goes first, with the box still open.
         expect(studioUi.get().editingTextId).toBe(text().id)
         expect(runs()).toEqual([[{ text: "Grace" }]])
+        // The next one saves the newest state and hands on, so the studio's
+        // undo takes the whole typing and its redo can bring it back.
         key(box, "z", { ctrlKey: true })
         expect(studioUi.get().editingTextId).toBeNull()
+        expect(shape().x).toBe(x)
+        key(canvas(), "z", { ctrlKey: true })
         expect(shape().x).toBe(x - 40)
+      })
+    })
+
+    describe("undo and redo that run past the box's first state", () => {
+      /** Press Ctrl+Z or Ctrl+Shift+Z where focus is: in the box, else the studio. */
+      const press = (shift = false) => {
+        const open = document.querySelector<HTMLElement>("[data-studio-text-editor]")
+        key(open ?? canvas(), "z", { ctrlKey: true, shiftKey: shift })
+      }
+      const saved = () =>
+        effectiveParagraphs(text() as TextElement)
+          .map((p) => p.runs.map((r) => r.text).join(""))
+          .join("|")
+
+      it("keeps the typing when undo walks back to the first state and redo follows", () => {
+        act(() => ps().updateElement(shape().id, { x: shape().x + 40 }))
+        const moved = shape().x
+        const box = openBox([{ runs: [{ text: "x" }] }])
+        selectFrom([textNodes(box)[0], 0])
+        typeIn(box, " one two three")
+        const typed = saved()
+        expect(typed).toBe(" one two threex")
+        for (let i = 0; i < 4; i++) press()
+        // The deck now holds the typing, so the studio's undo took it as one step.
+        expect(studioUi.get().editingTextId).toBeNull()
+        expect(saved()).toBe("x")
+        expect(shape().x).toBe(moved)
+        for (let i = 0; i < 4; i++) press(true)
+        expect(saved()).toBe(typed)
+        expect(shape().x).toBe(moved)
+      })
+
+      it("brings back typing made after a restyle, once undone and redone", () => {
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        selectFrom([textNodes(box)[0], 5])
+        typeIn(box, " abc")
+        click(get("button", "Bigger font size"))
+        selectFrom([textNodes(box).at(-1)!, textNodes(box).at(-1)!.length])
+        typeIn(box, " def")
+        const typed = saved()
+        expect(typed).toBe("Grace abc def")
+        for (let i = 0; i < 6; i++) press()
+        expect(saved()).toBe("Grace")
+        const after = () => document.querySelector("[data-studio-text-editor]")
+        for (let i = 0; i < 6; i++) press(true)
+        expect(after() ? box.textContent : saved()).toBe(typed)
+        expect(saved()).toBe(typed)
+      })
+
+      it("restores the typing in the open box, the deck and the closed slide", () => {
+        act(() => ps().updateElement(shape().id, { x: shape().x + 40 }))
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        selectFrom([textNodes(box)[0], 5])
+        typeIn(box, "!")
+        press()
+        expect(box.textContent).toBe("Grace")
+        press(true)
+        expect(box.textContent).toBe("Grace!")
+        expect(saved()).toBe("Grace!")
+        press()
+        press()
+        expect(saved()).toBe("Grace")
+        press(true)
+        expect(saved()).toBe("Grace!")
+        const shown = document.querySelector(`[data-eid="${text().id}"]`)!
+        expect(shown.textContent).toBe("Grace!")
+      })
+    })
+
+    describe("underline in a box that draws it", () => {
+      it("undoes a selection's underline change apart from the typing before it", () => {
+        act(() => ps().updateElement(text().id, { underline: true }, false))
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        selectFrom([textNodes(box)[0], 5])
+        typeIn(box, " abc")
+        act(() => void window.getSelection()!.selectAllChildren(box))
+        act(() => void document.dispatchEvent(new Event("selectionchange")))
+        click(get("button", "Underline"))
+        expect(text().underline).toBe(false)
+        key(box, "z", { ctrlKey: true })
+        expect(text().underline).toBe(true)
+        expect(runs()).toEqual([[{ text: "Grace abc" }]])
+      })
+
+      it("undoes an underline change with nothing typed first, and keeps the box open", () => {
+        act(() => ps().updateElement(text().id, { underline: true }, false))
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        click(get("button", "Underline"))
+        expect(text().underline).toBe(false)
+        key(box, "z", { ctrlKey: true })
+        expect(studioUi.get().editingTextId).toBe(text().id)
+        expect(text().underline).toBe(true)
+      })
+
+      it("turns the whole box's underline off for a caret", () => {
+        act(() => ps().updateElement(text().id, { underline: true }, false))
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        selectFrom([textNodes(box)[0], 2])
+        click(get("button", "Underline"))
+        expect(text().underline).toBe(false)
+        expect(box.style.textDecoration).toBe("none")
+        expect(get("button", "Underline").getAttribute("aria-pressed")).toBe("false")
+        typeIn(box, "z")
+        expect(runs()).toEqual([[{ text: "Grzace" }]])
+        expect(text().underline).toBe(false)
+      })
+    })
+
+    describe("focus after an undo that clears the selection", () => {
+      it("returns to the canvas after Ctrl+Z and after the top bar Undo", async () => {
+        const id = text().id
+        const c = focusCanvas()
+        act(() => ps().setSelection([id]))
+        const italic = get("button", "Italic")
+        act(() => italic.focus())
+        click(italic)
+        // The selection clears, the toolbar goes, and focus has nowhere to stay.
+        key(italic, "z", { ctrlKey: true })
+        await frames()
+        expect(document.activeElement).toBe(c)
+        click(get("button", "Redo"))
+        act(() => ps().setSelection([id]))
+        click(get("button", "Italic"))
+        const undo = get("button", "Undo")
+        act(() => undo.focus())
+        click(undo)
+        // Undo has nothing left to take, so it goes disabled and drops focus.
+        act(() => undo.blur())
+        await frames()
+        expect(document.activeElement).toBe(canvas())
       })
     })
 

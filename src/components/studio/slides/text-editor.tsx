@@ -15,7 +15,6 @@ import {
   focusCanvas,
   liveText,
   redo,
-  refocusIfLost,
   stopEditing,
   undo,
   type RunCss,
@@ -553,15 +552,17 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
         return state
       }
       // Past the box's first state, undo and redo are the studio's, which
-      // end the edit.
+      // end the edit. Redo steps still waiting would go with the box, so the
+      // newest state is saved first. The studio's undo then takes the whole
+      // typing as one step, and its redo brings all of it back.
       const undoBox = () => {
         const state = take(back)
         if (state) {
           ahead.push(now())
           put(state)
         } else if (usePresentationStore.getState().past.length > 0) {
+          if (ahead.length > 0) put(ahead[0])
           undo()
-          refocusIfLost()
         }
       }
       const redoBox = () => {
@@ -571,7 +572,6 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
           put(state)
         } else if (usePresentationStore.getState().future.length > 0) {
           redo()
-          refocusIfLost()
         }
       }
 
@@ -598,11 +598,13 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
 
       const underline = (r: Range) => {
         const off = !!read()?.underline
+        // The box's own underline is saved inside the step, so the step sees
+        // it change when the text does not.
         step(() => {
           underlineRange(node, r)
           select(r)
+          flush(off ? { underline: false } : {})
         })
-        flush(off ? { underline: false } : {})
       }
 
       liveText.current = {
@@ -611,6 +613,18 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
           const r = pageRange()
           if (cmd === "underline" && r && !r.collapsed) {
             underline(r)
+            return
+          }
+          const cur = read()
+          if (cmd === "underline" && cur && boxDrawsUnderline(cur)) {
+            // With a caret, the whole box takes it off, as size and colour do.
+            // That is the studio's undo step, so the box's own steps go.
+            usePresentationStore.getState().patchElements({ [id]: { underline: false } }, true)
+            const was = studioUi.get().inline
+            if (was) studioUi.set({ inline: { ...was, underline: false } })
+            back = []
+            ahead = []
+            run = null
             return
           }
           step(() => {

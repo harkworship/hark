@@ -198,11 +198,13 @@ export function stopEditing() {
 export function undo() {
   if (studioUi.get().editingTextId) stopEditing()
   ps().undo()
+  refocusIfLost()
 }
 
 export function redo() {
   if (studioUi.get().editingTextId) stopEditing()
   ps().redo()
+  refocusIfLost()
 }
 
 /**
