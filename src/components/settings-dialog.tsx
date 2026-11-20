@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { useShallow } from "zustand/react/shallow"
 
@@ -44,11 +44,12 @@ import {
   HelpCircleIcon,
   BrainCircuitIcon,
 } from "lucide-react"
-import { useSettingsStore } from "@/stores"
+import { useBibleStore, useSettingsStore } from "@/stores"
 import { useUiStore } from "@/stores/ui-store"
 import { useRemoteStore } from "@/stores/remote-store"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import type { DeviceInfo } from "@/types/audio"
+import type { ActiveTranslation } from "@/stores/bible-store"
 import { NdiSection } from "@/components/settings/ndi-section"
 
 type NavSection = "audio" | "speech" | "bible" | "display" | "api-keys" | "remote" | "ndi" | "help"
@@ -401,7 +402,7 @@ function DisplayModeSection() {
           <Switch checked={autoMode} onCheckedChange={setAutoMode} />
         </label>
 
-        <label className="flex cursor-pointer items-start justify-between gap-3 rounded-lg border border-border p-3 has-[button[data-state=checked]]:border-glacier-500/40 has-[button[data-state=checked]]:bg-glacier-500/5">
+        <label className="flex cursor-pointer items-start justify-between gap-3 rounded-lg border border-border p-3 has-[button[data-state=checked]]:border-action/40 has-[button[data-state=checked]]:bg-action/5">
           <div className="flex flex-col gap-1">
             <span className="text-xs font-medium text-foreground">Auto-go-live (hands-off)</span>
             <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
@@ -413,7 +414,7 @@ function DisplayModeSection() {
           <Switch
             checked={autoTake}
             onCheckedChange={setAutoTake}
-            className="data-[state=checked]:bg-glacier-500"
+            className="data-[state=checked]:bg-action"
           />
         </label>
       </div>
@@ -574,20 +575,17 @@ interface TranslationInfo {
   language: string
 }
 
-function BibleSection() {
+export function BibleSection() {
   const [translations, setTranslations] = useState<TranslationInfo[]>([])
-  const [activeId, setActiveId] = useState<number>(1)
+  // The store applies picks and voice switches by revision, so a late reply
+  // cannot show an older translation here than the rest of the app uses.
+  const activeId = useBibleStore((s) => s.activeTranslationId)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     async function load() {
       try {
-        const [trans, active] = await Promise.all([
-          invoke<TranslationInfo[]>("list_translations"),
-          invoke<number>("get_active_translation"),
-        ])
-        setTranslations(trans)
-        setActiveId(active)
+        setTranslations(await invoke<TranslationInfo[]>("list_translations"))
       } catch (e) {
         console.error("Failed to load translations:", e)
       } finally {
@@ -600,11 +598,11 @@ function BibleSection() {
   const handleChange = async (value: string) => {
     const id = parseInt(value)
     try {
-      await invoke("set_active_translation", { translationId: id })
-      setActiveId(id)
+      const active = await invoke<ActiveTranslation>("set_active_translation", {
+        translationId: id,
+      })
       // Update the frontend store so every panel switches translation.
-      const { useBibleStore } = await import("@/stores")
-      useBibleStore.getState().setActiveTranslation(id)
+      useBibleStore.getState().followTranslation(active)
     } catch (e) {
       console.error("Failed to set translation:", e)
     }
@@ -922,7 +920,8 @@ const sectionComponents: Record<NavSection, React.FC> = {
   help: HelpSection,
 }
 
-export function SettingsDialog() {
+/** `triggerClassName` styles the gear button, which sits on the top bar. */
+export function SettingsDialog({ triggerClassName }: { triggerClassName?: string }) {
   const open = useSettingsDialogStore((s) => s.isOpen)
   const activeSection = useSettingsDialogStore((s) => s.activeSection)
   const setActiveSection = useSettingsDialogStore((s) => s.setActiveSection)
@@ -930,6 +929,8 @@ export function SettingsDialog() {
   const closeSettings = useSettingsDialogStore((s) => s.closeSettings)
 
   const ActiveContent = sectionComponents[activeSection]
+  // What had focus when Settings opened, such as the island's Fix mic.
+  const opener = useRef<HTMLElement | null>(null)
 
   return (
     <Dialog
@@ -943,16 +944,39 @@ export function SettingsDialog() {
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="secondary" size="icon" aria-label="Settings" data-tour="settings">
+        <Button
+          variant="secondary"
+          size="icon"
+          aria-label="Settings"
+          data-tour="settings"
+          className={triggerClassName}
+        >
           <SettingsIcon />
         </Button>
       </DialogTrigger>
-      <DialogContent className="overflow-hidden p-0 md:max-h-[600px] md:max-w-[800px] lg:max-w-[900px]">
+      <DialogContent
+        className="flex flex-col gap-0 overflow-hidden p-0 md:h-[min(600px,calc(100dvh-2rem))] md:max-w-[800px] lg:max-w-[900px]"
+        noticesClassName="m-2"
+        onOpenAutoFocus={() => {
+          const el = document.activeElement
+          opener.current = el instanceof HTMLElement && el !== document.body ? el : null
+        }}
+        onCloseAutoFocus={(e) => {
+          // Focus goes back to the control that opened Settings while it is
+          // still on screen. Without it, Radix moves focus to the gear.
+          const el = opener.current
+          opener.current = null
+          if (el?.isConnected) {
+            e.preventDefault()
+            el.focus()
+          }
+        }}
+      >
         <DialogTitle className="sr-only">Settings</DialogTitle>
         <DialogDescription className="sr-only">
           Configure audio, display mode, and API keys.
         </DialogDescription>
-        <SidebarProvider className="items-start">
+        <SidebarProvider className="min-h-0 flex-1 items-start">
           <Sidebar collapsible="none" className="hidden md:flex">
             <div className="flex h-14 items-center border-r border-b border-border px-4">
               Settings
@@ -977,7 +1001,7 @@ export function SettingsDialog() {
               </SidebarGroup>
             </SidebarContent>
           </Sidebar>
-          <main className="flex h-[580px] flex-1 flex-col overflow-hidden">
+          <main className="flex h-[580px] max-h-full flex-1 flex-col overflow-hidden">
             <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border">
               <div className="flex items-center gap-2 px-4">{sectionTitles[activeSection]}</div>
             </header>

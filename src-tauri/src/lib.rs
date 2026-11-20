@@ -33,7 +33,7 @@ pub fn run() {
         .manage(Mutex::new(hark_detection::DirectDetector::new()))
         .manage(Mutex::new(hark_detection::DetectionMerger::new()))
         .manage(Mutex::new(hark_detection::ReadingMode::new()))
-        .manage(Mutex::new(hark_detection::SongSpotter::new()))
+        .manage(Mutex::new(commands::song_detection::SessionSpotter::new()))
         .manage(Mutex::new(commands::song_detection::SongCooldown::new()))
         .manage(Mutex::new(commands::remote::OscRuntime::new()))
         .manage(Mutex::new(commands::remote::HttpRuntime::new()))

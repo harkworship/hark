@@ -1,5 +1,6 @@
-import { bibleActions } from "@/hooks/use-bible"
+import { bibleActions, cueVerse } from "@/hooks/use-bible"
 import { type BibleState, useBibleStore } from "@/stores/bible-store"
+import { currentPreviewRevision } from "@/stores/broadcast-store"
 
 /**
  * The Bible lists and verse navigation, for the whole window. Slide
@@ -17,16 +18,27 @@ export function startBible(): () => void {
   // The chapter the latest navigation asked for. A chapter asked for since,
   // by hand, is the newer intent.
   let navWant: ReturnType<typeof bibleActions.wantedChapter> = null
+  // True while the latest navigation's chapter is loading.
+  let loading = false
 
   function go(s: BibleState) {
     const nav = s.pendingNavigation
-    if (!nav || nav === handled) return
+    if (!nav) {
+      // Cleared while a chapter loads, like Escape in the quick box or a
+      // passage submitted over it: the navigation is dropped and never cues.
+      if (loading) latest++
+      return
+    }
+    if (nav === handled) return
     const book = s.books.find((b) => b.book_number === nav.bookNumber)
     // The books are still loading. Their arrival runs this again.
     if (!book) return
     handled = nav
     const id = ++latest
-    const { chapter, verse, cue = true } = nav
+    const { chapter, verse, cue = true, focus = false } = nav
+    loading = true
+    const focusedAtRequest = document.activeElement
+    const previewAtRequest = currentPreviewRevision()
 
     const load = bibleActions.loadChapter(nav.bookNumber, chapter)
     navWant = bibleActions.wantedChapter()
@@ -40,13 +52,24 @@ export function startBible(): () => void {
         if (store.currentChapter !== verses) return
         const target = verses.find((v) => v.verse === verse) ?? null
         if (target) {
-          if (cue) bibleActions.selectVerse(target)
+          // Anything cued or cleared meanwhile, from this panel or another, keeps Preview.
+          if (cue && currentPreviewRevision() === previewAtRequest) cueVerse(target)
           else store.selectVerse(target)
         }
-        store.land({ book, chapter, verseId: target?.id ?? null, cue })
+        // Only an explicit navigation takes focus, and only if the operator has
+        // not moved focus while the chapter loaded. Otherwise a late reply could
+        // pull focus off a button, so the next Space would take the verse instead
+        // of pressing it. The element that had focus may have closed, like a
+        // picked suggestion, which leaves focus on body.
+        const active = document.activeElement
+        const unmoved =
+          active === focusedAtRequest ||
+          (active === document.body && !focusedAtRequest?.isConnected)
+        store.land({ book, chapter, verseId: target?.id ?? null, focus: focus && unmoved })
       })
       .catch(console.error)
       .finally(() => {
+        if (id === latest) loading = false
         if (!stopped && id === latest) useBibleStore.getState().setPendingNavigation(null)
       })
   }

@@ -137,7 +137,9 @@ export const desks = {
     tell(() => {
       if (n !== switches) return
       // A warning, an error or a running job stays up. The switch is still said.
-      const standing = island.get().notice
+      // Errors stand in their own list, which the notice slot does not show.
+      const { errors, notice } = island.get()
+      const standing = errors[0] ?? notice
       if (standing && standing.id !== SWITCH_NOTICE && STANDING_TONES.has(standing.tone)) {
         say(`${to.name} desk`)
         return

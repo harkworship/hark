@@ -108,7 +108,10 @@ describe("desks", () => {
       island.notify({ id: "disk", tone, title: "Disk is full" })
       desks.switchTo("sermon")
       expect(desks.get().activeId).toBe("sermon")
-      expect(island.get().notice).toMatchObject({ id: "disk", title: "Disk is full" })
+      // An error stands in the island's error list, the others in the notice slot.
+      const standing = tone === "error" ? island.get().errors[0] : island.get().notice
+      expect(standing).toMatchObject({ id: "disk", title: "Disk is full" })
+      expect(island.get().notice?.id).not.toBe("desk-switch")
     }
     // An info notice is fine to replace.
     island.notify({ tone: "info", title: "Saved" })

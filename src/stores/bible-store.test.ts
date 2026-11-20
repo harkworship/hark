@@ -26,7 +26,9 @@ describe("bible store persistence", () => {
       set: mockSet,
       save: mockSave,
     })
-    mockInvoke.mockResolvedValue(undefined)
+    mockInvoke.mockImplementation((_cmd: string, args?: { translationId?: number }) =>
+      Promise.resolve({ translation_id: args?.translationId ?? 1, revision: 1 }),
+    )
     vi.resetModules()
   })
 
@@ -77,15 +79,12 @@ describe("bible store persistence", () => {
       })
     })
 
-    it("handles load rejection gracefully without throwing", async () => {
+    it("rejects when the saved translation cannot load, so startup can report it", async () => {
       mockLoad.mockRejectedValue(new Error("store not available"))
-      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
-      const { hydrateBibleStore } = await import("./bible-store")
+      const { hydrateBibleStore, useBibleStore } = await import("./bible-store")
 
-      await hydrateBibleStore()
-
-      expect(warnSpy).toHaveBeenCalledWith("[bible] Failed to hydrate bible store, using defaults")
-      warnSpy.mockRestore()
+      await expect(hydrateBibleStore()).rejects.toThrow("store not available")
+      expect(useBibleStore.getState().activeTranslationId).toBe(1)
     })
   })
 
@@ -119,6 +118,32 @@ describe("bible store persistence", () => {
       expect(mockSet).toHaveBeenCalledTimes(1)
       expect(mockSet).toHaveBeenCalledWith("activeTranslationId", 4)
       vi.useRealTimers()
+    })
+
+    // Vitest fails the run on an unhandled rejection, so this also covers that.
+    it("reports a failed save instead of leaving the rejection unhandled", async () => {
+      vi.useFakeTimers()
+      mockSave.mockRejectedValue(new Error("disk full"))
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+      try {
+        const { initBiblePersistence, useBibleStore } = await import("./bible-store")
+        await initBiblePersistence()
+        useBibleStore.getState().setActiveTranslation(3)
+        await vi.advanceTimersByTimeAsync(500)
+        vi.useRealTimers()
+        await new Promise((r) => setTimeout(r, 0))
+
+        const { island } = await import("@/engine/island")
+        expect(island.get().errors).toEqual([
+          expect.objectContaining({
+            title: "Could not save the Bible translation",
+            id: "save-failed:bible.json",
+          }),
+        ])
+      } finally {
+        errorSpy.mockRestore()
+        vi.useRealTimers()
+      }
     })
 
     it("handles store load failure gracefully without throwing", async () => {

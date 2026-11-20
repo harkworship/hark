@@ -84,9 +84,17 @@ function Button({
  * span makes the icon's position visible to the selector.
  */
 function wrapText(children: React.ReactNode[]) {
-  return React.Children.map(children, (child) =>
-    typeof child === "string" || typeof child === "number" ? <span>{child}</span> : child,
-  )
+  // Join runs like "Add ", n, " verses" first, so the words keep their spaces
+  // instead of sitting a flex gap apart.
+  const runs: React.ReactNode[] = []
+  for (const child of React.Children.toArray(children)) {
+    const last = runs.length - 1
+    if (typeof child === "string" || typeof child === "number") {
+      if (typeof runs[last] === "string") runs[last] += String(child)
+      else runs.push(String(child))
+    } else runs.push(child)
+  }
+  return runs.map((run, i) => (typeof run === "string" ? <span key={i}>{run}</span> : run))
 }
 
 export { Button }

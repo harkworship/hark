@@ -7,6 +7,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { useBroadcastStore } from "@/stores"
+import { isHeld } from "@/stores/broadcast-store"
 import { startCountdownWatch } from "./countdown"
 import type { CountdownState } from "@/types"
 
@@ -21,7 +22,7 @@ describe("countdown watch", () => {
 
   beforeEach(() => {
     vi.useFakeTimers()
-    useBroadcastStore.setState({ programCountdown: null })
+    useBroadcastStore.setState({ programCountdown: null, preBlackCountdown: null })
     stop = startCountdownWatch()
   })
 
@@ -36,6 +37,16 @@ describe("countdown watch", () => {
     expect(useBroadcastStore.getState().programCountdown).not.toBeNull()
     vi.advanceTimersByTime(1)
     expect(useBroadcastStore.getState().programCountdown).toBeNull()
+  })
+
+  it("stops holding a black-at-zero countdown that ends while the screens are blank", () => {
+    useBroadcastStore.getState().startCountdown(countdown("black", 5000))
+    useBroadcastStore.getState().toggleBlack()
+    expect(isHeld(useBroadcastStore.getState())).toBe(true)
+
+    vi.advanceTimersByTime(5000)
+    expect(useBroadcastStore.getState().preBlackCountdown).toBeNull()
+    expect(isHeld(useBroadcastStore.getState())).toBe(false)
   })
 
   it("leaves hold and message countdowns on screen", () => {
