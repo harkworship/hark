@@ -31,7 +31,7 @@ import { track } from "../gesture"
 import { resizeBox, type Handle } from "../geometry"
 import { chorusOnShow, sampleOf, themeUi, useThemeUi, type ThemeTarget } from "./studio-ui"
 import { fitChip } from "@/lib/song-style"
-import { loadThemeFonts } from "@/lib/theme-fonts"
+import { loadThemeFonts, themeFaces } from "@/lib/theme-fonts"
 import {
   draft,
   edit,
@@ -230,10 +230,16 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
         draw()
       }
       drawStageNow = drawNow
+      // Fonts load again only when the faces change: a settled load would
+      // still queue a second draw behind each drag frame.
+      let faces: string | null = null
       const prime = () => {
         const t = onStage()
         if (!t) return
         ensureThemeImages(t, stageImages, redraw)
+        const now = themeFaces(t).join("|")
+        if (now === faces) return
+        faces = now
         void loadThemeFonts(t).then(redraw)
       }
       prime()

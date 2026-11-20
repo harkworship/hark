@@ -808,6 +808,37 @@ describe("Theme Studio", () => {
       key(get("button", "Label"), "Delete")
       expect(d().label).toBeNull()
     })
+
+    it("keeps Redo when the label text box only takes focus, and steps on the first change", () => {
+      click(get("button", "Text"))
+      click(get("button", "Add a label"))
+      click(get("button", "Undo"))
+      click(get("button", "Redo"))
+      typeInto(get("textbox", "Label text") as HTMLInputElement, "Evening service")
+      click(get("button", "Undo"))
+      const { past, future } = themeUi.get()
+      expect(future).toHaveLength(1)
+      const box = get("textbox", "Label text") as HTMLInputElement
+      act(() => box.blur())
+      act(() => box.focus())
+      expect(themeUi.get().past.length).toBe(past.length)
+      expect(themeUi.get().future).toHaveLength(1)
+      expect((get("button", "Redo") as HTMLButtonElement).disabled).toBe(false)
+      // Typing takes one step for the whole edit, and that clears Redo.
+      typeInto(box, "Morning")
+      typeInto(box, "Morning service")
+      expect(themeUi.get().past.length).toBe(past.length + 1)
+      expect(themeUi.get().future).toHaveLength(0)
+      expect(d().label?.text).toBe("Morning service")
+      click(get("button", "Undo"))
+      expect(d().label?.text).toBe("Series title")
+      // Undo while the box keeps focus: the next keystroke is a new step.
+      typeInto(box, "Vespers")
+      expect(themeUi.get().past.length).toBe(past.length + 1)
+      expect(themeUi.get().future).toHaveLength(0)
+      click(get("button", "Undo"))
+      expect(d().label?.text).toBe("Series title")
+    })
   })
 
   describe("photo", () => {
@@ -1381,22 +1412,31 @@ describe("Theme Studio", () => {
       await frames(2)
       const draws = vi.spyOn(stageCanvas(), "getContext")
       vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] })
-      const frame = () => act(() => vi.advanceTimersToNextFrame())
+      // Each frame also lets settled promises run, as a browser does, so a font
+      // load that is already done can't hide a second draw.
+      const frame = async () => {
+        act(() => vi.advanceTimersToNextFrame())
+        await act(async () => {})
+      }
       try {
         const words = slide().querySelector('button[aria-label="Verse text"]')!
         pointer(words, "pointerdown", { clientX: 100, clientY: 100 })
         pointer(window, "pointermove", { clientX: 140, clientY: 100 })
         expect(draws).not.toHaveBeenCalled()
         // The frame that writes the move draws it too, so the slide keeps up with the pointer.
-        frame()
+        await frame()
         expect(draws).toHaveBeenCalledTimes(1)
+        // Another move in the next frame draws once more.
+        pointer(window, "pointermove", { clientX: 160, clientY: 100 })
+        await frame()
+        expect(draws).toHaveBeenCalledTimes(2)
         // No second draw waits behind it.
-        frame()
-        expect(draws).toHaveBeenCalledTimes(1)
+        await frame()
+        expect(draws).toHaveBeenCalledTimes(2)
         // Letting go with nothing waiting writes and draws nothing.
-        pointer(window, "pointerup", { clientX: 140, clientY: 100 })
-        frame()
-        expect(draws).toHaveBeenCalledTimes(1)
+        pointer(window, "pointerup", { clientX: 160, clientY: 100 })
+        await frame()
+        expect(draws).toHaveBeenCalledTimes(2)
       } finally {
         vi.useRealTimers()
         draws.mockRestore()

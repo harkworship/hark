@@ -19,7 +19,7 @@ import {
   UnfoldVerticalIcon,
   type LucideIcon,
 } from "lucide-react"
-import type { ReactNode } from "react"
+import { useRef, type ReactNode } from "react"
 import type { BroadcastTheme } from "@/types/broadcast"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -608,6 +608,7 @@ function LabelBar() {
   const fontSize = useBroadcastStore((s) => s.draftTheme?.label?.fontSize ?? 0)
   const color = useBroadcastStore((s) => s.draftTheme?.label?.color ?? "")
   const bold = useBroadcastStore((s) => (s.draftTheme?.label?.fontWeight ?? 0) >= 600)
+  const typed = useRef<unknown>(null)
   if (text === undefined) return null
   return (
     <FloatingBar label="Label tools">
@@ -615,8 +616,14 @@ function LabelBar() {
         aria-label="Label text"
         value={text}
         maxLength={120}
-        onFocus={step}
-        onChange={(e) => setLabel({ text: e.target.value }, false)}
+        // One undo step for a run of typing, taken on its first change, so a
+        // click into the box keeps Redo. Any other edit, undo or redo since
+        // the last keystroke starts a new run.
+        onChange={(e) => {
+          if (useBroadcastStore.getState().draftTheme !== typed.current) step()
+          setLabel({ text: e.target.value }, false)
+          typed.current = useBroadcastStore.getState().draftTheme
+        }}
         className="h-10 w-32 rounded-full border border-control-line bg-inset px-4 text-[14px] text-text outline-none focus-visible:shadow-focus @min-[1200px]/stage:w-48"
       />
       <Stepper
