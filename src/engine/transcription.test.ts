@@ -86,6 +86,19 @@ describe("transcription.start", () => {
     )
   })
 
+  it("takes the Bible the start reply says is in force", async () => {
+    mockInvoke.mockImplementation((cmd: string) =>
+      Promise.resolve(cmd === "start_transcription" ? { translation_id: 3, revision: 5 } : kjv),
+    )
+    const { transcription } = await load()
+    const bible = (await import("@/stores/bible-store")).useBibleStore
+    bible.setState({ activeTranslationId: 1, translationRevision: 0 })
+
+    await transcription.start()
+
+    expect(bible.getState().activeTranslationId).toBe(3)
+  })
+
   it("forwards the Deepgram key when Deepgram is the provider", async () => {
     mockInvoke.mockResolvedValue(undefined)
     const { settings, transcription } = await load()
@@ -636,6 +649,20 @@ describe("backend events", () => {
     expect(island.get().serviceStart).toBeGreaterThan(0)
   })
 
+  it("never starts the service clock for Test mic", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription, startEvents } = await load()
+    const { island } = await import("./island")
+    startEvents()
+
+    await transcription.startTest()
+    emit("stt_connected", null)
+    emit("transcript_partial", { text: "testing one two", is_final: false, confidence: 0.9 })
+    emit("transcript_final", { text: "testing one two", is_final: true, confidence: 0.9 })
+
+    expect(island.get().serviceStart).toBe(0)
+  })
+
   it("reports a provider that ends before it was ready as a failed start, with no clock", async () => {
     mockInvoke.mockResolvedValue(undefined)
     const { transcript, transcription, startEvents } = await load()
@@ -1031,6 +1058,21 @@ describe("mic meter", () => {
 
     level(first)
     expect(audio.getState().level).toEqual(quiet)
+  })
+
+  it("shows the Settings mic check only while nothing is listening", async () => {
+    const { transcription, audio } = await listening()
+    const check = (data: typeof loud) =>
+      handlers.get("audio_level")!({ payload: { session: null, data } })
+
+    // The mic check's untagged level can't take over a running meter.
+    check({ rms: 0.2, peak: 0.3 })
+    expect(audio.getState().level).toEqual(loud)
+
+    mockInvoke.mockResolvedValue(kjv)
+    await transcription.stop()
+    check({ rms: 0.2, peak: 0.3 })
+    expect(audio.getState().level).toEqual({ rms: 0.2, peak: 0.3 })
   })
 
   it("shows no level before a start", async () => {
