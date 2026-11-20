@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { Slide } from "@/types"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { usePresentationStore } from "@/stores/presentation-store"
 import { programShows, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -8,9 +10,10 @@ import { useUiStore } from "@/stores/ui-store"
 import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
 import { island } from "./island"
 import { notify } from "./notify"
+import { startMicWatch } from "./mic"
 import { sermon, startSermonLoop } from "./sermon"
 import { sermonTimer } from "./sermon-timer"
-import { transcription } from "./transcription"
+import { startTranscriptionEvents, transcription } from "./transcription"
 
 const { saveDialog, writeTextFile } = vi.hoisted(() => ({
   saveDialog: vi.fn<(o: unknown) => Promise<string | null>>(),
@@ -21,7 +24,11 @@ vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile }))
 
 const calls: string[] = []
 const summaryArgs: Record<string, unknown>[] = []
+let stopFails: string | null = null
+let holdStop = false
+let failStop: () => void = () => {}
 let finishStart: () => void = () => {}
+let refuseStart: () => void = () => {}
 let finishSummary: (r: { text: string; paragraphs: string[] }) => void = () => {}
 let failSummary: (e: Error) => void = () => {}
 
@@ -29,13 +36,29 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: Record<string, unknown>) => {
     calls.push(cmd)
     if (cmd === "summarize_transcript") summaryArgs.push(args!)
-    if (cmd === "start_transcription") return new Promise<void>((r) => (finishStart = r))
+    if (cmd === "start_transcription")
+      return new Promise<void>((r, j) => {
+        finishStart = r
+        refuseStart = () => j("Microphone is busy")
+      })
     if (cmd === "summarize_transcript")
       return new Promise((resolve, reject) => {
         finishSummary = resolve
         failSummary = reject
       })
+    if (cmd === "stop_transcription" && holdStop)
+      return new Promise((_, reject) => (failStop = () => reject("IPC bridge closed")))
+    if (cmd === "stop_transcription" && stopFails) return Promise.reject(stopFails)
     return Promise.resolve()
+  },
+}))
+
+const handlers = new Map<string, (e: { payload: unknown }) => void>()
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (event: string, handler: (e: { payload: unknown }) => void) => {
+    handlers.set(event, handler)
+    return Promise.resolve(() => handlers.delete(event))
   },
 }))
 
@@ -62,10 +85,38 @@ let skipped = 0
 vi.spyOn(performance, "now").mockImplementation(() => realNow() + skipped)
 const later = () => void (skipped += RESUME_WITHIN_MS + 1)
 
-beforeEach(() => {
+/**
+ * The app's backend events and its mic watch, which restarts listening when
+ * the mic changes. Both run for the whole session in the app.
+ */
+function startEvents(): () => void {
+  const events = startTranscriptionEvents()
+  const watch = startMicWatch()
+  return () => {
+    watch()
+    events()
+  }
+}
+
+/** Pick another mic and let the switch's start land. */
+async function switchMic(id: string) {
+  useSettingsStore.getState().setAudioDeviceId(id)
+  await tick()
+  finishStart()
+  await tick()
+}
+
+beforeEach(async () => {
+  // Through the engine, so no run from an earlier test still wants the mic.
+  await transcription.stop()
   calls.length = 0
+  vi.mocked(notify.error).mockClear()
   useSermonSummaryStore.setState({ enabled: false })
-  useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
+  useTranscriptStore.setState({
+    isTranscribing: false,
+    isStarting: false,
+    connectionStatus: "disconnected",
+  })
 })
 
 describe("sermon.toggle", () => {
@@ -92,6 +143,93 @@ describe("sermon.toggle", () => {
     expect(useTranscriptStore.getState().isTranscribing).toBe(true)
   })
 
+  it("still stops its transcription after the mic was switched", async () => {
+    const stopEvents = startEvents()
+    try {
+      useSettingsStore.setState({ audioDeviceId: "usb-1" })
+      sermon.toggle()
+      finishStart()
+      await tick()
+      calls.length = 0
+      calls.push("start_transcription")
+
+      useSettingsStore.getState().setAudioDeviceId("usb-2")
+      await tick()
+      finishStart()
+      await tick()
+      expect(calls).toEqual(["start_transcription", "stop_transcription", "start_transcription"])
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+
+      calls.length = 0
+      sermon.toggle()
+      await tick()
+      expect(calls).toEqual(["stop_transcription"])
+      expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+    } finally {
+      stopEvents()
+    }
+  })
+
+  it("keeps listening and owning it when the old mic's provider ends after a switch", async () => {
+    const stopEvents = startEvents()
+    try {
+      useSettingsStore.setState({ audioDeviceId: "usb-1" })
+      sermon.toggle()
+      finishStart()
+      await tick()
+      const old = transcription.session()
+
+      await switchMic("usb-2")
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+      // The usb-1 provider winding down reports its end after usb-2 started.
+      handlers.get("stt_ended")!({
+        payload: { session: old, data: { error: "socket closed", translation_id: 1 } },
+      })
+
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+      expect(notify.error).not.toHaveBeenCalled()
+      calls.length = 0
+      sermon.toggle()
+      await tick()
+      expect(calls).toEqual(["stop_transcription"])
+      expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+    } finally {
+      stopEvents()
+    }
+  })
+
+  it("stops its transcription when turned off while a mic switch is starting", async () => {
+    const stopEvents = startEvents()
+    try {
+      useSettingsStore.setState({ audioDeviceId: "usb-1" })
+      sermon.toggle()
+      finishStart()
+      await tick()
+
+      useSettingsStore.getState().setAudioDeviceId("usb-2")
+      await tick()
+      calls.length = 0
+      sermon.toggle()
+      finishStart()
+      await tick()
+
+      expect(calls).toEqual(["stop_transcription"])
+      expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+    } finally {
+      stopEvents()
+    }
+  })
+
+  it("does not start again when a start by hand has connected but not replied", async () => {
+    const byHand = transcription.start()
+    useTranscriptStore.getState().setConnectionStatus("connected")
+    sermon.toggle()
+    finishStart()
+    await byHand
+
+    expect(calls).toEqual(["start_transcription"])
+  })
+
   it("leaves a transcription restarted by hand running when Sermon goes off", async () => {
     sermon.toggle()
     finishStart()
@@ -105,6 +243,167 @@ describe("sermon.toggle", () => {
     sermon.toggle()
     expect(calls).toEqual([])
     expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+  })
+})
+
+describe("sermon.toggle after a failed stop", () => {
+  it("stays off and says the stop failed again instead of turning on", async () => {
+    stopFails = "IPC bridge closed"
+    await transcription.stop()
+    stopFails = null
+    expect(transcription.unconfirmed()).toBe(true)
+    vi.mocked(notify.error).mockClear()
+    calls.length = 0
+
+    sermon.toggle()
+    await tick()
+    expect(useSermonSummaryStore.getState().enabled).toBe(false)
+    expect(calls).not.toContain("start_transcription")
+    expect(notify.error).toHaveBeenCalledWith("Hark couldn't stop listening", {
+      detail: "IPC bridge closed",
+      id: "stop-failed",
+    })
+
+    // Once a stop goes through, Sermon starts listening.
+    await transcription.stop()
+    sermon.toggle()
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    expect(calls).toContain("start_transcription")
+    sermon.toggle()
+    finishStart()
+    await tick()
+  })
+})
+
+describe("sermon.toggle while a stop is out", () => {
+  it("turns back off when the stop it waited on fails and its start never goes out", async () => {
+    const byHand = transcription.start()
+    finishStart()
+    await byHand
+    holdStop = true
+    const stop = transcription.stop()
+    holdStop = false
+    calls.length = 0
+
+    // Sermon is clicked while the stop is still out, and then the stop fails.
+    sermon.toggle()
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    failStop()
+    await stop
+    await tick()
+
+    expect(calls).not.toContain("start_transcription")
+    expect(useSermonSummaryStore.getState().enabled).toBe(false)
+
+    // Once a stop goes through, Sermon starts listening and owns that session.
+    await transcription.stop()
+    sermon.toggle()
+    expect(calls).toContain("start_transcription")
+    finishStart()
+    await tick()
+    calls.length = 0
+    sermon.toggle()
+    expect(calls).toEqual(["stop_transcription"])
+    await tick()
+  })
+})
+
+describe("sermon.toggle when the backend refuses its start", () => {
+  it("turns back off, and the next click starts listening again", async () => {
+    sermon.toggle()
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    refuseStart()
+    await tick()
+
+    expect(useTranscriptStore.getState().connectionStatus).toBe("error")
+    expect(useSermonSummaryStore.getState().enabled).toBe(false)
+
+    calls.length = 0
+    sermon.toggle()
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    expect(calls).toEqual(["start_transcription"])
+    finishStart()
+    await tick()
+    sermon.toggle()
+    await tick()
+  })
+})
+
+describe("sermon.toggle when its start is refused after a sermon ended", () => {
+  it("leaves that sermon as it was, so the next mic start by hand carries it on", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    // The mic on by hand with Sermon off, through the worship, then stopped.
+    const byHand = transcription.start()
+    finishStart()
+    await byHand
+    useTranscriptStore.getState().addSegment({ text: "worship before the sermon" } as never)
+    const { generation } = useSermonSummaryStore.getState()
+    await transcription.stop()
+    expect(useSermonSummaryStore.getState().wordsAtStop).not.toBeNull()
+
+    // Sermon on tries the mic and the backend turns it down.
+    sermon.toggle()
+    refuseStart()
+    await tick()
+    expect(useSermonSummaryStore.getState().enabled).toBe(false)
+    expect(useSermonSummaryStore.getState().generation).toBe(generation)
+    expect(useSermonSummaryStore.getState().wordsAtStop).not.toBeNull()
+
+    // Nothing began and nothing ended, so a mic start by hand within ten
+    // minutes carries the same sermon on, as it would have without the click.
+    const again = transcription.start()
+    finishStart()
+    await again
+    expect(useSermonSummaryStore.getState()).toMatchObject({ generation, wordsAtStop: null })
+
+    await transcription.stop()
+    stop()
+  })
+})
+
+describe("sermon.toggle when another stop comes in while its start is out", () => {
+  it("stays on when its start went out and a stop from the island then fails", async () => {
+    for (const startEnds of ["ok", "refused"] as const) {
+      sermon.toggle()
+      expect(calls).toContain("start_transcription")
+      // The operator stops listening from the island before the start replies, and that stop fails.
+      stopFails = "IPC bridge closed"
+      await transcription.stop()
+      stopFails = null
+      if (startEnds === "ok") finishStart()
+      else refuseStart()
+      await tick()
+      // Sermon's own start went out, so the failed stop is the island's to report.
+      expect(useSermonSummaryStore.getState().enabled).toBe(true)
+
+      await transcription.stop()
+      sermon.toggle()
+      calls.length = 0
+    }
+  })
+
+  it("stays on when a newer stop that goes through drops the start it waited behind", async () => {
+    const byHand = transcription.start()
+    finishStart()
+    await byHand
+    holdStop = true
+    const first = transcription.stop()
+    holdStop = false
+    calls.length = 0
+
+    // Sermon is clicked while that stop is out, then the operator stops again from the island.
+    sermon.toggle()
+    await transcription.stop()
+    failStop()
+    await first
+    await tick()
+
+    // Nothing failed to stop, so Sermon stays on, as it does after any stop by hand.
+    expect(transcription.unconfirmed()).toBe(false)
+    expect(calls).not.toContain("start_transcription")
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    sermon.toggle()
   })
 })
 
@@ -171,6 +470,34 @@ describe("sermon.refresh", () => {
     stopLoop()
 
     expect(summaryArgs.at(-1)).toMatchObject({ transcript: "second sermon" })
+  })
+
+  it("keeps the summary and a reply still on its way across a mic switch", async () => {
+    const stopEvents = startEvents()
+    const stopLoop = startSermonLoop()
+    try {
+      useSettingsStore.setState({ audioDeviceId: "usb-1" })
+      sermon.toggle()
+      finishStart()
+      await tick()
+      // The sermon began at the start, so it needs words of its own.
+      useTranscriptStore.getState().addSegment({ text: "grace" } as never)
+      const first = sermon.refresh()
+      finishSummary({ text: "part one", paragraphs: ["part one"] })
+      await first
+      const second = sermon.refresh()
+
+      await switchMic("usb-2")
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+      expect(useSermonSummaryStore.getState().paragraphs).toEqual(["part one"])
+
+      finishSummary({ text: "part two", paragraphs: ["part two"] })
+      await second
+      expect(useSermonSummaryStore.getState().paragraphs).toEqual(["part two"])
+    } finally {
+      stopLoop()
+      stopEvents()
+    }
   })
 
   it("drops a summary that comes back after a new transcription started", async () => {
@@ -388,9 +715,9 @@ describe("offering to save at the end", () => {
     expect(title).toBe("Summary was not saved")
     expect(options?.action?.label).toBe("Save")
 
-    // The offer waits behind the error, so Save is still there once it goes.
-    expect(island.get().notice?.title).toBe("Summary was not saved")
-    island.clearNotice(island.get().notice!.id)
+    // The error has its own row, so the offer stays up with its Save.
+    expect(island.get().errors[0]?.title).toBe("Summary was not saved")
+    island.clearNotice(island.get().errors[0]!.id)
     expect(island.get().notice?.title).toBe("Sermon summary is ready")
 
     // Save from the offer, as the island does: the notice goes, then it runs.
@@ -414,8 +741,9 @@ describe("offering to save at the end", () => {
     useSermonSummaryStore.getState().applyResult("Old point.", ["Old point."], 0, 1)
     listen(false)
     stop()
+    // The failed save is an error, in its own row beside the offer.
     const press = async () => {
-      const n = island.get().notice!
+      const n = island.get().errors[0] ?? island.get().notice!
       island.clearNotice(n.id)
       n.action!.run()
       await tick()
@@ -424,9 +752,9 @@ describe("offering to save at the end", () => {
     saveDialog.mockResolvedValueOnce("/locked/summary.md")
     writeTextFile.mockClear().mockRejectedValueOnce(new Error("denied"))
     await press()
-    expect(island.get().notice?.title).toBe("Summary was not saved")
+    expect(island.get().errors[0]?.title).toBe("Summary was not saved")
 
-    // Its Save: the offer behind it comes up while the dialog is open.
+    // Its Save, while the offer stays up beside it.
     saveDialog.mockResolvedValueOnce("/tmp/summary.md")
     writeTextFile.mockClear().mockResolvedValue(undefined)
     await press()
@@ -490,12 +818,13 @@ describe("offering to save at the end", () => {
     island.clearNotice(offer.id)
     offer.action!.run()
     await tick()
-    expect(island.get().notice?.title).toBe("Summary was not saved")
+    expect(island.get().errors[0]?.title).toBe("Summary was not saved")
 
-    // Saved from the piece while the error is up.
+    // Saved from the piece while the error is up. The error goes with it.
     saveDialog.mockResolvedValueOnce("/tmp/summary.md")
     writeTextFile.mockClear().mockResolvedValue(undefined)
     expect(await sermon.exportSummary()).toBe(true)
+    expect(island.get().errors).toHaveLength(0)
     expect(island.get().notice?.title).toBe("Summary saved")
     island.clearNotice(island.get().notice!.id)
     expect(island.get().notice).toBeNull()
@@ -635,10 +964,11 @@ describe("offering to save at the end", () => {
     segments("the first half")
     useSermonSummaryStore.getState().applyResult("First half.", ["First half."], 3, 1)
     const generation = useSermonSummaryStore.getState().generation
-    // The connection drops. Its error is up, so the save offer waits behind it.
+    // The connection drops. Its error is up in its own row, beside the save offer.
     const error = island.notify({ tone: "error", title: "Transcription stopped" })
     listen(false)
-    expect(island.get().notice?.title).toBe("Transcription stopped")
+    expect(island.get().errors[0]?.title).toBe("Transcription stopped")
+    expect(island.get().notice?.title).toBe("Sermon summary is ready")
 
     listen(true)
     expect(useSermonSummaryStore.getState()).toMatchObject({
@@ -646,7 +976,7 @@ describe("offering to save at the end", () => {
       firstSegment: 0,
       generation,
     })
-    // The same sermon carries on, so its offer is gone from the wait.
+    // The same sermon carries on, so its offer is gone.
     island.clearNotice(error)
     expect(island.get().notice).toBeNull()
 
@@ -661,7 +991,7 @@ describe("offering to save at the end", () => {
     expect(await saveFromOffer()).toMatch(/· 6 words heard\n\nFirst half\.\n\nSecond half\.\n$/)
   })
 
-  it("keeps a new sermon's offer for the last one behind an error, and saves its points", async () => {
+  it("keeps a new sermon's offer for the last one beside an error, and saves its points", async () => {
     const stop = startSermonLoop()
     useSermonSummaryStore.setState({ enabled: true })
     listen(true)
@@ -676,7 +1006,7 @@ describe("offering to save at the end", () => {
     const error = island.notify({ tone: "error", title: "Output lost" })
     listen(true)
     expect(useSermonSummaryStore.getState().paragraphs).toEqual([])
-    expect(island.get().notice?.title).toBe("Output lost")
+    expect(island.get().errors[0]?.title).toBe("Output lost")
 
     island.clearNotice(error)
     const offer = island.get().notice
@@ -703,7 +1033,7 @@ describe("offering to save at the end", () => {
     expect(notify.clear).toHaveBeenCalledWith(id)
   })
 
-  it("stays quiet with no points, and waits behind the error of a stop that went wrong", () => {
+  it("stays quiet with no points, and offers beside the error of a stop that went wrong", () => {
     const stop = startSermonLoop()
     useSermonSummaryStore.setState({ enabled: true })
     useTranscriptStore.setState({ isTranscribing: true })
@@ -716,7 +1046,8 @@ describe("offering to save at the end", () => {
     useTranscriptStore.setState({ isTranscribing: false })
     stop()
 
-    expect(island.get().notice?.title).toBe("Microphone lost")
+    expect(island.get().errors[0]?.title).toBe("Microphone lost")
+    expect(island.get().notice?.title).toBe("Sermon summary is ready")
     island.clearNotice(error)
     expect(island.get().notice?.title).toBe("Sermon summary is ready")
   })
@@ -1943,7 +2274,13 @@ describe("sermon.present", () => {
     // keeps the place in the deck.
     const live = useBroadcastStore.getState()
     expect(live.programSlide).toBe(aired)
-    expect(programShows(live, useScheduleStore.getState().liveItem)).toBe(true)
+    expect(
+      programShows(
+        live,
+        useScheduleStore.getState().liveItem,
+        useScheduleStore.getState().liveSlideIndex,
+      ),
+    ).toBe(true)
     expect(text(live.previewSlide)).toBe("B, reworded")
 
     scheduleActions.commitLive()
@@ -1975,5 +2312,102 @@ describe("sermon.present", () => {
     useSermonSummaryStore.getState().dropPoint(2, "c")
     sermon.present()
     expect(useScheduleStore.getState().cuedIndex).toBe(1)
+  })
+})
+
+describe("sermon.present", () => {
+  const words = (slide: Slide | null) =>
+    slide?.elements.map((e) => (e.type === "text" ? e.text : "")).join(" ")
+
+  beforeEach(() => {
+    useSermonSummaryStore.getState().reset()
+    useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+    useBroadcastStore.getState().setPreview(null)
+    useBroadcastStore.getState().clearProgram()
+  })
+
+  it("airs on Take the refreshed summary slide that Preview shows", () => {
+    const summary = useSermonSummaryStore.getState()
+    summary.applyResult("one two", ["first one", "first two"], 2, 1)
+    sermon.present()
+    // The operator removes the row and cues the deck's second slide from Slides.
+    const old = usePresentationStore.getState().items.find((p) => p.id === summary.presentationId)!
+    useScheduleStore.setState({ items: [] })
+    scheduleActions.cuePresentation(old, 1)
+    expect(words(useBroadcastStore.getState().previewSlide)).toBe("first two")
+
+    summary.applyResult("new", ["second one", "second two"], 2, 2)
+    sermon.present()
+    // Present cues the new deck from its first slide, since this copy was not on air.
+    const shown = useBroadcastStore.getState().previewSlide
+    expect(words(shown)).toBe("second one")
+
+    scheduleActions.commitLive()
+    expect(useBroadcastStore.getState().programSlide).toEqual(shown)
+  })
+
+  it("keeps Program black and unchanged when the live summary is refreshed under Black, and Take airs the new slides", () => {
+    const summary = useSermonSummaryStore.getState()
+    summary.applyResult("one two", ["first one", "first two"], 2, 1)
+    sermon.present()
+    const row = useScheduleStore.getState().items[0]
+    scheduleActions.takeItem(row.id)
+    scheduleActions.selectSlide(1)
+    useBroadcastStore.getState().toggleBlack()
+
+    summary.applyResult("new", ["second one", "second two"], 2, 2)
+    sermon.present()
+    const bs = useBroadcastStore.getState()
+    expect(bs.programSlide).toBeNull()
+    expect(bs.program).toBeNull()
+    // The new slides wait in Preview.
+    expect(words(bs.previewSlide)).toBe("second one")
+
+    // B brings back what was on air, with its on-air mark. Program changes only on Take.
+    bs.toggleBlack()
+    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
+    const after = useBroadcastStore.getState()
+    expect(words(after.programSlide)).toBe("first two")
+    expect(programShows(after, liveItem, liveSlideIndex)).toBe(true)
+
+    scheduleActions.commitLive()
+    expect(words(useBroadcastStore.getState().programSlide)).toBe("second one")
+  })
+
+  it("keeps Program clear and the live item as it was when a shorter summary arrives, and cues the new deck", () => {
+    const summary = useSermonSummaryStore.getState()
+    summary.applyResult("one two three", ["first one", "first two", "first three"], 3, 1)
+    sermon.present()
+    const row = useScheduleStore.getState().items[0]
+    scheduleActions.takeItem(row.id)
+    scheduleActions.selectSlide(2)
+    useBroadcastStore.getState().clearProgram()
+
+    summary.applyResult("new", ["second one", "second two"], 2, 2)
+    sermon.present()
+
+    expect(useBroadcastStore.getState().programSlide).toBeNull()
+    const { liveItem, liveSlideIndex, cuedIndex } = useScheduleStore.getState()
+    expect(liveItem?.id).toBe(row.id)
+    expect(liveSlideIndex).toBe(2)
+    // Nothing of the deck is on air, so Preview starts from the first slide.
+    expect(cuedIndex).toBe(0)
+    expect(words(useBroadcastStore.getState().previewSlide)).toBe("second one")
+  })
+
+  it("airs the updated summary on Take after it was refreshed under Black", () => {
+    const summary = useSermonSummaryStore.getState()
+    summary.applyResult("one two", ["first one", "first two"], 2, 1)
+    sermon.present()
+    const row = useScheduleStore.getState().items[0]
+    scheduleActions.takeItem(row.id)
+    useBroadcastStore.getState().toggleBlack()
+
+    summary.applyResult("new", ["second one", "second two"], 2, 2)
+    sermon.present()
+    expect(useBroadcastStore.getState().programSlide).toBeNull()
+
+    scheduleActions.takeItem(row.id)
+    expect(words(useBroadcastStore.getState().programSlide)).toBe("second one")
   })
 })

@@ -2,7 +2,6 @@ import { invoke } from "@tauri-apps/api/core"
 import { useBibleStore } from "@/stores"
 import { scheduleActions } from "@/stores/schedule-store"
 import type { Translation, Verse, CrossReference } from "@/types"
-import type { SemanticSearchResult } from "@/types/detection"
 
 // Plain functions over getState(), so components can call them without
 // listing them as effect dependencies.
@@ -71,26 +70,6 @@ async function fetchVerse(
   })
 }
 
-async function searchVerses(query: string, limit = 20, translationId?: number) {
-  const id = translationId ?? useBibleStore.getState().activeTranslationId
-  const results = await invoke<Verse[]>("search_verses", {
-    query,
-    translationId: id,
-    limit,
-  })
-  useBibleStore.getState().setSearchResults(results)
-  return results
-}
-
-async function semanticSearch(query: string, limit = 10) {
-  const results = await invoke<SemanticSearchResult[]>("semantic_search", {
-    query,
-    limit,
-  })
-  useBibleStore.getState().setSemanticResults(results)
-  return results
-}
-
 async function loadCrossReferences(bookNumber: number, chapter: number, verse: number) {
   const refs = await invoke<CrossReference[]>("get_cross_references", {
     bookNumber,
@@ -106,8 +85,6 @@ export const bibleActions = {
   loadTranslations,
   loadChapter,
   fetchVerse,
-  searchVerses,
-  semanticSearch,
   loadCrossReferences,
   selectVerse: (verse: Verse | null) => {
     useBibleStore.getState().selectVerse(verse)

@@ -21,6 +21,9 @@ const MODELS: [string, string][] = [
   ["openai/gpt-5-mini", "Quick · GPT-5 mini"],
 ]
 
+/** Stable, so the button is focused once when it appears and not on every render. */
+const focus = (el: HTMLElement | null) => el?.focus()
+
 const NAME: Record<KeyService, string> = { deepgram: "Deepgram", openrouter: "OpenRouter" }
 
 /** Dots for all but the last four characters, so two keys can be told apart. */
@@ -95,9 +98,12 @@ function KeyField({ service }: { service: KeyService }) {
   // Accepting, cancelling or removing a key hides it again.
   const mode = entering ? "new" : saved
   const [shownFor, setShownFor] = useState(mode)
+  // Remove key asks once more before the saved key goes.
+  const [removing, setRemoving] = useState(false)
   if (shownFor !== mode) {
     setShownFor(mode)
     setShown(false)
+    setRemoving(false)
   }
 
   // Each paste from the clipboard gets a number, so only the latest one counts.
@@ -158,12 +164,27 @@ function KeyField({ service }: { service: KeyService }) {
             {shown ? <EyeOffIcon /> : <EyeIcon />}
           </Button>
         )}
-        {!entering ? (
+        {!entering && removing ? (
+          <>
+            <span className="text-[13px] font-medium text-text">Remove this key?</span>
+            <Button
+              variant="outline"
+              className="text-warning"
+              onClick={() => serviceKeys.remove(service)}
+            >
+              Remove
+            </Button>
+            {/* Where Remove key was, so a double click keeps the key. */}
+            <Button variant="outline" ref={focus} onClick={() => setRemoving(false)}>
+              Keep key
+            </Button>
+          </>
+        ) : !entering ? (
           <>
             <Button variant="outline" onClick={() => serviceKeys.edit(service)}>
               Replace key
             </Button>
-            <Button variant="outline" onClick={() => serviceKeys.remove(service)}>
+            <Button variant="outline" onClick={() => setRemoving(true)}>
               Remove key
             </Button>
           </>

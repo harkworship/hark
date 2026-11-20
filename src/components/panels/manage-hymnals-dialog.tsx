@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input"
 import { useSongStore } from "@/stores/song-store"
 import { useSongs } from "@/hooks/use-songs"
 import type { HymnalInfo } from "@/types"
+import { forgetSongs } from "@/search/data"
 
 interface ImportResult {
   slug: string
@@ -397,15 +398,21 @@ export function ManageHymnalsDialog({
     async (result: ImportResult) => {
       let msg = `Imported ${result.imported} ${result.imported === 1 ? "song" : "songs"} into "${result.name}"`
       if (result.skipped > 0) msg += `, ${result.skipped} skipped`
-      notify.success(msg)
 
-      // Warn with the first error and a count of the rest.
-      if (result.errors.length > 0) {
-        const first = result.errors[0]
-        const extra = result.errors.length - 1
-        notify.warn(extra > 0 ? `${first} (+${extra} more)` : first)
+      // One notice: a second would replace the first at once. With errors it
+      // is a warning that counts them and quotes the first.
+      const errors = result.errors.length
+      if (errors > 0) {
+        const extra = errors > 1 ? ` (+${errors - 1} more)` : ""
+        notify.warn(`${msg}. ${errors} ${errors === 1 ? "error" : "errors"}`, {
+          detail: `${result.errors[0]}${extra}`,
+        })
+      } else {
+        notify.success(msg)
       }
 
+      // A re-imported hymnal has new sections. The finder reads them again.
+      forgetSongs()
       // Select the new hymnal and browse it with an empty query so the song
       // list shows it right away.
       await loadHymnals()
@@ -473,6 +480,7 @@ export function ManageHymnalsDialog({
       setBusy(true)
       try {
         await invoke("rename_hymnal", { slug, name })
+        forgetSongs()
         notify.success(`Renamed to "${name}"`)
         await loadHymnals()
       } catch (err) {
@@ -490,6 +498,7 @@ export function ManageHymnalsDialog({
         setBusy(true)
         try {
           await invoke("delete_hymnal", { slug })
+          forgetSongs()
           notify.success(`Deleted "${name}"`)
           await loadHymnals()
           // If the deleted hymnal was selected, fall back to "sda" and browse

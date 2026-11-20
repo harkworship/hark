@@ -17,21 +17,51 @@ function formatAgo(ms: number): string {
   return `${Math.floor(min / 60)}h ago`
 }
 
-/** Keep the scroll box pinned to the newest words. Stable, so it binds once. */
+/** How close to the end still counts as reading the newest words. */
+const END_SLACK_PX = 24
+
+/** Where each transcript box was left. The box is kept while its piece is off the desk. */
+const spots = new WeakMap<HTMLElement, { top: number; atEnd: boolean }>()
+
+/**
+ * Follow the newest words while the operator is at the end. Scrolling up to
+ * read stops the follow until they scroll back down, and a return to the desk
+ * puts the box back where it was. Stable, so it binds once per showing.
+ */
 function followTranscript(box: HTMLDivElement | null) {
   if (!box) return
+  let spot = spots.get(box)
+  if (!spot) {
+    spot = { top: 0, atEnd: true }
+    spots.set(box, spot)
+  }
+  const kept = spot
   let frame = 0
-  const pin = () => {
+  const place = () => {
     cancelAnimationFrame(frame)
     // After React has painted the new segment.
-    frame = requestAnimationFrame(() => (box.scrollTop = box.scrollHeight))
+    frame = requestAnimationFrame(() => {
+      box.scrollTop = kept.atEnd ? box.scrollHeight : kept.top
+      kept.top = box.scrollTop
+    })
   }
-  pin()
+  const onScroll = () => {
+    const nearEnd = box.scrollHeight - box.scrollTop - box.clientHeight <= END_SLACK_PX
+    // Only the operator scrolling up stops the follow. Words can land between
+    // a follow scroll and its event, which leaves even a follow short of the end.
+    if (box.scrollTop < kept.top) kept.atEnd = nearEnd
+    else if (nearEnd) kept.atEnd = true
+    kept.top = box.scrollTop
+  }
+  place()
+  box.addEventListener("scroll", onScroll, { passive: true })
   const off = useTranscriptStore.subscribe((s, prev) => {
-    if (s.segments !== prev.segments || s.currentPartial !== prev.currentPartial) pin()
+    const moved = s.segments !== prev.segments || s.currentPartial !== prev.currentPartial
+    if (moved && kept.atEnd) place()
   })
   return () => {
     off()
+    box.removeEventListener("scroll", onScroll)
     cancelAnimationFrame(frame)
   }
 }
@@ -69,11 +99,19 @@ export function TranscriptPanel() {
   // The Sermon summary piece shows the points in full, so this short version
   // only shows on a desk without it.
   const summaryOnDesk = useDesks((s) => shownLayout(s).summary !== undefined)
-  const { segments, isTranscribing, connectionStatus, startTranscription, stopTranscription } =
-    useTranscription()
+  const {
+    segments,
+    isTranscribing,
+    isStarting,
+    connectionStatus,
+    startTranscription,
+    stopTranscription,
+  } = useTranscription()
   const hasPartial = useTranscriptStore((s) => s.currentPartial.length > 0)
-  // A start still connecting counts, so the operator can cancel it.
-  const listening = isTranscribing || connectionStatus === "connecting"
+  // A start still waiting on the backend counts, so the operator can cancel it.
+  const listening = isTranscribing || isStarting
+  // A stop failed, so the backend may still be listening.
+  const stopFailed = useTranscriptStore((s) => s.stopError !== null)
 
   return (
     <div
@@ -124,12 +162,12 @@ export function TranscriptPanel() {
             const distFromEnd = segments.length - 1 - idx
             const opacity =
               distFromEnd === 0
-                ? "text-foreground/80"
+                ? "text-text"
                 : distFromEnd === 1
-                  ? "text-foreground/60"
+                  ? "text-text-2"
                   : distFromEnd <= 3
-                    ? "text-foreground/40"
-                    : "text-foreground/25"
+                    ? "text-text-3"
+                    : "text-text-dim"
             return (
               <p
                 key={seg.id}
@@ -205,7 +243,7 @@ export function TranscriptPanel() {
       )}
 
       <div className="flex gap-2 border-t border-border px-3 py-2">
-        {listening ? (
+        {listening || stopFailed ? (
           <Button
             variant="ghost"
             size="sm"
@@ -213,13 +251,18 @@ export function TranscriptPanel() {
             onClick={stopTranscription}
           >
             <MicOffIcon className="size-3" />
-            Stop transcribing
+            {listening ? "Stop transcribing" : "Try stopping again"}
           </Button>
         ) : (
           <Button variant="ghost" size="sm" onClick={startTranscription}>
             <MicIcon className="size-3" />
             Start transcribing
           </Button>
+        )}
+        {stopFailed && !listening && (
+          <span className="self-center text-xs font-medium text-warning">
+            Listening may still be on
+          </span>
         )}
       </div>
     </div>

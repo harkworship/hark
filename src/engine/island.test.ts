@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { elapsed, HEARD_MS, island, type Heard } from "./island"
+import {
+  elapsed,
+  HEARD_MS,
+  island,
+  MAX_HEARD,
+  NOT_NOW_MS,
+  SETTLE_MS,
+  STALE_MS,
+  type Heard,
+} from "./island"
 
 function heard(key: string, seq: number, extra?: Partial<Heard>): Heard {
   return {
@@ -42,8 +51,8 @@ describe("heard queue", () => {
     island.hear(heard("John 3:16", 1))
     island.hear(heard("Romans 8:28", 2))
     vi.advanceTimersByTime(HEARD_MS - 1000)
-    island.turn(1)
-    expect(island.get().page).toBe(1)
+    island.turn(-1)
+    expect(island.get().page).toBe(0)
     vi.advanceTimersByTime(HEARD_MS - 1000)
     expect(keys()).toHaveLength(2)
     vi.advanceTimersByTime(1000)
@@ -68,6 +77,218 @@ describe("heard queue", () => {
     expect(b.show).not.toHaveBeenCalled()
   })
 
+  it("keeps the item on screen when something newer is heard, and only the count goes up", () => {
+    island.hear(heard("John 3:16", 1))
+    island.hear(heard("Romans 8:28", 2))
+    expect(keys()).toEqual(["Romans 8:28", "John 3:16"])
+    expect(island.get().heard[island.get().page]?.key).toBe("John 3:16")
+  })
+
+  it("ignores Show for a moment after the item on screen changes", () => {
+    const a = heard("John 3:16", 1)
+    const b = heard("Romans 8:28", 2)
+    island.hear(a)
+    island.hear(b)
+    expect(island.showHeard()).toBe(false)
+    vi.advanceTimersByTime(SETTLE_MS)
+    expect(island.showHeard()).toBe(true)
+    expect(a.show).toHaveBeenCalledOnce()
+    // Romans 8:28 just came on screen, so a second press right away does nothing.
+    expect(island.showHeard()).toBe(false)
+    expect(b.show).not.toHaveBeenCalled()
+    // Hearing something newer doesn't change what is on screen, so it doesn't wait.
+    vi.advanceTimersByTime(SETTLE_MS)
+    island.hear(heard("Mark 1:1", 3))
+    expect(island.showHeard()).toBe(true)
+    expect(b.show).toHaveBeenCalledOnce()
+  })
+
+  it("waits again when a newer lookup swaps the verse on screen for another translation", () => {
+    const kjv = heard("John 3:16", 1, { tag: "KJV", text: "For God so loved the world" })
+    const niv = heard("John 3:16", 2, { tag: "NIV", text: "For God so loved the world that" })
+    island.hear(kjv)
+    vi.advanceTimersByTime(SETTLE_MS)
+    island.hear(niv)
+    // Same key, new words: a press now was meant for the KJV verse.
+    expect(island.showHeard()).toBe(false)
+    vi.advanceTimersByTime(SETTLE_MS)
+    expect(island.showHeard()).toBe(true)
+    expect(kjv.show).not.toHaveBeenCalled()
+    expect(niv.show).toHaveBeenCalledOnce()
+  })
+
+  it("doesn't wait when the verse on screen is heard again with the same words", () => {
+    const first = heard("John 3:16", 1, { tag: "KJV", text: "For God so loved the world" })
+    island.hear(first)
+    vi.advanceTimersByTime(SETTLE_MS)
+    island.hear(heard("John 3:16", 2, { tag: "KJV", text: "For God so loved the world" }))
+    expect(island.showHeard()).toBe(true)
+  })
+
+  it("keeps an item the operator said Not now to off the card for a minute", () => {
+    island.hear(heard("John 3:16", 1))
+    island.dismissHeard()
+    island.hear(heard("John 3:16", 2))
+    expect(keys()).toEqual([])
+    vi.advanceTimersByTime(NOT_NOW_MS)
+    island.hear(heard("John 3:16", 3))
+    expect(keys()).toEqual(["John 3:16"])
+  })
+
+  it("offers at most five items, keeping the one on screen", () => {
+    for (let seq = 1; seq <= 7; seq++) island.hear(heard(`John 3:${seq}`, seq))
+    expect(MAX_HEARD).toBe(5)
+    expect(keys()).toEqual(["John 3:7", "John 3:6", "John 3:5", "John 3:4", "John 3:1"])
+    expect(island.get().heard[island.get().page]?.key).toBe("John 3:1")
+  })
+
+  it("tells screen readers what was heard, what Show takes and where the pager is", () => {
+    island.hear(heard("John 3:16", 1))
+    expect(island.get().said).toBe("Heard John 3:16")
+    island.hear(heard("Romans 8:28", 2, { maybe: true }))
+    expect(island.get().said).toBe("Maybe Romans 8:28, queued. Show takes John 3:16")
+    island.turn(-1)
+    expect(island.get().said).toBe("Maybe Romans 8:28, 1 of 2")
+  })
+
+  it("says nothing about an item the cap drops at once", () => {
+    for (let seq = 2; seq <= 6; seq++) island.hear(heard(`John 3:${seq}`, seq))
+    const said = island.get().said
+    island.hear(heard("John 3:1", 1))
+    expect(keys()).not.toContain("John 3:1")
+    expect(island.get().said).toBe(said)
+  })
+
+  it("reads the same item out again after the card closed", () => {
+    island.hear(heard("John 3:16", 1))
+    vi.advanceTimersByTime(HEARD_MS)
+    expect(island.get().said).toBe("")
+    island.hear(heard("John 3:16", 2))
+    expect(island.get().said).toBe("Heard John 3:16")
+  })
+
+  it("moves on from the item on screen 20 seconds after it was heard, while hits keep coming", () => {
+    // A hit every 15 seconds for two minutes.
+    for (let seq = 1; seq <= 8; seq++) {
+      island.hear(heard(`John 3:${seq}`, seq))
+      vi.advanceTimersByTime(15_000)
+    }
+    // At 120 s: John 3:8 came at 105 s and is the only one heard in the last 20 s.
+    expect(keys()).toEqual(["John 3:8"])
+    expect(island.get().said).toBe("Heard John 3:8")
+  })
+
+  it("moves to the newest item when the one on screen runs out", () => {
+    island.hear(heard("John 3:16", 1))
+    vi.advanceTimersByTime(10_000)
+    island.hear(heard("Romans 8:28", 2))
+    vi.advanceTimersByTime(10_000)
+    expect(keys()).toEqual(["Romans 8:28"])
+    expect(island.get().page).toBe(0)
+    expect(island.get().said).toBe("Heard Romans 8:28")
+    // Show waits a moment, since the item on screen just changed.
+    expect(island.showHeard()).toBe(false)
+    vi.advanceTimersByTime(10_000 - 1)
+    expect(keys()).toEqual(["Romans 8:28"])
+    vi.advanceTimersByTime(1)
+    expect(keys()).toEqual([])
+  })
+
+  it("stops the card's time while a dialog hides it", () => {
+    island.hear(heard("John 3:16", 1))
+    vi.advanceTimersByTime(15_000)
+    island.pauseHeard(true)
+    island.hear(heard("Romans 8:28", 2))
+    vi.advanceTimersByTime(60_000)
+    expect(keys()).toEqual(["Romans 8:28", "John 3:16"])
+
+    island.pauseHeard(false)
+    expect(island.get().hidesAt).toBe(Date.now() + 5000)
+    vi.advanceTimersByTime(5000)
+    // John 3:16 ran out. Romans 8:28 was heard while paused, so its 20 s count from now.
+    expect(keys()).toEqual(["Romans 8:28"])
+    vi.advanceTimersByTime(HEARD_MS - 5000 - 1)
+    expect(keys()).toEqual(["Romans 8:28"])
+    vi.advanceTimersByTime(1)
+    expect(keys()).toEqual([])
+  })
+
+  it("drops items heard over two minutes ago when a long dialog closes", () => {
+    const old = heard("John 3:16", 1)
+    island.hear(old)
+    island.pauseHeard(true)
+    vi.advanceTimersByTime(10 * 60_000)
+    // Heard while the dialog was open, so it is still recent.
+    island.hear(heard("Romans 8:28", 2))
+    island.pauseHeard(false)
+
+    expect(keys()).toEqual(["Romans 8:28"])
+    expect(island.get().said).toBe("Heard Romans 8:28")
+    vi.advanceTimersByTime(SETTLE_MS)
+    island.showHeard()
+    expect(old.show).not.toHaveBeenCalled()
+  })
+
+  it("closes the card when everything on it is over two minutes old", () => {
+    island.hear(heard("John 3:16", 1))
+    island.pauseHeard(true)
+    vi.advanceTimersByTime(STALE_MS + 1)
+    island.pauseHeard(false)
+    expect(keys()).toEqual([])
+    expect(island.get().hidesAt).toBe(0)
+  })
+
+  it("keeps an item heard within two minutes, with its time left, when a dialog closes", () => {
+    island.hear(heard("John 3:16", 1))
+    island.pauseHeard(true)
+    vi.advanceTimersByTime(STALE_MS)
+    island.pauseHeard(false)
+    expect(keys()).toEqual(["John 3:16"])
+    expect(island.get().hidesAt).toBe(Date.now() + HEARD_MS)
+  })
+
+  it("drops an item that aged out behind the one on screen when Not now picks the next", () => {
+    island.hear(heard("John 3:16", 1))
+    vi.advanceTimersByTime(10_000)
+    island.hear(heard("Romans 8:28", 2))
+    island.turn(-1)
+    // John 3:16 was heard 21 s ago. Romans 8:28 has time left from the press.
+    vi.advanceTimersByTime(11_000)
+    expect(keys()).toEqual(["Romans 8:28", "John 3:16"])
+
+    island.dismissHeard()
+    expect(keys()).toEqual([])
+    expect(island.get().hidesAt).toBe(0)
+  })
+
+  it("keeps a fresh item when Not now drops the one on screen and an aged one", () => {
+    island.hear(heard("John 3:16", 1))
+    vi.advanceTimersByTime(10_000)
+    island.hear(heard("Romans 8:28", 2))
+    island.turn(-1)
+    vi.advanceTimersByTime(5000)
+    island.hear(heard("Mark 1:1", 3))
+    vi.advanceTimersByTime(6000)
+    expect(keys()).toEqual(["Mark 1:1", "Romans 8:28", "John 3:16"])
+    expect(island.get().page).toBe(1)
+
+    island.dismissHeard()
+    expect(keys()).toEqual(["Mark 1:1"])
+    expect(island.get().page).toBe(0)
+  })
+
+  it("never pages onto an item heard too long ago", () => {
+    island.hear(heard("John 3:16", 1))
+    vi.advanceTimersByTime(10_000)
+    island.hear(heard("Romans 8:28", 2))
+    island.turn(-1)
+    vi.advanceTimersByTime(11_000)
+
+    island.turn(1)
+    expect(keys()).toEqual(["Romans 8:28"])
+    expect(island.get().page).toBe(0)
+  })
+
   it("does not page past either end", () => {
     island.hear(heard("John 3:16", 1))
     island.turn(-1)
@@ -77,13 +298,82 @@ describe("heard queue", () => {
 })
 
 describe("notices", () => {
-  it("replaces the older notice and clears itself", () => {
+  it("replaces the older short notice and clears itself", () => {
     island.notify({ tone: "info", title: "Saved" })
-    island.notify({ tone: "error", title: "Could not save", detail: "Disk full" })
-    expect(island.get().notice?.title).toBe("Could not save")
-    vi.advanceTimersByTime(9999)
+    island.notify({ tone: "warn", title: "Slow disk" })
+    expect(island.get().notice?.title).toBe("Slow disk")
+    vi.advanceTimersByTime(7999)
     expect(island.get().notice).not.toBeNull()
     vi.advanceTimersByTime(1)
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("keeps every error until it is dismissed, beside the short notices", () => {
+    const disk = island.notify({ tone: "error", title: "Could not save", detail: "Disk full" })
+    island.notify({ tone: "error", title: "Speech provider down" })
+    island.notify({ tone: "info", title: "Saved" })
+    expect(island.get().alarm).toBe("Speech provider down")
+    expect(island.get().said).toBe("Saved")
+    vi.advanceTimersByTime(60_000)
+    expect(island.get().notice).toBeNull()
+    expect(island.get().errors.map((n) => n.title)).toEqual([
+      "Speech provider down",
+      "Could not save",
+    ])
+
+    // The same error again moves up instead of piling on.
+    island.notify({ tone: "error", title: "Could not save", detail: "Disk full" })
+    expect(island.get().errors.map((n) => n.title)).toEqual([
+      "Could not save",
+      "Speech provider down",
+    ])
+
+    island.clearNotice(disk)
+    expect(island.get().errors).toHaveLength(2)
+    island.clearNotice(island.get().errors[0]!.id)
+    expect(island.get().errors.map((n) => n.title)).toEqual(["Speech provider down"])
+    island.clearErrors()
+    expect(island.get().errors).toEqual([])
+  })
+
+  it("clears the alarm line once the errors are dismissed, so a repeat is read out", () => {
+    const id = island.notify({ tone: "error", title: "Speech provider down" })
+    expect(island.get().alarm).toBe("Speech provider down")
+    island.clearNotice(id)
+    expect(island.get().alarm).toBe("")
+    island.notify({ tone: "error", title: "Speech provider down" })
+    expect(island.get().alarm).toBe("Speech provider down")
+    island.clearErrors()
+    expect(island.get().alarm).toBe("")
+  })
+
+  it("reads an error out again after it was dismissed while a warning stays up", () => {
+    island.notify({ tone: "warn", title: "Slow disk" })
+    const id = island.notify({ tone: "error", title: "Could not save" })
+    expect(island.get().alarm).toBe("Could not save")
+    island.clearNotice(id)
+    expect(island.get().notice?.title).toBe("Slow disk")
+    expect(island.get().alarm).toBe("")
+    island.notify({ tone: "error", title: "Could not save" })
+    expect(island.get().alarm).toBe("Could not save")
+  })
+
+  it("keeps the alarm line while a warning is still up", () => {
+    const id = island.notify({ tone: "error", title: "Could not save" })
+    island.notify({ tone: "warn", title: "Slow disk" })
+    island.clearNotice(id)
+    expect(island.get().alarm).toBe("Slow disk")
+    vi.advanceTimersByTime(8000)
+    expect(island.get().alarm).toBe("")
+  })
+
+  it("shows a busy notice again once a short notice over it is gone", () => {
+    const busy = island.notify({ tone: "busy", title: "Importing" })
+    island.notify({ tone: "success", title: "Saved" })
+    expect(island.get().notice?.title).toBe("Saved")
+    vi.advanceTimersByTime(4000)
+    expect(island.get().notice?.id).toBe(busy)
+    island.clearNotice(busy)
     expect(island.get().notice).toBeNull()
   })
 
@@ -130,7 +420,7 @@ describe("notices", () => {
     expect(island.get().notice?.title).toBe("Later")
   })
 
-  it("lets a waiting notice go behind an error, then shows it when the error is dismissed", () => {
+  it("shows a waiting notice beside an error, which has its own row", () => {
     const error = island.notify({ tone: "error", title: "Mic lost" })
     island.notify({
       tone: "info",
@@ -138,7 +428,8 @@ describe("notices", () => {
       action: { label: "Save", run: () => {} },
       wait: true,
     })
-    expect(island.get().notice?.title).toBe("Mic lost")
+    expect(island.get().errors[0]?.title).toBe("Mic lost")
+    expect(island.get().notice?.title).toBe("Offer")
     island.clearNotice(error)
     expect(island.get().notice?.title).toBe("Offer")
   })
@@ -192,13 +483,68 @@ describe("notices", () => {
     island.notify({ tone: "busy", title: "Importing" })
     island.notify({ tone: "success", title: "Imported" })
     vi.advanceTimersByTime(4000)
-    expect(island.get().notice).toBeNull()
+    // The busy one is still running, so it shows again. It is not a second copy.
+    expect(island.get().notice).toMatchObject({ tone: "busy", title: "Importing" })
   })
 
   it("replaces a notice without a button even when waiting", () => {
     island.notify({ tone: "info", title: "Saved" })
     island.notify({ tone: "info", title: "Offer", wait: true })
     expect(island.get().notice?.title).toBe("Offer")
+  })
+})
+
+describe("notice announcements", () => {
+  it("reads the same notice out again once it is gone", () => {
+    island.notify({ tone: "success", title: "Mic is back" })
+    expect(island.get().said).toBe("Mic is back")
+    vi.advanceTimersByTime(4000)
+    expect(island.get().said).toBe("")
+    island.notify({ tone: "success", title: "Mic is back" })
+    expect(island.get().said).toBe("Mic is back")
+  })
+
+  it("reads the same notice out again while the first is still up", () => {
+    island.notify({ tone: "success", title: "Mic is back" })
+    vi.advanceTimersByTime(1000)
+    // The line is cleared, then the words go back on the next task, so a
+    // screen reader hears a change and reads them again.
+    island.notify({ tone: "success", title: "Mic is back" })
+    expect(island.get().said).toBe("")
+    vi.advanceTimersByTime(0)
+    expect(island.get().said).toBe("Mic is back")
+    vi.advanceTimersByTime(4000)
+    expect(island.get().said).toBe("")
+  })
+
+  it("reads the same warning out again while the first is still up", () => {
+    island.notify({ tone: "warn", title: "Slow disk" })
+    island.notify({ tone: "warn", title: "Slow disk" })
+    expect(island.get().alarm).toBe("")
+    vi.advanceTimersByTime(0)
+    expect(island.get().alarm).toBe("Slow disk")
+  })
+
+  it("does not put words back once their notice is gone", () => {
+    const first = island.notify({ tone: "info", title: "Saved" })
+    const again = island.notify({ tone: "info", title: "Saved" })
+    expect(first).not.toBe(again)
+    island.clearNotice(again)
+    vi.advanceTimersByTime(0)
+    expect(island.get().said).toBe("")
+  })
+
+  it("leaves a newer message on the status line when a notice runs out", () => {
+    island.notify({ tone: "success", title: "Mic is back" })
+    island.hear(heard("John 3:16", 1))
+    vi.advanceTimersByTime(4000)
+    expect(island.get().notice).toBeNull()
+    expect(island.get().said).toBe("Heard John 3:16")
+
+    const busy = island.notify({ tone: "busy", title: "Importing" })
+    island.notify({ tone: "info", title: "Saved" })
+    island.clearNotice(busy)
+    expect(island.get().said).toBe("Saved")
   })
 })
 
@@ -210,6 +556,55 @@ describe("problem", () => {
     expect(island.get().problem?.open).toBe(false)
     island.setProblem(null)
     expect(island.get().problem).toBeNull()
+  })
+
+  it("reads a lost mic out on its own line, and again if it is lost again", () => {
+    const lost = { title: "Hark can't hear the sermon", detail: "Check the mic cable." }
+    island.setProblem(lost)
+    expect(island.get().problemSaid).toBe("Hark can't hear the sermon. Check the mic cable.")
+    island.setProblem(null)
+    expect(island.get().problemSaid).toBe("")
+    island.setProblem(lost)
+    expect(island.get().problemSaid).toBe("Hark can't hear the sermon. Check the mic cable.")
+    // Lost again while the first is still up: cleared, then read again.
+    island.setProblem(lost)
+    expect(island.get().problemSaid).toBe("")
+    vi.advanceTimersByTime(0)
+    expect(island.get().problemSaid).toBe("Hark can't hear the sermon. Check the mic cable.")
+  })
+
+  it("keeps a warning up and its alert when the mic comes back with it", () => {
+    island.setProblem({ title: "Hark can't hear the sermon", detail: "Check the mic cable." })
+    island.notify({ tone: "warn", title: "Imported 40 hymns. 2 errors" })
+    island.fixProblem("Mic is back")
+    expect(island.get().problem).toBeNull()
+    expect(island.get().notice?.title).toBe("Imported 40 hymns. 2 errors")
+    expect(island.get().alarm).toBe("Imported 40 hymns. 2 errors")
+    expect(island.get().problemSaid).toBe("Mic is back")
+  })
+
+  it("keeps a lost mic and its fix on their line when other notices land in the same turn", () => {
+    const lost = { title: "Hark can't hear the sermon", detail: "Check the mic cable." }
+    island.setProblem(lost)
+    island.notify({ tone: "info", title: "Saved" })
+    const busy = island.notify({ tone: "busy", title: "Importing" })
+    island.clearNotice(busy)
+    expect(island.get().problem?.open).toBe(true)
+    expect(island.get().problemSaid).toBe("Hark can't hear the sermon. Check the mic cable.")
+
+    island.fixProblem("Mic is back")
+    island.notify({ tone: "info", title: "Saved again" })
+    expect(island.get().problem).toBeNull()
+    expect(island.get().problemSaid).toBe("Mic is back")
+    // The fix shows as a notice, but is read out once, on the problem's line.
+    expect(island.get().notice?.title).toBe("Saved again")
+    vi.advanceTimersByTime(4000)
+    island.fixProblem("Mic is back")
+    expect(island.get().notice?.title).toBe("Mic is back")
+    expect(island.get().said).toBe("")
+    expect(island.get().problemSaid).toBe("")
+    vi.advanceTimersByTime(0)
+    expect(island.get().problemSaid).toBe("Mic is back")
   })
 })
 

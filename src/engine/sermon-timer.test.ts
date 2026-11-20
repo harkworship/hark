@@ -31,7 +31,8 @@ let stop: () => void
 let stopEvents: () => void
 
 /** The backend sends an event, as the speech provider does. */
-const emit = (event: string, payload: unknown = null) => handlers.get(event)!({ payload })
+const emit = (event: string, data: unknown = null) =>
+  handlers.get(event)!({ payload: { session: transcription.session(), data } })
 
 beforeEach(async () => {
   // Whether the operator stopped listening outlives a test in the
@@ -571,11 +572,9 @@ describe("sermon timer", () => {
 
     island.notify({ tone: "error", title: "Output lost" })
     sermonOn(true)
-    // Neither the offer nor the timer's notice replaces the error.
-    expect(island.get().notice?.title).toBe("Output lost")
-    vi.advanceTimersByTime(9_999)
-    expect(island.get().notice?.title).toBe("Output lost")
-    vi.advanceTimersByTime(1)
+    // The error stays in its own row. The offer shows beside it, and the
+    // timer's notice waits behind the offer.
+    expect(island.get().errors[0]?.title).toBe("Output lost")
     expect(island.get().notice).toMatchObject({
       title: "Sermon summary is ready",
       action: { label: "Save" },
@@ -608,20 +607,18 @@ describe("sermon timer", () => {
     expect(island.get().notice?.title).toBe("Sermon timer started again")
     await vi.advanceTimersByTimeAsync(0)
 
-    // The failure has the offer's 20 seconds, with its own Save.
-    expect(island.get().notice).toMatchObject({
+    // The failure is an error, so it has its own row with its Save, and the
+    // Undo stays up beside it.
+    expect(island.get().errors[0]).toMatchObject({
       title: "Summary was not saved",
       action: { label: "Save" },
     })
     vi.advanceTimersByTime(19_999)
-    expect(island.get().notice?.title).toBe("Summary was not saved")
-    vi.advanceTimersByTime(1)
-
-    // Then the Undo comes back, and after it the offer with the old points.
+    expect(island.get().notice?.title).toBe("Sermon timer started again")
     const undo = island.get().notice!
     expect(undo).toMatchObject({ title: "Sermon timer started again", action: { label: "Undo" } })
     undo.action!.run()
-    expect(time()).toBe(30 * MIN + 20_000)
+    expect(time()).toBe(30 * MIN + 19_999)
     vi.advanceTimersByTime(20_000)
     expect(island.get().notice).toMatchObject({
       title: "Sermon summary is ready",

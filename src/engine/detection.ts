@@ -1,14 +1,15 @@
 import { invoke } from "@tauri-apps/api/core"
 import { bibleActions } from "@/hooks/use-bible"
 import { useBibleStore } from "@/stores/bible-store"
+import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
-import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { programShows, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
 import type { DetectionResult, ReadingAdvance, Song, SongDetectionResult, Verse } from "@/types"
 import { island } from "./island"
-import { all, on } from "./tauri"
-import { transcription } from "./transcription"
+import { all } from "./tauri"
+import { onSession, transcription } from "./transcription"
 
 /**
  * Counts batches that can put something in front of the operator as they
@@ -23,20 +24,27 @@ let heard = 0
 /**
  * Detections can carry empty or partial `verse_text`, direct hits most of all.
  * Load the full verse before staging or queuing it, or the output shows only
- * the verse number.
+ * the verse number. If the lookup fails, the detection's own text stands in,
+ * labelled with the translation it is in. When that is not the Bible the
+ * operator has picked since, or the detection has no words (a verse past the
+ * end of the chapter, or one this Bible leaves out), there is nothing to
+ * offer: null.
  */
-async function resolveDetectionVerse(d: DetectionResult): Promise<Verse> {
+async function resolveDetectionVerse(d: DetectionResult): Promise<Verse | null> {
   const translationId = useBibleStore.getState().activeTranslationId
-  const fallback: Verse = {
-    id: 0,
-    translation_id: translationId,
-    book_number: d.book_number,
-    book_name: d.book_name,
-    book_abbreviation: "",
-    chapter: d.chapter,
-    verse: d.verse,
-    text: d.verse_text,
-  }
+  const fallback: Verse | null =
+    d.translation_id === translationId && d.verse_text.trim()
+      ? {
+          id: 0,
+          translation_id: d.translation_id,
+          book_number: d.book_number,
+          book_name: d.book_name,
+          book_abbreviation: "",
+          chapter: d.chapter,
+          verse: d.verse,
+          text: d.verse_text,
+        }
+      : null
   try {
     const full = await invoke<Verse | null>("get_verse", {
       translationId,
@@ -65,6 +73,16 @@ function isSure(autoQueued: boolean, confidence: number): boolean {
   return autoQueued && confidence >= useSettingsStore.getState().confidenceThreshold
 }
 
+/**
+ * The heard card says "Maybe" below the confidence threshold set in Settings.
+ * It goes by confidence alone, not `auto_queued`: the backend also clears that
+ * for a second hit inside its cooldown, and a reference said plainly right
+ * after another is not in doubt.
+ */
+function isMaybe(confidence: number): boolean {
+  return confidence < useSettingsStore.getState().confidenceThreshold
+}
+
 /** When hands-off mode last took something live. */
 let lastAutoTake = Number.NEGATIVE_INFINITY
 
@@ -80,11 +98,65 @@ function autoTakes(sure: boolean): boolean {
   return true
 }
 
-/** Settings "Add heard verses to the schedule". */
+/** Settings "Add heard verses and hymns to the schedule". */
 const addsToSchedule = () => useSettingsStore.getState().addHeardToSchedule
+
+/** The schedule item Program is showing right now, if any. */
+function onAir() {
+  const { liveItem, liveSlideIndex } = useScheduleStore.getState()
+  return programShows(useBroadcastStore.getState(), liveItem, liveSlideIndex) ? liveItem : null
+}
+
+/**
+ * The slide on Program already shows this verse in this translation, so
+ * offering it again would be noise. A passage spans several slides, so a verse
+ * on a later slide of the live passage is still offered, and so is the same
+ * verse in another translation.
+ */
+function verseOnAir(d: Verse): boolean {
+  const live = onAir()
+  const slide = useBroadcastStore.getState().program
+  return (
+    live?.kind === "scripture" &&
+    live.verses.some(
+      (v) =>
+        v.translation_id === d.translation_id &&
+        v.book_number === d.book_number &&
+        v.chapter === d.chapter &&
+        v.verse === d.verse,
+    ) &&
+    !!slide?.segments.some((s) => s.verseNumber === d.verse)
+  )
+}
+
+function songOnAir(d: SongDetectionResult): boolean {
+  const live = onAir()
+  return (
+    live?.kind === "song" && live.songId === d.songId && (live.hymnalSlug ?? "sda") === d.hymnalSlug
+  )
+}
 
 function translationTag(translationId: number): string | undefined {
   return useBibleStore.getState().translations.find((t) => t.id === translationId)?.abbreviation
+}
+
+/** Offer a verse on the heard card, unless Program already shows it. */
+function offerVerse(verse: Verse, title: string, seq: number, maybe: boolean): void {
+  if (verseOnAir(verse)) return
+  island.hear({
+    key: `verse:${verse.book_number}:${verse.chapter}:${verse.verse}`,
+    seq,
+    kind: "verse",
+    title,
+    tag: translationTag(verse.translation_id),
+    text: verse.text,
+    maybe,
+    preview: () => bibleActions.selectVerse(verse),
+    show: () => {
+      bibleActions.selectVerse(verse)
+      scheduleActions.commitLive()
+    },
+  })
 }
 
 /**
@@ -95,9 +167,10 @@ function translationTag(translationId: number): string | undefined {
 export async function handleDetections(detections: DetectionResult[]): Promise<void> {
   const batch = detections.some(isStageable) ? ++heard : heard
   const session = transcription.session()
-  const resolved = await Promise.all(
+  const looked = await Promise.all(
     detections.map(async (d) => ({ d, verse: await resolveDetectionVerse(d) })),
   )
+  const resolved = looked.flatMap(({ d, verse }) => (verse ? [{ d, verse }] : []))
   // Heard in a transcription that has since stopped: nothing may stage or queue.
   if (session !== transcription.session()) return
   const newest = batch === heard
@@ -110,20 +183,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
       bibleActions.selectVerse(verse)
       scheduleActions.commitLive()
     } else {
-      island.hear({
-        key: `verse:${d.book_number}:${d.chapter}:${d.verse}`,
-        seq: batch,
-        kind: "verse",
-        title: d.verse_ref,
-        tag: translationTag(verse.translation_id),
-        text: verse.text,
-        maybe: !sure,
-        preview: () => bibleActions.selectVerse(verse),
-        show: () => {
-          bibleActions.selectVerse(verse)
-          scheduleActions.commitLive()
-        },
-      })
+      offerVerse(verse, d.verse_ref, batch, isMaybe(d.confidence))
     }
   }
 
@@ -134,7 +194,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
     if (
       !d.is_chapter_only &&
       d.source === "direct" &&
-      schedule.updateEarlyRef(d.book_number, d.chapter, d.verse, d.verse_ref, verse.text)
+      schedule.updateEarlyRef(d.book_number, d.chapter, d.verse, d.verse_ref, verse)
     ) {
       continue
     }
@@ -222,7 +282,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
     if (newest && autoTakes(sure)) {
       scheduleActions.cueSong(topSong, 0)
       scheduleActions.commitLive()
-    } else {
+    } else if (!songOnAir(top)) {
       island.hear({
         key: `song:${top.hymnalSlug}:${top.songId}`,
         seq: batch,
@@ -230,7 +290,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
         title: top.number === null ? topSong.title : `Hymn ${top.number}`,
         tag: top.collection,
         text: songQuote(topSong, top.number === null),
-        maybe: !sure,
+        maybe: isMaybe(top.confidence),
         preview: () => scheduleActions.cueSong(topSong, 0),
         show: () => {
           scheduleActions.cueSong(topSong, 0)
@@ -260,37 +320,100 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   }
 }
 
+/** Cancels the verse reading mode is holding until the cooldown ends. */
+let cancelHeld: (() => void) | undefined
+
 /**
- * Reading mode moved to a new verse: follow it in the Bible panel. Never
- * queues. Hands-off mode takes it live under the same cooldown as any other
- * hit, so a quick run of verses does not flicker the screen.
+ * Hold a take until `ms` from now. Any write to Live or Preview in that time
+ * cancels it, even one that is put back before the timer ends, like blanking
+ * the screens and restoring them. Stepping a build on the live slide counts.
+ */
+function holdTake(ms: number, take: () => void): void {
+  const timer = setTimeout(() => {
+    cancel()
+    take()
+  }, ms)
+  const offBroadcast = useBroadcastStore.subscribe((s, p) => {
+    if (
+      s.program !== p.program ||
+      s.programMedia !== p.programMedia ||
+      s.programSlide !== p.programSlide ||
+      s.programCountdown !== p.programCountdown ||
+      s.programBuildStep !== p.programBuildStep ||
+      s.preview !== p.preview ||
+      s.previewMedia !== p.previewMedia ||
+      s.previewSlide !== p.previewSlide
+    )
+      cancel()
+  })
+  const offSchedule = useScheduleStore.subscribe((s, p) => {
+    if (s.cuedItem !== p.cuedItem || s.cuedIndex !== p.cuedIndex) cancel()
+  })
+  function cancel() {
+    clearTimeout(timer)
+    offBroadcast()
+    offSchedule()
+    if (cancelHeld === cancel) cancelHeld = undefined
+  }
+  cancelHeld = cancel
+}
+
+/**
+ * Reading mode moved to the next verse. Without hands-off mode it goes to the
+ * heard card like any other hit, so it never replaces what the operator cued
+ * in Preview. Hands-off mode follows it in the Bible panel and takes it live
+ * under the same cooldown as any other hit, so a quick run of verses does not
+ * flicker the screen. A verse read inside the cooldown goes live when it ends,
+ * unless something newer was heard, anything was cued into Preview or Live was
+ * touched by hand in the meantime, or listening stopped. The text is from the
+ * chapter reading mode loaded, so it keeps that chapter's translation even
+ * after the picker moves on.
  */
 export function handleReadingAdvance(advance: ReadingAdvance): void {
   if (advance.book_number <= 0 || transcription.testOnly()) return
-  heard++
-  bibleActions.selectVerse({
+  cancelHeld?.()
+  const seq = ++heard
+  const verse: Verse = {
     id: 0,
-    translation_id: useBibleStore.getState().activeTranslationId,
+    translation_id: advance.translation_id,
     book_number: advance.book_number,
     book_name: advance.book_name,
     book_abbreviation: "",
     chapter: advance.chapter,
     verse: advance.verse,
     text: advance.verse_text,
+  }
+  if (!useSettingsStore.getState().autoTake) {
+    offerVerse(verse, `${advance.book_name} ${advance.chapter}:${advance.verse}`, seq, false)
+    return
+  }
+  bibleActions.selectVerse(verse)
+  if (autoTakes(true)) {
+    scheduleActions.commitLive()
+    return
+  }
+  const { autoTake, cooldownMs } = useSettingsStore.getState()
+  if (!autoTake) return
+  const session = transcription.session()
+  holdTake(Math.max(0, lastAutoTake + cooldownMs - Date.now()), () => {
+    const unchanged =
+      seq === heard &&
+      session === transcription.session() &&
+      useBibleStore.getState().selectedVerse === verse
+    if (!unchanged || !useSettingsStore.getState().autoTake) return
+    lastAutoTake = Date.now()
+    scheduleActions.commitLive()
   })
-  if (autoTakes(true)) scheduleActions.commitLive()
 }
 
 /**
- * Listen for a detection from the running transcription. The backend tags
- * each one with the session it was heard in, and an event can still reach
- * the webview after that session stopped, so any other session is dropped
- * before it touches a store. So is everything heard during Test mic, which
- * only shows words.
+ * Listen for a detection from the running transcription. Events from any other
+ * session are dropped by `onSession`. So is everything heard during Test mic,
+ * which only shows words.
  */
 function onDetection<T>(event: string, handler: (data: T) => void): () => void {
-  return on<{ session: number; data: T }>(event, ({ session, data }) => {
-    if (session === transcription.session() && !transcription.testOnly()) handler(data)
+  return onSession<T>(event, (data) => {
+    if (!transcription.testOnly()) handler(data)
   })
 }
 

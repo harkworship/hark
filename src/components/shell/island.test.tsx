@@ -3,7 +3,10 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
+const { invoke } = vi.hoisted(() => ({
+  invoke: vi.fn<(cmd: string) => Promise<unknown>>(() => Promise.resolve(null)),
+}))
+vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }))
 vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile: vi.fn() }))
 vi.mock("@tauri-apps/api/event", () => ({
@@ -11,15 +14,20 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
-import { island } from "@/engine/island"
+import { HEARD_MS, island, SETTLE_MS, type Heard } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { startSermonLoop } from "@/engine/sermon"
 import { sermonTimer } from "@/engine/sermon-timer"
-import { scheduleActions } from "@/stores/schedule-store"
+import { startTranscriptionEvents, transcription } from "@/engine/transcription"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
+import { listen } from "@tauri-apps/api/event"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { scheduleActions } from "@/stores/schedule-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { VerseRenderData } from "@/types"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { SettingsDialog } from "@/components/settings/settings-dialog"
+import { openSettings } from "@/lib/settings-dialog"
 import { Island } from "./island"
 
 declare global {
@@ -33,7 +41,20 @@ beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
 })
 
+function mount() {
+  host = document.body.appendChild(document.createElement("div"))
+  root = createRoot(host)
+  act(() => root.render(<Island />))
+}
+
+function unmount() {
+  act(() => root.unmount())
+  host.remove()
+}
+
 beforeEach(() => {
+  // Only the clock is faked, so Show can wait out its settle time.
+  vi.useFakeTimers({ toFake: ["Date"] })
   island.reset()
   useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
   useBroadcastStore.setState({
@@ -44,117 +65,947 @@ beforeEach(() => {
     preBlackProgram: null,
     preBlackMedia: null,
     preBlackSlide: null,
+    preBlackCountdown: null,
   })
-  host = document.body.appendChild(document.createElement("div"))
-  root = createRoot(host)
-  act(() => root.render(<Island />))
+  mount()
 })
 
 afterEach(() => {
-  act(() => root.unmount())
-  host.remove()
+  unmount()
   island.reset()
+  vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
+/** The island portals itself onto the body, so look for it there. */
+const page = () => document.body
+const text = () => page().textContent ?? ""
 const verse = (reference: string): VerseRenderData => ({ reference, segments: [] })
 const button = (name: string) =>
-  [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(name))
+  [...page().querySelectorAll("button")].find(
+    (b) => b.textContent?.includes(name) || b.getAttribute("aria-label") === name,
+  )
+const card = () => page().querySelector('[role="group"]')
+const settle = () => vi.setSystemTime(Date.now() + SETTLE_MS)
+
+function item(key: string, seq: number, extra?: Partial<Heard>): Heard {
+  return {
+    key,
+    seq,
+    kind: "verse",
+    title: key,
+    text: "",
+    preview: vi.fn(),
+    show: vi.fn(),
+    ...extra,
+  }
+}
+
+/** A layer from a z-N class. */
+const z = (el: Element) => Number(/(?:^|\s)z-(\d+)(?:\s|$)/.exec(el.className)?.[1])
+
+/** Open a shared dialog on the body, as the app's dialogs mount. */
+function openDialog(title = "Settings") {
+  const node = document.body.appendChild(document.createElement("div"))
+  const dialog = createRoot(node)
+  act(() =>
+    dialog.render(
+      <Dialog open>
+        <DialogContent>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{title}</DialogDescription>
+        </DialogContent>
+      </Dialog>,
+    ),
+  )
+  return {
+    close() {
+      act(() => dialog.unmount())
+      node.remove()
+    },
+  }
+}
+
+/** Wait for the island's focus watcher, which runs after the DOM changes. */
+const flush = () => act(() => Promise.resolve())
+/** Wait out Radix's timers, which watch for outside presses and hand focus back. */
+const tick = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
+/** A mouse press on the dialog's dimmed backdrop, as the webview sends it. */
+const pressBackdrop = () =>
+  act(async () => {
+    page()
+      .querySelector('[data-slot="dialog-overlay"]')!
+      .dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }))
+  })
 
 describe("Island", () => {
   it("says whether Hark is listening and offers to start", () => {
-    expect(host.textContent).toContain("Listening")
+    expect(text()).toContain("Listening")
     expect(button("Start listening")).toBeUndefined()
     act(() =>
       useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" }),
     )
-    expect(host.textContent).not.toContain("Listening")
+    expect(text()).not.toContain("Listening")
     expect(button("Start listening")).toBeDefined()
   })
 
+  it("says listening may still be on after a failed stop, and keeps focus on its retry", async () => {
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription" ? Promise.reject("IPC bridge closed") : Promise.resolve(null),
+    )
+    await act(() => transcription.stop())
+    expect(text()).toContain("Listening may still be on")
+    expect(text()).toContain("Hark couldn't stop listening")
+    expect(button("Start listening")).toBeUndefined()
+    const retry = button("Try stopping again")!
+    retry.focus()
+
+    // The retry goes through, and the same button now offers to start.
+    invoke.mockImplementation(() => Promise.resolve(null))
+    await act(async () => {
+      retry.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(text()).not.toContain("Listening may still be on")
+    expect(text()).not.toContain("couldn't stop listening")
+    expect(button("Start listening")).toBe(retry)
+    expect(document.activeElement).toBe(retry)
+  })
+
+  it("says Connecting until the speech provider reports it is connected", async () => {
+    const handlers = new Map<string, (e: { payload: unknown }) => void>()
+    vi.mocked(listen).mockImplementation((event, handler) => {
+      handlers.set(event, handler as (e: { payload: unknown }) => void)
+      return Promise.resolve(() => {})
+    })
+    const stop = startTranscriptionEvents()
+    act(() =>
+      useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" }),
+    )
+    // The start reply lands before a slow Deepgram connection does.
+    await act(async () => button("Start listening")!.click())
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    expect(text()).toContain("Connecting…")
+    expect(text()).not.toContain("Listening")
+
+    act(() =>
+      handlers.get("stt_connected")!({
+        payload: { session: transcription.session(), data: null },
+      }),
+    )
+    expect(text()).toContain("Listening")
+    stop()
+    await act(() => transcription.stop())
+    vi.mocked(listen).mockImplementation(() => Promise.resolve(() => {}))
+  })
+
+  it("says Connecting when the provider connects before the start reply lands", async () => {
+    const handlers = new Map<string, (e: { payload: unknown }) => void>()
+    vi.mocked(listen).mockImplementation((event, handler) => {
+      handlers.set(event, handler as (e: { payload: unknown }) => void)
+      return Promise.resolve(() => {})
+    })
+    let reply = () => {}
+    vi.mocked(invoke).mockImplementation((cmd) =>
+      cmd === "start_transcription"
+        ? new Promise((resolve) => (reply = () => resolve(null)))
+        : Promise.resolve(null),
+    )
+    const stop = startTranscriptionEvents()
+    try {
+      act(() =>
+        useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" }),
+      )
+      await act(async () => button("Start listening")!.click())
+      expect(text()).toContain("Connecting…")
+
+      // Whisper's connected event beats the start reply to the webview.
+      act(() =>
+        handlers.get("stt_connected")!({
+          payload: { session: transcription.session(), data: null },
+        }),
+      )
+      expect(text()).toContain("Connecting…")
+      expect(button("Start listening")).toBeUndefined()
+
+      await act(async () => reply())
+      expect(text()).toContain("Listening")
+      expect(text()).not.toContain("Connecting…")
+    } finally {
+      stop()
+      await act(() => transcription.stop())
+      vi.mocked(listen).mockImplementation(() => Promise.resolve(() => {}))
+      vi.mocked(invoke).mockImplementation(() => Promise.resolve(null))
+    }
+  })
+
+  it("says Reconnecting, not Listening, while the speech provider is down", () => {
+    act(() => useTranscriptStore.setState({ connectionStatus: "disconnected" }))
+    expect(text()).toContain("Reconnecting…")
+    expect(text()).not.toContain("Listening")
+    act(() => useTranscriptStore.setState({ connectionStatus: "error" }))
+    expect(text()).toContain("Reconnecting…")
+    act(() => useTranscriptStore.setState({ connectionStatus: "connected" }))
+    expect(text()).toContain("Listening")
+  })
+
   it("names what is on air, and what is held while the screens are blank", () => {
-    expect(host.textContent).toContain("Off air")
+    expect(text()).toContain("Off air")
     act(() => useBroadcastStore.setState({ program: verse("John 3:16") }))
-    expect(host.textContent).toContain("On airJohn 3:16")
+    expect(text()).toContain("On airJohn 3:16")
     act(() => useBroadcastStore.setState({ program: null, preBlackProgram: verse("John 3:16") }))
-    expect(host.textContent).toContain("Screens blank")
-    expect(host.textContent).toMatch(/John 3:16\s+is held/)
+    expect(text()).toContain("Screens blank")
+    expect(text()).toMatch(/John 3:16\s+is held/)
   })
 
   it("opens the heard card and acts on the item on screen", () => {
     const show = vi.fn()
-    const preview = vi.fn()
     act(() => {
-      island.hear({
-        key: "a",
-        seq: 1,
-        kind: "verse",
-        title: "John 3:16",
-        text: "For God so loved",
-        preview: vi.fn(),
-        show: vi.fn(),
-      })
-      island.hear({
-        key: "b",
-        seq: 2,
-        kind: "verse",
-        title: "Romans 8:28",
-        tag: "KJV",
-        text: "All things work together",
-        preview,
-        show,
-      })
+      island.hear(item("a", 1, { title: "John 3:16", text: "For God so loved", tag: "KJV", show }))
+      island.hear(item("b", 2, { title: "Romans 8:28", text: "All things work together" }))
     })
 
-    const card = host.querySelector('[role="group"]')!
-    expect(card.getAttribute("aria-label")).toBe("Heard Romans 8:28")
-    expect(card.textContent).toContain("Heard · 1 of 2")
-    expect(card.textContent).toContain("KJV")
-    expect(card.textContent).toContain("Hides in 20 s")
+    // The newer verse only raises the count. John 3:16 stays on screen.
+    expect(card()!.getAttribute("aria-label")).toBe("Heard John 3:16")
+    expect(card()!.textContent).toContain("Heard · 2 of 2")
+    expect(card()!.textContent).toContain("KJV")
+    expect(card()!.textContent).toContain("Hides in 20 s")
 
+    // A press right after the card changed is ignored.
+    act(() => button("Show")!.click())
+    expect(show).not.toHaveBeenCalled()
+    settle()
     act(() => button("Show")!.click())
     expect(show).toHaveBeenCalledOnce()
-    expect(host.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("Heard John 3:16")
-    expect(host.textContent).toContain("Heard just now")
+    expect(card()?.getAttribute("aria-label")).toBe("Heard Romans 8:28")
+    expect(text()).toContain("Heard just now")
 
     act(() => button("Not now")!.click())
-    expect(host.querySelector('[role="group"]')).toBeNull()
+    expect(card()).toBeNull()
   })
 
   it("pages between heard items and marks unsure ones as Maybe", () => {
-    const item = (key: string, seq: number, maybe: boolean) => ({
-      key,
-      seq,
-      kind: "song" as const,
-      title: key,
-      text: "",
-      maybe,
-      preview: vi.fn(),
-      show: vi.fn(),
-    })
     act(() => {
-      island.hear(item("Hymn 250", 1, false))
-      island.hear(item("Amazing Grace", 2, true))
+      island.hear(item("Hymn 250", 1, { kind: "song" }))
+      island.hear(item("Amazing Grace", 2, { kind: "song", maybe: true }))
     })
-    const label = () => host.querySelector('[role="group"]')?.getAttribute("aria-label")
+    const label = () => card()?.getAttribute("aria-label")
     const pager = (name: string) =>
-      host.querySelector(`[aria-label="${name}"]`) as HTMLButtonElement
+      page().querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!
 
-    expect(label()).toBe("Maybe Amazing Grace")
-    expect(pager("Newer").disabled).toBe(true)
-    act(() => pager("Older").click())
     expect(label()).toBe("Heard Hymn 250")
-    expect(host.textContent).toContain("Heard · 2 of 2")
-    expect(pager("Older").disabled).toBe(true)
+    expect(pager("Older").getAttribute("aria-disabled")).toBe("true")
+    act(() => pager("Newer").click())
+    expect(label()).toBe("Maybe Amazing Grace")
+    expect(text()).toContain("Maybe · 1 of 2")
   })
 
-  it("shows an error notice as an alert until it is dismissed", () => {
-    act(() => island.notify({ tone: "error", title: "Could not save", detail: "Disk full" }))
-    const alert = host.querySelector('[role="alert"]')!
-    expect(alert.textContent).toContain("Could not save")
-    expect(alert.textContent).toContain("Disk full")
-    act(() => (host.querySelector('[aria-label="Dismiss"]') as HTMLButtonElement).click())
-    expect(host.querySelector('[role="alert"]')).toBeNull()
+  it("keeps a pager button at its end focusable, so Enter on it can't fall through to Take", () => {
+    act(() => {
+      island.hear(item("John 3:16", 1))
+      island.hear(item("Romans 8:28", 2))
+    })
+    const newer = page().querySelector<HTMLButtonElement>('[aria-label="Newer"]')!
+    newer.focus()
+    act(() => newer.click())
+    expect(newer.getAttribute("aria-disabled")).toBe("true")
+    expect(newer.disabled).toBe(false)
+    expect(document.activeElement).toBe(newer)
+    // Pressing it again at its end does nothing.
+    act(() => newer.click())
+    expect(card()?.getAttribute("aria-label")).toBe("Heard Romans 8:28")
   })
+
+  it("keeps focus in the island when a card closes under it, and swallows the next Enter", async () => {
+    const stop = startKeymap()
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    try {
+      act(() => island.hear(item("John 3:16", 1)))
+      const notNow = button("Not now")!
+      // Tab sets the keymap's mark before focus moves, as in the app.
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+      notNow.focus()
+      const enter = () =>
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+        )
+
+      // The button gets this Enter. Its card closes and focus would drop to the page.
+      enter()
+      act(() => notNow.click())
+      await flush()
+      expect(card()).toBeNull()
+      const home = document.activeElement as HTMLElement
+      expect(home).not.toBe(document.body)
+      expect(page().querySelector('[data-slot="island"]')!.contains(home)).toBe(true)
+
+      enter()
+      expect(take).not.toHaveBeenCalled()
+      enter()
+      expect(take).toHaveBeenCalledOnce()
+    } finally {
+      stop()
+    }
+  })
+
+  it("puts only the first hit on air while Enter is held on Show", async () => {
+    const stop = startKeymap()
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    try {
+      const first = item("John 3:16", 1)
+      const second = item("Romans 8:28", 2)
+      act(() => {
+        island.hear(first)
+        island.hear(second)
+      })
+      settle()
+      // Tab to Show, as in the app.
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+      const show = button("Show")!
+      show.focus()
+
+      // A native button clicks on each Enter keydown nothing prevented.
+      const enter = (repeat: boolean) => {
+        const e = new KeyboardEvent("keydown", {
+          key: "Enter",
+          repeat,
+          bubbles: true,
+          cancelable: true,
+        })
+        document.activeElement!.dispatchEvent(e)
+        if (!e.defaultPrevented) act(() => (document.activeElement as HTMLElement).click())
+      }
+
+      enter(false)
+      expect(first.show).toHaveBeenCalledOnce()
+      expect(card()?.getAttribute("aria-label")).toBe("Heard Romans 8:28")
+      // Show still has focus, and the key is still down.
+      expect(document.activeElement).toBe(show)
+      for (let i = 0; i < 30; i++) {
+        vi.setSystemTime(Date.now() + 33)
+        enter(true)
+      }
+      await flush()
+      expect(second.show).not.toHaveBeenCalled()
+      expect(take).not.toHaveBeenCalled()
+
+      // A fresh press after the key came up still works.
+      enter(false)
+      expect(second.show).toHaveBeenCalledOnce()
+    } finally {
+      stop()
+    }
+  })
+
+  it("doesn't put the next verse on air when Space is held on Show while the card moves on", async () => {
+    // The card's own timers run here, so the first verse can run out.
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    const stop = startKeymap()
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    try {
+      const first = item("John 3:16", 1)
+      const second = item("Romans 8:28", 2)
+      act(() => island.hear(first))
+      act(() => vi.advanceTimersByTime(1000))
+      act(() => island.hear(second))
+      expect(card()?.getAttribute("aria-label")).toBe("Heard John 3:16")
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+      const show = button("Show")!
+      show.focus()
+
+      // A native button clicks when Space comes up, if nothing prevented it.
+      const space = (type: "keydown" | "keyup", repeat = false) => {
+        const e = new KeyboardEvent(type, {
+          key: " ",
+          code: "Space",
+          repeat,
+          bubbles: true,
+          cancelable: true,
+        })
+        document.activeElement!.dispatchEvent(e)
+        if (type === "keyup" && !e.defaultPrevented) {
+          act(() => (document.activeElement as HTMLElement).click())
+        }
+      }
+
+      space("keydown")
+      // The first verse runs out under the held key, and the second takes its place.
+      act(() => vi.advanceTimersByTime(HEARD_MS - 1000))
+      expect(card()?.getAttribute("aria-label")).toBe("Heard Romans 8:28")
+      for (let i = 0; i < 20; i++) {
+        act(() => vi.advanceTimersByTime(33))
+        space("keydown", true)
+      }
+      expect(document.activeElement).toBe(show)
+      space("keyup")
+      await flush()
+      expect(first.show).not.toHaveBeenCalled()
+      expect(second.show).not.toHaveBeenCalled()
+      expect(take).not.toHaveBeenCalled()
+
+      // The next press is for the verse on screen, and shows it.
+      space("keydown")
+      space("keyup")
+      expect(second.show).toHaveBeenCalledOnce()
+    } finally {
+      stop()
+    }
+  })
+
+  it("doesn't show a pointer press when the card moved on before it lifted", () => {
+    const first = item("John 3:16", 1)
+    const second = item("Romans 8:28", 2)
+    act(() => {
+      island.hear(first)
+      island.hear(second)
+    })
+    settle()
+    const show = button("Show")!
+    act(() => show.dispatchEvent(new Event("pointerdown", { bubbles: true })))
+    // The pager moves to the newer verse before the pointer lifts.
+    act(() => island.turn(-1))
+    expect(card()?.getAttribute("aria-label")).toBe("Heard Romans 8:28")
+    settle()
+    // The click follows the lift in the same task.
+    window.dispatchEvent(new Event("pointerup"))
+    act(() => show.click())
+    expect(first.show).not.toHaveBeenCalled()
+    expect(second.show).not.toHaveBeenCalled()
+
+    // A fresh click is for the verse on screen.
+    act(() => show.click())
+    expect(second.show).toHaveBeenCalledOnce()
+  })
+
+  it("doesn't show a touch press whose click comes a task after it lifted", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    const first = item("John 3:16", 1)
+    const second = item("Romans 8:28", 2)
+    act(() => {
+      island.hear(first)
+      island.hear(second)
+    })
+    settle()
+    const show = button("Show")!
+    act(() => show.dispatchEvent(new Event("pointerdown", { bubbles: true })))
+    act(() => island.turn(-1))
+    settle()
+    window.dispatchEvent(new Event("pointerup"))
+    // On touch the click comes a task or more after the lift.
+    act(() => vi.advanceTimersByTime(50))
+    act(() => show.click())
+    expect(first.show).not.toHaveBeenCalled()
+    expect(second.show).not.toHaveBeenCalled()
+
+    // A touch that never clicks lets go of its mark after the grace time.
+    act(() => island.turn(1))
+    act(() => show.dispatchEvent(new Event("pointerdown", { bubbles: true })))
+    act(() => island.turn(-1))
+    window.dispatchEvent(new Event("pointerup"))
+    act(() => vi.advanceTimersByTime(500))
+    settle()
+    act(() => show.click())
+    expect(second.show).toHaveBeenCalledOnce()
+    expect(first.show).not.toHaveBeenCalled()
+  })
+
+  it("acts on a click with no press of its own after Shift+Enter moved the card on", () => {
+    const stop = startKeymap()
+    try {
+      const first = item("John 3:16", 1)
+      const second = item("Romans 8:28", 2)
+      act(() => {
+        island.hear(first)
+        island.hear(second)
+      })
+      settle()
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+      const show = button("Show")!
+      show.focus()
+      const shiftEnter = (type: "keydown" | "keyup") =>
+        act(() =>
+          show.dispatchEvent(
+            new KeyboardEvent(type, {
+              key: "Enter",
+              code: "Enter",
+              shiftKey: true,
+              bubbles: true,
+              cancelable: true,
+            }),
+          ),
+        )
+
+      // The keymap takes Shift+Enter for Show, so the button never clicks.
+      shiftEnter("keydown")
+      expect(first.show).toHaveBeenCalledOnce()
+      expect(card()?.getAttribute("aria-label")).toBe("Heard Romans 8:28")
+      shiftEnter("keyup")
+      settle()
+      // A screen reader's default action clicks with no keydown or pointerdown.
+      act(() => show.click())
+      expect(second.show).toHaveBeenCalledOnce()
+    } finally {
+      stop()
+    }
+  })
+
+  it("acts on a later click after the keymap took a press as Take and the card moved on", async () => {
+    const stop = startKeymap()
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    try {
+      const first = item("John 3:16", 1)
+      const second = item("Romans 8:28", 2)
+      act(() => {
+        island.hear(first)
+        island.hear(second)
+      })
+      settle()
+      // Focus from a click, not Tab, so Enter is Take and the button never clicks.
+      const preview = button("Preview")!
+      preview.focus()
+      const enter = (type: "keydown" | "keyup") =>
+        preview.dispatchEvent(
+          new KeyboardEvent(type, { key: "Enter", code: "Enter", bubbles: true, cancelable: true }),
+        )
+      enter("keydown")
+      expect(take).toHaveBeenCalledOnce()
+      act(() => island.turn(-1))
+      expect(card()?.getAttribute("aria-label")).toBe("Heard Romans 8:28")
+      enter("keyup")
+      await act(() => new Promise((done) => setTimeout(done)))
+
+      act(() => preview.click())
+      expect(second.preview).toHaveBeenCalledOnce()
+      expect(first.preview).not.toHaveBeenCalled()
+    } finally {
+      stop()
+    }
+  })
+
+  it("waits out the Show guard after a dialog closes on a verse that changed under it", async () => {
+    const stop = startKeymap()
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    try {
+      act(() => island.hear(item("John 3:16", 1, { tag: "KJV", text: "For God so loved" })))
+      settle()
+      const dialog = openDialog()
+      await flush()
+      expect(island.get().hidesAt).toBeGreaterThan(0)
+      // A newer lookup swaps the verse for the new translation behind the dialog.
+      const niv = item("John 3:16", 2, { tag: "NIV", text: "For God so loved the world" })
+      act(() => island.hear(niv))
+      vi.setSystemTime(Date.now() + 5000)
+      dialog.close()
+      await flush()
+      expect(card()?.textContent).toContain("NIV")
+
+      const shiftEnter = () =>
+        act(() =>
+          document.body.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "Enter",
+              shiftKey: true,
+              bubbles: true,
+              cancelable: true,
+            }),
+          ),
+        )
+      shiftEnter()
+      expect(niv.show).not.toHaveBeenCalled()
+      settle()
+      shiftEnter()
+      expect(niv.show).toHaveBeenCalledOnce()
+      expect(take).not.toHaveBeenCalled()
+    } finally {
+      stop()
+    }
+  })
+
+  it("shows the heard card under an open mic problem, so its time never runs out unseen", () => {
+    act(() => {
+      island.setProblem({ title: "Hark can't hear the sermon", detail: "Nothing heard." })
+      island.hear(item("John 3:16", 1))
+    })
+    expect(text()).toContain("Hark can't hear the sermon")
+    expect(card()?.getAttribute("aria-label")).toBe("Heard John 3:16")
+  })
+
+  it("tells screen readers what was heard in one status line that is always there", () => {
+    const status = page().querySelector('[data-slot="island"] [role="status"]')!
+    expect(status.textContent).toBe("")
+    act(() => island.hear(item("John 3:16", 1)))
+    expect(page().querySelector('[data-slot="island"] [role="status"]')).toBe(status)
+    expect(status.textContent).toBe("Heard John 3:16")
+  })
+
+  it("reads warnings and errors out once, from a line a dialog doesn't hide", () => {
+    const alert = page().querySelector('[data-slot="island"] [role="alert"]')!
+    // Radix dialogs hide the rest of the page from screen readers, except
+    // elements that carry aria-live themselves.
+    expect(alert.getAttribute("aria-live")).toBe("assertive")
+    expect(page().querySelector('[role="status"]')!.getAttribute("aria-live")).toBe("polite")
+    act(() => island.notify({ tone: "error", title: "Could not save", detail: "Disk full" }))
+    expect(alert.textContent).toBe("Could not save. Disk full")
+    expect(alerts().filter((a) => a === "Could not save. Disk full")).toHaveLength(1)
+  })
+
+  /** The words on each of the island's alert lines. */
+  const alerts = () =>
+    [...page().querySelectorAll('[data-slot="island"] [role="alert"]')].map((a) => a.textContent)
+
+  it("reads a lost mic out once, and keeps it there when a notice lands in the same turn", () => {
+    act(() => {
+      island.setProblem({ title: "Hark can't hear the sermon", detail: "Nothing heard." })
+      island.notify({ tone: "info", title: "Saved" })
+      island.notify({ tone: "busy", title: "Importing" })
+    })
+    expect(text()).toContain("Hark can't hear the sermon")
+    expect(alerts().filter((a) => a === "Hark can't hear the sermon. Nothing heard.")).toHaveLength(
+      1,
+    )
+    expect(page().querySelectorAll('[role="alert"]')).toHaveLength(2)
+  })
+
+  it("reads the mic coming back once, even with a notice in the same turn", () => {
+    act(() => island.setProblem({ title: "Hark can't hear the sermon", detail: "Nothing heard." }))
+    act(() => {
+      island.fixProblem("Mic is back")
+      island.notify({ tone: "info", title: "Saved" })
+    })
+    expect(text()).not.toContain("Hark can't hear the sermon")
+    expect(alerts()).toContain("Mic is back")
+    const status = page().querySelector('[data-slot="island"] [role="status"]')!
+    expect(status.textContent).toBe("Saved")
+  })
+
+  it("drains the countdown bar from the time left, even after the card mounts again", () => {
+    act(() => island.hear(item("John 3:16", 1)))
+    const bar = () => page().querySelector<HTMLElement>('[data-slot="island"] .bg-hear')!
+    expect(bar().style.animation).toContain(`hark-countdown ${HEARD_MS}ms linear 0ms`)
+    expect(bar().className).not.toContain("motion-reduce")
+
+    vi.setSystemTime(Date.now() + 5000)
+    unmount()
+    mount()
+    expect(bar().style.animation).toContain(`hark-countdown ${HEARD_MS}ms linear -5000ms`)
+    expect(text()).toContain("Hides in 15 s")
+  })
+
+  it("shows errors in full until each one is dismissed", () => {
+    const long = "The speech provider closed the connection. ".repeat(4).trim()
+    act(() => {
+      island.notify({ tone: "error", title: "Could not save", detail: "Disk full" })
+      island.notify({ tone: "error", title: "Speech provider down", detail: long })
+      island.notify({ tone: "info", title: "Saved" })
+    })
+    const alerts = () => [...page().querySelectorAll('[data-slot="notice"]')]
+    expect(alerts().map((a) => a.textContent)).toEqual([
+      `Speech provider down${long}`,
+      "Could not saveDisk full",
+      "Saved",
+    ])
+    // Nothing is cut down to fit the row.
+    const cut = [...page().querySelectorAll(".truncate")].map((el) => el.textContent)
+    expect(cut.join()).not.toContain("Speech provider")
+
+    act(() => alerts()[0]!.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]')!.click())
+    expect(alerts().map((a) => a.textContent)).toEqual(["Could not saveDisk full", "Saved"])
+  })
+
+  it("sits on the body before the app, under a dialog's dim", () => {
+    const section = page().querySelector('[data-slot="island"]')!
+    const portal = section.parentElement!
+    expect(portal.parentElement).toBe(document.body)
+    // First in tab and reading order, as it is first on screen.
+    expect(portal.compareDocumentPosition(host) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // One way to show notices over a dialog: its own slot. The island stays under the dim.
+    expect(section.className).not.toContain("modal-open:")
+  })
+
+  it("shows notices in a row of an open dialog, where Tab reaches them, and reads them out once", () => {
+    act(() => island.notify({ tone: "error", title: "Could not start transcription" }))
+    const dialog = openDialog()
+    try {
+      const content = page().querySelector('[data-slot="dialog-content"]')!
+      const slot = content.querySelector<HTMLElement>('[data-slot="dialog-notices"]')!
+      expect(slot.textContent).toContain("Could not start transcription")
+      expect(slot.hidden).toBe(false)
+      // A row of its own after the content, so it covers none of it.
+      expect(slot.className).not.toMatch(/(^|\s)(absolute|sticky|fixed)(\s|$)/)
+      expect(content.querySelector("h2")!.compareDocumentPosition(slot)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      )
+      // Its buttons are in the dialog, inside the focus trap.
+      const dismiss = slot.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]')!
+      expect(dismiss.className).not.toContain("hidden")
+      // Only the island's alert lines speak, and the error is on one of them.
+      expect(slot.querySelector("[aria-live],[role=alert],[role=status]")).toBeNull()
+      const lines = [...page().querySelectorAll('[role="alert"]')]
+      expect(lines.every((a) => a.closest('[data-slot="island"]'))).toBe(true)
+      expect(lines.filter((a) => a.textContent === "Could not start transcription")).toHaveLength(1)
+
+      act(() => dismiss.click())
+      expect(content.querySelector('[data-slot="dialog-notices"]')).toBeNull()
+    } finally {
+      dialog.close()
+    }
+  })
+
+  it("shows the notices in the top dialog only, and dims a dialog under another", async () => {
+    act(() => island.notify({ tone: "info", title: "Imported" }))
+    const under = openDialog("Manage hymnals")
+    let over: { close(): void } | null = openDialog("Delete hymnal")
+    try {
+      await flush()
+      const slots = [...page().querySelectorAll<HTMLElement>('[data-slot="dialog-notices"]')]
+      expect(slots).toHaveLength(2)
+      expect(slots.map((s) => s.hidden)).toEqual([true, false])
+      // The top dialog's dim is on the same layer as the dialog under it and
+      // comes later on the body, so it covers it.
+      const overlays = [...page().querySelectorAll('[data-slot="dialog-overlay"]')]
+      const contents = [...page().querySelectorAll('[data-slot="dialog-content"]')]
+      expect(z(overlays[1]!)).toBeGreaterThanOrEqual(z(contents[0]!))
+
+      over.close()
+      over = null
+      await flush()
+      expect(slots[0]!.hidden).toBe(false)
+    } finally {
+      over?.close()
+      under.close()
+    }
+  })
+
+  it("stops the heard card's time while a dialog covers it", async () => {
+    act(() => island.hear(item("John 3:16", 1)))
+    const dialog = document.createElement("div")
+    dialog.setAttribute("role", "dialog")
+    dialog.dataset.state = "open"
+    await act(async () => {
+      document.body.appendChild(dialog)
+    })
+    vi.setSystemTime(Date.now() + 60_000)
+    await act(async () => dialog.remove())
+
+    expect(island.get().heard).toHaveLength(1)
+    expect(island.get().hidesAt).toBe(Date.now() + HEARD_MS)
+  })
+
+  it.each([
+    [" on Esc", "esc"],
+    [" on Esc after a click inside it", "click"],
+    [" on a click on its backdrop", "backdrop"],
+    [" on Esc after the mic list in it was clicked away", "list"],
+  ] as const)(
+    "gives Enter back to Fix mic when the Settings it opened from the keyboard closes%s",
+    async (_, mode) => {
+      const stop = startKeymap()
+      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      // Settings measures the window and its meters. jsdom has neither.
+      vi.stubGlobal("matchMedia", () => ({
+        matches: false,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }))
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
+      )
+      vi.mocked(invoke).mockImplementation(async (cmd) => (cmd === "get_audio_devices" ? [] : null))
+      const settingsHost = document.body.appendChild(document.createElement("div"))
+      const settingsRoot = createRoot(settingsHost)
+      try {
+        act(() => settingsRoot.render(<SettingsDialog />))
+        act(() =>
+          island.setProblem({
+            title: "Hark can't hear the sermon",
+            detail: "Nothing heard.",
+            action: { label: "Fix mic", run: () => openSettings("audio") },
+          }),
+        )
+        const fix = button("Fix mic")!
+        const enter = () => {
+          const e = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+          document.activeElement!.dispatchEvent(e)
+          return e
+        }
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+        fix.focus()
+
+        // The webview presses the button for an Enter the keymap lets through.
+        expect(enter().defaultPrevented).toBe(false)
+        await act(async () => fix.click())
+        await flush()
+        const dialog = page().querySelector('[role="dialog"]')!
+        expect(dialog.contains(document.activeElement)).toBe(true)
+        // Radix starts watching for presses outside the dialog a tick after it opens.
+        await tick()
+        if (mode === "click") {
+          const speech = [...dialog.querySelectorAll<HTMLElement>("button")].find(
+            (b) => b.textContent?.trim() === "Speech to text",
+          )!
+          speech.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }))
+          speech.focus()
+          await act(async () => speech.click())
+          await flush()
+        }
+        if (mode === "list") {
+          // The list scrolls to its picked item and checks pointer capture. jsdom has neither.
+          Element.prototype.scrollIntoView = () => {}
+          Element.prototype.hasPointerCapture = () => false
+          // The operator tabs to the mic list and opens it with Enter.
+          const mic = dialog.querySelector<HTMLElement>('[role="combobox"]')!
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+          mic.focus()
+          await act(async () => {
+            mic.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+            )
+          })
+          await tick()
+          expect(page().querySelector('[role="listbox"]')).not.toBeNull()
+          // A click beside the list: with the list open only the backdrop
+          // takes presses, so that is where it lands, as in Chrome.
+          await pressBackdrop()
+          await tick()
+          expect(page().querySelector('[role="listbox"]')).toBeNull()
+          expect(document.activeElement).toBe(mic)
+        }
+
+        if (mode === "backdrop") {
+          await pressBackdrop()
+        } else {
+          await act(async () => {
+            document.activeElement!.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+            )
+          })
+        }
+        await flush()
+        await tick()
+        expect(page().querySelector('[role="dialog"]')).toBeNull()
+        expect(document.activeElement).toBe(button("Fix mic"))
+
+        // Enter presses Fix mic again rather than taking Preview.
+        expect(enter().defaultPrevented).toBe(false)
+        expect(take).not.toHaveBeenCalled()
+      } finally {
+        act(() => settingsRoot.unmount())
+        settingsHost.remove()
+        vi.unstubAllGlobals()
+        delete (Element.prototype as Partial<Element>).scrollIntoView
+        delete (Element.prototype as Partial<Element>).hasPointerCapture
+        stop()
+      }
+    },
+  )
+
+  it.each([
+    [" on Esc", "esc"],
+    [" on Esc after a click inside Settings", "click"],
+    [" on a click on the close button Tab reached", "close"],
+  ] as const)(
+    "gives Enter to the Settings gear when Fix mic left while its Settings was open, closed%s",
+    async (_, mode) => {
+      const stop = startKeymap()
+      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      // Settings measures the window and its meters. jsdom has neither.
+      vi.stubGlobal("matchMedia", () => ({
+        matches: false,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }))
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
+      )
+      vi.mocked(invoke).mockImplementation(async (cmd) => (cmd === "get_audio_devices" ? [] : null))
+      const settingsHost = document.body.appendChild(document.createElement("div"))
+      const settingsRoot = createRoot(settingsHost)
+      try {
+        // The top bar's gear opens Settings. It is not mounted here.
+        act(() =>
+          settingsRoot.render(
+            <>
+              <button aria-label="Settings" data-settings-gear onClick={() => openSettings()} />
+              <SettingsDialog />
+            </>,
+          ),
+        )
+        act(() =>
+          island.setProblem({
+            title: "Hark can't hear the sermon",
+            detail: "Nothing heard.",
+            action: { label: "Fix mic", run: () => openSettings("audio") },
+          }),
+        )
+        const fix = button("Fix mic")!
+        const enter = () => {
+          const e = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+          document.activeElement!.dispatchEvent(e)
+          return e
+        }
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+        fix.focus()
+        expect(enter().defaultPrevented).toBe(false)
+        await act(async () => fix.click())
+        await flush()
+        expect(page().querySelector('[role="dialog"]')!.contains(document.activeElement)).toBe(true)
+
+        if (mode === "click") {
+          // The operator picks Speech Recognition with the mouse.
+          const speech = [...page().querySelectorAll<HTMLElement>('[role="dialog"] button')].find(
+            (b) => b.textContent?.trim() === "Speech to text",
+          )!
+          speech.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }))
+          speech.focus()
+          await act(async () => speech.click())
+          await flush()
+        }
+
+        // The mic comes back while Settings is open, so Fix mic leaves the page.
+        act(() => island.fixProblem("Mic is back"))
+        expect(button("Fix mic")).toBeUndefined()
+
+        if (mode === "close") {
+          // The operator tabs to the close button, then clicks it. It already
+          // has focus, so the press moves none.
+          const close = button("Close")!
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+          close.focus()
+          close.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }))
+          await act(async () => close.click())
+        } else {
+          await act(async () => {
+            document.activeElement!.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+            )
+          })
+        }
+        await flush()
+        await tick()
+        expect(page().querySelector('[role="dialog"]')).toBeNull()
+        expect(document.activeElement).toBe(button("Settings"))
+
+        // Enter presses the gear the keyboard landed on rather than taking Preview.
+        expect(enter().defaultPrevented).toBe(false)
+        expect(take).not.toHaveBeenCalled()
+      } finally {
+        act(() => settingsRoot.unmount())
+        settingsHost.remove()
+        vi.unstubAllGlobals()
+        stop()
+      }
+    },
+  )
 
   it("opens a mic problem with its fix, and hides it down to the status row", () => {
     const fix = vi.fn()
@@ -165,14 +1016,20 @@ describe("Island", () => {
         action: { label: "Fix mic", run: fix },
       }),
     )
-    expect(host.textContent).toContain("Mic disconnected")
+    expect(text()).toContain("Mic disconnected")
     act(() => button("Fix mic")!.click())
     expect(fix).toHaveBeenCalledOnce()
 
+    // What is on screen, without the screen reader lines.
+    const seen = () => {
+      const copy = page().cloneNode(true) as HTMLElement
+      for (const line of copy.querySelectorAll(".sr-only")) line.remove()
+      return copy.textContent ?? ""
+    }
     act(() => button("Hide")!.click())
-    expect(host.textContent).not.toContain("Hark can't hear the sermon")
+    expect(seen()).not.toContain("Hark can't hear the sermon")
     act(() => button("Details")!.click())
-    expect(host.textContent).toContain("Hark can't hear the sermon")
+    expect(seen()).toContain("Hark can't hear the sermon")
   })
 
   describe("with the keyboard", () => {
@@ -187,6 +1044,8 @@ describe("Island", () => {
       take.mockRestore()
     })
 
+    // The island keeps focus on its own frame, which the page never tabs to.
+    const home = () => page().querySelector('[data-slot="island"] [tabindex="-1"]')
     const key = (el: Element, init: KeyboardEventInit) =>
       el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }))
     /** Tab to `el` and press Space, as the webview does: keydown, then click. */
@@ -198,7 +1057,7 @@ describe("Island", () => {
     }
     const space = () => key(document.activeElement ?? document.body, { code: "Space", key: " " })
 
-    it("keeps focus and Space in the island after Undo, with no timer piece to take it", () => {
+    it("keeps focus and Space in the island after Undo, with no timer piece to take it", async () => {
       vi.useFakeTimers({ now: 0 })
       const stopLoop = startSermonLoop()
       const sermonOn = (on: boolean) =>
@@ -219,7 +1078,8 @@ describe("Island", () => {
 
         tabAndPress(button("Undo")!)
         expect(button("Undo")).toBeUndefined()
-        expect(document.activeElement).toBe(host.querySelector("[data-slot=island]"))
+        await flush()
+        expect(document.activeElement).toBe(home())
         space()
         expect(take).not.toHaveBeenCalled()
       } finally {
@@ -242,14 +1102,15 @@ describe("Island", () => {
         ms: 20_000,
       })
 
-    it("keeps focus and Space in the island when a notice it was on runs out", () => {
+    it("keeps focus and Space in the island when a notice it was on runs out", async () => {
       vi.useFakeTimers()
       try {
         act(() => void offer())
         tabTo(button("Save")!)
         act(() => vi.advanceTimersByTime(20_000))
         expect(button("Save")).toBeUndefined()
-        expect(document.activeElement).toBe(host.querySelector("[data-slot=island]"))
+        await flush()
+        expect(document.activeElement).toBe(home())
         space()
         expect(take).not.toHaveBeenCalled()
       } finally {
@@ -257,28 +1118,30 @@ describe("Island", () => {
       }
     })
 
-    it("moves focus to the island when a newer notice replaces the one it was on", () => {
+    it("moves focus to the island when a newer notice replaces the one it was on", async () => {
       act(() => void offer())
       tabTo(button("Save")!)
       act(() => void island.notify({ tone: "info", title: "Settings saved" }))
-      expect(host.textContent).toContain("Settings saved")
-      expect(document.activeElement).toBe(host.querySelector("[data-slot=island]"))
+      expect(page().textContent).toContain("Settings saved")
+      await flush()
+      expect(document.activeElement).toBe(home())
       space()
       expect(take).not.toHaveBeenCalled()
     })
 
-    it("keeps focus and Space in the island after Dismiss", () => {
+    it("keeps focus and Space in the island after Dismiss", async () => {
       act(() => void island.notify({ tone: "info", title: "Saved" }))
-      tabAndPress(host.querySelector<HTMLElement>("[aria-label=Dismiss]")!)
-      expect(host.textContent).not.toContain("Saved")
-      expect(document.activeElement).toBe(host.querySelector("[data-slot=island]"))
+      tabAndPress(button("Dismiss")!)
+      expect(page().textContent).not.toContain("Saved")
+      await flush()
+      expect(document.activeElement).toBe(home())
       space()
       expect(take).not.toHaveBeenCalled()
     })
 
     it("still takes on Space after a notice button was clicked", () => {
       act(() => void island.notify({ tone: "info", title: "Saved" }))
-      const dismiss = host.querySelector<HTMLElement>("[aria-label=Dismiss]")!
+      const dismiss = button("Dismiss")!
       dismiss.dispatchEvent(new Event("pointerdown", { bubbles: true }))
       act(() => dismiss.focus())
       act(() => dismiss.click())

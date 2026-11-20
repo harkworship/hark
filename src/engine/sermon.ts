@@ -19,6 +19,7 @@ import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
+import { serviceRestart } from "./mic"
 import { notify } from "./notify"
 import { followSermon, type Hearing } from "./sermon-timer"
 import { transcription } from "./transcription"
@@ -44,8 +45,30 @@ let inFlight: number | null = null
 let skipOnFail: readonly [number, number] | null = null
 /** The sermon the rolling loop last asked for the OpenRouter key in. */
 let askedForKey: number | null = null
-/** The transcription session the Sermon toggle started, so turning it off stops only that one. */
+/**
+ * The transcription the Sermon toggle started, so turning it off stops only
+ * that one, even after a mic change moved it to a new session.
+ */
 let owned: number | null = null
+
+/**
+ * Sermon is going back off because its start never listened, not because the
+ * operator turned it off. The click had no effect, so the sermon before it is
+ * as it was: nothing began, so nothing ended, and Sermon off does not count
+ * as going off after that sermon's stop.
+ */
+let refusedOff = false
+
+/** Sermon goes back off, since its start did not listen, so the next click tries again. */
+function refuse(): void {
+  owned = null
+  refusedOff = true
+  try {
+    useSermonSummaryStore.getState().setEnabled(false)
+  } finally {
+    refusedOff = false
+  }
+}
 
 /**
  * A sermon that has stopped, so its summary can still be saved after a new
@@ -248,21 +271,37 @@ export const sermon = {
   /** One click listens, transcribes and summarizes. */
   toggle(): void {
     const { enabled, setEnabled } = useSermonSummaryStore.getState()
-    const { isTranscribing, connectionStatus } = useTranscriptStore.getState()
+    const listening = transcription.listening()
+    const restart = serviceRestart()
     if (!enabled) {
-      setEnabled(true)
-      // A start already on its way belongs to whoever began it.
-      if (!isTranscribing && connectionStatus !== "connecting") {
-        void transcription.start()
-        owned = transcription.session()
+      // A failed stop may have left the mic on, so nothing starts until a stop goes through.
+      if (transcription.unconfirmed()) {
+        transcription.stopFailed()
+        return
       }
+      setEnabled(true)
+      // A start already on its way belongs to whoever began it, and so does
+      // the service a mic change is starting again. A mic change restarting
+      // Test mic may start nothing, so it does not count.
+      if (listening) return
+      const started = restart ?? transcription.start()
+      if (!restart) owned = transcription.origin()
+      // Sermon goes back off rather than stay on with nothing listening, so
+      // the next click tries again: when the backend refuses the start, or
+      // when a stop still out fails and the start never goes out.
+      void started.then((result) => {
+        if (result === "sent" || (result === "held" && !transcription.unconfirmed())) return
+        refuse()
+      })
       return
     }
     setEnabled(false)
-    // Stop the session Sermon started, even while it is still connecting, or
-    // the late start would leave the microphone on with Sermon off. Once that
+    // Stop the session Sermon started, even while it is still connecting or a
+    // mic change is starting it again, or the late start would leave the
+    // microphone on with Sermon off. A mic change keeps the origin. Once that
     // session has ended, any transcription running now was started by hand.
-    if (owned !== null && owned === transcription.session()) void transcription.stop()
+    const live = listening || restart !== null
+    if (live && owned !== null && owned === transcription.origin()) void transcription.stop()
     owned = null
   },
 
@@ -309,7 +348,7 @@ export const sermon = {
     const onAir =
       liveItem?.kind === "presentation" &&
       liveItem.presentationId === deck.id &&
-      programShows(useBroadcastStore.getState(), liveItem)
+      programShows(useBroadcastStore.getState(), liveItem, liveSlideIndex)
     scheduleActions.selectItem(
       item.id,
       onAir ? Math.min(liveSlideIndex, deck.slides.length - 1) : 0,
@@ -570,8 +609,9 @@ function beginSermon() {
  * speech is being transcribed for the service. The sermon timer is told
  * whether the service is really heard: connected, or carrying on after an
  * error once it had connected, with the mic not lost, and whether the
- * operator stopped it. A new sermon clears the old summary. Test mic in
- * Settings is not the service, so it does none of this.
+ * operator stopped it. A new sermon clears the old summary, but listening
+ * again after a mic change carries on the same sermon. Test mic in Settings
+ * is not the service, so it does none of this.
  */
 export function startSermonLoop(): () => void {
   let timer: ReturnType<typeof setInterval> | undefined
@@ -636,6 +676,25 @@ export function startSermonLoop(): () => void {
     endSermon(bySermon)
   }
   const offTranscript = useTranscriptStore.subscribe((s, prev) => {
+    // A start the backend turned down before it began, or a stop that failed,
+    // leaves nothing listening for the service, for example when a mic change
+    // starts it again. Sermon goes back off, as it does when its own start
+    // ends that way, so it does not stay pressed and the next click tries
+    // again. A provider that ends mid-service is not a refusal: Sermon stays
+    // on, as it does after a stop by hand, and carries on when listening starts.
+    const refused =
+      s.connectionStatus === "error" &&
+      prev.connectionStatus === "connecting" &&
+      !transcription.testOnly()
+    // A failed stop holds Sermon off until a stop goes through.
+    const stopFailed = s.stopError !== null
+    if ((refused || stopFailed) && !s.isTranscribing && useSermonSummaryStore.getState().enabled) {
+      if (refused) refuse()
+      else {
+        owned = null
+        useSermonSummaryStore.getState().setEnabled(false)
+      }
+    }
     const was = connected
     if (s.connectionStatus === "connected") connected = true
     else if (
@@ -664,7 +723,7 @@ export function startSermonLoop(): () => void {
       if (!s.enabled) end(true)
       else if (open) sermonOnWhileListening()
       else begin()
-    } else if (!s.enabled && !open && sermonOffAfterStop()) {
+    } else if (!s.enabled && !open && !refusedOff && sermonOffAfterStop()) {
       // A mic start before Sermon is back on does not carry it on.
       endedBySermon = true
     }

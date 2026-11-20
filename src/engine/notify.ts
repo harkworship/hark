@@ -12,7 +12,7 @@ export interface NotifyOptions {
   id?: string
   /** Optional action button. */
   action?: { label: string; run: () => void }
-  /** How long it stays up, when the usual time for its tone is too short. */
+  /** How long it stays up, when not the usual time for its tone. 0 keeps it up. */
   ms?: number
   /** Wait behind a message that has a button instead of replacing it. */
   wait?: boolean

@@ -28,9 +28,11 @@ const ON_ZERO: { value: CountdownState["onZero"]; label: string; hint: string }[
 export function CountdownDialog({
   open,
   onOpenChange,
+  onCloseAutoFocus,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  onCloseAutoFocus?: (e: Event) => void
 }) {
   const [minutes, setMinutes] = useState(5)
   const [message, setMessage] = useState("Service begins in")
@@ -54,7 +56,7 @@ export function CountdownDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-sm">
+      <DialogContent className="max-w-sm" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>Start countdown</DialogTitle>
           <DialogDescription>Put a pre-service countdown on the live output.</DialogDescription>
@@ -85,12 +87,13 @@ export function CountdownDialog({
                 <button
                   key={o.value}
                   title={o.hint}
+                  aria-pressed={onZero === o.value}
                   onClick={() => setOnZero(o.value)}
                   className={cn(
                     "rounded border px-2 py-1 text-[0.6875rem] font-medium transition-colors",
                     onZero === o.value
                       ? "border-sel-edge bg-sel text-sel-text"
-                      : "border-border text-muted-foreground hover:text-foreground",
+                      : "border-control-line text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {o.label}

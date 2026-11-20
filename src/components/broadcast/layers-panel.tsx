@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useBroadcastStore, selectedOverlayId } from "@/stores/broadcast-store"
 import type { ThemeOverlay } from "@/types/broadcast"
-import { cn } from "@/lib/utils"
+import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 
 function OverlayIcon({ o, className }: { o: ThemeOverlay; className?: string }) {
   if (o.type === "image") return <ImageIcon className={className} />
@@ -51,7 +51,7 @@ function OverlayRow({
       onClick={() => store().setSelectedElement({ overlayId: o.id })}
       className={cn(
         "group flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-xs transition-colors",
-        selected ? "bg-sel/10 ring-1 ring-sel-edge/50" : "hover:bg-muted/60",
+        selected ? "bg-sel/10 ring-1 ring-sel-edge/50" : "hover:bg-control-hover",
       )}
     >
       <OverlayIcon o={o} className="size-3.5 shrink-0 text-muted-foreground" />
@@ -59,7 +59,7 @@ function OverlayRow({
       <div
         className={cn(
           "flex items-center gap-0.5 transition-opacity",
-          selected ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+          selected ? "opacity-100" : REVEAL_IN_ROW,
         )}
       >
         <Button
@@ -122,7 +122,7 @@ function TextRow({
       onClick={onClick}
       className={cn(
         "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-xs transition-colors",
-        selected ? "bg-sel/10 ring-1 ring-sel-edge/50" : "hover:bg-muted/60",
+        selected ? "bg-sel/10 ring-1 ring-sel-edge/50" : "hover:bg-control-hover",
       )}
     >
       <Icon className="size-3.5 shrink-0 text-muted-foreground" />
@@ -173,7 +173,7 @@ export function LayersPanel() {
           {front.length > 0 ? (
             renderRows(front)
           ) : (
-            <p className="px-2 py-0.5 text-[0.625rem] text-muted-foreground/60">Nothing in front</p>
+            <p className="px-2 py-0.5 text-[0.625rem] text-text-dim">Nothing in front</p>
           )}
 
           <GroupLabel>Text</GroupLabel>
@@ -194,7 +194,7 @@ export function LayersPanel() {
           {behind.length > 0 ? (
             renderRows(behind)
           ) : (
-            <p className="px-2 py-0.5 text-[0.625rem] text-muted-foreground/60">Nothing behind</p>
+            <p className="px-2 py-0.5 text-[0.625rem] text-text-dim">Nothing behind</p>
           )}
         </div>
       </ScrollArea>

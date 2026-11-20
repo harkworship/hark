@@ -6,8 +6,8 @@ import { notify } from "./notify"
 import { on } from "./tauri"
 
 /**
- * Bumped by every show, hide and screen-hidden event, so a refresh reply that
- * was asked for before one of them cannot undo it.
+ * Bumped by every show, hide and screen-hidden event, so a refresh, show or
+ * hide reply that was asked for before one of them cannot undo it.
  */
 const changes: Record<Screen, number> = { live: 0, stage: 0 }
 
@@ -25,32 +25,47 @@ function isOpen(screen: Screen) {
   return screen === "live" ? s.outputOpen : s.stageOpen
 }
 
+/**
+ * Record a show or hide reply. If the window changed while the command ran,
+ * for example the window manager hid it, the reply is out of date, so ask the
+ * backend instead.
+ */
+function settle(screen: Screen, asked: number, open: boolean) {
+  if (asked === changes[screen]) setOpen(screen, open)
+  else refreshScreen(screen)
+}
+
 async function show(screen: Screen) {
   const s = useOutputStore.getState()
+  const asked = changes[screen]
   await invoke(commands[screen].show, {
     monitorIndex: screen === "live" ? s.monitorIndex : s.stageMonitorIndex,
   })
   // The window pulls state when it loads. Push once more so it is in sync
   // the moment it appears.
   if (screen === "live") useBroadcastStore.getState().syncProgramToOutput()
-  setOpen(screen, true)
+  settle(screen, asked, true)
 }
 
 async function hide(screen: Screen) {
+  const asked = changes[screen]
   await invoke(commands[screen].hide)
-  setOpen(screen, false)
+  settle(screen, asked, false)
+}
+
+function refreshScreen(screen: Screen) {
+  const asked = changes[screen]
+  void invoke<boolean>(commands[screen].isOpen)
+    .then((open) => {
+      if (asked === changes[screen]) apply(screen, open)
+    })
+    .catch(() => {})
 }
 
 /** Ask the backend which windows are showing. */
 function refresh() {
-  for (const screen of ["live", "stage"] as const) {
-    const asked = changes[screen]
-    void invoke<boolean>(commands[screen].isOpen)
-      .then((open) => {
-        if (asked === changes[screen]) apply(screen, open)
-      })
-      .catch(() => {})
-  }
+  refreshScreen("live")
+  refreshScreen("stage")
 }
 
 export const outputs = {

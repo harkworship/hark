@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import {
+  altKey,
   cleanLayout,
   COLS,
   fits,
@@ -155,10 +156,26 @@ describe("cleanLayout", () => {
 })
 
 describe("shortcutFor", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
   it("covers the first nine desks", () => {
-    expect(shortcutFor(0)).toBe("⌥1")
-    expect(shortcutFor(8)).toBe("⌥9")
+    vi.stubGlobal("navigator", { platform: "Win32" })
+    expect(shortcutFor(0)).toBe("Alt+1")
+    expect(shortcutFor(8)).toBe("Alt+9")
     expect(shortcutFor(9)).toBeNull()
     expect(shortcutFor(-1)).toBeNull()
+  })
+
+  it("writes the key the way the keyboard labels it", () => {
+    vi.stubGlobal("navigator", { platform: "MacIntel" })
+    expect(shortcutFor(0)).toBe("⌥1")
+    expect(altKey("E")).toBe("⌥E")
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" })
+    expect(altKey("E")).toBe("Alt+E")
+    // The newer client hint wins where a browser has it.
+    vi.stubGlobal("navigator", { platform: "", userAgentData: { platform: "macOS" } })
+    expect(altKey("E")).toBe("⌥E")
+    vi.stubGlobal("navigator", { platform: "MacIntel", userAgentData: { platform: "Windows" } })
+    expect(altKey("E")).toBe("Alt+E")
   })
 })

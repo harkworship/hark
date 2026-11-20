@@ -2,6 +2,7 @@
 import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import { forcedColorRules } from "@/test/forced-colors"
 import { Button } from "./button"
 import { RadioGroup, RadioGroupItem } from "./radio-group"
 import { Slider } from "./slider"
@@ -69,6 +70,14 @@ describe("Button", () => {
       </Button>,
     )
     expect(leadingIcon(el)).not.toBeNull()
+  })
+
+  it("keeps text and numbers in one run so their spaces survive the flex gap", () => {
+    const n = 3
+    const el = render(<Button>Add {n} verses</Button>)
+    const spans = el.querySelectorAll("button > span")
+    expect(spans).toHaveLength(1)
+    expect(spans[0].textContent).toBe("Add 3 verses")
   })
 
   it("gives outline circles the 3:1 control edge", () => {
@@ -178,5 +187,100 @@ describe("Slider", () => {
     const thumb = el.querySelector('[role="slider"]') as HTMLElement
     expect(thumb.className).toContain("size-5")
     expect(thumb.className).toContain("after:-inset-1")
+  })
+})
+
+// The panels' selected and live states. panels/forced-colors.test.tsx checks
+// these on the real panels.
+const PANEL_STATES = [
+  '[aria-pressed="true"]',
+  '[aria-pressed="true"] *',
+  '[data-slot="tabs-trigger"][data-state="active"]',
+  '[data-slot="tabs-trigger"][data-state="active"] *',
+  "[data-live]",
+  '[data-slot="live-dot"]',
+]
+
+describe("forced colours", () => {
+  // Contrast Themes repaint every background as Canvas. index.css opts the
+  // custom control parts out and paints them in system colours. jsdom cannot
+  // match the media query, so this reads the rules and checks that each one
+  // targets a part the controls really render.
+  const rules = forcedColorRules()
+  const decl = (sel: string) => rules.get(sel)?.replace(/\s+/g, " ") ?? ""
+
+  it("targets every switch, slider, radio and checkbox part the controls render", () => {
+    render(
+      <>
+        <Switch checked={false} />
+        <Switch checked />
+        <Switch checked disabled />
+        <Slider value={[40]} />
+        <Slider value={[40]} disabled />
+        <RadioGroup value="b">
+          <RadioGroupItem value="a" />
+          <RadioGroupItem value="b" />
+          <RadioGroupItem value="c" disabled />
+        </RadioGroup>
+        <RadioGroup value="d" disabled>
+          <RadioGroupItem value="d" />
+        </RadioGroup>
+        <input type="checkbox" defaultChecked />
+      </>,
+    )
+    expect(rules.size).toBeGreaterThan(10)
+    for (const sel of rules.keys()) {
+      if (sel === ":focus-visible" || PANEL_STATES.includes(sel)) continue
+      expect(document.querySelector(sel), sel).not.toBeNull()
+    }
+  })
+
+  it("draws each control state in a system colour that shows on Canvas", () => {
+    const parts = [
+      '[data-slot="switch"]',
+      '[data-slot="switch-thumb"]',
+      '[data-slot="slider-track"]',
+      '[data-slot="slider-range"]',
+      '[data-slot="slider-thumb"]',
+      '[data-slot="radio-group-item"]',
+      '[data-slot="radio-group-indicator"] > span',
+    ]
+    for (const p of parts) expect(decl(p), p).toContain("forced-color-adjust: none")
+
+    // Off: a ButtonText edge and knob. On: Highlight with a HighlightText knob.
+    expect(decl('[data-slot="switch"]')).toContain("box-shadow: inset 0 0 0 1px ButtonText")
+    expect(decl('[data-slot="switch-thumb"]')).toContain("background: ButtonText")
+    expect(decl('[data-slot="switch"][data-state="checked"]')).toContain("background: Highlight")
+    expect(
+      decl('[data-slot="switch"][data-state="checked"] > [data-slot="switch-thumb"]'),
+    ).toContain("background: HighlightText")
+
+    expect(decl('[data-slot="slider-track"]')).toContain("background: ButtonText")
+    expect(decl('[data-slot="slider-range"]')).toContain("background: Highlight")
+    expect(decl('[data-slot="slider-thumb"]')).toContain("background: Highlight")
+
+    expect(decl('[data-slot="radio-group-item"]')).toContain("border-color: ButtonText")
+    expect(decl('[data-slot="radio-group-item"][data-state="checked"]')).toContain(
+      "background: Highlight",
+    )
+    expect(decl('[data-slot="radio-group-indicator"] > span')).toContain(
+      "background: HighlightText",
+    )
+
+    // Disabled parts use GrayText at full strength.
+    expect(decl('[data-slot="switch"]:disabled')).toContain("opacity: 1")
+    expect(decl('[data-slot="switch"]:disabled > [data-slot="switch-thumb"]')).toContain(
+      "background: GrayText",
+    )
+    expect(decl('[data-slot="slider"][data-disabled] [data-slot="slider-thumb"]')).toContain(
+      "background: GrayText",
+    )
+
+    // The checkbox goes back to the native box and mark.
+    expect(decl('input[type="checkbox"]')).toContain("appearance: auto")
+    expect(decl('input[type="checkbox"]')).toContain("background: none")
+
+    // The focus outline comes last, so it wins over the part rules.
+    expect([...rules.keys()].at(-1)).toBe(":focus-visible")
   })
 })

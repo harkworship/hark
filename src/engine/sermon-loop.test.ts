@@ -95,10 +95,11 @@ describe("the rolling summary after a failed rewrite", () => {
     expect(rewrite.calls).toBe(2)
     await again
     expect(failures()).toBe(2)
-    expect(island.get().notice).toMatchObject({ title: "Sermon summary failed" })
+    expect(island.get().errors).toHaveLength(1)
+    expect(island.get().errors[0]).toMatchObject({ title: "Sermon summary failed" })
   })
 
-  it("keeps an Undo waiting behind the failure, and shows it once the failure goes", async () => {
+  it("keeps an Undo up beside the failure, which has its own row", async () => {
     preaching()
     notify.info("Sermon timer reset", {
       id: "sermon-timer-reset",
@@ -106,11 +107,13 @@ describe("the rolling summary after a failed rewrite", () => {
       action: { label: "Undo", run: () => {} },
     })
     await vi.advanceTimersByTimeAsync(4 * SEC)
-    expect(island.get().notice).toMatchObject({ title: "Sermon summary failed" })
+    expect(island.get().errors[0]).toMatchObject({ title: "Sermon summary failed" })
+    expect(island.get().notice).toMatchObject({ title: "Sermon timer reset" })
 
     await sermon.refresh()
-    expect(island.get().notice).toMatchObject({ title: "Sermon summary failed" })
+    expect(island.get().errors[0]).toMatchObject({ title: "Sermon summary failed" })
     notify.clear("sermon-summary-failed")
+    expect(island.get().errors).toHaveLength(0)
     expect(island.get().notice).toMatchObject({ title: "Sermon timer reset" })
   })
 
