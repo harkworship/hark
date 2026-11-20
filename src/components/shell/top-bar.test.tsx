@@ -263,7 +263,150 @@ describe("TopBar", () => {
         vi.unstubAllGlobals()
       }
     },
+    // The designer is a lazy chunk, which can take a while to load on a busy machine.
+    15_000,
   )
+
+  /** A mouse press as the webview sends it, from pointerdown to click. */
+  const press = async (el: Element) => {
+    await act(async () => {
+      el.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }),
+      )
+      el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }))
+      el.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, cancelable: true, button: 0 }))
+      el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, button: 0 }))
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }))
+    })
+  }
+  const space = () => {
+    const e = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    })
+    ;(document.activeElement ?? document.body).dispatchEvent(e)
+    return e
+  }
+  const menuItem = (name: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (el) => el.textContent === name,
+    )!
+
+  it.each([["Start a countdown"], ["Theme designer"]])(
+    "leaves Space to Take when the dialog %s opened with the mouse closes",
+    async (item) => {
+      vi.useRealTimers()
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
+      )
+      const stop = startKeymap()
+      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      try {
+        const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
+        await press(more)
+        await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
+        await press(menuItem(item))
+        const dialog = await vi.waitFor(
+          () => {
+            const d = document.querySelector('[role="dialog"]')
+            expect(d).not.toBeNull()
+            return d!
+          },
+          { timeout: 10_000 },
+        )
+        const close = [...dialog.querySelectorAll("button")].find(
+          (b) => b.textContent?.trim() === "Close",
+        )!
+        await press(close)
+        await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+        await act(() => new Promise<void>((r) => setTimeout(r, 0)))
+        // More was clicked, so it does not get focus and its menu stays shut.
+        expect(document.activeElement).not.toBe(more)
+        await act(async () => space())
+        expect(document.querySelector('[role="menu"]')).toBeNull()
+        expect(take).toHaveBeenCalledTimes(1)
+      } finally {
+        take.mockRestore()
+        stop()
+        act(() => useBroadcastStore.getState().setDesignerOpen(false))
+        vi.unstubAllGlobals()
+      }
+    },
+    15_000,
+  )
+
+  it("gives Enter back to More after a menu item picked from the keyboard", async () => {
+    vi.useRealTimers()
+    const stop = startKeymap()
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
+    const key = (k: string) => {
+      const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })
+      document.activeElement!.dispatchEvent(e)
+      return e
+    }
+    const pick = async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+      more.focus()
+      await act(async () => key("Enter"))
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
+        el.textContent?.startsWith("Switch to"),
+      )!
+      item.focus()
+      await act(async () => key("Enter"))
+      await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull())
+    }
+    try {
+      await pick()
+      await vi.waitFor(() => expect(document.activeElement).toBe(more))
+      // Enter opens the menu again rather than taking Preview.
+      await act(async () => key("Enter"))
+      expect(document.querySelector('[role="menu"]')).not.toBeNull()
+      expect(take).not.toHaveBeenCalled()
+      await act(async () => key("Escape"))
+    } finally {
+      take.mockRestore()
+      // Put the mode back for the tests after.
+      await pick()
+      stop()
+    }
+  })
+
+  it("leaves Space to Take after a menu item picked with the mouse", async () => {
+    vi.useRealTimers()
+    const stop = startKeymap()
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const item = () =>
+      [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
+        el.textContent?.startsWith("Switch to"),
+      )!
+    try {
+      const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
+      await press(more)
+      await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
+      await press(item())
+      await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull())
+      await act(() => new Promise<void>((r) => setTimeout(r, 0)))
+      expect(document.activeElement).not.toBe(more)
+      await act(async () => space())
+      expect(document.querySelector('[role="menu"]')).toBeNull()
+      expect(take).toHaveBeenCalledTimes(1)
+    } finally {
+      take.mockRestore()
+      stop()
+      // Put the mode back for the tests after.
+      await press(host.querySelector('[aria-label="More"]')!)
+      await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
+      await press(item())
+    }
+  })
 
   it("edges the buttons on the canvas with the canvas edge, which is 3:1 on Booth", () => {
     const onCanvas = [

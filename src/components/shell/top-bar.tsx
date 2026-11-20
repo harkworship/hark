@@ -21,6 +21,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { isKeyboardHome } from "@/engine/keymap"
 import { toggleMode, useMode } from "@/lib/mode"
 import { cn } from "@/lib/utils"
 import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
@@ -58,11 +59,12 @@ export function TopBar() {
   const more = useRef<HTMLButtonElement>(null)
   // The countdown and the designer open from a More menu item, which is gone
   // by the time they close, so Radix would drop focus to the page and Enter
-  // would take Preview. Focus goes back to More instead.
+  // would take Preview. Focus goes back to More when More had the keys. Opened
+  // with the mouse, focus stays on the page, where Space takes, since More
+  // would keep Space and Enter for its menu.
   const backToMore = (e: Event) => {
-    if (!more.current) return
     e.preventDefault()
-    more.current.focus()
+    if (more.current && isKeyboardHome(more.current)) more.current.focus()
   }
 
   return (
@@ -169,7 +171,16 @@ function MoreMenu({
           <EllipsisIcon />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
+      <DropdownMenuContent
+        align="end"
+        className="w-56"
+        // Radix puts focus back on More when the menu closes. After a pick with
+        // the mouse More would then keep Space and Enter for its menu, so focus
+        // stays on the page instead, where Space takes.
+        onCloseAutoFocus={(e) => {
+          if (!trigger.current || !isKeyboardHome(trigger.current)) e.preventDefault()
+        }}
+      >
         <DropdownMenuItem
           onSelect={() => (counting ? useBroadcastStore.getState().stopCountdown() : onCountdown())}
         >

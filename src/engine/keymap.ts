@@ -70,6 +70,15 @@ let homeLost = false
  */
 let pressed: Element | null = null
 
+/**
+ * Whether focus put back on `el` gives it Space and Enter, because it had the
+ * keys when a widget took focus from it. A trigger opened with a pointer is
+ * not one, so focus put back on it would keep the keys from Take.
+ */
+export function isKeyboardHome(el: Element): boolean {
+  return keyboardHomes.has(el)
+}
+
 function onFocusIn(e: FocusEvent): void {
   const target = e.target instanceof Element ? e.target : null
   const onPage = !!target && !target.closest(OWNS_KEYS)
