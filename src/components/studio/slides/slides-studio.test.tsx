@@ -1689,6 +1689,75 @@ describe("SlidesStudio", () => {
       expect(window.getSelection()!.toString()).toBe("Gracepeace")
     })
 
+    describe("a drop on the open box", () => {
+      const TWO: TextParagraph[] = [
+        { runs: [{ text: "Grace to you" }] },
+        { runs: [{ text: "and peace" }] },
+      ]
+      const WEB = '<p style="color:#123456;font-size:11px;font-family:Times"><b>Amen</b></p>'
+      /** Drop `plain` and `html` with the text under the pointer at `at`. */
+      function drop(box: HTMLElement, at: [Node, number], plain: string, html = "") {
+        const event = new Event("drop", { bubbles: true, cancelable: true })
+        const data: Record<string, string> = { "text/plain": plain, "text/html": html }
+        Object.defineProperty(event, "dataTransfer", {
+          value: { getData: (type: string) => data[type] ?? "" },
+        })
+        Object.defineProperty(document, "caretPositionFromPoint", {
+          configurable: true,
+          value: () => ({ offsetNode: at[0], offset: at[1] }),
+        })
+        try {
+          act(() => void box.dispatchEvent(event))
+        } finally {
+          delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint
+        }
+        return event
+      }
+
+      it("puts text dragged in from another app where it lands, as plain text", () => {
+        const box = openBox(TWO)
+        const event = drop(box, [box.children[0].firstChild!, 12], " Amen\nSecond line", WEB)
+        expect(event.defaultPrevented).toBe(true)
+        expect(runs()).toEqual([
+          [{ text: "Grace to you Amen" }],
+          [{ text: "Second line" }],
+          [{ text: "and peace" }],
+        ])
+        expect(box.querySelectorAll("span, b, p")).toHaveLength(0)
+        const s = window.getSelection()!
+        expect([s.anchorNode?.textContent, s.anchorOffset]).toEqual(["Second line", 11])
+        // A size with the caret there is the box's, as after a paste.
+        click(get("button", "Bigger font size"))
+        expect(text().fontSize).toBe(52)
+        expect(box.querySelectorAll("span")).toHaveLength(0)
+      })
+
+      it("puts nothing in where the text under the pointer is not the box's", () => {
+        const box = openBox(TWO)
+        const event = drop(box, [document.body, 0], "Amen")
+        expect(event.defaultPrevented).toBe(true)
+        expect(runs()).toEqual([[{ text: "Grace to you" }], [{ text: "and peace" }]])
+        expect(document.body.textContent).not.toContain("Amen")
+      })
+
+      it("leaves a word moved inside the box to the browser's own move", () => {
+        const box = openBox(TWO)
+        act(() => void box.children[0].dispatchEvent(new Event("dragstart", { bubbles: true })))
+        expect(drop(box, [box.children[1].firstChild!, 9], "to").defaultPrevented).toBe(false)
+        act(() => void box.children[0].dispatchEvent(new Event("dragend", { bubbles: true })))
+        expect(drop(box, [box.children[1].firstChild!, 9], "!").defaultPrevented).toBe(true)
+        expect(runs()).toEqual([[{ text: "Grace to you" }], [{ text: "and peace!" }]])
+      })
+
+      it("puts nothing in for a drag that holds no text, only a file", () => {
+        const box = openBox(TWO)
+        const event = drop(box, [box.children[0].firstChild!, 0], "")
+        expect(event.defaultPrevented).toBe(true)
+        expect(runs()).toEqual([[{ text: "Grace to you" }], [{ text: "and peace" }]])
+        expect(box.textContent).toBe("Grace to youand peace")
+      })
+    })
+
     describe("a caret in a run with its own style", () => {
       /** A 48 px box with one word at 56 px, Georgia and red. */
       function caretInWord() {

@@ -152,6 +152,20 @@ function insertPlain(box: HTMLElement, range: Range, text: string): void {
   range.collapse(true)
 }
 
+/** A collapsed range at the text under a point, or null where there is none. */
+function caretAt(x: number, y: number): Range | null {
+  if (document.caretPositionFromPoint) {
+    const p = document.caretPositionFromPoint(x, y)
+    if (!p) return null
+    const r = document.createRange()
+    r.setStart(p.offsetNode, p.offset)
+    return r
+  }
+  // WebKit, which macOS and Linux builds run on, has only the older call.
+  const d = document as { caretRangeFromPoint?: (x: number, y: number) => Range | null }
+  return d.caretRangeFromPoint?.(x, y) ?? null
+}
+
 export function TextEditor({ el, k }: { el: TextElement; k: number }) {
   const id = el.id
 
@@ -331,9 +345,32 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
         flush()
       }
 
+      // Text dragged in from another app or another part of the window goes
+      // in as plain text where it is dropped, as a paste does. A word moved
+      // inside the box is the browser's own move, which keeps its style.
+      let ownDrag = false
+      const dragStart = () => (ownDrag = true)
+      const dragEnd = () => (ownDrag = false)
+      const drop = (e: DragEvent) => {
+        if (ownDrag) return
+        e.preventDefault()
+        const plain = e.dataTransfer?.getData("text/plain")
+        const r = caretAt(e.clientX, e.clientY)
+        const s = window.getSelection()
+        if (!plain || !r || !s || !node.contains(r.startContainer)) return
+        insertPlain(node, r, plain)
+        s.removeAllRanges()
+        s.addRange(r)
+        remember()
+        flush()
+      }
+
       // The studio ends the edit when focus lands outside the box and its
       // toolbars and panels. See endEditOnFocus in slides-studio.tsx.
       node.addEventListener("input", flush)
+      node.addEventListener("dragstart", dragStart)
+      node.addEventListener("dragend", dragEnd)
+      node.addEventListener("drop", drop)
       const stray = (e: InputEvent) => {
         if (refocused) e.preventDefault()
       }
@@ -343,6 +380,9 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
       readInline()
       return () => {
         node.removeEventListener("input", flush)
+        node.removeEventListener("dragstart", dragStart)
+        node.removeEventListener("dragend", dragEnd)
+        node.removeEventListener("drop", drop)
         node.removeEventListener("paste", paste)
         node.removeEventListener("beforeinput", stray)
         document.removeEventListener("selectionchange", remember)
