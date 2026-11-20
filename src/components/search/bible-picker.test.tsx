@@ -497,6 +497,79 @@ describe("Bible picker", () => {
       expect(field().value).toBe("John ")
     })
 
+    it("opens the book under the cursor, not the one in its place, when the new Bible lacks an earlier book", async () => {
+      const release = slowBible(94, (b) => (b.book_number === 2 ? null : b))
+      await open()
+      for (let i = 0; i < 3; i++) await press("ArrowRight")
+      expect(tileText(true)).toEqual(["John"])
+      await act(async () => useBibleStore.setState({ activeTranslationId: 94 }))
+      await press("Enter")
+      release()
+      await settle()
+      expect(field().value).toBe("John ")
+    })
+
+    it("opens the book under the cursor in a filtered grid when the new Bible lacks an earlier match", async () => {
+      const release = slowBible(95, (b) => (b.book_number === 9 ? null : b))
+      await open("i")
+      expect(tileText(false).concat(tileText(true))).toHaveLength(3)
+      await press("ArrowRight")
+      expect(tileText(true)).toEqual(["1 Corinthians"])
+      await act(async () => useBibleStore.setState({ activeTranslationId: 95 }))
+      await press("Enter")
+      release()
+      await settle()
+      expect(field().value).toBe("1 Corinthians ")
+    })
+
+    it("opens nothing when the new Bible lacks the book under the cursor", async () => {
+      const release = slowBible(96, (b) => (b.book_number === 43 ? null : b))
+      await open()
+      for (let i = 0; i < 3; i++) await press("ArrowRight")
+      expect(tileText(true)).toEqual(["John"])
+      await act(async () => useBibleStore.setState({ activeTranslationId: 96 }))
+      await press("Enter")
+      release()
+      await settle()
+      expect(search.get()).toMatchObject({ open: "picker", reference: "" })
+    })
+
+    it("names the new Bible when a picked verse is not in it", async () => {
+      const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
+      useBibleStore.setState({
+        translations: [
+          ...useBibleStore.getState().translations,
+          {
+            id: 97,
+            abbreviation: "SHORT",
+            title: "Short",
+            language: "xx",
+            is_copyrighted: false,
+            is_downloaded: true,
+          },
+        ],
+      })
+      let release!: () => void
+      const gate = new Promise<void>((r) => (release = r))
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "list_books" && args.translationId === 97) {
+          await gate
+          return BOOKS.map((b) => ({ ...b, translation_id: 97 }))
+        }
+        // This Bible's John 3 stops at verse 15.
+        if (cmd === "get_chapter" && args.translationId === 97)
+          return ((await answer(cmd, args)) as { verse: number }[]).filter((v) => v.verse < 16)
+        return answer(cmd, args)
+      })
+      await open("John 3:16")
+      await act(async () => useBibleStore.setState({ activeTranslationId: 97 }))
+      await press("Enter")
+      expect(cue).not.toHaveBeenCalled()
+      expect(island.get().notice?.title).toBe("John 3:16 isn't in SHORT")
+      release()
+      await settle()
+    })
+
     it("leaves a book name typed on before they arrive", async () => {
       const release = slowBooks(84)
       await open("John 3:16")
@@ -508,6 +581,26 @@ describe("Bible picker", () => {
       await settle()
       expect(field().value).toBe("Jua")
     })
+  })
+
+  it("sends the range typed across a Bible switch, not one verse", async () => {
+    const cue = vi.spyOn(scheduleActions, "cuePassage").mockImplementation(() => {})
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) =>
+      cmd === "list_books" && args.translationId === 98
+        ? BOOKS.map((b) => ({ ...b, translation_id: 98 }))
+        : answer(cmd, args),
+    )
+    await open("John 1:2-")
+    // A spoken "read in" lands mid-reference. Both Bibles name the book John.
+    await act(async () => useBibleStore.setState({ activeTranslationId: 98 }))
+    await settle()
+    expect(field().value).toBe("John 1:2-")
+    await type(field().value + "5")
+    await press("Enter")
+    expect(cue).toHaveBeenCalledWith(
+      [2, 3, 4, 5].map((verse) => expect.objectContaining({ chapter: 1, verse })),
+      "John 1:2–5",
+    )
   })
 
   it("says the list is open only when it opens or closes, not on each key", async () => {

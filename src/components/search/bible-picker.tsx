@@ -221,9 +221,11 @@ function PickerBody() {
     const got = pickedIn(at, all)
     if (got.length === 0) {
       const to = at.to ?? at.from
+      // The chapter came from the live Bible, so the warning names it, not the grid's.
+      const bible = translations.find((t) => t.id === liveTranslation)?.abbreviation
       island.notify({
         tone: "warn",
-        title: `${pickLabel(at.book, at.chapter, Math.min(at.from, to), Math.max(at.from, to))} isn't in ${abbreviation || "this Bible"}`,
+        title: `${pickLabel(at.book, at.chapter, Math.min(at.from, to), Math.max(at.from, to))} isn't in ${bible || "this Bible"}`,
       })
     }
     return got
@@ -245,9 +247,12 @@ function PickerBody() {
    * names while the new ones load. Enter waits for the field to be written in
    * the new names and then reads it, unless it changed, the window closed or a
    * newer action began meanwhile. In a grid it opens the tile under the
-   * cursor, as the grid shows it in the new names.
+   * cursor, as the grid shows it in the new names. A book is found by its
+   * number, since the new Bible may lack books before it. If it lacks the
+   * book itself, nothing opens.
    */
   async function enterOnceNamed(adding: boolean) {
+    const under = step.kind === "books" ? tiles[at] : undefined
     const live = search.begin()
     await search.named()
     const names = await booksOf(liveTranslation)
@@ -255,16 +260,16 @@ function PickerBody() {
     const text = search.get().reference
     // The new Bible lacks the book, so the field was emptied. There is nothing to open.
     if (!text.trim() && reference.trim()) return
-    const at = pickerStep(text, names)
-    const i = cursor.key === stepKeyOf(at, text) ? cursor.i : 0
-    if (at.kind === "verses" && at.from != null)
+    const now = pickerStep(text, names)
+    const i = cursor.key === stepKeyOf(now, text) ? cursor.i : 0
+    if (now.kind === "verses" && now.from != null)
       void (adding ? add(live, names, text) : send(live, names, text))
     else if (adding) return
-    else if (at.kind === "chapters" && i < at.book.chapters)
-      search.setReference(referenceText(at.book, i + 1))
-    else if (at.kind === "books") {
-      const tile = bookTiles(at.books)[i]
-      if (tile) search.setReference(referenceText(tile))
+    else if (now.kind === "chapters" && i < now.book.chapters)
+      search.setReference(referenceText(now.book, i + 1))
+    else if (now.kind === "books") {
+      const book = under && names.find((b) => b.book_number === under.book_number)
+      if (book) search.setReference(referenceText(book))
     }
   }
 

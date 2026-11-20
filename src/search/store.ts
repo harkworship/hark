@@ -4,7 +4,7 @@ import { useBibleStore } from "@/stores/bible-store"
 import { searchContextWithFuse } from "@/lib/context-search"
 import type { Book, SemanticSearchResult, SongHit, Verse } from "@/types"
 import { booksOf } from "./data"
-import { pickerStep, referenceText, verseTextQuery } from "./reference"
+import { bookLabel, pickerStep, referenceText, verseTextQuery } from "./reference"
 import { answerKey } from "./rows"
 
 /** What the finder looks through. */
@@ -95,16 +95,26 @@ function opening() {
 /** The rename on its way, for `named`. */
 let naming: Promise<void> = Promise.resolve()
 
-/** A reference written in one Bible's book names, written in another's from the book number. */
+/**
+ * A reference written in one Bible's book names, written in another's from
+ * the book number. Only the book name changes. The rest stays as typed, so a
+ * reference the operator is still typing, such as "John 1:2-", takes the next
+ * key where they meant it.
+ */
 function renamed(reference: string, before: Book[], after: Book[]): string {
   const step = pickerStep(reference, before)
   // A few letters of a book name stay as typed. They filter the new list.
   if (step.kind === "books") return reference
   const book = after.find((b) => b.book_number === step.book.book_number)
   if (!book) return ""
-  return step.kind === "chapters"
-    ? referenceText(book)
-    : referenceText(book, step.chapter, step.from, step.to)
+  const name = bookLabel(book.name)
+  // The same name, and the text still reads as that book in the new list.
+  const again = pickerStep(reference, after)
+  const same = again.kind !== "books" && again.book.book_number === book.book_number
+  if (same && name === bookLabel(step.book.name)) return reference
+  // Book names end in a letter, so the place starts after the last one.
+  const rest = reference.replace(/^.*\p{L}/su, "")
+  return /^\d/.test(rest) ? `${name} ${rest}` : `${name}${rest}`
 }
 
 /**

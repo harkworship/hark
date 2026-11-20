@@ -6,6 +6,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@/lib/context-search", () => ({ searchContextWithFuse: fuzzy }))
 
 import { answer, BOOKS, GRACE_HIT, verse } from "./fixtures"
+import { pickerStep } from "./reference"
 import { answerKey } from "./rows"
 import { MEANING_FLOOR, search, TYPE_MS } from "./store"
 
@@ -329,5 +330,74 @@ describe("search store", () => {
       search.close()
       useBibleStore.setState({ activeTranslationId: was })
     }
+  })
+  describe("a Bible switch mid-reference", () => {
+    const TYPED = ["John 3:", "John 3 ", "John 3:16-", "John 1:2-"]
+
+    /** Switch to translation `id`, whose books `name` John, and return the field once renamed. */
+    async function switched(typed: string, id: number, name: string) {
+      const { useBibleStore } = await import("@/stores/bible-store")
+      const was = useBibleStore.getState().activeTranslationId
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) =>
+        cmd === "list_books" && args.translationId === id
+          ? BOOKS.map((b) => ({
+              ...b,
+              translation_id: id,
+              name: b.book_number === 43 ? name : b.name,
+            }))
+          : answer(cmd, args),
+      )
+      try {
+        search.openPicker(typed)
+        useBibleStore.setState({ activeTranslationId: id })
+        await search.named()
+        return search.get().reference
+      } finally {
+        search.close()
+        useBibleStore.setState({ activeTranslationId: was })
+      }
+    }
+
+    it("leaves the field as typed when the book keeps its name", async () => {
+      for (const [i, typed] of TYPED.entries()) {
+        expect(await switched(typed, 33 + i, "John")).toBe(typed)
+      }
+    })
+
+    it("swaps only the book name when the book is renamed", async () => {
+      for (const [i, typed] of TYPED.entries()) {
+        expect(await switched(typed, 37 + i, "Juan")).toBe(typed.replace("John", "Juan"))
+      }
+    })
+
+    it("writes the name out when only the old Bible knew the short name typed", async () => {
+      const { useBibleStore } = await import("@/stores/bible-store")
+      const was = useBibleStore.getState().activeTranslationId
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) =>
+        cmd === "list_books" && (args.translationId === 42 || args.translationId === 43)
+          ? BOOKS.map((b) => ({
+              ...b,
+              translation_id: args.translationId as number,
+              abbreviation:
+                b.book_number === 43 && args.translationId === 42 ? "Yhn" : b.abbreviation,
+            }))
+          : answer(cmd, args),
+      )
+      useBibleStore.setState({ activeTranslationId: 42 })
+      try {
+        search.openPicker("Yhn 3:16-")
+        useBibleStore.setState({ activeTranslationId: 43 })
+        await search.named()
+        expect(search.get().reference).toBe("John 3:16-")
+      } finally {
+        search.close()
+        useBibleStore.setState({ activeTranslationId: was })
+      }
+    })
+
+    it("keeps a range open so the next digit ends it, not the verse", async () => {
+      const typed = (await switched("John 1:2-", 41, "John")) + "5"
+      expect(pickerStep(typed, BOOKS)).toMatchObject({ chapter: 1, from: 2, to: 5 })
+    })
   })
 })
