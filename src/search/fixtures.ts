@@ -1,4 +1,4 @@
-import type { ActiveBible } from "@/stores/bible-store"
+import type { ActiveTranslation } from "@/stores/bible-store"
 import type { Book, Song, SongHit, Verse } from "@/types"
 
 /** Small Bible and hymn data for the search tests. */
@@ -82,13 +82,13 @@ export const rustBible = {
   number(): number {
     return ++this.taken
   },
-  /** Put switch `seq` in force unless a newer one is. Returns what is in force. */
-  apply(seq: number, id: number): ActiveBible {
-    if (seq > this.inForce) {
-      this.inForce = seq
+  /** Put switch `revision` in force unless a newer one is. Returns what is in force. */
+  apply(revision: number, id: number): ActiveTranslation {
+    if (revision > this.inForce) {
+      this.inForce = revision
       this.id = id
     }
-    return { translation_id: this.id, seq: this.inForce }
+    return { translation_id: this.id, revision: this.inForce }
   },
 }
 

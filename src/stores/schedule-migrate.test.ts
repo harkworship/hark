@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { migrateScheduleItems } from "@/stores/schedule-store"
+import { isScheduleItem, migrateScheduleItems } from "@/stores/schedule-store"
 import type { ScriptureScheduleItem, SongScheduleItem } from "@/types"
 
 const verse = (v: number) => ({
@@ -153,5 +153,70 @@ describe("migrateScheduleItems hymnal back-fill", () => {
     const [out] = migrateScheduleItems([scripture]) as ScriptureScheduleItem[]
     expect(out.kind).toBe("scripture")
     expect((out as unknown as Record<string, unknown>).hymnalSlug).toBeUndefined()
+  })
+})
+
+describe("isScheduleItem", () => {
+  const base = { id: "x", source: "manual", confidence: 1, addedAt: 0 }
+  const background = { type: "solid", color: "#000000" }
+  const deck = {
+    slides: [{ id: "s", background, elements: [] }],
+    master: { background, elements: [] },
+  }
+
+  it("accepts each kind with the fields the panel reads", () => {
+    expect(isScheduleItem({ ...base, kind: "scripture", verses: [verse(1)] })).toBe(true)
+    expect(isScheduleItem({ ...base, kind: "song", title: "A", sections: [{ text: "a" }] })).toBe(
+      true,
+    )
+    expect(isScheduleItem({ ...base, kind: "media", media: { name: "bg.png" } })).toBe(true)
+    expect(isScheduleItem({ ...base, kind: "presentation", title: "P", ...deck })).toBe(true)
+  })
+
+  it("rejects a deck the thumbnail or slide view would crash on", () => {
+    const item = { ...base, kind: "presentation", title: "P" }
+    expect(isScheduleItem({ ...item, ...deck, master: {} })).toBe(false)
+    expect(isScheduleItem({ ...item, ...deck, slides: [{ id: "s", elements: [] }] })).toBe(false)
+  })
+
+  it("checks each slide and master element by its type", () => {
+    const item = { ...base, kind: "presentation", title: "P", ...deck }
+    const withElement = (el: unknown) => ({
+      ...item,
+      slides: [{ id: "s", background, elements: [el] }],
+    })
+    const text = { id: "e", type: "text", text: "a\nb", list: "bullet" }
+    expect(isScheduleItem(withElement(text))).toBe(true)
+    expect(isScheduleItem(withElement({ ...text, paragraphs: [{ runs: [{ text: "a" }] }] }))).toBe(
+      true,
+    )
+    expect(isScheduleItem(withElement({ id: "e", type: "image" }))).toBe(true)
+    expect(isScheduleItem(withElement({ id: "e", type: "shape", fillGradient: null }))).toBe(true)
+    expect(isScheduleItem(withElement({ id: "e", type: "video", path: "/v.mp4" }))).toBe(true)
+
+    // The list view splits `text` by line.
+    expect(isScheduleItem(withElement({ ...text, text: undefined }))).toBe(false)
+    expect(isScheduleItem(withElement({ ...text, paragraphs: [{ runs: "a" }] }))).toBe(false)
+    expect(
+      isScheduleItem(withElement({ id: "e", type: "shape", fillGradient: { stops: 1 } })),
+    ).toBe(false)
+    expect(isScheduleItem(withElement({ id: "e", type: "video", path: 3 }))).toBe(false)
+    expect(isScheduleItem(withElement({ id: "e", type: "chart" }))).toBe(false)
+    expect(
+      isScheduleItem({ ...item, master: { background, elements: [{ ...text, text: 1 }] } }),
+    ).toBe(false)
+    expect(
+      isScheduleItem({ ...item, master: { background, elements: [], textDefaults: "big" } }),
+    ).toBe(false)
+  })
+
+  it("rejects items the panel would crash on", () => {
+    expect(isScheduleItem(null)).toBe(false)
+    expect(isScheduleItem({ ...base, kind: "song", title: "A" })).toBe(false)
+    expect(isScheduleItem({ ...base, kind: "scripture", verses: [null] })).toBe(false)
+    expect(isScheduleItem({ ...base, kind: "media" })).toBe(false)
+    expect(isScheduleItem({ ...base, kind: "presentation", title: "P", slides: [] })).toBe(false)
+    expect(isScheduleItem({ ...base, kind: "unknown" })).toBe(false)
+    expect(isScheduleItem({ kind: "song", title: "A", sections: [] })).toBe(false)
   })
 })

@@ -39,7 +39,7 @@ function DetectionCard({ detection }: { detection: DetectionResult }) {
     const translationId = useBibleStore.getState().activeTranslationId
     let verse: Verse = {
       id: 0,
-      translation_id: translationId,
+      translation_id: detection.translation_id,
       book_number: detection.book_number,
       book_name: detection.book_name,
       book_abbreviation: "",
@@ -91,7 +91,7 @@ function DetectionCard({ detection }: { detection: DetectionResult }) {
               [
                 {
                   id: 0,
-                  translation_id: useBibleStore.getState().activeTranslationId,
+                  translation_id: detection.translation_id,
                   book_number: detection.book_number,
                   book_name: detection.book_name,
                   book_abbreviation: "",

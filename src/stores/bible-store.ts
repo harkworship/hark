@@ -1,17 +1,35 @@
 import { create } from "zustand"
-import { load } from "@tauri-apps/plugin-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
 import { invoke } from "@tauri-apps/api/core"
 import type { Translation, Verse, CrossReference } from "@/types"
 
-interface BibleState {
+/**
+ * The backend's active translation and its revision. Every change there, from
+ * the picker or a voice command, bumps the revision. Rust numbers a switch as
+ * its request arrives, so the revision orders a switch against any other.
+ */
+export interface ActiveTranslation {
+  translation_id: number
+  revision: number
+}
+
+export interface BibleState {
   translations: Translation[]
   activeTranslationId: number
+  /** The revision of the last backend translation applied here. */
+  translationRevision: number
   selectedVerse: Verse | null
   currentChapter: Verse[]
   crossReferences: CrossReference[]
 
   setTranslations: (translations: Translation[]) => void
   setActiveTranslation: (id: number) => void
+  /**
+   * Apply a translation from the backend, unless one with a newer revision
+   * was already applied. Replies and events arrive out of order, so a late
+   * one never undoes a newer pick.
+   */
+  followTranslation: (active: ActiveTranslation) => void
   selectVerse: (verse: Verse | null) => void
   setCurrentChapter: (verses: Verse[]) => void
   setCrossReferences: (refs: CrossReference[]) => void
@@ -20,67 +38,49 @@ interface BibleState {
 export const useBibleStore = create<BibleState>((set) => ({
   translations: [],
   activeTranslationId: 1, // KJV default
+  translationRevision: 0,
   selectedVerse: null,
   currentChapter: [],
   crossReferences: [],
 
   setTranslations: (translations) => set({ translations }),
   setActiveTranslation: (activeTranslationId) => set({ activeTranslationId }),
+  followTranslation: (active) =>
+    set((s) =>
+      active.revision > s.translationRevision
+        ? { activeTranslationId: active.translation_id, translationRevision: active.revision }
+        : s,
+    ),
   selectVerse: (selectedVerse) => set({ selectedVerse }),
   setCurrentChapter: (currentChapter) => set({ currentChapter }),
   setCrossReferences: (crossReferences) => set({ crossReferences }),
 }))
 
 /**
- * The Bible in force after a switch, as Rust reports it. Rust numbers every
- * switch as it arrives, from the app or from a voice command, and keeps the
- * newest. `seq` is the number of the switch that set it.
- */
-export interface ActiveBible {
-  translation_id: number
-  seq: number
-}
-
-/** The number of the newest switch the store shows. */
-let shownSeq = 0
-
-/**
- * Show the Bible a switch left in force, unless a newer switch is shown
- * already. A reply or event that arrives late then changes nothing, so the
- * store ends on the same Bible as Rust.
- */
-export function showBible(won: ActiveBible): void {
-  if (won.seq <= shownSeq) return
-  shownSeq = won.seq
-  useBibleStore.getState().setActiveTranslation(won.translation_id)
-}
-
-/**
  * Ask Rust to switch the Bible. Resolves with the Bible in force afterwards,
- * which is a newer switch's if one overtook this one. Pass it to `showBible`.
+ * which is a newer switch's if one overtook this one. Pass it to
+ * `followTranslation`.
  */
-export function askForBible(translationId: number): Promise<ActiveBible> {
-  return invoke<ActiveBible>("set_active_translation", { translationId })
+export function askForBible(translationId: number): Promise<ActiveTranslation> {
+  return invoke<ActiveTranslation>("set_active_translation", { translationId })
 }
 
 /** Load persisted activeTranslationId from disk into Zustand, then sync to Rust backend. */
 export async function hydrateBibleStore(): Promise<void> {
-  try {
-    const store = await load("bible.json", { autoSave: false, defaults: {} })
-    const value = await store.get<number>("activeTranslationId")
-    if (typeof value === "number") {
-      useBibleStore.getState().setActiveTranslation(value)
-    }
-    showBible(await askForBible(useBibleStore.getState().activeTranslationId))
-  } catch {
-    console.warn("[bible] Failed to hydrate bible store, using defaults")
+  const store = await openStore("bible.json")
+  const value = await store.get<number>("activeTranslationId")
+  if (typeof value === "number") {
+    useBibleStore.getState().setActiveTranslation(value)
   }
+  useBibleStore
+    .getState()
+    .followTranslation(await askForBible(useBibleStore.getState().activeTranslationId))
 }
 
 /** Subscribe to activeTranslationId changes and persist to disk with debounce. */
 export async function initBiblePersistence(): Promise<void> {
   try {
-    const store = await load("bible.json", { autoSave: false, defaults: {} })
+    const store = await openStore("bible.json")
     let timer: ReturnType<typeof setTimeout> | null = null
     let prev = useBibleStore.getState().activeTranslationId
 
@@ -89,9 +89,11 @@ export async function initBiblePersistence(): Promise<void> {
       if (id === prev) return
       prev = id
       if (timer) clearTimeout(timer)
-      timer = setTimeout(async () => {
-        await store.set("activeTranslationId", id)
-        await store.save()
+      timer = setTimeout(() => {
+        void saveOrReport("bible.json", "Bible translation", async () => {
+          await store.set("activeTranslationId", id)
+          await store.save()
+        })
       }, 500)
     })
   } catch {

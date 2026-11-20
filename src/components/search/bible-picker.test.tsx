@@ -17,7 +17,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { island } from "@/engine/island"
-import { startTranscriptionEvents } from "@/engine/transcription"
+import { startTranscriptionEvents, transcription } from "@/engine/transcription"
 import { answer, BOOKS, rustBible, verse } from "@/search/fixtures"
 import { search } from "@/search/store"
 import { useBibleStore } from "@/stores/bible-store"
@@ -108,9 +108,11 @@ async function press(key: string, init: KeyboardEventInit = {}) {
 }
 
 /** The event Rust sends once a spoken "read in ..." has switched the Bible. */
-async function voiceEvent(won: { translation_id: number; seq: number }) {
+async function voiceEvent(won: { translation_id: number; revision: number }) {
   await act(async () =>
-    heard.get("translation_command")!({ payload: { ...won, abbreviation: "" } }),
+    heard.get("translation_command")!({
+      payload: { session: transcription.session(), data: { ...won, abbreviation: "" } },
+    }),
   )
 }
 
@@ -1007,9 +1009,9 @@ describe("Bible picker", () => {
       if (cmd === "list_books" && args.translationId === 63) return named(63, "Jean")
       // The picker's switch is numbered on arrival. Its check can be slow.
       if (cmd === "set_active_translation" && slow) {
-        const seq = rustBible.number()
+        const revision = rustBible.number()
         await gate
-        return rustBible.apply(seq, args.translationId as number)
+        return rustBible.apply(revision, args.translationId as number)
       }
       return answer(cmd, args)
     })

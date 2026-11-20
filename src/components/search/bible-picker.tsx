@@ -25,7 +25,7 @@ import {
   type PickerStep,
 } from "@/search/reference"
 import { search, useSearch } from "@/search/store"
-import { askForBible, showBible, useBibleStore } from "@/stores/bible-store"
+import { askForBible, useBibleStore } from "@/stores/bible-store"
 import type { Book, Verse } from "@/types"
 import { Choice, Hints } from "./parts"
 
@@ -92,7 +92,7 @@ async function chooseTranslation(id: number) {
     // The books load first, so the new Bible and its names show together.
     await Promise.all([booksOf(was), booksOf(won.translation_id)])
     // A newer switch that is shown already, from here or a voice command, stays.
-    showBible(won)
+    useBibleStore.getState().followTranslation(won)
   } catch (err) {
     console.error(err)
     island.notify({ tone: "error", title: "Couldn't switch the Bible", detail: String(err) })

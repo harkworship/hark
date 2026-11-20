@@ -140,8 +140,10 @@ const COOLDOWN_GLOBAL_MS: u128 = 2_500;
 const COOLDOWN_SONG_MS: u128 = 30_000;
 
 /// Stops song auto-queues from flooding. The verse `DetectionMerger` only
-/// handles verses, so songs need their own.
+/// handles verses, so songs need their own. Each transcription session has its
+/// own, so a lookup that finishes after Stop cannot spend the next session's.
 pub struct SongCooldown {
+    session: u64,
     last_auto: Option<std::time::Instant>,
     recent: std::collections::VecDeque<(String, i64, std::time::Instant)>,
 }
@@ -149,9 +151,22 @@ pub struct SongCooldown {
 impl SongCooldown {
     pub fn new() -> Self {
         Self {
+            session: 0,
             last_auto: None,
             recent: std::collections::VecDeque::new(),
         }
+    }
+
+    /// Use this cooldown for `session`. A newer session starts with a clear
+    /// cooldown. Returns false for a session older than the current one: that
+    /// session has stopped, so its results are never shown and it must not
+    /// touch the cooldown.
+    pub fn enter_session(&mut self, session: u64) -> bool {
+        if session > self.session {
+            *self = Self::new();
+            self.session = session;
+        }
+        session == self.session
     }
 
     /// True when an auto-queue is allowed for this song right now. That needs at
@@ -202,6 +217,52 @@ impl SongCooldown {
 }
 
 impl Default for SongCooldown {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The hymn spotter for one transcription session. A hymn word heard just
+/// before Stop arms a hold for the number that follows, and that hold must not
+/// pair with a number heard in the next session. So a newer session starts
+/// with a fresh spotter, and a worker from an older one spots nothing.
+pub struct SessionSpotter {
+    session: u64,
+    spotter: hark_detection::SongSpotter,
+}
+
+impl SessionSpotter {
+    pub fn new() -> Self {
+        Self {
+            session: 0,
+            spotter: hark_detection::SongSpotter::new(),
+        }
+    }
+
+    /// Spot songs in a fragment heard in `session`.
+    pub fn spot(&mut self, session: u64, text: &str) -> Vec<hark_detection::SongQuery> {
+        self.spot_at(session, text, std::time::Instant::now())
+    }
+
+    /// [`Self::spot`] with an injected clock, for tests.
+    pub(crate) fn spot_at(
+        &mut self,
+        session: u64,
+        text: &str,
+        now: std::time::Instant,
+    ) -> Vec<hark_detection::SongQuery> {
+        if session > self.session {
+            *self = Self::new();
+            self.session = session;
+        }
+        if session != self.session {
+            return Vec::new();
+        }
+        self.spotter.spot_at(text, now)
+    }
+}
+
+impl Default for SessionSpotter {
     fn default() -> Self {
         Self::new()
     }
@@ -577,6 +638,44 @@ mod tests {
         );
     }
 
+    // ── SessionSpotter ───────────────────────────────────────────────────────
+
+    fn hymn_numbers(queries: &[hark_detection::SongQuery]) -> Vec<i32> {
+        queries
+            .iter()
+            .filter_map(|q| match q {
+                hark_detection::SongQuery::HymnNumber { number, .. } => Some(*number),
+                hark_detection::SongQuery::Title(_) => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_new_session_does_not_finish_a_hymn_phrase_from_the_last_one() {
+        let mut spotter = SessionSpotter::new();
+        let clock = FakeClock::new();
+        assert!(hymn_numbers(&spotter.spot_at(1, "our opening hymn is", clock.at(0))).is_empty());
+        // Stop, start again, and "86" comes 5 s later in the new session.
+        assert!(hymn_numbers(&spotter.spot_at(2, "86", clock.at(5_000))).is_empty());
+    }
+
+    #[test]
+    fn a_session_finishes_its_own_hymn_phrase() {
+        let mut spotter = SessionSpotter::new();
+        let clock = FakeClock::new();
+        assert!(hymn_numbers(&spotter.spot_at(1, "our opening hymn is", clock.at(0))).is_empty());
+        assert_eq!(hymn_numbers(&spotter.spot_at(1, "86", clock.at(5_000))), vec![86]);
+    }
+
+    #[test]
+    fn an_older_session_neither_spots_nor_clears_the_current_hold() {
+        let mut spotter = SessionSpotter::new();
+        let clock = FakeClock::new();
+        spotter.spot_at(2, "our opening hymn is", clock.at(0));
+        assert!(spotter.spot_at(1, "hymn 12", clock.at(100)).is_empty());
+        assert_eq!(hymn_numbers(&spotter.spot_at(2, "86", clock.at(200))), vec![86]);
+    }
+
     // ── DB integration tests ─────────────────────────────────────────────────
 
     #[cfg(test)]
@@ -602,6 +701,29 @@ mod tests {
             assert!((r.confidence - 0.95).abs() < f64::EPSILON);
             assert!(r.auto_queued, "confidence 0.95 must set auto_queued");
             assert_eq!(r.source, "hymn-number");
+        }
+
+        /// A hymn lookup from a stopped session finishes after the next one
+        /// starts. Its auto-queue must not hold the hymn back in the new session.
+        #[test]
+        fn a_stopped_session_does_not_spend_the_next_sessions_cooldown() {
+            let (db, _b, _u) = make_db();
+            let queries = vec![hark_detection::SongQuery::HymnNumber {
+                number: 1,
+                snippet: "hymn 1".to_string(),
+            }];
+            let mut cd = SongCooldown::new();
+            assert!(cd.enter_session(5));
+            assert!(resolve_queries(&db, "sda", &queries, &mut cd)[0].auto_queued);
+
+            assert!(cd.enter_session(6));
+            let next = resolve_queries(&db, "sda", &queries, &mut cd);
+            assert!(next[0].auto_queued, "the new session queues the hymn");
+
+            // A late lookup from session 5 is turned away and leaves session 6 alone.
+            assert!(!cd.enter_session(5));
+            assert!(cd.enter_session(6));
+            assert!(!resolve_queries(&db, "sda", &queries, &mut cd)[0].auto_queued);
         }
 
         #[test]

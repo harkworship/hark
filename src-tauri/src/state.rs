@@ -1,4 +1,4 @@
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hark_bible::BibleDb;
@@ -22,18 +22,45 @@ pub fn bible_db(state: &Mutex<AppState>) -> Result<Arc<BibleDb>, String> {
         .ok_or_else(|| "Bible database not loaded".to_string())
 }
 
+/// How many Bible switches have been numbered. It sits outside `AppState`,
+/// so a switch is numbered the moment it is asked for, even while something
+/// else holds that lock.
+static SWITCHES: AtomicU64 = AtomicU64::new(0);
+
+/// Number a Bible switch as it is asked for. A higher number is a newer switch.
+pub fn number_switch() -> u64 {
+    SWITCHES.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+/// The active translation and the number of the switch that set it. The
+/// webview gets this with every reply or event that can change its picker, and
+/// applies it only when the revision is newer than the last one it applied, so
+/// a late reply never undoes a newer choice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct ActiveTranslation {
+    pub translation_id: i64,
+    pub revision: u64,
+}
+
 pub struct AppState {
     /// Shared so a long query can hold the database without holding this lock.
     pub bible_db: Option<Arc<BibleDb>>,
     pub active_translation_id: i64,
-    /// The number of the switch that set `active_translation_id`. An older
-    /// switch that finishes later leaves it alone.
-    pub translation_seq: u64,
+    /// The number of the switch that set `active_translation_id`, from
+    /// `number_switch`. An older switch that finishes later leaves it alone.
+    pub translation_revision: u64,
     /// Hymnal slug that spoken hymn numbers like "hymn 250" resolve against.
     /// Titles search every hymnal, but a number needs one fixed target.
     pub number_hymnal: String,
     pub audio_active: Arc<AtomicBool>,
     pub stt_active: Arc<AtomicBool>,
+    /// The session id from the frontend's last stop. A start for this session
+    /// or an earlier one is refused, so a stop that lands before its start has
+    /// reserved the session still keeps the microphone closed.
+    pub stopped_session: u64,
+    /// The session that last reserved the backend. A stop for an older
+    /// session is late, and leaves this one running.
+    pub active_session: u64,
     #[expect(dead_code, reason = "reserved for future Deepgram key injection")]
     pub deepgram_api_key: Option<String>,
     /// AI inference device preference. "auto" tries the GPU and falls back to
@@ -52,14 +79,36 @@ impl AppState {
         Self {
             bible_db: None,
             active_translation_id: 1, // Default to first translation (KJV)
-            translation_seq: 0,
+            translation_revision: 0,
             number_hymnal: "sda".to_string(),
             audio_active: Arc::new(AtomicBool::new(false)),
             stt_active: Arc::new(AtomicBool::new(false)),
+            stopped_session: 0,
+            active_session: 0,
             deepgram_api_key: None,
             ai_acceleration: "auto".to_string(),
             embedder_device: "CPU".to_string(),
             whisper_device: "CPU".to_string(),
+        }
+    }
+}
+
+impl AppState {
+    /// Put switch `revision` in force, unless a newer one already is. Returns
+    /// what is in force afterwards, which is the newer switch if this one was
+    /// overtaken.
+    pub fn apply_switch(&mut self, revision: u64, translation_id: i64) -> ActiveTranslation {
+        if revision > self.translation_revision {
+            self.active_translation_id = translation_id;
+            self.translation_revision = revision;
+        }
+        self.active_translation()
+    }
+
+    pub fn active_translation(&self) -> ActiveTranslation {
+        ActiveTranslation {
+            translation_id: self.active_translation_id,
+            revision: self.translation_revision,
         }
     }
 }

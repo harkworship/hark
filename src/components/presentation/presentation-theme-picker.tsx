@@ -31,7 +31,7 @@ export function PresentationThemePicker() {
       <PopoverTrigger asChild>
         <button
           title="Apply a theme"
-          className="flex h-8 items-center gap-2 rounded-md border border-control-line bg-control pr-2 pl-1 text-xs text-foreground hover:bg-muted/50"
+          className="flex h-8 items-center gap-2 rounded-md border border-control-line bg-control pr-2 pl-1 text-xs text-foreground hover:bg-control-hover"
         >
           <span className="h-6 w-10 shrink-0 overflow-hidden rounded-sm bg-black">
             {active ? <ThemeThumb theme={active} /> : null}

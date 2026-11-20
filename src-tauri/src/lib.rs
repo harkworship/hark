@@ -1,6 +1,7 @@
 mod commands;
 mod events;
 mod memstats;
+mod quit;
 mod state;
 
 use std::sync::Mutex;
@@ -26,7 +27,12 @@ pub fn run() {
     // Load src-tauri/.env first, then ../.env from the project root.
     dotenvy::dotenv().ok();
     dotenvy::from_filename("../.env").ok();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Quit saves first, like closing the window (see quit.rs).
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(quit::menu);
+    builder
+        .on_menu_event(quit::on_menu_event)
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(tauri_plugin_log::log::LevelFilter::Info)
@@ -35,13 +41,14 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .manage(commands::saved_data::SaveOrder::default())
         .manage(Mutex::new(state::AppState::new()))
         .manage(Mutex::new(hark_detection::DetectionPipeline::new()))
         .manage(Mutex::new(hark_broadcast::ndi::NdiRuntime::default()))
         .manage(Mutex::new(hark_detection::DirectDetector::new()))
         .manage(Mutex::new(hark_detection::DetectionMerger::new()))
         .manage(Mutex::new(hark_detection::ReadingMode::new()))
-        .manage(Mutex::new(hark_detection::SongSpotter::new()))
+        .manage(Mutex::new(commands::song_detection::SessionSpotter::new()))
         .manage(Mutex::new(commands::song_detection::SongCooldown::new()))
         .manage(Mutex::new(commands::remote::OscRuntime::new()))
         .manage(Mutex::new(commands::remote::HttpRuntime::new()))
@@ -49,6 +56,10 @@ pub fn run() {
         .manage(Mutex::new(commands::live_output::StageDataState::default()))
         .manage(commands::detection::MeaningSearch::new())
         .invoke_handler(route_bible_switch(tauri::generate_handler![
+            commands::saved_data::check_saved_file,
+            commands::saved_data::keep_saved_copy,
+            commands::saved_data::set_saved_value,
+            commands::saved_data::saved_order,
             commands::bible::list_translations,
             commands::bible::list_books,
             commands::bible::get_chapter,
@@ -118,7 +129,6 @@ pub fn run() {
         ]))
         .setup(|app| {
             use tauri::Manager;
-            use tauri_plugin_store::StoreExt;
 
             memstats::spawn();
 
@@ -193,16 +203,12 @@ pub fn run() {
             }
 
             // AI acceleration preference. The frontend hydrates settings after
-            // setup runs, so read the persisted store here. Drop the store Arc
-            // right after this read. Dropping it removes the registry entry,
-            // so the frontend's later load("settings.json", { autoSave: false })
-            // creates its own handle. If the backend kept its handle, which
-            // autosaves every 100ms, it would shadow the frontend's settings
-            // and drift from them.
-            let accel_pref = app
-                .store("settings.json")
-                .ok()
-                .and_then(|s| s.get("aiAcceleration"))
+            // setup runs, so read the saved file here. It is read straight
+            // from disk, not through the store plugin: the plugin would open
+            // an unreadable file as an empty store, keep it registered, and
+            // write it over the file at exit. The frontend's check_saved_file
+            // then reports the file and keeps a copy.
+            let accel_pref = commands::saved_data::read_saved_value(app.handle(), "settings.json", "aiAcceleration")
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .unwrap_or_else(|| "auto".to_string());
             let accel = if accel_pref == "cpu" {

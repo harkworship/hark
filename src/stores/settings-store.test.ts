@@ -121,34 +121,39 @@ describe("settings store", () => {
     expect(mockSave).toHaveBeenCalledTimes(1)
   })
 
-  it("hydrate handles load rejection gracefully", async () => {
+  it("hydrate rejects on a load failure and keeps the defaults", async () => {
     mockLoad.mockRejectedValue(new Error("store not available"))
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
 
     const { hydrateSettings, useSettingsStore } = await import("./settings-store")
-    await expect(hydrateSettings()).resolves.toBeUndefined()
+    await expect(hydrateSettings()).rejects.toThrow("store not available")
 
-    // Defaults preserved
     expect(useSettingsStore.getState().gain).toBe(1.0)
-    expect(warnSpy).toHaveBeenCalledWith(
-      "[settings] Failed to load persisted state, using defaults",
-    )
-    warnSpy.mockRestore()
   })
 
-  it("persist handles save rejection gracefully", async () => {
+  it("tells the operator once when a save fails after a good load", async () => {
     mockGet.mockResolvedValue(null)
-    mockSave.mockRejectedValue(new Error("disk error"))
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    mockSave.mockRejectedValue(new Error("disk full"))
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
 
+    const { island } = await import("@/engine/island")
+    island.reset()
     const { hydrateSettings, useSettingsStore } = await import("./settings-store")
     await hydrateSettings()
 
     useSettingsStore.getState().setAutoMode(true)
     await flushSave()
+    useSettingsStore.getState().setAutoMode(false)
+    await flushSave()
 
-    expect(warnSpy).toHaveBeenCalledWith("[settings] Failed to persist settings")
-    warnSpy.mockRestore()
+    // Every failure uses the same id, so the second replaces the first.
+    const errors = island.get().errors
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toMatchObject({
+      title: "Could not save the settings",
+      id: "save-failed:settings.json",
+    })
+    expect(errors[0].detail).toContain("disk full")
+    errorSpy.mockRestore()
   })
 
   it("aiAcceleration defaults to 'auto'", async () => {

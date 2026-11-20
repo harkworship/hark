@@ -298,6 +298,8 @@ mod tests {
         assert!(db.same_verse_in(genesis.id, 2).unwrap().is_none());
         // The same translation gives the verse back.
         assert_eq!(db.same_verse_in(kjv.id, 1).unwrap().unwrap().id, kjv.id);
+        // An id that names no verse gives nothing.
+        assert!(db.same_verse_in(999_999, 1).unwrap().is_none());
         drop(db);
         let _ = std::fs::remove_file(path);
     }

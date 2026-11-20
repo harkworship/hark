@@ -5,13 +5,12 @@
 //! that waits behind a slow search then blocks neither the window nor
 //! detection's `try_lock` on `AppState`.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use serde::Serialize;
 use tauri::ipc::{Invoke, InvokeBody, InvokeError};
 use tauri::{Manager, Runtime, State};
 
-use crate::state::{bible_db, lock_or_recover, AppState};
+use crate::state::{bible_db, lock_or_recover, number_switch, ActiveTranslation, AppState};
 use hark_bible::{Book, CrossReference, Translation, Verse};
 
 #[tauri::command(async)]
@@ -91,41 +90,14 @@ pub fn get_active_translation(
     Ok(app_state.active_translation_id)
 }
 
-/// The Bible in force after a switch, and the number of the switch that set it.
-/// The frontend shows a switch only if its number is newer than the last one
-/// it showed, so a reply or event that arrives late changes nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct ActiveTranslation {
-    pub translation_id: i64,
-    pub seq: u64,
-}
-
-/// How many Bible switches have been numbered. It sits outside `AppState`,
-/// so a switch is numbered the moment it is asked for, even while something
-/// else holds that lock.
-static SWITCHES: AtomicU64 = AtomicU64::new(0);
-
-/// Number a Bible switch as it is asked for. A higher number is a newer switch.
-pub(crate) fn number_switch() -> u64 {
-    SWITCHES.fetch_add(1, Ordering::SeqCst) + 1
-}
-
-/// Put switch `seq` in force, unless a newer one already is. Returns what is
-/// in force afterwards, which is the newer switch if this one was overtaken.
+/// Put switch `revision` in force, unless a newer one already is. Returns what
+/// is in force afterwards, which is the newer switch if this one was overtaken.
 pub(crate) fn apply_switch(
     state: &Mutex<AppState>,
-    seq: u64,
+    revision: u64,
     translation_id: i64,
 ) -> ActiveTranslation {
-    let mut app_state = lock_or_recover(state);
-    if seq > app_state.translation_seq {
-        app_state.active_translation_id = translation_id;
-        app_state.translation_seq = seq;
-    }
-    ActiveTranslation {
-        translation_id: app_state.active_translation_id,
-        seq: app_state.translation_seq,
-    }
+    lock_or_recover(state).apply_switch(revision, translation_id)
 }
 
 /// Set the active translation by ID, for `set_active_translation`. The
@@ -153,7 +125,7 @@ pub fn set_active_translation<R: Runtime>(invoke: Invoke<R>) -> bool {
 /// A Bible switch that has its number and waits to be checked and set.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Switch {
-    seq: u64,
+    revision: u64,
     translation_id: i64,
 }
 
@@ -167,7 +139,7 @@ pub(crate) fn receive_switch(args: &InvokeBody) -> Result<Switch, String> {
     }
     .ok_or("set_active_translation needs a numeric translationId")?;
     Ok(Switch {
-        seq: number_switch(),
+        revision: number_switch(),
         translation_id,
     })
 }
@@ -177,7 +149,7 @@ impl Switch {
     /// set it if no newer switch came in meanwhile.
     pub(crate) fn finish(self, state: &Mutex<AppState>) -> Result<ActiveTranslation, String> {
         let Self {
-            seq,
+            revision,
             translation_id,
         } = self;
         // No database yet means nothing to check against.
@@ -187,8 +159,8 @@ impl Switch {
                 return Err(format!("Translation ID {translation_id} not found"));
             }
         }
-        let won = apply_switch(state, seq, translation_id);
-        if won.seq == seq {
+        let won = apply_switch(state, revision, translation_id);
+        if won.revision == revision {
             log::info!("[BIBLE] Active translation set to ID {translation_id}");
         } else {
             log::info!(
@@ -207,7 +179,7 @@ pub(crate) fn switch_translation(
     translation_id: i64,
 ) -> Result<ActiveTranslation, String> {
     Switch {
-        seq: number_switch(),
+        revision: number_switch(),
         translation_id,
     }
     .finish(state)
@@ -338,7 +310,7 @@ mod tests {
         // A switch that comes after both goes in.
         let next = switch_translation(&state, 2).unwrap();
         assert_eq!(next.translation_id, 2);
-        assert!(next.seq > voice.seq);
+        assert!(next.revision > voice.revision);
         assert_eq!(state.lock().unwrap().active_translation_id, 2);
     }
 

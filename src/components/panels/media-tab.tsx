@@ -14,7 +14,7 @@ import {
   AlertTriangleIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { cn } from "@/lib/utils"
+import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import { useMedia } from "@/hooks/use-media"
 import { useScheduleStore, scheduleActions } from "@/stores"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -137,7 +137,7 @@ export function MediaTab() {
 
   return (
     <div
-      className="relative flex min-h-0 flex-1 flex-col"
+      className="relative flex min-h-0 flex-auto flex-col"
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
@@ -147,12 +147,13 @@ export function MediaTab() {
           {FILTERS.map((f) => (
             <button
               key={f.value}
+              aria-pressed={filter === f.value}
               onClick={() => setFilter(f.value)}
               className={cn(
                 "rounded-md border px-2 py-1 text-[0.6875rem] font-medium transition-colors",
                 filter === f.value
                   ? "border-sel-edge bg-sel text-sel-text"
-                  : "border-border text-muted-foreground hover:text-foreground",
+                  : "border-control-line text-muted-foreground hover:text-foreground",
               )}
             >
               {f.label}
@@ -184,6 +185,7 @@ export function MediaTab() {
               <button
                 key={value}
                 title={label}
+                aria-pressed={view === value}
                 onClick={() => setView(value)}
                 className={cn(
                   "flex size-6 items-center justify-center rounded transition-colors",
@@ -220,7 +222,7 @@ export function MediaTab() {
           No {filter === "video" ? "videos" : "images"} in the library yet.
         </p>
       ) : view === "list" || view === "tiles" ? (
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        <div className="min-h-0 grow basis-12 overflow-y-auto p-2">
           <div className={cn("grid gap-1.5", view === "tiles" ? GRID_COLS.tiles : "grid-cols-1")}>
             {shown.map((media) => (
               <MediaRow key={media.id} big={view === "tiles"} {...itemProps(media)} />
@@ -228,7 +230,7 @@ export function MediaTab() {
           </div>
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        <div className="min-h-0 grow basis-12 overflow-y-auto p-2">
           <div className={cn("grid gap-2", GRID_COLS[view])}>
             {shown.map((media) => (
               <MediaTile key={media.id} dense={view === "small"} {...itemProps(media)} />
@@ -238,9 +240,9 @@ export function MediaTab() {
       )}
 
       {dragOver && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg border-2 border-dashed border-glacier-500/70 bg-background/80">
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg border-2 border-dashed border-action/70 bg-background/80">
           <div className="flex flex-col items-center gap-2 text-sm text-foreground">
-            <ImagePlusIcon className="size-6 text-glacier-400" />
+            <ImagePlusIcon className="size-6 text-action" />
             Drop images or videos to import
           </div>
         </div>
@@ -454,6 +456,7 @@ function MediaTile({
       onDragStart={mediaDragStart(media)}
       onClick={onPresent}
       onDoubleClick={onTake}
+      data-live={isLive || undefined}
       className={cn(
         "group relative aspect-video cursor-pointer overflow-hidden rounded-md border bg-black transition-colors",
         isLive ? "border-live" : "border-border hover:border-primary/50",
@@ -461,11 +464,14 @@ function MediaTile({
     >
       <MediaThumb media={media} missing={missing} onMissing={onMissing} />
       {isLive && (
-        <span className="absolute top-1.5 right-1.5 size-2 animate-pulse rounded-full bg-live" />
+        <span
+          data-slot="live-dot"
+          className="absolute top-1.5 right-1.5 size-2 animate-pulse rounded-full bg-live"
+        />
       )}
 
       {dense ? (
-        <div className="absolute right-1 bottom-1 flex gap-0.5 opacity-0 group-hover:opacity-100">
+        <div className={cn("absolute right-1 bottom-1 flex gap-0.5", REVEAL_IN_ROW)}>
           <ActionButtons
             onAdd={onAdd}
             onRemove={onRemove}
@@ -485,7 +491,7 @@ function MediaTile({
             onAdd={onAdd}
             onRename={() => setEditing(true)}
             onRemove={onRemove}
-            className="text-white/80 opacity-0 group-hover:opacity-100 hover:bg-white/20 hover:text-white"
+            className={cn("text-white/80 hover:bg-white/20 hover:text-white", REVEAL_IN_ROW)}
           />
         </div>
       )}
@@ -513,9 +519,10 @@ function MediaRow({
       onDragStart={mediaDragStart(media)}
       onClick={onPresent}
       onDoubleClick={onTake}
+      data-live={isLive || undefined}
       className={cn(
         "group flex cursor-pointer items-center gap-2.5 rounded-md border p-1.5 transition-colors",
-        isLive ? "border-live bg-live/10" : "border-border hover:bg-muted/50",
+        isLive ? "border-live bg-live/10" : "border-border hover:bg-control-hover",
       )}
     >
       <div
@@ -538,8 +545,13 @@ function MediaRow({
           {media.kind}
         </span>
       </div>
-      {isLive && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-live" />}
-      <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100">
+      {isLive && (
+        <span
+          data-slot="live-dot"
+          className="size-1.5 shrink-0 animate-pulse rounded-full bg-live"
+        />
+      )}
+      <div className={cn("flex shrink-0 items-center gap-0.5", REVEAL_IN_ROW)}>
         <ActionButtons
           onAdd={onAdd}
           onRename={() => setEditing(true)}

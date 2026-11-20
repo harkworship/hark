@@ -398,13 +398,17 @@ export function ManageHymnalsDialog({
     async (result: ImportResult) => {
       let msg = `Imported ${result.imported} ${result.imported === 1 ? "song" : "songs"} into "${result.name}"`
       if (result.skipped > 0) msg += `, ${result.skipped} skipped`
-      notify.success(msg)
 
-      // Warn with the first error and a count of the rest.
-      if (result.errors.length > 0) {
-        const first = result.errors[0]
-        const extra = result.errors.length - 1
-        notify.warn(extra > 0 ? `${first} (+${extra} more)` : first)
+      // One notice: a second would replace the first at once. With errors it
+      // is a warning that counts them and quotes the first.
+      const errors = result.errors.length
+      if (errors > 0) {
+        const extra = errors > 1 ? ` (+${errors - 1} more)` : ""
+        notify.warn(`${msg}. ${errors} ${errors === 1 ? "error" : "errors"}`, {
+          detail: `${result.errors[0]}${extra}`,
+        })
+      } else {
+        notify.success(msg)
       }
 
       // A re-imported hymnal has new sections. The finder reads them again.

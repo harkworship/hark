@@ -1,14 +1,15 @@
 import { invoke } from "@tauri-apps/api/core"
 import { bibleActions } from "@/hooks/use-bible"
 import { useBibleStore } from "@/stores/bible-store"
+import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
-import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { programShows, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
 import type { DetectionResult, ReadingAdvance, Song, SongDetectionResult, Verse } from "@/types"
 import { island } from "./island"
-import { all, on } from "./tauri"
-import { transcription } from "./transcription"
+import { all } from "./tauri"
+import { onSession, transcription } from "./transcription"
 
 /**
  * Counts batches that can put something in front of the operator as they
@@ -23,20 +24,27 @@ let heard = 0
 /**
  * Detections can carry empty or partial `verse_text`, direct hits most of all.
  * Load the full verse before staging or queuing it, or the output shows only
- * the verse number.
+ * the verse number. If the lookup fails, the detection's own text stands in,
+ * labelled with the translation it is in. When that is not the Bible the
+ * operator has picked since, or the detection has no words (a verse past the
+ * end of the chapter, or one this Bible leaves out), there is nothing to
+ * offer: null.
  */
-async function resolveDetectionVerse(d: DetectionResult): Promise<Verse> {
+async function resolveDetectionVerse(d: DetectionResult): Promise<Verse | null> {
   const translationId = useBibleStore.getState().activeTranslationId
-  const fallback: Verse = {
-    id: 0,
-    translation_id: translationId,
-    book_number: d.book_number,
-    book_name: d.book_name,
-    book_abbreviation: "",
-    chapter: d.chapter,
-    verse: d.verse,
-    text: d.verse_text,
-  }
+  const fallback: Verse | null =
+    d.translation_id === translationId && d.verse_text.trim()
+      ? {
+          id: 0,
+          translation_id: d.translation_id,
+          book_number: d.book_number,
+          book_name: d.book_name,
+          book_abbreviation: "",
+          chapter: d.chapter,
+          verse: d.verse,
+          text: d.verse_text,
+        }
+      : null
   try {
     const full = await invoke<Verse | null>("get_verse", {
       translationId,
@@ -65,8 +73,70 @@ function autoTakes(autoQueued: boolean, confidence: number): boolean {
   return autoTake && autoQueued && confidence >= confidenceThreshold
 }
 
+/**
+ * At or above this confidence the heard card says "Heard", below it "Maybe".
+ * It matches the backend's auto-queue threshold, but `auto_queued` itself
+ * can't be used: the backend also clears it for a second hit inside its
+ * cooldown, and a reference said plainly right after another is not in doubt.
+ */
+const SURE = 0.8
+
+/** The schedule item Program is showing right now, if any. */
+function onAir() {
+  const { liveItem, liveSlideIndex } = useScheduleStore.getState()
+  return programShows(useBroadcastStore.getState(), liveItem, liveSlideIndex) ? liveItem : null
+}
+
+/**
+ * The slide on Program already shows this verse in this translation, so
+ * offering it again would be noise. A passage spans several slides, so a verse
+ * on a later slide of the live passage is still offered, and so is the same
+ * verse in another translation.
+ */
+function verseOnAir(d: Verse): boolean {
+  const live = onAir()
+  const slide = useBroadcastStore.getState().program
+  return (
+    live?.kind === "scripture" &&
+    live.verses.some(
+      (v) =>
+        v.translation_id === d.translation_id &&
+        v.book_number === d.book_number &&
+        v.chapter === d.chapter &&
+        v.verse === d.verse,
+    ) &&
+    !!slide?.segments.some((s) => s.verseNumber === d.verse)
+  )
+}
+
+function songOnAir(d: SongDetectionResult): boolean {
+  const live = onAir()
+  return (
+    live?.kind === "song" && live.songId === d.songId && (live.hymnalSlug ?? "sda") === d.hymnalSlug
+  )
+}
+
 function translationTag(translationId: number): string | undefined {
   return useBibleStore.getState().translations.find((t) => t.id === translationId)?.abbreviation
+}
+
+/** Offer a verse on the heard card, unless Program already shows it. */
+function offerVerse(verse: Verse, title: string, seq: number, maybe: boolean): void {
+  if (verseOnAir(verse)) return
+  island.hear({
+    key: `verse:${verse.book_number}:${verse.chapter}:${verse.verse}`,
+    seq,
+    kind: "verse",
+    title,
+    tag: translationTag(verse.translation_id),
+    text: verse.text,
+    maybe,
+    preview: () => bibleActions.selectVerse(verse),
+    show: () => {
+      bibleActions.selectVerse(verse)
+      scheduleActions.commitLive()
+    },
+  })
 }
 
 /**
@@ -77,9 +147,10 @@ function translationTag(translationId: number): string | undefined {
 export async function handleDetections(detections: DetectionResult[]): Promise<void> {
   const batch = detections.some(isStageable) ? ++heard : heard
   const session = transcription.session()
-  const resolved = await Promise.all(
+  const looked = await Promise.all(
     detections.map(async (d) => ({ d, verse: await resolveDetectionVerse(d) })),
   )
+  const resolved = looked.flatMap(({ d, verse }) => (verse ? [{ d, verse }] : []))
   // Heard in a transcription that has since stopped: nothing may stage or queue.
   if (session !== transcription.session()) return
   const newest = batch === heard
@@ -91,20 +162,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
       bibleActions.selectVerse(verse)
       scheduleActions.commitLive()
     } else {
-      island.hear({
-        key: `verse:${d.book_number}:${d.chapter}:${d.verse}`,
-        seq: batch,
-        kind: "verse",
-        title: d.verse_ref,
-        tag: translationTag(verse.translation_id),
-        text: verse.text,
-        maybe: !d.auto_queued,
-        preview: () => bibleActions.selectVerse(verse),
-        show: () => {
-          bibleActions.selectVerse(verse)
-          scheduleActions.commitLive()
-        },
-      })
+      offerVerse(verse, d.verse_ref, batch, d.confidence < SURE)
     }
   }
 
@@ -114,7 +172,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
     if (
       !d.is_chapter_only &&
       d.source === "direct" &&
-      schedule.updateEarlyRef(d.book_number, d.chapter, d.verse, d.verse_ref, verse.text)
+      schedule.updateEarlyRef(d.book_number, d.chapter, d.verse, d.verse_ref, verse)
     ) {
       continue
     }
@@ -200,7 +258,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
     if (newest && autoTakes(top.autoQueued, top.confidence)) {
       scheduleActions.cueSong(topSong, 0)
       scheduleActions.commitLive()
-    } else {
+    } else if (!songOnAir(top)) {
       island.hear({
         key: `song:${top.hymnalSlug}:${top.songId}`,
         seq: batch,
@@ -208,7 +266,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
         title: top.number === null ? topSong.title : `Hymn ${top.number}`,
         tag: top.collection,
         text: songQuote(topSong, top.number === null),
-        maybe: !top.autoQueued,
+        maybe: top.confidence < SURE,
         preview: () => scheduleActions.cueSong(topSong, 0),
         show: () => {
           scheduleActions.cueSong(topSong, 0)
@@ -237,46 +295,44 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   }
 }
 
-/** Reading mode moved to a new verse: follow it in the Bible panel. Never queues. */
+/**
+ * Reading mode moved to the next verse. Hands-off mode takes it live. Otherwise
+ * it goes to the heard card like any other hit, so it never replaces what the
+ * operator cued in Preview. The text is from the chapter reading mode loaded,
+ * so it keeps that chapter's translation even after the picker moves on.
+ */
 function handleReadingAdvance(advance: ReadingAdvance): void {
   if (advance.book_number <= 0) return
-  heard++
-  bibleActions.selectVerse({
+  const batch = ++heard
+  const verse: Verse = {
     id: 0,
-    translation_id: useBibleStore.getState().activeTranslationId,
+    translation_id: advance.translation_id,
     book_number: advance.book_number,
     book_name: advance.book_name,
     book_abbreviation: "",
     chapter: advance.chapter,
     verse: advance.verse,
     text: advance.verse_text,
-  })
-  if (useSettingsStore.getState().autoTake) scheduleActions.commitLive()
-}
-
-/**
- * Listen for a detection from the running transcription. The backend tags
- * each one with the session it was heard in, and an event can still reach
- * the webview after that session stopped, so any other session is dropped
- * before it touches a store.
- */
-function onDetection<T>(event: string, handler: (data: T) => void): () => void {
-  return on<{ session: number; data: T }>(event, ({ session, data }) => {
-    if (session === transcription.session()) handler(data)
-  })
+  }
+  if (useSettingsStore.getState().autoTake) {
+    bibleActions.selectVerse(verse)
+    scheduleActions.commitLive()
+  } else {
+    offerVerse(verse, `${advance.book_name} ${advance.chapter}:${advance.verse}`, batch, false)
+  }
 }
 
 /** Verse, song and reading-mode detections from the backend. */
 export function startDetectionEvents(): () => void {
   return all([
-    onDetection<DetectionResult[]>("verse_detections", (detections) => {
+    onSession<DetectionResult[]>("verse_detections", (detections) => {
       useDetectionStore.getState().addDetections(detections)
       void handleDetections(detections)
     }),
-    onDetection<SongDetectionResult[]>("song_detections", (detections) => {
+    onSession<SongDetectionResult[]>("song_detections", (detections) => {
       useSongDetectionStore.getState().addSongDetections(detections)
       void handleSongDetections(detections)
     }),
-    onDetection<ReadingAdvance>("reading_mode_verse", handleReadingAdvance),
+    onSession<ReadingAdvance>("reading_mode_verse", handleReadingAdvance),
   ])
 }
