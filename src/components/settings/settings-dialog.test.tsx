@@ -10,7 +10,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
-import { useMicCheck, useMicTest } from "@/engine/mic"
+import { startMicWatch, useMicCheck, useMicTest } from "@/engine/mic"
 import { transcription } from "@/engine/transcription"
 import { openSettings, SETTINGS_SECTIONS, useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useServiceKeys } from "@/lib/service-keys"
@@ -262,6 +262,35 @@ describe("SettingsDialog", () => {
     expect(button("Test mic")).toBe(retry)
     expect(document.activeElement).toBe(retry)
     expect(region().textContent).not.toContain("Listening may still be on")
+  })
+
+  it("offers the stop again when a mic change's stop fails while Test mic is open over the service", async () => {
+    await act(() => transcription.start())
+    const stopWatch = startMicWatch()
+    open("audio")
+    await act(async () => {})
+    await act(async () => button("Test mic").click())
+    expect(useMicTest.getState()).toMatchObject({ open: true, ownsListening: false })
+    expect(hasButton("Stop test")).toBe(true)
+
+    // A new mic restarts the service, but its stop fails, so the service does not resume.
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription" ? Promise.reject("IPC bridge closed") : Promise.resolve([]),
+    )
+    await act(async () => {
+      useSettingsStore.getState().setAudioDeviceId("usb-mic")
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(region().textContent).toContain("Listening may still be on")
+    // The retry shows at once, not only after Stop test.
+    expect(hasButton("Stop test")).toBe(false)
+    const retry = button("Try stopping again")
+    invoke.mockImplementation(() => Promise.resolve([]))
+    await act(async () => retry.click())
+    expect(region().textContent).not.toContain("Listening may still be on")
+    stopWatch()
+    act(() => useMicTest.setState({ open: false, ownsListening: false, from: 0 }))
+    useSettingsStore.getState().setAudioDeviceId(null)
   })
 
   it("names the threshold and mic boost sliders on their thumbs", async () => {

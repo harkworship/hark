@@ -366,7 +366,8 @@ function MicTest() {
             )}
           </p>
         </div>
-        {open ? (
+        {/* A failed stop's retry comes first, even with a test open over the service. */}
+        {open && stopError === null ? (
           <Button variant="outline" onClick={() => void micTest.stop()}>
             Stop test
           </Button>
