@@ -80,10 +80,12 @@ export function applyNdiOutput(id: NdiOutputId): Promise<void> {
     } catch (e) {
       console.error(`[ndi] apply ${id} failed`, e)
       // Either failure can leave a feed running, so ask the backend. When it
-      // cannot say, a failed start counts as off, since a start drops the
-      // session it replaced, and a failed stop keeps the last confirmed state.
-      // With none, whether the feed runs is unknown, not off.
-      const on = (await running(outputId)) ?? (cfg.enabled ? false : confirmed[id])
+      // cannot say, a failed start keeps the feed off only if it was
+      // confirmed off, and a failed stop keeps the last confirmed state.
+      // Otherwise whether the feed runs is unknown, not off.
+      const on =
+        (await running(outputId)) ??
+        (cfg.enabled ? (confirmed[id] === false ? false : undefined) : confirmed[id])
       if (on === undefined) delete confirmed[id]
       else confirmed[id] = on
       report({ on: on ?? false, unknown: on === undefined, error: String(e) })

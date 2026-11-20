@@ -225,3 +225,40 @@ it("reads a feed only after the stop still out has replied", async () => {
     busy: false,
   })
 })
+
+it("keeps a feed unknown when a failed start and then a failed stop both lose their read-back", async () => {
+  const { readNdiFeeds, applyNdiOutput, useNdiFeeds, useNdiStore } = await boot()
+  // The boot read fails, then every start, stop and read-back fails too.
+  invoke.mockImplementation(() => Promise.reject("NDI runtime busy"))
+  await readNdiFeeds()
+  expect(useNdiFeeds.getState().audience).toMatchObject({ unknown: true })
+
+  useNdiStore.getState().setOutput("audience", { enabled: true })
+  await applyNdiOutput("audience")
+  expect(useNdiFeeds.getState().audience).toMatchObject({ on: false, unknown: true })
+
+  useNdiStore.getState().setOutput("audience", { enabled: false })
+  await applyNdiOutput("audience")
+  // The sender from before the reload may still run, so this is not off.
+  expect(useNdiFeeds.getState().audience).toEqual({
+    on: false,
+    unknown: true,
+    error: "NDI runtime busy",
+    busy: false,
+  })
+})
+
+it("shows a feed confirmed off as off when a start and its read-back fail", async () => {
+  const { readNdiFeeds, applyNdiOutput, useNdiFeeds, useNdiStore } = await boot()
+  invoke.mockImplementation(() => Promise.resolve(null))
+  await readNdiFeeds()
+  invoke.mockImplementation(() => Promise.reject("NDI runtime busy"))
+  useNdiStore.getState().setOutput("audience", { enabled: true })
+  await applyNdiOutput("audience")
+  expect(useNdiFeeds.getState().audience).toEqual({
+    on: false,
+    unknown: false,
+    error: "NDI runtime busy",
+    busy: false,
+  })
+})
