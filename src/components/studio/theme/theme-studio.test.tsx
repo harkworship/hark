@@ -990,9 +990,14 @@ describe("Theme Studio", () => {
       pointer(window, "pointermove", { clientX: 160, clientY: 100 })
       await frames(1)
       expect(d().label!.x).not.toBe(before.label!.x)
+      // One more move waits for the next frame when Esc comes.
+      pointer(window, "pointermove", { clientX: 200, clientY: 100 })
       act(() => {
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }))
       })
+      expect(d()).toBe(before)
+      // That move is dropped, so the frame leaves the label where it was.
+      await frames(1)
       expect(d()).toBe(before)
       expect(themeUi.get().past).toBe(past)
       expect(themeUi.get().future).toBe(future)
@@ -1015,9 +1020,12 @@ describe("Theme Studio", () => {
       pointer(window, "pointermove", { clientX: 180, clientY: 110 })
       await frames(1)
       expect(d()).not.toBe(before)
+      pointer(window, "pointermove", { clientX: 220, clientY: 120 })
       act(() => {
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }))
       })
+      expect(d()).toBe(before)
+      await frames(1)
       expect(d()).toBe(before)
       expect(themeUi.get().past).toBe(past)
       expect(themeUi.get().future).toBe(future)
@@ -1367,6 +1375,32 @@ describe("Theme Studio", () => {
       const w = logo().w
       await dragInFrames(document.querySelector("[data-handle=se]")!)
       expect(logo().w).toBeGreaterThan(w)
+    })
+
+    it("draws the stage in the frame that moves the words, once, and not again on release", async () => {
+      await frames(2)
+      const draws = vi.spyOn(stageCanvas(), "getContext")
+      vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] })
+      const frame = () => act(() => vi.advanceTimersToNextFrame())
+      try {
+        const words = slide().querySelector('button[aria-label="Verse text"]')!
+        pointer(words, "pointerdown", { clientX: 100, clientY: 100 })
+        pointer(window, "pointermove", { clientX: 140, clientY: 100 })
+        expect(draws).not.toHaveBeenCalled()
+        // The frame that writes the move draws it too, so the slide keeps up with the pointer.
+        frame()
+        expect(draws).toHaveBeenCalledTimes(1)
+        // No second draw waits behind it.
+        frame()
+        expect(draws).toHaveBeenCalledTimes(1)
+        // Letting go with nothing waiting writes and draws nothing.
+        pointer(window, "pointerup", { clientX: 140, clientY: 100 })
+        frame()
+        expect(draws).toHaveBeenCalledTimes(1)
+      } finally {
+        vi.useRealTimers()
+        draws.mockRestore()
+      }
     })
 
     it("sends the words to the output once a frame while they move", async () => {
