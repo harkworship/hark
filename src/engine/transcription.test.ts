@@ -248,6 +248,30 @@ describe("backend events", () => {
     expect(mockError).not.toHaveBeenCalledWith("Transcription stopped", expect.anything())
   })
 
+  it("tells a stop from a failed start by the session that was ready", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription, startEvents } = await load()
+    startEvents()
+
+    await transcription.start()
+    emit("stt_connected", null)
+    emit("stt_ended", { error: "socket closed", translation_id: 1, revision: 1 })
+    expect(mockError).toHaveBeenLastCalledWith("Transcription stopped", { detail: "socket closed" })
+
+    // The next start never gets ready.
+    await transcription.start()
+    emit("stt_ended", { error: "Whisper model failed to load", translation_id: 1, revision: 1 })
+    expect(mockError).toHaveBeenLastCalledWith("Could not start transcription", {
+      detail: "Whisper model failed to load",
+    })
+
+    // And the one after that is ready before it ends.
+    await transcription.start()
+    emit("transcript_final", { text: "for God so loved", is_final: true, confidence: 0.9 })
+    emit("stt_ended", { error: "socket closed", translation_id: 1, revision: 1 })
+    expect(mockError).toHaveBeenLastCalledWith("Transcription stopped", { detail: "socket closed" })
+  })
+
   it("stt_ended wins over a start reply that arrives after it", async () => {
     let resolve: () => void = () => {}
     mockInvoke.mockReturnValue(new Promise<void>((r) => (resolve = r)))
