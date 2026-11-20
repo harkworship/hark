@@ -2348,6 +2348,24 @@ describe("SlidesStudio", () => {
         expect(box.textContent).toBe("The Lord is my shepherdx")
       })
 
+      it("takes back typing after a pause apart from the typing before it", () => {
+        const now = vi.spyOn(performance, "now").mockReturnValue(1000)
+        try {
+          const box = openBox([{ runs: [{ text: "x" }] }])
+          selectFrom([textNodes(box)[0], 0])
+          typeIn(box, "Gra")
+          now.mockReturnValue(2500)
+          typeIn(box, "ce")
+          expect(runs()).toEqual([[{ text: "Gracex" }]])
+          key(box, "z", { ctrlKey: true })
+          expect(runs()).toEqual([[{ text: "Grax" }]])
+          key(box, "z", { ctrlKey: true })
+          expect(runs()).toEqual([[{ text: "x" }]])
+        } finally {
+          now.mockRestore()
+        }
+      })
+
       it("answers the browser's own undo and redo, as from the Edit menu", () => {
         const box = openBox([{ runs: [{ text: "Grace" }] }])
         selectWord(box, "Grace")
@@ -2433,6 +2451,24 @@ describe("SlidesStudio", () => {
         }
         // Each step took the colour on from the last.
         expect(seen.size).toBe(6)
+      })
+
+      it("colours the kept word when the page selection has moved elsewhere in the box", () => {
+        const box = openBox([
+          { runs: [{ text: "Grace " }, { text: "to", color: "#cc0000" }, { text: " you" }] },
+        ])
+        selectWord(box, "to")
+        click(get("button", "Text colour"))
+        const hue = get("slider", "Hue")
+        act(() => hue.focus())
+        // A restyle made with focus outside the box leaves the page selection
+        // where it was, so it can sit anywhere in the box. Only the kept one counts.
+        act(() => void window.getSelection()!.collapse(textNodes(box)[0], 0))
+        key(hue, "ArrowRight")
+        const [grace, to, you] = runs()[0]
+        expect([grace.text, to.text, you.text]).toEqual(["Grace ", "to", " you"])
+        expect(grace.color).toBeUndefined()
+        expect(to.color).not.toBe("#cc0000")
         expect(studioUi.get().panel).toBe("colour")
         expect(studioUi.get().editingTextId).toBe(text().id)
         expect(box.querySelectorAll('span[style*="color"]')).toHaveLength(1)
