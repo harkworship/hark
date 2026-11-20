@@ -1557,6 +1557,217 @@ describe("SlidesStudio", () => {
       expect(s.anchorNode).toBe(box.lastChild)
       expect(box.lastChild?.firstChild?.nodeName).toBe("BR")
     })
+
+    describe("a paste over text across paragraphs", () => {
+      const TWO: TextParagraph[] = [
+        { runs: [{ text: "Grace to you" }] },
+        { runs: [{ text: "and peace" }] },
+      ]
+      /** What the open box shows, one string per paragraph. */
+      const shows = (box: HTMLElement) => [...box.childNodes].map((n) => n.textContent)
+      function selectRange(r: Range) {
+        act(() => {
+          window.getSelection()!.removeAllRanges()
+          window.getSelection()!.addRange(r)
+          document.dispatchEvent(new Event("selectionchange"))
+        })
+      }
+
+      it("puts the text in the box's one paragraph when opening selected both", () => {
+        const box = openBox(TWO)
+        paste(box, "Hope")
+        expect(runs()).toEqual([[{ text: "Hope" }]])
+        expect(shows(box)).toEqual(["Hope"])
+        expect(box.children[0].nodeName).toBe("DIV")
+      })
+
+      it("puts the text in when both paragraphs' text is selected, as Ctrl+A does", () => {
+        const box = openBox(TWO)
+        const r = document.createRange()
+        r.setStart(box.children[0].firstChild!, 0)
+        r.setEnd(box.children[1].firstChild!, "and peace".length)
+        selectRange(r)
+        paste(box, "Hope")
+        expect(runs()).toEqual([[{ text: "Hope" }]])
+        expect(shows(box)).toEqual(["Hope"])
+      })
+
+      it("joins the paragraphs around the text from mid paragraph to mid paragraph", () => {
+        const box = openBox(TWO)
+        const r = document.createRange()
+        r.setStart(box.children[0].firstChild!, "Grace ".length)
+        r.setEnd(box.children[1].firstChild!, "and ".length)
+        selectRange(r)
+        paste(box, "X ")
+        expect(runs()).toEqual([[{ text: "Grace X peace" }]])
+        expect(shows(box)).toEqual(["Grace X peace"])
+        // Lines still split from where the text went.
+        paste(box, "and\n")
+        expect(runs()).toEqual([[{ text: "Grace X and" }], [{ text: "peace" }]])
+        expect(shows(box)).toEqual(["Grace X and", "peace"])
+      })
+
+      it("puts the text in a paragraph after Delete left the box holding a line break", () => {
+        const box = openBox(TWO)
+        // What Chrome leaves after Delete takes all the text.
+        act(() => {
+          box.innerHTML = "<br>"
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        const r = document.createRange()
+        r.setStart(box, 0)
+        selectRange(r)
+        paste(box, "Hope")
+        expect(runs()).toEqual([[{ text: "Hope" }]])
+        expect(box.innerHTML).toBe("<div>Hope</div>")
+      })
+
+      it("puts typed text left straight in the box into the paragraph with the paste", () => {
+        const box = openBox(TWO)
+        act(() => {
+          box.innerHTML = "Amen<br>"
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        const r = document.createRange()
+        r.setStart(box.firstChild!, 4)
+        selectRange(r)
+        paste(box, " and amen")
+        expect(runs()).toEqual([[{ text: "Amen and amen" }]])
+        expect(box.innerHTML).toBe("<div>Amen and amen</div>")
+      })
+    })
+
+    it("keeps the selection when the clipboard holds no text, only a picture", () => {
+      const box = openBox([{ runs: [{ text: "Grace" }] }, { runs: [{ text: "peace" }] }])
+      const event = paste(box, "", '<img src="data:image/png;base64,AAAA">')
+      expect(event.defaultPrevented).toBe(true)
+      expect(runs()).toEqual([[{ text: "Grace" }], [{ text: "peace" }]])
+      expect(box.textContent).toBe("Gracepeace")
+      expect(window.getSelection()!.toString()).toBe("Gracepeace")
+    })
+
+    describe("a caret in a run with its own style", () => {
+      /** A 48 px box with one word at 56 px, Georgia and red. */
+      function caretInWord() {
+        const box = openBox([
+          {
+            runs: [
+              { text: "Grace " },
+              { text: "to", fontSize: 56, fontFamily: "Georgia", color: "#ff0000" },
+              { text: " you" },
+            ],
+          },
+        ])
+        const word = box.querySelector("span")!.firstChild!
+        const r = document.createRange()
+        r.setStart(word, 1)
+        act(() => {
+          window.getSelection()!.removeAllRanges()
+          window.getSelection()!.addRange(r)
+          document.dispatchEvent(new Event("selectionchange"))
+        })
+        return box
+      }
+      /** Type a key in the box, which saves what it shows. */
+      const typed = (box: HTMLElement) =>
+        act(() => void box.dispatchEvent(new Event("input", { bubbles: true })))
+      const styled = (box: HTMLElement, prop: "fontSize" | "fontFamily" | "color") =>
+        [...box.querySelectorAll<HTMLElement>("span")].filter((n) => n.style[prop])
+
+      it("shows and steps the box's size, and the word at the caret follows", () => {
+        const box = caretInWord()
+        expect(sizeInput().value).toBe("48")
+        for (const size of [52, 56]) {
+          click(get("button", "Bigger font size"))
+          expect(text().fontSize).toBe(size)
+          expect(sizeInput().value).toBe(String(size))
+          expect(runs()).toEqual([
+            [
+              { text: "Grace " },
+              { text: "to", fontFamily: "Georgia", color: "#ff0000" },
+              { text: " you" },
+            ],
+          ])
+          expect(styled(box, "fontSize")).toEqual([])
+          typed(box)
+          expect(runs()[0][1]).toEqual({ text: "to", fontFamily: "Georgia", color: "#ff0000" })
+        }
+      })
+
+      it("keeps the caret where it was in a word whose only style was its size", () => {
+        const box = openBox([
+          { runs: [{ text: "Grace " }, { text: "to", fontSize: 56 }, { text: " you" }] },
+        ])
+        const word = box.querySelector("span")!.firstChild!
+        const r = document.createRange()
+        r.setStart(word, 1)
+        act(() => {
+          window.getSelection()!.removeAllRanges()
+          window.getSelection()!.addRange(r)
+          document.dispatchEvent(new Event("selectionchange"))
+        })
+        click(get("button", "Bigger font size"))
+        expect(box.innerHTML).toBe('<div style="">Grace to you</div>')
+        const s = window.getSelection()!
+        expect([s.anchorNode, s.anchorOffset]).toEqual([word, 1])
+      })
+
+      it("shows and sets the box's font, and the word at the caret follows", () => {
+        const box = caretInWord()
+        const font = () => get("button", /^Font: /).getAttribute("aria-label")
+        expect(font()).toBe("Font: Inter")
+        click(get("button", /^Font: /))
+        click(get("option", "Arial"))
+        expect(text().fontFamily).toBe("Arial, sans-serif")
+        expect(font()).toBe("Font: Arial")
+        expect(styled(box, "fontFamily")).toEqual([])
+        typed(box)
+        expect(runs()).toEqual([
+          [{ text: "Grace " }, { text: "to", fontSize: 56, color: "#ff0000" }, { text: " you" }],
+        ])
+      })
+
+      it("shows and sets the box's colour, and the word at the caret follows", () => {
+        const box = caretInWord()
+        click(get("button", "Text colour"))
+        const hex = () =>
+          document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!
+        expect(hex().value).toBe("#FFFFFF")
+        act(() => {
+          hex().focus()
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+            hex(),
+            "#00ff00",
+          )
+          hex().dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        key(hex(), "Enter")
+        expect(text().color).toBe("#00ff00")
+        expect(styled(box, "color")).toEqual([])
+        typed(box)
+        expect(runs()).toEqual([
+          [
+            { text: "Grace " },
+            { text: "to", fontSize: 56, fontFamily: "Georgia" },
+            { text: " you" },
+          ],
+        ])
+      })
+    })
+
+    it("opens the colour panel on a typed selection's colour", () => {
+      const box = openBox([{ runs: [{ text: "red", color: "#ff0000" }, { text: " word" }] }])
+      const r = document.createRange()
+      r.selectNodeContents(box.querySelector("span")!)
+      act(() => {
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(r)
+        document.dispatchEvent(new Event("selectionchange"))
+      })
+      click(get("button", "Text colour"))
+      const hex = document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!
+      expect(hex.value).toBe("#FF0000")
+    })
   })
 
   describe("undo steps", () => {

@@ -6,7 +6,7 @@
 import { useCallback, type CSSProperties } from "react"
 import type { TextElement } from "@/types/presentation"
 import { effectiveParagraphs } from "@/lib/rich-text"
-import { buildHtml, serialize } from "@/lib/rich-text-dom"
+import { buildHtml, rgbToHex, serialize } from "@/lib/rich-text-dom"
 import { textEffectStyle } from "@/lib/element-look"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { beforeTyping, currentElements, focusCanvas, liveText, stopEditing } from "./actions"
@@ -14,12 +14,20 @@ import { studioUi } from "./studio-ui"
 
 /**
  * The font size, font and colour the runs inside the box set where `range`
- * starts. Each is null when the text there takes the box's own.
+ * starts. Each is null when the text there takes the box's own. A caret with
+ * nothing selected shows the box's own too, as size, font and colour then
+ * change the whole box.
  */
 function stylesAt(
   box: HTMLElement,
   range: Range,
 ): { fontSize: number | null; fontFamily: string | null; color: string | null } {
+  const out = {
+    fontSize: null as number | null,
+    fontFamily: null as string | null,
+    color: null as string | null,
+  }
+  if (range.collapsed) return out
   let at: Node | null = range.startContainer
   if (at.nodeType !== Node.TEXT_NODE) {
     const walker = document.createTreeWalker(at, NodeFilter.SHOW_TEXT)
@@ -27,21 +35,53 @@ function stylesAt(
     while (text && !range.intersectsNode(text)) text = walker.nextNode()
     at = text ?? at
   }
-  const out = {
-    fontSize: null as number | null,
-    fontFamily: null as string | null,
-    color: null as string | null,
-  }
   // The innermost run that sets each one wins.
   for (let n = at instanceof HTMLElement ? at : at.parentElement; n && n !== box; ) {
     const size = parseFloat(n.style.fontSize)
     if (out.fontSize === null && size > 0) out.fontSize = Math.round(size)
     const family = n.style.fontFamily.split(",")[0].replace(/['"]/g, "").trim()
     if (out.fontFamily === null && family) out.fontFamily = family
-    if (out.color === null && n.style.color) out.color = n.style.color
+    if (out.color === null && n.style.color) out.color = rgbToHex(n.style.color)
     n = n.parentElement
   }
   return out
+}
+
+const isBlock = (n: Node) => n.nodeName === "DIV" || n.nodeName === "P"
+
+/**
+ * Give every line of the box a paragraph. A box the browser emptied can hold
+ * only text or a `<br>`, with no paragraph to split or join. The range keeps
+ * its place.
+ */
+function wrapLoose(box: HTMLElement, range: Range): void {
+  if ([...box.childNodes].every(isBlock) && box.childNodes.length > 0) return
+  // Moving a node takes any range end inside it out to the box, so the ends
+  // are kept as the node just after them and put back after the move.
+  type Point = { c: Node; o: number } | { at: ChildNode | null }
+  const point = (c: Node, o: number): Point =>
+    c === box ? { at: box.childNodes[o] ?? null } : { c, o }
+  const start = point(range.startContainer, range.startOffset)
+  const end = point(range.endContainer, range.endOffset)
+  let div: HTMLElement | null = null
+  for (const n of [...box.childNodes]) {
+    if (isBlock(n)) div = null
+    else {
+      if (!div) n.before((div = document.createElement("div")))
+      div.append(n)
+    }
+  }
+  if (box.childNodes.length === 0) box.append(document.createElement("div"))
+  const put = (p: Point, set: (n: Node, o: number) => void) => {
+    if ("c" in p) return set(p.c, p.o)
+    const last = box.lastChild!
+    if (!p.at) return set(last, last.childNodes.length)
+    if (isBlock(p.at)) return set(box, [...box.childNodes].indexOf(p.at))
+    const parent = p.at.parentNode!
+    set(parent, [...parent.childNodes].indexOf(p.at))
+  }
+  put(start, (n, o) => range.setStart(n, o))
+  put(end, (n, o) => range.setEnd(n, o))
 }
 
 /**
@@ -50,12 +90,7 @@ function stylesAt(
  * The range ends collapsed after the text.
  */
 function insertPlain(box: HTMLElement, range: Range, text: string): void {
-  // Text left straight in the box goes into a paragraph, so lines can split.
-  if (box.children.length === 0) {
-    const div = document.createElement("div")
-    div.append(...box.childNodes)
-    box.append(div)
-  }
+  wrapLoose(box, range)
   const blocks = [...box.children]
   const blockOf = (n: Node) => blocks.find((b) => b.contains(n))
   // A range on the box itself, as select-all makes, moves its ends into the
@@ -73,12 +108,17 @@ function insertPlain(box: HTMLElement, range: Range, text: string): void {
   }
   const from = blockOf(range.startContainer)
   const to = blockOf(range.endContainer)
+  // Deleting across paragraphs leaves the range on the box, between them.
+  // Where the selection started stays in place, so the text goes there.
+  const [joinAt, joinOffset] = [range.startContainer, range.startOffset]
   range.deleteContents()
   // A selection across paragraphs joins the two it ends in, as typing does.
   if (from && to && from !== to) {
     from.append(...to.childNodes)
     to.remove()
   }
+  range.setStart(joinAt, joinOffset)
+  range.collapse(true)
   const lines = text.replace(/\r\n?/g, "\n").split("\n")
   const first = document.createTextNode(lines[0])
   range.insertNode(first)
@@ -99,9 +139,11 @@ function insertPlain(box: HTMLElement, range: Range, text: string): void {
     }
     block.append(rest)
   }
-  // An empty paragraph keeps a line break, or it has no height.
+  // An empty paragraph keeps a line break, or it has no height. One with text
+  // drops its breaks, which the saved slide does not keep.
   for (const b of box.children) {
     if (!b.textContent) b.replaceChildren(document.createElement("br"))
+    else for (const br of b.querySelectorAll("br")) br.remove()
   }
   if (end.isConnected) range.setStart(end, end.length)
   else if (block) range.setStart(block, 0)
@@ -193,7 +235,24 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
         style: (prop, value) => {
           restore()
           const s = window.getSelection()
-          if (!s || s.rangeCount === 0 || s.isCollapsed) return false
+          if (!s || s.rangeCount === 0 || s.isCollapsed) {
+            // The caller changes the whole box, which clears this from every
+            // run in the model. The open box drops it too, so it shows what
+            // is saved and typing does not bring it back. Unwrapping a run
+            // moves the caret out of it, so the caret goes back after.
+            const r = s && s.rangeCount > 0 ? s.getRangeAt(0) : null
+            const caret = r && ([r.startContainer, r.startOffset] as const)
+            for (const span of node.querySelectorAll<HTMLElement>("span[style]")) {
+              span.style[prop] = ""
+              if (!span.getAttribute("style")) span.replaceWith(...span.childNodes)
+            }
+            if (s && caret && node.contains(caret[0])) {
+              s.collapse(...caret)
+              saved = s.getRangeAt(0).cloneRange()
+            }
+            written = node.innerHTML
+            return false
+          }
           const r = s.getRangeAt(0)
           // Wrap the selected part of each paragraph on its own, so the
           // paragraphs and their alignment stay as they were.
@@ -251,7 +310,11 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
         if (!e.clipboardData || !s || s.rangeCount === 0) return
         const r = s.getRangeAt(0)
         if (!node.contains(r.commonAncestorContainer)) return
-        insertPlain(node, r, e.clipboardData.getData("text/plain"))
+        // Only a picture or other non-text on the clipboard: nothing to put
+        // in, so the selection stays.
+        const plain = e.clipboardData.getData("text/plain")
+        if (!plain) return
+        insertPlain(node, r, plain)
         s.removeAllRanges()
         s.addRange(r)
         remember()

@@ -41,7 +41,8 @@ export function buildHtml(paragraphs: TextParagraph[], el: TextElement): string 
   return blocks.join("") || "<div><br></div>"
 }
 
-function rgbToHex(rgb: string): string | null {
+/** A CSS colour as `#rrggbb`, with `aa` when it is not opaque. Null if it is not rgb() or hex. */
+export function rgbToHex(rgb: string): string | null {
   if (rgb.startsWith("#")) return rgb
   const m = rgb.match(/rgba?\(([^)]+)\)/)
   if (!m) return null
