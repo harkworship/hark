@@ -440,9 +440,10 @@ fn recent(at: SystemTime, now: SystemTime) -> bool {
     }
 }
 
-/// The time a render folder name `r<millis>` stands for.
+/// The time a render folder name `r<millis>` stands for, or None when the
+/// clock cannot hold it. Windows holds less than a u64 of milliseconds.
 fn stamp_time(name: &str) -> Option<SystemTime> {
-    render_stamp(name).map(|ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms))
+    render_stamp(name).and_then(|ms| SystemTime::UNIX_EPOCH.checked_add(Duration::from_millis(ms)))
 }
 
 /// Remove the folders in `root` outside `keep_ids`, unless `done` says an
@@ -1723,12 +1724,6 @@ mod tests {
         SystemTime::now() + IN_USE + Duration::from_secs(60)
     }
 
-    /// Date `path` `age` ago.
-    fn age(path: &Path, age: Duration) {
-        let file = std::fs::File::open(path).unwrap();
-        file.set_modified(SystemTime::now() - age).unwrap();
-    }
-
     /// A finished render folder in `dir` started `ago` before now.
     fn old_render(dir: &Path, ago: Duration) -> PathBuf {
         let at = (SystemTime::now() - ago).duration_since(SystemTime::UNIX_EPOCH).unwrap();
@@ -1928,13 +1923,16 @@ mod tests {
     fn a_boot_keeps_a_deck_folder_another_hark_just_made() {
         let root = root_with_decks();
         std::fs::create_dir(root.join("new")).unwrap();
-        age(&root.join("b"), IN_USE + Duration::from_secs(60));
+        let keep = || Some(vec!["a".to_string()]);
+
         let done = AtomicBool::new(false);
-
-        let keep = Some(vec!["a".to_string()]);
-        cleanup_once(&done, keep, None, SystemTime::now(), || Ok(root.clone())).unwrap();
-
+        cleanup_once(&done, keep(), None, SystemTime::now(), || Ok(root.clone())).unwrap();
         assert!(root.join("new").exists());
+
+        // A later boot, once nothing can still be writing it, removes it.
+        let done = AtomicBool::new(false);
+        cleanup_once(&done, keep(), None, later(), || Ok(root.clone())).unwrap();
+        assert!(!root.join("new").exists());
         assert!(!root.join("b").exists());
     }
 
@@ -1972,8 +1970,25 @@ mod tests {
         let now = SystemTime::now();
         let minute = Duration::from_secs(60);
         assert!(recent(now - minute, now));
+        // An export that waited behind others for half an hour.
+        assert!(recent(now - 30 * minute, now));
         assert!(recent(now + minute, now));
         assert!(!recent(now - IN_USE - minute, now));
         assert!(!recent(now + IN_USE + minute, now));
+    }
+
+    // A folder name the clock cannot hold is a wrong stamp: it goes, and the
+    // cleanup does not panic on it, as adding to the epoch would on Windows.
+    #[test]
+    fn a_boot_removes_a_render_stamped_past_any_clock() {
+        let root = deck();
+        let dir = root.join("a");
+        std::fs::create_dir(&dir).unwrap();
+        let saved = old_render(&dir, Duration::from_secs(3 * 60 * 60));
+        let wrong = dir.join(format!("r{}", u64::MAX));
+        std::fs::create_dir(&wrong).unwrap();
+        let keep = [saved.file_name().unwrap().to_string_lossy().into_owned()];
+
+        assert_eq!(unused_renders(&dir, &keep, SystemTime::now()), vec![wrong]);
     }
 }
