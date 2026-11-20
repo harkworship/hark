@@ -157,40 +157,60 @@ describe("TopBar", () => {
     },
   )
 
-  it("gives Enter back to Screens when Esc closes the dialog it opened from the keyboard", async () => {
-    vi.useRealTimers()
-    const stop = startKeymap()
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
-    try {
-      const screens = host.querySelector<HTMLButtonElement>('[title="Screens"]')!
-      const enter = () => {
-        const e = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
-        document.activeElement!.dispatchEvent(e)
-        return e
-      }
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
-      screens.focus()
-      // The webview presses the button for an Enter the keymap lets through.
-      expect(enter().defaultPrevented).toBe(false)
-      await act(async () => screens.click())
-      const dialog = document.querySelector('[role="dialog"]')!
-      expect(dialog.contains(document.activeElement)).toBe(true)
+  it.each([
+    ["Esc", false],
+    ["a click on its backdrop", true],
+  ])(
+    "gives Enter back to Screens when %s closes the dialog it opened from the keyboard",
+    async (_, backdrop) => {
+      vi.useRealTimers()
+      const stop = startKeymap()
+      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      try {
+        const screens = host.querySelector<HTMLButtonElement>('[title="Screens"]')!
+        const enter = () => {
+          const e = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+          document.activeElement!.dispatchEvent(e)
+          return e
+        }
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+        screens.focus()
+        // The webview presses the button for an Enter the keymap lets through.
+        expect(enter().defaultPrevented).toBe(false)
+        await act(async () => screens.click())
+        const dialog = document.querySelector('[role="dialog"]')!
+        expect(dialog.contains(document.activeElement)).toBe(true)
 
-      await act(async () => {
-        document.activeElement!.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-        )
-      })
-      expect(document.querySelector('[role="dialog"]')).toBeNull()
-      expect(document.activeElement).toBe(screens)
-      // Enter opens Screens again rather than taking Preview.
-      expect(enter().defaultPrevented).toBe(false)
-      expect(take).not.toHaveBeenCalled()
-    } finally {
-      take.mockRestore()
-      stop()
-    }
-  })
+        if (backdrop) {
+          // Radix starts watching for presses outside the dialog a tick after it opens.
+          await act(() => new Promise<void>((r) => setTimeout(r, 0)))
+          // The dimmed backdrop is beside the dialog, not inside it.
+          const overlay = document.querySelector('[data-slot="dialog-overlay"]')!
+          expect(dialog.contains(overlay)).toBe(false)
+          await act(async () => {
+            overlay.dispatchEvent(
+              new MouseEvent("pointerdown", { bubbles: true, cancelable: true }),
+            )
+          })
+          await act(() => new Promise<void>((r) => setTimeout(r, 0)))
+        } else {
+          await act(async () => {
+            document.activeElement!.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+            )
+          })
+        }
+        expect(document.querySelector('[role="dialog"]')).toBeNull()
+        expect(document.activeElement).toBe(screens)
+        // Enter opens Screens again rather than taking Preview.
+        expect(enter().defaultPrevented).toBe(false)
+        expect(take).not.toHaveBeenCalled()
+      } finally {
+        take.mockRestore()
+        stop()
+      }
+    },
+  )
 
   it("edges the buttons on the canvas with the canvas edge, which is 3:1 on Booth", () => {
     const onCanvas = [

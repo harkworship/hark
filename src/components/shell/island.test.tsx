@@ -121,6 +121,15 @@ function openDialog(title = "Settings") {
 
 /** Wait for the island's focus watcher, which runs after the DOM changes. */
 const flush = () => act(() => Promise.resolve())
+/** Wait out Radix's timers, which watch for outside presses and hand focus back. */
+const tick = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
+/** A mouse press on the dialog's dimmed backdrop, as the webview sends it. */
+const pressBackdrop = () =>
+  act(async () => {
+    page()
+      .querySelector('[data-slot="dialog-overlay"]')!
+      .dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }))
+  })
 
 describe("Island", () => {
   it("says whether Hark is listening and offers to start", () => {
@@ -753,11 +762,13 @@ describe("Island", () => {
   })
 
   it.each([
-    ["", false],
-    [" after a click inside it", true],
-  ])(
-    "gives Enter back to Fix mic when Esc closes the Settings it opened from the keyboard%s",
-    async (_, click) => {
+    [" on Esc", "esc"],
+    [" on Esc after a click inside it", "click"],
+    [" on a click on its backdrop", "backdrop"],
+    [" on Esc after the mic list in it was clicked away", "list"],
+  ] as const)(
+    "gives Enter back to Fix mic when the Settings it opened from the keyboard closes%s",
+    async (_, mode) => {
       const stop = startKeymap()
       const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
       // Settings measures the window and its meters. jsdom has neither.
@@ -801,7 +812,9 @@ describe("Island", () => {
         await flush()
         const dialog = page().querySelector('[role="dialog"]')!
         expect(dialog.contains(document.activeElement)).toBe(true)
-        if (click) {
+        // Radix starts watching for presses outside the dialog a tick after it opens.
+        await tick()
+        if (mode === "click") {
           const speech = [...dialog.querySelectorAll<HTMLElement>("button")].find(
             (b) => b.textContent?.trim() === "Speech Recognition",
           )!
@@ -810,13 +823,40 @@ describe("Island", () => {
           await act(async () => speech.click())
           await flush()
         }
+        if (mode === "list") {
+          // The list scrolls to its picked item and checks pointer capture. jsdom has neither.
+          Element.prototype.scrollIntoView = () => {}
+          Element.prototype.hasPointerCapture = () => false
+          // The operator tabs to the mic list and opens it with Enter.
+          const mic = dialog.querySelector<HTMLElement>('[role="combobox"]')!
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+          mic.focus()
+          await act(async () => {
+            mic.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+            )
+          })
+          await tick()
+          expect(page().querySelector('[role="listbox"]')).not.toBeNull()
+          // A click beside the list: with the list open only the backdrop
+          // takes presses, so that is where it lands, as in Chrome.
+          await pressBackdrop()
+          await tick()
+          expect(page().querySelector('[role="listbox"]')).toBeNull()
+          expect(document.activeElement).toBe(mic)
+        }
 
-        await act(async () => {
-          document.activeElement!.dispatchEvent(
-            new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-          )
-        })
+        if (mode === "backdrop") {
+          await pressBackdrop()
+        } else {
+          await act(async () => {
+            document.activeElement!.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+            )
+          })
+        }
         await flush()
+        await tick()
         expect(page().querySelector('[role="dialog"]')).toBeNull()
         expect(document.activeElement).toBe(button("Fix mic"))
 
@@ -827,17 +867,20 @@ describe("Island", () => {
         act(() => settingsRoot.unmount())
         settingsHost.remove()
         vi.unstubAllGlobals()
+        delete (Element.prototype as Partial<Element>).scrollIntoView
+        delete (Element.prototype as Partial<Element>).hasPointerCapture
         stop()
       }
     },
   )
 
   it.each([
-    ["", false],
-    [" after a click inside Settings", true],
-  ])(
-    "gives Enter to the Settings gear when Fix mic left while its Settings was open%s",
-    async (_, click) => {
+    [" on Esc", "esc"],
+    [" on Esc after a click inside Settings", "click"],
+    [" on a click on the close button Tab reached", "close"],
+  ] as const)(
+    "gives Enter to the Settings gear when Fix mic left while its Settings was open, closed%s",
+    async (_, mode) => {
       const stop = startKeymap()
       const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
       // Settings measures the window and its meters. jsdom has neither.
@@ -879,7 +922,7 @@ describe("Island", () => {
         await flush()
         expect(page().querySelector('[role="dialog"]')!.contains(document.activeElement)).toBe(true)
 
-        if (click) {
+        if (mode === "click") {
           // The operator picks Speech Recognition with the mouse.
           const speech = [...page().querySelectorAll<HTMLElement>('[role="dialog"] button')].find(
             (b) => b.textContent?.trim() === "Speech Recognition",
@@ -894,12 +937,23 @@ describe("Island", () => {
         act(() => island.fixProblem("Mic is back"))
         expect(button("Fix mic")).toBeUndefined()
 
-        await act(async () => {
-          document.activeElement!.dispatchEvent(
-            new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-          )
-        })
+        if (mode === "close") {
+          // The operator tabs to the close button, then clicks it. It already
+          // has focus, so the press moves none.
+          const close = button("Close")!
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+          close.focus()
+          close.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }))
+          await act(async () => close.click())
+        } else {
+          await act(async () => {
+            document.activeElement!.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+            )
+          })
+        }
         await flush()
+        await tick()
         expect(page().querySelector('[role="dialog"]')).toBeNull()
         expect(document.activeElement).toBe(button("Settings"))
 

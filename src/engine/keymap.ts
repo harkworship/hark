@@ -20,13 +20,19 @@ import { island } from "./island"
  * press the button and never Take, but Shift+Enter is always Show. A button
  * that only has focus because it was clicked does not keep the keys, so Space
  * after a click still Takes. A dialog opened from the keyboard gives the keys
- * back to its opener when it closes, even after clicks inside it, or to the
- * control focus lands on if the opener has left the page. Held keys don't
- * repeat Take or Black.
+ * back to its opener when it closes, even after clicks inside it or on its
+ * backdrop, or to the control focus lands on if the opener has left the page.
+ * Held keys don't repeat Take or Black.
  */
 /** Widgets that handle their own keys: menus, lists, tabs, sliders and open dialogs. */
 const OWNS_KEYS =
   '[role="dialog"],[role="alertdialog"],[role="menu"],[role="menubar"],[role="listbox"],[role="tablist"],[role="slider"],[role="radiogroup"],[role="combobox"],[role="grid"],[role="tree"]'
+
+/**
+ * The dimmed backdrops behind dialogs and sheets. A press there is a press on
+ * the dialog, not on the page under it.
+ */
+const BACKDROP = '[data-slot="dialog-overlay"],[data-slot="sheet-overlay"]'
 
 /** Controls that Space and Enter activate. */
 const PRESSABLE =
@@ -45,7 +51,8 @@ let tabPending = false
  * when something else took focus without Tab or a pointer, as a dialog does
  * when a key opens it. When focus comes back to one, it gets Space and Enter
  * again. A pointer press on the page clears them. A press inside a dialog or
- * another widget that owns its keys keeps them.
+ * another widget that owns its keys keeps them, as does a press on a dialog's
+ * backdrop or on the page while a modal list or menu is open.
  */
 const keyboardHomes = new Set<Element>()
 /**
@@ -55,11 +62,13 @@ const keyboardHomes = new Set<Element>()
  */
 let homeLost = false
 /**
- * A pointer was pressed and focus has not moved since. Where focus lands next
- * was the pointer's doing, so it does not get the keys. A press that leaves
- * focus where it was, on a scrollbar say, takes nothing away.
+ * What a pointer pressed, while focus has not moved since. Where focus lands
+ * next was the pointer's doing, so it does not get the keys. A press that
+ * leaves focus where it was, on a scrollbar say, takes nothing away. Once the
+ * pressed element leaves the page, as a dialog's close button does, the press
+ * is over and the next focus move is not its doing.
  */
-let pointerPending = false
+let pressed: Element | null = null
 
 function onFocusIn(e: FocusEvent): void {
   const target = e.target instanceof Element ? e.target : null
@@ -77,8 +86,9 @@ function onFocusIn(e: FocusEvent): void {
   } else if (target && keyboardHomes.delete(target)) {
     tabbedTo = target
     homeLost = false
-  } else if (pointerPending) {
+  } else if (pressed?.isConnected) {
     tabbedTo = null
+    if (onPage) homeLost = false
   } else {
     if (tabbedTo && tabbedTo !== target && tabbedTo.isConnected && !tabbedTo.closest(OWNS_KEYS)) {
       keyboardHomes.add(tabbedTo)
@@ -87,13 +97,13 @@ function onFocusIn(e: FocusEvent): void {
     if (onPage) homeLost = false
   }
   tabPending = false
-  pointerPending = false
+  pressed = null
 }
 
 function onPointerDown(e: PointerEvent): void {
   const target = e.target instanceof Element ? e.target : null
   tabPending = false
-  pointerPending = true
+  pressed = target
   // A press on the control that had the keys takes them from it.
   if (
     target &&
@@ -102,7 +112,11 @@ function onPointerDown(e: PointerEvent): void {
   ) {
     tabbedTo = null
   }
-  if (target?.closest(OWNS_KEYS)) return
+  // While a modal dialog, list or menu is open the page under it takes no
+  // presses. A press lands on the backdrop or the inert page and counts as a
+  // press inside that widget.
+  if (target?.closest(OWNS_KEYS) || target?.closest(BACKDROP)) return
+  if (document.body.style.pointerEvents === "none") return
   homeLost = false
   keyboardHomes.clear()
 }
@@ -112,7 +126,7 @@ function onKeyUp(e: KeyboardEvent): void {
 }
 
 function onKeyDown(e: KeyboardEvent): void {
-  pointerPending = false
+  pressed = null
   if (e.key === "Tab") tabPending = true
   // A focused widget (a menu trigger, say) already acted on this key.
   if (e.defaultPrevented) return
@@ -191,7 +205,7 @@ export function startKeymap(): () => void {
   return () => {
     tabbedTo = null
     tabPending = false
-    pointerPending = false
+    pressed = null
     homeLost = false
     keyboardHomes.clear()
     window.removeEventListener("pointerdown", onPointerDown, true)

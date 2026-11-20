@@ -397,6 +397,78 @@ describe("operator keys", () => {
     expect(take).not.toHaveBeenCalled()
   })
 
+  it("gives the keys back to a dialog's keyboard opener after a press on its backdrop", () => {
+    const opener = button()
+    tabTo(opener)
+    // Enter opens the dialog. Its backdrop is a sibling of the dialog, not in it.
+    const backdrop = document.body.appendChild(document.createElement("div"))
+    backdrop.dataset.slot = "dialog-overlay"
+    const d = dialog()
+    d.appendChild(document.createElement("button")).focus()
+    // A press on the dimmed area closes the dialog onto its opener.
+    backdrop.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    backdrop.remove()
+    d.remove()
+    opener.focus()
+    press(opener, { code: "Enter", key: "Enter" })
+    press(opener, { code: "Space", key: " " })
+    expect(take).not.toHaveBeenCalled()
+  })
+
+  it("gives the keys back to a dialog's keyboard opener after a list in it is clicked away", () => {
+    const opener = button()
+    tabTo(opener)
+    const d = dialog()
+    const picker = d.appendChild(document.createElement("button"))
+    picker.setAttribute("role", "combobox")
+    picker.focus()
+    // The open list makes the rest of the window take no presses, so a press
+    // beside it lands on the root element, outside the dialog.
+    document.body.style.pointerEvents = "none"
+    try {
+      document.documentElement.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    } finally {
+      document.body.style.pointerEvents = ""
+    }
+    picker.focus()
+    // Esc closes the dialog onto its opener.
+    press(picker, { code: "Escape", key: "Escape" })
+    d.remove()
+    opener.focus()
+    press(opener, { code: "Enter", key: "Enter" })
+    expect(take).not.toHaveBeenCalled()
+  })
+
+  it("gives the keys after a lost home when a focused close button is pressed", () => {
+    const d = loseHomeInDialog()
+    const close = d.appendChild(document.createElement("button"))
+    tabTo(close)
+    // The press moves no focus: the close button already has it.
+    close.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    d.remove()
+    // The dialog closes onto the gear, in place of the opener that left.
+    const gear = button()
+    gear.focus()
+    press(gear, { code: "Enter", key: "Enter" })
+    expect(take).not.toHaveBeenCalled()
+  })
+
+  it("forgets a lost home when a press in a dialog moves focus to the page", () => {
+    const d = loseHomeInDialog()
+    // A link in the dialog sends focus to a control on the page.
+    const link = d.appendChild(document.createElement("button"))
+    const target = button()
+    link.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    target.focus()
+    press(target, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+    // Later, code moves focus to another button.
+    const other = button()
+    other.focus()
+    press(other, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(2)
+  })
+
   it("forgets a lost home on a pointer press", () => {
     const d = loseHomeInDialog()
     // The operator clicks a button on the page, and the dialog closes.
