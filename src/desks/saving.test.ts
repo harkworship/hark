@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 const { saved, last, apply, set, save, load, close } = vi.hoisted(() => {
   const saved = new Map<string, unknown>()
@@ -391,11 +391,18 @@ describe("saving desks as the window goes", () => {
   it("numbers every set with a whole number", async () => {
     // Hark parses the number as f64. A whole number below 2^53 reads back exact.
     const sent = () => set.mock.calls.map((c) => c[2])
+    // A real clock has a fraction of a millisecond; the fake one does not.
+    const now = performance.now()
+    let tick = 0
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now + ++tick + 0.37)
+    onTestFinished(() => clock.mockRestore())
     desks.rename("main", "Front")
     desks.switchTo("sermon")
     expect(await flushDesks()).toBe("saved")
     // A drop for a number with a fraction, and a reload that starts from it.
-    last.set("saved", performance.timeOrigin + performance.now() + 3_600_000.5)
+    // Past anything an earlier test left, so the drop and the resend happen.
+    const ahead = Math.max(last.get("saved") ?? 0, performance.timeOrigin + performance.now())
+    last.set("saved", Math.floor(ahead) + 3_600_000.5)
     desks.rename("main", "Back")
     expect(await flushDesks()).toBe("saved")
     stop()
@@ -408,7 +415,16 @@ describe("saving desks as the window goes", () => {
     next.desks.switchTo("main")
     expect(await next.flushDesks()).toBe("saved")
     expect(savedNames()).toEqual(["Side", "Worship", "Sermon"])
-    expect(sent().length).toBeGreaterThan(4)
+    // A first launch, with no save number kept, numbers from the clock.
+    stop()
+    last.delete("saved")
+    vi.resetModules()
+    const first = await import("./store")
+    await first.hydrateDesks()
+    stop = first.startDeskSaving()
+    first.desks.rename("main", "Top")
+    expect(await first.flushDesks()).toBe("saved")
+    expect(sent().length).toBeGreaterThan(5)
     for (const order of sent()) expect(Number.isInteger(order), String(order)).toBe(true)
   })
 
