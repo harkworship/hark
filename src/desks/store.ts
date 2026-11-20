@@ -395,6 +395,9 @@ async function getStore(): Promise<Store> {
     // One case is left, and it can drop one change at most: the clock was set
     // back, the old page's last set lands after this read, and this page's
     // first change goes out as it reloads again, with no time to resend.
+    // When that old set has the same number as this page's first one, the
+    // drop also answers with that number and so looks written, until the next
+    // save 500 ms on sets the desks again.
     const held = await invoke<unknown>("saved_order", { name: FILE, key: KEY }).catch(() => 0)
     if (typeof held === "number" && held > order) order = Math.ceil(held)
   }

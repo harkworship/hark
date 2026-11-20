@@ -48,6 +48,9 @@ describe("loading saved desks", () => {
       ],
       activeId: "b",
     })
+    // A fresh store module, since hydrating loads once per module.
+    vi.resetModules()
+    const { desks, hydrateDesks } = await import("./store")
     await hydrateDesks()
     const s = desks.get()
     expect(s.desks).toEqual([
@@ -67,6 +70,9 @@ describe("desks", () => {
   beforeAll(() => {
     // Keep notices from earlier tests out of the way.
     island.reset()
+    // Start from desks the file holds, so changes save after the wait.
+    saved.set("saved", { desks: desks.get().desks, activeId: "main" })
+    return hydrateDesks()
   })
 
   beforeEach(() => {

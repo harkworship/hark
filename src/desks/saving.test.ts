@@ -326,7 +326,9 @@ describe("saving desks as the window goes", () => {
     desks.rename("main", "Front")
     // The change's own set is in. Then a set from an older page, numbered
     // from a clock that was ahead, lands before the save sets the desks again.
-    const ahead = performance.timeOrigin + performance.now() + 3_600_000
+    // Past the change's own number too, which an earlier test can have raised.
+    const ahead =
+      Math.max(last.get("saved")!, performance.timeOrigin + performance.now()) + 3_600_000
     last.set("saved", ahead)
     set.mockClear()
     expect(await flushDesks()).toBe("saved")
@@ -465,10 +467,17 @@ describe("saving desks as the window goes", () => {
     expect(save).not.toHaveBeenCalled()
   })
 
-  // Last, since the save it starts never settles.
   it("does not hold the window open when the disk never answers", async () => {
+    // A fresh store module, so the save that never settles holds up only its
+    // own saves and not those of the tests after it.
+    stop()
+    saved.set("saved", { desks: desks.get().desks, activeId: "main" })
+    vi.resetModules()
+    const next = await import("./store")
+    await next.hydrateDesks()
+    stop = next.startDeskSaving()
     save.mockImplementationOnce(() => new Promise(() => {}))
-    desks.rename("main", "Front")
+    next.desks.rename("main", "Front")
     let closed = false
     void close.handler!().then(() => (closed = true))
     await vi.advanceTimersByTimeAsync(1999)

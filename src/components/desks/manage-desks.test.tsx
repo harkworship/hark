@@ -193,18 +193,21 @@ describe("ManageDesksDialog", () => {
     const grip = byLabel("Move Main")
     act(() => grip.focus())
     const status = () => document.querySelector('[role="status"]')!.textContent
+    // Every other message ends in a no-break space, counted across the whole
+    // run, so which one has it depends on the tests before this one.
+    const words = () => status()!.replace(/\u00A0$/, "")
 
     key(grip, "ArrowDown")
     await new Promise((r) => requestAnimationFrame(r))
     expect(names()).toEqual(["Worship", "Main", "Sermon"])
     expect(document.activeElement).toBe(grip)
-    expect(status()).toBe("Main is now 2 of 3")
+    expect(words()).toBe("Main is now 2 of 3")
 
     key(grip, "ArrowDown")
     await new Promise((r) => requestAnimationFrame(r))
     expect(names()).toEqual(["Worship", "Sermon", "Main"])
     expect(document.activeElement).toBe(grip)
-    expect(status()).toBe("Main is now 3 of 3\u00A0")
+    expect(words()).toBe("Main is now 3 of 3")
 
     // The same words twice still change the line, so a reader says them again.
     key(grip, "ArrowDown")

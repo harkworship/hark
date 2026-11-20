@@ -82,7 +82,8 @@ pub fn saved_order(order_state: State<'_, SaveOrder>, name: String, key: String)
 /// Returns the order number the key holds after the call. A number above
 /// `order` means the value was dropped. That number outlives a page reload,
 /// so a page whose clock is behind the last one can number past it and set
-/// again.
+/// again. `order` must be a whole number: a fraction can be read back one step
+/// high, which looks like a higher save.
 #[tauri::command]
 pub fn set_saved_value(
     app: AppHandle,
