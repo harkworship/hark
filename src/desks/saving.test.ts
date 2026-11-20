@@ -355,6 +355,63 @@ describe("saving desks as the window goes", () => {
     expect(last.get("saved")).toBeGreaterThan(ahead)
   })
 
+  it("keeps a set that Hark reads back one step high", async () => {
+    expect(await flushDesks()).toBe("saved")
+    // serde_json without float_roundtrip can parse a number with a fraction
+    // one step high. It writes the value, then answers with that misread
+    // number, which looks like a higher save. It reads a whole number exactly.
+    const step = (n: number) => {
+      const bits = new BigInt64Array(new Float64Array([n]).buffer)
+      bits[0]! += 1n
+      return new Float64Array(bits.buffer)[0]!
+    }
+    set.mockImplementation((k: string, v: unknown, order?: number) => {
+      const read = order === undefined || Number.isInteger(order) ? order : step(order)
+      return Promise.resolve(apply(k, v, read))
+    })
+    try {
+      island.reset()
+      for (const name of ["Front", "Back", "Side", "Top"]) {
+        set.mockClear()
+        desks.rename("main", name)
+        expect(await flushDesks()).toBe("saved")
+        // One set for the change and one for the save. Each got in the first
+        // time, so neither was sent again.
+        expect(set).toHaveBeenCalledTimes(2)
+      }
+      expect(savedNames()).toEqual(["Top", "Worship", "Sermon"])
+      expect(island.get().notice).toBeNull()
+    } finally {
+      set.mockImplementation((k: string, v: unknown, order?: number) =>
+        Promise.resolve(apply(k, v, order)),
+      )
+    }
+  })
+
+  it("numbers every set with a whole number", async () => {
+    // Hark parses the number as f64. A whole number below 2^53 reads back exact.
+    const sent = () => set.mock.calls.map((c) => c[2])
+    desks.rename("main", "Front")
+    desks.switchTo("sermon")
+    expect(await flushDesks()).toBe("saved")
+    // A drop for a number with a fraction, and a reload that starts from it.
+    last.set("saved", performance.timeOrigin + performance.now() + 3_600_000.5)
+    desks.rename("main", "Back")
+    expect(await flushDesks()).toBe("saved")
+    stop()
+    last.set("saved", (last.get("saved") ?? 0) + 0.25)
+    vi.resetModules()
+    const next = await import("./store")
+    await next.hydrateDesks()
+    stop = next.startDeskSaving()
+    next.desks.rename("main", "Side")
+    next.desks.switchTo("main")
+    expect(await next.flushDesks()).toBe("saved")
+    expect(savedNames()).toEqual(["Side", "Worship", "Sermon"])
+    expect(sent().length).toBeGreaterThan(4)
+    for (const order of sent()) expect(Number.isInteger(order), String(order)).toBe(true)
+  })
+
   it("does not say saved when every set is dropped for a higher number", async () => {
     expect(await flushDesks()).toBe("saved")
     // Something keeps writing past whatever number this page sends.

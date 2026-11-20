@@ -392,8 +392,11 @@ async function getStore(): Promise<Store> {
     // Hark keeps the last save number across reloads. Number past it, so a
     // set sent before any answer comes back, as one sent while this page
     // reloads, is not dropped when the clock was set back since that save.
+    // One case is left, and it can drop one change at most: the clock was set
+    // back, the old page's last set lands after this read, and this page's
+    // first change goes out as it reloads again, with no time to resend.
     const held = await invoke<unknown>("saved_order", { name: FILE, key: KEY }).catch(() => 0)
-    if (typeof held === "number" && held > order) order = held
+    if (typeof held === "number" && held > order) order = Math.ceil(held)
   }
   return tauriStore
 }
@@ -448,7 +451,10 @@ const SET_TRIES = 3
  */
 async function setSaved(snap: Saved): Promise<void> {
   for (let tries = 0; tries < SET_TRIES; tries++) {
-    order = Math.max(order + 0.001, performance.timeOrigin + performance.now())
+    // Whole numbers only. Hark parses the number as f64, and serde_json can
+    // read a number with a fraction one step high, which would look like a
+    // newer save. It reads a whole number below 2^53 exactly.
+    order = Math.max(order + 1, Math.floor(performance.timeOrigin + performance.now()))
     const mine = order
     const held = await invoke<number>("set_saved_value", {
       name: FILE,
@@ -457,7 +463,7 @@ async function setSaved(snap: Saved): Promise<void> {
       order,
     })
     if (held <= mine) return
-    order = Math.max(order, held)
+    order = Math.max(order, Math.ceil(held))
     // A newer snapshot went out after this one and gets its own answer.
     if (sent !== snap) return
   }
