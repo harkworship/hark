@@ -465,6 +465,21 @@ describe("handleSongDetections", () => {
     expect(useBibleStore.getState().selectedVerse).toBeNull()
     expect(useScheduleStore.getState().items).toEqual([])
   })
+
+  it("puts a heard verse in Preview from its card without taking it", async () => {
+    const batch = handleDetections([detection(16)])
+    pending.get(16)!(verse(16))
+    await batch
+    // An earlier test's Preview would hide whether the card put this one there.
+    useBroadcastStore.setState({ preview: null })
+    expect(useBibleStore.getState().selectedVerse).toBeNull()
+
+    island.get().heard[0]!.preview()
+
+    expect(useBibleStore.getState().selectedVerse?.verse).toBe(16)
+    expect(useBroadcastStore.getState().preview?.reference).toMatch(/^John 3:16\b/)
+    expect(useBroadcastStore.getState().program).toBeNull()
+  })
 })
 
 describe("reading mode", () => {
