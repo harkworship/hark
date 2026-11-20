@@ -1221,6 +1221,175 @@ describe("Sermon off and on with the mic left on", () => {
     stop()
   })
 
+  it("leaves the words before Sermon on out when the Rewrite now of them fails", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    useTranscriptStore.getState().addSegment({ text: "worship words" } as never)
+    const pending = sermon.refresh()
+    sermonOn(true)
+    expect(useSermonSummaryStore.getState().skipped).toEqual([])
+    vi.mocked(notify.error).mockClear()
+    failSummary(new Error("offline"))
+    await pending
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      skipped: [[0, 1]],
+      status: "idle",
+      errorMessage: null,
+      failedAt: null,
+    })
+    expect(notify.error).not.toHaveBeenCalled()
+
+    useTranscriptStore.getState().addSegment({ text: "grace comes first" } as never)
+    const next = sermon.refresh()
+    finishSummary({ text: "Grace.", paragraphs: ["Grace."] })
+    await next
+    expect(summaryArgs.at(-1)).toMatchObject({ transcript: "grace comes first" })
+
+    sermonOn(false)
+    finishSummary({ text: "x", paragraphs: ["x"] })
+    await tick()
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+  })
+
+  it("clears an earlier failure when a Try again of the words before Sermon on fails", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    useTranscriptStore.getState().addSegment({ text: "worship words" } as never)
+    const first = sermon.refresh()
+    failSummary(new Error("offline"))
+    await first
+    expect(useSermonSummaryStore.getState().failedAt).not.toBeNull()
+    const again = sermon.refresh()
+    sermonOn(true)
+    failSummary(new Error("offline"))
+    await again
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      skipped: [[0, 1]],
+      status: "idle",
+      errorMessage: null,
+      failedAt: null,
+    })
+
+    sermonOn(false)
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+  })
+
+  it("leaves the words before Sermon on out when an edit sets aside the Rewrite now of them", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    useTranscriptStore.getState().addSegment({ text: "worship words" } as never)
+    const pending = sermon.refresh()
+    sermonOn(true)
+    useSermonSummaryStore.getState().addPoint("Mine.")
+    finishSummary({ text: "Worship.", paragraphs: ["Worship."] })
+    await pending
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      skipped: [[0, 1]],
+      paragraphs: ["Mine."],
+      status: "idle",
+    })
+
+    sermonOn(false)
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+  })
+
+  it("keeps a stopped sermon's transcript free of the words before Sermon on when the rewrite of them fails", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    useTranscriptStore.getState().addSegment({ text: "worship words" } as never)
+    const pending = sermon.refresh()
+    sermonOn(true)
+    useTranscriptStore.getState().addSegment({ text: "grace comes first" } as never)
+    // Sermon goes off before the reply, so the sermon stops with the worship in.
+    sermonOn(false)
+    expect(useSermonSummaryStore.getState().wordsAtStop).toBe(5)
+    // The announcements after Sermon off stay out too.
+    useTranscriptStore.getState().addSegment({ text: "coffee in the hall" } as never)
+    failSummary(new Error("offline"))
+    await pending
+    expect(useSermonSummaryStore.getState()).toMatchObject({ skipped: [[0, 1]], wordsAtStop: 3 })
+
+    // Try again rewrites the sermon alone.
+    const again = sermon.refresh()
+    finishSummary({ text: "Grace.", paragraphs: ["Grace."] })
+    await again
+    expect(summaryArgs.at(-1)).toMatchObject({ transcript: "grace comes first" })
+
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+  })
+
+  /** The mic on by hand with Sermon off, a Rewrite now of the worship, then the mic stop. */
+  async function worshipRewriteOutThenMicStop(): Promise<{
+    generation: number
+    pending: Promise<void>
+  }> {
+    const byHand = transcription.start()
+    finishStart()
+    await byHand
+    useTranscriptStore.getState().addSegment({ text: "worship before the sermon" } as never)
+    const pending = sermon.refresh()
+    const { generation } = useSermonSummaryStore.getState()
+    await transcription.stop()
+    return { generation, pending }
+  }
+
+  it("leaves the worship out when its rewrite fails after Sermon on carries on the mic stop", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    const { generation, pending } = await worshipRewriteOutThenMicStop()
+    await sermonButton()
+    expect(useSermonSummaryStore.getState()).toMatchObject({ generation, skipped: [] })
+    vi.mocked(notify.error).mockClear()
+    failSummary(new Error("offline"))
+    await pending
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      generation,
+      skipped: [[0, 1]],
+      status: "idle",
+      errorMessage: null,
+      failedAt: null,
+    })
+    expect(notify.error).not.toHaveBeenCalled()
+
+    useTranscriptStore.getState().addSegment({ text: "grace comes first" } as never)
+    const next = sermon.refresh()
+    finishSummary({ text: "Grace.", paragraphs: ["Grace."] })
+    await next
+    expect(summaryArgs.at(-1)).toMatchObject({ transcript: "grace comes first" })
+
+    sermon.toggle()
+    finishSummary({ text: "x", paragraphs: ["x"] })
+    await tick()
+    stop()
+  })
+
+  it("keeps the worship when its rewrite succeeds after Sermon on carries on the mic stop", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    const { generation, pending } = await worshipRewriteOutThenMicStop()
+    await sermonButton()
+    finishSummary({ text: "Worship.", paragraphs: ["Worship."] })
+    await pending
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      generation,
+      skipped: [],
+      paragraphs: ["Worship."],
+      wordCountAtLastRun: 4,
+    })
+
+    sermon.toggle()
+    await tick()
+    stop()
+  })
+
   it("starts a new sermon at Sermon on after ten minutes when the mic stopped before Sermon off", () => {
     const stop = startSermonLoop()
     sermonOn(true)

@@ -177,6 +177,8 @@ The room sees one point per slide: a full paragraph, left-aligned, about 64 px.
 
 When listening stops with points in hand, usually at the end of the service, the island offers "Sermon summary is ready" with a Save button. Listening again within 10 minutes carries on the same summary, as after a dropped connection. Listening again after that starts a new summary, and the island offers again to save the old points, since the piece no longer shows them. Save summary in the piece does the same at any time. The file is Markdown or plain text, picked in the save dialog, and holds the date, the words heard and the points. If the write fails, the island says so for 20 seconds, with Save to try again.
 
+Words heard while Sermon is off, such as the worship or the announcements, are left out of the summary. When Sermon goes on with the mic already listening, the summary starts from the words heard after that, unless a rewrite already has the earlier ones.
+
 A newer notice in the island never loses one with a button, such as Save or Undo. The older one comes back after it with the time it had left. The save offer and the timer's Undo also wait behind an error rather than replace it.
 
 ## Sermon timer

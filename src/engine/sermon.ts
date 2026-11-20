@@ -37,6 +37,11 @@ export function wordCount(text: string): number {
 
 /** The generation of the summary a rewrite is out for, or null when none is. */
 let inFlight: number | null = null
+/**
+ * Segments heard before Sermon on while the first rewrite, of them, was out.
+ * Unless its points are kept, they leave the sermon after all.
+ */
+let skipOnFail: readonly [number, number] | null = null
 /** The sermon the rolling loop last asked for the OpenRouter key in. */
 let askedForKey: number | null = null
 /** The transcription session the Sermon toggle started, so turning it off stops only that one. */
@@ -165,6 +170,8 @@ async function summarize(force: boolean): Promise<void> {
     rewrite = result.paragraphs
     if (!current()) return
     if (!unedited()) {
+      // The reply is set aside, so words before Sermon on that only it took in leave the sermon.
+      if (skipOnFail) leaveOut(skipOnFail, generation)
       useSermonSummaryStore.getState().setStatus("idle")
       // The last rewrite at the stop runs again, with the edited points.
       const e = ended.get(generation)
@@ -174,13 +181,39 @@ async function summarize(force: boolean): Promise<void> {
     useSermonSummaryStore.getState().applyResult(result.text, result.paragraphs, words, Date.now())
   } catch (e) {
     if (!current()) return
+    if (skipOnFail) {
+      // It was a rewrite of words before Sermon on. With them out, there is
+      // nothing to try again.
+      leaveOut(skipOnFail, generation)
+      useSermonSummaryStore.setState({ status: "idle", errorMessage: null, failedAt: null })
+      return
+    }
     useSermonSummaryStore.getState().setError(String(e))
     // One notice for every failure, so a repeat replaces it.
     notify.error("Sermon summary failed", { id: "sermon-summary-failed", detail: String(e) })
   } finally {
     inFlight = null
+    skipOnFail = null
     settled(generation, revision, rewrite, words)
   }
+}
+
+/**
+ * Leave segments `from` up to `to` out of the sermon after all. If it has
+ * stopped, its transcript at the stop, which later rewrites use, loses them too.
+ */
+function leaveOut([from, to]: readonly [number, number], generation: number) {
+  useSermonSummaryStore.getState().skip(from, to)
+  const e = ended.get(generation)
+  if (!e) return
+  const { segments } = useTranscriptStore.getState()
+  const { firstSegment, skipped } = useSermonSummaryStore.getState()
+  // Segments after the stop come only after Sermon off, from offFrom on.
+  e.transcript = sermonPart(segments.slice(0, e.offFrom ?? segments.length), firstSegment, skipped)
+    .map((t) => t.text)
+    .join("\n")
+  e.words = wordCount(e.transcript)
+  useSermonSummaryStore.setState({ wordsAtStop: e.words })
 }
 
 /**
@@ -416,11 +449,16 @@ function sermonOffAfterStop(): boolean {
 /**
  * Sermon went on after the mic was on by hand, so the sermon began at that
  * mic start. Words heard before Sermon on, such as the worship, are not part
- * of it, unless a rewrite has already taken them in or is out for them.
+ * of it, unless a rewrite has already taken them in. One still out for them
+ * keeps them only if it succeeds.
  */
 function sermonOnWhileListening() {
   const s = useSermonSummaryStore.getState()
-  if (s.lastUpdatedAt !== null || inFlight === s.generation) return
+  if (s.lastUpdatedAt !== null) return
+  if (inFlight === s.generation) {
+    skipOnFail = [s.firstSegment, useTranscriptStore.getState().segments.length]
+    return
+  }
   s.skip(s.firstSegment, useTranscriptStore.getState().segments.length)
   // A failed rewrite was of those words. With them out, Try again has nothing to rewrite.
   if (s.status === "error")
