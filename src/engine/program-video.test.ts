@@ -490,6 +490,50 @@ describe("program video", () => {
       expect(advance).toHaveBeenCalledTimes(1)
     })
 
+    it("stays on a natural end when an out-point past it is cleared", () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      // The out-point sits past the file's real end.
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 12 }))
+      outputStarted()
+      playTo(10)
+      Object.defineProperty(el(), "ended", { value: true, configurable: true })
+      el().dispatchEvent(new Event("ended"))
+      play().mockClear()
+      useBroadcastStore.getState().setProgramMedia({ outPoint: undefined })
+      // Play on an ended player would start the clip again from 0.
+      expect(play()).not.toHaveBeenCalled()
+      outputEnded()
+      expect(advance).toHaveBeenCalledTimes(1)
+    })
+
+    it("does not play ahead of the room when the out-point moves later during the hold", () => {
+      useBroadcastStore.getState().setPreview(null, clip({ onEnd: "black", outPoint: 5 }))
+      useBroadcastStore.getState().take()
+      // Scrubbed to the out-point before the output's player has started.
+      useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 5 })
+      playTo(5)
+      play().mockClear()
+      useBroadcastStore.getState().setProgramMedia({ outPoint: 20 })
+      expect(play()).not.toHaveBeenCalled()
+    })
+
+    it("runs a new end behavior at a later out-point after the old end held", async () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "hold", outPoint: 5 }))
+      outputStarted()
+      playTo(5)
+      outputEnded()
+      // The last frame holds. The operator pauses, extends the clip, sets Next, and plays on.
+      useBroadcastStore.getState().setProgramMedia({ paused: true })
+      useBroadcastStore.getState().setProgramMedia({ outPoint: 8, onEnd: "next" })
+      useBroadcastStore.getState().setProgramMedia({ paused: false })
+      await Promise.resolve()
+      expect(advance).not.toHaveBeenCalled()
+      playTo(8)
+      outputEnded()
+      expect(advance).toHaveBeenCalledTimes(1)
+    })
+
     it("stops waiting for the output's end while the operator has it paused", () => {
       const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
