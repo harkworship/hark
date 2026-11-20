@@ -90,8 +90,17 @@ export function shownLayout(s: DesksState): Layout {
   return s.edit ? s.edit.draft : activeDesk(s).pieces
 }
 
+/**
+ * The first `n` characters of `s`. Cut by code point, not by UTF-16 unit, so
+ * an emoji is never split. Half an emoji does not survive JSON on its way to
+ * Rust, and every save would fail.
+ */
+function cut(s: string, n: number): string {
+  return [...s].slice(0, n).join("")
+}
+
 function cleanName(name: string): string {
-  return name.trim().slice(0, NAME_MAX)
+  return cut(name.trim(), NAME_MAX)
 }
 
 /**
@@ -102,7 +111,7 @@ function copyName(name: string): string {
   const taken = new Set(state.desks.map((d) => d.name))
   for (let n = 1; ; n++) {
     const end = n === 1 ? " copy" : ` copy ${n}`
-    const next = `${name.slice(0, NAME_MAX - end.length).trimEnd()}${end}`
+    const next = `${cut(name, NAME_MAX - end.length).trimEnd()}${end}`
     if (!taken.has(next)) return next
   }
 }

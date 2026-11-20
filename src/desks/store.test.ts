@@ -162,6 +162,35 @@ describe("desks", () => {
     expect(reloaded.slice(0, 3)).toEqual(copies)
   })
 
+  it("never cuts an emoji in half, so the desks still save", () => {
+    // Half an emoji is a lone surrogate. JSON sends it as \ud83c, and Rust
+    // refuses the save. Each name has an emoji right across one cut.
+    const loneHalf = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+    const sent = () => JSON.stringify({ desks: desks.get().desks })
+
+    // The cut at NAME_MAX, on rename and on reload.
+    desks.rename("main", `${"A".repeat(NAME_MAX - 1)}🎹`)
+    expect(names()[0]).toBe(`${"A".repeat(NAME_MAX - 1)}🎹`)
+    expect(
+      cleanDesks([{ id: "x", name: `${"B".repeat(NAME_MAX - 1)}🎹`, pieces: {} }])![0]!.name,
+    ).toBe(`${"B".repeat(NAME_MAX - 1)}🎹`)
+    // The cut before " copy".
+    desks.rename("worship", `${"W".repeat(NAME_MAX - 6)}🎹WWWW`)
+    desks.duplicate("worship")
+    // The cut before " copy 2".
+    desks.rename("sermon", `${"S".repeat(NAME_MAX - 8)}🎹SSSSSS`)
+    desks.duplicate("sermon")
+    desks.duplicate("sermon")
+    expect(names()).toContain(`${"W".repeat(NAME_MAX - 6)}🎹 copy`)
+    expect(names()).toContain(`${"S".repeat(NAME_MAX - 8)}🎹 copy 2`)
+
+    for (const name of names()) expect(name).not.toMatch(loneHalf)
+    expect(sent()).not.toMatch(/\\ud[89a-f]/i)
+    expect(JSON.parse(sent())).toEqual({ desks: desks.get().desks })
+    // A reload keeps every name as it is.
+    expect(cleanDesks(desks.get().desks)!.map((d) => d.name)).toEqual(names())
+  })
+
   it("reorders, which moves the ⌥ keys", () => {
     desks.reorder("sermon", 0)
     expect(ids()).toEqual(["sermon", "main", "worship"])
