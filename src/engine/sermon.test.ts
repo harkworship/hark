@@ -11,12 +11,17 @@ let stopFails: string | null = null
 let holdStop = false
 let failStop: () => void = () => {}
 let finishStart: () => void = () => {}
+let refuseStart: () => void = () => {}
 let finishSummary: (r: { text: string; paragraphs: string[] }) => void = () => {}
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string) => {
     calls.push(cmd)
-    if (cmd === "start_transcription") return new Promise<void>((r) => (finishStart = r))
+    if (cmd === "start_transcription")
+      return new Promise<void>((r, j) => {
+        finishStart = r
+        refuseStart = () => j("Microphone is busy")
+      })
     if (cmd === "summarize_transcript") return new Promise((r) => (finishSummary = r))
     if (cmd === "stop_transcription" && holdStop)
       return new Promise((_, reject) => (failStop = () => reject("IPC bridge closed")))
@@ -134,6 +139,51 @@ describe("sermon.toggle while a stop is out", () => {
     sermon.toggle()
     expect(calls).toEqual(["stop_transcription"])
     await tick()
+  })
+})
+
+describe("sermon.toggle when another stop comes in while its start is out", () => {
+  it("stays on when its start went out and a stop from the island then fails", async () => {
+    for (const startEnds of ["ok", "refused"] as const) {
+      sermon.toggle()
+      expect(calls).toContain("start_transcription")
+      // The operator stops listening from the island before the start replies, and that stop fails.
+      stopFails = "IPC bridge closed"
+      await transcription.stop()
+      stopFails = null
+      if (startEnds === "ok") finishStart()
+      else refuseStart()
+      await tick()
+      // Sermon's own start went out, so the failed stop is the island's to report.
+      expect(useSermonSummaryStore.getState().enabled).toBe(true)
+
+      await transcription.stop()
+      sermon.toggle()
+      calls.length = 0
+    }
+  })
+
+  it("stays on when a newer stop that goes through drops the start it waited behind", async () => {
+    const byHand = transcription.start()
+    finishStart()
+    await byHand
+    holdStop = true
+    const first = transcription.stop()
+    holdStop = false
+    calls.length = 0
+
+    // Sermon is clicked while that stop is out, then the operator stops again from the island.
+    sermon.toggle()
+    await transcription.stop()
+    failStop()
+    await first
+    await tick()
+
+    // Nothing failed to stop, so Sermon stays on, as it does after any stop by hand.
+    expect(transcription.unconfirmed()).toBe(false)
+    expect(calls).not.toContain("start_transcription")
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    sermon.toggle()
   })
 })
 

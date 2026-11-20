@@ -159,3 +159,82 @@ it("applies the read in flight when a button press starts another one", async ()
   expect(air.textContent).toBe("On air")
   vi.unstubAllGlobals()
 })
+
+it("keeps the newest status on the phone page when an older read fails last", async () => {
+  vi.useFakeTimers()
+  const replies: {
+    ok: (s: { on_air: boolean; live_verse: string | null }) => void
+    fail: () => void
+  }[] = []
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      () =>
+        new Promise((done, fail) =>
+          replies.push({
+            ok: (s) => done({ status: 200, ok: true, json: () => Promise.resolve(s) }),
+            fail: () => fail(new TypeError("Failed to fetch")),
+          }),
+        ),
+    ),
+  )
+  document.body.innerHTML = page.slice(page.indexOf("<body"), page.indexOf("<script"))
+  const script = page.slice(page.indexOf("<script>") + 8, page.indexOf("</script>"))
+  new Function(script)()
+  const air = document.getElementById("air")!
+
+  // The second read answers first, and the first one's dropped connection lands after it.
+  await vi.advanceTimersByTimeAsync(2000)
+  replies[1].ok({ on_air: true, live_verse: "John 3:16" })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(air.textContent).toBe("On air")
+  replies[0].fail()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(air.textContent).toBe("On air")
+  vi.unstubAllGlobals()
+})
+
+it("keeps the phone page locked when an older read's body arrives after a newer read was refused", async () => {
+  vi.useFakeTimers()
+  type Status = { on_air: boolean; live_verse: string | null }
+  const bodies: ((s: Status) => void)[] = []
+  const heads: ((status: number) => void)[] = []
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      () =>
+        new Promise((done) =>
+          heads.push((status) =>
+            done({
+              status,
+              ok: status === 200,
+              json: () => new Promise<Status>((r) => bodies.push(r)),
+            }),
+          ),
+        ),
+    ),
+  )
+  document.body.innerHTML = page.slice(page.indexOf("<body"), page.indexOf("<script"))
+  const script = page.slice(page.indexOf("<script>") + 8, page.indexOf("</script>"))
+  new Function(script)()
+  const air = document.getElementById("air")!
+  const msg = document.getElementById("msg")!
+
+  // The first read's headers come back, but its body is slow.
+  heads[0](200)
+  await vi.advanceTimersByTimeAsync(0)
+  // Hark restarted with a new key, so the second read is refused.
+  await vi.advanceTimersByTimeAsync(2000)
+  heads[1](401)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(air.textContent).toBe("Not connected")
+  const refused = msg.textContent
+  expect(refused).not.toBe("")
+
+  // The first read's body from before the restart does not unlock the page.
+  bodies[0]({ on_air: true, live_verse: "John 3:16" })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(air.textContent).toBe("Not connected")
+  expect(msg.textContent).toBe(refused)
+  vi.unstubAllGlobals()
+})

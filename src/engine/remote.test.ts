@@ -783,9 +783,15 @@ describe("remote control switches", () => {
      * reaches it. While `reachable` is false, stops fail before they get there.
      */
     function backend() {
-      const state = { http: false, osc: false, reachable: true }
+      const state = {
+        http: false,
+        osc: false,
+        reachable: true,
+        // One server whose stops fail while the other's go through.
+        stuck: null as "http" | "osc" | null,
+      }
       const stop = (t: "http" | "osc", notRunning: string) => () => {
-        if (!state.reachable) throw "IPC bridge closed"
+        if (!state.reachable || state.stuck === t) throw "IPC bridge closed"
         if (!state[t]) throw notRunning
         state[t] = false
       }
@@ -824,6 +830,66 @@ describe("remote control switches", () => {
       await stopRemoteAgain("http")
       expect(island.get().notice).not.toBeNull()
       await stopRemoteAgain("osc")
+      expect(island.get().notice).toBeNull()
+      stop()
+      await flush()
+    })
+
+    it("says in the island when only one server left from before a reload can't be stopped at launch", async () => {
+      for (const t of ["http", "osc"] as const) {
+        const rust = backend()
+        rust[t] = true
+        rust.stuck = t
+        island.clearNotice(island.get().notice?.id ?? "")
+        const stop = startRemote()
+        await flush()
+        await flush()
+        expect(island.get().notice).toMatchObject({
+          tone: "error",
+          title: "Hark couldn't stop remote control",
+        })
+
+        rust.stuck = null
+        await stopRemoteAgain(t)
+        expect(island.get().notice).toBeNull()
+        stop()
+        await flush()
+      }
+    })
+
+    it("keeps the launch notice until the phone server's stop goes through too", async () => {
+      const rust = backend()
+      rust.http = true
+      rust.osc = true
+      rust.reachable = false
+      island.clearNotice(island.get().notice?.id ?? "")
+      const stop = startRemote()
+      await flush()
+      await flush()
+      expect(island.get().notice).not.toBeNull()
+
+      // The pads stop first this time. The phone server may still run.
+      rust.reachable = true
+      rust.stuck = "http"
+      await stopRemoteAgain("osc")
+      expect(island.get().notice).not.toBeNull()
+      rust.stuck = null
+      await stopRemoteAgain("http")
+      expect(island.get().notice).toBeNull()
+      stop()
+      await flush()
+    })
+
+    it("leaves the island alone when a pad stop asked for from Settings fails", async () => {
+      const rust = backend()
+      const stop = startRemote()
+      useSettingsStore.setState({ oscControl: true })
+      await flush()
+      island.clearNotice(island.get().notice?.id ?? "")
+      rust.reachable = false
+      useSettingsStore.setState({ oscControl: false })
+      await flush()
+      expect(servers().oscStopError).toBe("IPC bridge closed")
       expect(island.get().notice).toBeNull()
       stop()
       await flush()

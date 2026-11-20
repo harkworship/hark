@@ -262,3 +262,28 @@ it("shows a feed confirmed off as off when a start and its read-back fail", asyn
     busy: false,
   })
 })
+
+it("makes a feed confirmed on unknown when a start and its read-back fail", async () => {
+  const { readNdiFeeds, applyNdiOutput, useNdiFeeds, useNdiStore } = await boot()
+  // A feed from before the reload is running, and the boot read finds it.
+  invoke.mockImplementation(() => Promise.resolve({ active: true }))
+  await readNdiFeeds()
+  expect(useNdiFeeds.getState().audience).toMatchObject({ on: true, unknown: false })
+
+  // The operator switches it off, and the stop and its read-back fail: still on.
+  invoke.mockImplementation(() => Promise.reject("NDI runtime busy"))
+  useNdiStore.getState().setOutput("audience", { enabled: false })
+  await applyNdiOutput("audience")
+  expect(useNdiFeeds.getState().audience).toMatchObject({ on: true, unknown: false })
+
+  // They switch it back on, and that start and its read-back fail too. The
+  // start may have stopped the old sender, so Hark can't say it is on.
+  useNdiStore.getState().setOutput("audience", { enabled: true })
+  await applyNdiOutput("audience")
+  expect(useNdiFeeds.getState().audience).toEqual({
+    on: false,
+    unknown: true,
+    error: "NDI runtime busy",
+    busy: false,
+  })
+})
