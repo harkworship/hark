@@ -45,6 +45,19 @@ let device: string | null = null
 let busy = false
 
 /**
+ * The session whose provider said it is ready, with stt_connected or with
+ * words. Whisper replies to the start before its model loads, so the reply
+ * alone does not mean listening began.
+ */
+let readySession = 0
+
+/** The provider is ready, so listening began. The service clock starts here. */
+function ready(): void {
+  readySession = session
+  island.startService()
+}
+
+/**
  * Subscribe to a backend event tagged with the session it came from. An event
  * can still reach the webview after its session stopped, even after the next
  * one started, as when a mic switch replaces the capture. Any other session
@@ -91,7 +104,6 @@ async function open(): Promise<void> {
     if (id === session) {
       followTranslation(active)
       transcript.setTranscribing(true)
-      island.startService()
     }
   } catch (e) {
     if (id !== session) return
@@ -203,6 +215,7 @@ function clock(): string {
  * out, and neither sends stt_connected again.
  */
 function heardWords(): void {
+  ready()
   const t = useTranscriptStore.getState()
   if (
     t.isTranscribing &&
@@ -222,11 +235,16 @@ export function startTranscriptionEvents(): () => void {
     useSettingsStore.subscribe((s, prev) => {
       if (s.audioDeviceId !== prev.audioDeviceId) void followMic()
     }),
-    onSession("stt_connected", () => transcript().setConnectionStatus("connected")),
+    onSession("stt_connected", () => {
+      ready()
+      transcript().setConnectionStatus("connected")
+    }),
     onSession("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),
     // The provider ended without a stop from here, so nothing is listening now.
+    // Before it was ready, listening never began, so the start failed.
     onSession<ActiveTranslation & { error: string | null }>("stt_ended", (ended) => {
       const error = ended.error
+      const began = readySession === session
       session++
       run++
       followTranslation(ended)
@@ -235,9 +253,15 @@ export function startTranscriptionEvents(): () => void {
       t.setPartial("")
       t.setConnectionStatus(error ? "error" : "disconnected")
       endMicProblem()
-      notify.error("Transcription stopped", {
-        detail: error ?? "The speech provider closed the connection.",
-      })
+      if (began) {
+        notify.error("Transcription stopped", {
+          detail: error ?? "The speech provider closed the connection.",
+        })
+      } else {
+        notify.error("Could not start transcription", {
+          detail: error ?? "The speech provider stopped before it was ready.",
+        })
+      }
     }),
     onSession<string>("stt_error", (msg) => {
       transcript().setConnectionStatus("error")

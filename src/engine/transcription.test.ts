@@ -197,6 +197,7 @@ describe("backend events", () => {
     const { transcript, startEvents } = await load()
     startEvents()
     transcript.getState().setTranscribing(true)
+    emit("stt_connected", null)
     transcript.getState().setPartial("for God so")
     emit("stt_ended", { error: "socket closed", translation_id: 1, revision: 1 })
 
@@ -204,6 +205,47 @@ describe("backend events", () => {
     expect(transcript.getState().currentPartial).toBe("")
     expect(transcript.getState().connectionStatus).toBe("error")
     expect(mockError).toHaveBeenCalledWith("Transcription stopped", { detail: "socket closed" })
+  })
+
+  it("starts the service clock when the provider is ready, not on the start reply", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription, startEvents } = await load()
+    const { island } = await import("./island")
+    startEvents()
+
+    await transcription.start()
+    // Whisper replies before its model has loaded.
+    expect(island.get().serviceStart).toBe(0)
+    emit("stt_connected", null)
+    expect(island.get().serviceStart).toBeGreaterThan(0)
+  })
+
+  it("starts the service clock when words arrive without stt_connected", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription, startEvents } = await load()
+    const { island } = await import("./island")
+    startEvents()
+
+    await transcription.start()
+    emit("transcript_final", { text: "for God so loved", is_final: true, confidence: 0.9 })
+    expect(island.get().serviceStart).toBeGreaterThan(0)
+  })
+
+  it("reports a provider that ends before it was ready as a failed start, with no clock", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcript, transcription, startEvents } = await load()
+    const { island } = await import("./island")
+    startEvents()
+
+    await transcription.start()
+    emit("stt_ended", { error: "Whisper model failed to load", translation_id: 1, revision: 1 })
+
+    expect(island.get().serviceStart).toBe(0)
+    expect(transcript.getState().isTranscribing).toBe(false)
+    expect(mockError).toHaveBeenCalledWith("Could not start transcription", {
+      detail: "Whisper model failed to load",
+    })
+    expect(mockError).not.toHaveBeenCalledWith("Transcription stopped", expect.anything())
   })
 
   it("stt_ended wins over a start reply that arrives after it", async () => {
