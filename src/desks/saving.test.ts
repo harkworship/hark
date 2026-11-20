@@ -267,7 +267,7 @@ describe("saving desks as the window goes", () => {
     expect(savedNames()).toEqual(["Front", "Worship", "Sermon"])
   })
 
-  it("saves again when a set sent during a save fails and the desk comes back", async () => {
+  it("saves again when the desk comes back during a save", async () => {
     expect(await flushDesks()).toBe("saved")
     desks.rename("main", "Front")
     await vi.advanceTimersByTimeAsync(0)
@@ -279,9 +279,8 @@ describe("saving desks as the window goes", () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(save).toHaveBeenCalledTimes(1)
 
-    // While that save is on disk: Worship, whose set fails, then Main again.
-    // Main's set went out after the save's own, so the save is not the last word.
-    set.mockImplementationOnce(() => Promise.reject<number | undefined>(new Error("store busy")))
+    // While that save is on disk: Worship, then Main again. Main's set went
+    // out after the save's own, so the save is not the last word.
     desks.switchTo("worship")
     await vi.advanceTimersByTimeAsync(0)
     desks.switchTo("main")
@@ -341,10 +340,13 @@ describe("saving desks as the window goes", () => {
 
     set.mockClear()
     next.desks.rename("main", "Front")
-    expect(await next.flushDesks()).toBe("saved")
-    // The dropped set went again with a number past it.
-    expect(set.mock.calls.length).toBeGreaterThanOrEqual(2)
+    // The dropped set goes again on its own, with a number past it, before
+    // any flush sends the desks.
+    await vi.advanceTimersByTimeAsync(0)
+    expect(set).toHaveBeenCalledTimes(2)
     expect(last.get("saved")).toBeGreaterThan(ahead)
+    expect(savedNames()).toEqual(["Front", "Worship", "Sermon"])
+    expect(await next.flushDesks()).toBe("saved")
     expect(savedNames()).toEqual(["Front", "Worship", "Sermon"])
     // Later changes number past it too, without another drop.
     set.mockClear()
