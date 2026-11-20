@@ -553,6 +553,113 @@ describe("first launch setup", () => {
     })
   })
 
+  describe("closing by keyboard", () => {
+    const press = (el: Element, key: string, code = key) =>
+      el.dispatchEvent(new KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true }))
+
+    /** Tab to `el`, as the keymap sees it. */
+    function tabTo(el: HTMLElement) {
+      press(document.activeElement ?? document.body, "Tab")
+      el.focus()
+      el.dispatchEvent(new KeyboardEvent("keyup", { key: "Tab", bubbles: true }))
+    }
+
+    /** Space where focus is now must not Take the queued verse. */
+    function spaceDoesNotTake() {
+      act(() => {
+        press(document.activeElement!, " ", "Space")
+      })
+      expect(useBroadcastStore.getState().program).toBeNull()
+    }
+
+    let stop: () => void
+    let top: HTMLElement
+    const settings = () => top.querySelector("button")!
+    beforeEach(() => {
+      // The top bar's Settings button stays when a card goes.
+      top = document.body.appendChild(document.createElement("header"))
+      top.innerHTML = '<button data-tour="settings" aria-label="Settings"></button>'
+      useBroadcastStore.setState({
+        preview: { reference: "John 3:16", segments: [] },
+        program: null,
+      })
+      stop = startKeymap()
+    })
+    afterEach(() => {
+      stop()
+      top.remove()
+    })
+
+    it("moves focus to Settings from Hide for now", () => {
+      const hide = button("Hide for now")!
+      tabTo(hide)
+      act(() => {
+        press(hide, " ", "Space")
+        hide.click()
+      })
+      expect(setupCard()).toBeNull()
+      expect(document.activeElement).toBe(settings())
+      spaceDoesNotTake()
+    })
+
+    it("moves focus to the tour offer from Start listening", async () => {
+      readyOffline()
+      act(() => (document.activeElement as HTMLElement).blur())
+      const start = button("Start listening")!
+      tabTo(start)
+      await act(async () => {
+        press(start, " ", "Space")
+        start.click()
+      })
+      expect(setupCard()).toBeNull()
+      expect(document.activeElement).toBe(button("Not now"))
+      spaceDoesNotTake()
+    })
+
+    it("moves focus to Settings from Start listening when the tour was offered before", async () => {
+      useSettingsStore.setState({ tourOffered: true })
+      readyOffline()
+      act(() => (document.activeElement as HTMLElement).blur())
+      const start = button("Start listening")!
+      tabTo(start)
+      await act(async () => {
+        press(start, " ", "Space")
+        start.click()
+      })
+      expect(setupCard()).toBeNull()
+      expect(offerCard()).toBeNull()
+      expect(document.activeElement).toBe(settings())
+      spaceDoesNotTake()
+    })
+
+    it("leaves focus where the operator put it while Hark started", async () => {
+      readyOffline()
+      starts.next = () => {
+        settings().focus()
+        listening()
+        return Promise.resolve(null)
+      }
+      await startListening()
+      expect(offerCard()).not.toBeNull()
+      expect(document.activeElement).toBe(settings())
+    })
+
+    it("moves focus to Settings from the tour offer's Not now", async () => {
+      readyOffline()
+      await startListening()
+      const notNow = button("Not now")!
+      act(() => (document.activeElement as HTMLElement).blur())
+      tabTo(notNow)
+      act(() => {
+        press(notNow, " ", "Space")
+        notNow.click()
+      })
+      expect(offerCard()).toBeNull()
+      expect(document.activeElement).toBe(settings())
+      spaceDoesNotTake()
+    })
+  })
+
   it("leaves focus where it is when it comes back", () => {
     act(() => button("Hide for now")!.click())
     const other = document.body.appendChild(document.createElement("button"))

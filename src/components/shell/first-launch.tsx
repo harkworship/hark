@@ -56,6 +56,37 @@ function takeFocus(heading: HTMLHeadingElement | null) {
 }
 
 /**
+ * Close a card from one of its buttons. The card goes, so focus moves first
+ * to the top bar's Settings button, which stays. Without this it drops to
+ * the page, where the next Space is Take.
+ */
+function closeCard(from: HTMLElement, close: () => void) {
+  const to = document.querySelector<HTMLElement>('[data-tour="settings"]')
+  if (to) keepFocus(to, from)
+  close()
+}
+
+/**
+ * Start listening. When it works the card goes, so focus moves to Not now
+ * on the tour offer that takes its place, or to Settings when there is
+ * none. Without this it drops to the page, where the next Space is Take. If
+ * focus went somewhere else while Hark started, it stays there.
+ */
+async function startListening(from: HTMLElement) {
+  await setup.finish()
+  if (!useSetup.getState().finished) return
+  // Render the offer now, rather than count on React having done so already.
+  flushSync(() => {})
+  const active = document.activeElement
+  if (active !== null && active !== document.body) return
+  // The offer's first button is Not now, which is never disabled.
+  const to =
+    document.querySelector<HTMLElement>('[data-slot="tour-offer"] button') ??
+    document.querySelector<HTMLElement>('[data-tour="settings"]')
+  if (to) keepFocus(to, from)
+}
+
+/**
  * Hark started listening from somewhere else, such as the island, while the
  * card showed. That finishes setup as much as Start listening would, so the
  * tour is still offered. Settings loading with setup already done, as for a
@@ -106,7 +137,7 @@ function Setup() {
               <PlayIcon />
               Take the tour
             </Button>
-            <Button variant="ghost" onClick={() => setup.hide()}>
+            <Button variant="ghost" onClick={(e) => closeCard(e.currentTarget, () => setup.hide())}>
               Hide for now
             </Button>
           </div>
@@ -339,7 +370,10 @@ function ListenStep() {
     >
       <div className="flex flex-col">
         <div className="flex items-center gap-3">
-          <Button disabled={!ready || starting} onClick={() => void setup.finish()}>
+          <Button
+            disabled={!ready || starting}
+            onClick={(e) => void startListening(e.currentTarget)}
+          >
             <MicIcon />
             {starting ? "Starting…" : "Start listening"}
           </Button>
@@ -389,7 +423,12 @@ function TourOffer() {
             {blocked ?? "Want a short walk around the live screen? About two minutes."}
           </p>
         </div>
-        <Button variant="ghost" onClick={() => useSettingsStore.getState().setTourOffered(true)}>
+        <Button
+          variant="ghost"
+          onClick={(e) =>
+            closeCard(e.currentTarget, () => useSettingsStore.getState().setTourOffered(true))
+          }
+        >
           Not now
         </Button>
         <Button disabled={blocked !== null} onClick={startTour}>
