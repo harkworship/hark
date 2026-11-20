@@ -1,16 +1,22 @@
 import { sermon, wordCount } from "@/engine/sermon"
-import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
+import { sermonPart, useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 
 /** Words in this sermon's final transcript segments. Recomputed only when a segment lands. */
 let cachedSegments: unknown = null
 let cachedFirst = 0
+let cachedSkipped: unknown = null
 let cachedWords = 0
-function wordsHeard(segments: { text: string }[], first: number): number {
-  if (segments !== cachedSegments || first !== cachedFirst) {
+function wordsHeard(
+  segments: { text: string }[],
+  first: number,
+  skipped: readonly (readonly [number, number])[],
+): number {
+  if (segments !== cachedSegments || first !== cachedFirst || skipped !== cachedSkipped) {
     cachedSegments = segments
     cachedFirst = first
-    cachedWords = segments.slice(first).reduce((n, s) => n + wordCount(s.text), 0)
+    cachedSkipped = skipped
+    cachedWords = sermonPart(segments, first, skipped).reduce((n, s) => n + wordCount(s.text), 0)
   }
   return cachedWords
 }
@@ -18,13 +24,15 @@ function wordsHeard(segments: { text: string }[], first: number): number {
 /** Words in this sermon's final transcript. Renders on every final segment, so keep it in a small component. */
 export function useWordsHeard(): number {
   const first = useSermonSummaryStore((s) => s.firstSegment)
-  return useTranscriptStore((s) => wordsHeard(s.segments, first))
+  const skipped = useSermonSummaryStore((s) => s.skipped)
+  return useTranscriptStore((s) => wordsHeard(s.segments, first, skipped))
 }
 
 /** Whether any of this sermon's words are heard yet. Renders only when that changes. */
 export function useHeardAny(): boolean {
   const first = useSermonSummaryStore((s) => s.firstSegment)
-  return useTranscriptStore((s) => wordsHeard(s.segments, first) > 0)
+  const skipped = useSermonSummaryStore((s) => s.skipped)
+  return useTranscriptStore((s) => wordsHeard(s.segments, first, skipped) > 0)
 }
 
 /** Sermon summary state for components. The refresh loop lives in the engine. */

@@ -1,5 +1,21 @@
 import { create } from "zustand"
 
+/**
+ * The transcript segments that make up the current sermon: from its first,
+ * leaving out the ranges heard while Sermon was off.
+ */
+export function sermonPart<T>(
+  segments: readonly T[],
+  first: number,
+  skipped: readonly (readonly [number, number])[],
+): T[] {
+  const part: T[] = []
+  for (let i = first; i < segments.length; i++) {
+    if (!skipped.some(([from, to]) => i >= from && i < to)) part.push(segments[i])
+  }
+  return part
+}
+
 /** Lifecycle of the rolling sermon summary. */
 export type SummaryStatus = "idle" | "updating" | "error"
 
@@ -33,6 +49,11 @@ interface SermonSummaryState {
   revision: number
   /** The first transcript segment of this sermon. The ones before it belong to an earlier one. */
   firstSegment: number
+  /**
+   * Segment ranges, from and to (not included), heard while Sermon was off
+   * between a stop and the same sermon carrying on. They are not part of it.
+   */
+  skipped: readonly (readonly [number, number])[]
 
   setEnabled: (enabled: boolean) => void
   setStatus: (status: SummaryStatus) => void
@@ -40,6 +61,8 @@ interface SermonSummaryState {
   setError: (message: string, now?: number) => void
   /** Start a new sermon, whose transcript begins at segment `firstSegment`. */
   reset: (firstSegment?: number) => void
+  /** Leave segments `from` up to `to` out of this sermon. */
+  skip: (from: number, to: number) => void
   /**
    * Replace point `index`, if it still reads `was`. A rewrite that landed
    * while the operator was typing moves the points, so this refuses and
@@ -195,6 +218,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
   generation: 0,
   revision: 0,
   firstSegment: 0,
+  skipped: [],
 
   setEnabled: (enabled) => set({ enabled }),
   setStatus: (status) => set({ status }),
@@ -224,6 +248,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
   reset: (firstSegment = 0) =>
     set((state) => ({
       firstSegment,
+      skipped: [],
       status: "idle",
       summaryText: "",
       paragraphs: [],
@@ -238,6 +263,9 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       presentationId: state.presentationId,
       generation: state.generation + 1,
     })),
+  skip: (from, to) => {
+    if (to > from) set((state) => ({ skipped: [...state.skipped, [from, to] as const] }))
+  },
   editPoint: (index, was, text) => {
     const { paragraphs, mine, dropped } = get()
     const next = text.trim()

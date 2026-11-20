@@ -9,6 +9,7 @@ import { programShows, scheduleActions, useScheduleStore } from "@/stores/schedu
 import {
   guidance,
   keepMine,
+  sermonPart,
   type Points,
   shouldRefresh,
   useSermonSummaryStore,
@@ -58,6 +59,11 @@ interface Ended {
   /** performance.now() at the stop, to tell a restart of the same sermon from a new one. */
   stoppedAt: number
   /**
+   * The transcript's length when Sermon off stopped it, null for a mic stop.
+   * Segments after it, until the same sermon carries on, are not part of it.
+   */
+  offFrom: number | null
+  /**
    * Its points, once a new sermon has cleared them from the store, with the
    * words their last rewrite heard.
    */
@@ -76,8 +82,8 @@ const saved = new Map<number, string>()
 
 /** The final transcript of this sermon. Segments from an earlier one stay in the store. */
 function sermonSegments(): { text: string }[] {
-  const first = useSermonSummaryStore.getState().firstSegment
-  return useTranscriptStore.getState().segments.slice(first)
+  const { firstSegment, skipped } = useSermonSummaryStore.getState()
+  return sermonPart(useTranscriptStore.getState().segments, firstSegment, skipped)
 }
 
 /** The points of an ended sermon: in the store while it is still current. */
@@ -361,7 +367,7 @@ async function saveEnded(e: Ended): Promise<void> {
  * by the stop. The offer saves this sermon's summary even after the next
  * start clears it.
  */
-function endSermon() {
+function endSermon(bySermon: boolean) {
   const s = useSermonSummaryStore.getState()
   const transcript = sermonSegments()
     .map((t) => t.text)
@@ -372,6 +378,7 @@ function endSermon() {
     words: wordCount(transcript),
     at: new Date(),
     stoppedAt: performance.now(),
+    offFrom: bySermon ? useTranscriptStore.getState().segments.length : null,
     points: null,
     final: false,
   }
@@ -448,6 +455,8 @@ function beginSermon() {
   const s = useSermonSummaryStore.getState()
   const e = ended.get(s.generation)
   if (e && performance.now() - e.stoppedAt < RESUME_WITHIN_MS) {
+    // What was said while Sermon was off, such as the announcements, stays out.
+    if (e.offFrom !== null) s.skip(e.offFrom, useTranscriptStore.getState().segments.length)
     ended.delete(e.generation)
     notify.clear(offerId(e.generation))
     return
@@ -536,7 +545,7 @@ export function startSermonLoop(): () => void {
     if (!open) return
     open = false
     endedBySermon = bySermon
-    endSermon()
+    endSermon(bySermon)
   }
   const offTranscript = useTranscriptStore.subscribe((s, prev) => {
     const was = connected

@@ -106,6 +106,17 @@ describe.each([
     expect(button("Save summary")!.hasAttribute("disabled")).toBe(true)
   })
 
+  it("counts only the words of this sermon, without what was heard while Sermon was off", () => {
+    act(() => {
+      useTranscriptStore.setState({
+        segments: [{ text: "one two" }, { text: "coffee in the hall" }, { text: "three" }] as never,
+      })
+    })
+    expect(host.textContent).toContain("Listening · 7 words heard")
+    act(() => store().skip(1, 2))
+    expect(host.textContent).toContain("Listening · 3 words heard")
+  })
+
   it("lists the points and wires the footer buttons", () => {
     land(["Grace comes first.", "Then we answer it."])
     expect(points()).toEqual(["Grace comes first.", "Then we answer it."])

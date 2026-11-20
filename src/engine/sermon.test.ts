@@ -834,6 +834,88 @@ describe("Sermon off and on with the mic left on", () => {
     stop()
   })
 
+  it("leaves what was said while Sermon was off out of the sermon it carries on", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    preachThenOff()
+    // The announcements, with the mic still on, then Sermon back within ten minutes.
+    useTranscriptStore.getState().addSegment({ text: "coffee is in the hall" } as never)
+    sermonOn(true)
+    useTranscriptStore.getState().addSegment({ text: "and the close" } as never)
+    expect(useSermonSummaryStore.getState().skipped).toEqual([[1, 2]])
+
+    const pending = sermon.refresh()
+    finishSummary({ text: "x", paragraphs: ["x"] })
+    await pending
+    expect(summaryArgs.at(-1)).toMatchObject({ transcript: "first words\nand the close" })
+
+    // Off and on again leaves out the second gap as well.
+    sermonOn(false)
+    useTranscriptStore.getState().addSegment({ text: "let us pray" } as never)
+    sermonOn(true)
+    useTranscriptStore.getState().addSegment({ text: "amen" } as never)
+    expect(useSermonSummaryStore.getState().skipped).toEqual([
+      [1, 2],
+      [3, 4],
+    ])
+    saveDialog.mockResolvedValueOnce("/tmp/summary.txt")
+    writeTextFile.mockReset().mockResolvedValue(undefined)
+    await sermon.exportSummary()
+    expect(writeTextFile.mock.calls[0]![1]).toMatch(/· 6 words heard\n/)
+
+    // Sermon off runs the last rewrite for "amen", without the gaps.
+    summaryArgs.length = 0
+    sermonOn(false)
+    expect(summaryArgs.at(-1)).toMatchObject({ transcript: "first words\nand the close\namen" })
+    finishSummary({ text: "x", paragraphs: ["x"] })
+    await tick()
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+  })
+
+  it("keeps words that land after a mic stop in the sermon it carries on", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    sermonOn(true)
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    useTranscriptStore.getState().addSegment({ text: "first words" } as never)
+    useSermonSummaryStore.getState().applyResult("Old point.", ["Old point."], 2, 1)
+    useTranscriptStore.setState({ isTranscribing: false })
+    // The last words the service had in hand arrive after the stop.
+    useTranscriptStore.getState().addSegment({ text: "still the sermon" } as never)
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+
+    expect(useSermonSummaryStore.getState().skipped).toEqual([])
+    const pending = sermon.refresh()
+    finishSummary({ text: "x", paragraphs: ["x"] })
+    await pending
+    expect(summaryArgs.at(-1)).toMatchObject({ transcript: "first words\nstill the sermon" })
+
+    sermonOn(false)
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+  })
+
+  it("starts a new sermon with nothing left out after a carried-on one had a gap", () => {
+    const stop = startSermonLoop()
+    const generation = preachThenOff()
+    useTranscriptStore.getState().addSegment({ text: "coffee is in the hall" } as never)
+    sermonOn(true)
+    expect(useSermonSummaryStore.getState().skipped).toEqual([[1, 2]])
+    sermonOn(false)
+    later()
+    sermonOn(true)
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      generation: generation + 1,
+      skipped: [],
+      firstSegment: 2,
+    })
+
+    sermonOn(false)
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+  })
+
   it("keeps the sermon listening began when Sermon goes on with the mic already on", () => {
     const stop = startSermonLoop()
     // Listening by hand with Sermon off begins the sermon. Try again in the
