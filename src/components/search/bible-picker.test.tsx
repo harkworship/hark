@@ -536,6 +536,59 @@ describe("Bible picker", () => {
       expect(field().value).toBe("Evangelium ")
     })
 
+    describe("opens the first book the letters typed match, not the frozen grid's cursor", () => {
+      const cases = [
+        { name: "on Genesis", from: "", moves: 0, under: "Genesis", typed: "Jo", opens: "John " },
+        {
+          name: "on Exodus",
+          from: "",
+          moves: 1,
+          under: "Exodus",
+          typed: "cor",
+          opens: "1 Corinthians ",
+        },
+        {
+          name: "from a chapters grid",
+          from: "John ",
+          moves: 0,
+          under: "1",
+          typed: "Gen",
+          opens: "Genesis ",
+        },
+      ]
+      for (const [n, c] of cases.entries()) {
+        it(c.name, async () => {
+          const release = slowBible(110 + n, (b) => b)
+          await open(c.from)
+          for (let i = 0; i < c.moves; i++) await press("ArrowRight")
+          await act(async () => useBibleStore.setState({ activeTranslationId: 110 + n }))
+          await type(c.typed)
+          // The grid stays on the text from before the switch while the new books load.
+          expect(tileText(true)).toEqual([c.under])
+          await press("Enter")
+          release()
+          await settle()
+          expect(field().value).toBe(c.opens)
+        })
+      }
+    })
+
+    it("opens chapter 1 when the frozen grid is not the typed book's chapters", async () => {
+      const release = slowBible(113, (b) => b)
+      await open("Genesis ")
+      for (let i = 0; i < 5; i++) await press("ArrowRight")
+      expect(tileText(true)).toEqual(["6"])
+      await type("")
+      await act(async () => useBibleStore.setState({ activeTranslationId: 113 }))
+      await type("Genesis ")
+      // The books grid from before the switch is up, so no chapter is under a cursor.
+      expect(tileText(true)).toEqual(["Genesis"])
+      await press("Enter")
+      release()
+      await settle()
+      expect(field().value).toBe("Genesis 1")
+    })
+
     it("opens nothing when the new Bible lacks the book under the cursor", async () => {
       const release = slowBible(96, (b) => (b.book_number === 43 ? null : b))
       await open()

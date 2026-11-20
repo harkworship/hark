@@ -249,7 +249,9 @@ function PickerBody() {
    * newer action began meanwhile. In a grid it opens the tile under the
    * cursor, as the grid shows it in the new names. A book is found by its
    * number, since the new Bible may lack books before it. If it lacks the
-   * book itself, nothing opens.
+   * book itself, nothing opens. The grid may still show the field from before
+   * the switch. Its cursor then points at another grid, so Enter opens the
+   * first tile of the grid the field asks for.
    */
   async function enterOnceNamed(adding: boolean) {
     const under = step.kind === "books" ? tiles[at] : undefined
@@ -261,14 +263,17 @@ function PickerBody() {
     // The new Bible lacks the book, so the field was emptied. There is nothing to open.
     if (!text.trim() && reference.trim()) return
     const now = pickerStep(text, names)
-    const i = cursor.key === stepKeyOf(now, text) ? cursor.i : 0
+    const sameGrid = stepKeyOf(now, text) === stepKey
     if (now.kind === "verses" && now.from != null)
       void (adding ? add(live, names, text) : send(live, names, text))
     else if (adding) return
-    else if (now.kind === "chapters" && i < now.book.chapters)
-      search.setReference(referenceText(now.book, i + 1))
-    else if (now.kind === "books") {
-      const book = under && names.find((b) => b.book_number === under.book_number)
+    else if (now.kind === "chapters") {
+      const i = sameGrid ? at : 0
+      if (i < now.book.chapters) search.setReference(referenceText(now.book, i + 1))
+    } else if (now.kind === "books") {
+      const book = sameGrid
+        ? under && names.find((b) => b.book_number === under.book_number)
+        : bookTiles(now.books)[0]
       if (book) search.setReference(referenceText(book))
     }
   }
