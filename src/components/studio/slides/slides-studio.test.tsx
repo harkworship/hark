@@ -2060,6 +2060,12 @@ describe("SlidesStudio", () => {
     })
 
     describe("a restyle then a delete", () => {
+      it("keeps the alignment of a box emptied down to one bare paragraph", () => {
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        chromeLeaves(box, '<div style="text-align: right"></div>')
+        expect(text().paragraphs).toEqual([{ runs: [{ text: "" }], align: "right" }])
+      })
+
       it("leaves no empty text beside the restyled part", () => {
         const box = openBox([{ runs: [{ text: "Grace to" }] }, { runs: [{ text: "you all" }] }])
         const [a, b] = [...box.children].map((d) => d.firstChild!)
@@ -2181,6 +2187,13 @@ describe("SlidesStudio", () => {
         const s = window.getSelection()!
         expect([s.anchorNode, s.anchorOffset]).toEqual([x, 1])
       })
+
+      it("give a tag's own style colour over its colour attribute", () => {
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        chromeLeaves(box, '<div><font color="#ff0000" style="color: rgb(0, 0, 255)">x</font></div>')
+        expect(box.querySelector("span")!.style.color).toBe("rgb(0, 0, 255)")
+        expect(runs()).toEqual([[{ text: "x", color: "#0000ff" }]])
+      })
     })
 
     it("leaves one size run on a word stepped up three times and down three", () => {
@@ -2193,6 +2206,17 @@ describe("SlidesStudio", () => {
       expect(runs()).toEqual([[{ text: "Grace to you" }]])
       const sized = [...box.querySelectorAll<HTMLElement>("span")].filter((n) => n.style.fontSize)
       expect(sized.map((n) => [n.textContent, n.style.fontSize])).toEqual([["to", "48px"]])
+    })
+
+    it("keeps the size of the rest of a sized run when one word in it is made bigger", () => {
+      const box = openBox([{ runs: [{ text: "Grace " }, { text: "to you", fontSize: 56 }] }])
+      const t = box.querySelector("span")!.firstChild!
+      selectFrom([t, 0], [t, 2])
+      click(get("button", "Bigger font size"))
+      const r = runs()[0]
+      expect(r.map((x) => x.text)).toEqual(["Grace ", "to", " you"])
+      expect(r[2]).toEqual({ text: " you", fontSize: 56 })
+      expect(r[1].fontSize).toBeGreaterThan(56)
     })
 
     it("gives the open box's joined text the letter spacing the slider sets", () => {
@@ -2264,6 +2288,16 @@ describe("SlidesStudio", () => {
         }
         expect(calls).toEqual([["insertText", false, " Amen"]])
         expect(runs()).toEqual([[{ text: "Grace Amen" }]])
+      })
+
+      it("puts the text in a paragraph after Delete left the box holding a line break", () => {
+        const box = openBox([{ runs: [{ text: "Grace" }] }, { runs: [{ text: "to you" }] }])
+        chromeLeaves(box, "<br>")
+        selectFrom([box, 0])
+        paste(box, "Hope")
+        expect(calls).toEqual([["insertText", false, "Hope"]])
+        expect(box.firstElementChild?.nodeName).toBe("DIV")
+        expect(runs()).toEqual([[{ text: "Hope" }]])
       })
     })
   })
