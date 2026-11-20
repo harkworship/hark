@@ -191,6 +191,42 @@ describe("pickerStep", () => {
   })
 })
 
+describe("accents", () => {
+  const ES = [
+    book(1, "Génesis", "Gén", 50),
+    book(6, "Josué", "Jos", 24),
+    book(43, "Juan", "Jn", 21),
+  ]
+
+  it("finds a book whose name has accents when it is typed without them", () => {
+    expect(readReference("Genesis 1:1", ES)).toMatchObject({ book: { book_number: 1 } })
+    expect(readReference("gen 1:1", ES)).toMatchObject({ book: { book_number: 1 } })
+    expect(readReference("genes 1", ES)).toMatchObject({ book: { book_number: 1 } })
+    expect(readReference("Josue 1:9", ES)).toMatchObject({ book: { book_number: 6 } })
+    expect(filterBooks("gene", ES).map((b) => b.book_number)).toEqual([1])
+    expect(filterBooks("jos", ES).map((b) => b.book_number)).toEqual([6])
+    expect(pickerStep("josue", ES)).toMatchObject({ kind: "chapters", book: { book_number: 6 } })
+  })
+
+  it("finds a book typed with an accent its name does not have", () => {
+    expect(readReference("Génesis 1:1", BOOKS)).toMatchObject({ book: { book_number: 1 } })
+    expect(filterBooks("Gén", BOOKS).map((b) => b.book_number)).toEqual([1])
+    expect(filterBooks("I Có", [book(46, "1 Corintios", "1Co", 16)])).toHaveLength(1)
+    expect(pickerStep("Génesis", BOOKS)).toMatchObject({
+      kind: "chapters",
+      book: { book_number: 1 },
+    })
+  })
+
+  it("reads an accent typed as a separate mark", () => {
+    expect(readReference("Josue\u0301 1:9", ES)).toMatchObject({
+      book: { book_number: 6 },
+      chapter: 1,
+      startVerse: 9,
+    })
+  })
+})
+
 describe("labels", () => {
   const john = BOOKS[3]!
   it("writes the field text for each step", () => {

@@ -487,6 +487,7 @@ describe("search store", () => {
         ["John 3:16–18", "Juan 3:16–18"],
         ["John. 3", "Juan 3"],
         ["Gen ", "Génesis "],
+        ["jn. ", "Juan "],
       ]
       const got: string[] = []
       try {

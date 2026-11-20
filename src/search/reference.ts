@@ -1,4 +1,4 @@
-import { parseReference, type ParsedReference } from "@/lib/reference-parser"
+import { fold, parseReference, type ParsedReference } from "@/lib/reference-parser"
 import type { Book, Verse } from "@/types"
 
 /** Where the Bible picker is, worked out from the text in its field. */
@@ -90,7 +90,7 @@ const SHORT = new Map(
     }),
 )
 
-const squash = (s: string) => s.toLowerCase().replace(/[\s.]/g, "")
+const squash = (s: string) => fold(s).replace(/[\s.]/g, "")
 
 /** The book a short form names, if the translation has it. */
 function shortForm(typed: string, books: Book[]): Book | undefined {
@@ -154,7 +154,7 @@ function looseReference(q: string, books: Book[]): ParsedReference | null {
 }
 
 function namesOf(book: Book): string[] {
-  return [book.name, book.abbreviation, bookLabel(book.name)].map((n) => n.toLowerCase())
+  return [book.name, book.abbreviation, bookLabel(book.name)].map(fold)
 }
 
 /**
@@ -162,9 +162,8 @@ function namesOf(book: Book): string[] {
  * Corinthians. A short form such as "jn" finds its book too.
  */
 export function filterBooks(query: string, books: Book[]): Book[] {
-  const q = query.trim().toLowerCase()
+  const [q, alt] = [query.trim(), swapNumeral(query.trim())].map(fold) as [string, string]
   if (!q) return books
-  const alt = swapNumeral(query.trim()).toLowerCase()
   const short = shortForm(q, books)
   return books.filter(
     (b) => b === short || namesOf(b).some((n) => (" " + n).includes(" " + q) || n.startsWith(alt)),
@@ -186,11 +185,8 @@ export function pickerStep(query: string, books: Book[]): PickerStep {
   }
   // Only a whole name opens the chapters. An abbreviation such as "gen" is
   // also the start of the name, and jumping there mid-word would flicker.
-  const lower = q.toLowerCase()
-  const alt = swapNumeral(q).toLowerCase()
-  const exact = books.find((b) =>
-    [b.name, bookLabel(b.name)].some((n) => [lower, alt].includes(n.toLowerCase())),
-  )
+  const typed = [q, swapNumeral(q)].map(fold)
+  const exact = books.find((b) => [b.name, bookLabel(b.name)].some((n) => typed.includes(fold(n))))
   if (exact) return { kind: "chapters", book: exact }
   const found = filterBooks(q, books)
   // A space after the only match means the name is done, as in "psa ".
