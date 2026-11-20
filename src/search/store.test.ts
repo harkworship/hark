@@ -467,6 +467,44 @@ describe("search store", () => {
       }
     })
 
+    it("takes a dot typed after a short name with the name", async () => {
+      const { useBibleStore } = await import("@/stores/bible-store")
+      const was = useBibleStore.getState().activeTranslationId
+      const names: Record<number, string> = { 1: "Génesis", 43: "Juan", 46: "1 Corintios" }
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) =>
+        cmd === "list_books" && args.translationId === 55
+          ? BOOKS.map((b) => ({ ...b, translation_id: 55, name: names[b.book_number] ?? b.name }))
+          : answer(cmd, args),
+      )
+      const cases: [string, string][] = [
+        ["Gen. 3:16", "Génesis 3:16"],
+        ["Gen.3:16", "Génesis 3:16"],
+        ["Gen.. 3:16", "Génesis 3:16"],
+        ["Gen 3:16", "Génesis 3:16"],
+        ["1Cor. 13:4", "1 Corintios 13:4"],
+        ["1 Cor 13:4-", "1 Corintios 13:4-"],
+        ["jn3:16", "Juan 3:16"],
+        ["John 3:16–18", "Juan 3:16–18"],
+        ["John. 3", "Juan 3"],
+        ["Gen ", "Génesis "],
+      ]
+      const got: string[] = []
+      try {
+        for (const [typed] of cases) {
+          useBibleStore.setState({ activeTranslationId: 54 })
+          search.openPicker(typed)
+          useBibleStore.setState({ activeTranslationId: 55 })
+          await search.named()
+          got.push(search.get().reference)
+          search.close()
+        }
+        expect(got).toEqual(cases.map(([, want]) => want))
+      } finally {
+        search.close()
+        useBibleStore.setState({ activeTranslationId: was })
+      }
+    })
+
     it("keeps a range open so the next digit ends it, not the verse", async () => {
       const typed = (await switched("John 1:2-", 41, "John")) + "5"
       expect(pickerStep(typed, BOOKS)).toMatchObject({ chapter: 1, from: 2, to: 5 })
