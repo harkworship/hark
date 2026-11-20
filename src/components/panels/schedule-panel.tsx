@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { PanelHeader } from "@/components/ui/panel-header"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { cn } from "@/lib/utils"
+import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import {
   BookOpenIcon,
   MusicIcon,
@@ -13,7 +13,7 @@ import {
   XIcon,
   GripVerticalIcon,
 } from "lucide-react"
-import { useScheduleStore, scheduleActions, useLiveOnAir } from "@/stores"
+import { useScheduleStore, useBroadcastStore, scheduleActions, programShows } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { ScheduleItem, Song } from "@/types"
 
@@ -63,6 +63,7 @@ function ScheduleRow({
   return (
     <div
       data-schedule-idx={index}
+      data-live={isLive || undefined}
       draggable
       onDragStart={() => onDragStart(index)}
       onDragOver={onDragOver}
@@ -72,19 +73,34 @@ function ScheduleRow({
       className={cn(
         "group flex h-10 cursor-pointer items-center gap-2 rounded-md px-2 transition-colors",
         // Red stays on the row that is on air. Hearing it adds a Glacier ring.
+        // A heard row stays still so its text keeps full contrast. Only the
+        // Glacier dot pulses.
         isLive
           ? cn("border border-live bg-live/10", isHighlighted && "ring-2 ring-hear/50")
           : isHighlighted
-            ? "animate-pulse border border-hear/50 bg-hear/15"
+            ? "border border-hear/50 bg-hear/15"
             : isActive
               ? "border border-sel-edge/50 bg-sel/10"
-              : "border border-transparent hover:bg-muted/50",
+              : "border border-transparent hover:bg-control-hover",
       )}
     >
-      <GripVerticalIcon className="size-3 shrink-0 cursor-grab text-muted-foreground/30 opacity-0 transition-opacity group-hover:opacity-100" />
+      <GripVerticalIcon
+        className={cn("size-3 shrink-0 cursor-grab text-muted-foreground/30", REVEAL_IN_ROW)}
+      />
       <Icon className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="flex-1 truncate text-sm text-foreground">{itemLabel(item)}</span>
-      {isLive && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-live" />}
+      {isLive && (
+        <span
+          data-slot="live-dot"
+          className="size-1.5 shrink-0 animate-pulse rounded-full bg-live"
+        />
+      )}
+      {isHighlighted && !isLive && (
+        <span
+          data-slot="heard-dot"
+          className="size-1.5 shrink-0 animate-pulse rounded-full bg-hear"
+        />
+      )}
       {slideCount > 1 && (
         <Badge variant="outline" className="shrink-0 text-[0.5rem]">
           {slideCount}
@@ -101,7 +117,8 @@ function ScheduleRow({
       <Button
         variant="ghost"
         size="icon-xs"
-        className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
+        className={cn("shrink-0", REVEAL_IN_ROW)}
+        aria-label={`Remove ${itemLabel(item)}`}
         onClick={(e) => {
           e.stopPropagation()
           useScheduleStore.getState().removeItem(item.id)
@@ -117,7 +134,11 @@ export function SchedulePanel() {
   const items = useScheduleStore((s) => s.items)
   const activeItemId = useScheduleStore((s) => s.activeItemId)
   const liveItemId = useScheduleStore((s) => s.liveItem?.id ?? null)
-  const onAir = useLiveOnAir()
+  // A row is red only while Program shows its current content. Detection can
+  // refine a taken verse in place, which keeps the id but not the words.
+  const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
+  const liveRow = items.find((i) => i.id === liveItemId) ?? null
+  const liveRowOnAir = useBroadcastStore((s) => programShows(s, liveRow, liveSlideIndex))
   const highlightedId = useScheduleStore((s) => s.highlightedId)
   const [dragIndex, setDragIndex] = useState<number | null>(null)
 
@@ -214,7 +235,7 @@ export function SchedulePanel() {
               item={item}
               index={idx}
               isActive={item.id === activeItemId}
-              isLive={onAir && item.id === liveItemId}
+              isLive={liveRowOnAir && item === liveRow}
               isHighlighted={item.id === highlightedId}
               onDragStart={setDragIndex}
               onDragOver={(e) => e.preventDefault()}

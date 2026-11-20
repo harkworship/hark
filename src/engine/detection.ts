@@ -94,8 +94,8 @@ const SURE = 0.8
 
 /** The schedule item Program is showing right now, if any. */
 function onAir() {
-  const { liveItem } = useScheduleStore.getState()
-  return programShows(useBroadcastStore.getState(), liveItem) ? liveItem : null
+  const { liveItem, liveSlideIndex } = useScheduleStore.getState()
+  return programShows(useBroadcastStore.getState(), liveItem, liveSlideIndex) ? liveItem : null
 }
 
 /**

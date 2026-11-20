@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { Verse } from "@/types"
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
 vi.mock("@tauri-apps/api/event", () => ({
@@ -7,7 +10,8 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
-import { scheduleActions } from "@/stores/schedule-store"
+import { PreviewPanel } from "@/components/panels/preview-panel"
+import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { island, SETTLE_MS } from "./island"
 import { startKeymap } from "./keymap"
@@ -79,6 +83,49 @@ describe("operator keys", () => {
 
     b.blur()
     tabTo(b)
+    press(b, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("takes on Space after a click on the button Tab had already reached", () => {
+    const b = button()
+    tabTo(b)
+    // Clicking the focused button fires no focusin.
+    b.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    press(b, { code: "Space", key: " " })
+    press(b, { code: "Enter", key: "Enter" })
+    expect(take).toHaveBeenCalledTimes(2)
+  })
+
+  it("keeps Space and Enter on the tabbed button after the window comes back", () => {
+    const b = button()
+    tabTo(b)
+    window.dispatchEvent(new FocusEvent("blur"))
+    // Chromium fires focusin on the focused element again when the window returns.
+    b.dispatchEvent(new FocusEvent("focusin", { bubbles: true }))
+    press(b, { code: "Space", key: " " })
+    press(b, { code: "Enter", key: "Enter" })
+    expect(take).not.toHaveBeenCalled()
+  })
+
+  it("forgets a Tab whose keyup was lost when the window went away", () => {
+    const trigger = button()
+    trigger.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    trigger.focus()
+    // Tab goes down, then the window loses focus before focus moves.
+    press(trigger, { key: "Tab" })
+    window.dispatchEvent(new FocusEvent("blur"))
+    // Later a script hands focus back to the trigger.
+    trigger.blur()
+    trigger.focus()
+    press(trigger, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not count Ctrl+Tab as moving focus", () => {
+    const b = button()
+    press(document.body, { key: "Tab", ctrlKey: true })
+    b.focus()
     press(b, { code: "Space", key: " " })
     expect(take).toHaveBeenCalledTimes(1)
   })
@@ -606,5 +653,61 @@ describe("operator keys", () => {
     expect(e.defaultPrevented).toBe(true)
     island.reset()
     vi.useRealTimers()
+  })
+})
+
+describe("Take after Clear preview", () => {
+  const verse: Verse = {
+    id: 1,
+    translation_id: 1,
+    book_number: 43,
+    book_name: "John",
+    book_abbreviation: "John",
+    chapter: 3,
+    verse: 16,
+    text: "For God so loved the world",
+  }
+  let stop: () => void
+  let root: Root
+  let host: HTMLDivElement
+
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    )
+    document.body.innerHTML = ""
+    useBroadcastStore.setState({ isDesignerOpen: false })
+    useBroadcastStore.getState().clearProgram()
+    useScheduleStore.getState().setLive(null, 0)
+    host = document.createElement("div")
+    document.body.append(host)
+    root = createRoot(host)
+    act(() => root.render(<PreviewPanel />))
+    stop = startKeymap()
+  })
+
+  afterEach(() => {
+    stop()
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
+  })
+
+  it.each([
+    ["Space", { code: "Space", key: " " }],
+    ["Enter", { code: "Enter", key: "Enter" }],
+  ])("airs nothing on %s once the cued verse is cleared", (_, key) => {
+    act(() => scheduleActions.cueVerse(verse, "John 3:16"))
+    expect(useBroadcastStore.getState().preview).not.toBeNull()
+
+    act(() => host.querySelector<HTMLButtonElement>('[title="Clear preview"]')!.click())
+    act(() => press(document.body, key))
+
+    expect(useBroadcastStore.getState().program).toBeNull()
+    expect(useScheduleStore.getState().liveItem).toBeNull()
   })
 })

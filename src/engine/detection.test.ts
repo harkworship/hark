@@ -3,7 +3,7 @@ import type { DetectionResult, ScheduleItem, SongDetectionResult, Verse } from "
 import { useBibleStore } from "@/stores/bible-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
-import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { programSourceKey, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { handleDetections, handleSongDetections, startDetectionEvents } from "./detection"
@@ -93,6 +93,7 @@ function putOnAir(item: ScheduleItem, onSlide?: number[]) {
     programMedia: null,
     programSlide: null,
     programCountdown: null,
+    programSource: programSourceKey(item, 0),
   })
 }
 

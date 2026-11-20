@@ -205,12 +205,15 @@ pub struct SemanticSearchResult {
     pub similarity: f64,
 }
 
+/// Search verses by meaning. `translation_id` is the Bible the caller will
+/// file the results under. The active one is used when it is missing.
 #[tauri::command]
 pub fn semantic_search(
     state: State<'_, Mutex<AppState>>,
     pipeline_state: State<'_, Mutex<DetectionPipeline>>,
     query: String,
     limit: Option<usize>,
+    translation_id: Option<i64>,
 ) -> Result<Vec<SemanticSearchResult>, String> {
     let k = limit.unwrap_or(10);
 
@@ -225,59 +228,67 @@ pub fn semantic_search(
 
     // Lock AppState only for the DB lookups, which are fast.
     let app_state = lock_or_recover(&state);
+    Ok(meaning_hits(&app_state, vector_results, &query, k, translation_id))
+}
+
+/// Read the vector hits and add the word hits, all in `translation_id`, or in
+/// the active translation when it is missing. A Bible switch during the vector
+/// search then never changes which translation the text is in.
+fn meaning_hits(
+    app_state: &AppState,
+    vector_results: Vec<(i64, f64)>,
+    query: &str,
+    k: usize,
+    translation_id: Option<i64>,
+) -> Vec<SemanticSearchResult> {
+    let Some(ref db) = app_state.bible_db else {
+        return Vec::new();
+    };
+    let translation_id = translation_id.unwrap_or(app_state.active_translation_id);
 
     let mut results: Vec<SemanticSearchResult> = vector_results
         .into_iter()
         .filter_map(|(verse_id, similarity)| {
-            if let Some(ref db) = app_state.bible_db {
-                if let Ok(Some(v)) = db.get_verse_by_id(verse_id) {
-                    return Some(SemanticSearchResult {
-                        verse_ref: format!("{} {}:{}", v.book_name, v.chapter, v.verse),
-                        verse_text: v.text,
-                        book_name: v.book_name,
-                        book_number: v.book_number,
-                        chapter: v.chapter,
-                        verse: v.verse,
-                        similarity,
-                    });
-                }
-            }
-            None
+            let v = db.get_verse_in(verse_id, translation_id).ok()??;
+            Some(SemanticSearchResult {
+                verse_ref: format!("{} {}:{}", v.book_name, v.chapter, v.verse),
+                verse_text: v.text,
+                book_name: v.book_name,
+                book_number: v.book_number,
+                chapter: v.chapter,
+                verse: v.verse,
+                similarity,
+            })
         })
         .collect();
 
     // FTS5 BM25 searches every English translation. Hits are shown in the
-    // active translation.
-    if let Some(ref db) = app_state.bible_db {
-        let fts_results = db.search_verses_bm25(&query, k).unwrap_or_default();
-        let seen: HashSet<(i32, i32, i32)> = results
-            .iter()
-            .map(|r| (r.book_number, r.chapter, r.verse))
-            .collect();
+    // same translation.
+    let fts_results = db.search_verses_bm25(query, k).unwrap_or_default();
+    let seen: HashSet<(i32, i32, i32)> = results
+        .iter()
+        .map(|r| (r.book_number, r.chapter, r.verse))
+        .collect();
 
-        for (rank, fts) in fts_results.iter().enumerate() {
-            if !seen.contains(&(fts.book_number, fts.chapter, fts.verse)) {
-                #[expect(clippy::cast_precision_loss, reason = "rank is small")]
-                let similarity = FTS5_RANK0_CONFIDENCE - (rank as f64 * FTS5_CONFIDENCE_DECAY);
-                if similarity < FTS5_MIN_CONFIDENCE {
-                    break;
-                }
-                if let Ok(Some(v)) = db.get_verse(
-                    app_state.active_translation_id,
-                    fts.book_number,
-                    fts.chapter,
-                    fts.verse,
-                ) {
-                    results.push(SemanticSearchResult {
-                        verse_ref: format!("{} {}:{}", v.book_name, v.chapter, v.verse),
-                        verse_text: v.text,
-                        book_name: v.book_name,
-                        book_number: v.book_number,
-                        chapter: v.chapter,
-                        verse: v.verse,
-                        similarity,
-                    });
-                }
+    for (rank, fts) in fts_results.iter().enumerate() {
+        if !seen.contains(&(fts.book_number, fts.chapter, fts.verse)) {
+            #[expect(clippy::cast_precision_loss, reason = "rank is small")]
+            let similarity = FTS5_RANK0_CONFIDENCE - (rank as f64 * FTS5_CONFIDENCE_DECAY);
+            if similarity < FTS5_MIN_CONFIDENCE {
+                break;
+            }
+            if let Ok(Some(v)) =
+                db.get_verse(translation_id, fts.book_number, fts.chapter, fts.verse)
+            {
+                results.push(SemanticSearchResult {
+                    verse_ref: format!("{} {}:{}", v.book_name, v.chapter, v.verse),
+                    verse_text: v.text,
+                    book_name: v.book_name,
+                    book_number: v.book_number,
+                    chapter: v.chapter,
+                    verse: v.verse,
+                    similarity,
+                });
             }
         }
     }
@@ -285,7 +296,7 @@ pub fn semantic_search(
     // Highest similarity first.
     results.sort_by(|a, b| b.similarity.partial_cmp(&a.similarity).unwrap_or(std::cmp::Ordering::Equal));
 
-    Ok(results)
+    results
 }
 
 /// Get reading mode status
@@ -320,7 +331,8 @@ pub fn stop_reading_mode(
 
 #[cfg(test)]
 mod tests {
-    use super::{result, source_to_string};
+    use super::{meaning_hits, result, source_to_string};
+    use crate::state::AppState;
     use hark_detection::{Detection, DetectionSource, MergedDetection, VerseRef};
 
     fn john_3_16() -> MergedDetection {
@@ -380,5 +392,23 @@ mod tests {
             source_to_string(&DetectionSource::Semantic { similarity: 0.7 }),
             "vector"
         );
+    }
+
+    #[test]
+    fn a_meaning_search_reads_in_the_translation_it_is_given() {
+        let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV"), (2, "NIV")]);
+        let kjv = db.get_verse(1, 43, 3, 16).unwrap().unwrap();
+        let mut state = AppState::new();
+        state.bible_db = Some(db);
+        // The panel searched in NIV, then a Bible switch made KJV active.
+        state.active_translation_id = 1;
+
+        let hits = meaning_hits(&state, vec![(kjv.id, 0.9)], "loved", 5, Some(2));
+        assert_eq!(hits[0].verse_ref, "John 3:16");
+        assert_eq!(hits[0].verse_text, "For God so loved the world (NIV)");
+
+        // With no id given, the active translation is used.
+        let hits = meaning_hits(&state, vec![(kjv.id, 0.9)], "loved", 5, None);
+        assert_eq!(hits[0].verse_text, "For God so loved the world (KJV)");
     }
 }

@@ -1,6 +1,8 @@
 import { create } from "zustand"
 import { invoke } from "@tauri-apps/api/core"
-import { load, type Store } from "@tauri-apps/plugin-store"
+import type { Store } from "@tauri-apps/plugin-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
+import { firstBad, isBroadcastTheme } from "@/lib/saved-shape"
 import type {
   BroadcastTheme,
   VerseRenderData,
@@ -82,6 +84,13 @@ interface BroadcastState {
   previewRev: number
   programKind: ThemeKind | null
   preBlackKind: ThemeKind | null
+  /**
+   * Which schedule item and slide Program shows, as a key the schedule store
+   * builds. Null for a one-off take. The on-air markers compare it to the live
+   * cursor, so a restore after Black can never mark the wrong item live.
+   */
+  programSource: string | null
+  preBlackSource: string | null
   /** Frame keys for the live program's background and optional foreground. They drive the transition. */
   programBackgroundKey: string
   programForegroundKey: string | null
@@ -124,8 +133,13 @@ interface BroadcastState {
     media?: MediaItem | null,
     slide?: Slide | null,
     kind?: ThemeKind | null,
+    source?: string | null,
   ) => void
-  /** Patch the live media layer's settings (fit/loop/mute/paused/…) and re-push. */
+  /**
+   * Patch the live media layer's settings (fit/loop/mute/paused/…) and re-push.
+   * Any `seekToken` or `restartToken` asks for a seek or restart, and the store
+   * gives it the next token.
+   */
   setProgramMedia: (patch: Partial<MediaItem>) => void
   /** Patch the staged media layer's settings (no effect on the live output). */
   setPreviewMedia: (patch: Partial<MediaItem>) => void
@@ -165,6 +179,49 @@ interface BroadcastState {
   setRenamingTheme: (id: string | null) => void
 }
 
+/** The media last sent to the output, as `id|src`, or null. */
+let takenMedia: string | null = null
+/** Counts each new clip or image sent to the output. Sent with the frame. */
+let mediaTake = 0
+
+/**
+ * The seek token the output's player must not apply when it mounts: one that
+ * came with the media from an earlier take, or one a restart has replaced.
+ */
+let staleSeek: number | undefined
+/** The restart and seek tokens last sent, to spot a restart or a seek. */
+let sentRestart: number | undefined
+let sentSeek: number | undefined
+/**
+ * Counts each new take, seek and restart of the live clip. It never goes back
+ * down, so the main window can tell an output event sent before the latest
+ * one from an event sent after it. A fresh copy of the clip taken in place
+ * drops its tokens, which moves neither player, so it does not count.
+ */
+let mediaRev = 0
+/**
+ * Numbers every seek and restart of the live clip. It never goes back down,
+ * so a fresh copy of a clip never reuses a token the output has applied: the
+ * output would take the new seek for one it already made and skip it.
+ */
+let playbackToken = 0
+
+/** The take number of the media now on the output. */
+export function currentMediaTake(): number {
+  return mediaTake
+}
+
+/** The playback revision of the media now on the output. */
+export function currentMediaRev(): number {
+  return mediaRev
+}
+
+/** The media as the output gets it, without a seek that is not this take's. */
+function outputMedia(media: MediaItem | null): MediaItem | null {
+  if (!media || media.seekToken === undefined || media.seekToken !== staleSeek) return media
+  return { ...media, seekToken: undefined, seekTime: undefined }
+}
+
 /** Push the live frame (content, transition keys, build cursor) to Rust, which owns it and forwards it to the live-output window. */
 function pushToOutput(
   theme: BroadcastTheme,
@@ -177,11 +234,28 @@ function pushToOutput(
   transition: TransitionSpec,
   buildStep: number,
 ): void {
+  const key = media ? `${media.id}|${media.src}` : null
+  const newTake = key !== takenMedia
+  const seeked = media?.seekToken !== undefined && media.seekToken !== sentSeek
+  const restarted = media?.restartToken !== undefined && media.restartToken !== sentRestart
+  if (newTake) {
+    takenMedia = key
+    if (key) mediaTake++
+    staleSeek = media?.seekToken
+  } else if (media && media.restartToken !== sentRestart) {
+    staleSeek = media.seekToken
+  }
+  sentRestart = media?.restartToken
+  sentSeek = media?.seekToken
+  if (media?.seekToken !== staleSeek) staleSeek = undefined
+  if (media && (newTake || seeked || restarted)) mediaRev++
   void invoke("set_live_output", {
     payload: {
       theme,
       verse,
-      media,
+      media: outputMedia(media),
+      mediaTake,
+      mediaRev,
       slide,
       countdown,
       backgroundKey,
@@ -206,6 +280,13 @@ function slideBackgroundSig(bg: SlideBackground): string {
     default:
       return bg.type
   }
+}
+
+/** The transition a media frame enters with. Media always uses the global default. */
+export function mediaTransition(
+  globalDefault: TransitionSpec = useSettingsStore.getState().defaultTransition,
+): TransitionSpec {
+  return resolveTransition({ global: globalDefault })
 }
 
 /**
@@ -241,7 +322,7 @@ function deriveProgramFrame(
     return {
       backgroundKey: `media:${s.programMedia.id}`,
       foregroundKey: null,
-      transition: resolveTransition({ global: globalDefault }),
+      transition: mediaTransition(globalDefault),
     }
   }
   if (hasVerseText && s.program) {
@@ -298,19 +379,6 @@ export function isHeld(
   )
 }
 
-/**
- * Nothing held behind Blank screen. New content on air replaces what was held,
- * since B would blank it and hold it instead.
- */
-const NOTHING_HELD = {
-  preBlackProgram: null,
-  preBlackMedia: null,
-  preBlackSlide: null,
-  preBlackCountdown: null,
-  preBlackKind: null,
-  preBlackBuildStep: 0,
-} as const
-
 /** A go-black countdown past its deadline. */
 function countdownEnded(c: CountdownState | null): boolean {
   return c !== null && c.onZero === "black" && c.endsAtEpochMs <= Date.now()
@@ -327,6 +395,28 @@ export function isOnAir(
     s.programCountdown !== null
   )
 }
+
+/**
+ * Reads the Preview counter. Work that cues after a wait, like a chapter
+ * load, reads it first and cues only if it has not moved, so a late reply
+ * never replaces what the operator cued meanwhile.
+ */
+export const currentPreviewRevision = (): number => useBroadcastStore.getState().previewRev
+
+/**
+ * Nothing held behind Blank screen. New content on Program replaces what Black
+ * was holding, so a later `B` can't bring back an item the operator moved past.
+ */
+export const NO_BLACK_SNAPSHOT = {
+  preBlackProgram: null,
+  preBlackMedia: null,
+  preBlackSlide: null,
+  preBlackCountdown: null,
+  preBlackKind: null,
+  preBlackSource: null,
+  preBlackBuildStep: 0,
+} satisfies Partial<BroadcastState>
+const NOTHING_HELD = NO_BLACK_SNAPSHOT
 
 export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   themes: [...BUILTIN_THEMES],
@@ -348,6 +438,8 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   previewRev: 0,
   programKind: null,
   preBlackKind: null,
+  programSource: null,
+  preBlackSource: null,
   programBackgroundKey: "__black__",
   programForegroundKey: null,
   programTransition: DEFAULT_TRANSITION,
@@ -440,18 +532,20 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programMedia: s.previewMedia,
       programSlide: s.previewSlide,
       programKind: s.previewKind,
+      programSource: null,
       programCountdown: null,
       programBuildStep: 0,
       ...(s.preview || s.previewMedia || s.previewSlide ? NOTHING_HELD : {}),
     }))
     get().syncProgramToOutput()
   },
-  setProgram: (program, media = null, slide = null, kind = null) => {
+  setProgram: (program, media = null, slide = null, kind = null, source = null) => {
     set({
       program,
       programMedia: media,
       programSlide: slide,
       programKind: kind,
+      programSource: source,
       programCountdown: null,
       programBuildStep: 0,
       ...(program || media || slide ? NOTHING_HELD : {}),
@@ -461,7 +555,10 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   setProgramMedia: (patch) => {
     const current = get().programMedia
     if (!current) return
-    set({ programMedia: { ...current, ...patch } })
+    const next = { ...current, ...patch }
+    if (patch.seekToken !== undefined) next.seekToken = ++playbackToken
+    if (patch.restartToken !== undefined) next.restartToken = ++playbackToken
+    set({ programMedia: next })
     get().syncProgramToOutput()
   },
   setPreviewMedia: (patch) => {
@@ -475,6 +572,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programMedia: null,
       programSlide: null,
       programKind: null,
+      programSource: null,
       programCountdown: null,
       programBuildStep: 0,
       ...NOTHING_HELD,
@@ -487,6 +585,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programMedia: null,
       programSlide: null,
       programKind: null,
+      programSource: null,
       programCountdown: countdown,
       programBuildStep: 0,
       ...NOTHING_HELD,
@@ -512,11 +611,13 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
         preBlackSlide: s.programSlide,
         preBlackCountdown: s.programCountdown,
         preBlackKind: s.programKind,
+        preBlackSource: s.programSource,
         preBlackBuildStep: s.programBuildStep,
         program: null,
         programMedia: null,
         programSlide: null,
         programKind: null,
+        programSource: null,
         programCountdown: null,
         programBuildStep: 0,
       })
@@ -528,13 +629,9 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
         // A go-black countdown that ran out while blank has nothing left to show.
         programCountdown: countdownEnded(s.preBlackCountdown) ? null : s.preBlackCountdown,
         programKind: s.preBlackKind,
+        programSource: s.preBlackSource,
         programBuildStep: s.preBlackBuildStep,
-        preBlackProgram: null,
-        preBlackMedia: null,
-        preBlackSlide: null,
-        preBlackCountdown: null,
-        preBlackKind: null,
-        preBlackBuildStep: 0,
+        ...NO_BLACK_SNAPSHOT,
       })
     }
     get().syncProgramToOutput()
@@ -758,7 +855,7 @@ let hydrationPromise: Promise<void> | null = null
 
 async function getThemeStore(): Promise<Store> {
   if (!tauriStore) {
-    tauriStore = await load("broadcast-themes.json", { autoSave: false, defaults: {} })
+    tauriStore = await openStore("broadcast-themes.json")
   }
   return tauriStore
 }
@@ -766,47 +863,50 @@ async function getThemeStore(): Promise<Store> {
 export function hydrateBroadcastThemes(): Promise<void> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
-    try {
-      const store = await getThemeStore()
-      const customThemes = (await store.get("customThemes")) as BroadcastTheme[] | undefined
-      const scriptureId = (await store.get("scriptureThemeId")) as string | undefined
-      const songId = (await store.get("songThemeId")) as string | undefined
-      // Older saves had one active theme. It seeds both per-type defaults.
-      const legacyId = (await store.get("activeThemeId")) as string | undefined
-
-      const patch: Partial<BroadcastState> = {}
-      if (customThemes && Array.isArray(customThemes) && customThemes.length > 0) {
-        // Older saves stored the transition as `{type:"scale", duration}`.
-        // Coerce it into the current TransitionSpec shape.
-        const migrated = customThemes.map((t) => ({
-          ...t,
-          transition: normalizeLegacyTransition(t.transition),
-        }))
-        patch.themes = [...BUILTIN_THEMES, ...migrated]
-      }
-      if (scriptureId ?? legacyId) patch.scriptureThemeId = (scriptureId ?? legacyId)!
-      if (songId ?? legacyId) patch.songThemeId = (songId ?? legacyId)!
-
-      if (Object.keys(patch).length > 0) {
-        useBroadcastStore.setState(patch)
-      }
-
-      // Save on change, debounced.
-      useBroadcastStore.subscribe((state, prevState) => {
-        const changed =
-          state.themes !== prevState.themes ||
-          state.scriptureThemeId !== prevState.scriptureThemeId ||
-          state.songThemeId !== prevState.songThemeId
-        if (!changed) return
-        if (saveTimer) clearTimeout(saveTimer)
-        saveTimer = setTimeout(() => {
-          saveTimer = null
-          pendingSave = pendingSave.then(() => persistBroadcastThemes(useBroadcastStore.getState()))
-        }, SAVE_DEBOUNCE_MS)
-      })
-    } catch {
-      console.warn("[broadcast] Failed to load persisted themes, using defaults")
+    const store = await getThemeStore()
+    const rawThemes = await store.get("customThemes")
+    if (rawThemes !== undefined && rawThemes !== null) {
+      // A bad theme rejects before anything is published or saved, so startup
+      // reports the themes and their file stays as it was.
+      const bad = firstBad(rawThemes, "themes", isBroadcastTheme)
+      if (bad !== -1) throw new Error(`Theme ${bad + 1} is not a valid theme`)
     }
+    const customThemes = rawThemes as BroadcastTheme[] | undefined
+    const scriptureId = (await store.get("scriptureThemeId")) as string | undefined
+    const songId = (await store.get("songThemeId")) as string | undefined
+    // Older saves had one active theme. It seeds both per-type defaults.
+    const legacyId = (await store.get("activeThemeId")) as string | undefined
+
+    const patch: Partial<BroadcastState> = {}
+    if (customThemes && Array.isArray(customThemes) && customThemes.length > 0) {
+      // Older saves stored the transition as `{type:"scale", duration}`.
+      // Coerce it into the current TransitionSpec shape.
+      const migrated = customThemes.map((t) => ({
+        ...t,
+        transition: normalizeLegacyTransition(t.transition),
+      }))
+      patch.themes = [...BUILTIN_THEMES, ...migrated]
+    }
+    if (scriptureId ?? legacyId) patch.scriptureThemeId = (scriptureId ?? legacyId)!
+    if (songId ?? legacyId) patch.songThemeId = (songId ?? legacyId)!
+
+    if (Object.keys(patch).length > 0) {
+      useBroadcastStore.setState(patch)
+    }
+
+    // Save on change, debounced.
+    useBroadcastStore.subscribe((state, prevState) => {
+      const changed =
+        state.themes !== prevState.themes ||
+        state.scriptureThemeId !== prevState.scriptureThemeId ||
+        state.songThemeId !== prevState.songThemeId
+      if (!changed) return
+      if (saveTimer) clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => {
+        saveTimer = null
+        pendingSave = pendingSave.then(() => persistBroadcastThemes(useBroadcastStore.getState()))
+      }, SAVE_DEBOUNCE_MS)
+    })
   })()
   return hydrationPromise
 }
@@ -815,15 +915,13 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null
 let pendingSave: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 500
 
-async function persistBroadcastThemes(state: BroadcastState): Promise<void> {
-  try {
+function persistBroadcastThemes(state: BroadcastState): Promise<void> {
+  return saveOrReport("broadcast-themes.json", "scripture and song themes", async () => {
     const store = await getThemeStore()
     const customThemes = state.themes.filter((t) => !t.builtin)
     await store.set("customThemes", customThemes)
     await store.set("scriptureThemeId", state.scriptureThemeId)
     await store.set("songThemeId", state.songThemeId)
     await store.save()
-  } catch {
-    console.warn("[broadcast] Failed to persist themes")
-  }
+  })
 }

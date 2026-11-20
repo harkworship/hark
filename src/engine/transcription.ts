@@ -16,14 +16,37 @@ interface TranscriptPayload {
   confidence: number
 }
 
+const NOT_RUNNING_ERROR = "Transcription is not running"
 const MISSING_DEEPGRAM_KEY_MARKER = "No Deepgram API key"
 
 /**
  * Bumped by every start, stop and stt_ended, including the stop and start of
  * a mic switch. A start reply that lands after the session already ended (or
- * was stopped) must not mark it running again.
+ * was stopped) must not mark it running again. A stop also sends it to the
+ * backend, which then refuses a start for this id or an earlier one. It counts
+ * from the load time, so a reloaded webview starts above the ids the last one
+ * used, and its boot stop refuses them.
  */
-let session = 0
+let session = Date.now()
+
+/** The stop waiting on the backend. A second Stop click joins it. */
+let stopping: Promise<void> | null = null
+
+/** The id of the last start. A stop reply only applies if no start came after it. */
+let lastStart = 0
+
+/**
+ * The session whose mic levels the meter shows. The capture can send a level
+ * after a stop, and the meter would stay lit as if the mic were open, so a
+ * level only counts while its session is still the current one.
+ */
+let metered: number | null = null
+
+/** Stop showing levels and drop the meter to zero. */
+function quietMeter(): void {
+  metered = null
+  useAudioStore.getState().setLevel({ rms: 0, peak: 0 })
+}
 
 /**
  * Bumped when the operator starts or stops listening, or the provider ends.
@@ -87,6 +110,9 @@ function followTranslation(active: ActiveTranslation | null | undefined): void {
 async function open(): Promise<void> {
   const transcript = useTranscriptStore.getState()
   const id = ++session
+  lastStart = id
+  metered = id
+  transcript.setStarting(true)
   transcript.setConnectionStatus("connecting")
 
   const settings = useSettingsStore.getState()
@@ -104,9 +130,12 @@ async function open(): Promise<void> {
     if (id === session) {
       followTranslation(active)
       transcript.setTranscribing(true)
+      transcript.setStarting(false)
     }
   } catch (e) {
     if (id !== session) return
+    transcript.setStarting(false)
+    quietMeter()
     const msg = String(e)
     transcript.setConnectionStatus("error")
     // A newer pick may work where this mic failed, so followMic tries it.
@@ -123,15 +152,26 @@ async function open(): Promise<void> {
 /** Stop capture and reset what the island shows about it. */
 async function close(): Promise<void> {
   const transcript = useTranscriptStore.getState()
-  session++
+  // The start being stopped may not have reached the backend yet. Sending the
+  // id makes the backend refuse it when it does, so the mic stays shut.
+  const id = ++session
+  quietMeter()
+  let error: string | null = null
   try {
     // A session that just ended on its own replies too: its stt_ended is
     // dropped from here on, so this is what brings a voice command's translation.
-    followTranslation(await invoke<ActiveTranslation>("stop_transcription"))
+    followTranslation(await invoke<ActiveTranslation>("stop_transcription", { session: id }))
   } catch (e) {
-    notify.error("Could not stop transcription", { detail: String(e) })
+    error = String(e)
+  }
+  // A start after this stop owns the session now. Its state is not this
+  // reply's to change.
+  if (lastStart > id) return
+  if (error !== null && error !== NOT_RUNNING_ERROR) {
+    notify.error("Could not stop transcription", { detail: error })
   }
   transcript.setTranscribing(false)
+  transcript.setStarting(false)
   transcript.setPartial("")
   transcript.setConnectionStatus("disconnected")
   endMicProblem()
@@ -178,7 +218,10 @@ export const transcription = {
   async start(): Promise<void> {
     const transcript = useTranscriptStore.getState()
     // A second click while one start or a mic switch is in flight would race it.
-    if (busy || transcript.isTranscribing || transcript.connectionStatus === "connecting") {
+    // The busy flag is checked, not the status: stt_connected can land before
+    // the reply, and a second start would take a new id the backend, still
+    // running the first, would refuse.
+    if (busy || transcript.isTranscribing || transcript.isStarting) {
       return
     }
     wanted = ++run
@@ -192,9 +235,13 @@ export const transcription = {
     void followMic()
   },
 
-  async stop(): Promise<void> {
+  stop(): Promise<void> {
     run++
-    await close()
+    // A second Stop click joins the stop already out.
+    stopping ??= close().finally(() => {
+      stopping = null
+    })
+    return stopping
   },
 }
 
@@ -247,9 +294,11 @@ export function startTranscriptionEvents(): () => void {
       const began = readySession === session
       session++
       run++
+      quietMeter()
       followTranslation(ended)
       const t = transcript()
       t.setTranscribing(false)
+      t.setStarting(false)
       t.setPartial("")
       t.setConnectionStatus(error ? "error" : "disconnected")
       endMicProblem()
@@ -283,7 +332,11 @@ export function startTranscriptionEvents(): () => void {
       island.fixProblem("Mic is back")
     }),
 
-    on<AudioLevel>("audio_level", (level) => useAudioStore.getState().setLevel(level)),
+    // Levels are tagged too: one from the last capture can land after a
+    // quick restart, and the meter would light before this mic sends any.
+    onSession<AudioLevel>("audio_level", (level) => {
+      if (metered === session) useAudioStore.getState().setLevel(level)
+    }),
 
     onSession<TranscriptPayload>("transcript_partial", (p) => {
       heardWords()

@@ -131,6 +131,14 @@ function onFocusIn(e: FocusEvent): void {
   pressed = null
 }
 
+function onWindowBlur(e: FocusEvent): void {
+  // Only the window losing focus counts, not an element blurring.
+  if (e.target instanceof Node) return
+  // The Tab keyup may never reach us once the window is gone. Focus coming
+  // back to the same element keeps its keys through onFocusIn.
+  tabPending = false
+}
+
 function onPointerDown(e: PointerEvent): void {
   const target = e.target instanceof Element ? e.target : null
   tabPending = false
@@ -158,7 +166,7 @@ function onKeyUp(e: KeyboardEvent): void {
 
 function onKeyDown(e: KeyboardEvent): void {
   pressed = null
-  if (e.key === "Tab") tabPending = true
+  if (e.key === "Tab" && !e.altKey && !e.ctrlKey && !e.metaKey) tabPending = true
   // A focused widget (a menu trigger, say) already acted on this key.
   if (e.defaultPrevented) return
   const el = e.target instanceof Element ? e.target : null
@@ -230,6 +238,7 @@ function onContextMenu(e: MouseEvent): void {
 export function startKeymap(): () => void {
   window.addEventListener("pointerdown", onPointerDown, true)
   window.addEventListener("focusin", onFocusIn, true)
+  window.addEventListener("blur", onWindowBlur)
   window.addEventListener("keydown", onKeyDown)
   window.addEventListener("keyup", onKeyUp)
   window.addEventListener("contextmenu", onContextMenu)
@@ -241,6 +250,7 @@ export function startKeymap(): () => void {
     keyboardHomes.clear()
     window.removeEventListener("pointerdown", onPointerDown, true)
     window.removeEventListener("focusin", onFocusIn, true)
+    window.removeEventListener("blur", onWindowBlur)
     window.removeEventListener("keydown", onKeyDown)
     window.removeEventListener("keyup", onKeyUp)
     window.removeEventListener("contextmenu", onContextMenu)

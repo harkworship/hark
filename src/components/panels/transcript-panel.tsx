@@ -64,11 +64,17 @@ function LivePartialLine() {
 
 export function TranscriptPanel() {
   const sermon = useSermonSummary()
-  const { segments, isTranscribing, connectionStatus, startTranscription, stopTranscription } =
-    useTranscription()
+  const {
+    segments,
+    isTranscribing,
+    isStarting,
+    connectionStatus,
+    startTranscription,
+    stopTranscription,
+  } = useTranscription()
   const hasPartial = useTranscriptStore((s) => s.currentPartial.length > 0)
-  // A start still connecting counts, so the operator can cancel it.
-  const listening = isTranscribing || connectionStatus === "connecting"
+  // A start still waiting on the backend counts, so the operator can cancel it.
+  const listening = isTranscribing || isStarting
 
   return (
     <div
@@ -119,12 +125,12 @@ export function TranscriptPanel() {
             const distFromEnd = segments.length - 1 - idx
             const opacity =
               distFromEnd === 0
-                ? "text-foreground/80"
+                ? "text-text"
                 : distFromEnd === 1
-                  ? "text-foreground/60"
+                  ? "text-text-2"
                   : distFromEnd <= 3
-                    ? "text-foreground/40"
-                    : "text-foreground/25"
+                    ? "text-text-3"
+                    : "text-text-dim"
             return (
               <p
                 key={seg.id}

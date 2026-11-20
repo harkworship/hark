@@ -402,7 +402,7 @@ function DisplayModeSection() {
           <Switch checked={autoMode} onCheckedChange={setAutoMode} />
         </label>
 
-        <label className="flex cursor-pointer items-start justify-between gap-3 rounded-lg border border-border p-3 has-[button[data-state=checked]]:border-glacier-500/40 has-[button[data-state=checked]]:bg-glacier-500/5">
+        <label className="flex cursor-pointer items-start justify-between gap-3 rounded-lg border border-border p-3 has-[button[data-state=checked]]:border-action/40 has-[button[data-state=checked]]:bg-action/5">
           <div className="flex flex-col gap-1">
             <span className="text-xs font-medium text-foreground">Auto-go-live (hands-off)</span>
             <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
@@ -414,7 +414,7 @@ function DisplayModeSection() {
           <Switch
             checked={autoTake}
             onCheckedChange={setAutoTake}
-            className="data-[state=checked]:bg-glacier-500"
+            className="data-[state=checked]:bg-action"
           />
         </label>
       </div>

@@ -1,6 +1,6 @@
 import { useMemo, useRef, useEffect } from "react"
 import { FilmIcon } from "lucide-react"
-import { useScheduleStore, scheduleActions, useLiveOnAir } from "@/stores"
+import { useScheduleStore, scheduleActions, useLiveOnAir, programHasSlide } from "@/stores"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { MediaControls } from "@/components/panels/media-controls"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
@@ -26,6 +26,10 @@ export function SlideStrip() {
     () => (liveItem ? slidesForItem(liveItem, scriptureTheme) : []),
     [liveItem, scriptureTheme],
   )
+  // A theme change can repaginate the passage after Take. The cursor tile is
+  // only red while Program's frame holds its words.
+  const cursorSlide = slides[liveSlideIndex]
+  const cursorPublished = useBroadcastStore((s) => programHasSlide(s, cursorSlide))
 
   // Keep the live slide scrolled into view as it advances.
   const liveRef = useRef<HTMLButtonElement>(null)
@@ -40,7 +44,10 @@ export function SlideStrip() {
         data-slot="slide-strip"
         className="flex h-full items-center gap-3 overflow-x-auto rounded-lg border border-card-edge bg-card px-3"
       >
-        <div className="h-[72px] w-32 shrink-0 overflow-hidden rounded-md border border-live bg-black">
+        <div
+          data-live
+          className="h-[72px] w-32 shrink-0 overflow-hidden rounded-md border border-live bg-black"
+        >
           {programMedia.kind === "image" ? (
             <img
               src={programMedia.src}
@@ -65,7 +72,10 @@ export function SlideStrip() {
 
         <div className="flex min-w-0 flex-col gap-1.5">
           <div className="flex items-center gap-1.5">
-            <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-live" />
+            <span
+              data-slot="live-dot"
+              className="size-1.5 shrink-0 animate-pulse rounded-full bg-live"
+            />
             <span className="truncate text-xs font-medium text-foreground">
               {programMedia.name}
             </span>
@@ -98,11 +108,12 @@ export function SlideStrip() {
           // The cursor stays put after Black or Clear so the arrows still work
           // from there, but it is only red while Program shows it.
           const isCursor = idx === liveSlideIndex
-          const isLive = isCursor && onAir
+          const isLive = isCursor && onAir && cursorPublished
           return (
             <button
               key={slide.id}
               ref={isCursor ? liveRef : undefined}
+              data-live={isLive || undefined}
               onClick={() => scheduleActions.selectSlide(idx)}
               className={cn(
                 "flex h-[72px] w-40 shrink-0 flex-col gap-1 rounded-md border p-2 text-left transition-colors",
@@ -110,14 +121,19 @@ export function SlideStrip() {
                   ? "border-live bg-live/10"
                   : isCursor
                     ? "border-sel-edge/50 bg-sel/10"
-                    : "border-border hover:bg-muted/50",
+                    : "border-border hover:bg-control-hover",
               )}
             >
               <div className="flex items-center justify-between">
                 <span className="text-[0.5625rem] font-medium tracking-wider text-muted-foreground uppercase">
                   {slide.label}
                 </span>
-                {isLive && <span className="size-1.5 animate-pulse rounded-full bg-live" />}
+                {isLive && (
+                  <span
+                    data-slot="live-dot"
+                    className="size-1.5 animate-pulse rounded-full bg-live"
+                  />
+                )}
               </div>
               {slide.slide ? (
                 <div className="relative flex-1 overflow-hidden rounded bg-black">

@@ -1,5 +1,5 @@
 import { create } from "zustand"
-import { load } from "@tauri-apps/plugin-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
 import { invoke } from "@tauri-apps/api/core"
 import type { Translation, Book, Verse, CrossReference } from "@/types"
 import type { SemanticSearchResult } from "@/types/detection"
@@ -14,6 +14,12 @@ interface PendingNavigation {
    * something newer.
    */
   cue?: boolean
+  /**
+   * True for the operator's own navigation, like a Present click. The panel
+   * takes focus when the chapter lands, but only if focus has not moved since
+   * the request. Typing in the quick box never sets it.
+   */
+  focus?: boolean
 }
 
 /**
@@ -86,26 +92,22 @@ export const useBibleStore = create<BibleState>((set) => ({
 
 /** Load persisted activeTranslationId from disk into Zustand, then sync to Rust backend. */
 export async function hydrateBibleStore(): Promise<void> {
-  try {
-    const store = await load("bible.json", { autoSave: false, defaults: {} })
-    const value = await store.get<number>("activeTranslationId")
-    if (typeof value === "number") {
-      useBibleStore.getState().setActiveTranslation(value)
-    }
-    useBibleStore.getState().followTranslation(
-      await invoke<ActiveTranslation>("set_active_translation", {
-        translationId: useBibleStore.getState().activeTranslationId,
-      }),
-    )
-  } catch {
-    console.warn("[bible] Failed to hydrate bible store, using defaults")
+  const store = await openStore("bible.json")
+  const value = await store.get<number>("activeTranslationId")
+  if (typeof value === "number") {
+    useBibleStore.getState().setActiveTranslation(value)
   }
+  useBibleStore.getState().followTranslation(
+    await invoke<ActiveTranslation>("set_active_translation", {
+      translationId: useBibleStore.getState().activeTranslationId,
+    }),
+  )
 }
 
 /** Subscribe to activeTranslationId changes and persist to disk with debounce. */
 export async function initBiblePersistence(): Promise<void> {
   try {
-    const store = await load("bible.json", { autoSave: false, defaults: {} })
+    const store = await openStore("bible.json")
     let timer: ReturnType<typeof setTimeout> | null = null
     let prev = useBibleStore.getState().activeTranslationId
 
@@ -114,9 +116,11 @@ export async function initBiblePersistence(): Promise<void> {
       if (id === prev) return
       prev = id
       if (timer) clearTimeout(timer)
-      timer = setTimeout(async () => {
-        await store.set("activeTranslationId", id)
-        await store.save()
+      timer = setTimeout(() => {
+        void saveOrReport("bible.json", "Bible translation", async () => {
+          await store.set("activeTranslationId", id)
+          await store.save()
+        })
       }, 500)
     })
   } catch {

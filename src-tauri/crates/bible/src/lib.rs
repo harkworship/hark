@@ -121,6 +121,38 @@ pub mod testing {
         .unwrap();
     }
 
+    /// A Bible from the real schema with one translation per `(id, abbreviation)`.
+    /// Each has John 3:16, its text naming the translation. Drop the db before
+    /// the guard.
+    pub fn bible_with(translations: &[(i64, &str)]) -> (BibleDb, TempDb) {
+        let file = TempDb::new("translations");
+        let conn = Connection::open(file.path()).unwrap();
+        conn.execute_batch(include_str!("../../../../data/schema.sql")).unwrap();
+        for &(id, abbreviation) in translations {
+            conn.execute(
+                "INSERT INTO translations (id, abbreviation, title, language, license) \
+                 VALUES (?1, ?2, ?2, 'en', 'PD')",
+                rusqlite::params![id, abbreviation],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO books (id, translation_id, book_number, name, abbreviation, testament) \
+                 VALUES (?1, ?2, 43, 'John', 'Joh', 'NT')",
+                rusqlite::params![id * 100 + 43, id],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO verses (translation_id, book_id, book_number, book_name, book_abbreviation, chapter, verse, text) \
+                 VALUES (?1, ?2, 43, 'John', 'Joh', 3, 16, ?3)",
+                rusqlite::params![id, id * 100 + 43, format!("For God so loved the world ({abbreviation})")],
+            )
+            .unwrap();
+        }
+        drop(conn);
+        let db = BibleDb::open(file.path()).unwrap();
+        (db, file)
+    }
+
     /// Build a seeded `BibleDb` for tests with only the bundled DB attached.
     /// Returns the db and the temp file guard. Drop the db before the guard.
     pub fn fixture() -> (BibleDb, TempDb, TempDb) {
