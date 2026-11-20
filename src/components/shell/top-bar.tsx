@@ -82,6 +82,7 @@ export function TopBar() {
                 refocusAfterEdit()
               }}
               aria-keyshortcuts="Alt+E"
+              data-focus-home
             >
               <CheckIcon />
               Done
@@ -98,6 +99,7 @@ export function TopBar() {
               aria-label="Settings"
               title="Settings"
               data-tour="settings"
+              data-focus-home
               onClick={() => openSettings()}
             >
               <SettingsIcon />

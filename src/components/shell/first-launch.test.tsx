@@ -210,15 +210,15 @@ describe("first launch setup", () => {
     await startListening()
     expect(useSettingsStore.getState().setupDone).toBe(false)
     expect(setupCard()).not.toBeNull()
-    expect(button("Starting…")!.disabled).toBe(true)
+    expect(button("Starting…")!.getAttribute("aria-disabled")).toBe("true")
     // The start command returns before Deepgram's socket is open.
     await act(async () => answer(null))
     expect(useSettingsStore.getState().setupDone).toBe(false)
-    expect(button("Starting…")!.disabled).toBe(true)
+    expect(button("Starting…")!.getAttribute("aria-disabled")).toBe("true")
     await act(async () => emit("stt_connected"))
     // Connected, but no sound from the mic yet.
     expect(useSettingsStore.getState().setupDone).toBe(false)
-    expect(button("Starting…")!.disabled).toBe(true)
+    expect(button("Starting…")!.getAttribute("aria-disabled")).toBe("true")
     await act(async () => heard())
     expect(useSettingsStore.getState().setupDone).toBe(true)
     expect(setupCard()).toBeNull()
@@ -578,7 +578,7 @@ describe("first launch setup", () => {
     beforeEach(() => {
       // The top bar's Settings button stays when a card goes.
       top = document.body.appendChild(document.createElement("header"))
-      top.innerHTML = '<button data-tour="settings" aria-label="Settings"></button>'
+      top.innerHTML = '<button data-tour="settings" data-focus-home aria-label="Settings"></button>'
       useBroadcastStore.setState({
         preview: { reference: "John 3:16", segments: [] },
         program: null,
@@ -642,6 +642,43 @@ describe("first launch setup", () => {
       await startListening()
       expect(offerCard()).not.toBeNull()
       expect(document.activeElement).toBe(settings())
+    })
+
+    it("keeps focus on Start listening while Hark starts, and a second press does nothing", async () => {
+      readyOffline()
+      let answer: (rows: unknown) => void = () => {}
+      starts.next = () => new Promise((r) => (answer = r))
+      act(() => (document.activeElement as HTMLElement).blur())
+      const start = button("Start listening")!
+      tabTo(start)
+      await act(async () => start.click())
+      // A disabled button would lose focus to the page in a browser.
+      expect(button("Starting…")).toBe(start)
+      expect(start.disabled).toBe(false)
+      expect(document.activeElement).toBe(start)
+      await act(async () => start.click())
+      expect(startCalls()).toHaveLength(1)
+      spaceDoesNotTake()
+      await act(async () => {
+        listening()
+        answer(null)
+      })
+      expect(setupCard()).toBeNull()
+      expect(document.activeElement).toBe(button("Not now"))
+    })
+
+    it("moves focus to Done from Hide for now while a desk is being edited", () => {
+      // In desk edit mode the top bar holds Done, not Settings.
+      top.innerHTML = "<button data-focus-home>Done</button>"
+      const hide = button("Hide for now")!
+      tabTo(hide)
+      act(() => {
+        press(hide, " ", "Space")
+        hide.click()
+      })
+      expect(setupCard()).toBeNull()
+      expect(document.activeElement).toBe(top.querySelector("button"))
+      spaceDoesNotTake()
     })
 
     it("moves focus to Settings from the tour offer's Not now", async () => {

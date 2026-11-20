@@ -56,19 +56,27 @@ function takeFocus(heading: HTMLHeadingElement | null) {
 }
 
 /**
+ * The top bar control that stays when a card goes: Settings, or Done while
+ * a desk is being edited.
+ */
+function focusHome(): HTMLElement | null {
+  return document.querySelector<HTMLElement>("[data-focus-home]")
+}
+
+/**
  * Close a card from one of its buttons. The card goes, so focus moves first
- * to the top bar's Settings button, which stays. Without this it drops to
- * the page, where the next Space is Take.
+ * to the top bar, which stays. Without this it drops to the page, where the
+ * next Space is Take.
  */
 function closeCard(from: HTMLElement, close: () => void) {
-  const to = document.querySelector<HTMLElement>('[data-tour="settings"]')
+  const to = focusHome()
   if (to) keepFocus(to, from)
   close()
 }
 
 /**
  * Start listening. When it works the card goes, so focus moves to Not now
- * on the tour offer that takes its place, or to Settings when there is
+ * on the tour offer that takes its place, or to the top bar when there is
  * none. Without this it drops to the page, where the next Space is Take. If
  * focus went somewhere else while Hark started, it stays there.
  */
@@ -80,9 +88,7 @@ async function startListening(from: HTMLElement) {
   const active = document.activeElement
   if (active !== null && active !== document.body) return
   // The offer's first button is Not now, which is never disabled.
-  const to =
-    document.querySelector<HTMLElement>('[data-slot="tour-offer"] button') ??
-    document.querySelector<HTMLElement>('[data-tour="settings"]')
+  const to = document.querySelector<HTMLElement>('[data-slot="tour-offer"] button') ?? focusHome()
   if (to) keepFocus(to, from)
 }
 
@@ -370,9 +376,15 @@ function ListenStep() {
     >
       <div className="flex flex-col">
         <div className="flex items-center gap-3">
+          {/* While starting it is only marked disabled. A disabled button
+              loses focus, which drops it to the page, where Space is Take. */}
           <Button
-            disabled={!ready || starting}
-            onClick={(e) => void startListening(e.currentTarget)}
+            disabled={!ready}
+            aria-disabled={starting || undefined}
+            className="aria-disabled:cursor-default aria-disabled:border-field-edge aria-disabled:bg-transparent aria-disabled:text-off"
+            onClick={(e) => {
+              if (!starting) void startListening(e.currentTarget)
+            }}
           >
             <MicIcon />
             {starting ? "Starting…" : "Start listening"}
