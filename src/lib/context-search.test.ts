@@ -114,6 +114,21 @@ describe("searchContextWithFuse", () => {
     )
   })
 
+  it("keeps a misspelled quote that Fuse scores below 0.3", () => {
+    // The floor is 0.15, not 0.3. The word check does the filtering. A floor
+    // of 0.3 would drop these, which Fuse scores between 0.15 and 0.3 against
+    // the whole KJV verse.
+    const host = fuzzyHost()
+    const text =
+      "For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life."
+    host({ type: "load", rows: [row("John", 3, 16, text)] })
+    for (const query of ["wrold", "god so lvoed the wrold"]) {
+      const [hit] = host({ type: "search", id: 1, query, limit: 1 })!.hits
+      expect(hit?.verse_ref).toBe("John 3:16")
+      expect(hit!.similarity).toBeLessThan(0.3)
+    }
+  })
+
   it("takes a key pressed twice in a short word", async () => {
     expect((await searchContextWithFuse("lordd is my shepherd", 1))[0]?.verse_ref).toBe(
       "Psalms 23:1",
