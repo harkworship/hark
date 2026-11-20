@@ -176,9 +176,9 @@ export function startSermonLoop(): () => void {
   }
 
   const offTranscript = useTranscriptStore.subscribe((s, prev) => {
-    // A start the backend refused, or a stop that failed, leaves nothing
-    // listening for the service, for example when a mic change starts it
-    // again. Sermon goes back off, as it does when its own start ends that
+    // A start the backend turned down before it began, or a stop that
+    // failed, leaves nothing listening for the service, for example when a
+    // mic change starts it again. Sermon goes back off, as it does when its own start ends that
     // way, so it does not stay pressed and the next click tries again.
     // A provider that ends mid-service is not a refusal: Sermon stays on, as
     // it does after a stop by hand, and carries on when listening starts.

@@ -848,6 +848,36 @@ describe("mic watch", () => {
     expect(useSermonSummaryStore.getState().enabled).toBe(true)
   })
 
+  it("keeps Sermon on when Deepgram drops the link and then reports an error", async () => {
+    cleanups.push(startSermonLoop(), startTranscriptionEvents())
+    sermon.toggle()
+    await tick()
+    expect(useTranscriptStore.getState().connectionStatus).toBe("connecting")
+
+    // What Deepgram sends for a bad key or no network before it falls back
+    // to REST: the start went through, so this is not a refusal.
+    emit("stt_disconnected", null)
+    emit("stt_error", "401 Unauthorized")
+    expect(useTranscriptStore.getState().connectionStatus).toBe("error")
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    await transcription.stop()
+  })
+
+  it("turns Sermon off when a start by hand after a stop by hand is refused", async () => {
+    cleanups.push(startSermonLoop())
+    sermon.toggle()
+    await tick()
+    await transcription.stop()
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+
+    // Start pressed during the songs with no key: the backend turns it down.
+    failing.set("start_transcription", "No Deepgram key")
+    await transcription.start().catch(() => {})
+    expect(transcription.listening()).toBe(false)
+    expect(useSermonSummaryStore.getState().enabled).toBe(false)
+  })
+
   it("keeps Sermon on after a stop by hand while its start is still out", async () => {
     cleanups.push(startSermonLoop())
     const release = holdStart()
