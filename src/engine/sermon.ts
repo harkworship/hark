@@ -60,6 +60,8 @@ interface Ended {
   transcript: string
   /** Words in `transcript`. */
   words: number
+  /** How many segments the store held at the stop. Later ones are not in `transcript`. */
+  length: number
   at: Date
   /** performance.now() at the stop, to tell a restart of the same sermon from a new one. */
   stoppedAt: number
@@ -183,12 +185,13 @@ async function summarize(force: boolean): Promise<void> {
     if (!current()) return
     if (skipOnFail) {
       // It was a rewrite of words before Sermon on. With them out, there is
-      // nothing to try again.
+      // nothing to try again, but the operator still hears that the key or
+      // the network failed.
       leaveOut(skipOnFail, generation)
       useSermonSummaryStore.setState({ status: "idle", errorMessage: null, failedAt: null })
-      return
+    } else {
+      useSermonSummaryStore.getState().setError(String(e))
     }
-    useSermonSummaryStore.getState().setError(String(e))
     // One notice for every failure, so a repeat replaces it.
     notify.error("Sermon summary failed", { id: "sermon-summary-failed", detail: String(e) })
   } finally {
@@ -208,8 +211,8 @@ function leaveOut([from, to]: readonly [number, number], generation: number) {
   if (!e) return
   const { segments } = useTranscriptStore.getState()
   const { firstSegment, skipped } = useSermonSummaryStore.getState()
-  // Segments after the stop come only after Sermon off, from offFrom on.
-  e.transcript = sermonPart(segments.slice(0, e.offFrom ?? segments.length), firstSegment, skipped)
+  // Segments heard after the stop are not part of the sermon, so stop at its length.
+  e.transcript = sermonPart(segments.slice(0, e.length), firstSegment, skipped)
     .map((t) => t.text)
     .join("\n")
   e.words = wordCount(e.transcript)
@@ -421,6 +424,7 @@ function endSermon(bySermon: boolean) {
     generation: s.generation,
     transcript,
     words: wordCount(transcript),
+    length: useTranscriptStore.getState().segments.length,
     at: new Date(),
     stoppedAt: performance.now(),
     offFrom: bySermon ? useTranscriptStore.getState().segments.length : null,
