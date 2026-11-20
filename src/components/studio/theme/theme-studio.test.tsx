@@ -25,6 +25,7 @@ vi.mock("@/lib/theme-designer-files", async (importOriginal) => ({
   pickThemeBackgroundVideo: vi.fn(() => Promise.resolve(picked.video)),
 }))
 
+import { invoke } from "@tauri-apps/api/core"
 import type { BroadcastTheme } from "@/types/broadcast"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ThemeDesigner } from "@/components/broadcast/theme-designer"
@@ -337,6 +338,27 @@ describe("Theme Studio", () => {
       expect(d()).toEqual(before)
     })
 
+    it("stops marking a worn look when Verse numbers change, and a click puts it back on", () => {
+      const parchment = STOCK_LOOKS.find((l) => l.name === "Parchment")!.source
+      expect(parchment.verseNumbers.visible).toBe(true)
+      click(lookTile("Parchment"))
+      click(get("button", "Use this look"))
+      expect(lookTile("Parchment").getAttribute("aria-pressed")).toBe("true")
+
+      click(get("button", "Text"))
+      click(get("switch", "Verse numbers"))
+      expect(d().verseNumbers.visible).toBe(false)
+
+      click(get("button", "Looks"))
+      // The draft no longer wears Parchment, so the tile is not marked.
+      expect(lookTile("Parchment").getAttribute("aria-pressed")).toBe("false")
+      click(lookTile("Parchment"))
+      expect(get("toolbar", "Look preview")).toBeTruthy()
+      click(get("button", "Use this look"))
+      expect(d().verseNumbers.visible).toBe(true)
+      expect(lookTile("Parchment").getAttribute("aria-pressed")).toBe("true")
+    })
+
     it("Esc goes back from a preview", () => {
       const before = d()
       click(lookTile("Bold sans"))
@@ -641,6 +663,26 @@ describe("Theme Studio", () => {
     expect(lookTile("Sunday night")).toBeTruthy()
   })
 
+  it("cuts a long theme name short on its tile, so the tile keeps its column", () => {
+    const long = "EveningServiceSundayMorningWorshipCommunionSpecialEdition"
+    act(() =>
+      useBroadcastStore.setState({
+        themes: [
+          ...BUILTIN_THEMES,
+          { ...BUILTIN_THEMES[1], id: "own-1", name: long, builtin: false },
+        ],
+      }),
+    )
+    const tile = lookTile(long)
+    const name = tile.querySelector<HTMLElement>("[data-tile-name]")!
+    expect(name.title).toBe(long)
+    // jsdom does no layout. Chrome at 1024x600 checks the widths.
+    expect(name.className).toMatch(/\btruncate\b/)
+    expect(tile.className).toMatch(/\bmin-w-0\b/)
+    // Your own theme's tile sits in a box with its menu. That box can shrink too.
+    expect(tile.parentElement!.className).toMatch(/\bmin-w-0\b/)
+  })
+
   describe("play transition", () => {
     const reduce = (on: boolean) => {
       window.matchMedia = ((q: string) => ({
@@ -933,7 +975,7 @@ describe("Theme Studio", () => {
       expect(themeUi.get().past.length).toBeGreaterThan(0)
     })
 
-    it("puts the undo and redo steps back when Esc cancels a move", () => {
+    it("puts the undo and redo steps back when Esc cancels a move", async () => {
       click(get("button", "Text"))
       click(get("button", "Add a label"))
       click(get("button", "Smaller"))
@@ -944,6 +986,7 @@ describe("Theme Studio", () => {
       const label = slide().querySelector<HTMLElement>('button[aria-label="Label"]')!
       pointer(label, "pointerdown", { clientX: 100, clientY: 100 })
       pointer(window, "pointermove", { clientX: 160, clientY: 100 })
+      await frames(1)
       expect(d().label!.x).not.toBe(before.label!.x)
       act(() => {
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }))
@@ -968,6 +1011,7 @@ describe("Theme Studio", () => {
       const handle = document.querySelector("[data-handle=se]")!
       pointer(handle, "pointerdown", { clientX: 100, clientY: 100 })
       pointer(window, "pointermove", { clientX: 180, clientY: 110 })
+      await frames(1)
       expect(d()).not.toBe(before)
       act(() => {
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }))
@@ -1169,15 +1213,26 @@ describe("Theme Studio", () => {
 
     /** Press on `el`, make the first move, then count commits over the rest. */
     function commitsOverDrag(el: Element, count: { n: number }): number {
-      pointer(el, "pointerdown", { clientX: 100, clientY: 100 })
-      // The first move takes the undo step, which turns Undo on. That one renders.
-      pointer(window, "pointermove", { clientX: 104, clientY: 102 })
-      count.n = 0
-      for (let i = 2; i <= 6; i++)
-        pointer(window, "pointermove", { clientX: 100 + i * 8, clientY: 100 + i * 2 })
-      const n = count.n
-      pointer(window, "pointerup", { clientX: 148, clientY: 112 })
-      return n
+      // Frames run by hand, so each move reaches the store and nothing else runs.
+      vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] })
+      const frame = () => act(() => vi.advanceTimersToNextFrame())
+      try {
+        pointer(el, "pointerdown", { clientX: 100, clientY: 100 })
+        // The first move takes the undo step, which turns Undo on. That one renders.
+        pointer(window, "pointermove", { clientX: 104, clientY: 102 })
+        frame()
+        count.n = 0
+        for (let i = 2; i <= 6; i++) {
+          pointer(window, "pointermove", { clientX: 100 + i * 8, clientY: 100 + i * 2 })
+          frame()
+        }
+        const n = count.n
+        pointer(window, "pointerup", { clientX: 148, clientY: 112 })
+        frame()
+        return n
+      } finally {
+        vi.useRealTimers()
+      }
     }
 
     it("renders nothing while the words move with Layers, Effects or Looks open", () => {
@@ -1230,16 +1285,93 @@ describe("Theme Studio", () => {
       const logo = slide().querySelector('button[aria-label="Logo"]')!
       pointer(logo, "pointerdown", { clientX: 100, clientY: 100 })
       pointer(window, "pointermove", { clientX: 104, clientY: 102 })
+      await frames(1)
       const before = d()
-      const strings = vi.spyOn(JSON, "stringify")
-      for (let i = 2; i <= 6; i++)
+      // Only the app's own strings count. jsdom strings colours as the canvas draws.
+      const stringify = JSON.stringify
+      let n = 0
+      const strings = vi.spyOn(JSON, "stringify").mockImplementation((...a) => {
+        // Lines: the message, this mock, the spy, then whoever called it.
+        const caller = new Error().stack?.split("\n")[3] ?? ""
+        if (!caller.includes("node_modules")) n++
+        return stringify(...a)
+      })
+      for (let i = 2; i <= 6; i++) {
         pointer(window, "pointermove", { clientX: 100 + i * 8, clientY: 100 + i * 2 })
-      const n = strings.mock.calls.length
+        await frames(1)
+      }
       strings.mockRestore()
       pointer(window, "pointerup", { clientX: 148, clientY: 112 })
       expect(d()).not.toBe(before)
       // The logo is not part of a look, so which look the draft wears is not worked out again.
       expect(n).toBe(0)
+    })
+  })
+
+  describe("live theme drags", () => {
+    /** The themes sent to the output since the last clear. */
+    function pushes(): BroadcastTheme[] {
+      return vi
+        .mocked(invoke)
+        .mock.calls.filter(([cmd]) => cmd === "set_live_output")
+        .map(([, args]) => (args as { payload: { theme: BroadcastTheme } }).payload.theme)
+    }
+
+    /** Press on `el`, make ten moves inside one frame, wait a frame, move more, let go. */
+    async function dragInFrames(el: Element) {
+      pointer(el, "pointerdown", { clientX: 100, clientY: 100 })
+      for (let i = 1; i <= 10; i++)
+        pointer(window, "pointermove", { clientX: 100 + i * 4, clientY: 100 + i })
+      // Nothing goes out until the frame, then one push with the last spot.
+      expect(pushes()).toHaveLength(0)
+      await frames(1)
+      expect(pushes()).toHaveLength(1)
+      for (let i = 11; i <= 20; i++)
+        pointer(window, "pointermove", { clientX: 100 + i * 4, clientY: 100 + i })
+      pointer(window, "pointerup", { clientX: 180, clientY: 120 })
+      // Letting go writes the last spot at once.
+      expect(pushes()).toHaveLength(2)
+      expect(pushes()[1]).toBe(d())
+      await frames(1)
+      expect(pushes()).toHaveLength(2)
+    }
+
+    it("sends the edited live theme to the output once a frame while the label or logo moves", async () => {
+      picked.image = PHOTO
+      click(get("button", "Text"))
+      click(get("button", "Add a label"))
+      await act(async () => {
+        get("button", "Add the logo").click()
+        await Promise.resolve()
+      })
+      // The theme being edited is the one the output uses.
+      expect(bs().editingThemeId).toBe(bs().scriptureThemeId)
+      const k = themeUi.get().fitScale
+
+      vi.mocked(invoke).mockClear()
+      const x = d().label!.x
+      await dragInFrames(slide().querySelector('button[aria-label="Label"]')!)
+      expect(d().label!.x).toBe(x + Math.round(80 / k))
+
+      const logo = () => d().overlays!.find((o) => o.type === "image" && o.role === "logo")!
+      vi.mocked(invoke).mockClear()
+      const at = { x: logo().x, y: logo().y }
+      act(() => themeUi.set({ sel: "logo" }))
+      await dragInFrames(slide().querySelector('button[aria-label="Logo"]')!)
+      expect(logo().x).toBe(at.x + Math.round(80 / k))
+      expect(logo().y).toBe(at.y + Math.round(20 / k))
+
+      vi.mocked(invoke).mockClear()
+      const w = logo().w
+      await dragInFrames(document.querySelector("[data-handle=se]")!)
+      expect(logo().w).toBeGreaterThan(w)
+    })
+
+    it("sends the words to the output once a frame while they move", async () => {
+      vi.mocked(invoke).mockClear()
+      const x = d().layout.offsetX
+      await dragInFrames(slide().querySelector('button[aria-label="Verse text"]')!)
+      expect(d().layout.offsetX).toBe(x + Math.round(80 / themeUi.get().fitScale))
     })
   })
 

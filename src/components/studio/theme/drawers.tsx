@@ -130,7 +130,7 @@ function LookTile({
       onPointerLeave={() => unhoverLook(look.id)}
       onFocus={() => hoverLook(look)}
       onBlur={() => unhoverLook(look.id)}
-      className="group flex flex-col gap-1.5 rounded-tile text-left outline-none focus-visible:shadow-focus"
+      className="group flex min-w-0 flex-col gap-1.5 rounded-tile text-left outline-none focus-visible:shadow-focus"
     >
       <span className="relative block">
         <span
@@ -156,7 +156,12 @@ function LookTile({
           </span>
         )}
       </span>
-      <span className={cn("text-[14px] leading-5 font-semibold text-text", menu && "pr-9")}>
+      {/* A long name is cut short. Its tooltip and the tile's label keep all of it. */}
+      <span
+        data-tile-name
+        title={look.name}
+        className={cn("truncate text-[14px] leading-5 font-semibold text-text", menu && "pr-9")}
+      >
         {look.name}
       </span>
       <span className={cn("-mt-1.5 text-[13px] leading-5 text-text-2", menu && "pr-9")}>
@@ -166,7 +171,7 @@ function LookTile({
   )
   if (!menu) return tile
   return (
-    <div className="relative">
+    <div className="relative min-w-0">
       {tile}
       <span className="absolute right-0 bottom-1">{menu}</span>
     </div>

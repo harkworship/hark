@@ -74,7 +74,8 @@ function normalizeLabel(l: unknown): ThemeLabel | null {
   if (typeof v.text !== "string") return null
   return {
     text: v.text.slice(0, 120),
-    fontFamily: typeof v.fontFamily === "string" && v.fontFamily ? v.fontFamily : "Inter",
+    // The bundled Inter, so a label with no font draws the same everywhere.
+    fontFamily: typeof v.fontFamily === "string" && v.fontFamily ? v.fontFamily : "Inter Variable",
     fontSize: num(v.fontSize, 40, 8, 400),
     fontWeight: num(v.fontWeight, 600, 100, 900),
     color: typeof v.color === "string" ? v.color : "#ffffff",

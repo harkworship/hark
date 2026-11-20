@@ -88,6 +88,43 @@ let lastPlacement: {
 
 /** Redraws the stage canvas. Set while the canvas is mounted. */
 let redrawStage: (() => void) | null = null
+/** Draws the stage canvas now, in place of a frame it has waiting. */
+let drawStageNow: (() => void) | null = null
+
+/**
+ * Holds a drag's latest write and makes it once per animation frame. A live
+ * theme goes to the output on each write, so this keeps that to one a frame.
+ */
+function perFrame() {
+  let pending: (() => void) | null = null
+  let id = 0
+  const run = () => {
+    id = 0
+    const write = pending
+    pending = null
+    write?.()
+    // Draw in this frame too, so the slide does not trail the pointer by one.
+    drawStageNow?.()
+  }
+  return {
+    set(write: () => void) {
+      pending = write
+      id ||= requestAnimationFrame(run)
+    },
+    /** Make the waiting write now. */
+    flush() {
+      if (!id) return
+      cancelAnimationFrame(id)
+      run()
+    },
+    /** Drop the waiting write. */
+    cancel() {
+      if (id) cancelAnimationFrame(id)
+      id = 0
+      pending = null
+    },
+  }
+}
 
 /** The photo position while it is being dragged. Only the canvas and the video see it. */
 let focusDrag: ThemeBackgroundFocus | null = null
@@ -188,6 +225,11 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
         if (!frame) frame = requestAnimationFrame(draw)
       }
       redrawStage = redraw
+      const drawNow = () => {
+        if (frame) cancelAnimationFrame(frame)
+        draw()
+      }
+      drawStageNow = drawNow
       const prime = () => {
         const t = onStage()
         if (!t) return
@@ -217,6 +259,7 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
       return () => {
         alive = false
         if (redrawStage === redraw) redrawStage = null
+        if (drawStageNow === drawNow) drawStageNow = null
         if (frame) cancelAnimationFrame(frame)
         unsubDraft()
         unsubUi()
@@ -337,6 +380,7 @@ function startMove(e: ReactPointerEvent<HTMLElement>, id: string, k: number) {
   const y0 = e.clientY
   const start = m.at
   let undoStep: (() => void) | null = null
+  const writes = perFrame()
   track(
     e.pointerId,
     (ev) => {
@@ -344,11 +388,13 @@ function startMove(e: ReactPointerEvent<HTMLElement>, id: string, k: number) {
       const dy = (ev.clientY - y0) / k
       if (!undoStep && Math.hypot(dx * k, dy * k) < 3) return
       undoStep ??= stepForDrag()
-      m.set(Math.round(start.x + dx), Math.round(start.y + dy), false)
+      writes.set(() => m.set(Math.round(start.x + dx), Math.round(start.y + dy), false))
     },
     (end) => {
+      if (end) return writes.flush()
       // Esc puts it back where it was, with the undo and redo steps it had.
-      if (!end) undoStep?.()
+      writes.cancel()
+      undoStep?.()
     },
   )
 }
@@ -368,6 +414,7 @@ function startLogoResize(e: ReactPointerEvent<HTMLElement>, handle: Handle, k: n
   const x0 = e.clientX
   const y0 = e.clientY
   let undoStep: (() => void) | null = null
+  const writes = perFrame()
   track(
     e.pointerId,
     (ev) => {
@@ -376,14 +423,18 @@ function startLogoResize(e: ReactPointerEvent<HTMLElement>, handle: Handle, k: n
       if (!undoStep && Math.hypot(dx * k, dy * k) < 3) return
       undoStep ??= stepForDrag()
       const b = resizeBox(start, handle, dx, dy, { keepAspect: ev.shiftKey, min: 24 })
-      updateOverlay(
-        logo.id,
-        { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.w), h: Math.round(b.h) },
-        false,
+      writes.set(() =>
+        updateOverlay(
+          logo.id,
+          { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.w), h: Math.round(b.h) },
+          false,
+        ),
       )
     },
     (end) => {
-      if (!end) undoStep?.()
+      if (end) return writes.flush()
+      writes.cancel()
+      undoStep?.()
     },
   )
 }

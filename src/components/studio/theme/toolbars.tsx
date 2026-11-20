@@ -738,10 +738,15 @@ export function LookBar() {
     <div
       role="toolbar"
       aria-label="Look preview"
-      className="pointer-events-auto flex h-14 items-center gap-2 rounded-full bg-control py-1.5 pr-1.5 pl-5 shadow-lifted"
+      className="pointer-events-auto flex h-14 min-w-0 items-center gap-2 rounded-full bg-control py-1.5 pr-1.5 pl-5 shadow-lifted"
     >
-      <span className="text-[14px] text-text">
-        Previewing · <span className="font-semibold">{trial.name}</span>
+      {/* A long name gives way to the buttons, and on a narrow stage so does
+          "Previewing". The tooltip has all of the name. */}
+      <span className="flex min-w-0 text-[14px] whitespace-nowrap text-text">
+        <span className="shrink-0 @max-[700px]/stage:sr-only">Previewing ·&nbsp;</span>
+        <span data-look-name title={trial.name} className="min-w-0 truncate font-semibold">
+          {trial.name}
+        </span>
       </span>
       <Button className="ml-3" onClick={keepLook}>
         Use this look
@@ -753,7 +758,7 @@ export function LookBar() {
         <div
           role="group"
           aria-label="See the look on"
-          className="ml-1 flex rounded-full bg-inset p-1"
+          className="ml-1 flex shrink-0 rounded-full bg-inset p-1"
         >
           {(
             [

@@ -7,7 +7,7 @@ import type { BroadcastTheme, ThemeTextEffect, VerseRenderData } from "@/types/b
 import { renderVerse } from "@/lib/verse-renderer"
 import { ensureThemeImages } from "@/lib/theme-images"
 import { drawLinePlate, drawStyledText, effectStyle } from "@/lib/text-effects"
-import { loadThemeFonts } from "@/lib/theme-fonts"
+import { loadThemeFonts, themeFaces } from "@/lib/theme-fonts"
 
 /** Images for every tile, shared so each picture loads once. */
 const tileImages = new Map<string, HTMLImageElement>()
@@ -112,6 +112,7 @@ export function LiveThumb({
       let alive = true
       let drawn: BroadcastTheme | null = null
       let deps: unknown[] | null = null
+      let faces = ""
       const draw = () => {
         frame = 0
         const theme = current()
@@ -119,6 +120,12 @@ export function LiveThumb({
         drawn = theme
         // A photo or logo added since the last draw loads, then draws again.
         ensureThemeImages(theme, tileImages, later)
+        // So does a face the theme has started to use, such as italic or a new weight.
+        const now = themeFaces(theme).join("|")
+        if (now !== faces) {
+          faces = now
+          void loadThemeFonts(theme).then(later)
+        }
         deps = depsOf ? depsOf(theme, verse) : null
         const ctx = sizeCanvas(canvas, width, height)
         if (!ctx) return
@@ -144,8 +151,6 @@ export function LiveThumb({
         later()
       }
       draw()
-      const first = current()
-      if (first) void loadThemeFonts(first).then(later)
       const stop = subscribe(onChange)
       return () => {
         alive = false

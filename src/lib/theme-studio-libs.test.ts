@@ -37,6 +37,7 @@ import {
   withAlpha,
 } from "./text-effects"
 import { normalizeTheme } from "./theme-normalize"
+import { BUNDLED_FONTS } from "@/components/studio/theme/fonts"
 
 const base = BUILTIN_THEMES[0]
 const verse: VerseRenderData = {
@@ -442,6 +443,16 @@ describe("old theme files", () => {
     expect(t.verseText.fontStyle).toBeUndefined()
   })
 
+  it("gives a label with no font a family Hark bundles", () => {
+    for (const fontFamily of [undefined, "", 7]) {
+      const t = normalizeTheme({
+        ...OLD,
+        label: { text: "Evening service", fontFamily },
+      } as unknown as BroadcastTheme)
+      expect(BUNDLED_FONTS.map((f) => f.family)).toContain(t.label!.fontFamily)
+    }
+  })
+
   it("cleans the filter, the photo position and the label", () => {
     const t = normalizeTheme({
       ...OLD,
@@ -464,7 +475,7 @@ describe("old theme files", () => {
     expect(ok.background.filter).toEqual({ type: "warm", strength: 100 })
     expect(ok.label).toEqual({
       text: "Evening service",
-      fontFamily: "Inter",
+      fontFamily: "Inter Variable",
       fontSize: 400,
       fontWeight: 600,
       color: "#ffffff",

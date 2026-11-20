@@ -366,6 +366,22 @@ describe("Song theme studio", () => {
       expect(bs().themes).toEqual(BUILTIN_THEMES)
     })
 
+    it("cuts a long look name short in the preview bar and keeps it whole in a tooltip", () => {
+      click(lookTile("Night sky"))
+      const bar = get("toolbar", "Look preview")
+      const name = bar.querySelector<HTMLElement>("[data-look-name]")!
+      expect(name.textContent).toBe("Night sky")
+      expect(name.title).toBe("Night sky")
+      // jsdom does no layout. Chrome at 1024x600 checks the widths.
+      expect(name.className).toMatch(/\bmin-w-0\b/)
+      expect(name.className).toMatch(/\btruncate\b/)
+      expect(name.parentElement!.className).toMatch(/\bmin-w-0\b/)
+      // On a narrow stage "Previewing" leaves its room to the name.
+      expect(name.previousElementSibling!.className).toContain("@max-[700px]/stage:sr-only")
+      expect(bar.className).toMatch(/\bmin-w-0\b/)
+      expect(get("group", "See the look on").className).toMatch(/\bshrink-0\b/)
+    })
+
     it("Use this look keeps the look and its chorus, and leaves the layout", () => {
       const night = SONG_LOOKS.find((l) => l.name === "Night sky")!.source
       click(get("button", "Layouts"))
