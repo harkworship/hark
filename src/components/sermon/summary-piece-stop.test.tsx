@@ -44,10 +44,13 @@ beforeEach(() => {
   act(() => root.render(<SummaryPiece />))
 })
 
-afterEach(() => {
+afterEach(async () => {
   act(() => root.unmount())
   host.remove()
   act(() => useTranscriptStore.setState({ isTranscribing: false }))
+  // A stop can send a last rewrite. Let it land, so the next test can send one.
+  await act(async () => pending.finish({ text: "", paragraphs: [] }))
+  pending.finish = () => {}
   stopLoop()
 })
 
