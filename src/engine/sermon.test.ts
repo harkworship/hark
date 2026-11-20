@@ -793,6 +793,47 @@ describe("Sermon off and on with the mic left on", () => {
     stop()
   })
 
+  it("starts a new sermon at Sermon on after ten minutes when the mic restarted while it was off", () => {
+    const stop = startSermonLoop()
+    const generation = preachThenOff()
+    // A mic change while Sermon is off does not carry the ended sermon on.
+    useTranscriptStore.setState({ isTranscribing: false })
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    expect(useSermonSummaryStore.getState().generation).toBe(generation)
+    later()
+    vi.mocked(notify.info).mockClear()
+    sermonOn(true)
+
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      generation: generation + 1,
+      paragraphs: [],
+    })
+    expect(sermonTimer.elapsed()).toBeLessThan(1000)
+    expect(offers().at(-1)![1]!.detail).toBe("The summary from before the new sermon started.")
+
+    sermonOn(false)
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+  })
+
+  it("carries the sermon on at Sermon on within ten minutes when the mic restarted while it was off", () => {
+    const stop = startSermonLoop()
+    const generation = preachThenOff()
+    useTranscriptStore.setState({ isTranscribing: false })
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    sermonOn(true)
+
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      generation,
+      paragraphs: ["Old point."],
+    })
+    expect(sermonTimer.elapsed()).toBeGreaterThanOrEqual(60_000)
+
+    sermonOn(false)
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+  })
+
   it("keeps the sermon listening began when Sermon goes on with the mic already on", () => {
     const stop = startSermonLoop()
     // Listening by hand with Sermon off begins the sermon. Try again in the

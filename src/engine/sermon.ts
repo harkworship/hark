@@ -523,14 +523,19 @@ export function startSermonLoop(): () => void {
   // Sermon off ends it even when the mic stays on, and Sermon on begins one
   // again, so the ten-minute rule runs from Sermon's own stop.
   let open = false
+  // Sermon off ended it, so a mic start while Sermon is still off does not
+  // carry it on. Sermon on does, after the ten-minute check.
+  let endedBySermon = false
   const begin = () => {
     if (open) return
     open = true
+    endedBySermon = false
     beginSermon()
   }
-  const end = () => {
+  const end = (bySermon: boolean) => {
     if (!open) return
     open = false
+    endedBySermon = bySermon
     endSermon()
   }
   const offTranscript = useTranscriptStore.subscribe((s, prev) => {
@@ -549,10 +554,10 @@ export function startSermonLoop(): () => void {
     }
     if (s.isTranscribing) {
       service = !transcription.testOnly()
-      if (service) begin()
+      if (service && (useSermonSummaryStore.getState().enabled || !endedBySermon)) begin()
     } else if (service) {
       service = false
-      end()
+      end(false)
     }
     sync()
   })
@@ -560,7 +565,7 @@ export function startSermonLoop(): () => void {
     if (s.enabled === prev.enabled) return
     if (service) {
       if (s.enabled) begin()
-      else end()
+      else end(true)
     }
     sync()
   })
