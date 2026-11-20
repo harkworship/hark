@@ -653,6 +653,49 @@ describe("Theme Studio", () => {
     expect(get("status", /All changes saved/)).toBeTruthy()
   })
 
+  it("leaves on Save and leave once the save already out lands, with no second write", async () => {
+    click(get("button", "Text"))
+    click(get("button", "Smaller"))
+    let land: () => void = () => {}
+    disk.save.mockImplementationOnce(() => new Promise<void>((r) => (land = r)))
+    disk.save.mockClear()
+    click(saveButton())
+    await written()
+    click(get("button", "Back"))
+    click(get("button", "Save and leave"))
+    await written()
+    expect(bs().isDesignerOpen).toBe(true)
+    await act(async () => land())
+    await written()
+    expect(bs().isDesignerOpen).toBe(false)
+    expect(disk.save).toHaveBeenCalledTimes(1)
+  })
+
+  it("leaves on Save and leave with a change made while a save is out", async () => {
+    click(get("button", "Text"))
+    click(get("button", "Smaller"))
+    let land: () => void = () => {}
+    disk.save.mockImplementationOnce(() => new Promise<void>((r) => (land = r)))
+    disk.save.mockClear()
+    click(saveButton())
+    await written()
+    // One more change while the write is out.
+    click(get("button", "Smaller"))
+    const size = d().reference.fontSize
+    click(get("button", "Back"))
+    click(get("button", "Save and leave"))
+    await written()
+    // It waits for the write already out rather than start a second one beside it.
+    expect(bs().isDesignerOpen).toBe(true)
+    expect(disk.save).toHaveBeenCalledTimes(1)
+    await act(async () => land())
+    await written()
+    // Then it saves the later change too, and leaves.
+    expect(bs().isDesignerOpen).toBe(false)
+    expect(disk.save).toHaveBeenCalledTimes(2)
+    expect(bs().themes.find((t) => !t.builtin)!.reference.fontSize).toBe(size)
+  })
+
   it("asks before leaving with unsaved changes", () => {
     click(get("button", "Text"))
     click(get("button", "Smaller"))
