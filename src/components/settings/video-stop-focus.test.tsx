@@ -10,7 +10,8 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
-import { readNdiFeeds } from "@/lib/ndi-lifecycle"
+import { applyNdiOutput, readNdiFeeds } from "@/lib/ndi-lifecycle"
+import { useNdiStore } from "@/stores/ndi-store"
 import { VideoSection } from "./video-section"
 
 declare global {
@@ -54,5 +55,43 @@ it("keeps focus on Stop feed when its stop fails and the read-back finds the fee
   expect(stop.isConnected).toBe(true)
   expect(stop.textContent).toBe("Try stopping again")
   expect(document.activeElement).toBe(stop)
+  act(() => root.unmount())
+})
+
+it("moves focus to the stop button when Read again finds the feed still on with its switch off", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  let fails = true
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "get_ndi_status")
+      return fails ? Promise.reject("NDI runtime busy") : Promise.resolve({ active: true })
+    if (cmd === "start_ndi" || cmd === "stop_ndi") return Promise.reject("NDI runtime busy")
+    return Promise.resolve()
+  })
+  const root = createRoot(document.body.appendChild(document.createElement("div")))
+  act(() => root.render(<VideoSection />))
+  // Switching the feed on and then off in Screens fails, and so does each read
+  // after them, so Hark can't tell whether the feed runs.
+  await act(() => {
+    useNdiStore.getState().setOutput("audience", { enabled: true })
+    return applyNdiOutput("audience")
+  })
+  await act(() => {
+    useNdiStore.getState().setOutput("audience", { enabled: false })
+    return applyNdiOutput("audience")
+  })
+  expect(status()).toBe("Video feed may still be on")
+
+  // Read again by keyboard. The read goes through and finds the feed sending.
+  fails = false
+  const read = button("Read again")!
+  read.focus()
+  await act(async () => {
+    read.click()
+    await new Promise((r) => setTimeout(r, 0))
+  })
+  expect(status()).toBe("Video feed is on")
+  // Read again is gone, so focus moves to the stop that stays in the row.
+  expect(read.isConnected).toBe(false)
+  expect(document.activeElement).toBe(button("Try stopping again"))
   act(() => root.unmount())
 })

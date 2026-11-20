@@ -52,9 +52,11 @@ export function VideoSection() {
   const stuck = on && !feed.enabled && !busy
   // A retry's button stays in place while it runs, so focus stays on it.
   // Once the feed is known to be off the button goes, and focus moves on to
-  // Open Screens, unless it was moved somewhere else meanwhile.
+  // Open Screens, unless it was moved somewhere else meanwhile. When a read
+  // finds the feed still on, Read again goes and focus moves to the stop.
   const [retrying, setRetrying] = useState<"stop" | "read" | null>(null)
   const openScreens = useRef<HTMLButtonElement>(null)
+  const stopButton = useRef<HTMLButtonElement>(null)
   const retry = (kind: "stop" | "read", button: HTMLElement) => {
     if (retrying) return
     setRetrying(kind)
@@ -70,7 +72,9 @@ export function VideoSection() {
         active === button ||
         (!button.isConnected &&
           (active === document.body || active?.getAttribute("role") === "dialog"))
-      if (settled && held) openScreens.current?.focus()
+      if (!held) return
+      if (settled) openScreens.current?.focus()
+      else if (!button.isConnected) stopButton.current?.focus()
     })
   }
 
@@ -173,6 +177,7 @@ export function VideoSection() {
             {/* Keyed like the stuck row's stop, so a failed stop keeps focus on it. */}
             <Button
               key="stop"
+              ref={stopButton}
               variant="outline"
               aria-disabled={retrying !== null}
               className="aria-disabled:opacity-40"
@@ -190,6 +195,7 @@ export function VideoSection() {
             </p>
             <Button
               key="stop"
+              ref={stopButton}
               variant="outline"
               aria-disabled={retrying !== null}
               className="aria-disabled:opacity-40"
