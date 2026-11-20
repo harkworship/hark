@@ -761,6 +761,8 @@ describe("Sermon off and on with the mic left on", () => {
     })
     expect(sermonTimer.get().startedAt).not.toBeNull()
     expect(sermonTimer.elapsed()).toBeGreaterThanOrEqual(60_000)
+    // Nothing was said while it was off, so nothing is left out.
+    expect(useSermonSummaryStore.getState().skipped).toEqual([])
 
     sermonOn(false)
     useTranscriptStore.setState({ isTranscribing: false })
@@ -869,6 +871,34 @@ describe("Sermon off and on with the mic left on", () => {
     expect(summaryArgs.at(-1)).toMatchObject({ transcript: "first words\nand the close\namen" })
     finishSummary({ text: "x", paragraphs: ["x"] })
     await tick()
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+  })
+
+  it("counts a Try again after Sermon off as the stop's words, not the announcements after it", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    preachThenOff()
+    sermonOn(true)
+    useTranscriptStore.getState().addSegment({ text: "and the close" } as never)
+    // Sermon off sends the last rewrite, and it fails.
+    sermonOn(false)
+    failSummary(new Error("offline"))
+    await tick()
+    // The announcements, then Try again in the piece.
+    useTranscriptStore.getState().addSegment({ text: "coffee is in the hall today" } as never)
+    const pending = sermon.refresh()
+    finishSummary({ text: "Close.", paragraphs: ["Close."] })
+    await pending
+    expect(summaryArgs.at(-1)).toMatchObject({ transcript: "first words\nand the close" })
+    expect(useSermonSummaryStore.getState().wordCountAtLastRun).toBe(5)
+
+    // Carried on, the sermon has heard those 5 words, so the next rewrite
+    // waits for new ones as it would have without the announcements.
+    sermonOn(true)
+    expect(useSermonSummaryStore.getState().skipped).toEqual([[2, 3]])
+
+    sermonOn(false)
     useTranscriptStore.setState({ isTranscribing: false })
     stop()
   })
