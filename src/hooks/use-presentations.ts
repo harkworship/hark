@@ -260,6 +260,9 @@ function pptxDeck(id: string): Presentation | null {
 }
 
 async function rerenderDeck(id: string): Promise<void> {
+  // The boot cleanup removes the renders its list does not name. That list
+  // was made before this render, so the render waits for it.
+  await afterDeckCleanup()
   if (!pptxDeck(id)) return
   let r: RenderedDeck
   try {

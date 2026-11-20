@@ -1784,6 +1784,40 @@ mod tests {
         assert!(a.iter().all(|r| Path::new(&r.slide_paths[0]).exists()));
     }
 
+    // A named render that never finished does not show the names match
+    // this deck, so the deck keeps every render.
+    #[test]
+    fn the_first_boot_counts_only_a_finished_named_render() {
+        let root = deck();
+        let a = deck_in(&root, "a", 1);
+        let cut = root.join("a").join("r5");
+        std::fs::create_dir(&cut).unwrap();
+        let done = AtomicBool::new(false);
+        let renders = HashMap::from([("a".to_string(), vec!["r5".to_string()])]);
+
+        cleanup_once(&done, Some(vec!["a".to_string()]), Some(renders), || Ok(root.clone())).unwrap();
+
+        assert!(folder(&a[0]).exists());
+        assert!(cut.exists());
+    }
+
+    // Only render folders and frames go. Any other folder stays.
+    #[test]
+    fn the_first_boot_keeps_folders_that_are_not_renders() {
+        let root = deck();
+        let a = deck_in(&root, "a", 2);
+        let other = root.join("a").join("notes");
+        std::fs::create_dir(&other).unwrap();
+        let done = AtomicBool::new(false);
+        let renders = HashMap::from([("a".to_string(), vec![name(&a[0])])]);
+
+        cleanup_once(&done, Some(vec!["a".to_string()]), Some(renders), || Ok(root.clone())).unwrap();
+
+        assert!(folder(&a[0]).exists());
+        assert!(!folder(&a[1]).exists());
+        assert!(other.exists());
+    }
+
     #[test]
     fn a_later_boot_removes_no_render() {
         let root = deck();

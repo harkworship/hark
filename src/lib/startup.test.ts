@@ -427,6 +427,40 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       expect(keepRenders.onair).toEqual(["r12"])
     })
 
+    // The deck's render list and its slides are read on their own, so a
+    // folder only one of them names still stays.
+    it("names the folders of the deck's render list and of its slides", async () => {
+      saved["presentations-library.json"] = {
+        items: [
+          deck({
+            id: "kept",
+            slides: [
+              {
+                id: "s1",
+                background: {
+                  type: "image",
+                  color: "#000000",
+                  image: { src: "/data/pptx/kept/r90/slide002.png" },
+                },
+                elements: [],
+              },
+            ],
+            source: {
+              kind: "pptx",
+              path: "/a.pptx",
+              slidePaths: ["/data/pptx/kept/r100/slide001.png"],
+              renderedAt: 1,
+            },
+          }),
+        ],
+      }
+
+      await start()
+
+      await vi.waitFor(() => expect(cleanups()).toHaveLength(1))
+      expect([...cleanups()[0][1].keepRenders.kept].sort()).toEqual(["r100", "r90"])
+    })
+
     // Rust removes folders only at the first boot of the process. A boot
     // that cannot decide still calls, with null, so a reload that reads the
     // store plugin's copy in memory never decides in its place.

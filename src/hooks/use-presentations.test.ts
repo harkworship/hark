@@ -691,6 +691,36 @@ describe("importing a PowerPoint deck while the boot cleanup runs", () => {
   })
 })
 
+describe("refreshing a PowerPoint deck while the boot cleanup runs", () => {
+  // The cleanup names the renders the saved files show. A render that
+  // finished before it would not be on that list, so the cleanup would
+  // remove the folder the deck now shows.
+  it("renders only after the cleanup finished", async () => {
+    clearStage()
+    seedDeck(frames("r1"))
+    let release = () => {}
+    const calls: string[] = []
+    invokeMock.mockImplementation(async (cmd: string) => {
+      calls.push(cmd)
+      if (cmd === "cleanup_pptx") await new Promise<void>((ok) => (release = ok))
+      return cmd === "rerender_pptx" ? reply(frames("r2")) : undefined
+    })
+    const booted = cleanupRenderedDecks([])
+
+    const refreshing = refreshRenderedDeck("deck")
+    await vi.waitFor(() => expect(calls).toContain("cleanup_pptx"))
+    await settle()
+    expect(calls).not.toContain("rerender_pptx")
+
+    release()
+    await booted
+    await refreshing
+    expect(calls.indexOf("cleanup_pptx")).toBeLessThan(calls.indexOf("rerender_pptx"))
+    const lib = usePresentationStore.getState().items.find((p) => p.id === "deck")!
+    expect(lib.source).toMatchObject({ slidePaths: frames("r2") })
+  })
+})
+
 describe("removing a PowerPoint deck", () => {
   it("saves the library and the schedule without it before its folder is deleted", async () => {
     clearStage()
