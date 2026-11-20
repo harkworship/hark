@@ -45,9 +45,13 @@ export function reachedOut(v: HTMLVideoElement, media: MediaItem): boolean {
   return media.outPoint != null && v.currentTime >= media.outPoint
 }
 
-/** True when the player has nothing left to play: at its real end or its out-point. */
+/**
+ * True when the player has nothing left to play: at its real end or its
+ * out-point. Chrome and WebKitGTK report `ended` false once `loop` is set, even
+ * at the end, so the real end also counts as currentTime reaching duration.
+ */
 export function atEnd(v: HTMLVideoElement, media: MediaItem): boolean {
-  return v.ended || reachedOut(v, media)
+  return v.ended || reachedOut(v, media) || (v.duration > 0 && v.currentTime >= v.duration)
 }
 
 /** What a video element last applied, so only real changes touch it. */

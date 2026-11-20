@@ -18,6 +18,7 @@ import { scheduleActions } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { mountProgramVideo, startProgramVideo } from "./program-video"
 import { getProgress } from "./program-progress"
+import { setMediaState } from "@/test/media-element"
 import type { MediaItem } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
 
@@ -138,7 +139,7 @@ describe("program video", () => {
     useBroadcastStore.setState({ programMedia: clip({ onEnd: "next" }) })
     useBroadcastStore.getState().setProgramMedia({ paused: true })
     // `ended` stays true until the restart's seek lands.
-    Object.defineProperty(el(), "ended", { value: true, configurable: true })
+    setMediaState(el(), { ended: true })
     useBroadcastStore.getState().setProgramMedia({ restartToken: 1, paused: false })
     expect(advance).not.toHaveBeenCalled()
   })
@@ -357,9 +358,25 @@ describe("program video", () => {
     it("plays again when Loop goes on after this copy ended and waits for the output's end", () => {
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "black" }))
       outputStarted()
-      playTo(9)
-      Object.defineProperty(el(), "ended", { value: true, configurable: true })
+      // Browsers report the end as currentTime === duration, and `ended`
+      // turns false once native loop goes on.
+      playTo(10)
+      setMediaState(el(), { ended: true, paused: true })
       el().dispatchEvent(new Event("ended"))
+      play().mockClear()
+      useBroadcastStore.getState().setProgramMedia({ loop: true })
+      expect(el().loop).toBe(true)
+      expect(el().currentTime).toBe(0)
+      expect(play().mock.contexts).toContain(el())
+    })
+
+    it("plays a held last frame of an untrimmed clip again when Loop goes on", () => {
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "hold" }))
+      outputStarted()
+      playTo(10)
+      setMediaState(el(), { ended: true, paused: true })
+      el().dispatchEvent(new Event("ended"))
+      outputEnded()
       play().mockClear()
       useBroadcastStore.getState().setProgramMedia({ loop: true })
       expect(el().currentTime).toBe(0)
@@ -496,7 +513,7 @@ describe("program video", () => {
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 12 }))
       outputStarted()
       playTo(10)
-      Object.defineProperty(el(), "ended", { value: true, configurable: true })
+      setMediaState(el(), { ended: true })
       el().dispatchEvent(new Event("ended"))
       play().mockClear()
       useBroadcastStore.getState().setProgramMedia({ outPoint: undefined })
@@ -613,7 +630,7 @@ describe("program video", () => {
       outputEnded()
       expect(advance).not.toHaveBeenCalled()
       // This copy reached its end too, and play() would start it again.
-      Object.defineProperty(el(), "ended", { value: true, configurable: true })
+      setMediaState(el(), { ended: true })
       play().mockClear()
       useBroadcastStore.getState().setProgramMedia({ paused: false })
       await Promise.resolve()
@@ -645,7 +662,7 @@ describe("program video", () => {
       outputStarted()
       el().dispatchEvent(new Event("ended"))
       useBroadcastStore.getState().setProgramMedia({ paused: true })
-      Object.defineProperty(el(), "ended", { value: true, configurable: true })
+      setMediaState(el(), { ended: true })
       play().mockClear()
       useBroadcastStore.getState().setProgramMedia({ paused: false })
       expect(play()).not.toHaveBeenCalled()

@@ -31,6 +31,7 @@ import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { startProgramVideo } from "@/engine/program-video"
 import { scheduleActions } from "@/stores/schedule-store"
+import { setMediaState } from "@/test/media-element"
 import { LiveOutputView } from "./live-output-view"
 import type { MediaItem } from "@/types"
 
@@ -75,10 +76,7 @@ describe("program video and output player together", () => {
   }
   const enginePlayed = () => play().mock.contexts.includes(engine())
   /** Set what jsdom's media element cannot change by itself. */
-  const set = (v: HTMLVideoElement, state: Record<string, unknown>) => {
-    for (const [key, value] of Object.entries(state))
-      Object.defineProperty(v, key, { value, configurable: true })
-  }
+  const set = setMediaState
 
   beforeEach(async () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -371,6 +369,47 @@ describe("program video and output player together", () => {
     expect(player.currentTime).toBe(2)
     expect(play().mock.contexts).toContain(player)
     expect(engine().currentTime).toBe(2)
+    expect(enginePlayed()).toBe(true)
+  })
+
+  it("loops in the room when Loop goes on at an untrimmed clip's natural end", async () => {
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "hold", inPoint: undefined }))
+    await deliver()
+    const player = output()
+    player.dispatchEvent(new Event("playing"))
+    // Browsers report the end as currentTime === duration, and `ended` turns
+    // false once native loop goes on.
+    for (const v of [player, engine()]) {
+      v.currentTime = 10
+      set(v, { duration: 10, paused: true, ended: true })
+      v.dispatchEvent(new Event("ended"))
+    }
+
+    play().mockClear()
+    useBroadcastStore.getState().setProgramMedia({ loop: true })
+    await deliver()
+    expect(player.loop).toBe(true)
+    expect(player.currentTime).toBe(0)
+    expect(play().mock.contexts).toContain(player)
+    expect(engine().loop).toBe(true)
+    expect(engine().currentTime).toBe(0)
+    expect(enginePlayed()).toBe(true)
+  })
+
+  it("plays the monitor's copy again when Loop goes on while it waits for a lagging output", async () => {
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", inPoint: undefined }))
+    await deliver()
+    output().dispatchEvent(new Event("playing"))
+    // Only the engine's copy has reached the end. The output still plays.
+    engine().currentTime = 10
+    set(engine(), { duration: 10, paused: true, ended: true })
+    engine().dispatchEvent(new Event("ended"))
+
+    play().mockClear()
+    useBroadcastStore.getState().setProgramMedia({ loop: true })
+    await deliver()
+    expect(output().loop).toBe(true)
+    expect(engine().currentTime).toBe(0)
     expect(enginePlayed()).toBe(true)
   })
 

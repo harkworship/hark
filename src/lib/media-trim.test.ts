@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest"
-import { trimStart, nativeLoop, reachedOut, syncVideo } from "@/lib/media-trim"
+import { atEnd, trimStart, nativeLoop, reachedOut, syncVideo } from "@/lib/media-trim"
 import type { MediaItem } from "@/types"
 
 function video(patch: Partial<MediaItem> = {}): MediaItem {
@@ -36,6 +36,17 @@ describe("media-trim", () => {
     expect(reachedOut(fakeEl(5), video({ outPoint: 8 }))).toBe(false)
     expect(reachedOut(fakeEl(8), video({ outPoint: 8 }))).toBe(true)
     expect(reachedOut(fakeEl(9), video({ outPoint: 8 }))).toBe(true)
+  })
+
+  it("atEnd sees the real end while native loop is set", () => {
+    // Chrome and WebKitGTK report `ended` false once `loop` is set.
+    const at = (currentTime: number, duration: number) =>
+      ({ currentTime, duration, ended: false, loop: true }) as HTMLVideoElement
+    expect(atEnd(at(10, 10), video({ loop: true }))).toBe(true)
+    expect(atEnd(at(9.9, 10), video({ loop: true }))).toBe(false)
+    // No metadata yet: duration is NaN, or 0 before a source loads.
+    expect(atEnd(at(0, NaN), video({ loop: true }))).toBe(false)
+    expect(atEnd(at(0, 0), video({ loop: true }))).toBe(false)
   })
 })
 
