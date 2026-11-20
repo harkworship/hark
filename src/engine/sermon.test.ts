@@ -161,7 +161,6 @@ describe("sermon.toggle when the backend refuses its start", () => {
     sermon.toggle()
     await tick()
   })
-
 })
 
 describe("sermon.toggle when another stop comes in while its start is out", () => {
