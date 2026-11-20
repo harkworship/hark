@@ -254,16 +254,27 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   const jumped =
     moved(next.seekToken, media?.seekToken) || moved(next.restartToken, media?.restartToken)
   if (jumped) endedWhilePaused = false
+  // The out-point moved later or went away. A player stopped at the old one
+  // has more to play, so an end from there no longer holds.
+  const extended = (next.outPoint ?? Infinity) > (media?.outPoint ?? Infinity)
   media = next
-  // This copy at its end, waiting for the output's, while the output plays on.
-  const waiting = ending !== null
+  if (extended && !atEnd(v, next)) {
+    endedWhilePaused = false
+    finished = false
+    // This copy stopped at the old out-point to wait for the output's end,
+    // and the output plays on. Play on with it.
+    if (ending !== null) {
+      endEnding()
+      if (!next.paused && hold === null) void v.play().catch(() => {})
+    }
+  }
   if (next.paused || next.loop) endEnding()
   v.loop = nativeLoop(next)
   v.style.objectFit = objectFitOf(next.fit)
   sync(v, next)
-  // Loop went on while the output still plays, so the output will wrap and
-  // never end. Wrap this copy too, so the monitor does not stay frozen.
-  if (waiting && next.loop && !next.paused && hold === null) {
+  // Loop is on while this copy sits at its end. The output's player wraps
+  // from its end too, so wrap this copy and the monitor follows the room.
+  if (next.loop && !next.paused && hold === null && atEnd(v, next)) {
     v.currentTime = trimStart(next)
     void v.play().catch(() => {})
   }

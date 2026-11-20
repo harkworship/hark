@@ -375,16 +375,119 @@ describe("program video", () => {
       expect(play()).not.toHaveBeenCalled()
     })
 
-    it("does not restart a held last frame when Loop goes on", () => {
-      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "hold", outPoint: 5 }))
+    it("plays a held last frame from the trim start when Loop goes on, as the output does", () => {
+      useBroadcastStore
+        .getState()
+        .setProgram(null, clip({ onEnd: "hold", inPoint: 2, outPoint: 5 }))
       outputStarted()
       playTo(5)
       outputEnded()
       play().mockClear()
-      // The room holds its last frame, so the monitor does too.
+      // The output's player wraps from its end, so the monitor does too.
+      useBroadcastStore.getState().setProgramMedia({ loop: true })
+      expect(el().currentTime).toBe(2)
+      expect(play().mock.contexts).toContain(el())
+    })
+
+    it("keeps a held last frame the operator paused when Loop goes on", () => {
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "hold", outPoint: 5 }))
+      outputStarted()
+      playTo(5)
+      outputEnded()
+      useBroadcastStore.getState().setProgramMedia({ paused: true })
+      play().mockClear()
       useBroadcastStore.getState().setProgramMedia({ loop: true })
       expect(el().currentTime).toBe(5)
       expect(play()).not.toHaveBeenCalled()
+    })
+
+    it("does not play ahead of the room when Loop goes on at the out-point during the hold", () => {
+      useBroadcastStore.getState().setPreview(null, clip({ onEnd: "black", outPoint: 5 }))
+      useBroadcastStore.getState().take()
+      // Scrubbed to the out-point before the output's player has started.
+      useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 5 })
+      playTo(5)
+      play().mockClear()
+      useBroadcastStore.getState().setProgramMedia({ loop: true })
+      expect(play()).not.toHaveBeenCalled()
+      expect(el().currentTime).toBe(5)
+    })
+
+    it("plays on when the out-point moves later while it waits for the output's end", () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 5 }))
+      outputStarted()
+      // This copy reaches the out-point while the output's player lags.
+      playTo(5)
+      play().mockClear()
+      useBroadcastStore.getState().setProgramMedia({ outPoint: 20 })
+      expect(play().mock.contexts).toContain(el())
+      // The old fallback would cut the room's clip short.
+      vi.advanceTimersByTime(20_000)
+      expect(advance).not.toHaveBeenCalled()
+      playTo(20, 30)
+      outputEnded()
+      expect(advance).toHaveBeenCalledTimes(1)
+    })
+
+    it("plays on when the trim is cleared while it waits for the output's end", () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore
+        .getState()
+        .setProgram(null, clip({ onEnd: "next", inPoint: 1, outPoint: 5 }))
+      outputStarted()
+      playTo(5)
+      play().mockClear()
+      useBroadcastStore.getState().setProgramMedia({ inPoint: undefined, outPoint: undefined })
+      expect(play().mock.contexts).toContain(el())
+      vi.advanceTimersByTime(20_000)
+      expect(advance).not.toHaveBeenCalled()
+    })
+
+    it("does not end on resume when the out-point moved later during the pause", async () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 5 }))
+      outputStarted()
+      playTo(4.9)
+      // Paused as the output's player reaches the out-point.
+      useBroadcastStore.getState().setProgramMedia({ paused: true })
+      outputEnded()
+      useBroadcastStore.getState().setProgramMedia({ outPoint: 20 })
+      play().mockClear()
+      useBroadcastStore.getState().setProgramMedia({ paused: false })
+      await Promise.resolve()
+      expect(advance).not.toHaveBeenCalled()
+      expect(play().mock.contexts).toContain(el())
+      // The output plays on to the new out-point and ends there.
+      outputEnded()
+      expect(advance).toHaveBeenCalledTimes(1)
+    })
+
+    it("does not end on resume when the trim was cleared during the pause", async () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 5 }))
+      outputStarted()
+      playTo(4.9)
+      useBroadcastStore.getState().setProgramMedia({ paused: true })
+      outputEnded()
+      useBroadcastStore.getState().setProgramMedia({ inPoint: undefined, outPoint: undefined })
+      useBroadcastStore.getState().setProgramMedia({ paused: false })
+      await Promise.resolve()
+      expect(advance).not.toHaveBeenCalled()
+    })
+
+    it("still ends on resume when the out-point moved earlier during the pause", async () => {
+      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 5 }))
+      outputStarted()
+      playTo(4.9)
+      useBroadcastStore.getState().setProgramMedia({ paused: true })
+      outputEnded()
+      // The output's player is past the new out-point, so it has nothing left.
+      useBroadcastStore.getState().setProgramMedia({ outPoint: 4 })
+      useBroadcastStore.getState().setProgramMedia({ paused: false })
+      await Promise.resolve()
+      expect(advance).toHaveBeenCalledTimes(1)
     })
 
     it("stops waiting for the output's end while the operator has it paused", () => {

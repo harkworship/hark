@@ -326,6 +326,9 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
       syncedTake.current = take
       applied.current = null
       v.currentTime = trimStart(media)
+      // `ended` can stay true until the rewind lands, and syncVideo does not
+      // play a player at its end.
+      if (!media.paused) void v.play().catch(() => {})
     }
     const seeked = media.seekToken !== undefined && media.seekToken !== applied.current?.seekToken
     const restarted =
@@ -341,6 +344,13 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
     // `ended` can stay true until that seek lands.
     else if (resumed && !seeked && !restarted && !media.loop && atEnd(v, media))
       tellEnded(media.id, take, rev)
+    // Loop is on and this player stopped at its end, for example it got there
+    // just before the Loop frame did. Wrap it, as the main window's copy does.
+    // A clip the operator paused stays put until Play.
+    else if (media.loop && !media.paused && !resumed && !restarted && atEnd(v, media)) {
+      v.currentTime = trimStart(media)
+      void v.play().catch(() => {})
+    }
   }, [media, take, rev])
 
   // Keep playback inside [inPoint, outPoint] and loop the trimmed segment by hand.

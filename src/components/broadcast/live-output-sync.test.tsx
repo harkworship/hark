@@ -297,12 +297,133 @@ describe("program video and output player together", () => {
     await deliver()
     expect(output()).toBe(player)
     expect(player.currentTime).toBe(2)
+    expect(play().mock.contexts).toContain(player)
     expect(enginePlayed()).toBe(false)
 
-    // No play or playing event comes, but the rewind lands.
+    // No playing event comes, but the rewind lands.
     set(player, { ended: false })
     player.dispatchEvent(new Event("seeked"))
     expect(enginePlayed()).toBe(true)
+  })
+
+  it("plays a retake of a clip the webview paused at its end while `ended` stays true", async () => {
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "hold" }))
+    await deliver()
+    const player = output()
+    player.dispatchEvent(new Event("playing"))
+    // The webview paused the player at its natural end.
+    set(player, { paused: true, ended: true, readyState: 4 })
+
+    useBroadcastStore.getState().clearProgram()
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "hold" }))
+    play().mockClear()
+    await deliver()
+    expect(output()).toBe(player)
+    expect(player.currentTime).toBe(2)
+    // `ended` is still true after the seek, and the player must play anyway.
+    expect(player.ended).toBe(true)
+    expect(play().mock.contexts).toContain(player)
+    set(player, { paused: false, ended: false })
+    player.dispatchEvent(new Event("playing"))
+    expect(enginePlayed()).toBe(true)
+  })
+
+  it("loops in the room when the output reaches its end just before the Loop frame", async () => {
+    const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 9 }))
+    await deliver()
+    const player = output()
+    player.dispatchEvent(new Event("playing"))
+    // The engine's copy reaches the out-point first and waits.
+    engine().currentTime = 9
+    engine().dispatchEvent(new Event("timeupdate"))
+
+    // Loop goes on. The output reaches its out-point and pauses itself
+    // before that frame reaches it, and its end lands after Loop.
+    useBroadcastStore.getState().setProgramMedia({ loop: true })
+    expect(engine().currentTime).toBe(2)
+    set(player, { paused: false })
+    player.currentTime = 9
+    player.dispatchEvent(new Event("timeupdate"))
+    set(player, { paused: true })
+    expect(advance).not.toHaveBeenCalled()
+
+    play().mockClear()
+    await deliver()
+    expect(player.currentTime).toBe(2)
+    expect(play().mock.contexts).toContain(player)
+    expect(useBroadcastStore.getState().programMedia).not.toBeNull()
+  })
+
+  it("loops in the room when Loop goes on at a clip's natural end", async () => {
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "hold" }))
+    await deliver()
+    const player = output()
+    player.dispatchEvent(new Event("playing"))
+    set(player, { paused: true, ended: true })
+    player.dispatchEvent(new Event("ended"))
+    set(engine(), { ended: true })
+    engine().dispatchEvent(new Event("ended"))
+
+    play().mockClear()
+    useBroadcastStore.getState().setProgramMedia({ loop: true })
+    await deliver()
+    expect(player.currentTime).toBe(2)
+    expect(play().mock.contexts).toContain(player)
+    expect(engine().currentTime).toBe(2)
+    expect(enginePlayed()).toBe(true)
+  })
+
+  it("keeps a last frame the operator paused when Loop goes on", async () => {
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "hold", outPoint: 9 }))
+    await deliver()
+    const player = output()
+    player.dispatchEvent(new Event("playing"))
+    set(player, { paused: false })
+    player.currentTime = 9
+    player.dispatchEvent(new Event("timeupdate"))
+    set(player, { paused: true })
+    useBroadcastStore.getState().setProgramMedia({ paused: true })
+    await deliver()
+
+    play().mockClear()
+    useBroadcastStore.getState().setProgramMedia({ loop: true })
+    await deliver()
+    expect(player.currentTime).toBe(9)
+    expect(play()).not.toHaveBeenCalled()
+  })
+
+  it("plays on in both players when the out-point moves later during a pause at the end", async () => {
+    const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 9 }))
+    await deliver()
+    const player = output()
+    player.dispatchEvent(new Event("playing"))
+    engine().currentTime = 8.9
+
+    // Paused as the output reaches its out-point, which it says first.
+    useBroadcastStore.getState().setProgramMedia({ paused: true })
+    set(player, { paused: false })
+    player.currentTime = 9
+    player.dispatchEvent(new Event("timeupdate"))
+    set(player, { paused: true })
+    await deliver()
+
+    // The operator drags the out-point later, then resumes.
+    useBroadcastStore.getState().setProgramMedia({ outPoint: 20 })
+    await deliver()
+    play().mockClear()
+    useBroadcastStore.getState().setProgramMedia({ paused: false })
+    await deliver()
+    expect(advance).not.toHaveBeenCalled()
+    expect(play().mock.contexts).toContain(player)
+    expect(enginePlayed()).toBe(true)
+
+    // The output plays on to the new out-point, and the clip ends there.
+    set(player, { paused: false })
+    player.currentTime = 20
+    player.dispatchEvent(new Event("timeupdate"))
+    expect(advance).toHaveBeenCalledTimes(1)
   })
 
   it("ends the clip when the output shown late reaches the end", async () => {
