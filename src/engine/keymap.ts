@@ -20,8 +20,9 @@ import { island } from "./island"
  * press the button and never Take, but Shift+Enter is always Show. A button
  * that only has focus because it was clicked does not keep the keys, so Space
  * after a click still Takes. A dialog opened from the keyboard gives the keys
- * back to its opener when it closes, or to the control focus lands on if the
- * opener has left the page. Held keys don't repeat Take or Black.
+ * back to its opener when it closes, even after clicks inside it, or to the
+ * control focus lands on if the opener has left the page. Held keys don't
+ * repeat Take or Black.
  */
 /** Widgets that handle their own keys: menus, lists, tabs, sliders and open dialogs. */
 const OWNS_KEYS =
@@ -43,7 +44,8 @@ let tabPending = false
  * Controls on the page, outside widgets that own their keys, that had the keys
  * when something else took focus without Tab or a pointer, as a dialog does
  * when a key opens it. When focus comes back to one, it gets Space and Enter
- * again. A pointer press clears them.
+ * again. A pointer press on the page clears them. A press inside a dialog or
+ * another widget that owns its keys keeps them.
  */
 const keyboardHomes = new Set<Element>()
 /**
@@ -52,6 +54,12 @@ const keyboardHomes = new Set<Element>()
  * its place, as the gear does when Settings closes after its opener went.
  */
 let homeLost = false
+/**
+ * A pointer was pressed and focus has not moved since. Where focus lands next
+ * was the pointer's doing, so it does not get the keys. A press that leaves
+ * focus where it was, on a scrollbar say, takes nothing away.
+ */
+let pointerPending = false
 
 function onFocusIn(e: FocusEvent): void {
   const target = e.target instanceof Element ? e.target : null
@@ -64,9 +72,13 @@ function onFocusIn(e: FocusEvent): void {
   if (tabPending) {
     tabbedTo = target
     if (onPage) homeLost = false
+  } else if (target && target === tabbedTo) {
+    // Focus came back to where it was, as when the window is focused again.
   } else if (target && keyboardHomes.delete(target)) {
     tabbedTo = target
     homeLost = false
+  } else if (pointerPending) {
+    tabbedTo = null
   } else {
     if (tabbedTo && tabbedTo !== target && tabbedTo.isConnected && !tabbedTo.closest(OWNS_KEYS)) {
       keyboardHomes.add(tabbedTo)
@@ -75,11 +87,22 @@ function onFocusIn(e: FocusEvent): void {
     if (onPage) homeLost = false
   }
   tabPending = false
+  pointerPending = false
 }
 
-function onPointerDown(): void {
-  tabbedTo = null
+function onPointerDown(e: PointerEvent): void {
+  const target = e.target instanceof Element ? e.target : null
   tabPending = false
+  pointerPending = true
+  // A press on the control that had the keys takes them from it.
+  if (
+    target &&
+    tabbedTo &&
+    (tabbedTo.contains(target) || target.closest(PRESSABLE)?.contains(tabbedTo))
+  ) {
+    tabbedTo = null
+  }
+  if (target?.closest(OWNS_KEYS)) return
   homeLost = false
   keyboardHomes.clear()
 }
@@ -89,6 +112,7 @@ function onKeyUp(e: KeyboardEvent): void {
 }
 
 function onKeyDown(e: KeyboardEvent): void {
+  pointerPending = false
   if (e.key === "Tab") tabPending = true
   // A focused widget (a menu trigger, say) already acted on this key.
   if (e.defaultPrevented) return
@@ -167,6 +191,7 @@ export function startKeymap(): () => void {
   return () => {
     tabbedTo = null
     tabPending = false
+    pointerPending = false
     homeLost = false
     keyboardHomes.clear()
     window.removeEventListener("pointerdown", onPointerDown, true)

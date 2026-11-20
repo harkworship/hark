@@ -752,136 +752,168 @@ describe("Island", () => {
     expect(island.get().hidesAt).toBe(Date.now() + HEARD_MS)
   })
 
-  it("gives Enter back to Fix mic when Esc closes the Settings it opened from the keyboard", async () => {
-    const stop = startKeymap()
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
-    // Settings measures the window and its meters. jsdom has neither.
-    vi.stubGlobal("matchMedia", () => ({
-      matches: false,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    }))
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    )
-    vi.mocked(invoke).mockImplementation(async (cmd) => (cmd === "get_audio_devices" ? [] : null))
-    const settingsHost = document.body.appendChild(document.createElement("div"))
-    const settingsRoot = createRoot(settingsHost)
-    try {
-      act(() => settingsRoot.render(<SettingsDialog />))
-      act(() =>
-        island.setProblem({
-          title: "Hark can't hear the sermon",
-          detail: "Nothing heard.",
-          action: { label: "Fix mic", run: () => openSettings("audio") },
-        }),
+  it.each([
+    ["", false],
+    [" after a click inside it", true],
+  ])(
+    "gives Enter back to Fix mic when Esc closes the Settings it opened from the keyboard%s",
+    async (_, click) => {
+      const stop = startKeymap()
+      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      // Settings measures the window and its meters. jsdom has neither.
+      vi.stubGlobal("matchMedia", () => ({
+        matches: false,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }))
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
       )
-      const fix = button("Fix mic")!
-      const enter = () => {
-        const e = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
-        document.activeElement!.dispatchEvent(e)
-        return e
-      }
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
-      fix.focus()
-
-      // The webview presses the button for an Enter the keymap lets through.
-      expect(enter().defaultPrevented).toBe(false)
-      await act(async () => fix.click())
-      await flush()
-      const dialog = page().querySelector('[role="dialog"]')!
-      expect(dialog.contains(document.activeElement)).toBe(true)
-
-      await act(async () => {
-        document.activeElement!.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      vi.mocked(invoke).mockImplementation(async (cmd) => (cmd === "get_audio_devices" ? [] : null))
+      const settingsHost = document.body.appendChild(document.createElement("div"))
+      const settingsRoot = createRoot(settingsHost)
+      try {
+        act(() => settingsRoot.render(<SettingsDialog />))
+        act(() =>
+          island.setProblem({
+            title: "Hark can't hear the sermon",
+            detail: "Nothing heard.",
+            action: { label: "Fix mic", run: () => openSettings("audio") },
+          }),
         )
-      })
-      await flush()
-      expect(page().querySelector('[role="dialog"]')).toBeNull()
-      expect(document.activeElement).toBe(button("Fix mic"))
+        const fix = button("Fix mic")!
+        const enter = () => {
+          const e = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+          document.activeElement!.dispatchEvent(e)
+          return e
+        }
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+        fix.focus()
 
-      // Enter presses Fix mic again rather than taking Preview.
-      expect(enter().defaultPrevented).toBe(false)
-      expect(take).not.toHaveBeenCalled()
-    } finally {
-      act(() => settingsRoot.unmount())
-      settingsHost.remove()
-      vi.unstubAllGlobals()
-      stop()
-    }
-  })
+        // The webview presses the button for an Enter the keymap lets through.
+        expect(enter().defaultPrevented).toBe(false)
+        await act(async () => fix.click())
+        await flush()
+        const dialog = page().querySelector('[role="dialog"]')!
+        expect(dialog.contains(document.activeElement)).toBe(true)
+        if (click) {
+          const speech = [...dialog.querySelectorAll<HTMLElement>("button")].find(
+            (b) => b.textContent?.trim() === "Speech Recognition",
+          )!
+          speech.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }))
+          speech.focus()
+          await act(async () => speech.click())
+          await flush()
+        }
 
-  it("gives Enter to the Settings gear when Fix mic left while its Settings was open", async () => {
-    const stop = startKeymap()
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
-    // Settings measures the window and its meters. jsdom has neither.
-    vi.stubGlobal("matchMedia", () => ({
-      matches: false,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    }))
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    )
-    vi.mocked(invoke).mockImplementation(async (cmd) => (cmd === "get_audio_devices" ? [] : null))
-    const settingsHost = document.body.appendChild(document.createElement("div"))
-    const settingsRoot = createRoot(settingsHost)
-    try {
-      act(() => settingsRoot.render(<SettingsDialog />))
-      act(() =>
-        island.setProblem({
-          title: "Hark can't hear the sermon",
-          detail: "Nothing heard.",
-          action: { label: "Fix mic", run: () => openSettings("audio") },
-        }),
+        await act(async () => {
+          document.activeElement!.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+          )
+        })
+        await flush()
+        expect(page().querySelector('[role="dialog"]')).toBeNull()
+        expect(document.activeElement).toBe(button("Fix mic"))
+
+        // Enter presses Fix mic again rather than taking Preview.
+        expect(enter().defaultPrevented).toBe(false)
+        expect(take).not.toHaveBeenCalled()
+      } finally {
+        act(() => settingsRoot.unmount())
+        settingsHost.remove()
+        vi.unstubAllGlobals()
+        stop()
+      }
+    },
+  )
+
+  it.each([
+    ["", false],
+    [" after a click inside Settings", true],
+  ])(
+    "gives Enter to the Settings gear when Fix mic left while its Settings was open%s",
+    async (_, click) => {
+      const stop = startKeymap()
+      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      // Settings measures the window and its meters. jsdom has neither.
+      vi.stubGlobal("matchMedia", () => ({
+        matches: false,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }))
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
       )
-      const fix = button("Fix mic")!
-      const enter = () => {
-        const e = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
-        document.activeElement!.dispatchEvent(e)
-        return e
-      }
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
-      fix.focus()
-      expect(enter().defaultPrevented).toBe(false)
-      await act(async () => fix.click())
-      await flush()
-      expect(page().querySelector('[role="dialog"]')!.contains(document.activeElement)).toBe(true)
-
-      // The mic comes back while Settings is open, so Fix mic leaves the page.
-      act(() => island.fixProblem("Mic is back"))
-      expect(button("Fix mic")).toBeUndefined()
-
-      await act(async () => {
-        document.activeElement!.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      vi.mocked(invoke).mockImplementation(async (cmd) => (cmd === "get_audio_devices" ? [] : null))
+      const settingsHost = document.body.appendChild(document.createElement("div"))
+      const settingsRoot = createRoot(settingsHost)
+      try {
+        act(() => settingsRoot.render(<SettingsDialog />))
+        act(() =>
+          island.setProblem({
+            title: "Hark can't hear the sermon",
+            detail: "Nothing heard.",
+            action: { label: "Fix mic", run: () => openSettings("audio") },
+          }),
         )
-      })
-      await flush()
-      expect(page().querySelector('[role="dialog"]')).toBeNull()
-      expect(document.activeElement).toBe(button("Settings"))
+        const fix = button("Fix mic")!
+        const enter = () => {
+          const e = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+          document.activeElement!.dispatchEvent(e)
+          return e
+        }
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+        fix.focus()
+        expect(enter().defaultPrevented).toBe(false)
+        await act(async () => fix.click())
+        await flush()
+        expect(page().querySelector('[role="dialog"]')!.contains(document.activeElement)).toBe(true)
 
-      // Enter presses the gear the keyboard landed on rather than taking Preview.
-      expect(enter().defaultPrevented).toBe(false)
-      expect(take).not.toHaveBeenCalled()
-    } finally {
-      act(() => settingsRoot.unmount())
-      settingsHost.remove()
-      vi.unstubAllGlobals()
-      stop()
-    }
-  })
+        if (click) {
+          // The operator picks Speech Recognition with the mouse.
+          const speech = [...page().querySelectorAll<HTMLElement>('[role="dialog"] button')].find(
+            (b) => b.textContent?.trim() === "Speech Recognition",
+          )!
+          speech.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }))
+          speech.focus()
+          await act(async () => speech.click())
+          await flush()
+        }
+
+        // The mic comes back while Settings is open, so Fix mic leaves the page.
+        act(() => island.fixProblem("Mic is back"))
+        expect(button("Fix mic")).toBeUndefined()
+
+        await act(async () => {
+          document.activeElement!.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+          )
+        })
+        await flush()
+        expect(page().querySelector('[role="dialog"]')).toBeNull()
+        expect(document.activeElement).toBe(button("Settings"))
+
+        // Enter presses the gear the keyboard landed on rather than taking Preview.
+        expect(enter().defaultPrevented).toBe(false)
+        expect(take).not.toHaveBeenCalled()
+      } finally {
+        act(() => settingsRoot.unmount())
+        settingsHost.remove()
+        vi.unstubAllGlobals()
+        stop()
+      }
+    },
+  )
 
   it("opens a mic problem with its fix, and hides it down to the status row", () => {
     const fix = vi.fn()
