@@ -18,7 +18,6 @@ import {
   LayeredTransition,
   CanvasFrame,
   BackgroundMotionLayer,
-  type Layer,
 } from "@/components/broadcast/transition-compositor"
 import { NdiCanvasCapturer } from "@/lib/ndi-capture"
 import { getNdiStatus, NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "@/lib/ndi-status"
@@ -43,14 +42,26 @@ interface LivePayload {
   cut?: number
 }
 
-/** The keys `LayeredTransition` gets for a payload, as one string. */
-function frameKeys(p: LivePayload | null): string {
-  return JSON.stringify([p?.backgroundKey ?? "__black__", p?.foregroundKey ?? null])
-}
-
 /** The key of the frame's foreground layer, or null when it has none. */
 function foregroundOf(p: LivePayload | null): string | null {
   return p?.foregroundKey != null && renderFrame(p).foreground != null ? p.foregroundKey : null
+}
+
+/**
+ * True when `root` holds the frame for `p` and nothing else: one background
+ * layer with its key, its foreground layer if it has one, and no layer still
+ * going out. This reads what is mounted, so it holds whichever way the
+ * frames before it went.
+ */
+function showsOnly(root: HTMLElement | null, p: LivePayload | null): boolean {
+  if (!root) return false
+  const mounted = [...root.querySelectorAll<HTMLElement>("[data-frame-layer]")].map(
+    (el) => `${el.dataset.frameLayer} ${el.dataset.frameKey}`,
+  )
+  const want = [`background ${p?.backgroundKey ?? "__black__"}`]
+  const fg = foregroundOf(p)
+  if (fg !== null) want.push(`foreground ${fg}`)
+  return mounted.length === want.length && want.every((w) => mounted.includes(w))
 }
 
 /** True when the verse canvas is live. NDI captures nothing else. */
@@ -78,12 +89,7 @@ export function LiveOutputView() {
   const [payload, setPayload] = useState<LivePayload | null>(null)
   /** Bumped by a cut, so the old frame is dropped rather than animated out. */
   const [cuts, setCuts] = useState(0)
-  /**
-   * Which layers still have a frame going out after a push without a cut,
-   * for the mount numbered `cuts`. A cut can keep the frame mounted only when
-   * nothing is going out, or the old frame would still be up when it answers.
-   */
-  const leavingRef = useRef({ cuts: 0, background: false, foreground: false })
+  const rootRef = useRef<HTMLDivElement>(null)
   const payloadRef = useRef<LivePayload | null>(null)
   const ndiCanvasRef = useRef<HTMLCanvasElement>(null)
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map())
@@ -114,31 +120,19 @@ export function LiveOutputView() {
 
   const apply = useCallback(
     (p: LivePayload | null) => {
-      const held = payloadRef.current
       payloadRef.current = p
-      const leaving = leavingRef.current
       const cut = p?.cut
       if (cut !== undefined) {
-        // A cut to the frame already up, with nothing going out, keeps it
-        // mounted, so a video on air plays on rather than restart from its
-        // in-point. Otherwise it mounts the frame alone.
-        const keep = frameKeys(held) === frameKeys(p) && !leaving.background && !leaving.foreground
-        if (!keep) {
-          leavingRef.current = { cuts: leaving.cuts + 1, background: false, foreground: false }
-        }
+        // A cut to the frame already up alone keeps it mounted, so a video on
+        // air plays on rather than restart from its in-point. With anything
+        // else up, or going out, it mounts the frame alone.
+        const keep = showsOnly(rootRef.current, p)
         flushSync(() => {
           setPayload(p)
-          if (!keep) setCuts(leavingRef.current.cuts)
+          if (!keep) setCuts((n) => n + 1)
         })
         void emit(FRAME_APPLIED, cut).catch(() => {})
       } else {
-        if ((held?.backgroundKey ?? "__black__") !== (p?.backgroundKey ?? "__black__")) {
-          leaving.background = true
-        }
-        // A foreground layer that goes away unmounts, and nothing of it is left going out.
-        const from = foregroundOf(held)
-        const to = foregroundOf(p)
-        leaving.foreground = to !== null && (leaving.foreground || (from !== null && from !== to))
         setPayload(p)
       }
       if (p?.theme)
@@ -147,11 +141,6 @@ export function LiveOutputView() {
     },
     [drawNdi],
   )
-
-  /** A layer of the mount numbered `mount` has nothing left going out. */
-  const settled = useCallback((mount: number, layer: Layer) => {
-    if (leavingRef.current.cuts === mount) leavingRef.current[layer] = false
-  }, [])
 
   useEffect(() => {
     const unfollow = followState<LivePayload>("live-output-changed", "get_live_output", apply)
@@ -200,7 +189,10 @@ export function LiveOutputView() {
 
   const frame = renderFrame(payload)
   return (
-    <div style={{ position: "fixed", inset: 0, background: "#000", overflow: "hidden" }}>
+    <div
+      ref={rootRef}
+      style={{ position: "fixed", inset: 0, background: "#000", overflow: "hidden" }}
+    >
       {/* NDI reads this canvas with drawImage, which uses the backing store,
           so opacity 0 still captures. It takes no part in the transition. */}
       <canvas
@@ -223,7 +215,6 @@ export function LiveOutputView() {
         background={frame.background}
         foregroundKey={payload?.foregroundKey ?? null}
         foreground={frame.foreground}
-        onExitComplete={(layer) => settled(cuts, layer)}
       />
     </div>
   )

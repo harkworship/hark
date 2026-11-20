@@ -23,8 +23,8 @@ interface TransitionCompositorProps {
   transition: TransitionSpec
   /** Seconds to delay the enter animation so the background can lead. */
   enterDelaySeconds?: number
-  /** Called once every frame going out has gone. */
-  onExitComplete?: () => void
+  /** The layer this is, set on each frame with its key so the live output can see what is mounted. */
+  layer?: Layer
   children: ReactNode
 }
 
@@ -43,7 +43,7 @@ export function TransitionCompositor({
   contentKey,
   transition,
   enterDelaySeconds = 0,
-  onExitComplete,
+  layer,
   children,
 }: TransitionCompositorProps) {
   const reduce = useReducedMotion()
@@ -65,13 +65,11 @@ export function TransitionCompositor({
   }
 
   return (
-    <AnimatePresence
-      mode={animatePresenceMode(spec)}
-      initial={false}
-      onExitComplete={onExitComplete}
-    >
+    <AnimatePresence mode={animatePresenceMode(spec)} initial={false}>
       <motion.div
         key={contentKey}
+        data-frame-layer={layer}
+        data-frame-key={contentKey}
         variants={variants}
         initial="enter"
         animate="center"
@@ -100,24 +98,17 @@ export function LayeredTransition({
   background,
   foregroundKey,
   foreground,
-  onExitComplete,
 }: {
   transition: TransitionSpec
   backgroundKey: string
   background: ReactNode
   foregroundKey?: string | null
   foreground?: ReactNode
-  /** Called when the frames going out of one layer have all gone. */
-  onExitComplete?: (layer: Layer) => void
 }) {
   const fgDelay = transitionDurationSeconds(transition) * FOREGROUND_DELAY_RATIO
   return (
     <>
-      <TransitionCompositor
-        contentKey={backgroundKey}
-        transition={transition}
-        onExitComplete={() => onExitComplete?.("background")}
-      >
+      <TransitionCompositor contentKey={backgroundKey} transition={transition} layer="background">
         {background}
       </TransitionCompositor>
       {foreground != null && foregroundKey != null && (
@@ -125,7 +116,7 @@ export function LayeredTransition({
           contentKey={foregroundKey}
           transition={transition}
           enterDelaySeconds={fgDelay}
-          onExitComplete={() => onExitComplete?.("foreground")}
+          layer="foreground"
         >
           {foreground}
         </TransitionCompositor>

@@ -256,6 +256,39 @@ describe("a cut while a video is on air", () => {
     expect(emitted).toEqual([{ event: "live-output-applied", payload: 9, images: [] }])
   })
 
+  it("keeps the video when a fade goes back to it before the frame going out has gone", () => {
+    const fade = { ...crossfade, type: "fade" }
+    settle({ media: video("intro"), backgroundKey: "intro", transition: fade })
+    const before = videoEl()
+    // A Take starts the fade out, and the operator goes back inside it.
+    push({ media: video("next"), backgroundKey: "next", transition: fade })
+    push({ media: video("intro"), backgroundKey: "intro", transition: fade })
+    expect(document.querySelectorAll("video")).toHaveLength(1)
+
+    // Hide, then Show, cuts to the same frame.
+    push({ media: video("intro"), backgroundKey: "intro", transition: fade, cut: 23 })
+    expect(videoEl()).toBe(before)
+    expect(emitted).toEqual([{ event: "live-output-applied", payload: 23, images: [] }])
+  })
+
+  it("keeps the video once the verse it replaced has gone, foreground and all", async () => {
+    // Transitions don't run in jsdom unless motion skips them.
+    MotionGlobalConfig.skipAnimations = true
+    try {
+      const verse = { reference: "John 3:16", segments: [{ verse: 16, text: "For God" }] }
+      settle({ verse, backgroundKey: "bg", foregroundKey: "john" })
+      push({ media: video("intro"), backgroundKey: "intro" })
+      await act(() => new Promise((r) => setTimeout(r, 50)))
+      const before = videoEl()
+      expect(before).not.toBeNull()
+
+      push({ media: video("intro"), backgroundKey: "intro", cut: 24 })
+      expect(videoEl()).toBe(before)
+    } finally {
+      MotionGlobalConfig.skipAnimations = false
+    }
+  })
+
   it("replaces the video when the cut brings a different frame", () => {
     push({ media: video("intro"), backgroundKey: "intro" })
     const before = videoEl()
