@@ -681,6 +681,8 @@ describe("Theme Studio", () => {
     expect(tile.className).toMatch(/\bmin-w-0\b/)
     // Your own theme's tile sits in a box with its menu. That box can shrink too.
     expect(tile.parentElement!.className).toMatch(/\bmin-w-0\b/)
+    // There the tile is a plain button in a block, so it must fill the box.
+    expect(tile.className).toMatch(/\bw-full\b/)
   })
 
   describe("play transition", () => {

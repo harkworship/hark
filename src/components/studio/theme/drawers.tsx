@@ -116,6 +116,8 @@ function LookTile({
     [song, look],
   )
   const picked = on || trying
+  // A button sizes to its content unless told otherwise. Inside the box with
+  // the menu it would grow to the whole name, so it fills its column instead.
   const tile = (
     <button
       type="button"
@@ -130,7 +132,7 @@ function LookTile({
       onPointerLeave={() => unhoverLook(look.id)}
       onFocus={() => hoverLook(look)}
       onBlur={() => unhoverLook(look.id)}
-      className="group flex min-w-0 flex-col gap-1.5 rounded-tile text-left outline-none focus-visible:shadow-focus"
+      className="group flex w-full min-w-0 flex-col gap-1.5 rounded-tile text-left outline-none focus-visible:shadow-focus"
     >
       <span className="relative block">
         <span
