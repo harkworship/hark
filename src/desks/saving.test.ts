@@ -34,7 +34,10 @@ const { saved, last, apply, set, save, load, close } = vi.hoisted(() => {
 // desks.json parses, so the check before the store opens passes.
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, a: { key: string; value: unknown; order: number }) =>
-    cmd === "set_saved_value" ? set(a.key, a.value, a.order) : Promise.resolve(),
+    cmd === "set_saved_value"
+      ? set(a.key, a.value, a.order)
+      : // Hark answers with the last number it holds for the key.
+        Promise.resolve(cmd === "saved_order" ? (last.get(a.key) ?? 0) : undefined),
 }))
 vi.mock("@tauri-apps/plugin-store", () => ({
   load: load.mockImplementation(() =>
@@ -313,6 +316,26 @@ describe("saving desks as the window goes", () => {
     next.desks.switchTo("sermon")
     expect(one().activeId).toBe("sermon")
     expect(set).toHaveBeenCalledTimes(1)
+    expect(last.get("saved")).toBeGreaterThan(ahead)
+  })
+
+  it("keeps a change sent as a reloaded page reloads again, when its clock is behind", async () => {
+    expect(await flushDesks()).toBe("saved")
+    stop()
+    const ahead = performance.timeOrigin + performance.now() + 3_600_000
+    last.set("saved", ahead)
+    vi.resetModules()
+    const next = await import("./store")
+    await next.hydrateDesks()
+    stop = next.startDeskSaving()
+
+    // The first set this page sends goes out as it reloads. It has no time
+    // to hear back and send again, so it has to get in the first time.
+    set.mockClear()
+    next.desks.rename("main", "Front")
+    window.dispatchEvent(new Event("beforeunload"))
+    expect(set).toHaveBeenCalledTimes(1)
+    expect(savedNames()).toEqual(["Front", "Worship", "Sermon"])
     expect(last.get("saved")).toBeGreaterThan(ahead)
   })
 

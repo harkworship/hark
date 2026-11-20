@@ -55,6 +55,21 @@ impl SaveOrder {
         last.insert(slot, order);
         order
     }
+
+    /// The order number the key holds, or 0 when nothing was written to it.
+    fn held(&self, name: &str, key: &str) -> f64 {
+        let last = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        last.get(&(name.to_owned(), key.to_owned())).copied().unwrap_or(0.0)
+    }
+}
+
+/// The order number of the last value set to a key since Hark started. A
+/// reloaded page numbers past it, so a set it sends before hearing back from
+/// any other, as one sent while the page reloads, is not dropped when the
+/// clock was set back since the last one.
+#[tauri::command]
+pub fn saved_order(order_state: State<'_, SaveOrder>, name: String, key: String) -> f64 {
+    order_state.held(&name, &key)
 }
 
 /// Set one key in a store the frontend has open, unless a value with a
@@ -214,6 +229,8 @@ mod tests {
         // Numbered past what it heard, the set goes in.
         assert_eq!(set(held + 0.001, "again"), held + 0.001);
         assert_eq!(written, ["old page", "again"]);
+        assert_eq!(order.held("desks.json", "saved"), held + 0.001);
+        assert_eq!(order.held("desks.json", "other"), 0.0);
     }
 
     #[test]

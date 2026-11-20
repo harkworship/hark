@@ -43,6 +43,7 @@ pub fn run() {
             commands::saved_data::check_saved_file,
             commands::saved_data::keep_saved_copy,
             commands::saved_data::set_saved_value,
+            commands::saved_data::saved_order,
             commands::bible::list_translations,
             commands::bible::list_books,
             commands::bible::get_chapter,

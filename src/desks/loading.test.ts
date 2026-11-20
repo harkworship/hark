@@ -48,6 +48,7 @@ vi.mock("@tauri-apps/api/core", () => ({
       entries.set(args.key, args.value)
       return Promise.resolve(args.order)
     }
+    if (cmd === "saved_order") return Promise.resolve(0)
     const text = disk.get(args.name)
     if (cmd === "keep_saved_copy") {
       if (text !== undefined) disk.set(`${args.name}.corrupt`, text)

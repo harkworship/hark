@@ -389,6 +389,11 @@ async function getStore(): Promise<Store> {
     }
     await closing
     tauriStore = await load(FILE, { autoSave: STORE_AUTOSAVE_MS, defaults: {} })
+    // Hark keeps the last save number across reloads. Number past it, so a
+    // set sent before any answer comes back, as one sent while this page
+    // reloads, is not dropped when the clock was set back since that save.
+    const held = await invoke<unknown>("saved_order", { name: FILE, key: KEY }).catch(() => 0)
+    if (typeof held === "number" && held > order) order = held
   }
   return tauriStore
 }
