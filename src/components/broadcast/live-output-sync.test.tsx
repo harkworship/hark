@@ -483,6 +483,30 @@ describe("program video and output player together", () => {
     expect(advance).not.toHaveBeenCalled()
   })
 
+  it("does not end a clip at its end when one frame brings a seek back and Play", async () => {
+    const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+    useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+    await deliver()
+    const player = output()
+    player.dispatchEvent(new Event("playing"))
+    useBroadcastStore.getState().setProgramMedia({ paused: true })
+    await deliver()
+    set(player, { paused: true, ended: true })
+    // A browser's play() clears `paused` at once, while `ended` stays true
+    // until the seek lands.
+    play().mockImplementation(function (this: HTMLMediaElement) {
+      Object.defineProperty(this, "paused", { value: false, configurable: true })
+      return Promise.resolve()
+    })
+
+    // The seek and the Play reach the output in one frame.
+    useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 3 })
+    useBroadcastStore.getState().setProgramMedia({ paused: false })
+    await deliver()
+    expect(player.currentTime).toBe(3)
+    expect(advance).not.toHaveBeenCalled()
+  })
+
   it("drops an end sent before the live clip was taken again in place", async () => {
     const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
     useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 9 }))

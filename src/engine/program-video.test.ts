@@ -366,6 +366,15 @@ describe("program video", () => {
       expect(play().mock.contexts).toContain(el())
     })
 
+    it("does not play a clip paused in the same change that turns Loop on while it waits", () => {
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "black", outPoint: 5 }))
+      outputStarted()
+      playTo(5)
+      play().mockClear()
+      useBroadcastStore.getState().setProgramMedia({ loop: true, paused: true })
+      expect(play()).not.toHaveBeenCalled()
+    })
+
     it("does not restart a held last frame when Loop goes on", () => {
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "hold", outPoint: 5 }))
       outputStarted()
