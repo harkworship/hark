@@ -97,6 +97,29 @@ describe("operator keys", () => {
     expect(take).toHaveBeenCalledTimes(1)
   })
 
+  it("doesn't hand Space on when the tabbed control stays and a clicked one went", () => {
+    const stays = button()
+    tabTo(stays)
+    stays.blur()
+    // A webview that doesn't focus a clicked button: the click leaves tabbedTo on the control that stays.
+    const clicked = button()
+    const to = button()
+    clicked.remove()
+    keepFocus(to, clicked)
+    press(to, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("doesn't hand Space on when no control is named as the one that went", () => {
+    const gone = button()
+    tabTo(gone)
+    gone.remove()
+    const to = button()
+    keepFocus(to, null)
+    press(to, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
   it("takes on Space when a closing dialog puts focus back on the button that opened it", () => {
     const trigger = button()
     trigger.dispatchEvent(new Event("pointerdown", { bubbles: true }))
