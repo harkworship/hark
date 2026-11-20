@@ -726,6 +726,28 @@ describe("mic watch", () => {
     expect(useSermonSummaryStore.getState().enabled).toBe(false)
   })
 
+  it("keeps Sermon on when listening is started by hand while the mic change it joined is stopping", async () => {
+    useSettingsDialogStore.setState({ isOpen: false })
+    cleanups.push(startMicWatch())
+    await transcription.start()
+
+    held.set("stop_transcription", () => {})
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    const micChangeStop = held.get("stop_transcription")!
+    held.delete("stop_transcription")
+    sermon.toggle()
+    // Start pressed in the island while the mic change's stop is out. The
+    // mic change then starts nothing, and the start by hand listens.
+    void transcription.start()
+    micChangeStop()
+    await tick()
+
+    expect(sent("start_transcription")).toHaveLength(2)
+    expect(transcription.listening()).toBe(true)
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    await transcription.stop()
+  })
+
   it("turns Sermon off when a refused mic change start lands after Sermon went off and on again", async () => {
     useSettingsDialogStore.setState({ isOpen: false })
     cleanups.push(startMicWatch())
