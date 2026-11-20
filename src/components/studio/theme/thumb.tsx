@@ -6,11 +6,9 @@ import { useCallback } from "react"
 import type { BroadcastTheme, ThemeTextEffect, VerseRenderData } from "@/types/broadcast"
 import { renderVerse } from "@/lib/verse-renderer"
 import { ensureThemeImages } from "@/lib/theme-images"
+import { tileImages } from "./photo-caches"
 import { drawLinePlate, drawStyledText, effectStyle } from "@/lib/text-effects"
 import { loadThemeFonts, themeFaces } from "@/lib/theme-fonts"
-
-/** Images for every tile, shared so each picture loads once. */
-const tileImages = new Map<string, HTMLImageElement>()
 
 function sizeCanvas(canvas: HTMLCanvasElement, w: number, h: number) {
   const dpr = window.devicePixelRatio || 1

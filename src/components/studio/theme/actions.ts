@@ -32,7 +32,7 @@ import {
   transitionDurationSeconds,
 } from "@/lib/transition"
 import { measureReadability } from "@/lib/readability"
-import { collectThemeImageUrls, ensureThemeImages } from "@/lib/theme-images"
+import { collectThemeImageUrls, dropUnusedImages, ensureThemeImages } from "@/lib/theme-images"
 import { pickThemeBackgroundImage } from "@/lib/theme-designer-files"
 import { songDesignOf, type SongLetterCase } from "@/lib/song-style"
 import { documentColours } from "../colour"
@@ -661,7 +661,12 @@ export function applyBrandKit(): boolean {
 // Readability
 
 /** Images the readability check has loaded, shared across measurements. */
-const readCache = new Map<string, HTMLImageElement>()
+export const readCache = new Map<string, HTMLImageElement>()
+
+/** Forget readability photos that no saved theme uses. */
+export function trimReadCache(themes: readonly BroadcastTheme[]): void {
+  dropUnusedImages(readCache, themes)
+}
 
 /** Measure every sample against the theme on show. */
 export function measureAll(): void {

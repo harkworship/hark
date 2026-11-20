@@ -40,6 +40,7 @@ import { ThemeSidePanel } from "./panels"
 import { ThemeDrawer } from "./drawers"
 import { SAMPLES } from "./samples"
 import { LiveThumb } from "./thumb"
+import { trimCanvasImages } from "./photo-caches"
 import {
   chorusOnShow,
   themeUi,
@@ -55,6 +56,7 @@ import {
   darkenPhoto,
   deleteTheme,
   hasPicture,
+  isDirty,
   leaveLook,
   onStage,
   playTransition,
@@ -67,6 +69,7 @@ import {
   showSlide,
   stepSlide,
   stopPlay,
+  trimReadCache,
   undo,
   unhoverLook,
 } from "./actions"
@@ -824,8 +827,9 @@ function LeaveConfirm() {
     if (saveFirst) {
       // A look on trial is never saved, so end it and save the draft under it.
       leaveLook()
-      // Leave only once the theme is on disk. A failed write keeps the Studio open.
-      void save().then((ok) => ok && go?.())
+      // Leave once the theme is on disk, or when a write already out took it
+      // there. A failed write keeps the draft unsaved and the Studio open.
+      void save().then((ok) => (ok || !isDirty()) && go?.())
       return
     }
     go?.()
@@ -920,6 +924,10 @@ export function ThemeStudio({ kind = "scripture" }: { kind?: ThemeMode }) {
   const leave = () => {
     leaveLook()
     bs().setDesignerOpen(false)
+    // The draft is gone, so photos only it used can go.
+    const { themes } = bs()
+    trimCanvasImages(themes)
+    trimReadCache(themes)
     usePresentationStore.getState().closeThemeDesigner()
   }
   const back = () => askToLeave(leave)

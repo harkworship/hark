@@ -22,6 +22,7 @@ import {
 } from "@/lib/verse-renderer"
 import { focusOf, objectPosition, placePicture } from "@/lib/background-adjust"
 import { ensureThemeImages } from "@/lib/theme-images"
+import { stageImages } from "./photo-caches"
 import { cn } from "@/lib/utils"
 import { ThemeVideoBackground } from "@/components/broadcast/theme-video-background"
 import { BlackFrame, LayeredTransition } from "@/components/broadcast/transition-compositor"
@@ -73,9 +74,6 @@ function roleName(id: string, s: ReturnType<typeof themeUi.get>): string {
 }
 
 type HitId = "verse" | "reference" | "label" | "logo"
-
-/** Images the stage has loaded. */
-const stageImages = new Map<string, HTMLImageElement>()
 
 /** Pick box nodes, placed after each draw. */
 const hits = new Map<string, HTMLElement>()

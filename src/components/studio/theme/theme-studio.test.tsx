@@ -37,7 +37,8 @@ import { filterCss } from "@/lib/element-look"
 import { themeUi, useThemeUi } from "./studio-ui"
 import { SAMPLES } from "./samples"
 import { STOCK_LOOKS } from "./looks"
-import { HOVER_DELAY_MS, playLength } from "./actions"
+import { HOVER_DELAY_MS, playLength, readCache } from "./actions"
+import { stageImages, tileImages } from "./photo-caches"
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
@@ -694,6 +695,76 @@ describe("Theme Studio", () => {
     expect(bs().isDesignerOpen).toBe(false)
     expect(disk.save).toHaveBeenCalledTimes(2)
     expect(bs().themes.find((t) => !t.builtin)!.reference.fontSize).toBe(size)
+  })
+
+  it("leaves on Save and leave when the write already out landed first", async () => {
+    click(get("button", "Text"))
+    click(get("button", "Smaller"))
+    let land: () => void = () => {}
+    disk.save.mockImplementationOnce(() => new Promise<void>((r) => (land = r)))
+    click(saveButton())
+    await written()
+    // Back while the write is out: the draft still counts as unsaved.
+    click(get("button", "Back"))
+    expect(get("alertdialog", /Save changes/)).toBeTruthy()
+    await act(async () => land())
+    await written()
+    disk.save.mockClear()
+    click(get("button", "Save and leave"))
+    await written()
+    expect(bs().isDesignerOpen).toBe(false)
+    expect(disk.save).not.toHaveBeenCalled()
+  })
+
+  it("keeps the Studio open on Save and leave when the write out fails", async () => {
+    click(get("button", "Text"))
+    click(get("button", "Smaller"))
+    let fail: (e: Error) => void = () => {}
+    disk.save.mockImplementationOnce(() => new Promise<void>((_, r) => (fail = r)))
+    click(saveButton())
+    await written()
+    click(get("button", "Back"))
+    await act(async () => fail(new Error("No space left on device")))
+    await written()
+    disk.save.mockImplementationOnce(() => Promise.reject(new Error("No space left on device")))
+    click(get("button", "Save and leave"))
+    await written()
+    expect(bs().isDesignerOpen).toBe(true)
+    expect(get("status", /Not saved/)).toBeTruthy()
+  })
+
+  it("drops photos only the closed draft used, and keeps a saved theme's photo", async () => {
+    const pick = async (url: string) => {
+      picked.image = url
+      const replace = () => all("button", "Replace photo")[0] ?? all("button", "Photo")[0]
+      if (!replace()) click(get("button", "Background"))
+      await act(async () => {
+        replace().click()
+        await Promise.resolve()
+      })
+      await settle()
+    }
+    const OLD = PHOTO
+    const KEPT = PHOTO + "#kept"
+    await pick(KEPT)
+    click(saveButton())
+    await written()
+    // Try a photo, then replace it. Neither is saved.
+    await pick(OLD)
+    expect(stageImages.has(OLD)).toBe(true)
+    expect(readCache.has(OLD)).toBe(true)
+    await pick(PHOTO + "#last")
+    // The tile cache fills as tiles draw. Put the tried photos in it as they would be.
+    for (const url of [OLD, KEPT, PHOTO + "#last"]) tileImages.set(url, new Image())
+    click(get("button", "Back"))
+    click(get("button", "Don't save"))
+    expect(bs().isDesignerOpen).toBe(false)
+    for (const cache of [stageImages, tileImages, readCache]) {
+      expect(cache.has(OLD)).toBe(false)
+      expect(cache.has(PHOTO + "#last")).toBe(false)
+    }
+    expect(stageImages.has(KEPT)).toBe(true)
+    expect(tileImages.has(KEPT)).toBe(true)
   })
 
   it("asks before leaving with unsaved changes", () => {
