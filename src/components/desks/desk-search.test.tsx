@@ -102,13 +102,35 @@ let root: Root
 let host: HTMLElement
 let stop: () => void
 
+/** Counts tests, so a test that ran past its time can tell it was stopped. */
+let test = 0
+/** The async act still open, if any. */
+let openAct = Promise.resolve()
+
+/**
+ * An async act. A test that runs past its timeout keeps running after
+ * Vitest moves on, and its open act would overlap the next test's acts,
+ * which breaks React's act queue for every test after it. So teardown waits
+ * for the open act to close, and the stopped test throws at its next wait.
+ */
+async function during(body: () => Promise<void>) {
+  const mine = test
+  const done = Promise.resolve(act(body))
+  openAct = done.catch(() => {})
+  await done
+  if (mine !== test) throw new Error("Stopped: this test ran past its time")
+}
+
 // Let chapter loads finish, then wait out the frame the panel scrolls and
 // takes focus in. A frame asked for earlier runs before this one, so the
 // wait does not depend on how fast the machine is.
 const settle = async () => {
-  await act(() => new Promise<void>((r) => setTimeout(r, 0)))
-  await act(() => new Promise<void>((r) => requestAnimationFrame(() => r())))
+  await during(() => new Promise<void>((r) => setTimeout(r, 0)))
+  await during(() => new Promise<void>((r) => requestAnimationFrame(() => r())))
 }
+
+/** Wait out a search's debounce. */
+const pause = (ms: number) => during(() => new Promise<void>((r) => setTimeout(r, ms)))
 
 beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -141,7 +163,9 @@ beforeEach(() => {
   root = createRoot(host)
 })
 
-afterEach(() => {
+afterEach(async () => {
+  test++
+  await openAct
   stop()
   act(() => root.unmount())
   document.body.innerHTML = ""
@@ -500,7 +524,7 @@ describe("Search off the desk", () => {
       set.call(field, "amazing")
       field.dispatchEvent(new Event("input", { bubbles: true }))
     })
-    await act(() => new Promise<void>((r) => setTimeout(r, 250)))
+    await pause(250)
     expect(host.textContent).not.toContain("Browse hymn")
 
     goPlain()
@@ -527,7 +551,7 @@ describe("Search off the desk", () => {
     })
     // The desk changes before the search fires.
     goPlain()
-    await act(() => new Promise<void>((r) => setTimeout(r, 250)))
+    await pause(250)
     act(() => desks.switchTo("main"))
     await settle()
 
@@ -541,7 +565,7 @@ describe("Search off the desk", () => {
     act(() => tab("Context search").click())
     const field = host.querySelector<HTMLInputElement>('input[placeholder="Search verse text..."]')!
     const searches = () => calls.filter((c) => c === "semantic_search").length
-    const wait = () => act(() => new Promise<void>((r) => setTimeout(r, 300)))
+    const wait = () => pause(300)
     type(field, "love one another")
     await wait()
     expect(searches()).toBe(1)
@@ -586,6 +610,28 @@ describe("Search off the desk", () => {
     type(quick, "John 3")
     await settle()
     expect(listed()).toBe(20)
+  })
+
+  // Cut off on purpose. It keeps running after Vitest moves on, and then
+  // reaches for the desk while the next test runs.
+  it.fails(
+    "stops a test that runs past its time",
+    async () => {
+      await open()
+      await pause(300)
+      goPlain()
+      await settle()
+    },
+    100,
+  )
+
+  it("is not reached by a test cut off before it", async () => {
+    await open()
+    await pause(400)
+    expect(searchShown()).toBe(true)
+    act(() => tab("Hymns").click())
+    await settle()
+    expect(host.textContent).toContain("Browse hymn")
   })
 
   it("browses again when the Hymns tab opens with an empty field", async () => {
