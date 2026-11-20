@@ -9,7 +9,14 @@ import { effectiveParagraphs } from "@/lib/rich-text"
 import { buildHtml, rgbToHex, serialize } from "@/lib/rich-text-dom"
 import { textEffectStyle } from "@/lib/element-look"
 import { usePresentationStore } from "@/stores/presentation-store"
-import { beforeTyping, currentElements, focusCanvas, liveText, stopEditing } from "./actions"
+import {
+  beforeTyping,
+  currentElements,
+  focusCanvas,
+  liveText,
+  stopEditing,
+  type RunCss,
+} from "./actions"
 import { studioUi } from "./studio-ui"
 
 /**
@@ -51,6 +58,54 @@ function stylesAt(
 }
 
 const isBlock = (n: Node) => n.nodeName === "DIV" || n.nodeName === "P"
+
+type Ends = readonly [Node, number, Node, number]
+const endsOf = (r: Range): Ends => [r.startContainer, r.startOffset, r.endContainer, r.endOffset]
+
+/**
+ * Run `change`, which moves nodes in `box`, then put the selection back.
+ * Moving a node takes any range end inside it out to where the node was.
+ */
+function keepSelection(box: HTMLElement, change: () => void): void {
+  const s = window.getSelection()
+  const r = s && s.rangeCount > 0 ? s.getRangeAt(0) : null
+  const was = r && box.contains(r.startContainer) ? endsOf(r) : null
+  change()
+  if (!s || !was || !box.contains(was[0]) || !box.contains(was[2])) return
+  const back = document.createRange()
+  back.setStart(was[0], was[1])
+  back.setEnd(was[2], was[3])
+  s.removeAllRanges()
+  s.addRange(back)
+}
+
+/** The CSS sizes Chrome's `<font size>` 1 to 7 stand for. */
+const FONT_SIZES = ["x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large"]
+
+/**
+ * Typing over styled text can make Chrome write `<font>` tags. They become
+ * spans, so restyling the box and reading a run's style find them too.
+ */
+function fontsToSpans(box: HTMLElement): void {
+  const fonts = box.querySelectorAll("font")
+  if (fonts.length === 0) return
+  keepSelection(box, () => {
+    for (const font of fonts) {
+      const span = document.createElement("span")
+      // The tag's style wins over its colour, face and size, as in the browser.
+      span.setAttribute("style", font.getAttribute("style") ?? "")
+      const color = font.getAttribute("color")
+      if (color && !span.style.color) span.style.color = color
+      const face = font.getAttribute("face")
+      if (face && !span.style.fontFamily) span.style.fontFamily = face
+      const size = FONT_SIZES[Number(font.getAttribute("size")) - 1]
+      if (size && !span.style.fontSize) span.style.fontSize = size
+      font.before(span)
+      span.append(...font.childNodes)
+      font.remove()
+    }
+  })
+}
 
 /**
  * Give every line of the box a paragraph. A box the browser emptied can hold
@@ -188,6 +243,7 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
       // it takes no undo step.
       let written = node.innerHTML
       const flush = () => {
+        fontsToSpans(node)
         const cur = read()
         if (!cur || node.innerHTML === written) return
         written = node.innerHTML
@@ -248,6 +304,24 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
         s.addRange(saved)
       }
 
+      // The whole box takes a new `prop`, which clears it from every run in
+      // the model. The open box drops it too, so it shows what is saved and
+      // typing does not bring it back.
+      const clear = (prop: RunCss) => {
+        const keep = saved && endsOf(saved)
+        keepSelection(node, () => {
+          for (const span of node.querySelectorAll<HTMLElement>("span[style]")) {
+            span.style[prop] = ""
+            if (!span.getAttribute("style")) span.replaceWith(...span.childNodes)
+          }
+        })
+        if (saved && keep && node.contains(keep[0]) && node.contains(keep[2])) {
+          saved.setStart(keep[0], keep[1])
+          saved.setEnd(keep[2], keep[3])
+        }
+        written = node.innerHTML
+      }
+
       liveText.current = {
         exec: (cmd) => {
           restore()
@@ -260,21 +334,8 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
           restore()
           const s = window.getSelection()
           if (!s || s.rangeCount === 0 || s.isCollapsed) {
-            // The caller changes the whole box, which clears this from every
-            // run in the model. The open box drops it too, so it shows what
-            // is saved and typing does not bring it back. Unwrapping a run
-            // moves the caret out of it, so the caret goes back after.
-            const r = s && s.rangeCount > 0 ? s.getRangeAt(0) : null
-            const caret = r && ([r.startContainer, r.startOffset] as const)
-            for (const span of node.querySelectorAll<HTMLElement>("span[style]")) {
-              span.style[prop] = ""
-              if (!span.getAttribute("style")) span.replaceWith(...span.childNodes)
-            }
-            if (s && caret && node.contains(caret[0])) {
-              s.collapse(...caret)
-              saved = s.getRangeAt(0).cloneRange()
-            }
-            written = node.innerHTML
+            // The caller changes the whole box.
+            clear(prop)
             return false
           }
           const r = s.getRangeAt(0)
@@ -305,6 +366,16 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
                 inner.replaceWith(...inner.childNodes)
               }
               part.insertNode(span)
+              // A run the new span holds all the text of no longer sets this
+              // itself. Kept, a bigger size there would still make the line
+              // taller. One left with no style is unwrapped.
+              for (let up = span.parentElement; up && up !== node && up.nodeName === "SPAN"; ) {
+                if (up.textContent !== span.textContent) break
+                const next = up.parentElement
+                up.style[prop] = ""
+                if (!up.getAttribute("style")) up.replaceWith(...up.childNodes)
+                up = next
+              }
               return span
             })
           // Taking part of a run out leaves an empty copy of it at the edge.
@@ -312,6 +383,9 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
           for (const empty of node.querySelectorAll<HTMLElement>("span")) {
             if (!empty.textContent && !empty.querySelector("br")) empty.remove()
           }
+          // Taking text out also leaves empty text beside the span. Chrome
+          // can turn that into an empty paragraph on the next delete.
+          node.normalize()
           // Only a paragraph break was selected: there is no text to style.
           if (spans.length === 0) return true
           const after = document.createRange()
@@ -323,7 +397,27 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
           flush()
           return true
         },
+        clear,
         focus: restore,
+      }
+
+      // Plain text in place of `r`, through the browser's own insert so it is
+      // an undo step of its own. Where the browser has no insert, by hand.
+      const putPlain = (r: Range, text: string) => {
+        const s = window.getSelection()
+        if (!s) return
+        wrapLoose(node, r)
+        // A new selection ends the typing before, so Ctrl+Z takes back the
+        // text and not that typing.
+        s.removeAllRanges()
+        s.addRange(r)
+        if (!document.execCommand("insertText", false, text.replace(/\r\n?/g, "\n"))) {
+          insertPlain(node, r, text)
+          s.removeAllRanges()
+          s.addRange(r)
+        }
+        remember()
+        flush()
       }
 
       // A paste takes only the plain text, so a web page's fonts, sizes and
@@ -338,11 +432,7 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
         // in, so the selection stays.
         const plain = e.clipboardData.getData("text/plain")
         if (!plain) return
-        insertPlain(node, r, plain)
-        s.removeAllRanges()
-        s.addRange(r)
-        remember()
-        flush()
+        putPlain(r, plain)
       }
 
       // Text dragged in from another app or another part of the window goes
@@ -358,11 +448,7 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
         const r = caretAt(e.clientX, e.clientY)
         const s = window.getSelection()
         if (!plain || !r || !s || !node.contains(r.startContainer)) return
-        insertPlain(node, r, plain)
-        s.removeAllRanges()
-        s.addRange(r)
-        remember()
-        flush()
+        putPlain(r, plain)
       }
 
       // The studio ends the edit when focus lands outside the box and its

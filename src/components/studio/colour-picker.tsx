@@ -163,8 +163,9 @@ function HexField({ value, onCommit }: { value: string; onCommit: (hex: string) 
           setDraft(e.target.value)
         }}
         onBlur={() => {
+          // Leaving the field sends only a colour typed there.
           if (!valid) setDraft(value)
-          else if (valid !== sent.current) onCommit(valid)
+          else if (valid !== sent.current && valid !== normalizeHex(value)) onCommit(valid)
         }}
         onKeyDown={(e) => {
           e.stopPropagation()

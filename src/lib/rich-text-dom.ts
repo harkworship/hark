@@ -60,14 +60,21 @@ function cleanFamily(f: string): string {
   return (f.split(",")[0] ?? "").replace(/['"]/g, "").trim()
 }
 
-/** Build a run from a text node's computed style. Keeps only values that differ from the element. */
-function runFrom(text: string, cs: CSSStyleDeclaration, el: TextElement): TextRun {
+/**
+ * Build a run from a text node's computed style. Keeps only values that differ
+ * from the element. Underline is passed in, as it is not inherited.
+ */
+function runFrom(
+  text: string,
+  cs: CSSStyleDeclaration,
+  underline: boolean,
+  el: TextElement,
+): TextRun {
   const run: TextRun = { text }
   const weight = parseInt(cs.fontWeight, 10) || 400
   if (weight !== el.fontWeight) run.fontWeight = weight
   const italic = cs.fontStyle === "italic" || cs.fontStyle === "oblique"
   if (italic !== el.italic) run.italic = italic
-  const underline = (cs.textDecorationLine || cs.textDecoration || "").includes("underline")
   if (underline !== el.underline) run.underline = underline
   const color = rgbToHex(cs.color)
   if (color && color.toLowerCase() !== el.color.toLowerCase()) run.color = color
@@ -92,17 +99,34 @@ function blockAlign(block: HTMLElement, el: TextElement): TextParagraph["align"]
     : undefined
 }
 
+const underlined = (e: Element) => {
+  const cs = getComputedStyle(e)
+  return (cs.textDecorationLine || cs.textDecoration || "").includes("underline")
+}
+
+/** A paragraph with no text and no line break, which takes no height in the box. */
+const drawsNothing = (block: HTMLElement) => !block.textContent && !block.querySelector("br")
+
 export function serialize(root: HTMLElement, el: TextElement): TextParagraph[] {
   const blocks = Array.from(root.children).filter((c) => c instanceof HTMLElement) as HTMLElement[]
-  const list = blocks.length ? blocks : [root]
+  // A restyle then a delete can leave an empty paragraph the box shows at no
+  // height. Kept, it would draw a blank line once the box is closed.
+  const shown = blocks.filter((b) => !drawsNothing(b))
+  const list = shown.length ? shown : blocks.length ? blocks.slice(0, 1) : [root]
   return list.map((block) => {
     const runs: TextRun[] = []
     const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       const text = n.nodeValue ?? ""
-      if (text.length && n.parentElement) {
-        runs.push(runFrom(text, getComputedStyle(n.parentElement), el))
+      if (!text.length || !n.parentElement) continue
+      // An underline draws under all the text inside it, so any element up
+      // to the box can set it. Weight and slant are inherited already.
+      let underline = false
+      for (let e: Element | null = n.parentElement; e && !underline; e = e.parentElement) {
+        underline = underlined(e)
+        if (e === root) break
       }
+      runs.push(runFrom(text, getComputedStyle(n.parentElement), underline, el))
     }
     return { runs: mergeRuns(runs.length ? runs : [{ text: "" }]), align: blockAlign(block, el) }
   })

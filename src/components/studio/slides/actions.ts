@@ -49,6 +49,9 @@ export function select(ids: string[]) {
   ps().setSelection(withGroups(currentElements(), ids))
 }
 
+/** The run styles the toolbar sets on the open box. */
+export type RunCss = "color" | "fontFamily" | "fontSize" | "letterSpacing"
+
 /**
  * The live text box, while one is being typed in. The toolbar styles the
  * typed selection through it instead of the whole box.
@@ -56,7 +59,9 @@ export function select(ids: string[]) {
 export interface LiveText {
   exec: (cmd: string) => void
   /** Style the typed selection. False when nothing is selected. */
-  style: (prop: "color" | "fontFamily" | "fontSize", value: string) => boolean
+  style: (prop: Exclude<RunCss, "letterSpacing">, value: string) => boolean
+  /** Drop `prop` from every run in the box, as the whole box takes a new one. */
+  clear: (prop: RunCss) => void
   /** Focus the box again with the caret where it was. */
   focus: () => void
 }

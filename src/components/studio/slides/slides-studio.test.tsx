@@ -2005,6 +2005,267 @@ describe("SlidesStudio", () => {
       box.dispatchEvent(typing)
       expect(typing.defaultPrevented).toBe(false)
     })
+
+    /** Select from `a` to `b`, each a text node and offset. */
+    function selectFrom(a: [Node, number], b: [Node, number] = a) {
+      const r = document.createRange()
+      r.setStart(...a)
+      r.setEnd(...b)
+      act(() => {
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(r)
+        document.dispatchEvent(new Event("selectionchange"))
+      })
+    }
+    /** Put `html` in the box as Chrome leaves it after a key, and let the box save it. */
+    function chromeLeaves(box: HTMLElement, html: string) {
+      act(() => {
+        box.innerHTML = html
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+    }
+    const textNodes = (n: Node) => {
+      const out: Text[] = []
+      const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT)
+      for (let t = w.nextNode(); t; t = w.nextNode()) out.push(t as Text)
+      return out
+    }
+
+    describe("underline set around the text", () => {
+      it("keeps the box's underline on text typed in it", () => {
+        act(() => ps().updateElement(text().id, { underline: true }, false))
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        const t = box.querySelector("div")!.firstChild as Text
+        act(() => {
+          t.appendData("!")
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        expect(runs()).toEqual([[{ text: "Grace!" }]])
+      })
+
+      it("keeps a sentence's underline on a word made bigger inside it", () => {
+        const box = openBox([{ runs: [{ text: "Grace to you", underline: true }] }])
+        const t = box.querySelector("span")!.firstChild!
+        selectFrom([t, 6], [t, 8])
+        click(get("button", "Bigger font size"))
+        expect(box.querySelector("span span")).not.toBeNull()
+        expect(runs()).toEqual([
+          [
+            { text: "Grace ", underline: true },
+            { text: "to", underline: true, fontSize: 52 },
+            { text: " you", underline: true },
+          ],
+        ])
+      })
+    })
+
+    describe("a restyle then a delete", () => {
+      it("leaves no empty text beside the restyled part", () => {
+        const box = openBox([{ runs: [{ text: "Grace to" }] }, { runs: [{ text: "you all" }] }])
+        const [a, b] = [...box.children].map((d) => d.firstChild!)
+        selectFrom([a, 3], [b, 7])
+        click(get("button", "Bigger font size"))
+        expect(textNodes(box).map((t) => t.data)).toEqual(["Gra", "ce to", "you all"])
+      })
+
+      it("saves no line for an empty paragraph the open box shows at no height", () => {
+        const box = openBox([{ runs: [{ text: "Grace to" }] }, { runs: [{ text: "you all" }] }])
+        // What Chrome left after Bigger over "ce to / you all", then Backspace.
+        chromeLeaves(box, '<div style="">Gra</div><div style=""></div>')
+        expect(runs()).toEqual([[{ text: "Gra" }]])
+        // An empty paragraph with a line break shows a line, so it stays.
+        chromeLeaves(box, '<div style="">Gra</div><div style=""><br></div>')
+        expect(runs()).toEqual([[{ text: "Gra" }], [{ text: "" }]])
+      })
+    })
+
+    const hex = () => document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!
+
+    describe("leaving the hex field", () => {
+      const tabThrough = () =>
+        act(() => {
+          hex().focus()
+          hex().blur()
+        })
+
+      it("keeps a closed box's red word and takes no undo step", () => {
+        act(() =>
+          ps().updateElement(
+            text().id,
+            {
+              color: "#ffffff",
+              paragraphs: [{ runs: [{ text: "Grace " }, { text: "to", color: "#ff0000" }] }],
+            },
+            false,
+          ),
+        )
+        act(() => ps().setSelection([text().id]))
+        click(get("button", "Text colour"))
+        const steps = ps().past.length
+        tabThrough()
+        expect(runs()).toEqual([[{ text: "Grace " }, { text: "to", color: "#ff0000" }]])
+        expect(ps().past).toHaveLength(steps)
+      })
+
+      it("leaves a typed selection that starts red and goes on white as it was", () => {
+        const box = openBox([{ runs: [{ text: "Grace ", color: "#ff0000" }, { text: "to you" }] }])
+        selectFrom([box.querySelector("span")!.firstChild!, 0], [box.firstChild!.lastChild!, 6])
+        click(get("button", "Text colour"))
+        expect(hex().value).toBe("#FF0000")
+        tabThrough()
+        expect(runs()).toEqual([[{ text: "Grace ", color: "#ff0000" }, { text: "to you" }]])
+        expect(box.querySelectorAll('span[style*="color"]')).toHaveLength(1)
+      })
+
+      it("takes no undo step for a shape's fill", () => {
+        act(() => ps().setSelection([shape().id]))
+        click(get("button", "Fill colour"))
+        const steps = ps().past.length
+        tabThrough()
+        expect(ps().past).toHaveLength(steps)
+      })
+    })
+
+    describe("Chrome's font tags", () => {
+      it("are cleared by a box-wide colour set with the caret", () => {
+        const box = openBox([
+          { runs: [{ text: "Grace", color: "#ff0000" }] },
+          { runs: [{ text: "to you", color: "#ff0000" }] },
+        ])
+        // Typing over both red paragraphs, as Chrome writes it.
+        chromeLeaves(box, '<div style=""><font color="#ff0000">x</font></div>')
+        const x = textNodes(box)[0]
+        selectFrom([x, 1])
+        click(get("button", "Text colour"))
+        act(() => {
+          hex().focus()
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+            hex(),
+            "#00ff00",
+          )
+          hex().dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        key(hex(), "Enter")
+        expect(text().color).toBe("#00ff00")
+        expect(box.querySelectorAll('font, [style*="color"]')).toHaveLength(0)
+        expect(runs()).toEqual([[{ text: "x" }]])
+      })
+
+      it("show their font, and the box's font set with the caret clears it", () => {
+        const box = openBox([
+          { runs: [{ text: "Grace", fontFamily: "Georgia" }] },
+          { runs: [{ text: "to you", fontFamily: "Georgia" }] },
+        ])
+        chromeLeaves(box, '<div style=""><font face="Georgia">xy</font></div>')
+        const x = textNodes(box)[0]
+        selectFrom([x, 0], [x, 2])
+        expect(get("button", /^Font: /).getAttribute("aria-label")).toBe("Font: Georgia")
+        selectFrom([x, 1])
+        click(get("button", /^Font: /))
+        click(get("option", "Arial"))
+        expect(text().fontFamily).toBe("Arial, sans-serif")
+        expect(box.querySelectorAll('font, [style*="font-family"]')).toHaveLength(0)
+      })
+
+      it("keep the caret where it was once they are spans", () => {
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        act(() => {
+          box.innerHTML = '<div><font color="#ff0000" size="7">xy</font></div>'
+        })
+        const x = textNodes(box)[0]
+        selectFrom([x, 1])
+        act(() => void box.dispatchEvent(new Event("input", { bubbles: true })))
+        const span = box.querySelector("span")!
+        expect(span.style.color).toBe("rgb(255, 0, 0)")
+        expect(span.style.fontSize).toBe("xxx-large")
+        const s = window.getSelection()!
+        expect([s.anchorNode, s.anchorOffset]).toEqual([x, 1])
+      })
+    })
+
+    it("leaves one size run on a word stepped up three times and down three", () => {
+      const box = openBox([{ runs: [{ text: "Grace to you" }] }])
+      const t = box.querySelector("div")!.firstChild!
+      selectFrom([t, 6], [t, 8])
+      for (let i = 0; i < 3; i++) click(get("button", "Bigger font size"))
+      expect(box.querySelectorAll("span")).toHaveLength(1)
+      for (let i = 0; i < 3; i++) click(get("button", "Smaller font size"))
+      expect(runs()).toEqual([[{ text: "Grace to you" }]])
+      const sized = [...box.querySelectorAll<HTMLElement>("span")].filter((n) => n.style.fontSize)
+      expect(sized.map((n) => [n.textContent, n.style.fontSize])).toEqual([["to", "48px"]])
+    })
+
+    it("gives the open box's joined text the letter spacing the slider sets", () => {
+      const box = openBox([{ runs: [{ text: "Grace" }] }, { runs: [{ text: "to you" }] }])
+      // Backspace at the start of the second line, as Chrome joins them.
+      chromeLeaves(box, '<div style="">Grace<span style="letter-spacing: 0px;">to you</span></div>')
+      const t = textNodes(box)[1]
+      selectFrom([t, 2])
+      click(get("button", "Paragraph"))
+      key(get("slider", "Letter spacing"), "ArrowRight")
+      expect(text().letterSpacing).toBe(1)
+      expect(box.querySelectorAll('[style*="letter-spacing"]')).toHaveLength(0)
+      // Back in the box, the caret is in the text it was in.
+      act(() => liveText.current!.focus())
+      const s = window.getSelection()!
+      expect([s.anchorNode, s.anchorOffset]).toEqual([t, 2])
+      act(() => void box.dispatchEvent(new Event("input", { bubbles: true })))
+      expect(runs()).toEqual([[{ text: "Graceto you" }]])
+    })
+
+    describe("a paste the browser can put in", () => {
+      // jsdom has no editing, so this stands in for the browser's own insert:
+      // the text goes in at the selection and the box hears an input.
+      let calls: unknown[][] = []
+      let was: typeof document.execCommand
+      beforeEach(() => {
+        calls = []
+        was = document.execCommand
+        document.execCommand = (...args: unknown[]) => {
+          calls.push(args)
+          if (args[0] !== "insertText") return false
+          const r = window.getSelection()!.getRangeAt(0)
+          r.deleteContents()
+          r.insertNode(document.createTextNode(args[2] as string))
+          r.commonAncestorContainer.parentElement
+            ?.closest("[data-studio-text-editor]")
+            ?.dispatchEvent(new Event("input", { bubbles: true }))
+          return true
+        }
+      })
+      afterEach(() => {
+        document.execCommand = was
+      })
+
+      it("goes through the browser's insert, so Ctrl+Z takes back only the paste", () => {
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        const t = box.querySelector("div")!.firstChild!
+        selectFrom([t, 5])
+        paste(box, " Hope\r\nand peace")
+        expect(calls).toEqual([["insertText", false, " Hope\nand peace"]])
+        expect(box.textContent).toBe("Grace Hope\nand peace")
+      })
+
+      it("puts a drop in through the browser's insert too", () => {
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        const t = box.querySelector("div")!.firstChild!
+        const event = new Event("drop", { bubbles: true, cancelable: true })
+        Object.defineProperty(event, "dataTransfer", {
+          value: { getData: (type: string) => (type === "text/plain" ? " Amen" : "") },
+        })
+        Object.defineProperty(document, "caretPositionFromPoint", {
+          configurable: true,
+          value: () => ({ offsetNode: t, offset: 5 }),
+        })
+        try {
+          act(() => void box.dispatchEvent(event))
+        } finally {
+          delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint
+        }
+        expect(calls).toEqual([["insertText", false, " Amen"]])
+        expect(runs()).toEqual([[{ text: "Grace Amen" }]])
+      })
+    })
   })
 
   describe("undo steps", () => {

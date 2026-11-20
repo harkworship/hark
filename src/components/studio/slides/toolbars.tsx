@@ -389,12 +389,13 @@ function ParagraphPopover({ el }: { el: TextElement }) {
         min={-20}
         max={100}
         onStart={sliderStart}
-        onChange={(letterSpacing) =>
+        onChange={(letterSpacing) => {
+          liveText.current?.clear("letterSpacing")
           patchSelected(
             textOnly(() => ({ letterSpacing })),
             false,
           )
-        }
+        }}
       />
       <SliderRow
         label="Line spacing"
