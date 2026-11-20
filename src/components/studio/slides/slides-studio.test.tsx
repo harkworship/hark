@@ -1769,6 +1769,21 @@ describe("SlidesStudio", () => {
       expect(hex.value).toBe("#FF0000")
     })
 
+    it("reads a selection that starts at the end of the run before it from the run it holds", () => {
+      const box = openBox([{ runs: [{ text: "Grace " }, { text: "to", color: "#ff0000" }] }])
+      const r = document.createRange()
+      r.setStart(box.querySelector("div")!.firstChild!, 6)
+      r.setEnd(box.querySelector("span")!.firstChild!, 2)
+      act(() => {
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(r)
+        document.dispatchEvent(new Event("selectionchange"))
+      })
+      click(get("button", "Text colour"))
+      const hex = document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!
+      expect(hex.value).toBe("#FF0000")
+    })
+
     it("keeps a typed selection when Enter in the hex field sends focus back to the box", () => {
       const box = openBox([{ runs: [{ text: "Grace to you" }] }])
       const r = document.createRange()

@@ -29,10 +29,13 @@ function stylesAt(
   }
   if (range.collapsed) return out
   let at: Node | null = range.startContainer
-  if (at.nodeType !== Node.TEXT_NODE) {
-    const walker = document.createTreeWalker(at, NodeFilter.SHOW_TEXT)
+  // A selection can start at the very end of the run before it, and then
+  // the first run it holds text from is the one that counts.
+  const atEnd = at.nodeType === Node.TEXT_NODE && range.startOffset === (at as Text).length
+  if (at.nodeType !== Node.TEXT_NODE || atEnd) {
+    const walker = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT)
     let text = walker.nextNode()
-    while (text && !range.intersectsNode(text)) text = walker.nextNode()
+    while (text && (!range.intersectsNode(text) || (atEnd && text === at))) text = walker.nextNode()
     at = text ?? at
   }
   // The innermost run that sets each one wins.
