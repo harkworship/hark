@@ -370,12 +370,69 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       expect([...cleanups()[0][1].keepIds].sort()).toEqual(["gone", "kept", "onair"])
     })
 
+    // "kept" was refreshed after its last save landed, so its newer render
+    // is in no file. The saved files and the outputs name these folders, and
+    // Rust removes the deck's other renders.
+    it("names the render folders the saved files and the outputs show", async () => {
+      const frame = (path: string) => ({
+        id: path,
+        background: { type: "image", color: "#000000", image: { src: path } },
+        elements: [],
+      })
+      const url = (path: string) => `asset://localhost/${encodeURIComponent(path)}?v=1`
+      saved["presentations-library.json"] = {
+        items: [
+          deck({
+            id: "kept",
+            slides: [frame(url("C:\\data\\pptx\\kept\\r100\\slide001.png"))],
+            source: {
+              kind: "pptx",
+              path: "/a.pptx",
+              slidePaths: ["C:\\data\\pptx\\kept\\r100\\slide001.png"],
+              renderedAt: 1,
+            },
+          }),
+        ],
+      }
+      saved["schedule.json"] = {
+        items: [
+          {
+            ...deck({ slides: [frame(url("/data/pptx/gone/slide001.png"))] }),
+            id: "i1",
+            kind: "presentation",
+            presentationId: "gone",
+          },
+          {
+            ...deck({ slides: [frame(url("/data/pptx/kept/r90/slide001.png"))] }),
+            id: "i2",
+            kind: "presentation",
+            presentationId: "kept",
+          },
+        ],
+      }
+      const src = url("/data/pptx/onair/r12/slide001.png")
+      mockInvoke.mockImplementation((cmd: string) =>
+        Promise.resolve(
+          cmd === "get_live_output" ? { slide: { background: { image: { src } } } } : undefined,
+        ),
+      )
+
+      await start()
+
+      await vi.waitFor(() => expect(cleanups()).toHaveLength(1))
+      const { keepRenders } = cleanups()[0][1]
+      expect(Object.keys(keepRenders).sort()).toEqual(["gone", "kept", "onair"])
+      expect([...keepRenders.kept].sort()).toEqual(["r100", "r90"])
+      expect(keepRenders.gone).toEqual([""])
+      expect(keepRenders.onair).toEqual(["r12"])
+    })
+
     // Rust removes folders only at the first boot of the process. A boot
     // that cannot decide still calls, with null, so a reload that reads the
     // store plugin's copy in memory never decides in its place.
     const keptAll = async () => {
       await vi.waitFor(() => expect(cleanups()).toHaveLength(1))
-      expect(cleanups()[0][1]).toEqual({ keepIds: null })
+      expect(cleanups()[0][1]).toEqual({ keepIds: null, keepRenders: null })
     }
 
     // No library file yet, or one that never saved a list, names no decks,

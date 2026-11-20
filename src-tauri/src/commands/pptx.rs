@@ -394,20 +394,28 @@ static BOOT_CLEANUP: AtomicBool = AtomicBool::new(false);
 
 /// Remove render folders for decks that are no longer in the library. Every
 /// boot calls this. `keep_ids` is the decks to keep, or null when the boot
-/// cannot tell which folders are unused. Only the first call in this process
-/// removes anything. Returns true for that first call: its window read the
-/// saved files from disk, so it knows what they name.
+/// cannot tell which folders are unused. `keep_renders` names, for each kept
+/// deck, the render folders the saved files and the outputs show, as in
+/// `stale_renders`. That deck's other renders go too. Only the first call in
+/// this process removes anything. Returns true for that first call: its
+/// window read the saved files from disk, so it knows what they name.
 #[tauri::command]
-pub fn cleanup_pptx(app: AppHandle, keep_ids: Option<Vec<String>>) -> Result<bool, String> {
-    cleanup_once(&BOOT_CLEANUP, keep_ids, || pptx_root(&app))
+pub fn cleanup_pptx(
+    app: AppHandle,
+    keep_ids: Option<Vec<String>>,
+    keep_renders: Option<HashMap<String, Vec<String>>>,
+) -> Result<bool, String> {
+    cleanup_once(&BOOT_CLEANUP, keep_ids, keep_renders, || pptx_root(&app))
 }
 
 /// Remove the folders in `root` outside `keep_ids`, unless `done` says an
-/// earlier boot already came here. The first call sets `done` even when it
-/// removes nothing. Returns whether this was the first call.
+/// earlier boot already came here. In each kept deck that `keep_renders`
+/// names, remove the renders it does not name. The first call sets `done`
+/// even when it removes nothing. Returns whether this was the first call.
 fn cleanup_once(
     done: &AtomicBool,
     keep_ids: Option<Vec<String>>,
+    keep_renders: Option<HashMap<String, Vec<String>>>,
     root: impl FnOnce() -> Result<PathBuf, String>,
 ) -> Result<bool, String> {
     if done.swap(true, Ordering::SeqCst) {
@@ -427,7 +435,50 @@ fn cleanup_once(
             }
         }
     }
+    for (id, folders) in keep_renders.unwrap_or_default() {
+        let Ok(dir) = deck_dir(&root, &id) else { continue };
+        if !keep.contains(&id) {
+            continue;
+        }
+        with_deck_lock(&id, || {
+            for path in unused_renders(&dir, &folders) {
+                let _ = if path.is_dir() {
+                    std::fs::remove_dir_all(&path)
+                } else {
+                    std::fs::remove_file(&path)
+                };
+            }
+        });
+    }
     Ok(true)
+}
+
+/// The renders in `deck_dir` that `keep` does not name: render folders,
+/// finished or not, and the frames at the top of the folder unless `keep`
+/// holds "". When no render `keep` names is on disk, the names do not match
+/// this deck, so nothing goes.
+fn unused_renders(deck_dir: &Path, keep: &[String]) -> Vec<PathBuf> {
+    let kept = |name: &str| keep.iter().any(|k| k == name);
+    let mut named = false;
+    let mut unused = Vec::new();
+    for e in std::fs::read_dir(deck_dir).into_iter().flatten().flatten() {
+        let path = e.path();
+        let Some(name) = e.file_name().to_str().map(str::to_string) else { continue };
+        if path.is_dir() && render_stamp(&name).is_some() {
+            if kept(&name) {
+                named |= path.join(DONE).exists();
+            } else {
+                unused.push(path);
+            }
+        } else if path.is_file() && path.extension().and_then(|x| x.to_str()) == Some("png") {
+            if kept("") {
+                named = true;
+            } else {
+                unused.push(path);
+            }
+        }
+    }
+    if named { unused } else { Vec::new() }
 }
 
 /// Delete deck `id` in `root` under its lock, so a running render finishes first.
@@ -450,28 +501,60 @@ pub async fn delete_pptx(app: AppHandle, id: String) -> Result<(), String> {
 
 // ── Windows: PowerPoint COM via PowerShell ───────────────────────────────────
 
-/// A PowerShell function both scripts use. It lists each running PowerPoint
-/// as `<id> <start ticks>`, so a reused process id is told apart.
+/// PowerShell functions both scripts use. `Get-PowerPoint` lists each
+/// running PowerPoint as `<id> <start ticks>`, so a reused process id is told
+/// apart. `Get-ComTarget` names the PowerPoint a COM object talks to, from
+/// its window, or '' when that cannot be told. `Test-ComLaunched` says
+/// whether COM started a PowerPoint for an automation client: COM adds
+/// `-Embedding` to its command line, and a PowerPoint the operator opened has
+/// none. `Get-Launched` names the one PowerPoint COM started since `$before`,
+/// or ''. None of this ran on Windows in Hark's tests.
 #[cfg(any(target_os = "windows", test))]
 macro_rules! powerpoint_processes {
     () => {
-        r"
+        r#"
 function Get-PowerPoint {
   foreach ($p in @(Get-Process -Name POWERPNT -ErrorAction SilentlyContinue)) {
     try { '{0} {1}' -f $p.Id, $p.StartTime.Ticks } catch {}
   }
 }
-"
+function Get-ComTarget($app) {
+  try {
+    if (-not ('Hark.Win' -as [type])) {
+      Add-Type -Namespace Hark -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr hWnd, out uint pid);'
+    }
+    $procId = [uint32]0
+    [void][Hark.Win]::GetWindowThreadProcessId([System.IntPtr][long]$app.HWND, [ref]$procId)
+    $p = Get-Process -Id $procId -ErrorAction Stop
+    if ($p.ProcessName -ne 'POWERPNT') { return '' }
+    '{0} {1}' -f $p.Id, $p.StartTime.Ticks
+  } catch { '' }
+}
+function Test-ComLaunched($proc) {
+  try {
+    $id = [int](([string]$proc -split ' ')[0])
+    $line = (Get-CimInstance Win32_Process -Filter "ProcessId = $id" -ErrorAction Stop).CommandLine
+    [bool]($line -match '(?i)[-/]embedding\b')
+  } catch { $false }
+}
+function Get-Launched($before) {
+  $new = @(Get-PowerPoint | Where-Object { $before -notcontains $_ })
+  if ($new.Count -eq 1 -and (Test-ComLaunched $new[0])) { $new[0] } else { '' }
+}
+"#
     };
 }
 
 /// PowerShell script that drives PowerPoint to export every slide to a PNG.
 /// Paths go in through environment variables so quoting and escaping can't
-/// break them. Before it changes PowerPoint it writes what it found to
-/// `export-state.txt`, so `CLEANUP_SCRIPT` can put PowerPoint back when Hark
-/// stops this script part way. `HARK_PPTX_OWNED` names the PowerPoint an
-/// earlier export started and did not quit. The script prints `OWNER <id>
-/// <ticks>` when Hark still owns a PowerPoint after it.
+/// break them. It writes what it found to `export-state.txt` before it
+/// attaches and again before it changes PowerPoint, so `CLEANUP_SCRIPT` can
+/// put PowerPoint back when Hark stops this script part way. The lines are
+/// the alert and macro settings, whether Hark owns the PowerPoint, that
+/// process, and the processes running before the attach.
+/// `HARK_PPTX_OWNED` names the PowerPoint an earlier export started and did
+/// not quit. The script prints `OWNER <id> <ticks>` when Hark still owns a
+/// PowerPoint after it, also when the attach failed.
 #[cfg(any(target_os = "windows", test))]
 const RENDER_SCRIPT: &str = concat!(
     powerpoint_processes!(),
@@ -480,21 +563,33 @@ $ErrorActionPreference = 'Stop'
 $out = $env:HARK_PPTX_OUT
 $state = Join-Path $out 'export-state.txt'
 $before = @(Get-PowerPoint)
+$listed = $before -join ','
+# On record before the attach, so a stop while it hangs can still find a
+# PowerPoint it started.
+Set-Content -LiteralPath $state -Value @('', '', '', '', $listed)
 try {
   $pp = New-Object -ComObject PowerPoint.Application
 } catch {
+  # The attach may have started PowerPoint and then failed. Hark owns that
+  # one, or the earlier one while it still runs.
+  $owner = Get-Launched $before
+  if (-not $owner -and @(Get-PowerPoint) -contains $env:HARK_PPTX_OWNED) { $owner = $env:HARK_PPTX_OWNED }
+  if ($owner) { Write-Output "OWNER $owner" }
+  Remove-Item -LiteralPath $state -ErrorAction SilentlyContinue
   Write-Output 'POWERPOINT_UNAVAILABLE'
   exit 2
 }
 # PowerPoint runs as one process. The one this export got is the process
-# that is new since the line above, or else the only one running. Hark owns
-# it when it is new, or when an earlier export started it and it still runs.
-# When neither is clear, Hark owns nothing.
+# behind its COM object. When that cannot be told, it is the process that is
+# new since the attach, or else the only one running. Hark owns it when COM
+# started it for this attach, or when an earlier export started it and it
+# still runs. When neither is clear, Hark owns nothing.
 $now = @(Get-PowerPoint)
 $new = @($now | Where-Object { $before -notcontains $_ })
-$used = ''
-if ($new.Count -eq 1) { $used = $new[0] } elseif ($new.Count -eq 0 -and $now.Count -eq 1) { $used = $now[0] }
-$started = $used -ne '' -and ($new.Count -eq 1 -or $used -eq $env:HARK_PPTX_OWNED)
+$used = Get-ComTarget $pp
+if (-not $used) { if ($new.Count -eq 1) { $used = $new[0] } elseif ($new.Count -eq 0 -and $now.Count -eq 1) { $used = $now[0] } }
+$launched = $new.Count -eq 1 -and $new[0] -eq $used -and (Test-ComLaunched $used)
+$started = $used -ne '' -and ($launched -or $used -eq $env:HARK_PPTX_OWNED)
 $pres = $null
 $copy = $null
 $alerts = $null
@@ -502,15 +597,16 @@ $security = $null
 $quit = $false
 try {
   # Record it before anything that can hang, so a stop still knows.
-  Set-Content -LiteralPath $state -Value @('', '', "$started", $used)
-  # PowerPoint may stay open for the operator, so put these back after.
-  try { $alerts = $pp.DisplayAlerts } catch {}
-  try { $security = $pp.AutomationSecurity } catch {}
-  $a = if ($null -ne $alerts) { [int]$alerts } else { '' }
-  $s = if ($null -ne $security) { [int]$security } else { '' }
-  Set-Content -LiteralPath $state -Value @("$a", "$s", "$started", $used)
-  try { $pp.DisplayAlerts = 1 } catch {}
-  try { $pp.AutomationSecurity = 3 } catch {}
+  Set-Content -LiteralPath $state -Value @('', '', "$started", $used, $listed)
+  # PowerPoint may stay open for the operator, so put these back after. A
+  # setting changes only once its value is on record. Without them a dialog
+  # can stop the export or the deck's macros can run, so a read or a change
+  # that fails ends the export.
+  $alerts = $pp.DisplayAlerts
+  $security = $pp.AutomationSecurity
+  Set-Content -LiteralPath $state -Value @("$([int]$alerts)", "$([int]$security)", "$started", $used, $listed)
+  $pp.DisplayAlerts = 1
+  $pp.AutomationSecurity = 3
   $in = $env:HARK_PPTX_IN
   $w = [int]$env:HARK_PPTX_WIDTH
   # The operator may have source.pptx open from Edit in PowerPoint. Export
@@ -534,11 +630,11 @@ try {
   if ($copy) { Remove-Item -LiteralPath $copy -ErrorAction SilentlyContinue }
   if ($null -ne $alerts) { try { $pp.DisplayAlerts = $alerts } catch {} }
   if ($null -ne $security) { try { $pp.AutomationSecurity = $security } catch {} }
-  # Quit only a PowerPoint Hark owns, and only while no deck is open in it.
-  # The operator's own PowerPoint stays, even on its start screen.
-  try { if ($started -and $pp.Presentations.Count -eq 0) { $pp.Quit(); $quit = $true } } catch {}
-  # Tell Hark which PowerPoint it owns now: this one if it could not quit
-  # it, or the earlier one while it still runs.
+  # Quit only a PowerPoint Hark owns, while no deck is open in it and it has
+  # no window. The operator's own PowerPoint stays, even on its start screen.
+  try { if ($started -and $pp.Presentations.Count -eq 0 -and $pp.Visible -eq 0) { $pp.Quit(); $quit = $true } } catch {}
+  # Tell Hark which PowerPoint it owns now: this one if it did not quit it,
+  # or the earlier one while it still runs.
   $owner = ''
   if ($started) {
     if (-not $quit) { $owner = $used }
@@ -554,33 +650,50 @@ try {
 /// PowerShell script that puts PowerPoint back after Hark stopped
 /// `RENDER_SCRIPT` before its `finally` ran. It acts only on the PowerPoint
 /// process the export recorded, while that process still runs with the same
-/// start time and no other PowerPoint does. It closes the export copy,
-/// restores the two settings from `export-state.txt`, and quits PowerPoint
-/// when Hark owns it and it has no decks open now. Each step runs on its own,
-/// so one that fails does not skip the others. It prints QUIT, RESTORED,
-/// `PARTIAL <steps>`, GONE, UNKNOWN or UNCHANGED for `cleanup_note`.
+/// start time and no other PowerPoint does, and only when its COM object
+/// reaches that process. It closes the export copy, restores the two settings
+/// from `export-state.txt`, and quits PowerPoint when Hark owns it and it has
+/// no decks open and no window now. Each step runs on its own, so one that
+/// fails does not skip the others. It prints QUIT, RESTORED, `PARTIAL
+/// <steps>`, GONE, STUCK, UNKNOWN or UNCHANGED for `cleanup_note`, and after
+/// that `OWNER <id> <ticks>` when it learnt which PowerPoint Hark owns.
 #[cfg(any(target_os = "windows", test))]
 const CLEANUP_SCRIPT: &str = concat!(
     powerpoint_processes!(),
-    r"
+    r#"
 $ErrorActionPreference = 'Stop'
 $out = $env:HARK_PPTX_OUT
 $statePath = Join-Path $out 'export-state.txt'
-# The export writes this file before it changes PowerPoint.
+# The export writes this file before it attaches.
 if (-not (Test-Path -LiteralPath $statePath)) { Write-Output 'UNCHANGED'; exit 0 }
 $state = @(Get-Content -LiteralPath $statePath)
 $used = [string]$state[3]
-if (-not $used) { Write-Output 'UNKNOWN'; exit 0 }
+if (-not $used) {
+  # The export stopped inside its attach. If that attach started PowerPoint,
+  # Hark owns it. It does not answer, so leave it as it is.
+  $launched = ''
+  if (-not $state[2]) { $launched = Get-Launched @(([string]$state[4]) -split ',' | Where-Object { $_ }) }
+  if ($launched) { Write-Output 'STUCK'; Write-Output "OWNER $launched"; exit 0 }
+  Write-Output 'UNKNOWN'
+  exit 0
+}
 # Attach only while the PowerPoint the export used runs and is the only one,
 # so the attach reaches it. Start none when it has gone.
 $before = @(Get-PowerPoint)
 if ($before -notcontains $used) { Write-Output 'GONE'; exit 0 }
 if ($before.Count -ne 1) { Write-Output 'UNKNOWN'; exit 0 }
 $pp = New-Object -ComObject PowerPoint.Application
-if (@(Get-PowerPoint | Where-Object { $before -notcontains $_ }).Count -gt 0) {
-  # The export's PowerPoint closed just now, and the attach started another.
-  try { if ($pp.Presentations.Count -eq 0) { $pp.Quit() } } catch {}
-  Write-Output 'GONE'
+$target = Get-ComTarget $pp
+$fresh = @(Get-PowerPoint | Where-Object { $before -notcontains $_ })
+if ($target -ne $used -and ($target -or $fresh.Count -gt 0)) {
+  # The attach reached another PowerPoint, or may have. Quit it only when
+  # this attach started it: its COM object reaches a new process that COM
+  # started. Leave every other PowerPoint as it is.
+  $mine = $target -and $fresh -contains $target -and (Test-ComLaunched $target)
+  $quit = $false
+  if ($mine) { try { if ($pp.Presentations.Count -eq 0 -and $pp.Visible -eq 0) { $pp.Quit(); $quit = $true } } catch {} }
+  if (@(Get-PowerPoint) -contains $used) { Write-Output 'UNKNOWN' } else { Write-Output 'GONE' }
+  if ($mine -and -not $quit) { Write-Output "OWNER $target" }
   exit 0
 }
 $failed = @()
@@ -593,14 +706,14 @@ try {
 if ($state[0]) { try { $pp.DisplayAlerts = [int]$state[0] } catch { $failed += 'alerts' } }
 if ($state[1]) { try { $pp.AutomationSecurity = [int]$state[1] } catch { $failed += 'security' } }
 # The third line says whether Hark owns this PowerPoint. Hark never quits
-# a PowerPoint the operator started.
+# a PowerPoint the operator started, or one with a window.
 if ($state[2] -eq 'True') {
   try {
-    if ($pp.Presentations.Count -eq 0) { $pp.Quit(); Write-Output 'QUIT'; exit 0 }
+    if ($pp.Presentations.Count -eq 0 -and $pp.Visible -eq 0) { $pp.Quit(); Write-Output 'QUIT'; exit 0 }
   } catch { $failed += 'quit' }
 }
 if ($failed.Count -gt 0) { Write-Output ('PARTIAL ' + ($failed -join ' ')) } else { Write-Output 'RESTORED' }
-"
+"#
 );
 
 /// A PowerPoint process as the scripts name it, `<id> <start ticks>`.
@@ -633,26 +746,60 @@ impl std::fmt::Display for PowerPointProcess {
 #[cfg(target_os = "windows")]
 static OWNED: Mutex<Option<PowerPointProcess>> = Mutex::new(None);
 
-/// The PowerPoint Hark owns after an export that ran to its end, from the
-/// `OWNER` line it printed.
+/// The PowerPoint a script says Hark owns, from the `OWNER` line it printed.
 #[cfg(any(target_os = "windows", test))]
-fn owner_after_export(stdout: &str) -> Option<PowerPointProcess> {
+fn owner_line(stdout: &str) -> Option<PowerPointProcess> {
     stdout
         .lines()
         .find_map(|l| l.trim().strip_prefix("OWNER ").and_then(PowerPointProcess::parse))
 }
 
+/// The slide count, width and height of a finished export.
+#[cfg(any(target_os = "windows", test))]
+type Exported = (usize, u32, u32);
+
+/// What `RENDER_SCRIPT` printed when it ended by itself: the PowerPoint Hark
+/// owns after it, and the slide count and size or why the export failed. The
+/// owner counts also when PowerPoint was unavailable, since the attach may
+/// have started PowerPoint before it failed.
+#[cfg(any(target_os = "windows", test))]
+fn read_export(
+    stdout: &str,
+    stderr: &str,
+    width: u32,
+) -> (Option<PowerPointProcess>, Result<Exported, String>) {
+    let owner = owner_line(stdout);
+    if stdout.contains(UNAVAILABLE) {
+        return (owner, Err(UNAVAILABLE.to_string()));
+    }
+    let Some(line) = stdout.lines().find(|l| l.trim_start().starts_with("OK ")) else {
+        return (owner, Err(format!("PowerPoint export failed: {}", stderr.trim())));
+    };
+    let mut parts = line.split_whitespace().skip(1);
+    let count = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let w = parts.next().and_then(|s| s.parse().ok()).unwrap_or(width);
+    let h = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    if count == 0 {
+        return (owner, Err("PowerPoint exported no slides".to_string()));
+    }
+    (owner, Ok((count, w, h)))
+}
+
 /// The PowerPoint Hark owns after it stopped an export. `owned` is the one it
 /// owned before, `record` the export's `export-state.txt` if it wrote one, and
-/// `cleanup` what `CLEANUP_SCRIPT` printed. A PowerPoint the export owned
-/// stays owned unless the cleanup quit it or found it gone, so a later export
-/// can quit it.
+/// `cleanup` what `CLEANUP_SCRIPT` printed. An `OWNER` line from the cleanup
+/// names a PowerPoint the attach started. Otherwise a PowerPoint the export
+/// owned stays owned unless the cleanup quit it or found it gone, so a later
+/// export can quit it.
 #[cfg(any(target_os = "windows", test))]
 fn owner_after_stop(
     owned: Option<PowerPointProcess>,
     record: Option<&str>,
     cleanup: &str,
 ) -> Option<PowerPointProcess> {
+    if let Some(owner) = owner_line(cleanup) {
+        return Some(owner);
+    }
     let lines: Vec<&str> = record.map(|r| r.lines().map(str::trim).collect()).unwrap_or_default();
     let used = lines.get(3).and_then(|l| PowerPointProcess::parse(l));
     let (Some(used), Some(&"True")) = (used, lines.get(2)) else {
@@ -704,6 +851,7 @@ fn cleanup_note(stdout: &str) -> String {
             format!("Hark stopped the export but could not {steps}. {CLOSE_IT}")
         }
         "GONE" => "Hark stopped the export. PowerPoint is no longer running.".to_string(),
+        "STUCK" => format!("Hark stopped the export. PowerPoint started but did not answer, so Hark left it as it is. {CLOSE_IT}"),
         "UNKNOWN" => {
             format!("Hark stopped the export but could not tell which PowerPoint it used, so it left PowerPoint as it is. {CLOSE_IT}")
         }
@@ -790,25 +938,10 @@ fn export_slides(source: &Path, out_dir: &Path, width: u32) -> Result<(usize, u3
     let output = output_within(command, EXPORT_LIMIT, || restore_after_timeout(out_dir, owned))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    if stdout.contains(UNAVAILABLE) {
-        return Err(UNAVAILABLE.to_string());
-    }
-    *OWNED.lock().unwrap_or_else(PoisonError::into_inner) = owner_after_export(&stdout);
-    let line = stdout
-        .lines()
-        .find(|l| l.trim_start().starts_with("OK "))
-        .ok_or_else(|| {
-            let err = String::from_utf8_lossy(&output.stderr);
-            format!("PowerPoint export failed: {}", err.trim())
-        })?;
-    let mut parts = line.split_whitespace().skip(1);
-    let count = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-    let w = parts.next().and_then(|s| s.parse().ok()).unwrap_or(width);
-    let h = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-    if count == 0 {
-        return Err("PowerPoint exported no slides".to_string());
-    }
-    Ok((count, w, h))
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let (owner, exported) = read_export(&stdout, &stderr, width);
+    *OWNED.lock().unwrap_or_else(PoisonError::into_inner) = owner;
+    exported
 }
 
 /// A script for -EncodedCommand, which takes it as UTF-16LE in base64, so
@@ -1279,39 +1412,173 @@ mod tests {
         // after it attaches, by id and start time.
         assert!(s.contains("'{0} {1}' -f $p.Id, $p.StartTime.Ticks"));
         let before = at(s, "$before = @(Get-PowerPoint)");
-        let attach = at(s, "New-Object -ComObject PowerPoint.Application");
+        let attach = at(s, "$pp = New-Object -ComObject PowerPoint.Application");
         let after = at(s, "$now = @(Get-PowerPoint)");
         assert!(before < attach && attach < after);
         assert!(s.contains("$new = @($now | Where-Object { $before -notcontains $_ })"));
+        // Hark owns it when it is new and COM started it, or an earlier export did.
         assert!(s.contains(
-            "if ($new.Count -eq 1) { $used = $new[0] } elseif ($new.Count -eq 0 -and $now.Count -eq 1) { $used = $now[0] }"
-        ));
-        // Hark owns it when it is new, or when an earlier export started it.
-        assert!(s.contains(
-            "$started = $used -ne '' -and ($new.Count -eq 1 -or $used -eq $env:HARK_PPTX_OWNED)"
+            "$started = $used -ne '' -and ($launched -or $used -eq $env:HARK_PPTX_OWNED)"
         ));
         // A process seen before the attach no longer counts as the operator's.
         assert!(!s.contains("-not (Get-Process"));
         // The owner is on record before the first call that can hang.
-        let first = at(s, r#"Set-Content -LiteralPath $state -Value @('', '', "$started", $used)"#);
+        let first = at(s, r#"Set-Content -LiteralPath $state -Value @('', '', "$started", $used, $listed)"#);
         assert!(after < first && first < at(s, "$alerts = $pp.DisplayAlerts"));
         // It runs inside the try, so a failed write still quits what Hark started.
         assert!(at(s, "try {\n  # Record it") < first);
-        let write = at(s, r#"Set-Content -LiteralPath $state -Value @("$a", "$s", "$started", $used)"#);
+        let write = at(
+            s,
+            r#"Set-Content -LiteralPath $state -Value @("$([int]$alerts)", "$([int]$security)", "$started", $used, $listed)"#,
+        );
         assert!(at(s, "$alerts = $pp.DisplayAlerts") < write);
         assert!(at(s, "$security = $pp.AutomationSecurity") < write);
         assert!(write < at(s, "$pp.DisplayAlerts = 1"));
         assert!(write < at(s, "$pp.AutomationSecurity = 3"));
         assert!(write < at(s, "Presentations.Open("));
         // A finished export quits only a PowerPoint Hark owns, if empty.
-        assert!(s.contains("if ($started -and $pp.Presentations.Count -eq 0) { $pp.Quit(); $quit = $true }"));
+        assert!(s.contains("if ($started -and $pp.Presentations.Count -eq 0 -and $pp.Visible -eq 0) { $pp.Quit(); $quit = $true }"));
         assert_eq!(s.matches("$pp.Quit()").count(), 1);
         // It tells Rust what Hark owns after it.
         assert!(s.contains("if (-not $quit) { $owner = $used }"));
         assert!(s.contains("} elseif (@(Get-PowerPoint) -contains $env:HARK_PPTX_OWNED) {"));
         assert!(s.contains(r#"if ($owner) { Write-Output "OWNER $owner" }"#));
         // A finished export removes the record in its finally.
-        assert!(at(s, "} finally {") < at(s, "Remove-Item -LiteralPath $state"));
+        assert!(at(s, "} finally {") < s.rfind("Remove-Item -LiteralPath $state").unwrap());
+    }
+
+    // Fable 1, Sol 3: New-Object starts PowerPoint, then throws or hangs.
+    #[test]
+    fn the_export_records_the_processes_before_its_attach() {
+        let s = RENDER_SCRIPT;
+        let attach = at(s, "$pp = New-Object -ComObject PowerPoint.Application");
+        // On record before the attach, outside the try a stop never reaches.
+        let early = at(s, "Set-Content -LiteralPath $state -Value @('', '', '', '', $listed)");
+        assert!(at(s, "$listed = $before -join ','") < early && early < attach);
+        // A failed attach names a PowerPoint it started, so Hark owns it.
+        let caught = at(s, "} catch {\n  # The attach may have started PowerPoint");
+        let unavailable = at(s, "Write-Output 'POWERPOINT_UNAVAILABLE'");
+        assert!(attach < caught && caught < unavailable);
+        let launched = at(s, "$owner = Get-Launched $before");
+        let owner = at(s, r#"if ($owner) { Write-Output "OWNER $owner" }"#);
+        assert!(caught < launched && launched < owner && owner < unavailable);
+        // Or the earlier one, which Hark still owns while it runs.
+        let earlier = "if (-not $owner -and @(Get-PowerPoint) -contains $env:HARK_PPTX_OWNED) { $owner = $env:HARK_PPTX_OWNED }";
+        assert!(launched < at(s, earlier) && at(s, earlier) < owner);
+        // Only one new process that COM started counts.
+        assert!(s.contains("if ($new.Count -eq 1 -and (Test-ComLaunched $new[0])) { $new[0] } else { '' }"));
+    }
+
+    #[test]
+    fn a_stop_inside_the_attach_owns_the_powerpoint_it_started() {
+        let s = CLEANUP_SCRIPT;
+        let none = at(s, "if (-not $used) {");
+        // Only a record from before the attach returned, and only the one
+        // new process COM started since the processes it lists.
+        let launched = at(
+            s,
+            "if (-not $state[2]) { $launched = Get-Launched @(([string]$state[4]) -split ',' | Where-Object { $_ }) }",
+        );
+        let stuck = at(s, r#"if ($launched) { Write-Output 'STUCK'; Write-Output "OWNER $launched"; exit 0 }"#);
+        assert!(none < launched && launched < stuck && stuck < at(s, "New-Object -ComObject"));
+
+        // Rust then owns it, so a later export that reaches it quits it.
+        let record = format!("\r\n\r\n\r\n\r\n{OLD}\r\n");
+        let out = format!("STUCK\r\nOWNER {NEW}\r\n");
+        assert_eq!(owner_after_stop(None, Some(&record), &out), Some(NEW));
+        assert!(cleanup_note(&out).contains("did not answer"));
+        assert!(cleanup_note(&out).contains("Task Manager"));
+        // Nothing new is known without an OWNER line.
+        assert_eq!(owner_after_stop(Some(OLD), Some(&record), "UNKNOWN"), Some(OLD));
+    }
+
+    #[test]
+    fn a_failed_attach_still_says_which_powerpoint_hark_owns() {
+        let out = format!("OWNER {NEW}\r\nPOWERPOINT_UNAVAILABLE\r\n");
+        let (owner, exported) = read_export(&out, "", 1920);
+        assert_eq!(owner, Some(NEW));
+        assert_eq!(exported.err().as_deref(), Some(UNAVAILABLE));
+        // A finished export reads as before.
+        let (owner, exported) = read_export(&format!("OK 3 1920 1080\r\nOWNER {OLD}\r\n"), "", 1920);
+        assert_eq!(owner, Some(OLD));
+        assert_eq!(exported, Ok((3, 1920, 1080)));
+        let (owner, exported) = read_export("", "boom", 1920);
+        assert_eq!(owner, None);
+        assert_eq!(exported.err().as_deref(), Some("PowerPoint export failed: boom"));
+    }
+
+    // Fable 2, Sol 1: a PowerPoint that appears at the same time is not proof.
+    #[test]
+    fn hark_owns_only_the_powerpoint_its_com_object_reaches_and_com_started() {
+        let s = RENDER_SCRIPT;
+        // The process behind the COM object comes from its window.
+        assert!(s.contains("[Hark.Win]::GetWindowThreadProcessId([System.IntPtr][long]$app.HWND, [ref]$procId)"));
+        assert!(s.contains("if ($p.ProcessName -ne 'POWERPNT') { return '' }"));
+        // COM adds -Embedding when it starts PowerPoint. The operator's has none.
+        assert!(s.contains("[bool]($line -match '(?i)[-/]embedding\\b')"));
+        let target = at(s, "$used = Get-ComTarget $pp");
+        let fallback = at(
+            s,
+            "if (-not $used) { if ($new.Count -eq 1) { $used = $new[0] } elseif ($new.Count -eq 0 -and $now.Count -eq 1) { $used = $now[0] } }",
+        );
+        let launched = at(s, "$launched = $new.Count -eq 1 -and $new[0] -eq $used -and (Test-ComLaunched $used)");
+        assert!(target < fallback && fallback < launched && launched < at(s, "$started = "));
+        // A PowerPoint with a window is the operator's, so it never quits.
+        assert_eq!(s.matches("$pp.Quit()").count(), s.matches("$pp.Visible -eq 0) { $pp.Quit()").count());
+    }
+
+    #[test]
+    fn the_cleanup_quits_only_a_powerpoint_its_own_attach_started() {
+        let s = CLEANUP_SCRIPT;
+        let attach = at(s, "$pp = New-Object -ComObject PowerPoint.Application");
+        let target = at(s, "$target = Get-ComTarget $pp");
+        let other = at(s, "if ($target -ne $used -and ($target -or $fresh.Count -gt 0)) {");
+        assert!(attach < target && target < other && other < at(s, "$failed = @()"));
+        // It quits that PowerPoint only when COM started it as a new process.
+        let mine = at(s, "$mine = $target -and $fresh -contains $target -and (Test-ComLaunched $target)");
+        let quit = at(
+            s,
+            "if ($mine) { try { if ($pp.Presentations.Count -eq 0 -and $pp.Visible -eq 0) { $pp.Quit(); $quit = $true } } catch {} }",
+        );
+        assert!(other < mine && mine < quit);
+        // The operator's PowerPoint still runs, so it says it left it.
+        assert!(s.contains("if (@(Get-PowerPoint) -contains $used) { Write-Output 'UNKNOWN' } else { Write-Output 'GONE' }"));
+        assert!(s.contains(r#"if ($mine -and -not $quit) { Write-Output "OWNER $target" }"#));
+        // Every quit needs no deck and no window.
+        assert_eq!(s.matches("$pp.Quit()").count(), s.matches("$pp.Visible -eq 0) { $pp.Quit()").count());
+        assert_eq!(s.matches("$pp.Quit()").count(), 2);
+
+        // The export used the operator's PowerPoint, which still runs.
+        let theirs = format!("1\r\n1\r\nFalse\r\n{OLD}\r\n\r\n");
+        assert_eq!(owner_after_stop(None, Some(&theirs), "UNKNOWN"), None);
+        assert!(cleanup_note("UNKNOWN").contains("left PowerPoint as it is"));
+    }
+
+    // Sol 2: a setting that could not be read is never changed.
+    #[test]
+    fn the_export_changes_no_setting_it_could_not_record() {
+        let s = RENDER_SCRIPT;
+        // A failed read or change ends the export inside the try.
+        for line in [
+            "  $alerts = $pp.DisplayAlerts\n",
+            "  $security = $pp.AutomationSecurity\n",
+            "  $pp.DisplayAlerts = 1\n",
+            "  $pp.AutomationSecurity = 3\n",
+        ] {
+            assert!(s.contains(line), "{line}");
+        }
+        for swallowed in [
+            "try { $alerts = $pp.DisplayAlerts } catch {}",
+            "try { $security = $pp.AutomationSecurity } catch {}",
+            "try { $pp.DisplayAlerts = 1 } catch {}",
+            "try { $pp.AutomationSecurity = 3 } catch {}",
+        ] {
+            assert!(!s.contains(swallowed), "{swallowed}");
+        }
+        assert!(at(s, "$security = $pp.AutomationSecurity") < at(s, "$pp.DisplayAlerts = 1"));
+        // The finally puts back only what was read.
+        assert!(s.contains("if ($null -ne $alerts) { try { $pp.DisplayAlerts = $alerts } catch {} }"));
+        assert!(s.contains("if ($null -ne $security) { try { $pp.AutomationSecurity = $security } catch {} }"));
     }
 
     #[test]
@@ -1322,13 +1589,10 @@ mod tests {
         // It attaches only while that process, with its start time, is the
         // only PowerPoint running. It never starts one to clean up.
         let attach = at(s, "New-Object -ComObject");
-        assert!(at(s, "if (-not $used) { Write-Output 'UNKNOWN'; exit 0 }") < attach);
+        assert!(at(s, "if (-not $used) {\n") < attach);
         assert!(at(s, "if ($before -notcontains $used) { Write-Output 'GONE'; exit 0 }") < attach);
         assert!(at(s, "if ($before.Count -ne 1) { Write-Output 'UNKNOWN'; exit 0 }") < attach);
-        // If the attach started a new PowerPoint after all, it quits that one.
-        let fresh = at(s, "Where-Object { $before -notcontains $_ }).Count -gt 0");
-        assert!(attach < fresh && fresh < at(s, "$failed = @()"));
-        for word in ["QUIT", "RESTORED", "GONE", "UNKNOWN", "UNCHANGED"] {
+        for word in ["QUIT", "RESTORED", "GONE", "STUCK", "UNKNOWN", "UNCHANGED"] {
             assert!(s.contains(&format!("'{word}'")), "{word}");
         }
     }
@@ -1344,7 +1608,7 @@ mod tests {
         assert!(at(s, "$failed += 'close'") < at(s, "$pp.DisplayAlerts = [int]"));
         // It quits only a PowerPoint Hark owns that has no decks now.
         assert!(s.contains("if ($state[2] -eq 'True') {"));
-        assert!(s.contains("if ($pp.Presentations.Count -eq 0) { $pp.Quit(); Write-Output 'QUIT'; exit 0 }"));
+        assert!(s.contains("if ($pp.Presentations.Count -eq 0 -and $pp.Visible -eq 0) { $pp.Quit(); Write-Output 'QUIT'; exit 0 }"));
         assert!(s.contains("} catch { $failed += 'quit' }"));
         assert!(s.contains("Write-Output ('PARTIAL ' + ($failed -join ' '))"));
     }
@@ -1364,10 +1628,10 @@ mod tests {
     #[test]
     fn a_finished_export_says_which_powerpoint_hark_still_owns() {
         let out = format!("OK 3 1920 1080\r\nOWNER {NEW}\r\n");
-        assert_eq!(owner_after_export(&out), Some(NEW));
+        assert_eq!(owner_line(&out), Some(NEW));
         // No OWNER line: the export quit its PowerPoint, or owned none.
-        assert_eq!(owner_after_export("OK 3 1920 1080\r\n"), None);
-        assert_eq!(owner_after_export("POWERPOINT_UNAVAILABLE"), None);
+        assert_eq!(owner_line("OK 3 1920 1080\r\n"), None);
+        assert_eq!(owner_line("POWERPOINT_UNAVAILABLE"), None);
     }
 
     #[test]
@@ -1424,7 +1688,7 @@ mod tests {
         let root = root_with_decks();
         let done = AtomicBool::new(false);
 
-        assert!(cleanup_once(&done, Some(vec!["a".to_string()]), || Ok(root.clone())).unwrap());
+        assert!(cleanup_once(&done, Some(vec!["a".to_string()]), None, || Ok(root.clone())).unwrap());
 
         assert!(root.join("a").exists());
         assert!(!root.join("b").exists());
@@ -1436,10 +1700,10 @@ mod tests {
     fn a_later_boot_in_the_same_process_removes_nothing() {
         let root = root_with_decks();
         let done = AtomicBool::new(false);
-        cleanup_once(&done, Some(vec!["a".to_string(), "b".to_string()]), || Ok(root.clone())).unwrap();
+        cleanup_once(&done, Some(vec!["a".to_string(), "b".to_string()]), None, || Ok(root.clone())).unwrap();
 
         // It says so, and the frontend keeps every render it cannot place.
-        assert!(!cleanup_once(&done, Some(vec!["a".to_string()]), || Ok(root.clone())).unwrap());
+        assert!(!cleanup_once(&done, Some(vec!["a".to_string()]), None, || Ok(root.clone())).unwrap());
 
         assert!(root.join("a").exists());
         assert!(root.join("b").exists());
@@ -1452,11 +1716,83 @@ mod tests {
         let root = root_with_decks();
         let done = AtomicBool::new(false);
         // It still read the files that loaded, so it says it was first.
-        assert!(cleanup_once(&done, None, || Ok(root.clone())).unwrap());
+        assert!(cleanup_once(&done, None, None, || Ok(root.clone())).unwrap());
 
-        assert!(!cleanup_once(&done, Some(Vec::new()), || Ok(root.clone())).unwrap());
+        assert!(!cleanup_once(&done, Some(Vec::new()), None, || Ok(root.clone())).unwrap());
 
         assert!(root.join("a").exists());
         assert!(root.join("b").exists());
+    }
+
+    /// Deck folder `id` in a pptx root, with `count` finished renders.
+    fn deck_in(root: &Path, id: &str, count: usize) -> Vec<RenderedDeck> {
+        let dir = root.join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("source.pptx"), b"pptx").unwrap();
+        (0..count).map(|_| render_dir(id, &dir, None, writes(1)).unwrap()).collect()
+    }
+
+    // The deck was refreshed after its last save landed, so the saved files
+    // name `saved`, and `unused` is a render nothing shows.
+    #[test]
+    fn the_first_boot_removes_renders_no_saved_file_names() {
+        let root = deck();
+        let a = deck_in(&root, "a", 2);
+        let (saved, unused) = (&a[0], &a[1]);
+        let cut = root.join("a").join("r99999999999999");
+        std::fs::create_dir(&cut).unwrap();
+        let b = deck_in(&root, "b", 2);
+        let done = AtomicBool::new(false);
+        let renders = HashMap::from([("a".to_string(), vec![name(saved)])]);
+
+        let ids = vec!["a".to_string(), "b".to_string()];
+        assert!(cleanup_once(&done, Some(ids), Some(renders), || Ok(root.clone())).unwrap());
+
+        assert!(Path::new(&saved.slide_paths[0]).exists());
+        assert!(!folder(unused).exists());
+        assert!(!cut.exists());
+        assert!(root.join("a").join("source.pptx").exists());
+        // A deck the list names no render of keeps every render.
+        assert!(b.iter().all(|r| Path::new(&r.slide_paths[0]).exists()));
+    }
+
+    #[test]
+    fn the_first_boot_keeps_top_level_frames_the_files_name() {
+        let root = deck();
+        let a = deck_in(&root, "a", 1);
+        std::fs::write(root.join("a").join("slide001.png"), b"png").unwrap();
+        let done = AtomicBool::new(false);
+        let renders = HashMap::from([("a".to_string(), vec![String::new()])]);
+
+        cleanup_once(&done, Some(vec!["a".to_string()]), Some(renders), || Ok(root.clone())).unwrap();
+
+        assert!(root.join("a").join("slide001.png").exists());
+        assert!(!folder(&a[0]).exists());
+    }
+
+    // A name that is not on disk means the list does not match this deck.
+    // The renders stay, and so does a deck the list does not keep.
+    #[test]
+    fn the_first_boot_keeps_every_render_when_no_named_one_is_there() {
+        let root = deck();
+        let a = deck_in(&root, "a", 2);
+        let done = AtomicBool::new(false);
+        let renders = HashMap::from([("a".to_string(), vec!["r1".to_string()])]);
+
+        cleanup_once(&done, Some(vec!["a".to_string()]), Some(renders), || Ok(root.clone())).unwrap();
+
+        assert!(a.iter().all(|r| Path::new(&r.slide_paths[0]).exists()));
+    }
+
+    #[test]
+    fn a_later_boot_removes_no_render() {
+        let root = deck();
+        let a = deck_in(&root, "a", 2);
+        let done = AtomicBool::new(true);
+        let renders = HashMap::from([("a".to_string(), vec![name(&a[0])])]);
+
+        assert!(!cleanup_once(&done, Some(vec!["a".to_string()]), Some(renders), || Ok(root.clone())).unwrap());
+
+        assert!(a.iter().all(|r| Path::new(&r.slide_paths[0]).exists()));
     }
 }
