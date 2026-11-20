@@ -47,18 +47,23 @@ let owned: number | null = null
  */
 interface Ended {
   generation: number
-  /** Final words heard by the stop. */
+  /**
+   * Its final transcript at the stop. Rewrites after the stop use it, so
+   * words heard once Sermon is off, such as an announcement, stay out.
+   */
+  transcript: string
+  /** Words in `transcript`. */
   words: number
   at: Date
   /** performance.now() at the stop, to tell a restart of the same sermon from a new one. */
   stoppedAt: number
-  /** Its points, once a new sermon has cleared them from the store. */
-  points: (Points & { revision: number }) | null
   /**
-   * The last rewrite, run at the stop for words heard after the one before.
-   * "failed" when it did not land, so the points miss the end: a draft.
+   * Its points, once a new sermon has cleared them from the store, with the
+   * words their last rewrite heard.
    */
-  final: "out" | "done" | "failed" | null
+  points: (Points & { revision: number; wordCount: number }) | null
+  /** Whether the last rewrite, run at the stop for the words after the one before, was tried. */
+  final: boolean
 }
 /**
  * Ended sermons by generation: the one stopped last, until the next start,
@@ -82,14 +87,32 @@ function pointsOf(e: Ended): string[] {
   return s.generation === e.generation ? s.paragraphs : []
 }
 
+/**
+ * Whether an ended sermon's points take in every word heard by its stop.
+ * If not, they are a draft that misses the end.
+ */
+function covers(e: Ended): boolean {
+  const s = useSermonSummaryStore.getState()
+  const heard = e.points
+    ? e.points.wordCount
+    : s.generation === e.generation
+      ? s.wordCountAtLastRun
+      : 0
+  return heard >= e.words
+}
+
 async function summarize(force: boolean): Promise<void> {
   if (inFlight !== null) return
 
   const store = useSermonSummaryStore.getState()
-  const transcript = sermonSegments()
-    .map((s) => s.text)
-    .join("\n")
-  const words = wordCount(transcript)
+  // After the stop, the sermon is the transcript it had then.
+  const stopped = ended.get(store.generation)
+  const transcript = stopped
+    ? stopped.transcript
+    : sermonSegments()
+        .map((s) => s.text)
+        .join("\n")
+  const words = stopped ? stopped.words : wordCount(transcript)
 
   if (!force && !shouldRefresh(store, Date.now(), words)) return
 
@@ -115,7 +138,6 @@ async function summarize(force: boolean): Promise<void> {
   const current = () => generation === useSermonSummaryStore.getState().generation
   const unedited = () => revision === useSermonSummaryStore.getState().revision
   let rewrite: string[] | null = null
-  let applied = false
   try {
     const result = await invoke<SummaryResult>("summarize_transcript", {
       transcript,
@@ -132,7 +154,6 @@ async function summarize(force: boolean): Promise<void> {
       return
     }
     useSermonSummaryStore.getState().applyResult(result.text, result.paragraphs, words, Date.now())
-    applied = true
   } catch (e) {
     if (!current()) return
     useSermonSummaryStore.getState().setError(String(e))
@@ -140,30 +161,31 @@ async function summarize(force: boolean): Promise<void> {
     notify.error("Sermon summary failed", { id: "sermon-summary-failed", detail: String(e) })
   } finally {
     inFlight = null
-    settled(generation, revision, rewrite, applied)
+    settled(generation, revision, rewrite, words)
   }
 }
 
 /**
- * A rewrite came back. If the sermon stopped while it was out, the save offer
- * waited for it, so finish the summary now. If a new sermon began meanwhile,
- * the reply still finishes the old sermon's points. `applied` says whether
- * it landed on the current points.
+ * A rewrite of `words` words came back. If the sermon stopped while it was
+ * out, the save offer waited for it, so finish the summary now. If a new
+ * sermon began meanwhile, the reply still finishes the old sermon's points.
  */
-function settled(generation: number, revision: number, rewrite: string[] | null, applied: boolean) {
+function settled(generation: number, revision: number, rewrite: string[] | null, words: number) {
   const e = ended.get(generation)
   if (!e) return
-  if (e.points) {
-    const kept = rewrite !== null && e.points.revision === revision
-    if (kept) e.points = { ...keepMine(rewrite, e.points), revision }
-    if (e.final === "out") e.final = kept ? "done" : "failed"
-    // A newer sermon has begun, so nothing else will look this one up.
-    ended.delete(generation)
-    offer(e)
+  if (!e.points) {
+    finish(e)
     return
   }
-  if (e.final === "out") e.final = applied ? "done" : "failed"
-  finish(e)
+  if (rewrite !== null && e.points.revision === revision) {
+    e.points = { ...keepMine(rewrite, e.points), revision, wordCount: words }
+  }
+  // A newer sermon has begun, so nothing else will look this one up.
+  ended.delete(generation)
+  offer(e)
+  // The newer sermon may have stopped while this rewrite held the only slot.
+  const now = ended.get(useSermonSummaryStore.getState().generation)
+  if (now) rewriteEnd(now)
 }
 
 export const sermon = {
@@ -268,15 +290,17 @@ const notSavedId = (generation: number) => `sermon-summary-not-saved-${generatio
  */
 async function exportSummary(from?: Ended): Promise<boolean> {
   const generation = from ? from.generation : useSermonSummaryStore.getState().generation
-  // After its stop, the current sermon is an ended one too.
-  const draft = (from ?? ended.get(generation))?.final === "failed"
+  // After its stop, the current sermon is an ended one too. Its file is the
+  // transcript at the stop, and a draft unless the points take in all of it.
+  const stopped = from ?? ended.get(generation)
+  const draft = stopped ? !covers(stopped) : false
   const paragraphs = from ? pointsOf(from) : useSermonSummaryStore.getState().paragraphs
   if (paragraphs.length === 0) {
     notify.info("No summary to save yet")
     return false
   }
   const now = from?.at ?? new Date()
-  const words = from ? from.words : wordsHeard()
+  const words = stopped ? stopped.words : wordsHeard()
   try {
     const picked = await save({
       title: "Save sermon summary",
@@ -339,13 +363,17 @@ async function saveEnded(e: Ended): Promise<void> {
  */
 function endSermon() {
   const s = useSermonSummaryStore.getState()
+  const transcript = sermonSegments()
+    .map((t) => t.text)
+    .join("\n")
   const e: Ended = {
     generation: s.generation,
-    words: wordsHeard(),
+    transcript,
+    words: wordCount(transcript),
     at: new Date(),
     stoppedAt: performance.now(),
     points: null,
-    final: null,
+    final: false,
   }
   ended.set(e.generation, e)
   finish(e)
@@ -358,29 +386,38 @@ function endSermon() {
  */
 function finish(e: Ended) {
   if (inFlight === e.generation) return
+  if (rewriteEnd(e)) return
+  offer(e)
+}
+
+/**
+ * Run the last rewrite of a sermon that has stopped, once, if its points miss
+ * words heard by the stop and it can run now. Its offer waits for it.
+ */
+function rewriteEnd(e: Ended): boolean {
   const s = useSermonSummaryStore.getState()
   if (
-    e.final === null &&
-    inFlight === null &&
-    s.generation === e.generation &&
-    s.paragraphs.length > 0 &&
-    s.wordCountAtLastRun < e.words &&
-    useSettingsStore.getState().openrouterApiKey
-  ) {
-    e.final = "out"
-    void summarize(true)
-    return
-  }
-  offer(e)
+    e.final ||
+    inFlight !== null ||
+    s.generation !== e.generation ||
+    s.paragraphs.length === 0 ||
+    covers(e) ||
+    !useSettingsStore.getState().openrouterApiKey
+  )
+    return false
+  e.final = true
+  notify.clear(offerId(e.generation))
+  void summarize(true)
+  return true
 }
 
 /** Offer to save an ended sermon's points, unless a rewrite of them is still out or they are saved. */
 function offer(e: Ended) {
   if (inFlight === e.generation) return
   if (!unsaved(e.generation, pointsOf(e))) return
-  const draft = e.final === "failed"
+  const draft = !covers(e)
   const detail = [
-    draft ? "The last rewrite did not land, so it saves as a draft." : "",
+    draft ? "Words after the last rewrite are not in it, so it saves as a draft." : "",
     e.points
       ? "The summary from before the new sermon started."
       : "Save it to keep it. After 10 minutes, the next start is a new sermon.",
@@ -421,6 +458,7 @@ function beginSermon() {
       mine: s.mine,
       dropped: s.dropped,
       revision: s.revision,
+      wordCount: s.wordCountAtLastRun,
     }
     // A rewrite still out comes back to it. Otherwise it is done with here.
     if (inFlight !== e.generation) ended.delete(e.generation)

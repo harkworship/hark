@@ -901,7 +901,9 @@ describe("the last rewrite at the stop", () => {
 
     expect(offered("Sermon summary is ready")).toHaveLength(0)
     const [offer] = offered("Sermon summary misses the end")
-    expect(offer![1]!.detail).toMatch(/^The last rewrite did not land, so it saves as a draft\./)
+    expect(offer![1]!.detail).toMatch(
+      /^Words after the last rewrite are not in it, so it saves as a draft\./,
+    )
     // A draft is a warning, in amber.
     expect(vi.mocked(notify.warn).mock.calls.map(([t]) => t)).toEqual([
       "Sermon summary misses the end",
@@ -944,7 +946,7 @@ describe("the last rewrite at the stop", () => {
     expect(offered("Sermon summary misses the end")).toHaveLength(0)
   })
 
-  it("offers the points as they are at the stop when there is no OpenRouter key", () => {
+  it("offers a draft when there is no OpenRouter key for the words after the last rewrite", async () => {
     useSettingsStore.setState({ openrouterApiKey: "" })
     useUiStore.setState({ keyPrompt: null })
     const stop = startSermonLoop()
@@ -953,8 +955,110 @@ describe("the last rewrite at the stop", () => {
 
     expect(calls).toEqual([])
     expect(useUiStore.getState().keyPrompt).toBeNull()
-    expect(offered("Sermon summary misses the end")).toHaveLength(0)
-    expect(offered("Sermon summary is ready")).toHaveLength(1)
+    expect(offered("Sermon summary is ready")).toHaveLength(0)
+    const [offer] = offered("Sermon summary misses the end")
+    expect(await save(offer!)).toMatch(/· 7 words heard\n\nDraft: /)
+    writeTextFile.mockClear()
+    await sermon.exportSummary()
+    expect(writeTextFile.mock.calls[0]![1]).toMatch(/\nDraft: /)
+  })
+
+  it("does not call the points ready when a rewrite covered only part of the words", () => {
+    useSettingsStore.setState({ openrouterApiKey: "" })
+    const stop = startSermonLoop()
+    useSermonSummaryStore.setState({ enabled: true })
+    useTranscriptStore.setState({ isTranscribing: true })
+    useTranscriptStore.setState({ segments: [{ text: "grace comes first and last" }] as never })
+    // The last rewrite heard 4 of the 5 words.
+    useSermonSummaryStore.getState().applyResult("Grace.", ["Grace."], 4, 1)
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+
+    expect(offered("Sermon summary is ready")).toHaveLength(0)
+    expect(offered("Sermon summary misses the end")).toHaveLength(1)
+  })
+
+  it("marks a Save from the piece as a draft while the last rewrite is out", async () => {
+    const stop = startSermonLoop()
+    stopAfterClosingPoint()
+    expect(useSermonSummaryStore.getState().status).toBe("updating")
+
+    await sermon.exportSummary()
+    expect(writeTextFile.mock.calls[0]![1]).toMatch(
+      /· 7 words heard\n\nDraft: [^\n]+\n\nGrace\.\n$/,
+    )
+
+    finishSummary({ text: "Grace.\n\nThe close.", paragraphs: ["Grace.", "The close."] })
+    await tick()
+    stop()
+    // The rewrite took in the end, so the file saved before it is not the summary.
+    const [offer] = offered("Sermon summary is ready")
+    writeTextFile.mockClear()
+    expect(await save(offer!)).toMatch(/· 7 words heard\n\nGrace\.\n\nThe close\.\n$/)
+  })
+
+  it("calls the summary ready once Try again covers the words after a failed last rewrite", async () => {
+    const stop = startSermonLoop()
+    stopAfterClosingPoint()
+    failSummary(new Error("offline"))
+    await tick()
+    expect(offered("Sermon summary misses the end")).toHaveLength(1)
+
+    const retry = sermon.refresh()
+    expect(summaryArgs.at(-1)).toMatchObject({
+      transcript: "grace comes first\nand the closing point",
+    })
+    finishSummary({ text: "Grace.\n\nThe close.", paragraphs: ["Grace.", "The close."] })
+    await retry
+    stop()
+
+    const [offer] = offered("Sermon summary is ready")
+    const text = await save(offer!)
+    expect(text).not.toMatch(/Draft/)
+    expect(text).toMatch(/· 7 words heard\n\nGrace\.\n\nThe close\.\n$/)
+    writeTextFile.mockClear()
+    await sermon.exportSummary()
+    expect(writeTextFile.mock.calls[0]![1]).not.toMatch(/Draft/)
+  })
+
+  it("keeps words heard after Sermon off out of the last rewrite and both saved files", async () => {
+    const stop = startSermonLoop()
+    // The mic is on by hand. Sermon goes off while a rewrite is out.
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    useSermonSummaryStore.setState({ enabled: true })
+    useTranscriptStore.setState({ segments: [{ text: "grace comes first" }] as never })
+    const pending = sermon.refresh()
+    useTranscriptStore.setState({
+      segments: [{ text: "grace comes first" }, { text: "and the closing point" }] as never,
+    })
+    useSermonSummaryStore.setState({ enabled: false })
+    // An announcement, with the mic still on.
+    useTranscriptStore.setState({
+      segments: [
+        { text: "grace comes first" },
+        { text: "and the closing point" },
+        { text: "coffee is in the hall after the service" },
+      ] as never,
+    })
+    calls.length = 0
+
+    finishSummary({ text: "Grace.", paragraphs: ["Grace."] })
+    await pending
+    expect(calls).toEqual(["summarize_transcript"])
+    expect(summaryArgs.at(-1)).toMatchObject({
+      transcript: "grace comes first\nand the closing point",
+    })
+    finishSummary({ text: "Grace.\n\nThe close.", paragraphs: ["Grace.", "The close."] })
+    await tick()
+
+    const [offer] = offered("Sermon summary is ready")
+    expect(await save(offer!)).toMatch(/· 7 words heard\n\nGrace\.\n\nThe close\.\n$/)
+    writeTextFile.mockClear()
+    await sermon.exportSummary()
+    expect(writeTextFile.mock.calls[0]![1]).toMatch(/· 7 words heard\n\nGrace\.\n\nThe close\.\n$/)
+
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
   })
 
   it("runs the last rewrite once a rewrite out at the stop lands, for the words after it", async () => {
@@ -1010,7 +1114,7 @@ describe("the last rewrite at the stop", () => {
     expect(offered("Sermon summary is ready")).toHaveLength(0)
     const [offer] = offered("Sermon summary misses the end")
     expect(offer![1]!.detail).toBe(
-      "The last rewrite did not land, so it saves as a draft. The summary from before the new sermon started.",
+      "Words after the last rewrite are not in it, so it saves as a draft. The summary from before the new sermon started.",
     )
     const text = await save(offer!)
     expect(text).toMatch(/\nDraft: /)
@@ -1036,20 +1140,29 @@ describe("the last rewrite at the stop", () => {
     calls.length = 0
     useTranscriptStore.setState({ isTranscribing: false })
 
-    // A's rewrite holds the only slot, so B is offered as it stands, not as a draft.
+    // A's rewrite holds the only slot, so B is offered at once, as a draft.
     expect(calls).toEqual([])
-    expect(offered("Sermon summary misses the end")).toHaveLength(0)
-    const [b] = offered("Sermon summary is ready")
-    expect(b![1]!.detail).toBe(
-      "Save it to keep it. After 10 minutes, the next start is a new sermon.",
+    const [draft] = offered("Sermon summary misses the end")
+    expect(draft![1]!.detail).toBe(
+      "Words after the last rewrite are not in it, so it saves as a draft. Save it to keep it. After 10 minutes, the next start is a new sermon.",
     )
+    expect(offered("Sermon summary is ready")).toHaveLength(0)
 
+    // Once A's rewrite is back, B's last rewrite runs on B's words alone.
+    vi.mocked(notify.clear).mockClear()
     finishSummary({ text: "A final.", paragraphs: ["A final."] })
     await pending
+    expect(calls).toEqual(["summarize_transcript"])
+    expect(summaryArgs.at(-1)).toMatchObject({ transcript: "sermon b closing words" })
+    expect(notify.clear).toHaveBeenCalledWith(draft![1]!.id)
+    expect(offered("Sermon summary is ready")).toHaveLength(1)
+
+    finishSummary({ text: "B point.\n\nB close.", paragraphs: ["B point.", "B close."] })
+    await tick()
     stop()
-    expect(calls).toEqual([])
-    expect(offered("Sermon summary is ready")).toHaveLength(2)
-    expect(await save(b!)).toMatch(/· 4 words heard\n\nB point\.\n$/)
+    const b = offered("Sermon summary is ready").at(-1)
+    expect(b![1]!.id).toBe(draft![1]!.id)
+    expect(await save(b!)).toMatch(/· 4 words heard\n\nB point\.\n\nB close\.\n$/)
   })
 })
 
