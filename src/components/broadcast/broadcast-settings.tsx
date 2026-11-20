@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, type ReactNode } from "react"
 import { outputs } from "@/engine"
 import { availableMonitors, type Monitor } from "@tauri-apps/api/window"
 import {
@@ -8,6 +8,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog"
 import {
   Select,
@@ -39,13 +40,16 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 /**
  * Live output settings. Pick themes and a target monitor, then open the
  * fullscreen `live-output` window, which the Rust backend drives.
+ * `children` is the button that opens it. Focus goes back to it on close.
  */
 export function BroadcastSettings({
   open,
   onOpenChange,
+  children,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  children?: ReactNode
 }) {
   const themes = useBroadcastStore((s) => s.themes)
   const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
@@ -85,6 +89,7 @@ export function BroadcastSettings({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
+      {children && <DialogTrigger asChild>{children}</DialogTrigger>}
       <DialogContent
         className="flex max-h-[85vh] flex-col gap-4 overflow-hidden sm:max-w-[440px]"
         showCloseButton={true}

@@ -8,7 +8,9 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
 }))
+vi.mock("@tauri-apps/api/window", () => ({ availableMonitors: vi.fn(() => Promise.resolve([])) }))
 
+import { startKeymap } from "@/engine/keymap"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { TopBar } from "./top-bar"
@@ -154,6 +156,41 @@ describe("TopBar", () => {
       expect(useBroadcastStore.getState().program?.reference).toMatch(/^John 3:16/)
     },
   )
+
+  it("gives Enter back to Screens when Esc closes the dialog it opened from the keyboard", async () => {
+    vi.useRealTimers()
+    const stop = startKeymap()
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    try {
+      const screens = host.querySelector<HTMLButtonElement>('[title="Screens"]')!
+      const enter = () => {
+        const e = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+        document.activeElement!.dispatchEvent(e)
+        return e
+      }
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+      screens.focus()
+      // The webview presses the button for an Enter the keymap lets through.
+      expect(enter().defaultPrevented).toBe(false)
+      await act(async () => screens.click())
+      const dialog = document.querySelector('[role="dialog"]')!
+      expect(dialog.contains(document.activeElement)).toBe(true)
+
+      await act(async () => {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+        )
+      })
+      expect(document.querySelector('[role="dialog"]')).toBeNull()
+      expect(document.activeElement).toBe(screens)
+      // Enter opens Screens again rather than taking Preview.
+      expect(enter().defaultPrevented).toBe(false)
+      expect(take).not.toHaveBeenCalled()
+    } finally {
+      take.mockRestore()
+      stop()
+    }
+  })
 
   it("edges the buttons on the canvas with the canvas edge, which is 3:1 on Booth", () => {
     const onCanvas = [

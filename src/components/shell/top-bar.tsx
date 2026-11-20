@@ -74,19 +74,15 @@ export function TopBar() {
       <div className="flex h-13 min-w-0 items-center justify-end gap-2">
         <MoreMenu onCountdown={() => setCountdownOpen(true)} />
         <BlankButton />
-        <Button
-          variant="secondary"
-          className={cn(ON_CANVAS, NARROW_CIRCLE)}
-          title="Screens"
-          onClick={() => setScreensOpen(true)}
-        >
-          <TvIcon />
-          <Label>Screens</Label>
-        </Button>
+        <BroadcastSettings open={screensOpen} onOpenChange={setScreensOpen}>
+          <Button variant="secondary" className={cn(ON_CANVAS, NARROW_CIRCLE)} title="Screens">
+            <TvIcon />
+            <Label>Screens</Label>
+          </Button>
+        </BroadcastSettings>
         <SettingsDialog triggerClassName={ON_CANVAS} />
       </div>
 
-      <BroadcastSettings open={screensOpen} onOpenChange={setScreensOpen} />
       <CountdownDialog open={countdownOpen} onOpenChange={setCountdownOpen} />
       <ThemeDesigner />
     </header>
