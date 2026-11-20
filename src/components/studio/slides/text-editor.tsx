@@ -216,8 +216,16 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
         readInline()
       }
       // Toolbar buttons may have taken focus, so focus comes back before the range.
+      // Set while focus comes back from a field, until the key that sent it is done.
+      let refocused = false
       const restore = () => {
-        if (document.activeElement !== node) node.focus({ preventScroll: true })
+        if (document.activeElement !== node) {
+          node.focus({ preventScroll: true })
+          // Enter in the size or hex field lands in the box once focus is back,
+          // and would put a new paragraph over the selection.
+          refocused = true
+          setTimeout(() => (refocused = false))
+        }
         const s = window.getSelection()
         if (!s || !saved) return
         s.removeAllRanges()
@@ -324,12 +332,17 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
       // The studio ends the edit when focus lands outside the box and its
       // toolbars and panels. See endEditOnFocus in slides-studio.tsx.
       node.addEventListener("input", flush)
+      const stray = (e: InputEvent) => {
+        if (refocused) e.preventDefault()
+      }
       node.addEventListener("paste", paste)
+      node.addEventListener("beforeinput", stray)
       document.addEventListener("selectionchange", remember)
       readInline()
       return () => {
         node.removeEventListener("input", flush)
         node.removeEventListener("paste", paste)
+        node.removeEventListener("beforeinput", stray)
         document.removeEventListener("selectionchange", remember)
         if (liveText.current) liveText.current = null
         // The box went (deleted, hidden, or off this slide) while it was open,

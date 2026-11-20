@@ -1768,6 +1768,66 @@ describe("SlidesStudio", () => {
       const hex = document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!
       expect(hex.value).toBe("#FF0000")
     })
+
+    it("keeps a typed selection when Enter in the hex field sends focus back to the box", () => {
+      const box = openBox([{ runs: [{ text: "Grace to you" }] }])
+      const r = document.createRange()
+      r.setStart(box.querySelector("div")!.firstChild!, 6)
+      r.setEnd(box.querySelector("div")!.firstChild!, 8)
+      act(() => {
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(r)
+        document.dispatchEvent(new Event("selectionchange"))
+      })
+      click(get("button", "Text colour"))
+      const hex = document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!
+      act(() => {
+        hex.focus()
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+          hex,
+          "#0000ff",
+        )
+        hex.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      key(hex, "Enter")
+      expect(document.activeElement).toBe(box)
+      // The browser sends the same Enter on into the box, now focused.
+      const enter = new InputEvent("beforeinput", {
+        inputType: "insertParagraph",
+        bubbles: true,
+        cancelable: true,
+      })
+      box.dispatchEvent(enter)
+      expect(enter.defaultPrevented).toBe(true)
+      expect(box.querySelectorAll('span[style*="color"]')).toHaveLength(1)
+      expect(runs()).toEqual([
+        [{ text: "Grace " }, { text: "to", color: "#0000ff" }, { text: " you" }],
+      ])
+    })
+
+    it("lets typing in the box through once the key that brought focus back is done", async () => {
+      const box = openBox([{ runs: [{ text: "Grace to you" }] }])
+      const r = document.createRange()
+      r.setStart(box.querySelector("div")!.firstChild!, 6)
+      r.setEnd(box.querySelector("div")!.firstChild!, 8)
+      act(() => {
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(r)
+        document.dispatchEvent(new Event("selectionchange"))
+      })
+      act(() => get("button", "Bigger font size").focus())
+      click(get("button", "Bigger font size"))
+      expect(document.activeElement).toBe(box)
+      await act(() => new Promise((done) => setTimeout(done, 0)))
+      const typing = new InputEvent("beforeinput", {
+        inputType: "insertText",
+        data: "a",
+        bubbles: true,
+        cancelable: true,
+      })
+      box.dispatchEvent(typing)
+      expect(typing.defaultPrevented).toBe(false)
+    })
   })
 
   describe("undo steps", () => {
