@@ -397,21 +397,40 @@ describe("operator keys", () => {
     expect(take).not.toHaveBeenCalled()
   })
 
-  it("gives the keys back to a dialog's keyboard opener after a press on its backdrop", () => {
+  it.each(["dialog-overlay", "sheet-overlay"])(
+    "gives the keys back to a dialog's keyboard opener after a press on its backdrop (%s)",
+    (slot) => {
+      const opener = button()
+      tabTo(opener)
+      // Enter opens the dialog. Its backdrop is a sibling of the dialog, not in it.
+      const backdrop = document.body.appendChild(document.createElement("div"))
+      backdrop.dataset.slot = slot
+      const d = dialog()
+      d.appendChild(document.createElement("button")).focus()
+      // A press on the dimmed area closes the dialog onto its opener.
+      backdrop.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+      backdrop.remove()
+      d.remove()
+      opener.focus()
+      press(opener, { code: "Enter", key: "Enter" })
+      press(opener, { code: "Space", key: " " })
+      expect(take).not.toHaveBeenCalled()
+    },
+  )
+
+  it("gives the keys back to a dialog's keyboard opener after a press that left focus on it", () => {
     const opener = button()
     tabTo(opener)
-    // Enter opens the dialog. Its backdrop is a sibling of the dialog, not in it.
-    const backdrop = document.body.appendChild(document.createElement("div"))
-    backdrop.dataset.slot = "dialog-overlay"
+    // A press on a spot that takes no focus, then Enter opens the dialog.
+    const spot = document.body.appendChild(document.createElement("div"))
+    spot.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    press(opener, { code: "Enter", key: "Enter" })
     const d = dialog()
     d.appendChild(document.createElement("button")).focus()
-    // A press on the dimmed area closes the dialog onto its opener.
-    backdrop.dispatchEvent(new Event("pointerdown", { bubbles: true }))
-    backdrop.remove()
+    // Esc closes it onto the opener.
     d.remove()
     opener.focus()
     press(opener, { code: "Enter", key: "Enter" })
-    press(opener, { code: "Space", key: " " })
     expect(take).not.toHaveBeenCalled()
   })
 
