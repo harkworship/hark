@@ -444,7 +444,11 @@ function ScreenLostCard() {
   const lost = useIsland((s) => s.screenLost)
   if (!lost) return null
   return (
-    <div role="alert" className="mx-4 flex flex-col gap-4 border-t border-hairline py-4">
+    <div
+      ref={keepFocusWhenGone}
+      role="alert"
+      className="mx-4 flex flex-col gap-4 border-t border-hairline py-4"
+    >
       {lost.screens.map((l) => (
         <LostPart key={l.screen} lost={l} />
       ))}
@@ -460,6 +464,23 @@ function ScreenLostCard() {
       </div>
     </div>
   )
+}
+
+/**
+ * Ref callback for the lost-screen card and each part of it. The screen poll
+ * can clear the card or one part while the operator has tabbed to a button in
+ * it. When that happens focus would drop to the page, where Space is Take, so
+ * it goes to the top bar's home control instead. It is a module-level function
+ * so React only calls it on mount, and runs the cleanup on unmount while the
+ * node is still in the document.
+ */
+function keepFocusWhenGone(el: HTMLElement | null) {
+  if (!el) return
+  return () => {
+    if (!el.contains(document.activeElement)) return
+    const home = document.querySelector<HTMLElement>("[data-focus-home]")
+    if (home) keepFocus(home)
+  }
 }
 
 /**
@@ -508,7 +529,7 @@ function lostCopy(l: LostScreen): { title: string; lines: string[] } {
 function LostPart({ lost }: { lost: LostScreen }) {
   const { title, lines } = lostCopy(lost)
   return (
-    <div className="flex flex-col gap-3">
+    <div ref={keepFocusWhenGone} className="flex flex-col gap-3">
       <div className="flex items-start gap-3">
         <TriangleAlertIcon aria-hidden className="mt-0.5 size-5 shrink-0 text-warning" />
         <div className="min-w-0 flex-1">

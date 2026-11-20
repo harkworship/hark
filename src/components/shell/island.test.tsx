@@ -349,6 +349,61 @@ describe("Island", () => {
     }
   })
 
+  describe("when the screen poll clears what the operator tabbed to", () => {
+    const missing = (screen: "live" | "stage", name: string) => ({
+      screen,
+      name,
+      onScreen: null,
+      kept: false,
+      why: "missing" as const,
+    })
+    const unconfirmed = { ...missing("live", "Epson Projector"), why: "unconfirmed" as const }
+
+    function run(
+      lost: Parameters<typeof island.setScreenLost>[0],
+      target: string,
+      after: Parameters<typeof island.setScreenLost>[0],
+    ) {
+      const home = document.body.appendChild(document.createElement("button"))
+      home.dataset.focusHome = ""
+      useBroadcastStore.setState({ preview: verse("John 3:16") })
+      act(() => island.setScreenLost(lost))
+      const stop = startKeymap()
+      const press = (el: Element, key: string, code = key) =>
+        el.dispatchEvent(
+          new KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true }),
+        )
+      try {
+        const el = button(target)!
+        press(document.activeElement ?? document.body, "Tab")
+        el.focus()
+        el.dispatchEvent(new KeyboardEvent("keyup", { key: "Tab", bubbles: true }))
+        act(() => island.setScreenLost(after))
+        expect(el.isConnected).toBe(false)
+        expect(document.activeElement).toBe(home)
+        act(() => {
+          press(document.activeElement!, " ", "Space")
+        })
+        expect(useBroadcastStore.getState().program).toBeNull()
+      } finally {
+        stop()
+        home.remove()
+      }
+    }
+
+    it("keeps Space off Take when Choose screen goes with the card", () => {
+      run([missing("live", "Epson Projector")], "Choose screen", null)
+    })
+
+    it("keeps Space off Take when Try again goes with the card", () => {
+      run([unconfirmed], "Try again", null)
+    })
+
+    it("keeps Space off Take when Try again goes and the card stays", () => {
+      run([unconfirmed, missing("stage", "LG TV")], "Try again", [missing("stage", "LG TV")])
+    })
+  })
+
   it("moves focus to the room's Show control when Retry is pressed by keyboard", async () => {
     globalThis.ResizeObserver ??= class {
       observe() {}

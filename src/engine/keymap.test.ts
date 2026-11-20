@@ -130,6 +130,17 @@ describe("operator keys", () => {
     }
   })
 
+  it("forgets the control the last press went to when the keymap stops and starts again", () => {
+    const b = button()
+    tabTo(b)
+    press(b, { code: "Space", key: " " })
+    b.remove()
+    stop()
+    stop = startKeymap()
+    press(document.body, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
   it("takes on Space when a click follows the tabbed control going", () => {
     const b = button()
     tabTo(b)
