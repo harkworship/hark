@@ -44,6 +44,11 @@ const PRESSABLE =
  */
 let tabbedTo: Element | null = null
 let tabPending = false
+/**
+ * The tabbed control the last key went to, as Space or Enter that pressed it.
+ * Any other key or a click clears it.
+ */
+let pressed: Element | null = null
 
 /**
  * The control the operator pressed is going away, such as Reset or an Undo.
@@ -80,6 +85,7 @@ function onFocusIn(e: FocusEvent): void {
 
 function onPointerDown(): void {
   tabPending = false
+  pressed = null
   // A click means the operator moved on from a tabbed control that went
   // away, so Space Takes again. A tabbed control still there keeps its keys.
   if (tabbedTo !== null && !tabbedTo.isConnected) tabbedTo = null
@@ -90,6 +96,8 @@ function onKeyUp(e: KeyboardEvent): void {
 }
 
 function onKeyDown(e: KeyboardEvent): void {
+  const last = pressed
+  pressed = null
   if (e.key === "Tab") tabPending = true
   // A focused widget (a menu trigger, say) already acted on this key.
   if (e.defaultPrevented) return
@@ -138,12 +146,16 @@ function onKeyDown(e: KeyboardEvent): void {
     // A button the operator tabbed to gets the key. Take must never fire as a
     // side effect of pressing it.
     const pressable = el?.closest(PRESSABLE)
-    if (pressable && (pressable === tabbedTo || pressable.contains(tabbedTo))) return
+    if (pressable && (pressable === tabbedTo || pressable.contains(tabbedTo))) {
+      pressed = pressable
+      return
+    }
     e.preventDefault()
-    // The tabbed control went away with its press and focus dropped to the
-    // page. The operator was pressing that control, so this one press does
-    // nothing rather than Take. The next one Takes.
-    if (tabbedTo !== null && !tabbedTo.isConnected && el === document.body) {
+    // The control the last key pressed went away with that press and focus
+    // dropped to the page. The operator was pressing that control, so this
+    // one press does nothing rather than Take. The next one Takes. A tabbed
+    // field that left with its dialog was not pressed, so Space Takes.
+    if (last !== null && !last.isConnected && el === document.body) {
       tabbedTo = null
       return
     }

@@ -118,6 +118,7 @@ describe("operator keys", () => {
       take.mockClear()
       const b = button()
       tabTo(b)
+      press(b, key)
       b.remove()
       const first = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...key })
       document.body.dispatchEvent(first)
@@ -132,6 +133,7 @@ describe("operator keys", () => {
   it("takes on Space when a click follows the tabbed control going", () => {
     const b = button()
     tabTo(b)
+    press(b, { code: "Space", key: " " })
     b.remove()
     document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }))
     press(document.body, { code: "Space", key: " " })
@@ -167,6 +169,7 @@ describe("operator keys", () => {
   it("takes on Space from a control that isn't the page after the tabbed one went", () => {
     const b = button()
     tabTo(b)
+    press(b, { code: "Space", key: " " })
     b.remove()
     const div = document.createElement("div")
     document.body.appendChild(div)
@@ -181,6 +184,28 @@ describe("operator keys", () => {
     const to = button()
     keepFocus(to, null)
     press(to, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("takes on the first Space after a dialog with a tabbed field in it closes", () => {
+    // Tab moves to a field in the finder, Enter there sends the find to Preview
+    // and the finder closes, taking the field with it.
+    const field = document.createElement("input")
+    document.body.appendChild(field)
+    tabTo(field)
+    press(field, { code: "Enter", key: "Enter" })
+    field.remove()
+    press(document.body, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("takes on Space when a tabbed button went after another key, not with its press", () => {
+    const b = button()
+    tabTo(b)
+    press(b, { code: "Space", key: " " })
+    press(b, { key: "a", code: "KeyA" })
+    b.remove()
+    press(document.body, { code: "Space", key: " " })
     expect(take).toHaveBeenCalledTimes(1)
   })
 
