@@ -180,9 +180,11 @@ export function startSermonLoop(): () => void {
     // listening for the service, for example when a mic change starts it
     // again. Sermon goes back off, as it does when its own start ends that
     // way, so it does not stay pressed and the next click tries again.
+    // A provider that ends mid-service is not a refusal: Sermon stays on, as
+    // it does after a stop by hand, and carries on when listening starts.
     const refused =
       s.connectionStatus === "error" &&
-      prev.connectionStatus !== "error" &&
+      prev.connectionStatus === "connecting" &&
       !transcription.testOnly()
     // A failed stop holds Sermon off until a stop goes through.
     const stopFailed = s.stopError !== null

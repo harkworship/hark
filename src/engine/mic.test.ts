@@ -831,6 +831,37 @@ describe("mic watch", () => {
     expect(useSermonSummaryStore.getState().enabled).toBe(true)
   })
 
+  it("keeps Sermon on when the provider ends with an error, and carries on when listening starts", async () => {
+    cleanups.push(startSermonLoop(), startTranscriptionEvents())
+    sermon.toggle()
+    await tick()
+    emit("stt_connected", null)
+    expect(useTranscriptStore.getState().connectionStatus).toBe("connected")
+
+    emit("stt_ended", "connection reset")
+    expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+    expect(useTranscriptStore.getState().connectionStatus).toBe("error")
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+
+    await transcription.start()
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+  })
+
+  it("keeps Sermon on after a stop by hand while its start is still out", async () => {
+    cleanups.push(startSermonLoop())
+    const release = holdStart()
+    sermon.toggle()
+    await tick()
+    expect(useTranscriptStore.getState().connectionStatus).toBe("connecting")
+
+    await transcription.stop()
+    release()
+    await tick()
+    expect(transcription.listening()).toBe(false)
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+  })
+
   it("keeps Sermon on when Test mic can't start", async () => {
     cleanups.push(startSermonLoop())
     useSermonSummaryStore.setState({ enabled: true })
