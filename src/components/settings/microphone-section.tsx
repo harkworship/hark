@@ -11,7 +11,6 @@ import {
 import { Slider } from "@/components/ui/slider"
 import { micTest, switchToDefaultMic, useMicCheck, useMicTest } from "@/engine/mic"
 import { all } from "@/engine/tauri"
-import { transcription } from "@/engine/transcription"
 import { litBars } from "@/lib/level"
 import { cn } from "@/lib/utils"
 import { useAudioStore } from "@/stores/audio-store"
@@ -373,9 +372,7 @@ function MicTest() {
           </Button>
         ) : (
           // The same button either way, so focus stays on it once the stop goes through.
-          <Button
-            onClick={() => void (stopError === null ? micTest.start() : transcription.stop())}
-          >
+          <Button onClick={() => void (stopError === null ? micTest.start() : micTest.retryStop())}>
             {stopError === null ? <MicIcon /> : <MicOffIcon />}
             {stopError === null ? "Test mic" : "Try stopping again"}
           </Button>

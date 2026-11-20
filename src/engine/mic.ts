@@ -49,6 +49,16 @@ export const micTest = {
     // sees the test has ended and does not start again.
     if (ownsListening && transcription.testOnly()) await transcription.stop()
   },
+
+  /**
+   * Try a failed stop again from the test card. Once the stop goes through
+   * nothing is listening, so the test has nothing left to show and ends.
+   */
+  async retryStop(): Promise<void> {
+    await transcription.stop()
+    if (useTranscriptStore.getState().stopError === null && !transcription.listening())
+      closeMicTest()
+  },
 }
 
 /**

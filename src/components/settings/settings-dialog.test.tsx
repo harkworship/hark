@@ -285,9 +285,18 @@ describe("SettingsDialog", () => {
     // The retry shows at once, not only after Stop test.
     expect(hasButton("Stop test")).toBe(false)
     const retry = button("Try stopping again")
+    // A retry that fails too leaves the test open behind the retry.
+    await act(async () => retry.click())
+    expect(useMicTest.getState().open).toBe(true)
+    expect(region().textContent).toContain("Listening may still be on")
     invoke.mockImplementation(() => Promise.resolve([]))
     await act(async () => retry.click())
     expect(region().textContent).not.toContain("Listening may still be on")
+    // Nothing listens once the stop goes through, so the test ends with it.
+    expect(useMicTest.getState().open).toBe(false)
+    expect(hasButton("Stop test")).toBe(false)
+    expect(region().textContent).not.toContain("Listening. Say a sentence.")
+    expect(button("Test mic")).toBeTruthy()
     stopWatch()
     act(() => useMicTest.setState({ open: false, ownsListening: false, from: 0 }))
     useSettingsStore.getState().setAudioDeviceId(null)
