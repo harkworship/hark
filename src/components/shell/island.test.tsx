@@ -402,6 +402,23 @@ describe("Island", () => {
     it("keeps Space off Take when Try again goes and the card stays", () => {
       run([unconfirmed, missing("stage", "LG TV")], "Try again", [missing("stage", "LG TV")])
     })
+
+    it("leaves focus on the page when the card goes while nothing in it is focused", () => {
+      const home = document.body.appendChild(document.createElement("button"))
+      home.dataset.focusHome = ""
+      useBroadcastStore.setState({ preview: verse("John 3:16") })
+      try {
+        act(() => island.setScreenLost([missing("live", "Epson Projector")]))
+        const el = button("Choose screen")!
+        ;(document.activeElement as HTMLElement | null)?.blur()
+        expect(document.activeElement).toBe(document.body)
+        act(() => island.setScreenLost(null))
+        expect(el.isConnected).toBe(false)
+        expect(document.activeElement).toBe(document.body)
+      } finally {
+        home.remove()
+      }
+    })
   })
 
   it("moves focus to the room's Show control when Retry is pressed by keyboard", async () => {
