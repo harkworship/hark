@@ -79,6 +79,28 @@ export function isKeyboardHome(el: Element): boolean {
   return keyboardHomes.has(el)
 }
 
+/**
+ * Handlers for a select on the page. Radix puts focus back on the trigger as
+ * the list closes, and a focused trigger keeps Space and Enter for its list.
+ * After a pick with the mouse focus stays on the page instead, where Space
+ * takes. After a pick from the keys focus goes back to the trigger as before.
+ */
+export function pickFocus() {
+  let byPointer = false
+  const pointer = () => void (byPointer = true)
+  const keys = () => void (byPointer = false)
+  return {
+    trigger: { onPointerDown: pointer },
+    content: {
+      onPointerUp: pointer,
+      onKeyDown: keys,
+      onCloseAutoFocus: (e: Event) => {
+        if (byPointer) e.preventDefault()
+      },
+    },
+  }
+}
+
 function onFocusIn(e: FocusEvent): void {
   const target = e.target instanceof Element ? e.target : null
   const onPage = !!target && !target.closest(OWNS_KEYS)

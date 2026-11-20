@@ -23,6 +23,7 @@ import {
   MonitorPlayIcon,
 } from "lucide-react"
 import { SongsTab } from "@/components/panels/songs-tab"
+import { pickFocus } from "@/engine/keymap"
 import { MediaTab } from "@/components/panels/media-tab"
 import { PresentationsTab } from "@/components/panels/presentations-tab"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
@@ -103,6 +104,8 @@ export function SearchPanel() {
 
   const quickInputRef = useRef<HTMLInputElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+  // The Bible and Context tabs each have a version select; one shows at a time.
+  const [translationPick] = useState(pickFocus)
 
   const {
     translations,
@@ -717,10 +720,14 @@ export function SearchPanel() {
                 }
               }}
             >
-              <SelectTrigger size="sm" className="h-7 w-[72px] shrink-0 text-xs">
+              <SelectTrigger
+                {...translationPick.trigger}
+                size="sm"
+                className="h-7 w-[72px] shrink-0 text-xs"
+              >
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent {...translationPick.content}>
                 {translations.map((t) => (
                   <SelectItem key={t.id} value={String(t.id)}>
                     {t.abbreviation}
@@ -752,10 +759,14 @@ export function SearchPanel() {
                 }
               }}
             >
-              <SelectTrigger size="sm" className="h-7 w-[72px] shrink-0 text-xs">
+              <SelectTrigger
+                {...translationPick.trigger}
+                size="sm"
+                className="h-7 w-[72px] shrink-0 text-xs"
+              >
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent {...translationPick.content}>
                 {translations.map((t) => (
                   <SelectItem key={t.id} value={String(t.id)}>
                     {t.abbreviation}

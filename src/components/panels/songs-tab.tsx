@@ -18,6 +18,7 @@ import { useSongStore } from "@/stores/song-store"
 import { useScheduleStore, scheduleActions, useLiveOnAir } from "@/stores"
 import { ManageHymnalsDialog } from "@/components/panels/manage-hymnals-dialog"
 import { pairSections } from "@/lib/hymn-pairing"
+import { pickFocus } from "@/engine/keymap"
 
 /** Select value for "All hymnals". Radix Select doesn't allow an empty string. */
 const ALL_HYMNALS = "__all"
@@ -36,6 +37,7 @@ export function SongsTab() {
   const displayMode = useSongStore((s) => s.displayMode)
   const [query, setQuery] = useState("")
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [hymnalPick] = useState(pickFocus)
   const [manageOpen, setManageOpen] = useState(false)
   // Clicking a stanza only cues it. It turns red once Program shows it and
   // stops being red when the screen is blacked or cleared.
@@ -120,10 +122,14 @@ export function SongsTab() {
             void search(query)
           }}
         >
-          <SelectTrigger size="sm" className="h-7 w-[130px] shrink-0 text-xs">
+          <SelectTrigger
+            {...hymnalPick.trigger}
+            size="sm"
+            className="h-7 w-[130px] shrink-0 text-xs"
+          >
             <SelectValue />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent {...hymnalPick.content}>
             {pickerHymnals.map((h) => (
               <SelectItem key={h.slug} value={h.slug} className="text-xs">
                 <span className="truncate">
