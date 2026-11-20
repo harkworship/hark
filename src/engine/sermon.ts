@@ -6,7 +6,7 @@ import { shouldRefresh, useSermonSummaryStore } from "@/stores/sermon-summary-st
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
-import { serviceRestarting } from "./mic"
+import { serviceRestart } from "./mic"
 import { notify } from "./notify"
 import { transcription } from "./transcription"
 
@@ -80,6 +80,7 @@ export const sermon = {
   toggle(): void {
     const { enabled, setEnabled } = useSermonSummaryStore.getState()
     const listening = transcription.listening()
+    const restart = serviceRestart()
     if (!enabled) {
       // A failed stop may have left the mic on, so nothing starts until a stop goes through.
       if (transcription.unconfirmed()) {
@@ -90,18 +91,17 @@ export const sermon = {
       // A start already on its way belongs to whoever began it, and so does
       // the service a mic change is starting again. A mic change restarting
       // Test mic may start nothing, so it does not count.
-      if (!listening && !serviceRestarting()) {
-        const sent = transcription.start()
-        const mine = transcription.origin()
-        owned = mine
-        // A stop still out may fail, and then this start never goes out.
-        // Sermon goes back off rather than stay on with nothing listening.
-        void sent.then((went) => {
-          if (went || owned !== mine || !transcription.unconfirmed()) return
-          owned = null
-          useSermonSummaryStore.getState().setEnabled(false)
-        })
-      }
+      if (listening) return
+      const started = restart ?? transcription.start()
+      if (!restart) owned = transcription.origin()
+      // Sermon goes back off rather than stay on with nothing listening, so
+      // the next click tries again: when the backend refuses the start, or
+      // when a stop still out fails and the start never goes out.
+      void started.then((result) => {
+        if (result === "sent" || (result === "held" && !transcription.unconfirmed())) return
+        owned = null
+        useSermonSummaryStore.getState().setEnabled(false)
+      })
       return
     }
     setEnabled(false)
@@ -109,7 +109,7 @@ export const sermon = {
     // mic change is starting it again, or the late start would leave the
     // microphone on with Sermon off. A mic change keeps the origin. Once that
     // session has ended, any transcription running now was started by hand.
-    const live = listening || serviceRestarting()
+    const live = listening || restart !== null
     if (live && owned !== null && owned === transcription.origin()) void transcription.stop()
     owned = null
   },

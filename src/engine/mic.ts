@@ -5,7 +5,7 @@ import { closeMicTest, useMicTest } from "@/stores/mic-test-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { all, on } from "./tauri"
-import { transcription } from "./transcription"
+import { transcription, type StartResult } from "./transcription"
 
 export { useMicTest }
 
@@ -69,7 +69,7 @@ let staleStart = false
 
 /** A new mic choice, or the default mic going away, while Hark is listening. */
 function micChanged(): void {
-  if (useTranscriptStore.getState().isTranscribing) void restartListening()
+  if (useTranscriptStore.getState().isTranscribing) restartListening()
   // A start waiting on a stop has not read the mic yet.
   else if (transcription.starting() && !transcription.stopping()) staleStart = true
 }
@@ -157,7 +157,7 @@ export function startMicWatch(): () => void {
         staleStart = false
         if (moved) {
           queueMicrotask(() => {
-            if (transcription.session() === started) void restartListening()
+            if (transcription.session() === started) restartListening()
           })
         }
       } else if (!s.isTranscribing && !transcription.starting()) {
@@ -185,25 +185,28 @@ export function startMicWatch(): () => void {
  * listening. Test mic opened in that time joins it too. `stopped` is the
  * session its stop began.
  */
-let restarting: { test: boolean; stopped: number } | null = null
+let restarting: { test: boolean; stopped: number; done: Promise<StartResult> } | null = null
 
 /**
  * The mic change under way, while it still stands for what Hark should be
  * listening for. A start or stop made since replaces it, and it will not
  * start anything.
  */
-function currentRestart(): { test: boolean } | null {
+function currentRestart(): { test: boolean; done: Promise<StartResult> } | null {
   return restarting?.stopped === transcription.session() ? restarting : null
 }
 
 /**
  * A mic change has stopped the service and will start it again. Nothing is
- * listening in that time, but the service has not ended. A mic change that
+ * listening in that time, but the service has not ended. This resolves to
+ * how that start ends, "held" when it starts nothing, for example because
+ * the stop failed. Null when no such change is under way. A mic change that
  * restarts Test mic does not count: closing Settings ends the test, and then
  * nothing starts.
  */
-export function serviceRestarting(): boolean {
-  return currentRestart()?.test === false
+export function serviceRestart(): Promise<StartResult> | null {
+  const restart = currentRestart()
+  return restart && !restart.test ? restart.done : null
 }
 
 /**
@@ -212,20 +215,28 @@ export function serviceRestarting(): boolean {
  * stops stays ended: a stop or a start in that time changes the session, and
  * closing Settings ends the test.
  */
-async function restartListening(): Promise<void> {
+function restartListening(): void {
   if (restarting) return
   const test = transcription.testOnly()
-  const restart = { test, stopped: NaN }
+  const restart = { test, stopped: NaN, done: Promise.resolve<StartResult>("held") }
   restarting = restart
   const stopping = transcription.stop()
-  const stopped = transcription.session()
-  restart.stopped = stopped
+  restart.stopped = transcription.session()
+  restart.done = listenAgain(test, stopping, restart.stopped)
+}
+
+/** The rest of a restart, once its stop is out. */
+async function listenAgain(
+  test: boolean,
+  stopping: Promise<void>,
+  stopped: number,
+): Promise<StartResult> {
   try {
     await stopping
   } catch (e) {
     // Nothing is known about the session now, so nothing starts again.
     console.error("[mic] stop for a mic change failed", e)
-    return
+    return "held"
   } finally {
     // Later mic changes must not wait on this one.
     restarting = null
@@ -233,10 +244,10 @@ async function restartListening(): Promise<void> {
   if (transcription.session() !== stopped) {
     // A stop in that time ended listening, so a test that joined has nothing to show.
     if (!transcription.listening()) closeMicTest()
-    return
+    return "held"
   }
-  if (test && !useMicTest.getState().ownsListening) return
-  await (test ? transcription.startTest() : transcription.resume())
+  if (test && !useMicTest.getState().ownsListening) return "held"
+  return test ? transcription.startTest() : transcription.resume()
 }
 
 /**

@@ -142,6 +142,28 @@ describe("sermon.toggle while a stop is out", () => {
   })
 })
 
+describe("sermon.toggle when the backend refuses its start", () => {
+  it("turns back off, and the next click starts listening again", async () => {
+    sermon.toggle()
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    refuseStart()
+    await tick()
+
+    expect(useTranscriptStore.getState().connectionStatus).toBe("error")
+    expect(useSermonSummaryStore.getState().enabled).toBe(false)
+
+    calls.length = 0
+    sermon.toggle()
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    expect(calls).toEqual(["start_transcription"])
+    finishStart()
+    await tick()
+    sermon.toggle()
+    await tick()
+  })
+
+})
+
 describe("sermon.toggle when another stop comes in while its start is out", () => {
   it("stays on when its start went out and a stop from the island then fails", async () => {
     for (const startEnds of ["ok", "refused"] as const) {

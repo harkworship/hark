@@ -686,6 +686,73 @@ describe("mic watch", () => {
     expect(useSermonSummaryStore.getState().enabled).toBe(false)
   })
 
+  it("turns Sermon back off when it joins a mic change whose stop fails", async () => {
+    useSettingsDialogStore.setState({ isOpen: false })
+    cleanups.push(startMicWatch())
+    await transcription.start()
+
+    held.set("stop_transcription", () => {})
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    const micChangeStop = held.get("stop_transcription")!
+    held.delete("stop_transcription")
+    sermon.toggle()
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    micChangeStop("IPC bridge closed")
+    await tick()
+
+    // The restart's start never went out, so Sermon is off and the next click tries again.
+    expect(transcription.unconfirmed()).toBe(true)
+    expect(sent("start_transcription")).toHaveLength(1)
+    expect(useSermonSummaryStore.getState().enabled).toBe(false)
+    await transcription.stop()
+  })
+
+  it("turns Sermon back off when it joins a mic change whose start the backend refuses", async () => {
+    useSettingsDialogStore.setState({ isOpen: false })
+    cleanups.push(startMicWatch())
+    await transcription.start()
+
+    held.set("stop_transcription", () => {})
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    const micChangeStop = held.get("stop_transcription")!
+    held.delete("stop_transcription")
+    sermon.toggle()
+    failing.set("start_transcription", "Microphone is busy")
+    micChangeStop()
+    await tick()
+
+    expect(sent("start_transcription")).toHaveLength(2)
+    expect(transcription.listening()).toBe(false)
+    expect(useSermonSummaryStore.getState().enabled).toBe(false)
+  })
+
+  it("turns Sermon off when a refused mic change start lands after Sermon went off and on again", async () => {
+    useSettingsDialogStore.setState({ isOpen: false })
+    cleanups.push(startMicWatch())
+    await transcription.start()
+
+    held.set("stop_transcription", () => {})
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    const micChangeStop = held.get("stop_transcription")!
+    held.delete("stop_transcription")
+    sermon.toggle()
+    const finishResume = holdStart()
+    micChangeStop()
+    await tick()
+    expect(transcription.starting()).toBe(true)
+
+    // Off and on again while the new mic's start is out. The second click
+    // finds a start on its way and leaves it to the restart.
+    sermon.toggle()
+    sermon.toggle()
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    finishResume("Microphone is busy")
+    await tick()
+
+    expect(transcription.listening()).toBe(false)
+    expect(useSermonSummaryStore.getState().enabled).toBe(false)
+  })
+
   it("keeps listening started by hand when Sermon goes on and off while a mic change restarts it", async () => {
     useSettingsDialogStore.setState({ isOpen: false })
     cleanups.push(startMicWatch())

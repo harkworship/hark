@@ -31,6 +31,13 @@ interface Status<T> {
 
 const MISSING_DEEPGRAM_KEY_MARKER = "No Deepgram API key"
 
+/**
+ * How a start ended. "held": it never went out. "sent": it went out, and the
+ * backend took it or a stop or start since made its reply moot. "refused":
+ * the backend turned it down, so nothing is listening.
+ */
+export type StartResult = "held" | "sent" | "refused"
+
 /** The notice for a failed stop, taken down once a stop goes through. */
 const STOP_FAILED = "stop-failed"
 
@@ -149,13 +156,13 @@ export const transcription = {
    * Start listening for the service. While Test mic is listening, its
    * session stops and a full one starts.
    */
-  start: (): Promise<boolean> => begin("service"),
+  start: (): Promise<StartResult> => begin("service"),
 
   /** Start listening for Test mic only. See `testOnly`. */
-  startTest: (): Promise<boolean> => begin("test"),
+  startTest: (): Promise<StartResult> => begin("test"),
 
   /** Start listening for the service again on a new mic. See `resumed`. */
-  resume: (): Promise<boolean> => begin("resume"),
+  resume: (): Promise<StartResult> => begin("resume"),
 
   /**
    * Stop listening. Hark stops counting it as listening right away, so the
@@ -222,23 +229,20 @@ function confirmStop(stopped: number, unscoped: boolean): void {
   island.clearNotice(STOP_FAILED)
 }
 
-/**
- * Start a session, for the service or for Test mic. Resolves to whether the
- * start went out to the backend.
- */
-async function begin(kind: "service" | "test" | "resume"): Promise<boolean> {
+/** Start a session, for the service or for Test mic. See `StartResult`. */
+async function begin(kind: "service" | "test" | "resume"): Promise<StartResult> {
   const test = kind === "test"
   // The backend may still be listening after a failed stop. Try stopping again first.
   if (unconfirmed()) {
     if (test) closeMicTest()
     stopFailed()
-    return false
+    return "held"
   }
   if (transcription.listening()) {
     // A second click while one start is in flight would race it.
-    if (test || !transcription.testOnly()) return false
+    if (test || !transcription.testOnly()) return "held"
     await transcription.stop()
-    if (transcription.listening()) return false
+    if (transcription.listening()) return "held"
   }
   // The service takes over from Test mic, which closes and takes its words with it.
   if (kind === "service") closeMicTest()
@@ -261,7 +265,7 @@ async function begin(kind: "service" | "test" | "resume"): Promise<boolean> {
       transcript.setConnectionStatus("disconnected")
       if (test) closeMicTest()
     }
-    return false
+    return "held"
   }
 
   const settings = useSettingsStore.getState()
@@ -285,7 +289,7 @@ async function begin(kind: "service" | "test" | "resume"): Promise<boolean> {
     }
   } catch (e) {
     if (pending === id) pending = null
-    if (id !== session) return true
+    if (id !== session) return "sent"
     const msg = String(e)
     // Nothing is listening, so a test opened while this start was on its way has nothing to show.
     closeMicTest()
@@ -295,8 +299,9 @@ async function begin(kind: "service" | "test" | "resume"): Promise<boolean> {
     } else {
       notify.error("Could not start transcription", { detail: msg })
     }
+    return "refused"
   }
-  return true
+  return "sent"
 }
 
 /** Nothing is listening any more, so a lost mic is no longer a problem. */
