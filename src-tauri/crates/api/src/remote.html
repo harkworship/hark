@@ -66,23 +66,28 @@
     air.className = ""
     msg.textContent = rescan
   }
-  // Reads can overlap, and an older one can reply last. Only the newest
-  // read's reply is shown, so a stale On air or verse does not come back.
+  // Reads can overlap, and an older one can reply last. A reply older than
+  // the last one shown is dropped, so a stale On air or verse does not come
+  // back. Every other reply is shown, even when a newer read is still out.
   let asked = 0
+  let applied = 0
   async function status() {
     const read = ++asked
     try {
       const r = await fetch("/api/v1/status", { headers })
-      if (read !== asked) return
+      if (read < applied) return
+      applied = read
       if (r.status === 401) return locked()
       const s = await r.json()
-      if (read !== asked) return
+      if (read < applied) return
+      applied = read
       air.textContent = s.on_air ? "On air" : "Off air"
       air.className = s.on_air ? "on" : ""
       verse.textContent = s.live_verse || "Nothing yet"
       msg.textContent = ""
     } catch {
-      if (read !== asked) return
+      if (read < applied) return
+      applied = read
       air.textContent = "Not connected"
       air.className = ""
       msg.textContent = "Hark is not answering. Check that remote control is on."

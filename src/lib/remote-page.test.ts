@@ -88,3 +88,74 @@ it("keeps the newest status on the phone page when an older read's body arrives 
   expect(verse.textContent).toBe("Nothing yet")
   vi.unstubAllGlobals()
 })
+
+it("shows each read on the phone page when every reply is slower than the two second interval", async () => {
+  vi.useFakeTimers()
+  // Weak Wi-Fi: every reply takes 2.5 s, so the next read is always out first.
+  let hark: "on" | "off" | "gone" = "on"
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => {
+      const now = hark
+      return new Promise((done, fail) =>
+        setTimeout(
+          () =>
+            now === "gone"
+              ? fail(new TypeError("Failed to fetch"))
+              : done({
+                  status: 200,
+                  ok: true,
+                  json: () => Promise.resolve({ on_air: now === "on", live_verse: "John 3:16" }),
+                }),
+          2500,
+        ),
+      )
+    }),
+  )
+  document.body.innerHTML = page.slice(page.indexOf("<body"), page.indexOf("<script"))
+  const script = page.slice(page.indexOf("<script>") + 8, page.indexOf("</script>"))
+  new Function(script)()
+  const air = document.getElementById("air")!
+
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(air.textContent).toBe("On air")
+
+  // Clear goes out. A later read shows it.
+  hark = "off"
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(air.textContent).toBe("Off air")
+
+  // Hark goes away. The page says so.
+  hark = "gone"
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(air.textContent).toBe("Not connected")
+  vi.unstubAllGlobals()
+})
+
+it("applies the read in flight when a button press starts another one", async () => {
+  vi.useFakeTimers()
+  const replies: ((s: { on_air: boolean; live_verse: string | null }) => void)[] = []
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      url === "/api/v1/control"
+        ? Promise.resolve({ status: 200, ok: true })
+        : new Promise((done) =>
+            replies.push((s) => done({ status: 200, ok: true, json: () => Promise.resolve(s) })),
+          ),
+    ),
+  )
+  document.body.innerHTML = page.slice(page.indexOf("<body"), page.indexOf("<script"))
+  const script = page.slice(page.indexOf("<script>") + 8, page.indexOf("</script>"))
+  new Function(script)()
+  const air = document.getElementById("air")!
+
+  // The first read is out when the operator presses a button, which reads again.
+  document.querySelector<HTMLButtonElement>("button[data-c]")!.click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(replies).toHaveLength(2)
+  replies[0]({ on_air: true, live_verse: "John 3:16" })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(air.textContent).toBe("On air")
+  vi.unstubAllGlobals()
+})
