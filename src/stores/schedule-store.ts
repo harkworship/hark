@@ -581,18 +581,6 @@ export const scheduleActions = {
   cuePresentation: (presentation: Presentation, index: number) =>
     cueItem(presentationItem(presentation), index),
 
-  /**
-   * Cue the cued item's slide into Preview again from its current slides,
-   * clamped to the last one. Call it after swapping the cued item's slides,
-   * so Take airs what Preview shows.
-   */
-  recue: () => {
-    const { cuedItem, cuedIndex } = useScheduleStore.getState()
-    if (!cuedItem) return
-    const count = slidesForItem(cuedItem, scriptureTheme()).length
-    cueItem(cuedItem, clamp(cuedIndex, 0, Math.max(count - 1, 0)))
-  },
-
   /** Single-click a schedule item to cue it into Preview, at its first slide or at `index`. */
   selectItem: (id: string, index = 0) => {
     const s = useScheduleStore.getState()

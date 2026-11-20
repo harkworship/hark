@@ -443,7 +443,6 @@ export function startTranscriptionEvents(): () => void {
     onSession<Ended>("stt_ended", (ended) => {
       const error = ended.error
       const began = readySession === session
-      if (!transcription.testOnly()) byHand = false
       session++
       quietMeter()
       followTranslation(ended)

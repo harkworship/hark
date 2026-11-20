@@ -632,7 +632,7 @@ describe("transcription.stoppedByHand", () => {
     expect(transcription.stoppedByHand()).toBe(false)
   })
 
-  it("is cleared when the provider ends the service on its own", async () => {
+  it("says a provider that ends the service on its own was not stopped by hand", async () => {
     mockInvoke.mockResolvedValue(undefined)
     const { transcription, startEvents } = await load()
     startEvents()
