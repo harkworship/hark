@@ -431,19 +431,21 @@ function TourOffer() {
           <h2 id="tour-offer-title" className="text-sm font-semibold">
             Hark is set up
           </h2>
-          <p className="text-[13px] text-text-2">
+          <p id="tour-offer-ask" className="text-[13px] text-text-2">
             {blocked ?? "Want a short walk around the live screen? About two minutes."}
           </p>
         </div>
+        {/* Focus lands on Not now after setup, so the buttons carry the offer. */}
         <Button
           variant="ghost"
+          aria-describedby="tour-offer-ask"
           onClick={(e) =>
             closeCard(e.currentTarget, () => useSettingsStore.getState().setTourOffered(true))
           }
         >
           Not now
         </Button>
-        <Button disabled={blocked !== null} onClick={startTour}>
+        <Button disabled={blocked !== null} aria-describedby="tour-offer-ask" onClick={startTour}>
           Take the tour
         </Button>
       </section>

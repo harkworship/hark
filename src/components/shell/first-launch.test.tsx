@@ -785,6 +785,22 @@ describe("the tour offer after setup", () => {
     expect(offerCard()).toBeNull()
   })
 
+  it("describes Not now and Take the tour with the offer, or why it waits", async () => {
+    /** What a screen reader says after the button's name. */
+    const description = (b: HTMLElement) =>
+      (b.getAttribute("aria-describedby") ?? "")
+        .split(" ")
+        .map((id) => document.getElementById(id)?.textContent ?? "")
+        .join(" ")
+        .trim()
+    await finish()
+    const offer = "Want a short walk around the live screen? About two minutes."
+    expect(description(button("Not now")!)).toBe(offer)
+    expect(description(button("Take the tour")!)).toBe(offer)
+    act(() => useBroadcastStore.setState({ program: { reference: "John 3:16", segments: [] } }))
+    expect(description(button("Not now")!)).toBe("The tour can start once nothing is on air.")
+  })
+
   it("waits while something is on air and isn't used up by it", async () => {
     await finish()
     const verse: VerseRenderData = { reference: "John 3:16", segments: [] }
