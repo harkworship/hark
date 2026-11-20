@@ -1069,6 +1069,158 @@ describe("Sermon off and on with the mic left on", () => {
     stop()
   })
 
+  /** The mic on by hand with Sermon off, through the worship, then stopped. */
+  async function worshipThenMicStop(): Promise<number> {
+    const byHand = transcription.start()
+    finishStart()
+    await byHand
+    useTranscriptStore.getState().addSegment({ text: "worship before the sermon" } as never)
+    const { generation } = useSermonSummaryStore.getState()
+    await transcription.stop()
+    return generation
+  }
+
+  /** Sermon on, which starts the mic, as the operator clicks it. */
+  async function sermonButton() {
+    sermon.toggle()
+    finishStart()
+    await tick()
+  }
+
+  it("leaves the worship out when Sermon on starts the mic again within ten minutes of its stop", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    const generation = await worshipThenMicStop()
+    await sermonButton()
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    expect(useSermonSummaryStore.getState()).toMatchObject({ generation, skipped: [[0, 1]] })
+
+    useTranscriptStore.getState().addSegment({ text: "grace comes first" } as never)
+    const pending = sermon.refresh()
+    finishSummary({ text: "Grace.", paragraphs: ["Grace."] })
+    await pending
+    expect(summaryArgs.at(-1)).toMatchObject({ transcript: "grace comes first" })
+    expect(useSermonSummaryStore.getState().wordCountAtLastRun).toBe(3)
+    saveDialog.mockResolvedValueOnce("/tmp/summary.txt")
+    writeTextFile.mockReset().mockResolvedValue(undefined)
+    await sermon.exportSummary()
+    expect(writeTextFile.mock.calls[0]![1]).toMatch(/· 3 words heard\n/)
+
+    sermon.toggle()
+    finishSummary({ text: "x", paragraphs: ["x"] })
+    await tick()
+    stop()
+  })
+
+  it("starts a new sermon without the worship when Sermon on starts the mic after ten minutes", async () => {
+    const stop = startSermonLoop()
+    const generation = await worshipThenMicStop()
+    later()
+    await sermonButton()
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      generation: generation + 1,
+      firstSegment: 1,
+      skipped: [],
+    })
+
+    sermon.toggle()
+    await tick()
+    stop()
+  })
+
+  it("leaves the worship out when the mic restarts by hand and Sermon goes on after", async () => {
+    const stop = startSermonLoop()
+    const generation = await worshipThenMicStop()
+    // A mic change with Sermon still off carries the sermon on and keeps every word.
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    useTranscriptStore.getState().addSegment({ text: "more worship" } as never)
+    expect(useSermonSummaryStore.getState()).toMatchObject({ generation, skipped: [] })
+    sermonOn(true)
+    expect(useSermonSummaryStore.getState()).toMatchObject({ generation, skipped: [[0, 2]] })
+
+    sermonOn(false)
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+  })
+
+  it("keeps the words before the mic stop when a rewrite of them was written before Sermon on", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    const byHand = transcription.start()
+    finishStart()
+    await byHand
+    useTranscriptStore.getState().addSegment({ text: "worship words" } as never)
+    const pending = sermon.refresh()
+    finishSummary({ text: "Worship.", paragraphs: ["Worship."] })
+    await pending
+    const { generation } = useSermonSummaryStore.getState()
+    await transcription.stop()
+    await sermonButton()
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      generation,
+      paragraphs: ["Worship."],
+      skipped: [],
+    })
+
+    sermon.toggle()
+    await tick()
+    stop()
+  })
+
+  it("keeps the words before Sermon off when it is back on before the first rewrite", () => {
+    const stop = startSermonLoop()
+    sermonOn(true)
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    useTranscriptStore.getState().addSegment({ text: "sermon words" } as never)
+    const { generation } = useSermonSummaryStore.getState()
+    sermonOn(false)
+    useTranscriptStore.getState().addSegment({ text: "coffee in the hall" } as never)
+    sermonOn(true)
+    expect(useSermonSummaryStore.getState()).toMatchObject({ generation, skipped: [[1, 2]] })
+
+    sermonOn(false)
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+  })
+
+  it("keeps the sermon's words when the mic drops before the first rewrite and comes back", () => {
+    const stop = startSermonLoop()
+    sermonOn(true)
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    useTranscriptStore.getState().addSegment({ text: "sermon words" } as never)
+    const { generation } = useSermonSummaryStore.getState()
+    useTranscriptStore.setState({ isTranscribing: false })
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    expect(useSermonSummaryStore.getState()).toMatchObject({ generation, skipped: [] })
+
+    sermonOn(false)
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+  })
+
+  it("takes down a failed Rewrite now's Try again when Sermon on leaves every word out", async () => {
+    useSettingsStore.setState({ openrouterApiKey: "key" })
+    const stop = startSermonLoop()
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    useTranscriptStore.getState().addSegment({ text: "worship words" } as never)
+    const pending = sermon.refresh()
+    failSummary(new Error("offline"))
+    await pending
+    expect(useSermonSummaryStore.getState().status).toBe("error")
+
+    sermonOn(true)
+    expect(useSermonSummaryStore.getState()).toMatchObject({
+      skipped: [[0, 1]],
+      status: "idle",
+      errorMessage: null,
+      failedAt: null,
+    })
+
+    sermonOn(false)
+    useTranscriptStore.setState({ isTranscribing: false })
+    stop()
+  })
+
   it("starts a new sermon at Sermon on after ten minutes when the mic stopped before Sermon off", () => {
     const stop = startSermonLoop()
     sermonOn(true)

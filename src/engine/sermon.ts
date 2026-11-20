@@ -65,6 +65,12 @@ interface Ended {
    */
   offFrom: number | null
   /**
+   * The mic stopped while Sermon was off, so Sermon was off for all of it:
+   * the mic was on by hand, as for the worship. If Sermon on carries it on,
+   * those words are not part of it.
+   */
+  heardOff: boolean
+  /**
    * Its points, once a new sermon has cleared them from the store, with the
    * words their last rewrite heard.
    */
@@ -385,6 +391,7 @@ function endSermon(bySermon: boolean) {
     at: new Date(),
     stoppedAt: performance.now(),
     offFrom: bySermon ? useTranscriptStore.getState().segments.length : null,
+    heardOff: !bySermon && !s.enabled,
     points: null,
     final: false,
   }
@@ -407,14 +414,17 @@ function sermonOffAfterStop(): boolean {
 }
 
 /**
- * Sermon went on while the mic was already on by hand, so the sermon began at
- * the mic start. Words heard before Sermon on, such as the worship, are not
- * part of it, unless a rewrite has already taken them in or is out for them.
+ * Sermon went on after the mic was on by hand, so the sermon began at that
+ * mic start. Words heard before Sermon on, such as the worship, are not part
+ * of it, unless a rewrite has already taken them in or is out for them.
  */
 function sermonOnWhileListening() {
   const s = useSermonSummaryStore.getState()
   if (s.lastUpdatedAt !== null || inFlight === s.generation) return
   s.skip(s.firstSegment, useTranscriptStore.getState().segments.length)
+  // A failed rewrite was of those words. With them out, Try again has nothing to rewrite.
+  if (s.status === "error")
+    useSermonSummaryStore.setState({ status: "idle", errorMessage: null, failedAt: null })
 }
 
 /**
@@ -488,6 +498,9 @@ function beginSermon() {
   if (e && performance.now() - e.stoppedAt < RESUME_WITHIN_MS) {
     // What was said while Sermon was off, such as the announcements, stays out.
     if (e.offFrom !== null) s.skip(e.offFrom, useTranscriptStore.getState().segments.length)
+    // Sermon on started the mic after a stop with Sermon off, so the sermon
+    // starts here, as when Sermon goes on with the mic already on.
+    if (e.heardOff && s.enabled) sermonOnWhileListening()
     useSermonSummaryStore.setState({ wordsAtStop: null })
     ended.delete(e.generation)
     notify.clear(offerId(e.generation))
