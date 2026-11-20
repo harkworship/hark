@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState, type RefObject } from "react"
 import {
   EllipsisIcon,
   MonitorIcon,
@@ -55,6 +55,15 @@ function bindDate(el: HTMLElement | null) {
 export function TopBar() {
   const [screensOpen, setScreensOpen] = useState(false)
   const [countdownOpen, setCountdownOpen] = useState(false)
+  const more = useRef<HTMLButtonElement>(null)
+  // The countdown and the designer open from a More menu item, which is gone
+  // by the time they close, so Radix would drop focus to the page and Enter
+  // would take Preview. Focus goes back to More instead.
+  const backToMore = (e: Event) => {
+    if (!more.current) return
+    e.preventDefault()
+    more.current.focus()
+  }
 
   return (
     <header
@@ -72,7 +81,7 @@ export function TopBar() {
       <Island />
 
       <div className="flex h-13 min-w-0 items-center justify-end gap-2">
-        <MoreMenu onCountdown={() => setCountdownOpen(true)} />
+        <MoreMenu trigger={more} onCountdown={() => setCountdownOpen(true)} />
         <BlankButton />
         <BroadcastSettings open={screensOpen} onOpenChange={setScreensOpen}>
           <Button variant="secondary" className={cn(ON_CANVAS, NARROW_CIRCLE)} title="Screens">
@@ -83,8 +92,12 @@ export function TopBar() {
         <SettingsDialog triggerClassName={ON_CANVAS} />
       </div>
 
-      <CountdownDialog open={countdownOpen} onOpenChange={setCountdownOpen} />
-      <ThemeDesigner />
+      <CountdownDialog
+        open={countdownOpen}
+        onOpenChange={setCountdownOpen}
+        onCloseAutoFocus={backToMore}
+      />
+      <ThemeDesigner onCloseAutoFocus={backToMore} />
     </header>
   )
 }
@@ -130,7 +143,13 @@ function BlankButton() {
 }
 
 /** Things used once a service: the countdown, the theme designer and the mode. */
-function MoreMenu({ onCountdown }: { onCountdown: () => void }) {
+function MoreMenu({
+  trigger,
+  onCountdown,
+}: {
+  trigger: RefObject<HTMLButtonElement | null>
+  onCountdown: () => void
+}) {
   const mode = useMode()
   // A countdown held behind Blank screen counts too, so it can be stopped without going back on air.
   const counting = useBroadcastStore(
@@ -141,6 +160,7 @@ function MoreMenu({ onCountdown }: { onCountdown: () => void }) {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
+          ref={trigger}
           variant="ghost"
           size="icon"
           aria-label="More"

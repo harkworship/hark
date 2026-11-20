@@ -212,6 +212,59 @@ describe("TopBar", () => {
     },
   )
 
+  it.each([["Start a countdown"], ["Theme designer"]])(
+    "gives Enter back to More when the dialog %s opened from its menu closes",
+    async (item) => {
+      vi.useRealTimers()
+      // The designer's canvas watches its size, which jsdom cannot.
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
+      )
+      const stop = startKeymap()
+      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      try {
+        const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
+        const key = (k: string) => {
+          const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })
+          document.activeElement!.dispatchEvent(e)
+          return e
+        }
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+        more.focus()
+        await act(async () => key("Enter"))
+        const pick = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+          (el) => el.textContent === item,
+        )!
+        // The menu item has focus when the dialog opens, and is gone when it closes.
+        pick.focus()
+        await act(async () => pick.click())
+        await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull(), {
+          timeout: 10_000,
+        })
+        await vi.waitFor(() => expect(pick.isConnected).toBe(false))
+
+        await act(async () => key("Escape"))
+        await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+        // Radix hands focus on a tick after the dialog goes.
+        await vi.waitFor(() => expect(document.activeElement).toBe(more))
+        // Enter opens the menu again rather than taking Preview.
+        await act(async () => key("Enter"))
+        expect(document.querySelector('[role="menu"]')).not.toBeNull()
+        expect(take).not.toHaveBeenCalled()
+      } finally {
+        take.mockRestore()
+        stop()
+        act(() => useBroadcastStore.getState().setDesignerOpen(false))
+        vi.unstubAllGlobals()
+      }
+    },
+  )
+
   it("edges the buttons on the canvas with the canvas edge, which is 3:1 on Booth", () => {
     const onCanvas = [
       host.querySelector('[aria-keyshortcuts="B"]')!,

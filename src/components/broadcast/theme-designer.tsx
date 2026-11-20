@@ -19,7 +19,12 @@ const TABS = [
   { id: "presentation", label: "Presentation" },
 ] as const
 
-export function ThemeDesigner() {
+export function ThemeDesigner({
+  onCloseAutoFocus,
+}: {
+  /** Where focus goes when the designer closes, if not where it was when it opened. */
+  onCloseAutoFocus?: (e: Event) => void
+}) {
   const isDesignerOpen = useBroadcastStore((s) => s.isDesignerOpen)
   const draftTheme = useBroadcastStore((s) => s.draftTheme)
   const themes = useBroadcastStore((s) => s.themes)
@@ -59,6 +64,7 @@ export function ThemeDesigner() {
         <DialogPrimitive.Content
           className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-background text-foreground outline-none"
           aria-describedby={undefined}
+          onCloseAutoFocus={onCloseAutoFocus}
         >
           <DialogPrimitive.Title className="sr-only">Theme Designer</DialogPrimitive.Title>
           <DialogNotices className={FLOATING_NOTICES} />
