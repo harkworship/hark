@@ -1,9 +1,12 @@
 import { invoke } from "@tauri-apps/api/core"
-import { useSettingsDialogStore } from "@/lib/settings-dialog"
+import { openSettings, useSettingsDialogStore } from "@/lib/settings-dialog"
 import { isOnAir, pickThemeForKind, useBroadcastStore } from "@/stores/broadcast-store"
 import { useRemoteStore, type RemoteServers } from "@/stores/remote-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { island } from "./island"
+import { NOT_RUNNING } from "./not-running"
+import { notify } from "./notify"
 import { all, on } from "./tauri"
 
 /** OSC and HTTP payloads arrive as JSON strings or objects. */
@@ -108,12 +111,6 @@ function request(transport: Transport): number {
   return ++latest[transport]
 }
 
-/** What the backend says when it was asked to stop a server that was not running. */
-const NOT_RUNNING: Record<Transport, string> = {
-  http: "HTTP API server is not running",
-  osc: "OSC listener is not running",
-}
-
 /**
  * Stop a server. Null once the backend confirms it stopped or was not
  * running. Otherwise why the stop failed: it may not have reached the
@@ -127,6 +124,27 @@ async function stopServer(transport: Transport): Promise<string | null> {
     const msg = String(e)
     return msg === NOT_RUNNING[transport] ? null : msg
   }
+}
+
+/** The island notice for a server Hark couldn't stop at launch. */
+const STOP_FAILED = "remote-stop-failed"
+
+/**
+ * Settings may be closed at launch, so a server left from before a reload
+ * that can't be stopped is also said in the island.
+ */
+function launchStopFailed(detail: string): void {
+  notify.error("Hark couldn't stop remote control", {
+    detail,
+    id: STOP_FAILED,
+    action: { label: "Open Settings", run: () => openSettings("remote") },
+  })
+}
+
+/** Take the launch notice down once both servers' stops have gone through. */
+function stopsConfirmed(): void {
+  const { stopError, oscStopError } = useRemoteStore.getState().servers
+  if (stopError === null && oscStopError === null) island.clearNotice(STOP_FAILED)
 }
 
 /**
@@ -149,13 +167,15 @@ function queue(step: () => Promise<void>): Promise<void> {
  * `stopError` says so until a stop goes through, and Settings offers the stop
  * again. Turning the switch back off sends that stop once more.
  */
-function applyHttp(on: boolean): Promise<void> {
+function applyHttp(on: boolean, launch = false): Promise<void> {
   const req = request("http")
   const current = () => req === latest.http
   return queue(async () => {
     setServers(on ? { busy: true, error: null } : { busy: true })
     const stopError = await stopServer("http")
     setServers({ ...PHONE_OFF, stopError })
+    if (stopError === null) stopsConfirmed()
+    else if (launch) launchStopFailed(stopError)
     if (on && stopError !== null) {
       if (current()) useSettingsStore.getState().setRemoteControl(false)
     } else if (on) {
@@ -181,13 +201,15 @@ function applyHttp(on: boolean): Promise<void> {
 }
 
 /** Start or stop the control pad server to match its switch, as `applyHttp` does. */
-function applyOsc(on: boolean): Promise<void> {
+function applyOsc(on: boolean, launch = false): Promise<void> {
   const req = request("osc")
   const current = () => req === latest.osc
   return queue(async () => {
     setServers(on ? { oscBusy: true, oscError: null } : { oscBusy: true })
     const oscStopError = await stopServer("osc")
     setServers({ oscPort: null, oscFinding: false, oscStopError })
+    if (oscStopError === null) stopsConfirmed()
+    else if (launch) launchStopFailed(oscStopError)
     if (on && oscStopError !== null) {
       if (current()) useSettingsStore.getState().setOscControl(false)
     } else if (on) {
@@ -328,8 +350,8 @@ const viewingRemote = () => {
 export function startRemote(): () => void {
   // Off at launch stops servers left over from before a window reload.
   const settings = useSettingsStore.getState()
-  void applyHttp(settings.remoteControl)
-  void applyOsc(settings.oscControl)
+  void applyHttp(settings.remoteControl, true)
+  void applyOsc(settings.oscControl, true)
   let last = ""
   let queued = false
   // One write at a time, so an older status can never land after a newer one.

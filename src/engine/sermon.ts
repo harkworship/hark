@@ -91,8 +91,16 @@ export const sermon = {
       // the service a mic change is starting again. A mic change restarting
       // Test mic may start nothing, so it does not count.
       if (!listening && !serviceRestarting()) {
-        void transcription.start()
-        owned = transcription.origin()
+        const sent = transcription.start()
+        const mine = transcription.origin()
+        owned = mine
+        // A stop still out may fail, and then this start never goes out.
+        // Sermon goes back off rather than stay on with nothing listening.
+        void sent.then((went) => {
+          if (went || owned !== mine || !transcription.unconfirmed()) return
+          owned = null
+          useSermonSummaryStore.getState().setEnabled(false)
+        })
       }
       return
     }

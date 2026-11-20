@@ -5,7 +5,9 @@ import { useBroadcastStore } from "@/stores/broadcast-store"
 import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { island } from "./island"
 import { startRemote, stopRemoteAgain } from "./remote"
+import { NOT_RUNNING } from "./not-running"
 
 const mockInvoke = vi.fn()
 
@@ -790,11 +792,57 @@ describe("remote control switches", () => {
       answer({
         start_http: () => ((state.http = true), started(8080)),
         start_osc: () => ((state.osc = true), started(8000)),
-        stop_http: stop("http", "HTTP API server is not running"),
-        stop_osc: stop("osc", "OSC listener is not running"),
+        stop_http: stop("http", NOT_RUNNING.http),
+        stop_osc: stop("osc", NOT_RUNNING.osc),
       })
       return state
     }
+
+    it("says in the island when a server left from before a reload can't be stopped at launch", async () => {
+      const rust = backend()
+      rust.http = true
+      rust.osc = true
+      rust.reachable = false
+      island.clearNotice(island.get().notice?.id ?? "")
+      const stop = startRemote()
+      await flush()
+      await flush()
+      const notice = island.get().notice
+      expect(notice).toMatchObject({
+        tone: "error",
+        title: "Hark couldn't stop remote control",
+        detail: "IPC bridge closed",
+      })
+      notice!.action!.run()
+      expect(useSettingsDialogStore.getState()).toMatchObject({
+        isOpen: true,
+        activeSection: "remote",
+      })
+
+      // The retries from Settings go through, and the notice comes down.
+      rust.reachable = true
+      await stopRemoteAgain("http")
+      expect(island.get().notice).not.toBeNull()
+      await stopRemoteAgain("osc")
+      expect(island.get().notice).toBeNull()
+      stop()
+      await flush()
+    })
+
+    it("leaves the island alone when a stop asked for from Settings fails", async () => {
+      const rust = backend()
+      const stop = startRemote()
+      useSettingsStore.setState({ remoteControl: true })
+      await flush()
+      island.clearNotice(island.get().notice?.id ?? "")
+      rust.reachable = false
+      useSettingsStore.setState({ remoteControl: false })
+      await flush()
+      expect(servers().stopError).toBe("IPC bridge closed")
+      expect(island.get().notice).toBeNull()
+      stop()
+      await flush()
+    })
 
     it("treats a phone server that was not running as stopped", async () => {
       backend()
@@ -821,6 +869,13 @@ describe("remote control switches", () => {
         busy: false,
         stopError: "IPC bridge closed",
       })
+      // The server may still run, but Hark ignores its commands, as Settings says.
+      useBroadcastStore.setState({
+        program: null,
+        preview: { reference: "John 3:16", segments: [] },
+      })
+      command("show", "{}", "http", runs)
+      expect(useBroadcastStore.getState().program).toBeNull()
 
       rust.reachable = true
       await stopRemoteAgain("http")
@@ -862,7 +917,7 @@ describe("remote control switches", () => {
           throw "port 8080 is in use"
         },
         stop_http: () => {
-          if (!down) throw "HTTP API server is not running"
+          if (!down) throw NOT_RUNNING.http
           // The start's own cleanup stop fails at once. The stop the switch
           // sends as it goes back off is still out when the test looks.
           if (++stopsSinceDown === 1) throw "IPC bridge closed"
@@ -911,6 +966,12 @@ describe("remote control switches", () => {
         oscBusy: false,
         oscStopError: "IPC bridge closed",
       })
+      useBroadcastStore.setState({
+        program: null,
+        preview: { reference: "John 3:16", segments: [] },
+      })
+      command("show", "{}", "osc", runs)
+      expect(useBroadcastStore.getState().program).toBeNull()
 
       // The pad switch cannot turn on over it either.
       const before = order().length

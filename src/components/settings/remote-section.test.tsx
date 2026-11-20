@@ -11,6 +11,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { startRemote } from "@/engine/remote"
+import { NOT_RUNNING } from "@/engine/not-running"
 import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { RemoteSection } from "./remote-section"
@@ -145,7 +146,7 @@ it("says phones may still control Hark after a failed stop, locks the switch and
     }
     if (cmd === "stop_http") {
       if (!reachable) return Promise.reject("IPC bridge closed")
-      if (!running) return Promise.reject("HTTP API server is not running")
+      if (!running) return Promise.reject(NOT_RUNNING.http)
       running = false
     }
     if (cmd === "get_remote_address")
@@ -162,7 +163,7 @@ it("says phones may still control Hark after a failed stop, locks the switch and
   await settle()
   expect(running).toBe(true)
   expect(status()).toBe(
-    "Phones may still be able to control Hark. Hark couldn't stop remote control: IPC bridge closed",
+    "Phones may still see what's on air. Hark ignores their commands, but couldn't stop remote control: IPC bridge closed",
   )
   const toggle = document.getElementById("remote-control")!
   expect(toggle.getAttribute("aria-disabled")).toBe("true")
@@ -220,9 +221,7 @@ function backend() {
       const t = cmd === "stop_http" ? "http" : "osc"
       if (!state.reachable) return Promise.reject("IPC bridge closed")
       if (!state[t]) {
-        return Promise.reject(
-          t === "http" ? "HTTP API server is not running" : "OSC listener is not running",
-        )
+        return Promise.reject(t === "http" ? NOT_RUNNING.http : NOT_RUNNING.osc)
       }
       state[t] = false
     }
@@ -252,7 +251,7 @@ it("ignores a click or key on the phone switch while its stop is unconfirmed, ev
   await settle()
   expect(serverCalls(from)).toEqual([])
   expect(rust.http).toBe(true)
-  expect(status()).toContain("Phones may still be able to control Hark.")
+  expect(status()).toContain("Phones may still see what's on air. Hark ignores their commands")
 })
 
 it("ignores a click or key on the pad switch while its stop is unconfirmed, even once a stop could go through", async () => {
@@ -274,6 +273,6 @@ it("ignores a click or key on the pad switch while its stop is unconfirmed, even
   expect(serverCalls(from)).toEqual([])
   expect(rust.osc).toBe(true)
   expect(document.querySelectorAll('[role="status"]')[1].textContent).toContain(
-    "Control pads may still be able to control Hark.",
+    "Hark ignores control pads, but couldn't stop listening for them",
   )
 })

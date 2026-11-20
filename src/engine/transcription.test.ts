@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { NOT_RUNNING } from "./not-running"
 
 const mockInvoke = vi.fn()
 const mockError = vi.fn()
@@ -155,7 +156,7 @@ describe("transcription.stop", () => {
   })
 
   it("stays quiet when the backend says it was not running", async () => {
-    mockInvoke.mockRejectedValue("Transcription is not running")
+    mockInvoke.mockRejectedValue(NOT_RUNNING.transcription)
     const { transcription } = await load()
     await transcription.stop()
     expect(mockError).not.toHaveBeenCalled()
@@ -258,7 +259,7 @@ describe("transcription.stop", () => {
     await transcription.stop()
     expect(transcription.unconfirmed()).toBe(true)
 
-    mockInvoke.mockRejectedValue("Transcription is not running")
+    mockInvoke.mockRejectedValue(NOT_RUNNING.transcription)
     await transcription.stop()
     expect(transcription.unconfirmed()).toBe(false)
     expect(transcript.getState().stopError).toBeNull()
@@ -317,7 +318,7 @@ describe("transcription.stopAll", () => {
       if (cmd !== "stop_transcription") return Promise.resolve(undefined)
       if (!state.reachable) return Promise.reject("IPC bridge closed")
       const stops = state.listening && (args?.session === undefined || 57 <= args.session)
-      if (!stops) return Promise.reject("Transcription is not running")
+      if (!stops) return Promise.reject(NOT_RUNNING.transcription)
       state.listening = false
       return Promise.resolve(undefined)
     })
@@ -355,7 +356,7 @@ describe("transcription.stopAll", () => {
       if (cmd !== "stop_transcription") return Promise.resolve(undefined)
       if (args?.session === undefined) return new Promise((_, reject) => (fail = reject))
       // The old webview's session 57 still listens, so a numbered stop from here finds nothing.
-      return Promise.reject("Transcription is not running")
+      return Promise.reject(NOT_RUNNING.transcription)
     })
     const { transcript, transcription } = await load()
     const boot = transcription.stopAll()
@@ -388,7 +389,7 @@ describe("transcription.stopAll", () => {
   })
 
   it("sends numbered stops again once the boot stop is confirmed", async () => {
-    mockInvoke.mockRejectedValue("Transcription is not running")
+    mockInvoke.mockRejectedValue(NOT_RUNNING.transcription)
     const { transcription } = await load()
     await transcription.stopAll()
     expect(transcription.unconfirmed()).toBe(false)

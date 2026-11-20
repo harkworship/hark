@@ -8,6 +8,8 @@ import { transcription } from "./transcription"
 
 const calls: string[] = []
 let stopFails: string | null = null
+let holdStop = false
+let failStop: () => void = () => {}
 let finishStart: () => void = () => {}
 let finishSummary: (r: { text: string; paragraphs: string[] }) => void = () => {}
 
@@ -16,6 +18,8 @@ vi.mock("@tauri-apps/api/core", () => ({
     calls.push(cmd)
     if (cmd === "start_transcription") return new Promise<void>((r) => (finishStart = r))
     if (cmd === "summarize_transcript") return new Promise((r) => (finishSummary = r))
+    if (cmd === "stop_transcription" && holdStop)
+      return new Promise((_, reject) => (failStop = () => reject("IPC bridge closed")))
     if (cmd === "stop_transcription" && stopFails) return Promise.reject(stopFails)
     return Promise.resolve()
   },
@@ -96,6 +100,39 @@ describe("sermon.toggle after a failed stop", () => {
     expect(calls).toContain("start_transcription")
     sermon.toggle()
     finishStart()
+    await tick()
+  })
+})
+
+describe("sermon.toggle while a stop is out", () => {
+  it("turns back off when the stop it waited on fails and its start never goes out", async () => {
+    const byHand = transcription.start()
+    finishStart()
+    await byHand
+    holdStop = true
+    const stop = transcription.stop()
+    holdStop = false
+    calls.length = 0
+
+    // Sermon is clicked while the stop is still out, and then the stop fails.
+    sermon.toggle()
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    failStop()
+    await stop
+    await tick()
+
+    expect(calls).not.toContain("start_transcription")
+    expect(useSermonSummaryStore.getState().enabled).toBe(false)
+
+    // Once a stop goes through, Sermon starts listening and owns that session.
+    await transcription.stop()
+    sermon.toggle()
+    expect(calls).toContain("start_transcription")
+    finishStart()
+    await tick()
+    calls.length = 0
+    sermon.toggle()
+    expect(calls).toEqual(["stop_transcription"])
     await tick()
   })
 })

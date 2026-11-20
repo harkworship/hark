@@ -49,8 +49,8 @@ export function RemoteSection() {
           {servers.stopError ? (
             <span className="flex items-start gap-2 text-warning">
               <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
-              Phones may still be able to control Hark. Hark couldn't stop remote control:{" "}
-              {servers.stopError}
+              Phones may still see what's on air. Hark ignores their commands, but couldn't stop
+              remote control: {servers.stopError}
             </span>
           ) : servers.error ? (
             <span className="flex items-start gap-2 text-warning">
@@ -166,7 +166,7 @@ function ControlPads() {
         {oscStopError ? (
           <span className="flex items-start gap-2 text-warning">
             <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
-            Control pads may still be able to control Hark. Hark couldn't stop them: {oscStopError}
+            Hark ignores control pads, but couldn't stop listening for them: {oscStopError}
           </span>
         ) : oscError ? (
           <span className="flex items-start gap-2 text-warning">
