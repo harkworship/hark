@@ -19,6 +19,7 @@ import { useSongStore } from "@/stores/song-store"
 import { useScheduleStore, scheduleActions, useLiveOnAir } from "@/stores"
 import { ManageHymnalsDialog } from "@/components/panels/manage-hymnals-dialog"
 import { pairSections } from "@/lib/hymn-pairing"
+import { keepFocus } from "@/engine/keymap"
 
 /** Select value for "All hymnals". Radix Select doesn't allow an empty string. */
 const ALL_HYMNALS = "__all"
@@ -37,6 +38,7 @@ export function SongsTab() {
   const displayMode = useSongStore((s) => s.displayMode)
   const [query, setQuery] = useState("")
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const searchField = useRef<HTMLInputElement>(null)
   const [manageOpen, setManageOpen] = useState(false)
   // The list is empty until the first browse answers, which says nothing
   // about the library yet.
@@ -114,6 +116,7 @@ export function SongsTab() {
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
         <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
         <Input
+          ref={searchField}
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
           placeholder="Search hymns by number or title..."
@@ -324,7 +327,16 @@ export function SongsTab() {
                 detail="Check the spelling or try another search."
                 className="h-full"
               >
-                <Button onClick={clearSearch}>Clear search</Button>
+                <Button
+                  onClick={() => {
+                    // The button goes with the empty state. Focus moves to the
+                    // search field, so the next Space is not Take.
+                    if (searchField.current) keepFocus(searchField.current)
+                    clearSearch()
+                  }}
+                >
+                  Clear search
+                </Button>
               </EmptyState>
             ) : (
               // Songs come from hymnals. Hark has no way to write a song by hand yet.

@@ -543,6 +543,25 @@ describe("first launch setup", () => {
       spaceDoesNotTake()
     })
 
+    it("lets Space Take after a mouse click on Try speech once a tabbed control went alone", () => {
+      // A tabbed control goes on its own, then a webview that doesn't focus a
+      // clicked button clicks Try speech. switchSpeech passes a `from` that has
+      // gone too, but the click cleared the stale tabbed control first.
+      const stale = host.appendChild(document.createElement("button"))
+      press(document.activeElement ?? document.body, "Tab")
+      stale.focus()
+      stale.dispatchEvent(new KeyboardEvent("keyup", { key: "Tab", bubbles: true }))
+      stale.remove()
+      const trySpeech = button("No key? Try speech on this computer")!
+      trySpeech.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+      act(() => trySpeech.click())
+      expect(document.activeElement).toBe(button("Use a key instead"))
+      act(() => {
+        press(document.activeElement!, " ", "Space")
+      })
+      expect(useBroadcastStore.getState().program).not.toBeNull()
+    })
+
     it("moves focus on from Use a key instead", () => {
       act(() => button("No key? Try speech on this computer")!.click())
       // The click left focus on Use a key instead. Tab to it afresh.

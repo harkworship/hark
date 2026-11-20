@@ -110,6 +110,70 @@ describe("operator keys", () => {
     expect(take).toHaveBeenCalledTimes(1)
   })
 
+  it("eats one Space or Enter on the page after the tabbed control went with its press", () => {
+    for (const key of [
+      { code: "Space", key: " " },
+      { code: "Enter", key: "Enter" },
+    ]) {
+      take.mockClear()
+      const b = button()
+      tabTo(b)
+      b.remove()
+      const first = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...key })
+      document.body.dispatchEvent(first)
+      expect(take).not.toHaveBeenCalled()
+      expect(first.defaultPrevented).toBe(true)
+      // The next press Takes.
+      press(document.body, key)
+      expect(take).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it("takes on Space when a click follows the tabbed control going", () => {
+    const b = button()
+    tabTo(b)
+    b.remove()
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    press(document.body, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps Space on a tabbed control that stays through a click elsewhere", () => {
+    const b = button()
+    tabTo(b)
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    press(b, { code: "Space", key: " " })
+    expect(take).not.toHaveBeenCalled()
+  })
+
+  it("takes on Space from the page when a click took focus off a tabbed control that stays", () => {
+    const b = button()
+    tabTo(b)
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    b.blur()
+    press(document.body, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("takes on Space after a clicked button went, since nobody tabbed to it", () => {
+    const b = button()
+    b.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    b.focus()
+    b.remove()
+    press(document.body, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("takes on Space from a control that isn't the page after the tabbed one went", () => {
+    const b = button()
+    tabTo(b)
+    b.remove()
+    const div = document.createElement("div")
+    document.body.appendChild(div)
+    press(div, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
   it("doesn't hand Space on when no control is named as the one that went", () => {
     const gone = button()
     tabTo(gone)

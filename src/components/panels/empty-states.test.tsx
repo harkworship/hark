@@ -235,6 +235,8 @@ describe("empty library", () => {
 
       await act(async () => button("Clear search")!.click())
       expect(input.value).toBe("")
+      // The button went with the empty state, so focus is on the search field.
+      expect(document.activeElement).toBe(input)
       expect(empty().title).toBe("No songs yet")
     } finally {
       vi.useRealTimers()
@@ -267,6 +269,9 @@ describe("empty library", () => {
     expect(empty().title).toBe("No videos yet")
     await act(async () => button("Show all media")!.click())
     expect(empty().el).toBeNull()
+    // The button went with the empty state, so focus is on the All filter.
+    const all = [...host.querySelectorAll("button")].find((b) => b.textContent?.startsWith("All"))
+    expect(document.activeElement).toBe(all)
     expect(host.textContent).toContain("Welcome")
   })
 

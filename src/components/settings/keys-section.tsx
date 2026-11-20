@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from "react"
+import { useId, useRef, useState, type ReactNode, type RefObject } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { CheckIcon, EyeIcon, EyeOffIcon, LoaderCircleIcon, TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/select"
 import { keyTail, serviceKeys, useServiceKeys, type KeyService } from "@/lib/service-keys"
 import { cn } from "@/lib/utils"
+import { keepFocus } from "@/engine/keymap"
 import { useSettingsStore } from "@/stores/settings-store"
 import { Card, CardHead, FieldLabel, SectionHead } from "./parts"
 
@@ -119,6 +120,12 @@ export function KeyField({ service, quiet = false }: { service: KeyService; quie
   }
 
   const check = () => void serviceKeys.check(service)
+  // Replace, Remove and Check key go away once pressed, so focus moves to the
+  // key field that stays. Without this it drops to the page, where the next
+  // Space is Take.
+  const toField = () => {
+    if (input.current) keepFocus(input.current)
+  }
   const value = entering ? draft : (saved ?? "")
 
   return (
@@ -165,10 +172,22 @@ export function KeyField({ service, quiet = false }: { service: KeyService; quie
         )}
         {!entering ? (
           <>
-            <Button variant="outline" onClick={() => serviceKeys.edit(service)}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                toField()
+                serviceKeys.edit(service)
+              }}
+            >
               Replace key
             </Button>
-            <Button variant="outline" onClick={() => serviceKeys.remove(service)}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                toField()
+                serviceKeys.remove(service)
+              }}
+            >
               Remove key
             </Button>
           </>
@@ -178,18 +197,29 @@ export function KeyField({ service, quiet = false }: { service: KeyService; quie
           <Button
             variant={quiet ? "secondary" : "default"}
             disabled={checking || !draft.trim()}
-            onClick={check}
+            onClick={() => {
+              toField()
+              check()
+            }}
           >
             Check key
           </Button>
         )}
       </div>
-      <KeyStatusLine service={service} id={`${id}-status`} />
+      <KeyStatusLine service={service} id={`${id}-status`} field={input} />
     </div>
   )
 }
 
-function KeyStatusLine({ service, id }: { service: KeyService; id: string }) {
+function KeyStatusLine({
+  service,
+  id,
+  field,
+}: {
+  service: KeyService
+  id: string
+  field: RefObject<HTMLInputElement | null>
+}) {
   const saved = useSaved(service)
   const status = useServiceKeys((s) => s[service].status)
   const current = saved ? `Current key ••••${keyTail(saved)}` : null
@@ -240,7 +270,15 @@ function KeyStatusLine({ service, id }: { service: KeyService; id: string }) {
         {line}
       </p>
       {saved && status !== "idle" && status !== "checking" && (
-        <Button variant="outline" size="sm" onClick={() => serviceKeys.cancel(service)}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            // This button goes too. Focus moves to the key field.
+            if (field.current) keepFocus(field.current)
+            serviceKeys.cancel(service)
+          }}
+        >
           Keep current key
         </Button>
       )}

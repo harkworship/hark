@@ -21,6 +21,7 @@ import { useScheduleStore, scheduleActions } from "@/stores"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useMediaStore } from "@/stores/media-store"
 import type { MediaItem } from "@/types"
+import { keepFocus } from "@/engine/keymap"
 
 type MediaFilter = "all" | "image" | "video"
 type MediaView = "large" | "medium" | "small" | "tiles" | "list"
@@ -60,6 +61,7 @@ export function MediaTab() {
   const { items, importFiles, importDroppedFiles, present, remove } = useMedia()
   const liveMedia = useBroadcastStore((s) => s.programMedia)
   const [filter, setFilter] = useState<MediaFilter>("all")
+  const allFilter = useRef<HTMLButtonElement>(null)
   const [dragOver, setDragOver] = useState(false)
   const [missing, setMissing] = useState<Set<string>>(new Set())
   const [view, setView] = useState<MediaView>(() => {
@@ -148,6 +150,7 @@ export function MediaTab() {
           {FILTERS.map((f) => (
             <button
               key={f.value}
+              ref={f.value === "all" ? allFilter : undefined}
               onClick={() => setFilter(f.value)}
               className={cn(
                 "rounded-md border px-2 py-1 text-[0.6875rem] font-medium transition-colors",
@@ -226,7 +229,15 @@ export function MediaTab() {
           title={filter === "video" ? "No videos yet" : "No images yet"}
           detail="The library has media of the other kind."
         >
-          <Button variant="secondary" onClick={() => setFilter("all")}>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              // The button goes with the empty state. Focus moves to the All
+              // filter it turns on, so the next Space is not Take.
+              if (allFilter.current) keepFocus(allFilter.current)
+              setFilter("all")
+            }}
+          >
             Show all media
           </Button>
         </EmptyState>

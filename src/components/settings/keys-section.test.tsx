@@ -8,6 +8,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 
+import { useServiceKeys } from "@/lib/service-keys"
 import { useSettingsStore } from "@/stores/settings-store"
 import { KeyField } from "./keys-section"
 
@@ -24,6 +25,10 @@ beforeAll(() => {
 
 beforeEach(() => {
   useSettingsStore.setState({ deepgramApiKey: null })
+  useServiceKeys.setState({
+    deepgram: { status: "idle", draft: "" },
+    openrouter: { status: "idle", draft: "" },
+  })
   host = document.body.appendChild(document.createElement("div"))
   root = createRoot(host)
 })
@@ -57,5 +62,43 @@ describe("KeyField", () => {
       const status = document.getElementById(input.getAttribute("aria-describedby")!)
       expect(field.contains(status)).toBe(true)
     }
+  })
+  describe("buttons that go once pressed hand focus to the key field", () => {
+    const button = (name: string) =>
+      [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === name)!
+    const field = () => host.querySelector("input")!
+
+    beforeEach(() => {
+      useSettingsStore.setState({ deepgramApiKey: "dg-key-1234" })
+      act(() => root.render(<KeyField service="deepgram" />))
+    })
+
+    it("from Replace key", () => {
+      act(() => button("Replace key").click())
+      expect(button("Replace key")).toBeUndefined()
+      expect(document.activeElement).toBe(field())
+    })
+
+    it("from Remove key", () => {
+      act(() => button("Remove key").click())
+      expect(useSettingsStore.getState().deepgramApiKey).toBeNull()
+      expect(document.activeElement).toBe(field())
+    })
+
+    it("from Keep current key", () => {
+      act(() => button("Replace key").click())
+      act(() => field().blur())
+      act(() => button("Keep current key").click())
+      expect(button("Keep current key")).toBeUndefined()
+      expect(document.activeElement).toBe(field())
+    })
+
+    it("from Check key", async () => {
+      act(() => button("Replace key").click())
+      act(() => useServiceKeys.setState({ deepgram: { status: "editing", draft: "dg-new-5678" } }))
+      act(() => field().blur())
+      await act(async () => button("Check key").click())
+      expect(document.activeElement).toBe(field())
+    })
   })
 })

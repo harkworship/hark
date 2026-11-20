@@ -50,9 +50,11 @@ let tabPending = false
  * Put focus on `to`, a control that stays, so it does not drop to the page
  * where Space is Take. If they had tabbed to the control going away, `to`
  * keeps Space and Enter as well. Pass `from` when that control has already
- * gone and focus with it. If `from` has gone, a tabbed control that went
- * with it counts too, such as another button on the same card. A tabbed
- * control that went on its own, before a click, does not.
+ * gone and focus with it, as switchSpeech and chooseMic in first launch do
+ * after flushSync. If `from` has gone, any tabbed control that has also gone
+ * counts, such as another button on the same card. That includes one that
+ * went on its own before a click in a webview that does not focus clicked
+ * buttons, unless a pointerdown cleared it first.
  */
 export function keepFocus(to: HTMLElement, from: Element | null = document.activeElement): void {
   const gone = tabbedTo !== null && !tabbedTo.isConnected && from !== null && !from.isConnected
@@ -78,6 +80,9 @@ function onFocusIn(e: FocusEvent): void {
 
 function onPointerDown(): void {
   tabPending = false
+  // A click means the operator moved on from a tabbed control that went
+  // away, so Space Takes again. A tabbed control still there keeps its keys.
+  if (tabbedTo !== null && !tabbedTo.isConnected) tabbedTo = null
 }
 
 function onKeyUp(e: KeyboardEvent): void {
@@ -135,6 +140,13 @@ function onKeyDown(e: KeyboardEvent): void {
     const pressable = el?.closest(PRESSABLE)
     if (pressable && (pressable === tabbedTo || pressable.contains(tabbedTo))) return
     e.preventDefault()
+    // The tabbed control went away with its press and focus dropped to the
+    // page. The operator was pressing that control, so this one press does
+    // nothing rather than Take. The next one Takes.
+    if (tabbedTo !== null && !tabbedTo.isConnected && el === document.body) {
+      tabbedTo = null
+      return
+    }
     if (e.repeat) return
     // Shift+Enter with nothing heard does nothing, so a stray press never takes.
     if (e.key === "Enter" && e.shiftKey) island.showHeard()
