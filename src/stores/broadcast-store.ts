@@ -75,6 +75,11 @@ interface BroadcastState {
   preBlackCountdown: CountdownState | null
   /** Content kind staged / live / blacked, so the output picks the right per-type theme. */
   previewKind: ThemeKind | null
+  /**
+   * Counts every write to Preview, a clear included. Work that waits, such as
+   * a verse lookup, compares it to tell whether Preview changed meanwhile.
+   */
+  previewRev: number
   programKind: ThemeKind | null
   preBlackKind: ThemeKind | null
   /** Frame keys for the live program's background and optional foreground. They drive the transition. */
@@ -340,6 +345,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   preBlackSlide: null,
   preBlackCountdown: null,
   previewKind: null,
+  previewRev: 0,
   programKind: null,
   preBlackKind: null,
   programBackgroundKey: "__black__",
@@ -421,7 +427,13 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   setDesignerTab: (designerTab) => set({ designerTab }),
 
   setPreview: (preview, media = null, slide = null, kind = null) =>
-    set({ preview, previewMedia: media, previewSlide: slide, previewKind: kind }),
+    set((s) => ({
+      preview,
+      previewMedia: media,
+      previewSlide: slide,
+      previewKind: kind,
+      previewRev: s.previewRev + 1,
+    })),
   take: () => {
     set((s) => ({
       program: s.preview,

@@ -27,7 +27,7 @@ import { MediaTab } from "@/components/panels/media-tab"
 import { PresentationsTab } from "@/components/panels/presentations-tab"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useBible, bibleActions } from "@/hooks/use-bible"
-import { useBibleStore, useScheduleStore, scheduleActions } from "@/stores"
+import { useBibleStore, useBroadcastStore, useScheduleStore, scheduleActions } from "@/stores"
 import type { ActiveTranslation } from "@/stores/bible-store"
 import type { Book, Verse, ScheduleItem, SemanticSearchResult } from "@/types"
 import { Input } from "@/components/ui/input"
@@ -242,9 +242,9 @@ export function SearchPanel() {
       lastHandledKey = pendingKey
       const id = ++latest
       applyNavigationSelection(book, navChapter)
-      // What Preview held when the navigation began. Something cued while the
-      // chapter loads, a heard song say, keeps Preview.
-      const cuedBefore = useScheduleStore.getState().cuedItem
+      // Preview's revision when the navigation began. Anything cued or cleared
+      // while the chapter loads, a heard song say, keeps Preview as it is.
+      const previewBefore = useBroadcastStore.getState().previewRev
 
       // Load the chapter, then select and scroll to the verse.
       bibleActions
@@ -253,7 +253,7 @@ export function SearchPanel() {
           // A newer navigation, or a chapter picked by hand, owns the panel now.
           if (id !== latest || useBibleStore.getState().currentChapter !== verses) return
           const target = verses.find((v) => v.verse === navVerse)
-          const cues = cue && useScheduleStore.getState().cuedItem === cuedBefore
+          const cues = cue && useBroadcastStore.getState().previewRev === previewBefore
           if (target) {
             setSelectedVerseId(target.id)
             if (cues) cueVerse(target)

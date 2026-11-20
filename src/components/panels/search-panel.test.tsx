@@ -251,6 +251,26 @@ describe("Bible panel navigation", () => {
     expect(document.activeElement).not.toBe(document.querySelector('[data-slot="search-panel"]'))
   })
 
+  it("leaves Preview empty when a song is cued and cleared while a late chapter loads", async () => {
+    field.blur()
+    held.chapter = 3
+    expect(preview()).toBeUndefined()
+    act(() =>
+      useBibleStore.getState().setPendingNavigation({ bookNumber: 43, chapter: 3, verse: 16 }),
+    )
+    await settle()
+    // The operator cues a song, then clears Preview, before John 3 comes back.
+    act(() => scheduleActions.cueSong(song, 0))
+    act(() => scheduleActions.clearCue())
+    expect(preview()).toBeUndefined()
+
+    held.release()
+    await settle()
+    expect(useBibleStore.getState().selectedVerse?.text).toBe("KJV 3:16")
+    expect(preview()).toBeUndefined()
+    expect(useScheduleStore.getState().cuedItem).toBeNull()
+  })
+
   it.each([
     ["a song", () => scheduleActions.cueSong(song, 0), "line a"],
     ["nothing", () => {}, undefined],
