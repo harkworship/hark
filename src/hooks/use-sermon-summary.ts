@@ -22,9 +22,9 @@ function wordsHeard(
 }
 
 /**
- * Words in this sermon's final transcript, or the words at the stop while
- * Sermon off has stopped it. Renders on every final segment, so keep it in a
- * small component.
+ * Words in this sermon's final transcript, or the words at its stop once it
+ * has stopped. Renders on every final segment, so keep it in a small
+ * component.
  */
 export function useWordsHeard(): number {
   const first = useSermonSummaryStore((s) => s.firstSegment)

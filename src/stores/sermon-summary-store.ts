@@ -55,9 +55,10 @@ interface SermonSummaryState {
    */
   skipped: readonly (readonly [number, number])[]
   /**
-   * Words heard by the stop once Sermon is off after this sermon stopped,
-   * until it carries on or a new one starts. The piece counts these, not
-   * words heard since, as its rewrites take in only these. Null otherwise.
+   * Words heard by this sermon's stop, until it carries on or a new one
+   * starts. The piece counts these, not words heard since, such as late words
+   * from a mic stop or the announcements after Sermon off, as its rewrites
+   * take in only these. Null while the sermon is open.
    */
   wordsAtStop: number | null
 

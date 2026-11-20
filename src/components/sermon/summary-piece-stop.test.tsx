@@ -78,3 +78,17 @@ it("keeps Rewrite now off when Sermon off stopped a sermon with no words and an 
   hear("coffee is in the hall")
   expect(rewriteNow().disabled).toBe(true)
 })
+
+it("counts the stop's words when late words land after a mic stop, and takes them in once the sermon carries on", () => {
+  sermonOn(true)
+  act(() => useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" }))
+  hear("grace comes first")
+  act(() => useSermonSummaryStore.getState().applyResult("Grace.", ["Grace."], 3, 1))
+  // The operator stops the mic. The provider's last words land after it.
+  act(() => useTranscriptStore.setState({ isTranscribing: false }))
+  hear("and stays")
+  expect(host.textContent).toContain("3 words heard")
+  // Listening again within ten minutes carries the same sermon on, late words too.
+  act(() => useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" }))
+  expect(host.textContent).toContain("5 words heard")
+})

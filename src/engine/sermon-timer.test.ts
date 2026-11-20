@@ -33,7 +33,12 @@ let stopEvents: () => void
 /** The backend sends an event, as the speech provider does. */
 const emit = (event: string, payload: unknown = null) => handlers.get(event)!({ payload })
 
-beforeEach(() => {
+beforeEach(async () => {
+  // Whether the operator stopped listening outlives a test in the
+  // transcription module. Two restarts leave no Test mic session current and
+  // no stop by hand, so a stop in this test reads the same in any order.
+  await transcription.stopToRestart()
+  await transcription.stopToRestart()
   vi.useFakeTimers({ now: 0 })
   island.reset()
   sermonTimer.reset()

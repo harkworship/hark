@@ -389,7 +389,8 @@ function endSermon(bySermon: boolean) {
     final: false,
   }
   ended.set(e.generation, e)
-  if (bySermon) useSermonSummaryStore.setState({ wordsAtStop: e.words })
+  // Rewrites after the stop take in only these words, so the piece counts them.
+  useSermonSummaryStore.setState({ wordsAtStop: e.words })
   finish(e)
 }
 
@@ -402,7 +403,6 @@ function sermonOffAfterStop(): boolean {
   const e = ended.get(useSermonSummaryStore.getState().generation)
   if (!e) return false
   if (e.offFrom === null) e.offFrom = useTranscriptStore.getState().segments.length
-  useSermonSummaryStore.setState({ wordsAtStop: e.words })
   return true
 }
 
