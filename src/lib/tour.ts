@@ -82,7 +82,7 @@ export const TOUR_STEPS: TourStep[] = [
     id: "timer",
     target: '[data-piece="timer"]',
     title: "Sermon timer",
-    body: "It counts up from when Sermon is turned on and turns amber as the target you set comes near.",
+    body: "It counts up from when Sermon starts listening and turns amber as the target you set comes near.",
   },
   {
     id: "settings",

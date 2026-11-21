@@ -206,9 +206,15 @@ export function hydrateSettings(): Promise<void> {
     }
     // First launch setup is for a fresh install: no mic chosen and no
     // Deepgram key. A copy of Hark from before setup existed never stored
-    // setupDone, so one with either skips it. A stored "not done" means
-    // setup was started and not finished, so it shows again.
-    if (patch.setupDone === undefined && (patch.audioDeviceId || patch.deepgramApiKey)) {
+    // setupDone, so one with either skips it. So does one with a saved speech
+    // choice, which covers Whisper on the system default mic: every save wrote
+    // all the keys, so a file with sttProvider and no setupDone is from before
+    // setup existed. A stored "not done" means setup was started and not
+    // finished, so it shows again.
+    if (
+      patch.setupDone === undefined &&
+      (patch.audioDeviceId || patch.deepgramApiKey || patch.sttProvider)
+    ) {
       patch.setupDone = true
     }
     if (Object.keys(patch).length > 0) {
