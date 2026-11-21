@@ -299,6 +299,15 @@ export const transcription = {
     begin("service", o?.ownErrors ?? false),
 
   /**
+   * The caller that started with `ownErrors` can no longer say them, for
+   * example because its card was hidden. A failure from here on goes to the
+   * island like any other start's.
+   */
+  releaseErrors(): void {
+    ownedFor = null
+  },
+
+  /**
    * Why the last `start({ ownErrors: true })` was refused or held, or null.
    * With `ownErrors`, the caller says it, and the island does not.
    */
@@ -517,7 +526,7 @@ async function begin(kind: "service" | "test" | "resume", ownErrors = false): Pr
     transcript.setConnectionStatus("error")
     if (msg.includes(MISSING_DEEPGRAM_KEY_MARKER)) {
       useUiStore.getState().setKeyPrompt("deepgram")
-    } else if (!ownErrors) {
+    } else if (ownedFor !== id) {
       notify.error("Could not start transcription", { detail: msg })
     }
     ownedFor = null

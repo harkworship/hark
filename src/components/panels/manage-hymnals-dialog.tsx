@@ -388,17 +388,11 @@ export function ManageHymnalsDialog({
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<PendingImport>(null)
 
-  // The content mounts each time the dialog opens, so this loads the list
-  // then. Radix can hand the same node to the ref again, so each node loads once.
-  const loadedFor = useRef<HTMLDivElement | null>(null)
-  const loadOnOpen = useCallback(
-    (node: HTMLDivElement | null) => {
-      if (!node || node === loadedFor.current) return
-      loadedFor.current = node
+  useEffect(() => {
+    if (dialogOpen) {
       void loadHymnals()
-    },
-    [loadHymnals],
-  )
+    }
+  }, [dialogOpen, loadHymnals])
 
   const afterImport = useCallback(
     async (result: ImportResult) => {
@@ -529,10 +523,7 @@ export function ManageHymnalsDialog({
 
   return (
     <Dialog open={dialogOpen} onOpenChange={onOpenChange}>
-      <DialogContent
-        ref={loadOnOpen}
-        className="flex max-h-[80vh] max-w-lg flex-col gap-4 overflow-hidden"
-      >
+      <DialogContent className="flex max-h-[80vh] max-w-lg flex-col gap-4 overflow-hidden">
         <DialogHeader>
           <DialogTitle>Manage hymnals</DialogTitle>
           <DialogDescription>
