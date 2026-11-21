@@ -26,6 +26,8 @@ export interface SearchState {
   answered: string
   /** Song and verse results for the current text are still on the way. */
   loading: boolean
+  /** The last lookup for this text could not be read. Not the same as nothing found. */
+  failed: boolean
 }
 
 const INITIAL: SearchState = {
@@ -37,6 +39,7 @@ const INITIAL: SearchState = {
   verses: [],
   answered: answerKey("all", "", 0),
   loading: false,
+  failed: false,
 }
 
 /** Wait this long after the last key before asking the backend. */
@@ -200,19 +203,36 @@ function asVerse(r: SemanticSearchResult, translationId: number): Verse {
 }
 
 /** The vector search, when its model is loaded. Hits come back in the translation asked for. */
-async function byMeaning(q: string, translationId: number): Promise<Hit[]> {
+async function byMeaning(
+  q: string,
+  translationId: number,
+): Promise<{ hits: Hit[]; failed: boolean }> {
+  let failed = false
   const hits = await invoke<SemanticSearchResult[]>("semantic_search", {
     query: q,
     limit: 15,
     translationId,
-  }).catch(() => [])
-  return hits.map((r) => ({ verse: asVerse(r, translationId), score: r.similarity }))
+  }).catch(() => {
+    failed = true
+    return []
+  })
+  return {
+    hits: hits.map((r) => ({ verse: asVerse(r, translationId), score: r.similarity })),
+    failed,
+  }
 }
 
 /** A fuzzy match over every verse, for a misspelled line. It is slow, so it runs in a worker. */
-async function byLikeness(q: string, translationId: number): Promise<Verse[]> {
-  const hits = await searchContextWithFuse(q, translationId, 15).catch(() => [])
-  return hits.map((r) => asVerse(r, translationId))
+async function byLikeness(
+  q: string,
+  translationId: number,
+): Promise<{ verses: Verse[]; failed: boolean }> {
+  let failed = false
+  const hits = await searchContextWithFuse(q, translationId, 15).catch(() => {
+    failed = true
+    return []
+  })
+  return { verses: hits.map((r) => asVerse(r, translationId)), failed }
 }
 
 function merge(words: Verse[], meaning: Verse[]): Verse[] {
@@ -244,50 +264,60 @@ async function ask(id: number) {
   const translationId = bible()
   const answered = answerKey(scope, q, translationId)
   if (!wantSongs && !wantVerses) {
-    set({ songs: [], verses: [], answered, loading: false })
+    set({ songs: [], verses: [], answered, loading: false, failed: false })
     return
   }
   set({ loading: true })
   const wantMeaning = wantVerses && scope === "bible" && q.length >= MEANING_MIN
-  const meaningOnWay = wantMeaning ? byMeaning(q, translationId) : Promise.resolve([])
+  const meaningOnWay = wantMeaning ? byMeaning(q, translationId) : undefined
+  // A lookup that throws says so, so the finder can tell "could not search" from "nothing found".
+  let broke = false
+  const failing = () => {
+    broke = true
+    return []
+  }
   const [songs, verses] = await Promise.all([
     wantSongs
       ? invoke<SongHit[]>("find_songs", {
           query: q,
           hymnal: null,
           limit: scope === "songs" ? 40 : 5,
-        }).catch(() => [])
+        }).catch(failing)
       : [],
     wantVerses
       ? invoke<Verse[]>("search_verses", {
           query: words,
           translationId,
           limit: scope === "bible" ? 30 : 5,
-        }).catch(() => [])
+        }).catch(failing)
       : [],
   ])
   if (id !== asked) return
-  if (!wantMeaning) {
-    set({ songs, verses, answered, loading: false })
+  if (!meaningOnWay) {
+    set({ songs, verses, answered, loading: false, failed: broke })
     return
   }
   // Word hits show while the meaning search runs. Its hits go below them, so
   // the row on top stays put. With no word hits, the meaning hits are the
   // first answer.
-  if (verses.length > 0) set({ songs, verses, answered })
-  const meaning = await meaningOnWay
+  if (verses.length > 0) set({ songs, verses, answered, failed: broke })
+  const { hits: meaning, failed: meaningFailed } = await meaningOnWay
   if (id !== asked) return
   const weak = meaning.map((h) => h.verse)
   if (verses.length === 0 && !meaning.some((h) => h.score > MEANING_FLOOR)) {
     // The fuzzy match can take a while, longer when it loads the translation
     // first. The weak meaning hits show meanwhile and stay, after the fuzzy ones.
-    set({ songs, verses: weak, answered })
-    const likeness = await byLikeness(q, translationId)
+    set({ songs, verses: weak, answered, failed: broke })
+    const { verses: likeness, failed: likenessFailed } = await byLikeness(q, translationId)
     if (id !== asked) return
-    set({ verses: merge(likeness, weak), loading: false })
+    const all = merge(likeness, weak)
+    // The meaning model may simply not be installed, so its failure alone
+    // is not one. It counts when the fuzzy match failed too and nothing came.
+    const dry = all.length === 0 && likenessFailed && meaningFailed
+    set({ verses: all, loading: false, failed: broke || dry })
     return
   }
-  set({ songs, verses: merge(verses, weak), answered, loading: false })
+  set({ songs, verses: merge(verses, weak), answered, loading: false, failed: broke })
 }
 
 export const search = {
@@ -365,7 +395,7 @@ export const search = {
     acts++
     views++
     closing()
-    set({ open: null, loading: false })
+    set({ open: null, loading: false, failed: false })
   },
 
   /**
@@ -403,10 +433,11 @@ export const search = {
         verses: [],
         answered: answerKey(scope, query, bible()),
         loading: false,
+        failed: false,
       })
       return
     }
-    set({ query, loading: true })
+    set({ query, loading: true, failed: false })
     timer = setTimeout(() => void lookUp(), TYPE_MS)
   },
 
@@ -447,7 +478,13 @@ export const search = {
     if (scope === state.scope) return
     acts++
     views++
-    set({ scope })
+    set({ scope, failed: false })
+    void lookUp()
+  },
+
+  /** Ask again for the text in the field, as the Try again button does. */
+  retry() {
+    acts++
     void lookUp()
   },
 

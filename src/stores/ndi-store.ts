@@ -123,6 +123,19 @@ export function hydrateNdi(): Promise<void> {
   return hydrationPromise
 }
 
+/**
+ * Write the NDI outputs now if a write is waiting, and wait for it. A failed
+ * write reports itself. Used before the window closes.
+ */
+export function flushNdi(): Promise<void> {
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+    pendingSave = pendingSave.then(persist)
+  }
+  return pendingSave
+}
+
 function persist(): Promise<void> {
   return saveOrReport("ndi.json", "NDI outputs", async () => {
     const store = await getStore()

@@ -259,7 +259,7 @@ function KeyStatusLine({
             <span className="flex flex-col">
               <span className="text-text">
                 {saved
-                  ? "New key rejected. Your current key is still connected."
+                  ? "New key rejected. Your current key is still saved."
                   : `${NAME[service]} rejected this key.`}
               </span>
               <span>Copy the key again, then press Paste new key.</span>
@@ -270,10 +270,7 @@ function KeyStatusLine({
         return <Warning>Couldn't reach {NAME[service]}. Check the internet connection.</Warning>
       case "error":
         return (
-          <Warning>
-            {NAME[service]} answered with an error, so the key wasn't checked. Try again in a
-            minute.
-          </Warning>
+          <Warning>The key wasn't checked, so nothing was saved. Try again in a minute.</Warning>
         )
       case "editing":
         return saved ? `${current} stays in use until the new key passes.` : null

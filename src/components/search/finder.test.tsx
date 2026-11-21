@@ -155,6 +155,35 @@ describe("Finder", () => {
     )
   })
 
+  it("sends nothing and says so when the song was edited after its verses were ticked", async () => {
+    const cue = vi.spyOn(scheduleActions, "cueSong").mockImplementation(() => {})
+    await open("amazing")
+    await press("Tab")
+    await press("ArrowDown")
+    await press(" ")
+    const edited = { ...GRACE, sections: [...GRACE.sections] }
+    edited.sections[1] = { ...edited.sections[1]!, text: "A new stanza" }
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) =>
+      cmd === "get_song" ? edited : answer(cmd, args),
+    )
+    await press("Enter")
+    await settle()
+    expect(cue).not.toHaveBeenCalled()
+    expect(island.get().notice?.title).toBe("That song changed. Open its verses again.")
+    expect(search.get().open).toBe("finder")
+  })
+
+  it("ignores arrow keys while an IME composition is open", async () => {
+    await open("amazing")
+    await press("Tab")
+    await press("ArrowDown", { isComposing: true })
+    await press(" ", { isComposing: true })
+    expect(document.body.textContent).toContain("1 of 4 ticked")
+    await press("ArrowDown")
+    await press(" ")
+    expect(document.body.textContent).toContain("2 of 4 ticked")
+  })
+
   it("goes back from the verses to the results", async () => {
     await open("amazing")
     await press("Tab")
@@ -1151,6 +1180,80 @@ describe("sending a song stanza with a song theme", () => {
       await settle()
       expect(cue).not.toHaveBeenCalled()
       expect(island.get().notice?.title).toBe("Hark couldn't read BROKE. Try again.")
+    })
+
+    describe("a search that throws", () => {
+      const broken = (cmds: string[], down = { on: true }) =>
+        invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+          if (down.on && cmds.includes(cmd)) throw new Error("database is locked")
+          return answer(cmd, args)
+        })
+      const again = () =>
+        [...document.querySelectorAll("button")].find((b) =>
+          /Try again|Trying/.test(b.textContent ?? ""),
+        )!
+
+      it("says it could not search instead of nothing found, for songs and verses", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {})
+        for (const cmd of ["find_songs", "search_verses"]) {
+          broken([cmd])
+          search.reset()
+          await open()
+          await type("amazing love")
+          expect(document.body.textContent).toContain("Hark couldn't search. Try again.")
+          expect(document.body.textContent).not.toContain("Nothing found")
+          expect(document.body.textContent).not.toContain("Check the spelling")
+        }
+      })
+
+      it("clears the message once a search works, and Try again runs the same search", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {})
+        const down = { on: true }
+        broken(["find_songs"], down)
+        await open()
+        await type("amazing")
+        expect(document.body.textContent).toContain("Hark couldn't search. Try again.")
+        down.on = false
+        await act(async () => again().click())
+        await settle()
+        expect(document.body.textContent).not.toContain("Hark couldn't search")
+        expect(options().some((o) => o.textContent?.includes("Amazing Grace"))).toBe(true)
+      })
+
+      it("shows Trying while the second try is out, and keeps the failure when it fails again", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {})
+        broken(["find_songs"])
+        await open()
+        await type("amazing")
+        let fail: (e: Error) => void = () => {}
+        invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) =>
+          cmd === "find_songs" ? new Promise((_, no) => (fail = no)) : answer(cmd, args),
+        )
+        await act(async () => again().click())
+        expect(again().textContent).toBe("Trying…")
+        expect((again() as HTMLButtonElement).disabled).toBe(true)
+        await act(async () => fail(new Error("still locked")))
+        await settle()
+        expect(document.body.textContent).toContain("Hark couldn't search. Try again.")
+        expect(again().textContent).toBe("Try again")
+        expect((again() as HTMLButtonElement).disabled).toBe(false)
+      })
+
+      it("says it could not search when the meaning and fuzzy lookups both throw", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {})
+        broken(["semantic_search"])
+        fuzzy.mockRejectedValue(new Error("worker died"))
+        await open()
+        const bible = [...document.querySelectorAll('[role="radio"]')].find(
+          (b) => b.textContent === "Bible",
+        )!
+        await act(async () => (bible as HTMLElement).click())
+        await type("zzzzq wwwwq")
+        await act(async () => void (await search.settle()))
+        await settle()
+        expect(document.body.textContent).toContain("Hark couldn't search. Try again.")
+        expect(document.body.textContent).not.toContain("Nothing found")
+      })
     })
 
     it("says it could not read the book names and offers to try again", async () => {

@@ -83,6 +83,8 @@ function isMaybe(confidence: number): boolean {
   return confidence < useSettingsStore.getState().confidenceThreshold
 }
 
+/** The least time between two hands-off takes. */
+export const COOLDOWN_MS = 2500
 /** When hands-off mode last took something live. */
 let lastAutoTake = Number.NEGATIVE_INFINITY
 
@@ -92,8 +94,8 @@ let lastAutoTake = Number.NEGATIVE_INFINITY
  * the cooldown waits on the heard card instead.
  */
 function autoTakes(sure: boolean): boolean {
-  const { autoTake, cooldownMs } = useSettingsStore.getState()
-  if (!autoTake || !sure || Date.now() - lastAutoTake < cooldownMs) return false
+  const { autoTake } = useSettingsStore.getState()
+  if (!autoTake || !sure || Date.now() - lastAutoTake < COOLDOWN_MS) return false
   lastAutoTake = Date.now()
   return true
 }
@@ -392,10 +394,10 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
     scheduleActions.commitLive()
     return
   }
-  const { autoTake, cooldownMs } = useSettingsStore.getState()
+  const { autoTake } = useSettingsStore.getState()
   if (!autoTake) return
   const session = transcription.session()
-  holdTake(Math.max(0, lastAutoTake + cooldownMs - Date.now()), () => {
+  holdTake(Math.max(0, lastAutoTake + COOLDOWN_MS - Date.now()), () => {
     const unchanged =
       seq === heard &&
       session === transcription.session() &&

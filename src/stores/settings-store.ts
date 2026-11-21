@@ -40,7 +40,6 @@ interface SettingsState {
   autoTake: boolean
   /** How sure Hark must be before a hit counts as sure, 0.80 to 1. */
   confidenceThreshold: number
-  cooldownMs: number
   sttProvider: SttProvider
   /** Opt-in: write each session's final transcript fragments to disk
    *  (App Data/transcripts) as raw material for detection tuning. */
@@ -97,7 +96,6 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   addHeardToSchedule: true,
   autoTake: false,
   confidenceThreshold: MIN_CONFIDENCE_THRESHOLD,
-  cooldownMs: 2500,
   sttProvider: "whisper",
   saveTranscripts: false,
   remoteControl: false,
@@ -148,7 +146,6 @@ const PERSISTED_KEYS = [
   "addHeardToSchedule",
   "autoTake",
   "confidenceThreshold",
-  "cooldownMs",
   "sttProvider",
   "saveTranscripts",
   "defaultTransition",
@@ -237,6 +234,19 @@ export function hydrateSettings(): Promise<void> {
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let pendingSave: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 250
+
+/**
+ * Write the settings now if a write is waiting, and wait for it. A failed
+ * write reports itself. Used before the window closes.
+ */
+export function flushSettings(): Promise<void> {
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+    pendingSave = pendingSave.then(() => persistAll(useSettingsStore.getState()))
+  }
+  return pendingSave
+}
 
 function persistAll(state: SettingsState): Promise<void> {
   return saveOrReport("settings.json", "settings", async () => {

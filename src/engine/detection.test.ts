@@ -90,7 +90,6 @@ beforeEach(() => {
     autoTake: false,
     addHeardToSchedule: true,
     confidenceThreshold: 0.8,
-    cooldownMs: 2500,
   })
   useScheduleStore.setState({ liveItem: null })
   useBroadcastStore.setState({ program: null, programKind: null, programCountdown: null })

@@ -1189,6 +1189,26 @@ describe("Bible picker", () => {
       expect(document.body.textContent).not.toContain("Hark couldn't read")
     })
 
+    it("shows Trying while the second try is out, and keeps the failure when it fails again", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      bible(209)
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "list_books") throw new Error("database is locked")
+        return answer(cmd, args)
+      })
+      await open()
+      let fail: (e: Error) => void = () => {}
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) =>
+        cmd === "list_books" ? new Promise((_, no) => (fail = no)) : answer(cmd, args),
+      )
+      await act(async () => button("Try again").click())
+      expect(button("Trying…").disabled).toBe(true)
+      await act(async () => fail(new Error("still locked")))
+      await settle()
+      expect(document.body.textContent).toContain("Hark couldn't read BROKE. Try again.")
+      expect(button("Try again").disabled).toBe(false)
+    })
+
     it("says it could not read the chapter, not that the verse is missing", async () => {
       vi.spyOn(console, "error").mockImplementation(() => {})
       bible(202)
@@ -1232,6 +1252,16 @@ describe("Bible picker", () => {
       expect(search.get().open).toBe("picker")
       expect(document.body.textContent).toContain("Hark couldn't read BROKE. Try again.")
       expect(document.body.textContent).not.toContain("No Bible is installed")
+    })
+
+    it("leaves arrow keys alone while an IME composition is open", async () => {
+      await open("")
+      const id = field().getAttribute("aria-activedescendant")
+      await press("ArrowRight", { isComposing: true })
+      await press("ArrowDown", { keyCode: 229 })
+      expect(field().getAttribute("aria-activedescendant")).toBe(id)
+      await press("ArrowRight")
+      expect(field().getAttribute("aria-activedescendant")).not.toBe(id)
     })
 
     it("leaves an Enter that commits an IME composition alone", async () => {

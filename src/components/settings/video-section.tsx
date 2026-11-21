@@ -84,7 +84,7 @@ export function VideoSection() {
               aria-hidden
               className={cn(
                 "size-2 rounded-full",
-                on ? "bg-action" : unknown ? "bg-warning" : "bg-text-3",
+                on ? "bg-action" : unknown || error ? "bg-warning" : "bg-text-3",
               )}
             />
             {unknown

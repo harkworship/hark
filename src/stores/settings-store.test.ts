@@ -59,6 +59,16 @@ describe("settings store", () => {
     expect(state.confidenceThreshold).toBe(0.8)
   })
 
+  it("ignores a saved cooldownMs, which is a fixed value now", async () => {
+    mockGet.mockImplementation(async (key: string) => (key === "cooldownMs" ? 9000 : null))
+
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+
+    expect(useSettingsStore.getState()).not.toHaveProperty("cooldownMs")
+    expect(mockGet).not.toHaveBeenCalledWith("cooldownMs")
+  })
+
   it("ignores the old autoMode key, so heard verses still join the schedule", async () => {
     mockGet.mockImplementation(async (key: string) => (key === "autoMode" ? false : null))
 

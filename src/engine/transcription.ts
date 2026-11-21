@@ -225,6 +225,19 @@ const unconfirmed = () => unscopedOwed || failedThrough > stoppedThrough
  */
 const tests = new Set<number>()
 
+/** How long a test's late words are still dropped after its stop is confirmed. */
+export const TEST_WORDS_MS = 30_000
+
+/**
+ * A confirmed stop covers every session up to `through`. Their words can
+ * still be on the way, so the test marks go only after a wait.
+ */
+function forgetTests(through: number): void {
+  const done = [...tests].filter((id) => id <= through)
+  if (done.length === 0) return
+  setTimeout(() => done.forEach((id) => tests.delete(id)), TEST_WORDS_MS)
+}
+
 /** Words heard in `heardIn` belong in the transcript now. */
 function keeps(heardIn: number): boolean {
   return heardIn === session || !tests.has(heardIn)
@@ -433,6 +446,7 @@ function stopFailed(): void {
 function confirmStop(stopped: number, unscoped: boolean): void {
   if (unscoped) unscopedOwed = false
   stoppedThrough = Math.max(stoppedThrough, stopped)
+  forgetTests(stopped)
   if (unconfirmed()) return
   useTranscriptStore.setState({ stopError: null })
   island.clearNotice(STOP_FAILED)

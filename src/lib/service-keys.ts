@@ -9,8 +9,8 @@ export type KeyService = "deepgram" | "openrouter"
  * - `ok`: the service took the key.
  * - `rejected`: the service turned the key down.
  * - `unreachable`: no answer came back at all.
- * - `error`: the service answered with an error (busy, down, rate limited),
- *   so the key was not checked.
+ * - `error`: the check failed (the service was busy, down or rate limited, or
+ *   Hark could not run the check), so the key was not checked.
  */
 export type KeyCheck = "ok" | "rejected" | "unreachable" | "error"
 
@@ -87,7 +87,8 @@ export const serviceKeys = {
         key,
       })
     } catch {
-      verdict = "unreachable"
+      // The invoke itself failed, so this is Hark's own fault, not the service being down.
+      verdict = "error"
     }
     // Typing, cancelling or checking again during the check wins over its answer.
     const now = useServiceKeys.getState()[service]

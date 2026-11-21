@@ -1,6 +1,7 @@
 import { TriangleAlertIcon } from "lucide-react"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
+import { COOLDOWN_MS } from "@/engine/detection"
 import { cn } from "@/lib/utils"
 import { useSettingsStore } from "@/stores/settings-store"
 import { Card, FieldLabel, SectionHead, SwitchRow } from "./parts"
@@ -16,7 +17,6 @@ export function DetectionSection() {
   const setAdd = useSettingsStore((s) => s.setAddHeardToSchedule)
   const auto = useSettingsStore((s) => s.autoTake)
   const setAuto = useSettingsStore((s) => s.setAutoTake)
-  const cooldown = useSettingsStore((s) => s.cooldownMs)
 
   return (
     <>
@@ -50,9 +50,9 @@ export function DetectionSection() {
                 When on, heard verses and hymns go on the room's screens without your approval.
               </p>
               <p className="pl-6">
-                Hark waits {cooldown / 1000} seconds between changes so the screen doesn't flicker.
-                A verse read in order goes up when the wait ends. Anything else heard sooner waits
-                for you on the heard card.
+                Hark waits {COOLDOWN_MS / 1000} seconds between changes so the screen doesn't
+                flicker. A verse read in order goes up when the wait ends. Anything else heard
+                sooner waits for you on the heard card.
               </p>
             </div>
           }

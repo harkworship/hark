@@ -330,6 +330,12 @@ describe("SettingsDialog", () => {
     expect(dialog().textContent?.split(note).length).toBe(3)
   })
 
+  it("says a saved Deepgram key is saved, not connected, on the speech page", () => {
+    open("speech")
+    expect(dialog().textContent).toContain("Key saved")
+    expect(dialog().textContent).not.toContain("Key connected")
+  })
+
   it("switches the Bible in use", async () => {
     open("bible")
     await act(async () => button("Use WEB").click())
@@ -416,6 +422,9 @@ describe("SettingsDialog", () => {
     expect(dialog().textContent).toContain("Video feed is off")
     expect(dialog().textContent).not.toContain("Video feed is on")
     expect(dialog().textContent).toContain("The feed didn't start: NDI runtime not found")
+    // The status dot turns amber on a failed start, as the NDI page's does.
+    const dot = dialog().querySelector('[role="status"] > span[aria-hidden]')!
+    expect(dot.className).toContain("bg-warning")
     // The switch went off with it, so Screens says the same.
     expect(useNdiStore.getState().audience.enabled).toBe(false)
 
@@ -619,7 +628,7 @@ describe("Service keys", () => {
     open("api-keys")
     const marker = [...dialog().querySelectorAll("nav .sr-only")].map((e) => e.textContent)
     expect(marker).toEqual([", a new key was rejected"])
-    expect(dialog().textContent).toContain("New key rejected. Your current key is still connected.")
+    expect(dialog().textContent).toContain("New key rejected. Your current key is still saved.")
     expect(button("Paste new key")).toBeTruthy()
   })
 
@@ -747,13 +756,18 @@ describe("Service keys", () => {
     verdict("error")
     await act(async () => button("Check key").click())
     expect(dialog().textContent).toContain(
-      "Deepgram answered with an error, so the key wasn't checked. Try again in a minute.",
+      "The key wasn't checked, so nothing was saved. Try again in a minute.",
     )
     expect(useSettingsStore.getState().deepgramApiKey).toBe("dg-saved-key-1234")
-    invoke.mockImplementation(() => Promise.reject(new Error("offline")))
+    verdict("unreachable")
     await act(async () => button("Check key").click())
     expect(dialog().textContent).toContain(
       "Couldn't reach Deepgram. Check the internet connection.",
     )
+    // A rejected invoke is Hark's own failure, so it never says the service is down.
+    invoke.mockImplementation(() => Promise.reject(new Error("command failed")))
+    await act(async () => button("Check key").click())
+    expect(dialog().textContent).not.toContain("Couldn't reach Deepgram")
+    expect(dialog().textContent).toContain("The key wasn't checked")
   })
 })

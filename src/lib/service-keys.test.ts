@@ -45,9 +45,9 @@ describe("serviceKeys.check", () => {
     expect(anyRejected(useServiceKeys.getState())).toBe(true)
   })
 
-  it("counts a failed check as unreachable and saves nothing", async () => {
-    mockInvoke.mockRejectedValue(new Error("offline"))
-    expect(await serviceKeys.check("deepgram", "new-key")).toBe("unreachable")
+  it("counts a rejected invoke as an error, not an unreachable service, and saves nothing", async () => {
+    mockInvoke.mockRejectedValue(new Error("command failed"))
+    expect(await serviceKeys.check("deepgram", "new-key")).toBe("error")
     expect(useSettingsStore.getState().deepgramApiKey).toBe("old-key")
   })
 

@@ -15,6 +15,9 @@ const disk = vi.hoisted(() => ({
   scheduleWrites: 0,
   /** The schedule on disk when the library last landed. */
   scheduleAtLibrary: null as unknown,
+  /** Keys staged and saved per file, for the stores that write one key at a time. */
+  keys: {} as Record<string, Record<string, unknown>>,
+  saved: {} as Record<string, Record<string, unknown>>,
   fail: false,
   /** A file whose writes fail, when only one does. */
   failFile: null as string | null,
@@ -37,9 +40,11 @@ vi.mock("@tauri-apps/plugin-store", () => ({
       get: vi.fn(),
       set: vi.fn(async (key: string, value: unknown) => {
         if (key === "items") disk.staged[file] = structuredClone(value)
+        ;(disk.keys[file] ??= {})[key] = structuredClone(value)
       }),
       save: vi.fn(async () => {
         const staged = disk.staged[file]
+        disk.saved[file] = { ...disk.keys[file] }
         if (file !== "schedule.json") disk.libraryWrites++
         else disk.scheduleWrites++
         await new Promise((resolve) => setTimeout(resolve, 20))
@@ -60,6 +65,8 @@ import {
   hydratePresentations,
   usePresentationStore,
 } from "@/stores/presentation-store"
+import { hydrateNdi, useNdiStore } from "@/stores/ndi-store"
+import { hydrateSettings, useSettingsStore } from "@/stores/settings-store"
 import { hydrateSchedule, startDeckFollow, useScheduleStore } from "@/stores/schedule-store"
 import type { Presentation } from "@/types/presentation"
 import type { ScheduleItem } from "@/types/schedule"
@@ -90,7 +97,7 @@ const onDisk = (items: unknown, id: string) =>
   (items as Presentation[] | null)?.find((p) => p.id === id)
 
 beforeAll(async () => {
-  await Promise.all([hydratePresentations(), hydrateSchedule()])
+  await Promise.all([hydratePresentations(), hydrateSchedule(), hydrateSettings(), hydrateNdi()])
   startDeckFollow()
 })
 
@@ -107,6 +114,19 @@ describe("saveOnClose", () => {
     flushSermon.mockClear()
     expect((await closeWindow()).destroyed).toBe(true)
     expect(flushSermon).toHaveBeenCalled()
+  })
+
+  it("writes a settings change and an NDI change made just before the close", async () => {
+    useSettingsStore.getState().setGain(1.75)
+    const audience = useNdiStore.getState().audience
+    useNdiStore.setState({ audience: { ...audience, sourceName: "Hall feed" } })
+    // Their debounce has not run out, so nothing is on disk yet.
+    expect(disk.saved["settings.json"]?.gain).not.toBe(1.75)
+    expect((await closeWindow()).destroyed).toBe(true)
+    expect(disk.saved["settings.json"]?.gain).toBe(1.75)
+    expect((disk.saved["ndi.json"]?.audience as { sourceName: string }).sourceName).toBe(
+      "Hall feed",
+    )
   })
 
   it("writes the open deck, edits and all, before the window goes", async () => {
