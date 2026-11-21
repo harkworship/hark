@@ -36,6 +36,8 @@ export interface Notice {
   title: string
   detail?: string
   action?: { label: string; run: () => void }
+  /** How long it stays up, when not the usual time for its tone. */
+  ms?: number
   /** Shown but not read out, because its words are read out on another line. */
   quiet?: boolean
 }
@@ -435,7 +437,7 @@ export const island = {
     } else {
       clearTimeout(noticeTimer)
       timed = next
-      noticeTimer = setTimeout(() => island.clearNotice(id), NOTICE_MS[next.tone])
+      noticeTimer = setTimeout(() => island.clearNotice(id), next.ms ?? NOTICE_MS[next.tone])
       if (next.quiet) {
         showNotice({ errors })
         return id

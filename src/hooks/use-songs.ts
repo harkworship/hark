@@ -10,59 +10,75 @@ const SEARCH_LIMIT = 50
 // for browsing instead of paginating.
 const BROWSE_LIMIT = 2000
 
+/**
+ * Load the available hymnals and fix up the current selection. If the
+ * selected slug no longer exists and isn't "All", fall back to "sda" when
+ * present, else the first hymnal, else null (All).
+ */
+async function loadHymnals() {
+  try {
+    const hymnals = await invoke<HymnalInfo[]>("list_hymnals")
+    const { selectedHymnal, setHymnals, setSelectedHymnal } = useSongStore.getState()
+    setHymnals(hymnals)
+    if (selectedHymnal !== null) {
+      // Hidden language versions fold into their family primary. A slug that
+      // vanished falls back to sda, then the first hymnal, then All.
+      const resolved = primaryOfFamily(hymnals, selectedHymnal)
+      if (resolved !== selectedHymnal) {
+        setSelectedHymnal(resolved)
+      } else if (!hymnals.some((h) => h.slug === selectedHymnal)) {
+        const fallback = hymnals.some((h) => h.slug === "sda") ? "sda" : (hymnals[0]?.slug ?? null)
+        setSelectedHymnal(fallback)
+      }
+    }
+  } catch {
+    useSongStore.getState().setHymnals([])
+  }
+}
+
+/**
+ * A typed search waiting for typing to pause. It lives here, not in the Hymns
+ * tab, so hiding the tab does not drop it.
+ */
+let typed: ReturnType<typeof setTimeout> | undefined
+
+/**
+ * Search by number, title or lyrics. An empty query browses the full list.
+ * Both cases stay within the selected hymnal (null = all hymnals). It replaces
+ * any typed search still waiting.
+ */
+async function search(query: string) {
+  clearTimeout(typed)
+  typed = undefined
+  const q = query.trim()
+  const hymnal = useSongStore.getState().selectedHymnal
+  try {
+    const rows = q
+      ? await invoke<SongSummary[]>("search_songs", {
+          query: q,
+          hymnal,
+          limit: SEARCH_LIMIT,
+        })
+      : await invoke<SongSummary[]>("list_songs", { hymnal, limit: BROWSE_LIMIT })
+    useSongStore.getState().setResults(rows)
+  } catch {
+    useSongStore.getState().setResults([])
+  }
+}
+
+/** Search once typing pauses for 200 ms. */
+function searchTyped(query: string) {
+  clearTimeout(typed)
+  typed = setTimeout(() => void search(query), 200)
+}
+
+/** Plain functions over getState(), so the engine and components share them. */
+export const songActions = { loadHymnals, search, searchTyped }
+
 export function useSongs() {
   const results = useSongStore((s) => s.results)
   const selectedSong = useSongStore((s) => s.selectedSong)
   const activeSectionIndex = useSongStore((s) => s.activeSectionIndex)
-
-  /**
-   * Load the available hymnals and fix up the current selection. If the
-   * selected slug no longer exists and isn't "All", fall back to "sda" when
-   * present, else the first hymnal, else null (All).
-   */
-  const loadHymnals = useCallback(async () => {
-    try {
-      const hymnals = await invoke<HymnalInfo[]>("list_hymnals")
-      const { selectedHymnal, setHymnals, setSelectedHymnal } = useSongStore.getState()
-      setHymnals(hymnals)
-      if (selectedHymnal !== null) {
-        // Hidden language versions fold into their family primary. A slug that
-        // vanished falls back to sda, then the first hymnal, then All.
-        const resolved = primaryOfFamily(hymnals, selectedHymnal)
-        if (resolved !== selectedHymnal) {
-          setSelectedHymnal(resolved)
-        } else if (!hymnals.some((h) => h.slug === selectedHymnal)) {
-          const fallback = hymnals.some((h) => h.slug === "sda")
-            ? "sda"
-            : (hymnals[0]?.slug ?? null)
-          setSelectedHymnal(fallback)
-        }
-      }
-    } catch {
-      useSongStore.getState().setHymnals([])
-    }
-  }, [])
-
-  /**
-   * Search by number, title or lyrics. An empty query browses the full list.
-   * Both cases stay within the selected hymnal (null = all hymnals).
-   */
-  const search = useCallback(async (query: string) => {
-    const q = query.trim()
-    const hymnal = useSongStore.getState().selectedHymnal
-    try {
-      const rows = q
-        ? await invoke<SongSummary[]>("search_songs", {
-            query: q,
-            hymnal,
-            limit: SEARCH_LIMIT,
-          })
-        : await invoke<SongSummary[]>("list_songs", { hymnal, limit: BROWSE_LIMIT })
-      useSongStore.getState().setResults(rows)
-    } catch {
-      useSongStore.getState().setResults([])
-    }
-  }, [])
 
   /**
    * Open a song with its sections for presentation. The hymnal slug is

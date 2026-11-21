@@ -11,6 +11,7 @@ import {
 import { hydrateNdi } from "@/stores/ndi-store"
 import { hydrateOutput } from "@/stores/output-store"
 import { hydrateSongPrefs } from "@/stores/song-store"
+import { hydrateDesks } from "@/desks/store"
 import { initStageSync } from "@/lib/stage-sync"
 
 const BIBLE = "Bible translation"
@@ -29,6 +30,8 @@ const PARTS: ReadonlyArray<readonly [string, () => Promise<void>]> = [
   ["NDI outputs", hydrateNdi],
   ["output screens", hydrateOutput],
   ["song display", hydrateSongPrefs],
+  // Reports its own failures, so it never lands in the list of parts that failed.
+  ["desks", hydrateDesks],
 ]
 
 /**

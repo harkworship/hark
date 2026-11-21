@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback, useMemo } from "react"
+import { useState, useCallback, useMemo } from "react"
 import { ArrowLeftIcon, MusicIcon, SearchIcon, ListPlusIcon, FolderInputIcon } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
@@ -13,7 +13,7 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { visibleHymnals } from "@/lib/hymnal-visibility"
-import { useSongs } from "@/hooks/use-songs"
+import { songActions, useSongs } from "@/hooks/use-songs"
 import { useSongStore } from "@/stores/song-store"
 import {
   useBroadcastStore,
@@ -33,17 +33,17 @@ const ALL_HYMNALS = "__all"
 /**
  * Hymn library tab. Search by number or title, open a hymn, then click a stanza
  * to send it to the live output. It owns its search input and list, so the
- * search panel only has to mount it.
+ * search panel only has to mount it. The engine loads the hymnals and the
+ * first list (src/engine/songs.ts), and opening the tab browses again, so
+ * coming back to the desk keeps what was typed and what it found.
  */
 export function SongsTab() {
-  const { results, selectedSong, activeSectionIndex, loadHymnals, search, loadSong, present } =
-    useSongs()
+  const { results, selectedSong, activeSectionIndex, search, loadSong, present } = useSongs()
   const hymnals = useSongStore((s) => s.hymnals)
   const selectedHymnal = useSongStore((s) => s.selectedHymnal)
   const familySibling = useSongStore((s) => s.familySibling)
   const displayMode = useSongStore((s) => s.displayMode)
   const [query, setQuery] = useState("")
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [hymnalPick] = useState(pickFocus)
   const [manageOpen, setManageOpen] = useState(false)
   // Clicking a stanza only cues it. It turns red once Program shows it and
@@ -92,29 +92,13 @@ export function SongsTab() {
     [selectedSong, familySibling],
   )
 
-  // On first open, load the hymnal list, which also fixes up the selection, then browse.
-  useEffect(() => {
-    void (async () => {
-      await loadHymnals()
-      await search("")
-    })()
-  }, [loadHymnals, search])
-
-  const onQueryChange = useCallback(
-    (value: string) => {
-      setQuery(value)
-      if (debounceRef.current) clearTimeout(debounceRef.current)
-      debounceRef.current = setTimeout(() => search(value), 200)
-    },
-    [search],
-  )
-
-  useEffect(
-    () => () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current)
-    },
-    [],
-  )
+  // The wait before searching lives in songActions, not here, so a search
+  // still lands if the desk hides this tab first. The list then matches the
+  // field when the tab shows again.
+  const onQueryChange = (value: string) => {
+    setQuery(value)
+    songActions.searchTyped(value)
+  }
 
   // Uppercase language code for a hymnal slug, such as "TW" or "EN". Unknown
   // slugs get a generic label.
@@ -129,7 +113,7 @@ export function SongsTab() {
   const pickerHymnals = visibleHymnals(hymnals)
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-auto flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
         <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
         <Input
@@ -143,10 +127,8 @@ export function SongsTab() {
           onValueChange={(v) => {
             const next = v === ALL_HYMNALS ? null : v
             useSongStore.getState().setSelectedHymnal(next)
-            // A new scope closes any open song. Cancel the pending debounce and
-            // re-fetch now so a timer from a half-typed query can't race this one.
-            if (debounceRef.current) clearTimeout(debounceRef.current)
-            debounceRef.current = null
+            // A new scope closes any open song and searches now. That drops a
+            // typed search still waiting, so it can't race this one.
             useSongStore.getState().setSelectedSong(null)
             void search(query)
           }}
@@ -192,7 +174,7 @@ export function SongsTab() {
       <ManageHymnalsDialog open={manageOpen} onOpenChange={setManageOpen} />
 
       {selectedSong ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-h-0 grow basis-12 overflow-y-auto">
           <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-border bg-card px-3 py-2">
             <Button
               variant="ghost"
@@ -338,7 +320,7 @@ export function SongsTab() {
           </div>
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-h-0 grow basis-12 overflow-y-auto">
           {results.length === 0 ? (
             <p className="p-4 text-center text-xs text-muted-foreground">No hymns found</p>
           ) : (

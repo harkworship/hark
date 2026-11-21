@@ -1,10 +1,12 @@
 import { useRef, useState, type RefObject } from "react"
 import {
+  CheckIcon,
   EllipsisIcon,
   MonitorIcon,
   MonitorOffIcon,
   MoonIcon,
   PaletteIcon,
+  PlusIcon,
   SunIcon,
   TimerIcon,
   TimerOffIcon,
@@ -12,6 +14,7 @@ import {
 } from "lucide-react"
 import { BroadcastSettings } from "@/components/broadcast/broadcast-settings"
 import { CountdownDialog } from "@/components/controls/countdown-dialog"
+import { DeskButton } from "@/components/desks/desk-menu"
 import { ThemeDesigner } from "@/components/lazy"
 import { SettingsDialog } from "@/components/settings-dialog"
 import { Button } from "@/components/ui/button"
@@ -21,6 +24,10 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { missingPieces, PIECE_NAME } from "@/desks/model"
+import { changeEdit } from "@/desks/focus"
+import { holdSaid } from "@/desks/said"
+import { desks, useDesks } from "@/desks/store"
 import { isKeyboardHome } from "@/engine/keymap"
 import { toggleMode, useMode } from "@/lib/mode"
 import { cn } from "@/lib/utils"
@@ -49,13 +56,15 @@ function bindDate(el: HTMLElement | null) {
 }
 
 /**
- * The top of the main window: the mark, the island in the middle, and the
- * screen controls on the right. The island stays centred because both sides
- * take an equal share of what is left.
+ * The top of the main window: the mark and the desk button, the island in the
+ * middle, and the screen controls on the right. The island stays centred
+ * because both sides take an equal share of what is left. While a desk is
+ * being edited the right side holds Blank screen, Add piece and Done.
  */
 export function TopBar() {
   const [screensOpen, setScreensOpen] = useState(false)
   const [countdownOpen, setCountdownOpen] = useState(false)
+  const editing = useDesks((s) => s.edit !== null)
   const more = useRef<HTMLButtonElement>(null)
   // The countdown and the designer open from a More menu item, which is gone
   // by the time they close, so Radix would drop focus to the page and Enter
@@ -78,20 +87,41 @@ export function TopBar() {
           <p className="font-display text-xl font-semibold text-on-canvas">Hark</p>
           <p ref={bindDate} className="truncate text-xs font-medium text-on-canvas-muted" />
         </div>
+        <DeskButton />
       </div>
 
       <Island />
 
       <div className="flex h-13 min-w-0 items-center justify-end gap-2">
-        <MoreMenu trigger={more} onCountdown={() => setCountdownOpen(true)} />
-        <BlankButton />
-        <BroadcastSettings open={screensOpen} onOpenChange={setScreensOpen}>
-          <Button variant="secondary" className={cn(ON_CANVAS, NARROW_CIRCLE)} title="Screens">
-            <TvIcon />
-            <Label>Screens</Label>
-          </Button>
-        </BroadcastSettings>
-        <SettingsDialog triggerClassName={ON_CANVAS} />
+        {editing ? (
+          <>
+            <BlankButton />
+            <AddPiece />
+            {/* Done and Screens sit in the same place. Their keys keep React
+                from turning one into the other, so focus on Done never lands
+                on Screens. */}
+            <Button
+              key="done"
+              onClick={() => changeEdit(desks.finishEdit)}
+              aria-keyshortcuts="Alt+E"
+            >
+              <CheckIcon />
+              Done
+            </Button>
+          </>
+        ) : (
+          <>
+            <MoreMenu trigger={more} onCountdown={() => setCountdownOpen(true)} />
+            <BlankButton />
+            <BroadcastSettings key="screens" open={screensOpen} onOpenChange={setScreensOpen}>
+              <Button variant="secondary" className={cn(ON_CANVAS, NARROW_CIRCLE)} title="Screens">
+                <TvIcon />
+                <Label>Screens</Label>
+              </Button>
+            </BroadcastSettings>
+            <SettingsDialog triggerClassName={ON_CANVAS} />
+          </>
+        )}
       </div>
 
       <CountdownDialog
@@ -141,6 +171,49 @@ function BlankButton() {
       {blank ? <MonitorIcon /> : <MonitorOffIcon />}
       <Label>{blank ? "Show screens" : "Blank screen"}</Label>
     </Button>
+  )
+}
+
+/** The pieces this desk does not have yet. Each goes in the first free spot. */
+function AddPiece() {
+  const draft = useDesks((s) => s.edit?.draft)
+  const ids = draft ? missingPieces(draft) : []
+  // While the menu is open the rest of the window is hidden from screen
+  // readers, so "added" would go unheard. The piece goes in on select, and
+  // what it says waits until the menu has let go of the window.
+  const said = useRef<(() => void) | null>(null)
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="secondary" className={NARROW_CIRCLE} title="Add piece" data-add-piece>
+          <PlusIcon />
+          <Label>Add piece</Label>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        className="w-56 bg-popover"
+        onCloseAutoFocus={() => {
+          const speak = said.current
+          said.current = null
+          speak?.()
+        }}
+      >
+        {ids.length === 0 ? (
+          <DropdownMenuItem disabled>Every piece is on this desk</DropdownMenuItem>
+        ) : (
+          ids.map((id) => (
+            <DropdownMenuItem
+              key={id}
+              onSelect={() => (said.current = holdSaid(() => desks.add(id)))}
+            >
+              {PIECE_NAME[id]}
+            </DropdownMenuItem>
+          ))
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 

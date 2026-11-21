@@ -1,8 +1,11 @@
 #![expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
-use tauri::AppHandle;
+use tauri::{AppHandle, State};
+use tauri_plugin_store::StoreExt;
 
 /// Check that a saved data file parses before tauri-plugin-store opens it.
 ///
@@ -10,15 +13,104 @@ use tauri::AppHandle;
 /// next save would then write over the operator's data. This runs first. A
 /// file that does not parse is copied next to itself with a `.corrupt` name,
 /// and the error tells the frontend not to open the store, so nothing saves
-/// over it. A missing file is fine: the store starts empty as normal.
+/// over it. A missing or empty file is fine: the store starts empty as normal.
 #[tauri::command]
 pub fn check_saved_file(app: AppHandle, name: String) -> Result<(), String> {
-    // Only plain names from the app's own stores, never a path.
+    check_file(&store_path(&app, &name)?, now_ms())
+}
+
+/// Where a store file lives. Only plain names from the app's own stores, never a path.
+fn store_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
         return Err(format!("Not a saved data file name: {name}"));
     }
-    let path = tauri_plugin_store::resolve_store_path(&app, &name).map_err(|e| e.to_string())?;
-    check_file(&path, now_ms())
+    tauri_plugin_store::resolve_store_path(app, name).map_err(|e| e.to_string())
+}
+
+/// Keep a copy of a saved data file that parses but holds nothing the
+/// frontend can use, before the frontend writes over it. The copy goes to
+/// `<file>.corrupt`, as for a file that does not parse. A missing file needs
+/// no copy.
+#[tauri::command]
+pub fn keep_saved_copy(app: AppHandle, name: String) -> Result<(), String> {
+    copy_file(&store_path(&app, &name)?, now_ms())
+}
+
+/// The order number of the last value written to each key of each store.
+#[derive(Default)]
+pub struct SaveOrder(Mutex<HashMap<(String, String), f64>>);
+
+impl SaveOrder {
+    /// Run `write` only when `order` is above the last one written to this
+    /// key, so an older value that lands late never replaces a newer one.
+    /// Returns the order number the key holds after the call: `order` when
+    /// `write` ran, or the higher number that kept it from running.
+    fn write_if_newer(&self, name: &str, key: &str, order: f64, write: impl FnOnce()) -> f64 {
+        let mut last = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let slot = (name.to_owned(), key.to_owned());
+        if let Some(&held) = last.get(&slot).filter(|&&l| order <= l) {
+            return held;
+        }
+        write();
+        last.insert(slot, order);
+        order
+    }
+
+    /// The order number the key holds, or 0 when nothing was written to it.
+    fn held(&self, name: &str, key: &str) -> f64 {
+        let last = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        last.get(&(name.to_owned(), key.to_owned())).copied().unwrap_or(0.0)
+    }
+}
+
+/// The order number of the last value set to a key since Hark started. A
+/// reloaded page numbers past it, so a set it sends before hearing back from
+/// any other, as one sent while the page reloads, is not dropped when the
+/// clock was set back since the last one.
+#[tauri::command]
+pub fn saved_order(order_state: State<'_, SaveOrder>, name: String, key: String) -> f64 {
+    order_state.held(&name, &key)
+}
+
+/// Set one key in a store the frontend has open, unless a value with a
+/// higher `order` was already written to it.
+///
+/// The store plugin runs each set as its own async command, so two sets can
+/// land in either order, and a set sent just before a reload can land after
+/// the reloaded page's set. The frontend numbers each value with a number
+/// that only grows, across reloads too, and this drops the older one.
+/// Returns the order number the key holds after the call. A number above
+/// `order` means the value was dropped. That number outlives a page reload,
+/// so a page whose clock is behind the last one can number past it and set
+/// again. `order` must be a whole number: a fraction can be read back one step
+/// high, which looks like a higher save.
+#[tauri::command]
+pub fn set_saved_value(
+    app: AppHandle,
+    order_state: State<'_, SaveOrder>,
+    name: String,
+    key: String,
+    value: serde_json::Value,
+    order: f64,
+) -> Result<f64, String> {
+    store_path(&app, &name)?;
+    if !order.is_finite() {
+        return Err(format!("Not a save order: {order}"));
+    }
+    let store = app.get_store(&name).ok_or_else(|| format!("{name} is not open"))?;
+    Ok(order_state.write_if_newer(&name, &key, order, || store.set(key.clone(), value)))
+}
+
+fn copy_file(path: &Path, now: u128) -> Result<(), String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("Could not read {}: {e}", path.display())),
+    };
+    let copy = keep_copy(path, &bytes, now)
+        .map_err(|e| format!("{} could not be copied: {e}", path.display()))?;
+    log::warn!("[saved-data] {} holds nothing usable. Copy kept at {}", path.display(), copy.display());
+    Ok(())
 }
 
 /// Read one key from a saved data file without the store plugin, for code
@@ -50,6 +142,11 @@ fn check_file(path: &Path, now: u128) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(format!("Could not read {}: {e}", path.display())),
     };
+    // A write cut off by a crash or a full disk can leave nothing. There is
+    // nothing in it to keep, so it counts as missing and the store starts empty.
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(());
+    }
     // The plugin reads a store as one JSON object of keys to values.
     let Err(parse) = serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes)
     else {
@@ -103,6 +200,41 @@ mod tests {
     }
 
     #[test]
+    fn an_older_value_never_replaces_a_newer_one() {
+        let order = SaveOrder::default();
+        let mut written = Vec::new();
+        let mut set =
+            |name, key, n, label| order.write_if_newer(name, key, n, || written.push(label));
+        assert_eq!(set("desks.json", "saved", 20.0, "new"), 20.0);
+        // Sent before the one above, but landed after it.
+        assert_eq!(set("desks.json", "saved", 10.0, "old"), 20.0);
+        assert_eq!(set("desks.json", "saved", 20.0, "same"), 20.0);
+        // Other keys and files keep their own order.
+        assert_eq!(set("desks.json", "other", 5.0, "other key"), 5.0);
+        assert_eq!(set("settings.json", "saved", 5.0, "other file"), 5.0);
+        assert_eq!(set("desks.json", "saved", 20.5, "newer"), 20.5);
+        assert_eq!(written, ["new", "other key", "other file", "newer"]);
+    }
+
+    #[test]
+    fn a_dropped_value_hears_the_number_that_beat_it() {
+        // A page from before a reload numbered its last set from a clock that
+        // has since been set back. The reloaded page starts lower.
+        let order = SaveOrder::default();
+        let mut written = Vec::new();
+        let mut set =
+            |n, label| order.write_if_newer("desks.json", "saved", n, || written.push(label));
+        assert_eq!(set(1_000.0, "old page"), 1_000.0);
+        let held = set(400.0, "new page");
+        assert_eq!(held, 1_000.0);
+        // Numbered past what it heard, the set goes in.
+        assert_eq!(set(held + 0.001, "again"), held + 0.001);
+        assert_eq!(written, ["old page", "again"]);
+        assert_eq!(order.held("desks.json", "saved"), held + 0.001);
+        assert_eq!(order.held("desks.json", "other"), 0.0);
+    }
+
+    #[test]
     fn a_missing_or_valid_file_is_fine() {
         let dir = dir("valid");
         let file = dir.join("schedule.json");
@@ -152,6 +284,37 @@ mod tests {
         assert_eq!(read_key(&file, "aiAcceleration"), None);
         // Nothing was written over it, so check_saved_file can still keep a copy.
         assert_eq!(std::fs::read(&file).unwrap(), br#"{"aiAccel"#);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_empty_file_counts_as_missing() {
+        let dir = dir("empty");
+        let file = dir.join("desks.json");
+        for bytes in [&b""[..], b" \n\t\r\n"] {
+            std::fs::write(&file, bytes).unwrap();
+            assert!(check_file(&file, 1).is_ok());
+        }
+        assert!(!dir.join("desks.json.corrupt").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_parses_is_copied_before_it_is_written_over() {
+        let dir = dir("keep-copy");
+        let file = dir.join("desks.json");
+        assert!(copy_file(&file, 1).is_ok());
+        assert!(!dir.join("desks.json.corrupt").exists());
+
+        std::fs::write(&file, br#"{"saved":{"desks":{}}}"#).unwrap();
+        assert!(copy_file(&file, 1).is_ok());
+        assert_eq!(std::fs::read(dir.join("desks.json.corrupt")).unwrap(), br#"{"saved":{"desks":{}}}"#);
+        assert_eq!(std::fs::read(&file).unwrap(), br#"{"saved":{"desks":{}}}"#);
+        // A different file later keeps the first copy.
+        std::fs::write(&file, br#"{"saved":7}"#).unwrap();
+        assert!(copy_file(&file, 2).is_ok());
+        assert_eq!(std::fs::read(dir.join("desks.json.corrupt")).unwrap(), br#"{"saved":{"desks":{}}}"#);
+        assert_eq!(std::fs::read(dir.join("desks.json.2.corrupt")).unwrap(), br#"{"saved":7}"#);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

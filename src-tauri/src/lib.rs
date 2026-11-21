@@ -1,6 +1,7 @@
 mod commands;
 mod events;
 mod memstats;
+mod quit;
 mod state;
 
 use std::sync::Mutex;
@@ -11,7 +12,12 @@ pub fn run() {
     // Load src-tauri/.env first, then ../.env from the project root.
     dotenvy::dotenv().ok();
     dotenvy::from_filename("../.env").ok();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Quit saves first, like closing the window (see quit.rs).
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(quit::menu);
+    builder
+        .on_menu_event(quit::on_menu_event)
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(tauri_plugin_log::log::LevelFilter::Info)
@@ -20,6 +26,7 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .manage(commands::saved_data::SaveOrder::default())
         .manage(Mutex::new(state::AppState::new()))
         .manage(Mutex::new(hark_detection::DetectionPipeline::new()))
         .manage(Mutex::new(hark_broadcast::ndi::NdiRuntime::default()))
@@ -34,6 +41,9 @@ pub fn run() {
         .manage(Mutex::new(commands::live_output::StageDataState::default()))
         .invoke_handler(tauri::generate_handler![
             commands::saved_data::check_saved_file,
+            commands::saved_data::keep_saved_copy,
+            commands::saved_data::set_saved_value,
+            commands::saved_data::saved_order,
             commands::bible::list_translations,
             commands::bible::list_books,
             commands::bible::get_chapter,

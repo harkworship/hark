@@ -1,4 +1,4 @@
-import { useMemo, useRef, useEffect } from "react"
+import { useMemo } from "react"
 import { FilmIcon } from "lucide-react"
 import { useScheduleStore, scheduleActions, useLiveOnAir, programHasSlide } from "@/stores"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -7,6 +7,41 @@ import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { objectFitOf } from "@/types/media"
 import { cn } from "@/lib/utils"
+import type { ScheduleItem } from "@/types"
+
+/** The live item and slide each strip last centred. Kept while it is off the desk. */
+const centredBy = new WeakMap<HTMLElement, { item: string | null; slide: number }>()
+
+/**
+ * Centre the live slide when the live item or slide changes. A return to the
+ * desk only centres for a change made while away, so a strip the operator
+ * scrolled stays put. Stable, so it binds once per showing.
+ */
+function followLive(strip: HTMLDivElement | null) {
+  if (!strip) return
+  let frame = 0
+  const check = (s: { liveItem: ScheduleItem | null; liveSlideIndex: number }) => {
+    const now = { item: s.liveItem?.id ?? null, slide: s.liveSlideIndex }
+    const seen = centredBy.get(strip)
+    // A queued centring is dropped when the live slide is back where it was.
+    cancelAnimationFrame(frame)
+    if (seen?.item === now.item && seen.slide === now.slide) return
+    // After React has drawn the tiles. It only counts once centred, so a strip
+    // hidden before the frame centres when it shows again.
+    frame = requestAnimationFrame(() => {
+      strip
+        .querySelector("[data-cursor]")
+        ?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" })
+      centredBy.set(strip, now)
+    })
+  }
+  check(useScheduleStore.getState())
+  const off = useScheduleStore.subscribe(check)
+  return () => {
+    off()
+    cancelAnimationFrame(frame)
+  }
+}
 
 /**
  * Live controller strip. For a song or presentation it shows the live item's
@@ -30,12 +65,6 @@ export function SlideStrip() {
   // only red while Program's frame holds its words.
   const cursorSlide = slides[liveSlideIndex]
   const cursorPublished = useBroadcastStore((s) => programHasSlide(s, cursorSlide))
-
-  // Keep the live slide scrolled into view as it advances.
-  const liveRef = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    liveRef.current?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" })
-  }, [liveSlideIndex, liveItem])
 
   // A live image or video gets media controls instead of slide tiles.
   if (liveItem?.kind === "media" && programMedia) {
@@ -95,6 +124,7 @@ export function SlideStrip() {
 
   return (
     <div
+      ref={followLive}
       data-slot="slide-strip"
       className="flex h-full items-center gap-2 overflow-x-auto rounded-lg border border-card-edge bg-card px-2"
     >
@@ -112,7 +142,7 @@ export function SlideStrip() {
           return (
             <button
               key={slide.id}
-              ref={isCursor ? liveRef : undefined}
+              data-cursor={isCursor || undefined}
               data-live={isLive || undefined}
               onClick={() => scheduleActions.selectSlide(idx)}
               className={cn(

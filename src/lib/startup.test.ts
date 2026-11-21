@@ -86,6 +86,8 @@ beforeEach(() => {
       get: (key: string) => Promise.resolve(values[key]),
       set: () => Promise.resolve(),
       save: () => Promise.resolve(),
+      length: () => Promise.resolve(Object.keys(values).length),
+      close: () => Promise.resolve(),
     })
   })
   vi.spyOn(console, "error").mockImplementation(() => {})
@@ -144,6 +146,8 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       return Promise.resolve({
         get: (key: string) => Promise.resolve(values[key]),
         set: () => Promise.resolve(),
+        length: () => Promise.resolve(Object.keys(values).length),
+        close: () => Promise.resolve(),
         save: () => {
           saves.push(file)
           return Promise.resolve()
@@ -304,6 +308,8 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       return Promise.resolve({
         get: (k: string) => Promise.resolve(values[k]),
         set: () => Promise.resolve(),
+        length: () => Promise.resolve(Object.keys(values).length),
+        close: () => Promise.resolve(),
         save: () => {
           saves.push(name)
           return Promise.resolve()

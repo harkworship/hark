@@ -11,13 +11,16 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { PreviewPanel } from "@/components/panels/preview-panel"
+import { desks } from "@/desks/store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { island, SETTLE_MS } from "./island"
 import { startKeymap } from "./keymap"
 
-function press(target: Element, init: KeyboardEventInit) {
-  target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }))
+function press(target: Element, init: KeyboardEventInit): KeyboardEvent {
+  const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })
+  target.dispatchEvent(e)
+  return e
 }
 
 describe("operator keys", () => {
@@ -709,5 +712,109 @@ describe("Take after Clear preview", () => {
 
     expect(useBroadcastStore.getState().program).toBeNull()
     expect(useScheduleStore.getState().liveItem).toBeNull()
+  })
+})
+
+describe("desk keys", () => {
+  let stop: () => void
+
+  beforeEach(() => {
+    document.body.innerHTML = ""
+    desks.reset()
+    island.reset()
+    stop = startKeymap()
+  })
+
+  afterEach(() => {
+    stop()
+    desks.reset()
+    island.reset()
+  })
+
+  it("switches desks on ⌥1 to ⌥9 by key code, so a Mac's ¡ still works", () => {
+    press(document.body, { code: "Digit3", key: "£", altKey: true })
+    expect(desks.get().activeId).toBe("sermon")
+    press(document.body, { code: "Digit1", key: "¡", altKey: true })
+    expect(desks.get().activeId).toBe("main")
+  })
+
+  it("leaves ⌥ numbers alone with other modifiers or while held", () => {
+    press(document.body, { code: "Digit2", key: "2", altKey: true, ctrlKey: true })
+    press(document.body, { code: "Digit2", key: "@", altKey: true, shiftKey: true })
+    press(document.body, { code: "Digit2", key: "™", altKey: true, repeat: true })
+    expect(desks.get().activeId).toBe("main")
+  })
+
+  it("starts and saves an edit on ⌥E, and Esc throws it away", () => {
+    press(document.body, { code: "KeyE", key: "´", altKey: true })
+    expect(desks.get().edit).not.toBeNull()
+    desks.removePiece("heard")
+    press(document.body, { code: "KeyE", key: "´", altKey: true })
+    expect(desks.get().edit).toBeNull()
+    expect(desks.get().desks[0]!.pieces.heard).toBeUndefined()
+
+    press(document.body, { code: "KeyE", key: "´", altKey: true })
+    desks.removePiece("search")
+    press(document.body, { key: "Escape", code: "Escape" })
+    expect(desks.get().edit).toBeNull()
+    expect(desks.get().desks[0]!.pieces.search).toBeDefined()
+  })
+
+  const button = () => document.body.appendChild(document.createElement("button"))
+
+  it("puts focus on the desk button when Esc removes the button that had it", async () => {
+    const deskButton = button()
+    deskButton.dataset.deskButton = ""
+    desks.startEdit()
+    const grip = button()
+    grip.focus()
+    press(grip, { key: "Escape", code: "Escape" })
+    // Leaving edit layout unmounts the grips.
+    grip.remove()
+    await new Promise((r) => requestAnimationFrame(r))
+    expect(document.activeElement).toBe(deskButton)
+  })
+
+  it("leaves focus on the page when Esc leaves edit layout from there", async () => {
+    button().dataset.deskButton = ""
+    desks.startEdit()
+    press(document.body, { key: "Escape", code: "Escape" })
+    await new Promise((r) => requestAnimationFrame(r))
+    expect(document.activeElement).toBe(document.body)
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    press(document.body, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+    take.mockRestore()
+  })
+
+  it("keeps the edit when Esc closes an open popover first", () => {
+    desks.startEdit()
+    const pop = document.createElement("div")
+    pop.setAttribute("role", "dialog")
+    const keep = document.createElement("button")
+    pop.appendChild(keep)
+    document.body.appendChild(pop)
+    press(keep, { key: "Escape", code: "Escape" })
+    expect(desks.get().edit).not.toBeNull()
+  })
+
+  // A choice: going to a desk wins over typing ¡ or ™ with ⌥ in a field.
+  it("switches desks from a text field, and the field gets no character", () => {
+    const input = document.createElement("input")
+    document.body.appendChild(input)
+    const e = press(input, { code: "Digit2", key: "™", altKey: true })
+    expect(desks.get().activeId).toBe("worship")
+    expect(e.defaultPrevented).toBe(true)
+    // ⌥E still types in a field, since it starts accents such as é on a Mac.
+    press(input, { code: "KeyE", key: "´", altKey: true })
+    expect(desks.get().edit).toBeNull()
+  })
+
+  it("does not switch desks from an open dialog", () => {
+    const dialog = document.body.appendChild(document.createElement("div"))
+    dialog.setAttribute("role", "dialog")
+    const input = dialog.appendChild(document.createElement("input"))
+    press(input, { code: "Digit2", key: "™", altKey: true })
+    expect(desks.get().activeId).toBe("main")
   })
 })

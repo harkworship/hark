@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react"
+import { useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { PanelHeader } from "@/components/ui/panel-header"
 import { Badge } from "@/components/ui/badge"
@@ -22,6 +22,49 @@ function itemLabel(item: ScheduleItem): string {
   if (item.kind === "media") return item.media.name
   if (item.kind === "presentation") return item.title
   return item.number != null ? `${item.number}. ${item.title}` : item.title
+}
+
+/** The live and heard items each schedule box last scrolled to. Kept while it is off the desk. */
+const seenBy = new WeakMap<HTMLElement, { live: string | null; heard: string | null }>()
+
+/**
+ * Scroll the live item, or the item just heard, into view when it changes.
+ * A return to the desk only scrolls for a change made while away, so a list
+ * the operator scrolled stays put. Stable, so it binds once per showing.
+ */
+function followSchedule(box: HTMLDivElement | null) {
+  if (!box) return
+  let frame = 0
+  const scrollTo = (id: string | null) => {
+    if (!id) return
+    const idx = useScheduleStore.getState().items.findIndex((i) => i.id === id)
+    box
+      .querySelector(`[data-schedule-idx="${idx}"]`)
+      ?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+  }
+  const check = (s: { liveItem: ScheduleItem | null; highlightedId: string | null }) => {
+    const seen = seenBy.get(box)
+    const now = { live: s.liveItem?.id ?? null, heard: s.highlightedId }
+    const live = now.live !== seen?.live
+    const heard = now.heard !== seen?.heard
+    // A queued scroll is dropped even when nothing differs from what was
+    // seen, since A to B and back to A before the frame must not show B.
+    cancelAnimationFrame(frame)
+    if (!live && !heard) return
+    // After React has painted the row. It only counts as seen once scrolled,
+    // so a box hidden before the frame scrolls when it shows again.
+    frame = requestAnimationFrame(() => {
+      if (live) scrollTo(now.live)
+      if (heard) scrollTo(now.heard)
+      seenBy.set(box, now)
+    })
+  }
+  check(useScheduleStore.getState())
+  const off = useScheduleStore.subscribe(check)
+  return () => {
+    off()
+    cancelAnimationFrame(frame)
+  }
 }
 
 function ScheduleRow({
@@ -183,24 +226,6 @@ export function SchedulePanel() {
     }
   }
 
-  // Keep the live or flashed item scrolled into view.
-  const scrollItemIntoView = (id: string | null) => {
-    if (!id) return
-    const idx = items.findIndex((i) => i.id === id)
-    if (idx < 0) return
-    document
-      .querySelector(`[data-slot="schedule-panel"] [data-schedule-idx="${idx}"]`)
-      ?.scrollIntoView({ behavior: "smooth", block: "nearest" })
-  }
-  useEffect(() => {
-    scrollItemIntoView(liveItemId)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveItemId])
-  useEffect(() => {
-    scrollItemIntoView(highlightedId)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [highlightedId])
-
   return (
     <div
       data-slot="schedule-panel"
@@ -219,6 +244,7 @@ export function SchedulePanel() {
       </PanelHeader>
 
       <div
+        ref={followSchedule}
         className="min-h-0 flex-1 overflow-y-auto"
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleExternalDrop}

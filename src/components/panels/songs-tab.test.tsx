@@ -27,6 +27,8 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { startKeymap } from "@/engine/keymap"
+import { startSongs } from "@/engine/songs"
+import { songActions } from "@/hooks/use-songs"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSongStore } from "@/stores/song-store"
@@ -56,6 +58,7 @@ const key = (k: string, target: Element = document.activeElement ?? document.bod
 describe("the hymnal select", () => {
   let root: Root
   let stop: () => void
+  let stopSongs: () => void
   const trigger = () => document.querySelector<HTMLElement>("[role=combobox]")!
   const option = (name: string) =>
     [...document.querySelectorAll<HTMLElement>("[role=option]")].find((o) =>
@@ -70,6 +73,8 @@ describe("the hymnal select", () => {
     useSongStore.setState({ selectedHymnal: null, selectedSong: null })
     document.body.innerHTML = ""
     stop = startKeymap()
+    // The engine loads the hymnals now, not the tab.
+    stopSongs = startSongs()
     root = createRoot(document.body.appendChild(document.createElement("div")))
     await act(async () => root.render(<SongsTab />))
     await settle()
@@ -78,6 +83,7 @@ describe("the hymnal select", () => {
   afterEach(() => {
     act(() => root.unmount())
     stop()
+    stopSongs()
   })
 
   it("leaves Space to Take after a hymnal picked with the mouse", async () => {
@@ -199,6 +205,8 @@ describe("songs tab", () => {
   afterEach(() => act(() => root.unmount()))
 
   it("takes the Live label off a stanza switched to another language until Take", async () => {
+    // The engine loads the hymnals now, not the tab.
+    await act(() => songActions.loadHymnals())
     await act(async () => root.render(<SongsTab />))
     const stanza = () =>
       [...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Verse 1"))!

@@ -1,0 +1,405 @@
+import { Activity, memo, type ReactElement, useRef, useState } from "react"
+import { GripVerticalIcon, LayoutGridIcon, Trash2Icon } from "lucide-react"
+import { DetectionsPanel } from "@/components/panels/detections-panel"
+import { PreviewPanel } from "@/components/panels/preview-panel"
+import { ProgramPanel } from "@/components/panels/program-panel"
+import { SchedulePanel } from "@/components/panels/schedule-panel"
+import { SearchPanel } from "@/components/panels/search-panel"
+import { SlideStrip } from "@/components/panels/slide-strip"
+import { TranscriptPanel } from "@/components/panels/transcript-panel"
+import { Button } from "@/components/ui/button"
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import {
+  ASK_BEFORE_REMOVING,
+  COLS,
+  type Edges,
+  fits,
+  type Layout,
+  PIECE_NAME,
+  PIECES,
+  type PieceId,
+  piecesOn,
+  type Rect,
+  ROWS,
+  sameRect,
+  shift,
+} from "@/desks/model"
+import { changeEdit } from "@/desks/focus"
+import { say } from "@/desks/said"
+import { activeDesk, desks, shownLayout, useDesks } from "@/desks/store"
+import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { cn } from "@/lib/utils"
+import { Said } from "./said"
+
+// One element per piece for the life of the window. React skips an element it
+// has already rendered, so moving a piece or switching desks never re-renders
+// what is inside it.
+const CONTENT: Record<PieceId, ReactElement> = {
+  schedule: <SchedulePanel />,
+  transcript: <TranscriptPanel />,
+  preview: <PreviewPanel />,
+  program: <ProgramPanel />,
+  // In a piece shorter than Search's header and a 48 px list, such as two
+  // rows at 1024x600, Search scrolls as a whole rather than clip its header
+  // and results.
+  search: (
+    <div data-slot="search-scroll" className="flex min-h-0 flex-col overflow-y-auto rounded-lg">
+      <SearchPanel />
+    </div>
+  ),
+  slides: <SlideStrip />,
+  heard: <DetectionsPanel />,
+}
+
+/** Same grid for the pieces and the edit layer over them, so both line up cell for cell. */
+const GRID = "grid grid-cols-12 grid-rows-12 gap-3"
+
+function area(r: Rect) {
+  return { gridColumn: `${r.x + 1} / span ${r.w}`, gridRow: `${r.y + 1} / span ${r.h}` }
+}
+
+/**
+ * The work area under the top bar. Every piece stays mounted. Pieces that are
+ * not on this desk sit in a hidden Activity, so a search, a scroll or a timer
+ * carries over when you switch desks and come back.
+ */
+export function DeskView() {
+  const layout = useDesks(shownLayout)
+  const editing = useDesks((s) => s.edit !== null)
+  const empty = piecesOn(layout).length === 0
+
+  return (
+    <main
+      aria-label="Desk"
+      data-slot="desk"
+      className="relative min-h-0 overflow-auto px-3 pt-1 pb-3"
+    >
+      {/* Below this the pieces stop shrinking and the desk scrolls instead.
+          520 px is the height the desk gets in the 1024x600 minimum window. */}
+      <div
+        className={cn(
+          "relative h-full min-h-130 min-w-240 rounded-[20px]",
+          editing && "outline-2 outline-offset-4 outline-action outline-dashed",
+        )}
+      >
+        <div inert={editing} className={cn(GRID, "h-full", editing && "opacity-40")}>
+          {PIECES.map((id) => (
+            <Piece key={id} id={id} rect={layout[id]} />
+          ))}
+        </div>
+        {empty && <EmptyDesk editing={editing} />}
+        {editing && <EditLayer layout={layout} />}
+      </div>
+      <Said />
+    </main>
+  )
+}
+
+/** Only a piece whose spot changed renders again. */
+const Piece = memo(
+  function Piece({ id, rect }: { id: PieceId; rect: Rect | undefined }) {
+    return (
+      <Activity mode={rect ? "visible" : "hidden"}>
+        <section
+          aria-label={PIECE_NAME[id]}
+          data-piece={id}
+          style={rect && area(rect)}
+          className="grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]"
+        >
+          {CONTENT[id]}
+        </section>
+      </Activity>
+    )
+  },
+  (a, b) => a.id === b.id && sameRect(a.rect, b.rect),
+)
+
+function EmptyDesk({ editing }: { editing: boolean }) {
+  return (
+    <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center">
+      <LayoutGridIcon aria-hidden className="size-8 text-on-canvas-muted" />
+      <p className="font-display text-2xl font-semibold text-on-canvas">No pieces yet</p>
+      {editing ? (
+        <p className="text-sm text-on-canvas-muted">Use Add piece at the top to start.</p>
+      ) : (
+        <Button
+          variant="secondary"
+          // This button goes away, so focus moves to Add piece, where the next step is.
+          onClick={() => changeEdit(desks.startEdit, "[data-add-piece]")}
+        >
+          Edit layout
+        </Button>
+      )}
+    </div>
+  )
+}
+
+/** A move or resize in progress, in whole cells. */
+interface Drag {
+  id: PieceId
+  edges?: Edges
+  /** Where the piece would land if dropped now. */
+  to: Rect
+  ok: boolean
+}
+
+/**
+ * Handles over each piece while editing: drag the bar to move, pull an edge
+ * or the corner to resize, or use the arrow keys on the bar. A drop that
+ * would leave the grid or cover another piece goes back where it was.
+ */
+function EditLayer({ layout }: { layout: Layout }) {
+  const gridRef = useRef<HTMLDivElement>(null)
+  const [drag, setDrag] = useState<Drag | null>(null)
+
+  function begin(e: React.PointerEvent, id: PieceId, edges?: Edges) {
+    if (e.button !== 0 || !gridRef.current) return
+    e.preventDefault()
+    const start = layout[id]!
+    const box = gridRef.current.getBoundingClientRect()
+    const gap = 12
+    const cellW = (box.width + gap) / COLS
+    const cellH = (box.height + gap) / ROWS
+    const sx = e.clientX
+    const sy = e.clientY
+    const el = e.currentTarget as HTMLElement
+    el.setPointerCapture(e.pointerId)
+    let last = start
+
+    const move = (ev: PointerEvent) => {
+      const to = shift(
+        start,
+        Math.round((ev.clientX - sx) / cellW),
+        Math.round((ev.clientY - sy) / cellH),
+        edges,
+      )
+      if (sameRect(to, last)) return
+      last = to
+      setDrag({ id, edges, to, ok: fits(layout, id, to) })
+    }
+    const end = (ev: PointerEvent) => {
+      el.removeEventListener("pointermove", move)
+      el.removeEventListener("pointerup", end)
+      el.removeEventListener("pointercancel", end)
+      setDrag(null)
+      if (ev.type === "pointerup" && last !== start) {
+        say(
+          desks.place(id, last)
+            ? `${PIECE_NAME[id]} placed`
+            : `No room there. ${PIECE_NAME[id]} went back.`,
+        )
+      }
+    }
+    el.addEventListener("pointermove", move)
+    el.addEventListener("pointerup", end)
+    el.addEventListener("pointercancel", end)
+    setDrag({ id, edges, to: start, ok: true })
+  }
+
+  function nudge(e: React.KeyboardEvent, id: PieceId) {
+    const d = ARROWS[e.key]
+    if (!d) return
+    e.preventDefault()
+    const r = layout[id]!
+    const to = e.shiftKey
+      ? shift(r, d[0], d[1], { right: true, bottom: true })
+      : shift(r, d[0], d[1])
+    if (sameRect(to, r)) {
+      // Shift with left or up pulls the far edge in, which only the minimum size stops.
+      const shrinking = e.shiftKey && (d[0] < 0 || d[1] < 0)
+      say(`${PIECE_NAME[id]} ${shrinking ? "is as small as it goes" : "is at the edge"}`)
+      return
+    }
+    say(
+      desks.place(id, to)
+        ? `${PIECE_NAME[id]}: column ${to.x + 1}, row ${to.y + 1}, ${to.w} wide, ${to.h} high`
+        : `No room there for ${PIECE_NAME[id]}`,
+    )
+  }
+
+  return (
+    <div ref={gridRef} data-edit-layer className={cn(GRID, "absolute inset-0")}>
+      {piecesOn(layout).map((id) => (
+        <PieceHandles
+          key={id}
+          id={id}
+          rect={layout[id]!}
+          lifted={drag?.id === id}
+          onBegin={begin}
+          onKey={nudge}
+        />
+      ))}
+      {drag && <Ghost drag={drag} />}
+      <p
+        aria-hidden
+        className="pointer-events-none absolute bottom-3 left-1/2 z-30 -translate-x-1/2 rounded-full bg-action px-4 py-1.5 text-[13px] font-semibold whitespace-nowrap text-on-action shadow-lg"
+      >
+        Drag to move · pull an edge to resize · Esc cancels
+      </p>
+    </div>
+  )
+}
+
+const ARROWS: Record<string, [number, number] | undefined> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+}
+
+/** Edges a pointer can pull, as strips along each side, plus the corner. */
+const EDGES: { edges: Edges; className: string; label: string }[] = [
+  { edges: { left: true }, className: "inset-y-3 -left-1.5 w-3 cursor-ew-resize", label: "left" },
+  {
+    edges: { right: true },
+    className: "inset-y-3 -right-1.5 w-3 cursor-ew-resize",
+    label: "right",
+  },
+  { edges: { top: true }, className: "inset-x-3 -top-1.5 h-3 cursor-ns-resize", label: "top" },
+  {
+    edges: { bottom: true },
+    className: "inset-x-3 -bottom-1.5 h-3 cursor-ns-resize",
+    label: "bottom",
+  },
+]
+
+function PieceHandles({
+  id,
+  rect,
+  lifted,
+  onBegin,
+  onKey,
+}: {
+  id: PieceId
+  rect: Rect
+  lifted: boolean
+  onBegin: (e: React.PointerEvent, id: PieceId, edges?: Edges) => void
+  onKey: (e: React.KeyboardEvent, id: PieceId) => void
+}) {
+  const name = PIECE_NAME[id]
+  return (
+    <div
+      data-handles={id}
+      style={area(rect)}
+      className={cn(
+        "relative z-10 rounded-[20px] border border-control-line bg-ink/40",
+        lifted && "border-action",
+      )}
+    >
+      <div className="flex items-center gap-1 p-2">
+        <button
+          type="button"
+          data-grip={id}
+          aria-label={`Move ${name}`}
+          aria-description="Arrow keys move it. Shift and the arrow keys resize it."
+          aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"
+          onPointerDown={(e) => onBegin(e, id)}
+          onKeyDown={(e) => onKey(e, id)}
+          className="flex h-9 min-w-0 flex-1 cursor-grab touch-none items-center gap-2 rounded-full bg-control px-3 text-left text-text outline-none focus-visible:shadow-focus active:cursor-grabbing"
+        >
+          <GripVerticalIcon aria-hidden className="size-4 shrink-0 text-text-2" />
+          <span className="truncate font-display text-lg font-semibold">{name}</span>
+        </button>
+        <RemoveButton id={id} />
+      </div>
+      {EDGES.map(({ edges, className, label }) => (
+        <div
+          key={label}
+          aria-hidden
+          onPointerDown={(e) => onBegin(e, id, edges)}
+          className={cn("absolute touch-none", className)}
+        />
+      ))}
+      <div
+        aria-hidden
+        onPointerDown={(e) => onBegin(e, id, { right: true, bottom: true })}
+        className="absolute -right-2 -bottom-2 grid size-7 cursor-nwse-resize touch-none place-items-center rounded-full border border-control-line bg-ink"
+      >
+        <span className="h-0.5 w-3 -rotate-45 rounded-full bg-text-2" />
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Take a piece off and put focus on the handle of the piece after it, or
+ * before it when it was last, so the keyboard keeps its place. With no piece
+ * left it goes to Add piece, not the page, where the next Enter would Take.
+ * If Remove had Space and Enter, that handle keeps them too.
+ */
+function removePiece(id: PieceId) {
+  const held = focusHoldsKeys()
+  const order = piecesOn(desks.get().edit?.draft ?? {})
+  const i = order.indexOf(id)
+  const neighbour = order[i + 1] ?? order[i - 1]
+  desks.removePiece(id)
+  requestAnimationFrame(() => {
+    const next =
+      (neighbour &&
+        document.querySelector<HTMLElement>(`[data-edit-layer] [data-grip="${neighbour}"]`)) ||
+      document.querySelector<HTMLElement>("[data-add-piece]")
+    if (next) keepFocus(next, held)
+  })
+}
+
+/** Remove a piece. Preview and On screen ask first, since they show the output. */
+function RemoveButton({ id }: { id: PieceId }) {
+  const name = PIECE_NAME[id]
+  const deskName = useDesks((s) => activeDesk(s).name)
+  const trigger = (
+    <Button
+      variant="secondary"
+      size="icon-sm"
+      aria-label={`Remove ${name}`}
+      onClick={ASK_BEFORE_REMOVING.has(id) ? undefined : () => removePiece(id)}
+    >
+      <Trash2Icon />
+    </Button>
+  )
+  if (!ASK_BEFORE_REMOVING.has(id)) return trigger
+
+  return (
+    <Popover>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      <PopoverContent align="end" className="w-72">
+        <p className="font-semibold">
+          Remove {name} from {deskName}?
+        </p>
+        <p className="text-text-2">
+          The output keeps running. You just won't see it on this desk. Undo brings it back.
+        </p>
+        <div className="flex justify-end gap-2 pt-1">
+          <PopoverClose asChild>
+            <Button variant="outline" size="sm">
+              Keep
+            </Button>
+          </PopoverClose>
+          <Button variant="secondary" size="sm" onClick={() => removePiece(id)}>
+            <Trash2Icon />
+            Remove
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function Ghost({ drag }: { drag: Drag }) {
+  const name = PIECE_NAME[drag.id]
+  return (
+    <div
+      aria-hidden
+      style={area(drag.to)}
+      className={cn(
+        "pointer-events-none z-20 grid place-items-center rounded-[20px] border-2 border-dashed p-3 text-center text-sm font-semibold",
+        drag.ok
+          ? "border-action bg-action/15 text-on-canvas"
+          : "border-warning bg-warning/15 text-warning",
+      )}
+    >
+      {drag.ok
+        ? `Release to ${drag.edges ? "resize" : "place"} ${name}`
+        : `No room here. ${name} goes back.`}
+    </div>
+  )
+}

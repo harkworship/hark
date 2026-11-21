@@ -86,7 +86,7 @@ export function ProgramPanel() {
           the buttons drop their visible labels (the text stays for screen
           readers) and the build count. Below 14rem the output buttons share
           the title row and the step group takes the second row. */}
-      <PanelHeader title="Program" className="flex-wrap gap-y-1 py-1.5 [&>div]:contents">
+      <PanelHeader title="On screen" className="flex-wrap gap-y-1 py-1.5 [&>div]:contents">
         <div
           data-slot="program-controls"
           className={cn(

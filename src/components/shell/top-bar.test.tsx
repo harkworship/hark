@@ -10,6 +10,10 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 vi.mock("@tauri-apps/api/window", () => ({ availableMonitors: vi.fn(() => Promise.resolve([])) }))
 
+import { Said } from "@/components/desks/said"
+import { type PieceId } from "@/desks/model"
+import { desks } from "@/desks/store"
+import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
@@ -27,17 +31,77 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
+  desks.reset()
+  island.reset()
   vi.useFakeTimers()
   vi.setSystemTime(new Date(2026, 10, 18, 23, 59, 30))
   host = document.body.appendChild(document.createElement("div"))
   root = createRoot(host)
-  act(() => root.render(<TopBar />))
+  act(() =>
+    root.render(
+      <>
+        <TopBar />
+        <Said />
+      </>,
+    ),
+  )
 })
 
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
+  document.body.innerHTML = ""
+  vi.restoreAllMocks()
   vi.useRealTimers()
+})
+
+// The desk status line, which follows the top bar. The island has its own.
+const status = () => [...document.querySelectorAll('[role="status"]')].at(-1)!
+
+describe("Add piece", () => {
+  it("adds the piece on select, and says so once the menu has stopped hiding the window", async () => {
+    vi.useRealTimers()
+    act(() => {
+      desks.startEdit()
+      desks.removePiece("heard")
+    })
+    // Whether the menu was still up when the piece went in.
+    const menuWhenAdded: boolean[] = []
+    const add = desks.add.bind(desks)
+    vi.spyOn(desks, "add").mockImplementation((id: PieceId) => {
+      menuWhenAdded.push(document.querySelector('[role="menu"]') !== null)
+      return add(id)
+    })
+    // Whether the status line was hidden from readers each time its words changed.
+    const hiddenWhenSaid: (Element | null)[] = []
+    const watch = new MutationObserver(() =>
+      hiddenWhenSaid.push(status().closest('[aria-hidden="true"]')),
+    )
+    watch.observe(status(), { childList: true, characterData: true, subtree: true })
+
+    const trigger = document.querySelector<HTMLElement>('button[title="Add piece"]')!
+    act(() => {
+      trigger.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      )
+    })
+    // The open menu hides the rest of the window, status line included.
+    expect(status().closest('[aria-hidden="true"]')).not.toBeNull()
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (m) => m.textContent === "Heard today",
+    )!
+    act(() => item.click())
+    // The piece does not wait for the menu to finish closing. Only the words do.
+    expect(menuWhenAdded).toEqual([true])
+    expect(desks.get().edit!.draft.heard).toBeDefined()
+
+    await act(() =>
+      vi.waitFor(() => expect(status().textContent!.trim()).toBe("Heard today added")),
+    )
+    watch.disconnect()
+    expect(hiddenWhenSaid.length).toBeGreaterThan(0)
+    expect(hiddenWhenSaid.every((h) => h === null)).toBe(true)
+  })
 })
 
 const date = (d: Date) =>
