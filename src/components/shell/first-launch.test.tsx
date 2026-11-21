@@ -319,6 +319,31 @@ describe("first launch setup", () => {
     islandQuiet()
   })
 
+  it("stays on its error when the mic comes back after setup was told it failed", async () => {
+    starts.next = () => {
+      emit("stt_connected")
+      emit("audio_source_lost")
+      return Promise.resolve(null)
+    }
+    readyOffline()
+    const old = live.session()
+    await startListening()
+    expect(setupStatus()?.textContent).toContain("Hark can't open the microphone.")
+    expect(stopped()).toBe(true)
+
+    // Setup stops the session it gave up on, so its recovery and its level
+    // come from a session that is no longer the current one and are dropped.
+    await act(async () => {
+      emit("audio_source_recovered", null, old + 1)
+      emit("audio_level", { rms: 0.1, peak: 0.2 }, old + 1)
+    })
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+    expect(useSetup.getState().finished).toBe(false)
+    expect(setupCard()).not.toBeNull()
+    expect(offerCard()).toBeNull()
+    expect(setupStatus()?.textContent).toContain("Hark can't open the microphone.")
+  })
+
   it("isn't done when the mic is lost while setup waits for sound", async () => {
     starts.next = () => {
       emit("stt_connected")
