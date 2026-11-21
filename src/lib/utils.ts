@@ -1,5 +1,11 @@
 import { clsx, type ClassValue } from "clsx"
-import { twMerge } from "tailwind-merge"
+import { extendTailwindMerge } from "tailwind-merge"
+
+// Without these, tailwind-merge reads `text-compact` as a colour and keeps
+// `rounded-card` next to other radii. `text-2xs` already matches its size pattern.
+const twMerge = extendTailwindMerge({
+  extend: { theme: { text: ["compact"], radius: ["card", "tile", "chip"] } },
+})
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))

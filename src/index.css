@@ -98,6 +98,10 @@
   --color-confidence-mid: #8c8c8c;
   --color-confidence-low: #ffb020;
 
+  /* No line-height keys: the arbitrary sizes these replace set only the font size, so the element keeps its inherited or own leading. */
+  --text-2xs: 0.6875rem;
+  --text-compact: 0.8125rem;
+
   --radius-sm: 10px;
   --radius-md: 14px;
   --radius-lg: 18px;
