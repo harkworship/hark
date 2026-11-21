@@ -7,7 +7,6 @@ import { create } from "zustand"
 import { useBroadcastStore } from "@/stores"
 import { flushPresentationThemes, usePresentationStore } from "@/stores/presentation-store"
 import type { SlideMaster } from "@/types/presentation"
-import { notify } from "@/engine/notify"
 import { sameValue } from "@/lib/same-value"
 import { studioUi } from "../slides/studio-ui"
 import type { DesignerTab } from "../theme-kind"
@@ -125,11 +124,8 @@ async function write(): Promise<boolean> {
         : s.themes.filter((t) => t.id !== assigned),
       themeEditingId: s.themeEditingId === assigned ? editingBefore : s.themeEditingId,
     }))
+    // flushPresentationThemes has said in the island that the write failed.
     presThemeUi.set({ saving: "failed" })
-    notify.error("Theme not saved", {
-      id: "pres-theme-save",
-      detail: "Hark could not write it to disk. Your changes are still here.",
-    })
     return false
   }
   // A theme opened while the write was out has its own saved state.

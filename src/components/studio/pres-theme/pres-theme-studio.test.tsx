@@ -442,13 +442,15 @@ describe("Presentation theme Studio", () => {
       expect(bar().textContent).toContain("All changes saved")
     })
 
-    it("says Theme not saved in the island when the write fails", async () => {
+    it("says in the island, once, that the write failed", async () => {
       island.reset()
       disk.fail = true
       addTextBox()
       click(doneButton())
       await written()
-      expect(island.get().errors.map((e) => e.title)).toContain("Theme not saved")
+      expect(island.get().errors.map((e) => e.title)).toEqual([
+        "Could not save the presentation themes",
+      ])
     })
 
     it("a failed save puts back only its own theme, not a delete made while it was out", async () => {
