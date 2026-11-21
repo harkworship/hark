@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { EmptyState } from "@/components/ui/empty-state"
 import {
   ImagePlusIcon,
@@ -64,21 +64,24 @@ export function MediaTab() {
   const allFilter = useRef<HTMLButtonElement>(null)
   const [dragOver, setDragOver] = useState(false)
   const [missing, setMissing] = useState<Set<string>>(new Set())
-  const [view, setView] = useState<MediaView>(() => {
+  const [view, setViewState] = useState<MediaView>(() => {
     const saved = localStorage.getItem(VIEW_STORAGE_KEY) as MediaView | null
     return saved && VIEWS.some((v) => v.value === saved) ? saved : "medium"
   })
-  const [sort, setSort] = useState<MediaSort>(() => {
+  const [sort, setSortState] = useState<MediaSort>(() => {
     const saved = localStorage.getItem(SORT_STORAGE_KEY) as MediaSort | null
     return saved && ["name", "newest", "type"].includes(saved) ? saved : "newest"
   })
 
-  useEffect(() => {
-    localStorage.setItem(VIEW_STORAGE_KEY, view)
-  }, [view])
-  useEffect(() => {
-    localStorage.setItem(SORT_STORAGE_KEY, sort)
-  }, [sort])
+  // The choice is saved where it is made, not in an effect.
+  const setView = (v: MediaView) => {
+    setViewState(v)
+    localStorage.setItem(VIEW_STORAGE_KEY, v)
+  }
+  const setSort = (v: MediaSort) => {
+    setSortState(v)
+    localStorage.setItem(SORT_STORAGE_KEY, v)
+  }
 
   // Accept images and videos dragged in from the OS file manager. Tauri's
   // drag-drop handling is off for this window, so we take the native HTML5 drop,
@@ -332,7 +335,7 @@ function NameField({
         e.currentTarget.select()
       }}
       className={cn(
-        "min-w-0 flex-1 rounded border border-primary/60 bg-background px-1 py-0.5 text-foreground outline-none",
+        "min-w-0 flex-1 rounded border border-primary/60 bg-background px-1 py-0.5 text-foreground outline-none focus-visible:shadow-focus",
         className,
       )}
     />
