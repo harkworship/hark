@@ -14,7 +14,7 @@ import { micTest, startMicWatch, switchToDefaultMic, useMicCheck, useMicTest } f
 import { notify } from "./notify"
 import { sermon, startSermonLoop } from "./sermon"
 import { sermonTimer } from "./sermon-timer"
-import { startTranscriptionEvents, transcription } from "./transcription"
+import { startTranscriptionEvents, TEST_WORDS_MS, transcription } from "./transcription"
 
 const calls: Array<[string, Record<string, unknown> | undefined]> = []
 const handlers = new Map<string, (e: { payload: unknown }) => void>()
@@ -264,6 +264,26 @@ describe("Test mic", () => {
     hear("late from the test", test)
     hear("in the beginning")
     expect(words()).toEqual(["in the beginning"])
+  })
+
+  it("forgets a test once its stop is confirmed and the late-word wait is over", async () => {
+    cleanups.push(startTranscriptionEvents())
+    await micTest.start()
+    const test = transcription.session()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      await micTest.stop()
+      await transcription.start()
+      vi.advanceTimersByTime(TEST_WORDS_MS - 1)
+      hear("still the test's", test)
+      expect(words()).toEqual([])
+      vi.advanceTimersByTime(1)
+      // The mark is gone, so the set does not grow with every test.
+      hear("after the wait", test)
+      expect(words()).toEqual(["after the wait"])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("tells the backend which start it stops, so one still on its way does not open the mic", async () => {
