@@ -451,6 +451,39 @@ describe("first launch setup", () => {
     islandQuiet()
   })
 
+  describe("a start whose card was hidden while it was starting", () => {
+    const startThenHide = async () => {
+      readyOffline()
+      await startListening()
+      act(() => button("Hide for now")!.click())
+    }
+
+    it("says a failed start on the island", async () => {
+      let fail: (e: Error) => void = () => {}
+      starts.next = () => new Promise((_, reject) => (fail = reject))
+      await startThenHide()
+      await act(async () => fail(new Error("Audio device busy")))
+      expect(island.get().errors).toMatchObject([{ title: "Could not start transcription" }])
+    })
+
+    it("says the speech service ending on the island", async () => {
+      starts.next = () => Promise.resolve(null)
+      await startThenHide()
+      await act(async () =>
+        emit("stt_ended", { error: "HTTP 401", translation_id: 1, revision: 1 }),
+      )
+      expect(island.get().errors).toMatchObject([{ detail: "HTTP 401" }])
+    })
+
+    it("says a start that times out on the island", async () => {
+      vi.useFakeTimers()
+      starts.next = () => Promise.resolve(null)
+      await startThenHide()
+      await act(async () => vi.advanceTimersByTimeAsync(WHISPER_WAIT_MS))
+      expect(island.get().errors).toMatchObject([{ title: "Hark did not start listening" }])
+    })
+  })
+
   it("is done once Hark listens from anywhere, after Hide for now", async () => {
     act(() => button("Hide for now")!.click())
     // The operator sets things up in Settings and starts from the island.

@@ -41,7 +41,8 @@ function preaching() {
 }
 
 const failures = () =>
-  vi.mocked(notify.error).mock.calls.filter(([title]) => title === "Sermon summary failed").length
+  vi.mocked(notify.error).mock.calls.filter(([title]) => title === "Sermon summary isn't updating")
+    .length
 
 beforeEach(() => {
   vi.useFakeTimers({ now: 1_000_000 })
@@ -94,9 +95,59 @@ describe("the rolling summary after a failed rewrite", () => {
     const again = sermon.refresh()
     expect(rewrite.calls).toBe(2)
     await again
+    // The notice is up, so the repeat does not post it again.
+    expect(failures()).toBe(1)
+    expect(island.get().errors).toHaveLength(1)
+    expect(island.get().errors[0]).toMatchObject({ title: "Sermon summary isn't updating" })
+  })
+
+  it("backs off 1, 2, 4 and then every 8 minutes, with one notice for all of it", async () => {
+    preaching()
+    await vi.advanceTimersByTimeAsync(4 * SEC)
+    expect(rewrite.calls).toBe(1)
+    const MIN = 60 * SEC
+    // After the n-th failure the next try comes this long after it.
+    for (const [calls, wait] of [
+      [2, 1 * MIN],
+      [3, 2 * MIN],
+      [4, 4 * MIN],
+      [5, 8 * MIN],
+      [6, 8 * MIN],
+    ] as const) {
+      await vi.advanceTimersByTimeAsync(wait - 8 * SEC)
+      expect(rewrite.calls).toBe(calls - 1)
+      await vi.advanceTimersByTimeAsync(8 * SEC)
+      expect(rewrite.calls).toBe(calls)
+    }
+    expect(failures()).toBe(1)
+    expect(island.get().errors).toHaveLength(1)
+  })
+
+  it("offers Retry on the notice, which tries now and clears it when it works", async () => {
+    preaching()
+    await vi.advanceTimersByTimeAsync(4 * SEC)
+    const [notice] = island.get().errors
+    expect(notice!.action?.label).toBe("Retry")
+
+    rewrite.fail = false
+    notice!.action!.run()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(rewrite.calls).toBe(2)
+    expect(island.get().errors).toHaveLength(0)
+    expect(useSermonSummaryStore.getState().failures).toBe(0)
+  })
+
+  it("takes the notice down when the sermon ends, and a new failure posts it again", async () => {
+    preaching()
+    await vi.advanceTimersByTimeAsync(4 * SEC)
+    expect(island.get().errors).toHaveLength(1)
+    useTranscriptStore.setState({ isTranscribing: false })
+    expect(island.get().errors).toHaveLength(0)
+
+    useTranscriptStore.setState({ isTranscribing: true })
+    await sermon.refresh()
     expect(failures()).toBe(2)
     expect(island.get().errors).toHaveLength(1)
-    expect(island.get().errors[0]).toMatchObject({ title: "Sermon summary failed" })
   })
 
   it("keeps an Undo up beside the failure, which has its own row", async () => {
@@ -107,11 +158,11 @@ describe("the rolling summary after a failed rewrite", () => {
       action: { label: "Undo", run: () => {} },
     })
     await vi.advanceTimersByTimeAsync(4 * SEC)
-    expect(island.get().errors[0]).toMatchObject({ title: "Sermon summary failed" })
+    expect(island.get().errors[0]).toMatchObject({ title: "Sermon summary isn't updating" })
     expect(island.get().notice).toMatchObject({ title: "Sermon timer reset" })
 
     await sermon.refresh()
-    expect(island.get().errors[0]).toMatchObject({ title: "Sermon summary failed" })
+    expect(island.get().errors[0]).toMatchObject({ title: "Sermon summary isn't updating" })
     notify.clear("sermon-summary-failed")
     expect(island.get().errors).toHaveLength(0)
     expect(island.get().notice).toMatchObject({ title: "Sermon timer reset" })

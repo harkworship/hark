@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { notify } from "@/engine/notify"
 import { transcription } from "@/engine/transcription"
 import { refreshDevices } from "@/lib/settings-dialog"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -100,6 +101,11 @@ async function readyInTime(whisper: boolean): Promise<string | null> {
           ? NO_MODEL
           : NO_ANSWER
   if (useTranscriptStore.getState().isTranscribing) await transcription.stop()
+  // The card is hidden, so nobody reads the reason there. The engine says the
+  // other failures itself once the card lets go of them (see `hide`).
+  if (answer === "late" && useSetup.getState().hidden) {
+    notify.error("Hark did not start listening", { detail: why })
+  }
   return why
 }
 
@@ -131,6 +137,8 @@ export const setup = {
 
   hide() {
     useSetup.setState({ hidden: true, choosingMic: false })
+    // A start still out can no longer say its failure on the card.
+    transcription.releaseErrors()
   },
 
   /**

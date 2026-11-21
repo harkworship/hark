@@ -110,6 +110,13 @@ describe("settings store", () => {
     }
   })
 
+  it("hydrate counts setup as done for a Whisper copy from before setup on the default mic", async () => {
+    mockGet.mockImplementation(async (k: string) => (k === "sttProvider" ? "whisper" : undefined))
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    expect(useSettingsStore.getState().setupDone).toBe(true)
+  })
+
   it("hydrate brings back setup that was started and not finished", async () => {
     // Setup saved the mic and the key, then Hark closed before Start listening.
     mockGet.mockImplementation(async (k: string) =>

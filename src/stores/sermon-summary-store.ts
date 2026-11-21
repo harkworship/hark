@@ -16,6 +16,22 @@ export function sermonPart<T>(
   return part
 }
 
+/** The most transcript a rewrite sends. The summary so far carries what came before. */
+export const MAX_TRANSCRIPT_CHARS = 24_000
+
+/**
+ * The last `max` characters of the transcript, starting at a word. A long
+ * service would otherwise grow every request until it ran into the timeout.
+ */
+export function capTranscript(text: string, max = MAX_TRANSCRIPT_CHARS): string {
+  if (text.length <= max) return text
+  const tail = text.slice(text.length - max)
+  // The cut may fall inside a word. A cut right before one is already clean.
+  if (/\s/.test(text[text.length - max - 1] ?? "") || /^\s/.test(tail)) return tail.trimStart()
+  const space = tail.search(/\s/)
+  return space < 0 ? tail : tail.slice(space).trimStart()
+}
+
 /** Lifecycle of the rolling sermon summary. */
 export type SummaryStatus = "idle" | "updating" | "error"
 
@@ -67,6 +83,24 @@ interface SermonSummaryState {
    * take in only these. Null while the sermon is open.
    */
   wordsAtStop: number | null
+  /** Epoch ms when this sermon began, null before the first. Saved with the draft. */
+  startedAt: number | null
+  /**
+   * The points as last written to a file, joined. While they match, there is
+   * no draft worth keeping on disk. Null until a save.
+   */
+  savedText: string | null
+  /** Rewrites that failed in a row, for the back-off. Zero after one works or a new sermon. */
+  failures: number
+  /**
+   * Summaries of sermons that ended and were not saved or dismissed, newest
+   * last. They stay until the operator saves or dismisses them.
+   */
+  earlier: EarlierSummary[]
+  /** The point being edited, held here so it survives the piece unmounting on a desk switch. */
+  editing: Editing | null
+  /** What was typed in the editor. Not subscribed to, so a keystroke renders nothing. */
+  editorText: string | null
 
   setEnabled: (enabled: boolean) => void
   setStatus: (status: SummaryStatus) => void
@@ -91,6 +125,39 @@ interface SermonSummaryState {
    * them since. `after` is the `paragraphs` array the edit left.
    */
   restorePoints: (before: Points, after: string[]) => boolean
+  /** Note that the current points were written to a file. */
+  markSaved: (generation: number, text: string) => void
+  addEarlier: (summary: EarlierSummary) => void
+  updateEarlier: (id: string, patch: Partial<Omit<EarlierSummary, "id">>) => void
+  removeEarlier: (id: string) => void
+  setEditing: (editing: Editing | null) => void
+  setEditorText: (text: string | null) => void
+}
+
+/** The point being edited. `was` is its text when editing began, so a rewrite can be caught. */
+export interface Editing {
+  /** The point's key, so its row follows it when a rewrite adds a point above. */
+  key: string
+  was: string
+  /** The summary it belongs to. A new sermon's summary never takes it. */
+  generation: number
+  /** The operator pressed Save after a rewrite reworded the point, so the next Save replaces it. */
+  moved: boolean
+  /** What they typed, when a rewrite moved the point to another row. */
+  draft?: string
+}
+
+/** The points of a sermon that ended, kept until they are saved or dismissed. */
+export interface EarlierSummary extends Points {
+  id: string
+  /** The sermon's generation while this session still has its transcript, else null. */
+  generation: number | null
+  /** Epoch ms when the sermon began. */
+  startedAt: number
+  /** Words heard by the last rewrite. */
+  words: number
+  /** The points miss the end of the sermon, so a file of them says it is a draft. */
+  draft: boolean
 }
 
 /** A point in the operator's wording. */
@@ -261,6 +328,12 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
   firstSegment: 0,
   skipped: [],
   wordsAtStop: null,
+  startedAt: null,
+  savedText: null,
+  failures: 0,
+  earlier: [],
+  editing: null,
+  editorText: null,
 
   setEnabled: (enabled) => set({ enabled }),
   setStatus: (status) => set({ status }),
@@ -283,10 +356,11 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       status: "idle",
       errorMessage: null,
       failedAt: null,
+      failures: 0,
     })
   },
   setError: (errorMessage, failedAt = Date.now()) =>
-    set({ status: "error", errorMessage, failedAt }),
+    set((state) => ({ status: "error", errorMessage, failedAt, failures: state.failures + 1 })),
   reset: (firstSegment = 0) =>
     set((state) => ({
       firstSegment,
@@ -302,6 +376,9 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       wordCountAtLastRun: 0,
       errorMessage: null,
       failedAt: null,
+      failures: 0,
+      startedAt: Date.now(),
+      savedText: null,
       // Preserve enabled and presentationId
       enabled: state.enabled,
       presentationId: state.presentationId,
@@ -353,6 +430,15 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
     commit(set, before)
     return true
   },
+  markSaved: (generation, text) => {
+    if (get().generation === generation) set({ savedText: text })
+  },
+  addEarlier: (summary) => set((state) => ({ earlier: [...state.earlier, summary] })),
+  updateEarlier: (id, patch) =>
+    set((state) => ({ earlier: state.earlier.map((e) => (e.id === id ? { ...e, ...patch } : e)) })),
+  removeEarlier: (id) => set((state) => ({ earlier: state.earlier.filter((e) => e.id !== id) })),
+  setEditing: (editing) => set({ editing, editorText: null }),
+  setEditorText: (editorText) => set({ editorText }),
 }))
 
 /** Save an edit to the points and mark that the operator changed them. */
@@ -367,20 +453,29 @@ export const REFRESH_MIN_NEW_WORDS = 150
 export const REFRESH_MIN_INTERVAL_MS = 60_000
 
 /**
+ * How long to wait before the loop tries again by itself after `failures`
+ * failed rewrites in a row: 1, 2, 4, then every 8 minutes.
+ */
+export function retryDelayMs(failures: number): number {
+  return REFRESH_MIN_INTERVAL_MS * 2 ** Math.min(Math.max(failures, 1) - 1, 3)
+}
+
+/**
  * Should the rolling loop call the summarizer now? It is pure so the cadence
  * rules can be unit tested. At most one call is in flight, there must be enough
  * new material, and enough time must have passed since the last run. The first
  * run skips the clock and only the word count decides. After a failure it
- * waits as long again before it tries by itself, so a bad key or no network
- * is not retried on every poll. Try again does not wait.
+ * backs off (see `retryDelayMs`), so a bad key or no network is not retried
+ * on every poll. Try again does not wait.
  */
 export function shouldRefresh(
-  s: Pick<SermonSummaryState, "status" | "lastUpdatedAt" | "wordCountAtLastRun" | "failedAt">,
+  s: Pick<SermonSummaryState, "status" | "lastUpdatedAt" | "wordCountAtLastRun" | "failedAt"> &
+    Partial<Pick<SermonSummaryState, "failures">>,
   now: number,
   finalWordCount: number,
 ): boolean {
   if (s.status === "updating") return false
-  if (s.failedAt !== null && now - s.failedAt < REFRESH_MIN_INTERVAL_MS) return false
+  if (s.failedAt !== null && now - s.failedAt < retryDelayMs(s.failures ?? 1)) return false
   if (finalWordCount - s.wordCountAtLastRun < REFRESH_MIN_NEW_WORDS) return false
   if (s.lastUpdatedAt !== null && now - s.lastUpdatedAt < REFRESH_MIN_INTERVAL_MS) return false
   return true

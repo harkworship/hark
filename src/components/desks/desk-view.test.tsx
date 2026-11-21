@@ -68,7 +68,13 @@ vi.mock("@/components/panels/slide-strip", () => ({ SlideStrip: () => <Plain lab
 vi.mock("@/components/panels/transcript-panel", () => ({
   TranscriptPanel: () => <Counter label="transcript" />,
 }))
-vi.mock("@/components/sermon/summary-piece", () => ({ SummaryPiece: () => <p>summary</p> }))
+const boom = vi.hoisted(() => ({ on: false }))
+vi.mock("@/components/sermon/summary-piece", () => ({
+  SummaryPiece: () => {
+    if (boom.on) throw new Error("summary broke")
+    return <p>summary</p>
+  },
+}))
 vi.mock("@/components/sermon/timer-piece", () => ({ TimerPiece: () => <p>timer</p> }))
 
 import { TopBar } from "@/components/shell/top-bar"
@@ -119,6 +125,36 @@ function key(el: HTMLElement, init: KeyboardEventInit) {
     el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }))
   })
 }
+
+describe("a piece that throws while rendering", () => {
+  it("shows its own card and leaves the other pieces and the top bar working", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    act(() => root.unmount())
+    boom.on = true
+    root = createRoot(host)
+    act(() =>
+      root.render(
+        <>
+          <TopBar />
+          <DeskView />
+        </>,
+      ),
+    )
+    act(() => desks.switchTo("sermon"))
+    expect(piece("summary").textContent).toContain("Sermon summary stopped working.")
+    expect(piece("timer").textContent).toBe("timer")
+    expect(host.querySelector('[data-slot="crash"]')).toBeNull()
+    expect(log).toHaveBeenCalled()
+
+    boom.on = false
+    const again = [...piece("summary").querySelectorAll("button")].find(
+      (b) => b.textContent === "Try again",
+    )!
+    act(() => again.click())
+    expect(piece("summary").textContent).toBe("summary")
+    log.mockRestore()
+  })
+})
 
 describe("DeskView", () => {
   it("puts the summary and the timer on the Sermon desk", () => {
