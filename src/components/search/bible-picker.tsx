@@ -13,7 +13,15 @@ import { island } from "@/engine/island"
 import { MOD } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 import { addVerses, sendVerses } from "@/search/actions"
-import { booksOf, chapterOf } from "@/search/data"
+import {
+  booksOf,
+  chapterFailed,
+  chapterOf,
+  retryBooks,
+  retryChapter,
+  useBooksFailed,
+  useChapterFailed,
+} from "@/search/data"
 import {
   bookLabel,
   gridMove,
@@ -143,6 +151,12 @@ function PickerBody() {
     step.kind === "verses" ? use(chapterOf(translationId, step.book.book_number, step.chapter)) : []
   const picked = pickedIn(step, verses)
   const abbreviation = translations.find((t) => t.id === translationId)?.abbreviation ?? ""
+  const booksFailed = useBooksFailed(translationId)
+  const versesFailed = useChapterFailed(
+    translationId,
+    step.kind === "verses" ? step.book.book_number : undefined,
+    step.kind === "verses" ? step.chapter : undefined,
+  )
 
   // The grid cursor belongs to one step. A new step starts it at the top.
   const [cursor, setCursor] = useState({ key: "", i: 0 })
@@ -216,13 +230,25 @@ function PickerBody() {
   async function livePick(live: () => boolean, names: Book[], text: string): Promise<Verse[]> {
     const at = pickerStep(text, names)
     if (at.kind !== "verses" || at.from == null) return []
-    const all = await chapterOf(liveTranslation, at.book.book_number, at.chapter)
+    const { book_number } = at.book
+    let all = await chapterOf(liveTranslation, book_number, at.chapter)
+    // Enter on a chapter that failed to load asks again now.
+    if (chapterFailed(liveTranslation, book_number, at.chapter)) {
+      all = await retryChapter(liveTranslation, book_number, at.chapter)
+    }
     if (!live()) return []
+    const bible = translations.find((t) => t.id === liveTranslation)?.abbreviation
+    if (chapterFailed(liveTranslation, book_number, at.chapter)) {
+      island.notify({
+        tone: "warn",
+        title: `Hark couldn't read ${bible || "this Bible"}. Try again.`,
+      })
+      return []
+    }
     const got = pickedIn(at, all)
     if (got.length === 0) {
       const to = at.to ?? at.from
       // The chapter came from the live Bible, so the warning names it, not the grid's.
-      const bible = translations.find((t) => t.id === liveTranslation)?.abbreviation
       island.notify({
         tone: "warn",
         title: `${pickLabel(at.book, at.chapter, Math.min(at.from, to), Math.max(at.from, to))} isn't in ${bible || "this Bible"}`,
@@ -281,6 +307,7 @@ function PickerBody() {
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     const live = pickerStep(reference, books)
     if (e.key === "Enter") {
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return
       e.preventDefault()
       const hasPick = live.kind === "verses" && live.from != null
       const adding = e.metaKey || e.ctrlKey
@@ -344,12 +371,16 @@ function PickerBody() {
   const empty =
     step.kind === "books"
       ? books.length === 0
-        ? "No Bible is installed yet. Add one in Settings."
+        ? booksFailed
+          ? couldntRead(abbreviation)
+          : "No Bible is installed yet. Add one in Settings."
         : tiles.length === 0
           ? "No book matches. Type a book, like John, or a reference, like John 3:16."
           : null
       : step.kind === "verses" && verses.length === 0
-        ? `${bookLabel(step.book.name)} has ${step.book.chapters} ${step.book.chapters === 1 ? "chapter" : "chapters"} in ${abbreviation || "this Bible"}.`
+        ? versesFailed
+          ? couldntRead(abbreviation)
+          : `${bookLabel(step.book.name)} has ${step.book.chapters} ${step.book.chapters === 1 ? "chapter" : "chapters"} in ${abbreviation || "this Bible"}.`
         : null
   // A grid is open whenever one is on screen, so the field's expanded state
   // changes only when the grid shows or goes. While it lags behind the field
@@ -436,6 +467,8 @@ function PickerBody() {
             nt={nt}
             at={at}
             empty={books.length === 0 ? "none" : tiles.length === 0 ? shown.trim() : null}
+            failed={booksFailed ? couldntRead(abbreviation) : null}
+            onRetry={() => void retryBooks(translationId)}
             onOpen={openBook}
           />
         )}
@@ -456,6 +489,8 @@ function PickerBody() {
             picked={picked}
             pickName={pickName}
             abbreviation={abbreviation}
+            failed={versesFailed ? couldntRead(abbreviation) : null}
+            onRetry={() => void retryChapter(translationId, step.book.book_number, step.chapter)}
             onBack={() => backToChapters(step.book, step.chapter)}
             onPick={pickVerse}
           />
@@ -505,19 +540,39 @@ const previewDock = "sticky -bottom-4 mt-4 bg-popover pb-4"
 const tileOn = "bg-sel text-sel-text ring-1 ring-sel-edge"
 const tileOff = "bg-control text-text hover:bg-control-hover"
 
+const couldntRead = (abbreviation: string) =>
+  `Hark couldn't read ${abbreviation || "this Bible"}. Try again.`
+
+/** A lookup failed, which is not the same as nothing being there. */
+function Unread({ text, onRetry }: { text: string; onRetry: () => void }) {
+  return (
+    <div className="m-auto flex flex-col items-center gap-3 text-sm text-text-2">
+      <p aria-hidden>{text}</p>
+      <Button variant="secondary" onClick={onRetry}>
+        Try again
+      </Button>
+    </div>
+  )
+}
+
 function BooksGrid({
   ot,
   nt,
   at,
   empty,
+  failed,
+  onRetry,
   onOpen,
 }: {
   ot: Book[]
   nt: Book[]
   at: number
   empty: string | null
+  failed: string | null
+  onRetry: () => void
   onOpen: (book: Book) => void
 }) {
+  if (empty === "none" && failed) return <Unread text={failed} onRetry={onRetry} />
   if (empty === "none") {
     return (
       <p aria-hidden className="m-auto text-sm text-text-2">
@@ -669,6 +724,15 @@ function ChapterPreview({
   // Arrowing along the row keeps the last chapter up until the next one loads.
   const chapter = useDeferredValue(wanted)
   const verses = use(chapterOf(translationId, book.book_number, chapter))
+  const failed = useChapterFailed(translationId, book.book_number, chapter)
+  if (failed) {
+    return (
+      <Unread
+        text={couldntRead(abbreviation)}
+        onRetry={() => void retryChapter(translationId, book.book_number, chapter)}
+      />
+    )
+  }
   return (
     <article aria-label="Chapter preview" className="rounded-card bg-inset px-5 py-4">
       <p className="pb-2 text-[13px] text-text-2">
@@ -695,6 +759,8 @@ function VersesGrid({
   picked,
   pickName,
   abbreviation,
+  failed,
+  onRetry,
   onBack,
   onPick,
 }: {
@@ -703,6 +769,8 @@ function VersesGrid({
   picked: Verse[]
   pickName: string | null
   abbreviation: string
+  failed: string | null
+  onRetry: () => void
   onBack: () => void
   onPick: (n: number, extend: boolean) => void
 }) {
@@ -711,10 +779,13 @@ function VersesGrid({
     return (
       <>
         <StepHead back="Chapters" onBack={onBack} title={name} meta="" />
-        <p aria-hidden className="m-auto text-sm text-text-2">
-          {bookLabel(step.book.name)} has {step.book.chapters}{" "}
-          {step.book.chapters === 1 ? "chapter" : "chapters"} in {abbreviation || "this Bible"}.
-        </p>
+        {failed && <Unread text={failed} onRetry={onRetry} />}
+        {!failed && (
+          <p aria-hidden className="m-auto text-sm text-text-2">
+            {bookLabel(step.book.name)} has {step.book.chapters}{" "}
+            {step.book.chapters === 1 ? "chapter" : "chapters"} in {abbreviation || "this Bible"}.
+          </p>
+        )}
       </>
     )
   }

@@ -1120,4 +1120,62 @@ describe("sending a song stanza with a song theme", () => {
     // Stanza 1 has two lines, so it takes slides 2 and 3 after stanza 0's 0 and 1.
     expect(useSongStore.getState().activeSectionIndex).toBe(2)
   })
+
+  describe("when a lookup fails", () => {
+    const bible = (id: number) =>
+      useBibleStore.setState({
+        activeTranslationId: id,
+        translations: [
+          {
+            id,
+            abbreviation: "BROKE",
+            title: "Broken",
+            language: "en",
+            is_copyrighted: false,
+            is_downloaded: true,
+          },
+        ],
+      })
+
+    it("says it could not read the chapter, not that the verse is missing", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      bible(211)
+      const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "get_chapter") throw new Error("database is locked")
+        return answer(cmd, args)
+      })
+      await open()
+      await type("john 3:16")
+      await press("Enter")
+      await settle()
+      expect(cue).not.toHaveBeenCalled()
+      expect(island.get().notice?.title).toBe("Hark couldn't read BROKE. Try again.")
+    })
+
+    it("says it could not read the book names and offers to try again", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      bible(212)
+      let down = true
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "list_books" && down) throw new Error("database is locked")
+        return answer(cmd, args)
+      })
+      await open()
+      expect(document.body.textContent).toContain("Hark couldn't read the book names for BROKE")
+      down = false
+      const again = [...document.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Try again"),
+      )!
+      await act(async () => again.click())
+      await settle()
+      expect(document.body.textContent).not.toContain("Hark couldn't read")
+    })
+
+    it("leaves an Enter that commits an IME composition alone", async () => {
+      await open()
+      await press("Enter", { isComposing: true })
+      expect(search.get().open).toBe("finder")
+    })
+  })
 })
