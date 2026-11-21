@@ -30,6 +30,7 @@ import { changeEdit } from "@/desks/focus"
 import { say } from "@/desks/said"
 import { activeDesk, desks, shownLayout, useDesks } from "@/desks/store"
 import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { ErrorBoundary } from "@/components/error-boundary"
 import { cn } from "@/lib/utils"
 import { Said } from "./said"
 
@@ -103,13 +104,30 @@ const Piece = memo(
           style={rect && area(rect)}
           className="grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]"
         >
-          {CONTENT[id]}
+          <ErrorBoundary fallback={(_, __, retry) => <PieceCrash id={id} retry={retry} />}>
+            {CONTENT[id]}
+          </ErrorBoundary>
         </section>
       </Activity>
     )
   },
   (a, b) => a.id === b.id && sameRect(a.rect, b.rect),
 )
+
+/** One piece failed to render. The rest of the desk and the top bar keep working. */
+function PieceCrash({ id, retry }: { id: PieceId; retry: () => void }) {
+  return (
+    <div
+      role="alert"
+      className="flex min-h-0 flex-col items-start justify-center gap-3 rounded-card border border-card-edge bg-ink p-5"
+    >
+      <p className="text-sm font-semibold text-warning">{PIECE_NAME[id]} stopped working.</p>
+      <Button variant="secondary" size="sm" onClick={retry}>
+        Try again
+      </Button>
+    </div>
+  )
+}
 
 function EmptyDesk({ editing }: { editing: boolean }) {
   return (

@@ -6,7 +6,7 @@ interface Props {
    * What the control window shows instead. Without it the window goes black,
    * which is right for a room screen: the congregation shouldn't see an error.
    */
-  fallback?: (error: Error, componentStack: string | null) => ReactNode
+  fallback?: (error: Error, componentStack: string | null, retry: () => void) => ReactNode
 }
 
 interface State {
@@ -28,11 +28,14 @@ export class ErrorBoundary extends Component<Props, State> {
     this.setState({ info })
   }
 
+  /** Render the children again, as a fresh mount. */
+  retry = () => this.setState({ error: null, info: null })
+
   render() {
     const { error, info } = this.state
     if (!error) return this.props.children
     const { fallback } = this.props
     if (!fallback) return <div className="fixed inset-0 bg-black" />
-    return fallback(error, info?.componentStack ?? null)
+    return fallback(error, info?.componentStack ?? null, this.retry)
   }
 }
