@@ -69,6 +69,9 @@ base64 = "0.22"
 sysinfo = { version = "0.33", default-features = false, features = ["system"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
+open = "5"
+reqwest = { version = "0.12", features = ["json"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 fontdb = "0.16"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 quick-xml = "0.36"
@@ -90,3 +93,9 @@ workspace = true
 
 [target.'cfg(windows)'.dependencies]
 hark-detection = { path = "crates/detection", features = ["directml"] }
+# Lists network adapters for the remote address when there is no default route.
+sysinfo = { version = "0.33", default-features = false, features = ["system", "network"] }
+
+[target.'cfg(unix)'.dependencies]
+# getifaddrs, for the remote address when there is no default route.
+libc = "0.2"

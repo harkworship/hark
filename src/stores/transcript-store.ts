@@ -13,6 +13,11 @@ interface TranscriptState {
    */
   isStarting: boolean
   connectionStatus: ConnectionStatus
+  /**
+   * Why the last stop failed. The backend may still be listening, so nothing
+   * can start until a stop is confirmed.
+   */
+  stopError: string | null
 
   addSegment: (segment: TranscriptSegment) => void
   setPartial: (text: string) => void
@@ -28,6 +33,7 @@ export const useTranscriptStore = create<TranscriptState>((set) => ({
   isTranscribing: false,
   isStarting: false,
   connectionStatus: "disconnected",
+  stopError: null,
 
   addSegment: (segment) =>
     set((state) => ({

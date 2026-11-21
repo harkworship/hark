@@ -3,6 +3,9 @@ import { create } from "zustand"
 /** Which missing-key prompt is open, if any. */
 export type KeyPrompt = "deepgram" | "openrouter" | null
 
+/** The tabs of the Screens dialog. */
+export type ScreensTab = "themes" | "motion" | "output" | "ndi"
+
 interface UiState {
   /** Keyboard shortcut cheat-sheet overlay. */
   helpOpen: boolean
@@ -10,6 +13,10 @@ interface UiState {
   toggleHelp: () => void
   keyPrompt: KeyPrompt
   setKeyPrompt: (prompt: KeyPrompt) => void
+  /** The Screens dialog is open on this tab. */
+  screens: ScreensTab | null
+  openScreens: (tab?: ScreensTab) => void
+  closeScreens: () => void
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -18,4 +25,7 @@ export const useUiStore = create<UiState>((set) => ({
   toggleHelp: () => set((s) => ({ helpOpen: !s.helpOpen })),
   keyPrompt: null,
   setKeyPrompt: (keyPrompt) => set({ keyPrompt }),
+  screens: null,
+  openScreens: (tab = "themes") => set({ screens: tab }),
+  closeScreens: () => set({ screens: null }),
 }))

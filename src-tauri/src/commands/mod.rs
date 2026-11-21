@@ -4,6 +4,7 @@ pub mod broadcast;
 pub mod detection;
 pub mod fonts;
 pub mod hymnal_import;
+pub mod keys;
 pub mod latest_only;
 pub mod live_output;
 pub mod media;

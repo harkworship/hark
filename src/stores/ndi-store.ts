@@ -44,6 +44,33 @@ export const useNdiStore = create<NdiState>((set) => ({
   setOutput: (id, patch) => set((s) => ({ [id]: { ...s[id], ...patch } }) as Partial<NdiState>),
 }))
 
+/** What the backend said when an output's NDI session last started or stopped. */
+export interface NdiFeed {
+  /** The backend started the session and it has not been stopped since. */
+  on: boolean
+  /**
+   * The backend could not say whether the feed runs, and Hark has nothing
+   * confirmed to go by. It may still be on, so `on` says nothing.
+   */
+  unknown: boolean
+  /** Why the last start or stop failed. Cleared when a new one is asked for. */
+  error: string | null
+  /**
+   * A start or stop is queued or waiting on the backend. A start takes the
+   * profile when it is asked for, so the profile stays locked until all of
+   * them have replied.
+   */
+  busy: boolean
+}
+
+export const NDI_FEED_OFF: NdiFeed = { on: false, unknown: false, error: null, busy: false }
+
+/** Each output's feed as the backend reports it, apart from what was asked for. */
+export const useNdiFeeds = create<Record<NdiOutputId, NdiFeed>>(() => ({
+  audience: NDI_FEED_OFF,
+  stage: NDI_FEED_OFF,
+}))
+
 // Only the profile (name, resolution, fps, alpha) persists to ndi.json.
 // `enabled` always starts false so the app never broadcasts on boot.
 

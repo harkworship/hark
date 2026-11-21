@@ -8,6 +8,7 @@ import {
   ChevronRightIcon,
   ChevronUpIcon,
   MicIcon,
+  MicOffIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { LevelMeter } from "@/components/ui/level-meter"
@@ -216,6 +217,7 @@ function StatusRow() {
 function Hearing() {
   const listening = useTranscriptStore((s) => s.isTranscribing)
   const status = useTranscriptStore((s) => s.connectionStatus)
+  const stopFailed = useTranscriptStore((s) => s.stopError !== null)
   const problem = useIsland((s) => s.problem)
 
   if (problem) {
@@ -251,10 +253,22 @@ function Hearing() {
         </>
       ) : (
         // The button says it all, and keeps the row narrow enough for the pill.
-        <Button size="sm" onClick={() => void transcription.start()}>
-          <MicIcon />
-          Start listening
-        </Button>
+        // After a failed stop it tries the stop again, and stays the same
+        // button when that works, so focus stays on it.
+        <>
+          {stopFailed && (
+            <span className="text-sm font-semibold whitespace-nowrap text-warning">
+              Listening may still be on
+            </span>
+          )}
+          <Button
+            size="sm"
+            onClick={() => void (stopFailed ? transcription.stop() : transcription.start())}
+          >
+            {stopFailed ? <MicOffIcon /> : <MicIcon />}
+            {stopFailed ? "Try stopping again" : "Start listening"}
+          </Button>
+        </>
       )}
     </span>
   )

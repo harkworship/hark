@@ -15,6 +15,7 @@ import { shouldRefresh, useSermonSummaryStore } from "@/stores/sermon-summary-st
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
+import { serviceRestart } from "./mic"
 import { notify } from "./notify"
 import { transcription } from "./transcription"
 
@@ -32,8 +33,8 @@ export function wordCount(text: string): number {
 
 let inFlight = false
 /**
- * The listening run the Sermon toggle started, so turning it off stops only
- * that one. A mic switch keeps the run, so Sermon still owns it after.
+ * The transcription the Sermon toggle started, so turning it off stops only
+ * that one, even after a mic change moved it to a new session.
  */
 let owned: number | null = null
 
@@ -87,22 +88,38 @@ export const sermon = {
   /** One click listens, transcribes and summarizes. */
   toggle(): void {
     const { enabled, setEnabled } = useSermonSummaryStore.getState()
-    const { isTranscribing, isStarting } = useTranscriptStore.getState()
+    const listening = transcription.listening()
+    const restart = serviceRestart()
     if (!enabled) {
-      setEnabled(true)
-      // A start already on its way belongs to whoever began it.
-      if (!isTranscribing && !isStarting) {
-        void transcription.start()
-        owned = transcription.run()
+      // A failed stop may have left the mic on, so nothing starts until a stop goes through.
+      if (transcription.unconfirmed()) {
+        transcription.stopFailed()
+        return
       }
+      setEnabled(true)
+      // A start already on its way belongs to whoever began it, and so does
+      // the service a mic change is starting again. A mic change restarting
+      // Test mic may start nothing, so it does not count.
+      if (listening) return
+      const started = restart ?? transcription.start()
+      if (!restart) owned = transcription.origin()
+      // Sermon goes back off rather than stay on with nothing listening, so
+      // the next click tries again: when the backend refuses the start, or
+      // when a stop still out fails and the start never goes out.
+      void started.then((result) => {
+        if (result === "sent" || (result === "held" && !transcription.unconfirmed())) return
+        owned = null
+        useSermonSummaryStore.getState().setEnabled(false)
+      })
       return
     }
     setEnabled(false)
-    // Stop the run Sermon started, even while it is still connecting or
-    // switching mics, or the late start would leave the microphone on with
-    // Sermon off. Once that run has ended, any transcription running now was
-    // started by hand.
-    if (owned !== null && owned === transcription.run()) void transcription.stop()
+    // Stop the session Sermon started, even while it is still connecting or a
+    // mic change is starting it again, or the late start would leave the
+    // microphone on with Sermon off. A mic change keeps the origin. Once that
+    // session has ended, any transcription running now was started by hand.
+    const live = listening || restart !== null
+    if (live && owned !== null && owned === transcription.origin()) void transcription.stop()
     owned = null
   },
 
@@ -175,17 +192,18 @@ export const sermon = {
 
 /**
  * The rolling summary loop. The timer only exists while the toggle is on and
- * speech is being transcribed. A new listening run clears the old summary. A
- * mic switch restarts the capture but keeps the run, so it is the same sermon.
+ * speech is being transcribed for the service. A new transcription clears the
+ * old summary, but listening again after a mic change does not. Test mic in
+ * Settings is not the service, so it does neither.
  */
 export function startSermonLoop(): () => void {
   let timer: ReturnType<typeof setInterval> | undefined
-  /** The listening run the summary belongs to. */
-  let summarized: number | null = null
 
   const sync = () => {
     const want =
-      useSermonSummaryStore.getState().enabled && useTranscriptStore.getState().isTranscribing
+      useSermonSummaryStore.getState().enabled &&
+      useTranscriptStore.getState().isTranscribing &&
+      !transcription.testOnly()
     if (want && !timer) timer = setInterval(() => void summarize(false), POLL_INTERVAL_MS)
     if (!want && timer) {
       clearInterval(timer)
@@ -194,12 +212,27 @@ export function startSermonLoop(): () => void {
   }
 
   const offTranscript = useTranscriptStore.subscribe((s, prev) => {
-    if (s.isTranscribing === prev.isTranscribing) return
-    // The toggle and the stable deck id survive a reset.
-    if (s.isTranscribing && transcription.run() !== summarized) {
-      summarized = transcription.run()
-      useSermonSummaryStore.getState().reset()
+    // A start the backend turned down before it began, or a stop that
+    // failed, leaves nothing listening for the service, for example when a
+    // mic change starts it again. Sermon goes back off, as it does when its own start ends that
+    // way, so it does not stay pressed and the next click tries again.
+    // A provider that ends mid-service is not a refusal: Sermon stays on, as
+    // it does after a stop by hand, and carries on when listening starts.
+    const refused =
+      s.connectionStatus === "error" &&
+      prev.connectionStatus === "connecting" &&
+      !transcription.testOnly()
+    // A failed stop holds Sermon off until a stop goes through.
+    const stopFailed = s.stopError !== null
+    if ((refused || stopFailed) && !s.isTranscribing && useSermonSummaryStore.getState().enabled) {
+      owned = null
+      useSermonSummaryStore.getState().setEnabled(false)
     }
+    if (s.isTranscribing === prev.isTranscribing) return
+    // The toggle and the stable deck id survive a reset. A mic change carries
+    // on the same sermon, so it keeps the summary.
+    if (s.isTranscribing && !transcription.testOnly() && !transcription.resumed())
+      useSermonSummaryStore.getState().reset()
     sync()
   })
   const offSermon = useSermonSummaryStore.subscribe((s, prev) => {

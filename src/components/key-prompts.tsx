@@ -19,7 +19,6 @@ export function KeyPrompts() {
         open={prompt === "openrouter"}
         onOpenChange={close}
         service="OpenRouter"
-        settingsSection="api-keys"
         description="Sermon summaries go through OpenRouter and need its API key. Add it in settings."
       />
     </>

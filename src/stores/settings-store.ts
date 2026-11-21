@@ -7,21 +7,43 @@ import type { TransitionSpec } from "@/types/transition"
 
 type SttProvider = "deepgram" | "whisper"
 
+/**
+ * The lowest confidence threshold. The backend only marks hits it is at least
+ * this sure of for queueing, so a lower threshold would change nothing.
+ */
+export const MIN_CONFIDENCE_THRESHOLD = 0.8
+
+/** Keep a threshold between the floor and 1. Anything that is not a number gets the floor. */
+export function clampThreshold(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return MIN_CONFIDENCE_THRESHOLD
+  return Math.min(1, Math.max(MIN_CONFIDENCE_THRESHOLD, value))
+}
+
 interface SettingsState {
   deepgramApiKey: string | null
   openaiApiKey: string | null
   claudeApiKey: string | null
   audioDeviceId: string | null
   gain: number
-  autoMode: boolean
+  /** Sure verses and songs Hark hears join the schedule. Replaces the old
+   *  `autoMode` key, which nothing read, so its saved `false` cannot turn
+   *  this off for people who never chose that. */
+  addHeardToSchedule: boolean
   /** When on, high-confidence direct detections go to Live on their own. */
   autoTake: boolean
+  /** How sure Hark must be before a hit counts as sure, 0.80 to 1. */
   confidenceThreshold: number
   cooldownMs: number
   sttProvider: SttProvider
   /** Opt-in: write each session's final transcript fragments to disk
    *  (App Data/transcripts) as raw material for detection tuning. */
   saveTranscripts: boolean
+  /** Phones on the network with the key may run Hark (HTTP).
+   *  Not saved: it starts off each time Hark opens. */
+  remoteControl: boolean
+  /** Control pads on the network may run Hark (OSC), with no key.
+   *  Not saved: it starts off each time Hark opens. */
+  oscControl: boolean
   /** App-wide fallback transition for content with no theme/slide of its own (e.g. media). */
   defaultTransition: TransitionSpec
   /** Hymnal slug that spoken hymn NUMBERS resolve against ("hymn 250").
@@ -40,12 +62,14 @@ interface SettingsState {
   setClaudeApiKey: (key: string | null) => void
   setAudioDeviceId: (id: string | null) => void
   setGain: (gain: number) => void
-  setAutoMode: (auto: boolean) => void
+  setAddHeardToSchedule: (add: boolean) => void
   setAutoTake: (auto: boolean) => void
   setConfidenceThreshold: (threshold: number) => void
   setCooldownMs: (ms: number) => void
   setSttProvider: (provider: SttProvider) => void
   setSaveTranscripts: (save: boolean) => void
+  setRemoteControl: (on: boolean) => void
+  setOscControl: (on: boolean) => void
   setDefaultTransition: (transition: TransitionSpec) => void
   setNumberHymnal: (slug: string) => void
   setAiAcceleration: (mode: "auto" | "cpu") => void
@@ -59,12 +83,14 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   claudeApiKey: null,
   audioDeviceId: null,
   gain: 1.0,
-  autoMode: false,
+  addHeardToSchedule: true,
   autoTake: false,
-  confidenceThreshold: 0.8,
+  confidenceThreshold: MIN_CONFIDENCE_THRESHOLD,
   cooldownMs: 2500,
   sttProvider: "whisper",
   saveTranscripts: false,
+  remoteControl: false,
+  oscControl: false,
   defaultTransition: DEFAULT_TRANSITION,
   numberHymnal: "sda",
   aiAcceleration: "auto",
@@ -76,12 +102,16 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setClaudeApiKey: (claudeApiKey) => set({ claudeApiKey }),
   setAudioDeviceId: (audioDeviceId) => set({ audioDeviceId }),
   setGain: (gain) => set({ gain }),
-  setAutoMode: (autoMode) => set({ autoMode }),
+  setAddHeardToSchedule: (addHeardToSchedule) => set({ addHeardToSchedule }),
   setAutoTake: (autoTake) => set({ autoTake }),
-  setConfidenceThreshold: (confidenceThreshold) => set({ confidenceThreshold }),
+  setConfidenceThreshold: (threshold) => {
+    if (Number.isFinite(threshold)) set({ confidenceThreshold: clampThreshold(threshold) })
+  },
   setCooldownMs: (cooldownMs) => set({ cooldownMs }),
   setSttProvider: (sttProvider) => set({ sttProvider }),
   setSaveTranscripts: (saveTranscripts) => set({ saveTranscripts }),
+  setRemoteControl: (remoteControl) => set({ remoteControl }),
+  setOscControl: (oscControl) => set({ oscControl }),
   setDefaultTransition: (defaultTransition) => set({ defaultTransition }),
   setNumberHymnal: (numberHymnal) => {
     set({ numberHymnal })
@@ -101,7 +131,7 @@ const PERSISTED_KEYS = [
   "claudeApiKey",
   "audioDeviceId",
   "gain",
-  "autoMode",
+  "addHeardToSchedule",
   "autoTake",
   "confidenceThreshold",
   "cooldownMs",
@@ -137,6 +167,10 @@ export function hydrateSettings(): Promise<void> {
       if (value !== undefined && value !== null) {
         ;(patch as Record<string, unknown>)[key] = value
       }
+    }
+    // A threshold saved by an older version can sit below the floor.
+    if (patch.confidenceThreshold !== undefined) {
+      patch.confidenceThreshold = clampThreshold(patch.confidenceThreshold)
     }
     if (Object.keys(patch).length > 0) {
       useSettingsStore.setState(patch)

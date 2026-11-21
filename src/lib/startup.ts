@@ -9,6 +9,7 @@ import {
   hydratePresentationThemes,
 } from "@/stores/presentation-store"
 import { hydrateNdi } from "@/stores/ndi-store"
+import { readNdiFeeds } from "@/lib/ndi-lifecycle"
 import { hydrateOutput } from "@/stores/output-store"
 import { hydrateSongPrefs } from "@/stores/song-store"
 import { hydrateDesks } from "@/desks/store"
@@ -27,7 +28,8 @@ const PARTS: ReadonlyArray<readonly [string, () => Promise<void>]> = [
   ["media library", hydrateMedia],
   [PRESENTATIONS, hydratePresentations],
   ["presentation themes", hydratePresentationThemes],
-  ["NDI outputs", hydrateNdi],
+  // A reload keeps the backend's NDI feeds, so ask which still run.
+  ["NDI outputs", () => hydrateNdi().then(readNdiFeeds)],
   ["output screens", hydrateOutput],
   ["song display", hydrateSongPrefs],
   // Reports its own failures, so it never lands in the list of parts that failed.

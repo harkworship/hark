@@ -30,20 +30,29 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { useBibleStore } from "@/stores/bible-store"
-import { BibleSection } from "./settings-dialog"
+import { BibleSection } from "./bible-section"
 
 const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
-const key = (el: Element, k: string) =>
-  el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }))
 
-describe("Settings translation picker", () => {
+describe("Settings Bible version", () => {
   let root: Root
 
   beforeEach(async () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     Element.prototype.scrollIntoView = () => {}
     Element.prototype.hasPointerCapture = () => false
-    useBibleStore.setState({ activeTranslationId: 1, translationRevision: 0 })
+    useBibleStore.setState({
+      translations: ["KJV", "NIV", "ESV"].map((abbreviation, i) => ({
+        id: i + 1,
+        abbreviation,
+        title: abbreviation,
+        language: "en",
+        is_copyrighted: false,
+        is_downloaded: true,
+      })),
+      activeTranslationId: 1,
+      translationRevision: 0,
+    })
     document.body.innerHTML = ""
     root = createRoot(document.body.appendChild(document.createElement("div")))
     await act(async () => root.render(<BibleSection />))
@@ -52,16 +61,13 @@ describe("Settings translation picker", () => {
 
   afterEach(() => act(() => root.unmount()))
 
-  const trigger = () => document.querySelector<HTMLElement>("[role=combobox]")!
+  const inUse = () =>
+    [...document.querySelectorAll("li")].find((li) => li.textContent?.includes("In use"))
 
   it("shows the voice switch that came after a slower pick", async () => {
-    expect(trigger().textContent).toContain("KJV")
-    act(() => void key(trigger(), "Enter"))
-    await settle()
-    const niv = [...document.querySelectorAll("[role=option]")].find((o) =>
-      o.textContent?.includes("NIV"),
-    )!
-    act(() => void key(niv, "Enter"))
+    expect(inUse()?.textContent).toContain("KJV")
+    const use = document.querySelector<HTMLElement>('[aria-label="Use NIV"]')!
+    act(() => use.click())
     await settle()
 
     // A voice command switches to ESV while the pick's reply is still out.
@@ -71,6 +77,6 @@ describe("Settings translation picker", () => {
     await settle()
 
     expect(useBibleStore.getState().activeTranslationId).toBe(3)
-    expect(trigger().textContent).toContain("ESV")
+    expect(inUse()?.textContent).toContain("ESV")
   })
 })

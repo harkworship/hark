@@ -7,18 +7,30 @@ import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { notify } from "./notify"
+import { startMicWatch } from "./mic"
 import { sermon, startSermonLoop } from "./sermon"
 import { startTranscriptionEvents, transcription } from "./transcription"
 
 const calls: string[] = []
+let stopFails: string | null = null
+let holdStop = false
+let failStop: () => void = () => {}
 let finishStart: () => void = () => {}
+let refuseStart: () => void = () => {}
 let finishSummary: (r: { text: string; paragraphs: string[] }) => void = () => {}
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string) => {
     calls.push(cmd)
-    if (cmd === "start_transcription") return new Promise<void>((r) => (finishStart = r))
+    if (cmd === "start_transcription")
+      return new Promise<void>((r, j) => {
+        finishStart = r
+        refuseStart = () => j("Microphone is busy")
+      })
     if (cmd === "summarize_transcript") return new Promise((r) => (finishSummary = r))
+    if (cmd === "stop_transcription" && holdStop)
+      return new Promise((_, reject) => (failStop = () => reject("IPC bridge closed")))
+    if (cmd === "stop_transcription" && stopFails) return Promise.reject(stopFails)
     return Promise.resolve()
   },
 }))
@@ -35,6 +47,19 @@ vi.mock("@tauri-apps/api/event", () => ({
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))
 
 vi.mock("./notify", () => ({ notify: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }))
+
+/**
+ * The app's backend events and its mic watch, which restarts listening when
+ * the mic changes. Both run for the whole session in the app.
+ */
+function startEvents(): () => void {
+  const events = startTranscriptionEvents()
+  const watch = startMicWatch()
+  return () => {
+    watch()
+    events()
+  }
+}
 
 /** Pick another mic and let the switch's start land. */
 async function switchMic(id: string) {
@@ -82,12 +107,14 @@ describe("sermon.toggle", () => {
   })
 
   it("still stops its transcription after the mic was switched", async () => {
-    const stopEvents = startTranscriptionEvents()
+    const stopEvents = startEvents()
     try {
       useSettingsStore.setState({ audioDeviceId: "usb-1" })
       sermon.toggle()
       finishStart()
       await tick()
+      calls.length = 0
+      calls.push("start_transcription")
 
       useSettingsStore.getState().setAudioDeviceId("usb-2")
       await tick()
@@ -107,7 +134,7 @@ describe("sermon.toggle", () => {
   })
 
   it("keeps listening and owning it when the old mic's provider ends after a switch", async () => {
-    const stopEvents = startTranscriptionEvents()
+    const stopEvents = startEvents()
     try {
       useSettingsStore.setState({ audioDeviceId: "usb-1" })
       sermon.toggle()
@@ -135,7 +162,7 @@ describe("sermon.toggle", () => {
   })
 
   it("stops its transcription when turned off while a mic switch is starting", async () => {
-    const stopEvents = startTranscriptionEvents()
+    const stopEvents = startEvents()
     try {
       useSettingsStore.setState({ audioDeviceId: "usb-1" })
       sermon.toggle()
@@ -182,6 +209,134 @@ describe("sermon.toggle", () => {
   })
 })
 
+describe("sermon.toggle after a failed stop", () => {
+  it("stays off and says the stop failed again instead of turning on", async () => {
+    stopFails = "IPC bridge closed"
+    await transcription.stop()
+    stopFails = null
+    expect(transcription.unconfirmed()).toBe(true)
+    vi.mocked(notify.error).mockClear()
+    calls.length = 0
+
+    sermon.toggle()
+    await tick()
+    expect(useSermonSummaryStore.getState().enabled).toBe(false)
+    expect(calls).not.toContain("start_transcription")
+    expect(notify.error).toHaveBeenCalledWith("Hark couldn't stop listening", {
+      detail: "IPC bridge closed",
+      id: "stop-failed",
+    })
+
+    // Once a stop goes through, Sermon starts listening.
+    await transcription.stop()
+    sermon.toggle()
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    expect(calls).toContain("start_transcription")
+    sermon.toggle()
+    finishStart()
+    await tick()
+  })
+})
+
+describe("sermon.toggle while a stop is out", () => {
+  it("turns back off when the stop it waited on fails and its start never goes out", async () => {
+    const byHand = transcription.start()
+    finishStart()
+    await byHand
+    holdStop = true
+    const stop = transcription.stop()
+    holdStop = false
+    calls.length = 0
+
+    // Sermon is clicked while the stop is still out, and then the stop fails.
+    sermon.toggle()
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    failStop()
+    await stop
+    await tick()
+
+    expect(calls).not.toContain("start_transcription")
+    expect(useSermonSummaryStore.getState().enabled).toBe(false)
+
+    // Once a stop goes through, Sermon starts listening and owns that session.
+    await transcription.stop()
+    sermon.toggle()
+    expect(calls).toContain("start_transcription")
+    finishStart()
+    await tick()
+    calls.length = 0
+    sermon.toggle()
+    expect(calls).toEqual(["stop_transcription"])
+    await tick()
+  })
+})
+
+describe("sermon.toggle when the backend refuses its start", () => {
+  it("turns back off, and the next click starts listening again", async () => {
+    sermon.toggle()
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    refuseStart()
+    await tick()
+
+    expect(useTranscriptStore.getState().connectionStatus).toBe("error")
+    expect(useSermonSummaryStore.getState().enabled).toBe(false)
+
+    calls.length = 0
+    sermon.toggle()
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    expect(calls).toEqual(["start_transcription"])
+    finishStart()
+    await tick()
+    sermon.toggle()
+    await tick()
+  })
+})
+
+describe("sermon.toggle when another stop comes in while its start is out", () => {
+  it("stays on when its start went out and a stop from the island then fails", async () => {
+    for (const startEnds of ["ok", "refused"] as const) {
+      sermon.toggle()
+      expect(calls).toContain("start_transcription")
+      // The operator stops listening from the island before the start replies, and that stop fails.
+      stopFails = "IPC bridge closed"
+      await transcription.stop()
+      stopFails = null
+      if (startEnds === "ok") finishStart()
+      else refuseStart()
+      await tick()
+      // Sermon's own start went out, so the failed stop is the island's to report.
+      expect(useSermonSummaryStore.getState().enabled).toBe(true)
+
+      await transcription.stop()
+      sermon.toggle()
+      calls.length = 0
+    }
+  })
+
+  it("stays on when a newer stop that goes through drops the start it waited behind", async () => {
+    const byHand = transcription.start()
+    finishStart()
+    await byHand
+    holdStop = true
+    const first = transcription.stop()
+    holdStop = false
+    calls.length = 0
+
+    // Sermon is clicked while that stop is out, then the operator stops again from the island.
+    sermon.toggle()
+    await transcription.stop()
+    failStop()
+    await first
+    await tick()
+
+    // Nothing failed to stop, so Sermon stays on, as it does after any stop by hand.
+    expect(transcription.unconfirmed()).toBe(false)
+    expect(calls).not.toContain("start_transcription")
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    sermon.toggle()
+  })
+})
+
 describe("sermon.refresh", () => {
   beforeEach(() => {
     useSettingsStore.setState({ openrouterApiKey: "key" })
@@ -201,7 +356,7 @@ describe("sermon.refresh", () => {
   })
 
   it("keeps the summary and a reply still on its way across a mic switch", async () => {
-    const stopEvents = startTranscriptionEvents()
+    const stopEvents = startEvents()
     const stopLoop = startSermonLoop()
     try {
       useSettingsStore.setState({ audioDeviceId: "usb-1" })

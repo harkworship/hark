@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { useAudioStore } from "@/stores/audio-store"
 import { useBibleStore, type ActiveTranslation } from "@/stores/bible-store"
+import { closeMicTest, useMicTest } from "@/stores/mic-test-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -16,29 +17,79 @@ interface TranscriptPayload {
   confidence: number
 }
 
-const NOT_RUNNING_ERROR = "Transcription is not running"
+/**
+ * An event with the session it came from, as Rust sends every event of a
+ * session. An event can still reach the webview after its session stopped,
+ * even after the next one started, so each handler checks the id first.
+ */
+interface Tagged<T> {
+  session: number
+  data: T
+}
+
+/**
+ * Subscribe to a backend event tagged with the session it came from, and drop
+ * it unless that is the current session. Events from a session that already
+ * stopped or ended never touch a store.
+ */
+export function onSession<T>(event: string, handler: (data: T) => void): () => void {
+  return on<Tagged<T>>(event, (tagged) => {
+    if (tagged.session === session) handler(tagged.data)
+  })
+}
+
+/** Why a session ended on its own, and the Bible in force when it did. */
+type Ended = ActiveTranslation & { error: string | null }
+
 const MISSING_DEEPGRAM_KEY_MARKER = "No Deepgram API key"
 
 /**
- * Bumped by every start, stop and stt_ended, including the stop and start of
- * a mic switch. A start reply that lands after the session already ended (or
- * was stopped) must not mark it running again. A stop also sends it to the
- * backend, which then refuses a start for this id or an earlier one. It counts
- * from the load time, so a reloaded webview starts above the ids the last one
- * used, and its boot stop refuses them.
+ * How a start ended. "held": it never went out. "sent": it went out, and the
+ * backend took it or a stop or start since made its reply moot. "refused":
+ * the backend turned it down, so nothing is listening.
  */
-let session = Date.now()
+export type StartResult = "held" | "sent" | "refused"
 
-/** The stop waiting on the backend. A second Stop click joins it. */
-let stopping: Promise<void> | null = null
+/** The notice for a failed stop, taken down once a stop goes through. */
+const STOP_FAILED = "stop-failed"
 
-/** The id of the last start. A stop reply only applies if no start came after it. */
-let lastStart = 0
+/**
+ * Bumped by every start, stop and stt_ended from the current run. A start
+ * reply that lands after the session already ended (or was stopped) must not
+ * mark it running again.
+ */
+let session = 0
+
+/** The session the mic test started, which only shows words. */
+let testSession: number | null = null
+
+/** A session that carries on the service after a mic change. */
+let resumedSession: number | null = null
+
+/** The session the service started in, which a mic change carries on. */
+let origin = 0
+
+/** The session whose start is waiting on the backend. */
+let pending: number | null = null
+
+/** The start of `id` is over, whatever its result. */
+function settle(id: number): void {
+  if (pending !== id) return
+  pending = null
+  useTranscriptStore.getState().setStarting(false)
+}
+
+/**
+ * The session whose provider said it is ready, with stt_connected or with
+ * words. Whisper replies to the start before its model loads, so the reply
+ * alone does not mean listening began.
+ */
+let readySession = -1
 
 /**
  * The session whose mic levels the meter shows. The capture can send a level
  * after a stop, and the meter would stay lit as if the mic were open, so a
- * level only counts while its session is still the current one.
+ * level only counts while its session is still the metered one.
  */
 let metered: number | null = null
 
@@ -49,157 +100,62 @@ function quietMeter(): void {
 }
 
 /**
- * Bumped when the operator starts or stops listening, or the provider ends.
- * A mic switch keeps it, so whoever started listening still owns it after.
+ * The provider is ready, so listening began. The service clock starts here,
+ * not on the start's reply, and never for Test mic.
  */
-let run = 0
-
-/**
- * The run that wants the mic on, or null. A stop or an end moves `run` on, so
- * it no longer matches. A start that fails clears it, unless a newer mic was
- * picked while it was starting: then that mic is tried.
- */
-let wanted: number | null = null
-
-/** The mic the latest start asked for. */
-let device: string | null = null
-
-/** A start or a mic switch is in flight. */
-let busy = false
-
-/**
- * The session whose provider said it is ready, with stt_connected or with
- * words. Whisper replies to the start before its model loads, so the reply
- * alone does not mean listening began.
- */
-let readySession = 0
-
-/** The provider is ready, so listening began. The service clock starts here. */
 function ready(): void {
   readySession = session
-  island.startService()
-}
-
-/**
- * Subscribe to a backend event tagged with the session it came from. An event
- * can still reach the webview after its session stopped, even after the next
- * one started, as when a mic switch replaces the capture. Any other session
- * is dropped before it touches a store.
- */
-export function onSession<T>(event: string, handler: (data: T) => void): () => void {
-  return on<{ session: number; data: T }>(event, (tagged) => {
-    if (tagged.session === session) handler(tagged.data)
-  })
+  if (!transcription.testOnly()) island.startService()
 }
 
 /**
  * Rust replies to a start or a stop with its active translation, and sends it
- * with stt_ended. A voice command's event that arrives after its session ended
- * is dropped, so the picker takes the translation from here instead. Each one
- * carries a revision, and only one newer than the last applied counts, so a
- * late reply never undoes a newer pick or voice command.
+ * with stt_ended and voice commands. A voice command's event that arrives
+ * after its session ended is dropped, so the picker takes the translation from
+ * the reply instead. Each one carries a revision, and only one newer than the
+ * last applied counts, so a late reply never undoes a newer pick.
  */
 function followTranslation(active: ActiveTranslation | null | undefined): void {
   if (typeof active?.revision === "number") useBibleStore.getState().followTranslation(active)
 }
 
-/**
- * Start capture with the current settings. The reply only counts if no stop,
- * end or newer start came in meanwhile.
- */
-async function open(): Promise<void> {
-  const transcript = useTranscriptStore.getState()
-  const id = ++session
-  lastStart = id
-  metered = id
-  transcript.setStarting(true)
-  transcript.setConnectionStatus("connecting")
-
-  const settings = useSettingsStore.getState()
-  device = settings.audioDeviceId
-  try {
-    const active = await invoke<ActiveTranslation>("start_transcription", {
-      apiKey: settings.sttProvider === "deepgram" ? (settings.deepgramApiKey ?? "") : "",
-      deviceId: device,
-      gain: settings.gain,
-      provider: settings.sttProvider,
-      logTranscripts: settings.saveTranscripts,
-      // Every event from this session comes back tagged with it.
-      session: id,
-    })
-    if (id === session) {
-      followTranslation(active)
-      transcript.setTranscribing(true)
-      transcript.setStarting(false)
-    }
-  } catch (e) {
-    if (id !== session) return
-    transcript.setStarting(false)
-    quietMeter()
-    const msg = String(e)
-    transcript.setConnectionStatus("error")
-    // A newer pick may work where this mic failed, so followMic tries it.
-    if (useSettingsStore.getState().audioDeviceId !== device) return
-    wanted = null
-    if (msg.includes(MISSING_DEEPGRAM_KEY_MARKER)) {
-      useUiStore.getState().setKeyPrompt("deepgram")
-    } else {
-      notify.error("Could not start transcription", { detail: msg })
-    }
-  }
-}
-
-/** Stop capture and reset what the island shows about it. */
-async function close(): Promise<void> {
-  const transcript = useTranscriptStore.getState()
-  // The start being stopped may not have reached the backend yet. Sending the
-  // id makes the backend refuse it when it does, so the mic stays shut.
-  const id = ++session
-  quietMeter()
-  let error: string | null = null
-  try {
-    // A session that just ended on its own replies too: its stt_ended is
-    // dropped from here on, so this is what brings a voice command's translation.
-    followTranslation(await invoke<ActiveTranslation>("stop_transcription", { session: id }))
-  } catch (e) {
-    error = String(e)
-  }
-  // A start after this stop owns the session now. Its state is not this
-  // reply's to change.
-  if (lastStart > id) return
-  if (error !== null && error !== NOT_RUNNING_ERROR) {
-    notify.error("Could not stop transcription", { detail: error })
-  }
-  transcript.setTranscribing(false)
-  transcript.setStarting(false)
-  transcript.setPartial("")
-  transcript.setConnectionStatus("disconnected")
-  endMicProblem()
-}
+/** The mic the current session asked the backend to open. */
+let device: string | null = null
 
 /**
- * Move the capture to the mic picked in Settings. A pick made while a start
- * or a switch is still in flight is picked up once it settles, so the capture
- * always ends on the last mic picked. That holds when a start fails too: the
- * run still wants the mic on, so the newer pick is tried.
+ * Stops the backend has not answered yet. A start waits for them, so it
+ * reaches the backend after the session it replaces has stopped.
  */
-async function followMic(): Promise<void> {
-  if (busy) return
-  const owner = run
-  const wants = () => run === owner && wanted === owner
-  const stale = () => wants() && useSettingsStore.getState().audioDeviceId !== device
-  if (!stale()) return
-  busy = true
-  try {
-    while (stale()) {
-      await close()
-      // The operator stopped listening during the stop.
-      if (!wants()) return
-      await open()
-    }
-  } finally {
-    busy = false
-  }
+const stops = new Set<Promise<void>>()
+
+/**
+ * The newest session a stop was confirmed for, and the newest a stop failed
+ * for. A failed stop can leave the backend listening. A later confirmed stop
+ * covers every session before it.
+ */
+let stoppedThrough = -1
+let failedThrough = -1
+
+/**
+ * The stop of whatever ran before this webview failed. The backend numbers
+ * sessions from the old webview, so only a stop with no session can be sure
+ * to reach one, and every stop sends none until one is confirmed.
+ */
+let unscopedOwed = false
+
+/** A stop failed and no later stop has been confirmed. */
+const unconfirmed = () => unscopedOwed || failedThrough > stoppedThrough
+
+/**
+ * Every session Test mic started. Words heard in one can still arrive after
+ * it ends, even after the service has started again. They belong to the
+ * test, so only the test itself shows them and the service never keeps them.
+ */
+const tests = new Set<number>()
+
+/** Words heard in `heardIn` belong in the transcript now. */
+function keeps(heardIn: number): boolean {
+  return heardIn === session || !tests.has(heardIn)
 }
 
 export const transcription = {
@@ -210,39 +166,217 @@ export const transcription = {
   session: () => session,
 
   /**
-   * Who started the listening that runs now. It stays the same across a mic
-   * switch, and changes when listening is started or stopped.
+   * The current session was started by Test mic in Settings. It shows the
+   * words and nothing else: no detections, no service clock, no saved
+   * transcript and no sermon summary.
    */
-  run: () => run,
+  testOnly: () => testSession === session,
 
-  async start(): Promise<void> {
-    const transcript = useTranscriptStore.getState()
-    // A second click while one start or a mic switch is in flight would race it.
-    // The busy flag is checked, not the status: stt_connected can land before
-    // the reply, and a second start would take a new id the backend, still
-    // running the first, would refuse.
-    if (busy || transcript.isTranscribing || transcript.isStarting) {
-      return
-    }
-    wanted = ++run
-    busy = true
-    try {
-      await open()
-    } finally {
-      busy = false
-    }
-    // The mic may have changed while this start was in flight.
-    void followMic()
-  },
+  /**
+   * The current session carries on the service from before a mic change, so
+   * it is the same sermon, not a new one.
+   */
+  resumed: () => resumedSession === session,
 
-  stop(): Promise<void> {
-    run++
-    // A second Stop click joins the stop already out.
-    stopping ??= close().finally(() => {
-      stopping = null
+  /**
+   * The session the current one started as. A mic change starts a new
+   * session for the same service, which keeps this.
+   */
+  origin: () => origin,
+
+  /** The current session's start is still waiting on the backend. */
+  starting: () => pending === session,
+
+  /**
+   * A stop is still waiting on the backend. Nothing is listening, and a start
+   * made now waits for it, so it reads the mic chosen by then.
+   */
+  stopping: () => stops.size > 0,
+
+  /**
+   * Listening, or a start is on its way. The provider can report it is
+   * connected before the start returns, so this does not go by that status.
+   */
+  listening: () => useTranscriptStore.getState().isTranscribing || pending === session,
+
+  /**
+   * A stop failed, so the backend may still be listening. Nothing starts
+   * until a stop is confirmed. See `stopError` in the transcript store.
+   */
+  unconfirmed,
+
+  /** Put the failed stop's notice up again, with its retry. */
+  stopFailed,
+
+  /** The mic the current session opened, or is opening. Null is the system default. */
+  device: () => device,
+
+  /**
+   * Start listening for the service. While Test mic is listening, its
+   * session stops and a full one starts.
+   */
+  start: (): Promise<StartResult> => begin("service"),
+
+  /** Start listening for Test mic only. See `testOnly`. */
+  startTest: (): Promise<StartResult> => begin("test"),
+
+  /** Start listening for the service again on a new mic. See `resumed`. */
+  resume: (): Promise<StartResult> => begin("resume"),
+
+  /**
+   * Stop listening. Hark stops counting it as listening right away, so the
+   * backend's reply has nothing left to change. A later reply cannot undo a
+   * session started since. When the stop fails, the backend may still be
+   * listening, so `unconfirmed` holds until a stop goes through.
+   */
+  stop: (): Promise<void> => halt(false),
+
+  /**
+   * Stop whatever the backend runs, from this webview or the one before a
+   * reload. Hark runs it once at boot. Until it is confirmed, nothing starts
+   * and every stop is sent like it.
+   */
+  stopAll: (): Promise<void> => halt(true),
+}
+
+/** Stop listening. See `transcription.stop`. */
+async function halt(all: boolean): Promise<void> {
+  const transcript = useTranscriptStore.getState()
+  // A start still on its way to the backend is refused when it gets there.
+  const stopping = session++
+  const unscoped = all || unscopedOwed
+  // Sent first, so a mic check that starts when listening ends reaches the
+  // backend after it.
+  // Rust replies Ok with the active translation even when nothing ran, so an
+  // error means the stop did not go through.
+  const reply = invoke<ActiveTranslation>(
+    "stop_transcription",
+    unscoped ? {} : { session: stopping },
+  ).then(
+    (active) => {
+      // A session that ended on its own replies too: its stt_ended is dropped
+      // from here on, so this is what brings a voice command's translation.
+      followTranslation(active)
+      confirmStop(stopping, unscoped)
+    },
+    (e: unknown) => {
+      const msg = String(e)
+      if (unscoped) unscopedOwed = true
+      failedThrough = Math.max(failedThrough, stopping)
+      if (!unconfirmed()) return
+      useTranscriptStore.setState({ stopError: msg })
+      stopFailed()
+    },
+  )
+  stops.add(reply)
+  quietMeter()
+  transcript.setTranscribing(false)
+  transcript.setStarting(false)
+  transcript.setPartial("")
+  transcript.setConnectionStatus("disconnected")
+  endMicProblem()
+  await reply
+  stops.delete(reply)
+}
+
+/** Say a stop failed, while it is still unconfirmed. */
+function stopFailed(): void {
+  const detail = useTranscriptStore.getState().stopError
+  if (detail === null) return
+  notify.error("Hark couldn't stop listening", { detail, id: STOP_FAILED })
+}
+
+/**
+ * The backend stopped every session up to `stopped`. A stop with no session
+ * stopped whatever ran, from any webview.
+ */
+function confirmStop(stopped: number, unscoped: boolean): void {
+  if (unscoped) unscopedOwed = false
+  stoppedThrough = Math.max(stoppedThrough, stopped)
+  if (unconfirmed()) return
+  useTranscriptStore.setState({ stopError: null })
+  island.clearNotice(STOP_FAILED)
+}
+
+/** Start a session, for the service or for Test mic. See `StartResult`. */
+async function begin(kind: "service" | "test" | "resume"): Promise<StartResult> {
+  const test = kind === "test"
+  // The backend may still be listening after a failed stop. Try stopping again first.
+  if (unconfirmed()) {
+    if (test) closeMicTest()
+    stopFailed()
+    return "held"
+  }
+  if (transcription.listening()) {
+    // A second click while one start is in flight would race it.
+    if (test || !transcription.testOnly()) return "held"
+    await transcription.stop()
+    if (transcription.listening()) return "held"
+  }
+  // The service takes over from Test mic, which closes and takes its words with it.
+  if (kind === "service") closeMicTest()
+  const transcript = useTranscriptStore.getState()
+  const id = ++session
+  testSession = test ? id : null
+  if (test) tests.add(id)
+  resumedSession = kind === "resume" ? id : null
+  if (kind !== "resume") origin = id
+  pending = id
+  metered = id
+  transcript.setStarting(true)
+  transcript.setConnectionStatus("connecting")
+
+  // A stop still out goes first. Otherwise this start could find the old
+  // session still running. A stop or a newer start while it waits ends it.
+  while (stops.size > 0) await Promise.all(stops)
+  if (id !== session || unconfirmed()) {
+    settle(id)
+    // The stop it waited for failed, so this start does not go out.
+    if (id === session) {
+      transcript.setConnectionStatus("disconnected")
+      if (test) closeMicTest()
+    }
+    return "held"
+  }
+
+  const settings = useSettingsStore.getState()
+  device = settings.audioDeviceId
+  try {
+    const active = await invoke<ActiveTranslation>("start_transcription", {
+      apiKey: settings.sttProvider === "deepgram" ? (settings.deepgramApiKey ?? "") : "",
+      deviceId: settings.audioDeviceId,
+      gain: settings.gain,
+      provider: settings.sttProvider,
+      logTranscripts: settings.saveTranscripts && !test,
+      // A test only shows words: no voice commands, detection or reading mode.
+      test,
+      // Every event from this session comes back tagged with it.
+      session: id,
     })
-    return stopping
-  },
+    if (id === session) {
+      followTranslation(active)
+      // The service clock waits for the provider (see `ready`). Listening is
+      // marked before the start settles, so the mic watch still sees a start
+      // that was on its way when the mic changed.
+      transcript.setTranscribing(true)
+    }
+    settle(id)
+  } catch (e) {
+    settle(id)
+    if (id !== session) return "sent"
+    quietMeter()
+    const msg = String(e)
+    // Nothing is listening, so a test opened while this start was on its way has nothing to show.
+    closeMicTest()
+    transcript.setConnectionStatus("error")
+    if (msg.includes(MISSING_DEEPGRAM_KEY_MARKER)) {
+      useUiStore.getState().setKeyPrompt("deepgram")
+    } else {
+      notify.error("Could not start transcription", { detail: msg })
+    }
+    return "refused"
+  }
+  return "sent"
 }
 
 /** Nothing is listening any more, so a lost mic is no longer a problem. */
@@ -276,12 +410,6 @@ function heardWords(): void {
 export function startTranscriptionEvents(): () => void {
   const transcript = () => useTranscriptStore.getState()
   return all([
-    // Listening uses the mic chosen when it started. Picking another one in
-    // Settings, as Fix mic asks, restarts it on the new one. A start still in
-    // flight follows the pick once it lands.
-    useSettingsStore.subscribe((s, prev) => {
-      if (s.audioDeviceId !== prev.audioDeviceId) void followMic()
-    }),
     onSession("stt_connected", () => {
       ready()
       transcript().setConnectionStatus("connected")
@@ -289,13 +417,13 @@ export function startTranscriptionEvents(): () => void {
     onSession("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),
     // The provider ended without a stop from here, so nothing is listening now.
     // Before it was ready, listening never began, so the start failed.
-    onSession<ActiveTranslation & { error: string | null }>("stt_ended", (ended) => {
+    onSession<Ended>("stt_ended", (ended) => {
       const error = ended.error
       const began = readySession === session
       session++
-      run++
       quietMeter()
       followTranslation(ended)
+      closeMicTest()
       const t = transcript()
       t.setTranscribing(false)
       t.setStarting(false)
@@ -318,7 +446,8 @@ export function startTranscriptionEvents(): () => void {
     }),
 
     // The Rust fanout watchdog reports when the OS device disappears and comes
-    // back. The STT provider stays alive across the gap.
+    // back. The STT provider stays alive across the gap. A late report from a
+    // run a mic change replaced says nothing about the mic in use now.
     onSession("audio_source_lost", () => {
       useAudioStore.getState().setSourceLost(true)
       island.setProblem({
@@ -332,34 +461,54 @@ export function startTranscriptionEvents(): () => void {
       island.fixProblem("Mic is back")
     }),
 
-    // Levels are tagged too: one from the last capture can land after a
-    // quick restart, and the meter would light before this mic sends any.
-    onSession<AudioLevel>("audio_level", (level) => {
-      if (metered === session) useAudioStore.getState().setLevel(level)
+    // Levels come from two places. Transcription tags them with its session:
+    // one from the last capture can land after a stop or a quick restart, and
+    // the meter would light before this mic sends any. The settings mic check
+    // runs only while nothing listens and tags them with a null session, so it
+    // never lights the meter over a live session.
+    on<Tagged<AudioLevel> | { session: null; data: AudioLevel }>("audio_level", (tagged) => {
+      if (tagged.session === null ? !transcription.listening() : tagged.session === metered) {
+        useAudioStore.getState().setLevel(tagged.data)
+      }
     }),
 
-    onSession<TranscriptPayload>("transcript_partial", (p) => {
+    // A partial from a session that has ended would never be replaced.
+    on<Tagged<TranscriptPayload>>("transcript_partial", ({ session: heardIn, data }) => {
+      if (heardIn !== session) return
       heardWords()
-      transcript().setPartial(p.text)
+      transcript().setPartial(data.text)
     }),
-    onSession<TranscriptPayload>("transcript_final", (p) => {
-      heardWords()
-      transcript().addSegment({
+    on<Tagged<TranscriptPayload>>("transcript_final", ({ session: heardIn, data }) => {
+      if (!keeps(heardIn)) return
+      if (heardIn === session) heardWords()
+      const segment = {
         id: crypto.randomUUID(),
-        text: p.text,
+        text: data.text,
         is_final: true,
-        confidence: p.confidence,
+        confidence: data.confidence,
         words: [],
         timestamp: Date.now(),
-      })
+      }
+      const test = useMicTest.getState()
+      if (heardIn === session || !test.open) {
+        transcript().addSegment(segment)
+        return
+      }
+      // Heard by the service before Test mic opened. It goes in the
+      // transcript ahead of the test's words, so the test card does not show
+      // it and closing the test does not take it out.
+      useTranscriptStore.setState((s) => ({
+        segments: [...s.segments.slice(0, test.from), segment, ...s.segments.slice(test.from)],
+      }))
+      useMicTest.setState({ from: test.from + 1 })
     }),
 
     // "read in NIV", "switch to ESV". A command from a session already
-    // stopped, by a mic switch say, is dropped here. The stop's reply carries
-    // the translation it switched to, and so does stt_ended (see followTranslation).
-    onSession<ActiveTranslation & { abbreviation: string }>(
-      "translation_command",
-      followTranslation,
-    ),
+    // stopped, by a mic change say, is dropped here. The stop's reply carries
+    // the translation it switched to, and so does stt_ended (see
+    // followTranslation). Test mic never sends one, and one is ignored if it did.
+    onSession<ActiveTranslation & { abbreviation: string }>("translation_command", (switched) => {
+      if (!transcription.testOnly()) followTranslation(switched)
+    }),
   ])
 }

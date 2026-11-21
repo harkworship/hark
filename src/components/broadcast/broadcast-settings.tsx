@@ -36,6 +36,7 @@ import {
 } from "lucide-react"
 import { NdiSection } from "@/components/settings/ndi-section"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import type { ScreensTab } from "@/stores/ui-store"
 
 /**
  * Live output settings. Pick themes and a target monitor, then open the
@@ -46,10 +47,14 @@ export function BroadcastSettings({
   open,
   onOpenChange,
   children,
+  tab = "themes",
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** The button that opens it. Focus goes back to it on close. */
   children?: ReactNode
+  /** The tab it opens on. The content unmounts while closed, so each open reads it. */
+  tab?: ScreensTab
 }) {
   const themes = useBroadcastStore((s) => s.themes)
   const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
@@ -99,7 +104,7 @@ export function BroadcastSettings({
           <DialogDescription>Send the live verse to a fullscreen display.</DialogDescription>
         </DialogHeader>
 
-        <Tabs defaultValue="themes" className={DIALOG_BODY}>
+        <Tabs defaultValue={tab} className={DIALOG_BODY}>
           <TabsList className="grid w-full grid-cols-4">
             <TabsTrigger value="themes" className="gap-1 text-xs">
               <PaletteIcon className="size-3.5" /> Themes

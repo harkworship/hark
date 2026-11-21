@@ -64,22 +64,42 @@ function isStageable(d: DetectionResult): boolean {
 }
 
 /**
- * Hands-off mode takes a hit live on its own. Only what the backend marked
- * auto-queueable qualifies, so a lowered threshold slider cannot let a
- * suggestion publish itself.
+ * Hark is sure of a hit when the backend marked it auto-queueable and its
+ * confidence clears the threshold set in Settings. Anything else is a "Maybe".
+ * Only sure hits join the schedule or go live on their own, so a lowered
+ * threshold cannot let a suggestion publish itself.
  */
-function autoTakes(autoQueued: boolean, confidence: number): boolean {
-  const { autoTake, confidenceThreshold } = useSettingsStore.getState()
-  return autoTake && autoQueued && confidence >= confidenceThreshold
+function isSure(autoQueued: boolean, confidence: number): boolean {
+  return autoQueued && confidence >= useSettingsStore.getState().confidenceThreshold
 }
 
 /**
- * At or above this confidence the heard card says "Heard", below it "Maybe".
- * It matches the backend's auto-queue threshold, but `auto_queued` itself
- * can't be used: the backend also clears it for a second hit inside its
- * cooldown, and a reference said plainly right after another is not in doubt.
+ * The heard card says "Maybe" below the confidence threshold set in Settings.
+ * It goes by confidence alone, not `auto_queued`: the backend also clears that
+ * for a second hit inside its cooldown, and a reference said plainly right
+ * after another is not in doubt.
  */
-const SURE = 0.8
+function isMaybe(confidence: number): boolean {
+  return confidence < useSettingsStore.getState().confidenceThreshold
+}
+
+/** When hands-off mode last took something live. */
+let lastAutoTake = Number.NEGATIVE_INFINITY
+
+/**
+ * Hands-off mode takes a sure hit live on its own, but no sooner than the
+ * cooldown after the last one, so the screen does not flicker. A hit inside
+ * the cooldown waits on the heard card instead.
+ */
+function autoTakes(sure: boolean): boolean {
+  const { autoTake, cooldownMs } = useSettingsStore.getState()
+  if (!autoTake || !sure || Date.now() - lastAutoTake < cooldownMs) return false
+  lastAutoTake = Date.now()
+  return true
+}
+
+/** Settings "Add heard verses and hymns to the schedule". */
+const addsToSchedule = () => useSettingsStore.getState().addHeardToSchedule
 
 /** The schedule item Program is showing right now, if any. */
 function onAir() {
@@ -142,7 +162,7 @@ function offerVerse(verse: Verse, title: string, seq: number, maybe: boolean): v
 /**
  * Handle a detection batch. The top direct hit goes to the island's heard
  * card, where the operator previews or shows it, unless hands-off mode takes
- * it live. Confident hits are added to the schedule either way.
+ * it live. Sure hits are added to the schedule when Settings allows it.
  */
 export async function handleDetections(detections: DetectionResult[]): Promise<void> {
   const batch = detections.some(isStageable) ? ++heard : heard
@@ -158,15 +178,17 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   const direct = resolved.find(({ d }) => isStageable(d))
   if (direct) {
     const { d, verse } = direct
-    if (newest && autoTakes(d.auto_queued, d.confidence)) {
+    const sure = isSure(d.auto_queued, d.confidence)
+    if (newest && autoTakes(sure)) {
       bibleActions.selectVerse(verse)
       scheduleActions.commitLive()
     } else {
-      offerVerse(verse, d.verse_ref, batch, d.confidence < SURE)
+      offerVerse(verse, d.verse_ref, batch, isMaybe(d.confidence))
     }
   }
 
-  // Auto-add high-confidence detections to the schedule (with resolved text).
+  // Add sure detections to the schedule, with their resolved text.
+  if (!addsToSchedule()) return
   for (const { d, verse } of resolved) {
     const schedule = useScheduleStore.getState()
     if (
@@ -176,7 +198,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
     ) {
       continue
     }
-    if (!d.auto_queued) continue
+    if (!isSure(d.auto_queued, d.confidence)) continue
 
     // Chapter-only: match by book+chapter (any verse) to avoid re-adding
     // "Mark 1:1" when "Mark 1:2" already exists from a refinement cycle.
@@ -227,7 +249,8 @@ function songQuote(song: Song, named: boolean): string {
 
 /**
  * Handle a song-detection batch. The top hit goes to the heard card, or live
- * in hands-off mode, and confident hits are added to the schedule.
+ * in hands-off mode, and sure hits are added to the schedule when Settings
+ * allows it.
  */
 export async function handleSongDetections(detections: SongDetectionResult[]): Promise<void> {
   if (detections.length === 0) return
@@ -255,7 +278,8 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   const top = sorted[0]
   const topSong = resolved.get(`${top.hymnalSlug}:${top.songId}`)
   if (topSong) {
-    if (newest && autoTakes(top.autoQueued, top.confidence)) {
+    const sure = isSure(top.autoQueued, top.confidence)
+    if (newest && autoTakes(sure)) {
       scheduleActions.cueSong(topSong, 0)
       scheduleActions.commitLive()
     } else if (!songOnAir(top)) {
@@ -266,7 +290,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
         title: top.number === null ? topSong.title : `Hymn ${top.number}`,
         tag: top.collection,
         text: songQuote(topSong, top.number === null),
-        maybe: top.confidence < SURE,
+        maybe: isMaybe(top.confidence),
         preview: () => scheduleActions.cueSong(topSong, 0),
         show: () => {
           scheduleActions.cueSong(topSong, 0)
@@ -276,9 +300,10 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
     }
   }
 
-  // Auto-add high-confidence detections to the schedule (with resolved stanzas).
+  // Add sure detections to the schedule, with their resolved stanzas.
+  if (!addsToSchedule()) return
   for (const d of sorted) {
-    if (!d.autoQueued) continue
+    if (!isSure(d.autoQueued, d.confidence)) continue
     const song = resolved.get(`${d.hymnalSlug}:${d.songId}`)
     if (!song) continue
 
@@ -295,15 +320,59 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   }
 }
 
+/** Cancels the verse reading mode is holding until the cooldown ends. */
+let cancelHeld: (() => void) | undefined
+
 /**
- * Reading mode moved to the next verse. Hands-off mode takes it live. Otherwise
- * it goes to the heard card like any other hit, so it never replaces what the
- * operator cued in Preview. The text is from the chapter reading mode loaded,
- * so it keeps that chapter's translation even after the picker moves on.
+ * Hold a take until `ms` from now. Any write to Live or Preview in that time
+ * cancels it, even one that is put back before the timer ends, like blanking
+ * the screens and restoring them. Stepping a build on the live slide counts.
  */
-function handleReadingAdvance(advance: ReadingAdvance): void {
-  if (advance.book_number <= 0) return
-  const batch = ++heard
+function holdTake(ms: number, take: () => void): void {
+  const timer = setTimeout(() => {
+    cancel()
+    take()
+  }, ms)
+  const offBroadcast = useBroadcastStore.subscribe((s, p) => {
+    if (
+      s.program !== p.program ||
+      s.programMedia !== p.programMedia ||
+      s.programSlide !== p.programSlide ||
+      s.programCountdown !== p.programCountdown ||
+      s.programBuildStep !== p.programBuildStep ||
+      s.preview !== p.preview ||
+      s.previewMedia !== p.previewMedia ||
+      s.previewSlide !== p.previewSlide
+    )
+      cancel()
+  })
+  const offSchedule = useScheduleStore.subscribe((s, p) => {
+    if (s.cuedItem !== p.cuedItem || s.cuedIndex !== p.cuedIndex) cancel()
+  })
+  function cancel() {
+    clearTimeout(timer)
+    offBroadcast()
+    offSchedule()
+    if (cancelHeld === cancel) cancelHeld = undefined
+  }
+  cancelHeld = cancel
+}
+
+/**
+ * Reading mode moved to the next verse. Without hands-off mode it goes to the
+ * heard card like any other hit, so it never replaces what the operator cued
+ * in Preview. Hands-off mode follows it in the Bible panel and takes it live
+ * under the same cooldown as any other hit, so a quick run of verses does not
+ * flicker the screen. A verse read inside the cooldown goes live when it ends,
+ * unless something newer was heard, anything was cued into Preview or Live was
+ * touched by hand in the meantime, or listening stopped. The text is from the
+ * chapter reading mode loaded, so it keeps that chapter's translation even
+ * after the picker moves on.
+ */
+export function handleReadingAdvance(advance: ReadingAdvance): void {
+  if (advance.book_number <= 0 || transcription.testOnly()) return
+  cancelHeld?.()
+  const seq = ++heard
   const verse: Verse = {
     id: 0,
     translation_id: advance.translation_id,
@@ -314,25 +383,51 @@ function handleReadingAdvance(advance: ReadingAdvance): void {
     verse: advance.verse,
     text: advance.verse_text,
   }
-  if (useSettingsStore.getState().autoTake) {
-    bibleActions.selectVerse(verse)
-    scheduleActions.commitLive()
-  } else {
-    offerVerse(verse, `${advance.book_name} ${advance.chapter}:${advance.verse}`, batch, false)
+  if (!useSettingsStore.getState().autoTake) {
+    offerVerse(verse, `${advance.book_name} ${advance.chapter}:${advance.verse}`, seq, false)
+    return
   }
+  bibleActions.selectVerse(verse)
+  if (autoTakes(true)) {
+    scheduleActions.commitLive()
+    return
+  }
+  const { autoTake, cooldownMs } = useSettingsStore.getState()
+  if (!autoTake) return
+  const session = transcription.session()
+  holdTake(Math.max(0, lastAutoTake + cooldownMs - Date.now()), () => {
+    const unchanged =
+      seq === heard &&
+      session === transcription.session() &&
+      useBibleStore.getState().selectedVerse === verse
+    if (!unchanged || !useSettingsStore.getState().autoTake) return
+    lastAutoTake = Date.now()
+    scheduleActions.commitLive()
+  })
+}
+
+/**
+ * Listen for a detection from the running transcription. Events from any other
+ * session are dropped by `onSession`. So is everything heard during Test mic,
+ * which only shows words.
+ */
+function onDetection<T>(event: string, handler: (data: T) => void): () => void {
+  return onSession<T>(event, (data) => {
+    if (!transcription.testOnly()) handler(data)
+  })
 }
 
 /** Verse, song and reading-mode detections from the backend. */
 export function startDetectionEvents(): () => void {
   return all([
-    onSession<DetectionResult[]>("verse_detections", (detections) => {
+    onDetection<DetectionResult[]>("verse_detections", (detections) => {
       useDetectionStore.getState().addDetections(detections)
       void handleDetections(detections)
     }),
-    onSession<SongDetectionResult[]>("song_detections", (detections) => {
+    onDetection<SongDetectionResult[]>("song_detections", (detections) => {
       useSongDetectionStore.getState().addSongDetections(detections)
       void handleSongDetections(detections)
     }),
-    onSession<ReadingAdvance>("reading_mode_verse", handleReadingAdvance),
+    onDetection<ReadingAdvance>("reading_mode_verse", handleReadingAdvance),
   ])
 }

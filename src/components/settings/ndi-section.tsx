@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import {
@@ -8,8 +9,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { useNdiStore, type NdiOutputId } from "@/stores/ndi-store"
-import { applyNdiOutput } from "@/lib/ndi-lifecycle"
+import { useNdiFeeds, useNdiStore, type NdiOutputId } from "@/stores/ndi-store"
+import { applyNdiOutput, readNdiFeed } from "@/lib/ndi-lifecycle"
 import { getNdiStatus, NDI_OUTPUT_IDS, type NdiStatus } from "@/lib/ndi-status"
 import type { NdiAlphaMode, NdiFrameRate, NdiResolution } from "@/types/ndi"
 
@@ -83,8 +84,12 @@ function OutputCard({ id, title, subtitle }: { id: NdiOutputId; title: string; s
     }
   }, [id])
 
-  // The profile is locked while live. Change it while off, then enable.
-  const locked = cfg.enabled
+  // What the backend last reported, not the switch: a failed stop can leave
+  // the feed running.
+  const { on, unknown, busy } = useNdiFeeds((s) => s[id])
+  // The profile is locked while live, while Hark can't tell whether the feed
+  // is off, and while a start or stop is out. Change it while off, then enable.
+  const locked = cfg.enabled || on || unknown || busy
   const onToggle = (enabled: boolean) => {
     setOutput(id, { enabled })
     void applyNdiOutput(id)
@@ -141,11 +146,47 @@ function OutputCard({ id, title, subtitle }: { id: NdiOutputId; title: string; s
         />
       </div>
 
+      {unknown && <UnknownFeed id={id} />}
       <p className="text-[0.625rem] text-muted-foreground">
         {status?.active
           ? `Live · ${status.width}×${status.height} @ ${status.fps} fps`
           : "Idle. Turn on to broadcast as an NDI source."}
       </p>
+    </div>
+  )
+}
+
+/**
+ * Hark couldn't read whether this feed runs, so it may still be on. Read it
+ * again, or stop it without starting a new feed first.
+ */
+function UnknownFeed({ id }: { id: NdiOutputId }) {
+  const busy = useNdiFeeds((s) => s[id].busy)
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <p className="text-xs font-medium text-warning">Hark can't tell if this feed is off.</p>
+      <Button
+        size="sm"
+        variant="outline"
+        aria-disabled={busy}
+        className="aria-disabled:opacity-40"
+        onClick={() => !busy && void readNdiFeed(id)}
+      >
+        Read again
+      </Button>
+      <Button
+        size="sm"
+        variant="outline"
+        aria-disabled={busy}
+        className="aria-disabled:opacity-40"
+        onClick={() => {
+          if (busy) return
+          useNdiStore.getState().setOutput(id, { enabled: false })
+          void applyNdiOutput(id)
+        }}
+      >
+        Stop
+      </Button>
     </div>
   )
 }

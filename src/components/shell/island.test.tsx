@@ -3,7 +3,10 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
+const { invoke } = vi.hoisted(() => ({
+  invoke: vi.fn<(cmd: string) => Promise<unknown>>(() => Promise.resolve(null)),
+}))
+vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
@@ -12,14 +15,13 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { HEARD_MS, island, SETTLE_MS, type Heard } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { startTranscriptionEvents, transcription } from "@/engine/transcription"
-import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { VerseRenderData } from "@/types"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
-import { SettingsDialog } from "@/components/settings-dialog"
+import { SettingsDialog } from "@/components/settings/settings-dialog"
 import { openSettings } from "@/lib/settings-dialog"
 import { Island } from "./island"
 
@@ -140,6 +142,29 @@ describe("Island", () => {
     )
     expect(text()).not.toContain("Listening")
     expect(button("Start listening")).toBeDefined()
+  })
+
+  it("says listening may still be on after a failed stop, and keeps focus on its retry", async () => {
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription" ? Promise.reject("IPC bridge closed") : Promise.resolve(null),
+    )
+    await act(() => transcription.stop())
+    expect(text()).toContain("Listening may still be on")
+    expect(text()).toContain("Hark couldn't stop listening")
+    expect(button("Start listening")).toBeUndefined()
+    const retry = button("Try stopping again")!
+    retry.focus()
+
+    // The retry goes through, and the same button now offers to start.
+    invoke.mockImplementation(() => Promise.resolve(null))
+    await act(async () => {
+      retry.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(text()).not.toContain("Listening may still be on")
+    expect(text()).not.toContain("couldn't stop listening")
+    expect(button("Start listening")).toBe(retry)
+    expect(document.activeElement).toBe(retry)
   })
 
   it("says Connecting until the speech provider reports it is connected", async () => {
@@ -816,7 +841,7 @@ describe("Island", () => {
         await tick()
         if (mode === "click") {
           const speech = [...dialog.querySelectorAll<HTMLElement>("button")].find(
-            (b) => b.textContent?.trim() === "Speech Recognition",
+            (b) => b.textContent?.trim() === "Speech to text",
           )!
           speech.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }))
           speech.focus()
@@ -901,7 +926,15 @@ describe("Island", () => {
       const settingsHost = document.body.appendChild(document.createElement("div"))
       const settingsRoot = createRoot(settingsHost)
       try {
-        act(() => settingsRoot.render(<SettingsDialog />))
+        // The top bar's gear opens Settings. It is not mounted here.
+        act(() =>
+          settingsRoot.render(
+            <>
+              <button aria-label="Settings" data-settings-gear onClick={() => openSettings()} />
+              <SettingsDialog />
+            </>,
+          ),
+        )
         act(() =>
           island.setProblem({
             title: "Hark can't hear the sermon",
@@ -925,7 +958,7 @@ describe("Island", () => {
         if (mode === "click") {
           // The operator picks Speech Recognition with the mouse.
           const speech = [...page().querySelectorAll<HTMLElement>('[role="dialog"] button')].find(
-            (b) => b.textContent?.trim() === "Speech Recognition",
+            (b) => b.textContent?.trim() === "Speech to text",
           )!
           speech.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }))
           speech.focus()

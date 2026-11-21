@@ -31,7 +31,8 @@ impl AudioCapture {
 /// Start capturing audio from the given device, or the default one, and send
 /// frames through the crossbeam sender.
 ///
-/// Audio is converted to mono 16-bit PCM at 16 kHz with the given gain.
+/// Audio is converted to mono 16-bit PCM at 16 kHz. The gain is read on every
+/// callback, so changing `config.gain` applies to a running capture.
 ///
 /// The caller passes in `device_lost`, and it is set to `true` when cpal's
 /// stream error callback fires. That usually means the OS device went away.
@@ -51,7 +52,7 @@ pub fn start(
 ) -> Result<AudioCapture, AudioError> {
     let host = cpal::default_host();
 
-    log::info!("[AUDIO] Requested device_id: {:?}", &config.device_id);
+    log::info!("[AUDIO] Requested device_id: {:?}", config.device_id);
 
     let device = match &config.device_id {
         Some(id) if !id.is_empty() => {
@@ -81,7 +82,7 @@ pub fn start(
             let d = host
                 .default_input_device()
                 .ok_or(AudioError::NoInputDevices)?;
-            log::info!("[AUDIO] Using default device: '{}'", &d.name().unwrap_or_default());
+            log::info!("[AUDIO] Using default device: '{}'", d.name().unwrap_or_default());
             d
         }
     };
@@ -95,7 +96,6 @@ pub fn start(
     let sample_format = supported_config.sample_format();
 
     let target_sample_rate: u32 = 16_000;
-    let gain = config.gain;
 
     let stream_config: StreamConfig = supported_config.into();
 
@@ -113,6 +113,7 @@ pub fn start(
     let stream = match sample_format {
         SampleFormat::I16 => {
             let sender = sender.clone();
+            let gain = config.gain.clone();
             device.build_input_stream(
                 &stream_config,
                 move |data: &[i16], _: &cpal::InputCallbackInfo| {
@@ -121,7 +122,7 @@ pub fn start(
                         source_channels,
                         source_sample_rate,
                         target_sample_rate,
-                        gain,
+                        gain.get(),
                         &sender,
                     );
                 },
@@ -131,6 +132,7 @@ pub fn start(
         }
         SampleFormat::F32 => {
             let sender = sender.clone();
+            let gain = config.gain.clone();
             device.build_input_stream(
                 &stream_config,
                 move |data: &[f32], _: &cpal::InputCallbackInfo| {
@@ -148,7 +150,7 @@ pub fn start(
                         source_channels,
                         source_sample_rate,
                         target_sample_rate,
-                        gain,
+                        gain.get(),
                         &sender,
                     );
                 },
@@ -158,6 +160,7 @@ pub fn start(
         }
         SampleFormat::U16 => {
             let sender = sender.clone();
+            let gain = config.gain.clone();
             device.build_input_stream(
                 &stream_config,
                 move |data: &[u16], _: &cpal::InputCallbackInfo| {
@@ -172,7 +175,7 @@ pub fn start(
                         source_channels,
                         source_sample_rate,
                         target_sample_rate,
-                        gain,
+                        gain.get(),
                         &sender,
                     );
                 },

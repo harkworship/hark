@@ -54,20 +54,23 @@ pub struct AppState {
     pub number_hymnal: String,
     pub audio_active: Arc<AtomicBool>,
     pub stt_active: Arc<AtomicBool>,
-    /// The session id from the frontend's last stop. A start for this session
-    /// or an earlier one is refused, so a stop that lands before its start has
-    /// reserved the session still keeps the microphone closed.
-    pub stopped_session: u64,
-    /// The session that last reserved the backend. A stop for an older
-    /// session is late, and leaves this one running.
-    pub active_session: u64,
+    /// The frontend's id for the transcription session that holds `stt_active`.
+    /// A stop for an older session is late, and leaves this one running.
+    pub stt_session: u64,
+    /// The highest session the frontend has stopped. A start for it or an
+    /// earlier one is refused, so a start that arrives after its stop does
+    /// not open the mic.
+    pub stt_stopped_through: u64,
+    /// Mic boost. Capture reads it on every callback, so `set_mic_gain` applies
+    /// to a running transcription or mic check without restarting it.
+    pub mic_gain: hark_audio::Gain,
     #[expect(dead_code, reason = "reserved for future Deepgram key injection")]
     pub deepgram_api_key: Option<String>,
     /// AI inference device preference. "auto" tries the GPU and falls back to
     /// the CPU, and "cpu" uses only the CPU. It mirrors the frontend setting.
     /// The embedder also reads the persisted store at boot, before hydration.
     pub ai_acceleration: String,
-    /// Active embedder device, set once at boot. Either "CPU" or "GPU (DirectML)".
+    /// Active embedder device, set once at boot. Either "CPU" or "GPU (`DirectML`)".
     pub embedder_device: String,
     /// Active Whisper device, set for each transcription session. One of
     /// "CPU", "GPU (Vulkan)" or "n/a (cloud)".
@@ -83,8 +86,9 @@ impl AppState {
             number_hymnal: "sda".to_string(),
             audio_active: Arc::new(AtomicBool::new(false)),
             stt_active: Arc::new(AtomicBool::new(false)),
-            stopped_session: 0,
-            active_session: 0,
+            stt_session: 0,
+            stt_stopped_through: 0,
+            mic_gain: hark_audio::Gain::default(),
             deepgram_api_key: None,
             ai_acceleration: "auto".to_string(),
             embedder_device: "CPU".to_string(),

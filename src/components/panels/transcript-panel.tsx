@@ -105,6 +105,8 @@ export function TranscriptPanel() {
   const hasPartial = useTranscriptStore((s) => s.currentPartial.length > 0)
   // A start still waiting on the backend counts, so the operator can cancel it.
   const listening = isTranscribing || isStarting
+  // A stop failed, so the backend may still be listening.
+  const stopFailed = useTranscriptStore((s) => s.stopError !== null)
 
   return (
     <div
@@ -236,7 +238,7 @@ export function TranscriptPanel() {
       )}
 
       <div className="flex gap-2 border-t border-border px-3 py-2">
-        {listening ? (
+        {listening || stopFailed ? (
           <Button
             variant="ghost"
             size="sm"
@@ -244,13 +246,18 @@ export function TranscriptPanel() {
             onClick={stopTranscription}
           >
             <MicOffIcon className="size-3" />
-            Stop transcribing
+            {listening ? "Stop transcribing" : "Try stopping again"}
           </Button>
         ) : (
           <Button variant="ghost" size="sm" onClick={startTranscription}>
             <MicIcon className="size-3" />
             Start transcribing
           </Button>
+        )}
+        {stopFailed && !listening && (
+          <span className="self-center text-xs font-medium text-warning">
+            Listening may still be on
+          </span>
         )}
       </div>
     </div>

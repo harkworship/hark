@@ -55,8 +55,18 @@ describe("settings store", () => {
     expect(state.sttProvider).toBe("whisper")
     expect(state.deepgramApiKey).toBe("dg-key")
     // Defaults remain for keys with null
-    expect(state.autoMode).toBe(false)
+    expect(state.addHeardToSchedule).toBe(true)
     expect(state.confidenceThreshold).toBe(0.8)
+  })
+
+  it("ignores the old autoMode key, so heard verses still join the schedule", async () => {
+    mockGet.mockImplementation(async (key: string) => (key === "autoMode" ? false : null))
+
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+
+    expect(useSettingsStore.getState().addHeardToSchedule).toBe(true)
+    expect(mockGet).not.toHaveBeenCalledWith("autoMode")
   })
 
   it("hydrate with no persisted values falls back to defaults", async () => {
@@ -69,7 +79,7 @@ describe("settings store", () => {
 
     expect(after.gain).toBe(before.gain)
     expect(after.sttProvider).toBe(before.sttProvider)
-    expect(after.autoMode).toBe(before.autoMode)
+    expect(after.addHeardToSchedule).toBe(before.addHeardToSchedule)
   })
 
   it("a setter call after hydration writes the full snapshot to disk", async () => {
@@ -140,9 +150,9 @@ describe("settings store", () => {
     const { hydrateSettings, useSettingsStore } = await import("./settings-store")
     await hydrateSettings()
 
-    useSettingsStore.getState().setAutoMode(true)
+    useSettingsStore.getState().setAddHeardToSchedule(false)
     await flushSave()
-    useSettingsStore.getState().setAutoMode(false)
+    useSettingsStore.getState().setAutoTake(false)
     await flushSave()
 
     // Every failure uses the same id, so the second replaces the first.
@@ -154,6 +164,42 @@ describe("settings store", () => {
     })
     expect(errors[0].detail).toContain("disk full")
     errorSpy.mockRestore()
+  })
+
+  it("keeps the confidence threshold between 0.80 and 1", async () => {
+    mockGet.mockResolvedValue(null)
+    const { useSettingsStore } = await import("./settings-store")
+    const { setConfidenceThreshold } = useSettingsStore.getState()
+    const threshold = () => useSettingsStore.getState().confidenceThreshold
+
+    setConfidenceThreshold(0.5)
+    expect(threshold()).toBe(0.8)
+    setConfidenceThreshold(1.4)
+    expect(threshold()).toBe(1)
+    setConfidenceThreshold(0.92)
+    expect(threshold()).toBe(0.92)
+    setConfidenceThreshold(Number.NaN)
+    expect(threshold()).toBe(0.92)
+  })
+
+  it("raises a saved threshold of 0.5 to 0.80 on hydrate", async () => {
+    mockGet.mockImplementation(async (key: string) => (key === "confidenceThreshold" ? 0.5 : null))
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    expect(useSettingsStore.getState().confidenceThreshold).toBe(0.8)
+  })
+
+  it("starts with Remote control off even when an older version saved it on", async () => {
+    mockGet.mockImplementation(async (key: string) => (key === "remoteControl" ? true : null))
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    expect(useSettingsStore.getState().remoteControl).toBe(false)
+    expect(mockGet).not.toHaveBeenCalledWith("remoteControl")
+
+    useSettingsStore.getState().setRemoteControl(true)
+    useSettingsStore.getState().setGain(1.2)
+    await flushSave()
+    expect(mockSet).not.toHaveBeenCalledWith("remoteControl", expect.anything())
   })
 
   it("aiAcceleration defaults to 'auto'", async () => {

@@ -72,7 +72,31 @@ describe("transcription.start", () => {
       provider: "whisper",
       logTranscripts: false,
       session: expect.any(Number),
+      test: false,
     })
+  })
+
+  it("tells the backend a mic test is only a test", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription } = await load()
+    await transcription.startTest()
+    expect(mockInvoke).toHaveBeenCalledWith(
+      "start_transcription",
+      expect.objectContaining({ test: true }),
+    )
+  })
+
+  it("takes the Bible the start reply says is in force", async () => {
+    mockInvoke.mockImplementation((cmd: string) =>
+      Promise.resolve(cmd === "start_transcription" ? { translation_id: 3, revision: 5 } : kjv),
+    )
+    const { transcription } = await load()
+    const bible = (await import("@/stores/bible-store")).useBibleStore
+    bible.setState({ activeTranslationId: 1, translationRevision: 0 })
+
+    await transcription.start()
+
+    expect(bible.getState().activeTranslationId).toBe(3)
   })
 
   it("forwards the Deepgram key when Deepgram is the provider", async () => {
@@ -196,7 +220,7 @@ describe("transcription.stop", () => {
     expect(transcript.getState().isTranscribing).toBe(false)
   })
 
-  it("sends one stop for a double click", async () => {
+  it("sends a stop for each click of a double click, and both settle", async () => {
     const replies: Array<(active: Reply) => void> = []
     mockInvoke.mockImplementation(() => new Promise<Reply>((r) => replies.push(r)))
     const { transcript, transcription } = await load()
@@ -204,10 +228,15 @@ describe("transcription.stop", () => {
 
     const first = transcription.stop()
     const second = transcription.stop()
-    expect(second).toBe(first)
-    expect(mockInvoke.mock.calls.map(([cmd]) => cmd)).toEqual(["stop_transcription"])
+    // Each stop is scoped to its own session, so an older one cannot stop a
+    // newer start (P5's rule). Both go out and both settle.
+    expect(mockInvoke.mock.calls.map(([cmd]) => cmd)).toEqual([
+      "stop_transcription",
+      "stop_transcription",
+    ])
     replies[0](kjv)
-    await first
+    replies[1](kjv)
+    await Promise.all([first, second])
     expect(transcript.getState().isTranscribing).toBe(false)
   })
 
@@ -223,13 +252,14 @@ describe("transcription.stop", () => {
     await transcription.start()
     const stopping = transcription.stop()
 
-    // The provider ends while the stop is out, so the operator can start
-    // again before the stop's reply arrives.
+    // The provider ends while the stop is out. A start made now waits for the
+    // stop's reply, then runs, and the reply leaves it alone.
     emit("stt_ended", { error: null, translation_id: 1, revision: 1 }, transcription.session())
-    await transcription.start()
-    transcript.getState().setConnectionStatus("connected")
+    const starting = transcription.start()
     replyToStop(kjv)
     await stopping
+    await starting
+    transcript.getState().setConnectionStatus("connected")
 
     expect(transcript.getState().isTranscribing).toBe(true)
     expect(transcript.getState().connectionStatus).toBe("connected")
@@ -309,8 +339,8 @@ describe("transcription.stop", () => {
     expect(bible.getState().activeTranslationId).toBe(4)
   })
 
-  it("stays quiet when the backend says it was not running", async () => {
-    mockInvoke.mockRejectedValue("Transcription is not running")
+  it("stays quiet when the backend had nothing to stop", async () => {
+    mockInvoke.mockResolvedValue(kjv)
     const { transcription } = await load()
     await transcription.stop()
     expect(mockError).not.toHaveBeenCalled()
@@ -327,10 +357,230 @@ describe("transcription.stop", () => {
 
     await transcription.stop()
 
-    expect(mockError).toHaveBeenCalledWith("Could not stop transcription", {
+    expect(mockError).toHaveBeenCalledWith("Hark couldn't stop listening", {
       detail: "Audio device disappeared",
+      id: "stop-failed",
     })
     expect(transcript.getState().isTranscribing).toBe(false)
+  })
+
+  it("keeps Start locked after a failed stop until a stop goes through", async () => {
+    mockInvoke.mockRejectedValue("IPC bridge closed")
+    const { transcript, transcription } = await load()
+    await transcription.start()
+    await transcription.stop()
+
+    expect(transcription.unconfirmed()).toBe(true)
+    expect(transcript.getState().stopError).toBe("IPC bridge closed")
+
+    // Start does nothing while the backend may still be listening.
+    mockInvoke.mockReset().mockResolvedValue(undefined)
+    await transcription.start()
+    await transcription.startTest()
+    expect(mockInvoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
+    expect(transcript.getState().connectionStatus).toBe("disconnected")
+
+    // Trying the stop again and having it go through unlocks Start.
+    await transcription.stop()
+    expect(transcription.unconfirmed()).toBe(false)
+    expect(transcript.getState().stopError).toBeNull()
+    await transcription.start()
+    expect(mockInvoke).toHaveBeenCalledWith("start_transcription", expect.anything())
+  })
+
+  it("says again that the stop failed when Start or Test mic is tried", async () => {
+    mockInvoke.mockRejectedValue("IPC bridge closed")
+    const { transcription } = await load()
+    await transcription.stop()
+
+    // The operator closed the notice, then pressed Start and Test mic.
+    mockError.mockClear()
+    await transcription.start()
+    await transcription.startTest()
+    expect(mockError).toHaveBeenCalledTimes(2)
+    expect(mockError).toHaveBeenLastCalledWith("Hark couldn't stop listening", {
+      detail: "IPC bridge closed",
+      id: "stop-failed",
+    })
+    expect(mockInvoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
+  })
+
+  it("refuses a start after a failed stop without showing it connecting or taking it over", async () => {
+    mockInvoke.mockRejectedValue("IPC bridge closed")
+    const { transcript, transcription } = await load()
+    await transcription.start()
+    const owner = transcription.origin()
+    await transcription.stop()
+    expect(transcription.unconfirmed()).toBe(true)
+
+    const seen: string[] = []
+    const off = transcript.subscribe((s) => seen.push(s.connectionStatus))
+    await transcription.start()
+    off()
+    expect(seen).not.toContain("connecting")
+    expect(transcription.origin()).toBe(owner)
+  })
+
+  it("keeps the stop error when an earlier stop goes through after a later one failed", async () => {
+    let first!: () => void
+    mockInvoke
+      .mockImplementationOnce(() => new Promise<void>((r) => (first = r)))
+      .mockRejectedValueOnce("IPC bridge closed")
+    const { transcript, transcription } = await load()
+    const earlier = transcription.stop()
+    await transcription.stop()
+    expect(transcript.getState().stopError).toBe("IPC bridge closed")
+
+    first()
+    await earlier
+    expect(transcription.unconfirmed()).toBe(true)
+    expect(transcript.getState().stopError).toBe("IPC bridge closed")
+  })
+
+  it("counts a retry that found nothing running as a confirmed stop", async () => {
+    mockInvoke.mockRejectedValue("IPC bridge closed")
+    const { transcript, transcription } = await load()
+    await transcription.stop()
+    expect(transcription.unconfirmed()).toBe(true)
+
+    mockInvoke.mockResolvedValue(kjv)
+    await transcription.stop()
+    expect(transcription.unconfirmed()).toBe(false)
+    expect(transcript.getState().stopError).toBeNull()
+  })
+
+  it("does not send a start that waited on a stop that then failed", async () => {
+    let fail: (e: string) => void = () => {}
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription"
+        ? new Promise((_, reject) => (fail = reject))
+        : Promise.resolve(undefined),
+    )
+    const { transcript, transcription } = await load()
+    const stopped = transcription.stop()
+    const started = transcription.start()
+    fail("IPC bridge closed")
+    await Promise.all([stopped, started])
+
+    expect(mockInvoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
+    expect(transcription.listening()).toBe(false)
+    expect(transcript.getState()).toMatchObject({
+      isTranscribing: false,
+      connectionStatus: "disconnected",
+      stopError: "IPC bridge closed",
+    })
+  })
+
+  it("stays unlocked when an older stop fails after a newer one went through", async () => {
+    let fail: (e: string) => void = () => {}
+    let stops = 0
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription" && ++stops === 1
+        ? new Promise((_, reject) => (fail = reject))
+        : Promise.resolve(undefined),
+    )
+    const { transcript, transcription } = await load()
+    const first = transcription.stop()
+    await transcription.stop()
+    fail("IPC bridge closed")
+    await first
+
+    expect(transcription.unconfirmed()).toBe(false)
+    expect(transcript.getState().stopError).toBeNull()
+  })
+})
+
+describe("transcription.stopAll", () => {
+  /**
+   * The backend as stop_transcription sees it after a reload: the old
+   * webview's session 57 still listens. A numbered stop only stops sessions
+   * up to its number, and replies Ok and leaves the rest running.
+   */
+  function backend() {
+    const state = { listening: true, reachable: false }
+    mockInvoke.mockImplementation((cmd: string, args?: { session?: number }) => {
+      if (cmd !== "stop_transcription") return Promise.resolve(undefined)
+      if (!state.reachable) return Promise.reject("IPC bridge closed")
+      const stops = state.listening && (args?.session === undefined || 57 <= args.session)
+      if (!stops) return Promise.resolve(kjv)
+      state.listening = false
+      return Promise.resolve(kjv)
+    })
+    return state
+  }
+
+  it("keeps Start and Test mic locked after a failed boot stop until a stop with no session goes through", async () => {
+    const rust = backend()
+    const { transcript, transcription } = await load()
+
+    await transcription.stopAll()
+    expect(mockInvoke).toHaveBeenLastCalledWith("stop_transcription", {})
+    expect(transcription.unconfirmed()).toBe(true)
+    expect(transcript.getState().stopError).toBe("IPC bridge closed")
+
+    await transcription.start()
+    await transcription.startTest()
+    expect(mockInvoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
+
+    // The retry from this webview carries no session, so it reaches the old one.
+    rust.reachable = true
+    await transcription.stop()
+    expect(mockInvoke).toHaveBeenLastCalledWith("stop_transcription", {})
+    expect(rust.listening).toBe(false)
+    expect(transcription.unconfirmed()).toBe(false)
+    expect(transcript.getState().stopError).toBeNull()
+
+    await transcription.start()
+    expect(mockInvoke).toHaveBeenCalledWith("start_transcription", expect.anything())
+  })
+
+  it("keeps Start locked when a numbered stop goes through while the failed boot stop was out", async () => {
+    let fail: (e: string) => void = () => {}
+    mockInvoke.mockImplementation((cmd: string, args?: { session?: number }) => {
+      if (cmd !== "stop_transcription") return Promise.resolve(undefined)
+      if (args?.session === undefined) return new Promise((_, reject) => (fail = reject))
+      // The old webview's session 57 still listens, so a numbered stop from here finds nothing.
+      return Promise.resolve(kjv)
+    })
+    const { transcript, transcription } = await load()
+    const boot = transcription.stopAll()
+
+    // Sermon is pressed and stopped again before the boot stop replies.
+    const started = transcription.start()
+    await transcription.stop()
+    expect(mockInvoke).toHaveBeenLastCalledWith("stop_transcription", {
+      session: expect.any(Number),
+    })
+    fail("IPC bridge closed")
+    await Promise.all([boot, started])
+
+    expect(transcription.unconfirmed()).toBe(true)
+    expect(transcript.getState().stopError).toBe("IPC bridge closed")
+    await transcription.start()
+    await transcription.startTest()
+    expect(mockInvoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
+  })
+
+  it("keeps Start locked when the retry fails too", async () => {
+    backend()
+    const { transcription } = await load()
+    await transcription.stopAll()
+    await transcription.stop()
+    expect(mockInvoke).toHaveBeenLastCalledWith("stop_transcription", {})
+    expect(transcription.unconfirmed()).toBe(true)
+    await transcription.start()
+    expect(mockInvoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
+  })
+
+  it("sends numbered stops again once the boot stop is confirmed", async () => {
+    mockInvoke.mockResolvedValue(kjv)
+    const { transcription } = await load()
+    await transcription.stopAll()
+    expect(transcription.unconfirmed()).toBe(false)
+    await transcription.stop()
+    expect(mockInvoke).toHaveBeenLastCalledWith("stop_transcription", {
+      session: expect.any(Number),
+    })
   })
 })
 
@@ -349,6 +599,7 @@ describe("backend events", () => {
   })
 
   it("stt_error sets the error state and reports it", async () => {
+    mockInvoke.mockResolvedValue(undefined)
     const { transcript, startEvents } = await load()
     startEvents()
     emit("stt_error", "WebSocket closed unexpectedly")
@@ -360,6 +611,7 @@ describe("backend events", () => {
   })
 
   it("stt_ended stops listening when the provider ends on its own", async () => {
+    mockInvoke.mockResolvedValue(undefined)
     const { transcript, startEvents } = await load()
     startEvents()
     transcript.getState().setTranscribing(true)
@@ -395,6 +647,20 @@ describe("backend events", () => {
     await transcription.start()
     emit("transcript_final", { text: "for God so loved", is_final: true, confidence: 0.9 })
     expect(island.get().serviceStart).toBeGreaterThan(0)
+  })
+
+  it("never starts the service clock for Test mic", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription, startEvents } = await load()
+    const { island } = await import("./island")
+    startEvents()
+
+    await transcription.startTest()
+    emit("stt_connected", null)
+    emit("transcript_partial", { text: "testing one two", is_final: false, confidence: 0.9 })
+    emit("transcript_final", { text: "testing one two", is_final: true, confidence: 0.9 })
+
+    expect(island.get().serviceStart).toBe(0)
   })
 
   it("reports a provider that ends before it was ready as a failed start, with no clock", async () => {
@@ -451,6 +717,32 @@ describe("backend events", () => {
 
     expect(transcript.getState().isTranscribing).toBe(false)
     expect(transcript.getState().connectionStatus).toBe("error")
+  })
+
+  it("ignores an end, error or status from an old run that lands after a new start", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcript, transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start()
+    const old = transcription.session()
+    // The old provider exits on its own, then the operator listens again
+    // before its end reaches the webview.
+    await transcription.stop()
+    await transcription.start()
+    const now = transcription.session()
+    emit("stt_connected", null, now)
+
+    emit("stt_ended", { error: "socket closed", translation_id: 1, revision: 1 }, old)
+    emit("stt_error", "socket closed", old)
+    emit("stt_disconnected", null, old)
+
+    expect(transcription.session()).toBe(now)
+    expect(transcript.getState().isTranscribing).toBe(true)
+    expect(transcript.getState().connectionStatus).toBe("connected")
+    expect(mockError).not.toHaveBeenCalled()
+    // The new run's words still count.
+    emit("transcript_final", { text: "for God so loved", is_final: true, confidence: 0.9 }, now)
+    expect(transcript.getState().segments.map((s) => s.text)).toEqual(["for God so loved"])
   })
 
   it("stt_ended moves the picker to a translation a voice command switched to", async () => {
@@ -523,6 +815,7 @@ describe("backend events", () => {
   })
 
   it("transcript_final appends a segment and clears the partial", async () => {
+    mockInvoke.mockResolvedValue(undefined)
     const { transcript, startEvents } = await load()
     startEvents()
     emit("transcript_partial", { text: "in the beg", is_final: false, confidence: 0.5 })
@@ -545,57 +838,6 @@ describe("backend events", () => {
       expect(transcript.getState().connectionStatus).toBe("connected")
     },
   )
-
-  it("restarts listening on the new mic when the input changes", async () => {
-    mockInvoke.mockResolvedValue(undefined)
-    const { settings, transcript, transcription, startEvents } = await load()
-    startEvents()
-    settings.setState({ audioDeviceId: "usb-1" })
-    await transcription.start()
-    mockInvoke.mockClear()
-
-    settings.getState().setAudioDeviceId("usb-2")
-    await vi.waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(2))
-    await vi.waitFor(() => expect(transcript.getState().isTranscribing).toBe(true))
-
-    expect(mockInvoke.mock.calls.map(([cmd]) => cmd)).toEqual([
-      "stop_transcription",
-      "start_transcription",
-    ])
-    expect(mockInvoke).toHaveBeenLastCalledWith(
-      "start_transcription",
-      expect.objectContaining({ deviceId: "usb-2" }),
-    )
-  })
-
-  it("follows a voice translation switch whose event a mic switch dropped", async () => {
-    // Rust's active translation, which the stop and start replies carry.
-    let active = { translation_id: 1, revision: 1 }
-    mockInvoke.mockImplementation((cmd: string) =>
-      Promise.resolve(
-        cmd === "stop_transcription" || cmd === "start_transcription" ? active : null,
-      ),
-    )
-    const { settings, transcription, startEvents } = await load()
-    const { useBibleStore } = await import("@/stores/bible-store")
-    useBibleStore.setState({ activeTranslationId: 1 })
-    startEvents()
-    settings.setState({ audioDeviceId: "usb-1" })
-    await transcription.start()
-    const old = transcription.session()
-
-    // "read in NIV": Rust switches just before the mic switch stops the old capture.
-    active = { translation_id: 3, revision: 2 }
-    settings.getState().setAudioDeviceId("usb-2")
-    await vi.waitFor(() => expect(transcription.session()).not.toBe(old))
-    // Its event reaches the webview only after the switch, and is dropped.
-    emit("translation_command", { abbreviation: "NIV", translation_id: 3, revision: 2 }, old)
-
-    await vi.waitFor(() =>
-      expect(mockInvoke).toHaveBeenLastCalledWith("start_transcription", expect.anything()),
-    )
-    await vi.waitFor(() => expect(useBibleStore.getState().activeTranslationId).toBe(3))
-  })
 
   it("keeps a translation picked while a stop's reply was on its way", async () => {
     let reply: (active: Reply) => void = () => {}
@@ -634,141 +876,37 @@ describe("backend events", () => {
     expect(useBibleStore.getState().activeTranslationId).toBe(1)
   })
 
-  it("moves a start still in flight to a mic picked meanwhile", async () => {
-    const starts: Array<() => void> = []
-    mockInvoke.mockImplementation((cmd: string) =>
-      cmd === "start_transcription"
-        ? new Promise<void>((r) => starts.push(r))
-        : Promise.resolve(undefined),
-    )
-    const { settings, transcript, transcription, startEvents } = await load()
-    startEvents()
-    settings.setState({ audioDeviceId: "usb-1" })
-
-    const pending = transcription.start()
-    settings.getState().setAudioDeviceId("usb-2")
-    starts.shift()!()
-    await pending
-    await vi.waitFor(() => expect(starts).toHaveLength(1))
-    starts.shift()!()
-    await vi.waitFor(() => expect(transcript.getState().isTranscribing).toBe(true))
-
-    expect(mockInvoke.mock.calls.map(([cmd, args]) => [cmd, args?.deviceId])).toEqual([
-      ["start_transcription", "usb-1"],
-      ["stop_transcription", undefined],
-      ["start_transcription", "usb-2"],
-    ])
-  })
-
-  it("ends on the last mic picked when picks come during a switch", async () => {
-    const starts: Array<() => void> = []
-    mockInvoke.mockImplementation((cmd: string) =>
-      cmd === "start_transcription"
-        ? new Promise<void>((r) => starts.push(r))
-        : Promise.resolve(undefined),
-    )
-    const { settings, transcript, transcription, startEvents } = await load()
-    startEvents()
-    settings.setState({ audioDeviceId: "usb-1" })
-    const first = transcription.start()
-    starts.shift()!()
-    await first
-    mockInvoke.mockClear()
-
-    settings.getState().setAudioDeviceId("usb-2")
-    await vi.waitFor(() => expect(starts).toHaveLength(1))
-    // Two more picks while the switch to usb-2 is starting.
-    settings.getState().setAudioDeviceId("usb-3")
-    settings.getState().setAudioDeviceId("usb-4")
-    await Promise.resolve()
-    expect(starts).toHaveLength(1)
-    starts.shift()!()
-    await vi.waitFor(() => expect(starts).toHaveLength(1))
-    starts.shift()!()
-    await vi.waitFor(() => expect(transcript.getState().isTranscribing).toBe(true))
-    await Promise.resolve()
-
-    expect(mockInvoke.mock.calls.map(([cmd, args]) => [cmd, args?.deviceId])).toEqual([
-      ["stop_transcription", undefined],
-      ["start_transcription", "usb-2"],
-      ["stop_transcription", undefined],
-      ["start_transcription", "usb-4"],
-    ])
-  })
-
-  it("keeps who started listening across a mic switch", async () => {
+  it("drops a partial from a session that has stopped", async () => {
     mockInvoke.mockResolvedValue(undefined)
-    const { settings, transcript, transcription, startEvents } = await load()
+    const { transcript, transcription, startEvents } = await load()
     startEvents()
-    settings.setState({ audioDeviceId: "usb-1" })
     await transcription.start()
-    const run = transcription.run()
-    const session = transcription.session()
+    const stopped = transcription.session()
+    await transcription.stop()
+    emit("transcript_partial", { text: "and the word", is_final: false, confidence: 0.5 }, stopped)
+    expect(transcript.getState().currentPartial).toBe("")
+  })
 
-    settings.getState().setAudioDeviceId("usb-2")
-    await vi.waitFor(() => expect(transcription.session()).toBe(session + 2))
-    await vi.waitFor(() => expect(transcript.getState().isTranscribing).toBe(true))
-    expect(transcription.run()).toBe(run)
+  it("follows a voice Bible command only from the session it was heard in, never in a mic test", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription, startEvents } = await load()
+    const { useBibleStore } = await import("@/stores/bible-store")
+    const followTranslation = vi.fn()
+    useBibleStore.setState({ followTranslation })
+    startEvents()
+    const say = (session: number) =>
+      emit("translation_command", { abbreviation: "WEB", translation_id: 2, revision: 2 }, session)
+
+    await transcription.start()
+    const service = transcription.session()
+    say(service)
+    expect(followTranslation).toHaveBeenCalledWith(expect.objectContaining({ translation_id: 2 }))
 
     await transcription.stop()
-    expect(transcription.run()).not.toBe(run)
-  })
-
-  it("tries the mic picked during a start when that start fails", async () => {
-    const starts: Array<{ ok: () => void; fail: (e: string) => void }> = []
-    mockInvoke.mockImplementation((cmd: string) =>
-      cmd === "start_transcription"
-        ? new Promise<void>((ok, fail) => starts.push({ ok, fail }))
-        : Promise.resolve(undefined),
-    )
-    const { settings, transcript, transcription, startEvents } = await load()
-    startEvents()
-    settings.setState({ audioDeviceId: "usb-1" })
-
-    const pending = transcription.start()
-    settings.getState().setAudioDeviceId("usb-2")
-    starts.shift()!.fail("Audio device usb-1 not found")
-    await pending
-    await vi.waitFor(() => expect(starts).toHaveLength(1))
-    starts.shift()!.ok()
-    await vi.waitFor(() => expect(transcript.getState().isTranscribing).toBe(true))
-
-    expect(mockInvoke.mock.calls.map(([cmd, args]) => [cmd, args?.deviceId])).toEqual([
-      ["start_transcription", "usb-1"],
-      ["stop_transcription", undefined],
-      ["start_transcription", "usb-2"],
-    ])
-    // The failed mic was already replaced, so there is nothing to report.
-    expect(mockError).not.toHaveBeenCalled()
-  })
-
-  it("stays stopped after a failed start, even when a mic is picked later", async () => {
-    mockInvoke.mockImplementation((cmd: string) =>
-      cmd === "start_transcription"
-        ? Promise.reject("Audio device usb-1 not found")
-        : Promise.resolve(undefined),
-    )
-    const { settings, transcript, transcription, startEvents } = await load()
-    startEvents()
-    settings.setState({ audioDeviceId: "usb-1" })
-    await transcription.start()
-    expect(mockError).toHaveBeenCalledWith("Could not start transcription", {
-      detail: "Audio device usb-1 not found",
-    })
-    mockInvoke.mockClear()
-
-    settings.getState().setAudioDeviceId("usb-2")
-    await Promise.resolve()
-    expect(mockInvoke).not.toHaveBeenCalled()
-    expect(transcript.getState().isTranscribing).toBe(false)
-  })
-
-  it("leaves the mic setting alone while not listening", async () => {
-    const { settings, startEvents } = await load()
-    startEvents()
-    settings.getState().setAudioDeviceId("usb-2")
-    await Promise.resolve()
-    expect(mockInvoke).not.toHaveBeenCalled()
+    say(service)
+    await transcription.startTest()
+    say(transcription.session())
+    expect(followTranslation).toHaveBeenCalledTimes(1)
   })
 
   it("a late stt_ended from a stopped session leaves the next one listening", async () => {
@@ -807,7 +945,7 @@ describe("backend events", () => {
     expect(mockError).not.toHaveBeenCalled()
   })
 
-  it("drops late transcript text from a stopped session", async () => {
+  it("drops a late partial from a stopped session and keeps its late final words", async () => {
     mockInvoke.mockResolvedValue(undefined)
     const { transcript, transcription, startEvents } = await load()
     startEvents()
@@ -819,7 +957,9 @@ describe("backend events", () => {
     emit("transcript_partial", { text: "and the wor", is_final: false, confidence: 0.4 }, first)
     emit("transcript_final", { text: "and the word", is_final: true, confidence: 0.9 }, first)
 
-    expect(transcript.getState().segments).toEqual([])
+    // Service words that arrive late still belong in the transcript. Only a
+    // Test mic session's words are dropped (see mic.test.ts).
+    expect(transcript.getState().segments.map((x) => x.text)).toEqual(["and the word"])
     expect(transcript.getState().currentPartial).toBe("")
   })
 
@@ -918,6 +1058,21 @@ describe("mic meter", () => {
 
     level(first)
     expect(audio.getState().level).toEqual(quiet)
+  })
+
+  it("shows the Settings mic check only while nothing is listening", async () => {
+    const { transcription, audio } = await listening()
+    const check = (data: typeof loud) =>
+      handlers.get("audio_level")!({ payload: { session: null, data } })
+
+    // The mic check's untagged level can't take over a running meter.
+    check({ rms: 0.2, peak: 0.3 })
+    expect(audio.getState().level).toEqual(loud)
+
+    mockInvoke.mockResolvedValue(kjv)
+    await transcription.stop()
+    check({ rms: 0.2, peak: 0.3 })
+    expect(audio.getState().level).toEqual({ rms: 0.2, peak: 0.3 })
   })
 
   it("shows no level before a start", async () => {
