@@ -347,7 +347,7 @@ function DeskRow({
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 align="end"
-                className="w-48 bg-popover"
+                className="w-48 bg-popup"
                 onCloseAutoFocus={(e) => {
                   if (release()) {
                     e.preventDefault()

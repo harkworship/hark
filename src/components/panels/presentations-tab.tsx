@@ -144,8 +144,8 @@ export function PresentationsTab() {
           <span className="text-xs font-medium text-action">Drop .pptx or .harkpres to import</span>
         </div>
       )}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
-        <span className="text-xs text-muted-foreground">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline px-3 py-2">
+        <span className="text-xs text-text-3">
           {items.length} {items.length === 1 ? "presentation" : "presentations"}
         </span>
 
@@ -154,13 +154,13 @@ export function PresentationsTab() {
             value={sort}
             onChange={(e) => setSort(e.target.value as PresSort)}
             title="Sort"
-            className="h-7 rounded-md border border-control-line bg-control px-1.5 text-[0.6875rem] text-foreground hover:border-field-edge"
+            className="h-7 rounded-md border border-control-line bg-control px-1.5 text-[0.6875rem] text-text hover:border-field-edge"
           >
             <option value="newest">Newest</option>
             <option value="name">Name</option>
           </select>
 
-          <div className="flex items-center gap-0.5 rounded-md border border-border p-0.5">
+          <div className="flex items-center gap-0.5 rounded-md border border-hairline p-0.5">
             {VIEWS.map(({ value, label, Icon }) => (
               <button
                 key={value}
@@ -169,9 +169,7 @@ export function PresentationsTab() {
                 onClick={() => setView(value)}
                 className={cn(
                   "flex size-6 items-center justify-center rounded transition-colors",
-                  view === value
-                    ? "bg-sel text-sel-text"
-                    : "text-muted-foreground hover:text-foreground",
+                  view === value ? "bg-sel text-sel-text" : "text-text-3 hover:text-text",
                 )}
               >
                 <Icon className="size-3.5" />
@@ -294,7 +292,7 @@ function DeckName({
         e.currentTarget.select()
       }}
       className={cn(
-        "min-w-0 flex-1 rounded border border-primary/60 bg-background px-1 py-0.5 text-xs text-foreground outline-none focus-visible:shadow-focus",
+        "min-w-0 flex-1 rounded border border-action/60 bg-surface px-1 py-0.5 text-xs text-text outline-none focus-visible:shadow-focus",
         className,
       )}
     />
@@ -321,9 +319,7 @@ const Thumb = memo(function Thumb({ presentation }: { presentation: Presentation
   return slide ? (
     <ScaledSlideView slide={slide} />
   ) : (
-    <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-      Empty
-    </div>
+    <div className="flex h-full items-center justify-center text-xs text-text-3">Empty</div>
   )
 })
 
@@ -429,7 +425,7 @@ function PresentationCard({
       onDragStart={dragStart(presentation)}
       onClick={onPresent}
       onDoubleClick={onTake}
-      className="group cursor-pointer overflow-hidden rounded-md border border-border transition-colors hover:border-primary/50"
+      className="group cursor-pointer overflow-hidden rounded-md border border-hairline transition-colors hover:border-action/50"
     >
       <div className="relative aspect-video bg-black">
         <Thumb presentation={presentation} />
@@ -441,13 +437,13 @@ function PresentationCard({
       </div>
       {!dense && (
         <div className="flex items-center gap-1 px-2 py-1.5">
-          <MonitorPlayIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          <MonitorPlayIcon className="size-3.5 shrink-0 text-text-3" />
           <DeckName
             title={presentation.title}
             editing={editing}
             onCommit={onRename}
             onDone={() => setEditing(false)}
-            className="flex-1 truncate text-xs text-foreground"
+            className="flex-1 truncate text-xs text-text"
           />
           <Actions
             isPptx={isPptx}
@@ -487,7 +483,7 @@ function PresentationRow({
       onDragStart={dragStart(presentation)}
       onClick={onPresent}
       onDoubleClick={onTake}
-      className="group flex cursor-pointer items-center gap-2.5 rounded-md border border-border p-1.5 transition-colors hover:bg-control-hover"
+      className="group flex cursor-pointer items-center gap-2.5 rounded-md border border-hairline p-1.5 transition-colors hover:bg-control-hover"
     >
       <div
         className={cn("shrink-0 overflow-hidden rounded bg-black", big ? "h-14 w-24" : "h-9 w-16")}
@@ -500,9 +496,9 @@ function PresentationRow({
           editing={editing}
           onCommit={onRename}
           onDone={() => setEditing(false)}
-          className="truncate text-xs text-foreground"
+          className="truncate text-xs text-text"
         />
-        <span className="text-[0.625rem] text-muted-foreground">
+        <span className="text-[0.625rem] text-text-3">
           {presentation.slides.length} {presentation.slides.length === 1 ? "slide" : "slides"}
         </span>
       </div>

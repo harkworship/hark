@@ -83,7 +83,10 @@ describe("ApiKeyPrompt", () => {
 
   it("keeps the default button variant so action hover and pressed apply", () => {
     render(<Prompt onOpenChange={() => {}} />)
-    expect(button("Open settings").className).not.toMatch(/bg-primary/)
+    const classes = button("Open settings").className
+    expect(classes).toMatch(/hover:bg-action-hover/)
+    expect(classes).toMatch(/active:bg-action-pressed/)
+    expect(classes).not.toMatch(/hover:bg-action\//)
   })
 
   it("opens settings after the dialog has closed, with no timer", async () => {

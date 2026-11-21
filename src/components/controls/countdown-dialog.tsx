@@ -64,7 +64,7 @@ export function CountdownDialog({
 
         <div className="flex flex-col gap-3">
           <div className="flex items-center gap-3">
-            <label className="w-24 text-xs text-muted-foreground">Minutes</label>
+            <label className="w-24 text-xs text-text-3">Minutes</label>
             <Input
               type="number"
               min={0}
@@ -76,12 +76,12 @@ export function CountdownDialog({
           </div>
 
           <div className="flex items-center gap-3">
-            <label className="w-24 shrink-0 text-xs text-muted-foreground">Message</label>
+            <label className="w-24 shrink-0 text-xs text-text-3">Message</label>
             <Input value={message} onChange={(e) => setMessage(e.target.value)} />
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs text-muted-foreground">At zero</label>
+            <label className="text-xs text-text-3">At zero</label>
             <div className="flex items-center gap-1">
               {ON_ZERO.map((o) => (
                 <button
@@ -93,7 +93,7 @@ export function CountdownDialog({
                     "rounded border px-2 py-1 text-[0.6875rem] font-medium transition-colors",
                     onZero === o.value
                       ? "border-sel-edge bg-sel text-sel-text"
-                      : "border-control-line text-muted-foreground hover:text-foreground",
+                      : "border-control-line text-text-3 hover:text-text",
                   )}
                 >
                   {o.label}
@@ -104,13 +104,13 @@ export function CountdownDialog({
 
           {onZero === "message" && (
             <div className="flex items-center gap-3">
-              <label className="w-24 shrink-0 text-xs text-muted-foreground">End message</label>
+              <label className="w-24 shrink-0 text-xs text-text-3">End message</label>
               <Input value={endMessage} onChange={(e) => setEndMessage(e.target.value)} />
             </div>
           )}
 
           <div className="flex items-center gap-3">
-            <label className="w-24 shrink-0 text-xs text-muted-foreground">Background</label>
+            <label className="w-24 shrink-0 text-xs text-text-3">Background</label>
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <Button
                 variant="outline"
@@ -127,12 +127,12 @@ export function CountdownDialog({
               </Button>
               {bgName && (
                 <>
-                  <span className="min-w-0 flex-1 truncate text-[0.625rem] text-muted-foreground">
+                  <span className="min-w-0 flex-1 truncate text-[0.625rem] text-text-3">
                     {bgName}
                   </span>
                   <button
                     onClick={() => setBgPath(undefined)}
-                    className="text-[0.625rem] text-muted-foreground hover:text-foreground"
+                    className="text-[0.625rem] text-text-3 hover:text-text"
                   >
                     Clear
                   </button>

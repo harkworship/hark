@@ -73,7 +73,7 @@ export function DeskButton() {
             <ChevronDownIcon className="size-4! text-text-2 transition-transform in-aria-expanded:rotate-180" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent className="w-72 bg-popover p-1.5" onCloseAutoFocus={release}>
+        <DropdownMenuContent className="w-72 bg-popup p-1.5" onCloseAutoFocus={release}>
           <div className="max-h-[min(22rem,50vh)] overflow-y-auto">
             {all.map((desk, i) => (
               <DropdownMenuItem

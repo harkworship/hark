@@ -148,7 +148,7 @@ export function MediaTab() {
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline px-3 py-2">
         <div className="flex items-center gap-1">
           {FILTERS.map((f) => (
             <button
@@ -160,14 +160,14 @@ export function MediaTab() {
                 "rounded-md border px-2 py-1 text-[0.6875rem] font-medium transition-colors",
                 filter === f.value
                   ? "border-sel-edge bg-sel text-sel-text"
-                  : "border-control-line text-muted-foreground hover:text-foreground",
+                  : "border-control-line text-text-3 hover:text-text",
               )}
             >
               {f.label}
               <span
                 className={cn(
                   "ml-1 tabular-nums",
-                  filter === f.value ? "text-sel-muted" : "text-muted-foreground",
+                  filter === f.value ? "text-sel-muted" : "text-text-3",
                 )}
               >
                 {counts[f.value]}
@@ -181,13 +181,13 @@ export function MediaTab() {
             value={sort}
             onChange={(e) => setSort(e.target.value as MediaSort)}
             title="Sort"
-            className="h-7 rounded-md border border-control-line bg-control px-1.5 text-[0.6875rem] text-foreground hover:border-field-edge"
+            className="h-7 rounded-md border border-control-line bg-control px-1.5 text-[0.6875rem] text-text hover:border-field-edge"
           >
             <option value="newest">Newest</option>
             <option value="name">Name</option>
             <option value="type">Type</option>
           </select>
-          <div className="flex items-center gap-0.5 rounded-md border border-border p-0.5">
+          <div className="flex items-center gap-0.5 rounded-md border border-hairline p-0.5">
             {VIEWS.map(({ value, label, Icon }) => (
               <button
                 key={value}
@@ -196,9 +196,7 @@ export function MediaTab() {
                 onClick={() => setView(value)}
                 className={cn(
                   "flex size-6 items-center justify-center rounded transition-colors",
-                  view === value
-                    ? "bg-sel text-sel-text"
-                    : "text-muted-foreground hover:text-foreground",
+                  view === value ? "bg-sel text-sel-text" : "text-text-3 hover:text-text",
                 )}
               >
                 <Icon className="size-3.5" />
@@ -265,8 +263,8 @@ export function MediaTab() {
       )}
 
       {dragOver && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg border-2 border-dashed border-action/70 bg-background/80">
-          <div className="flex flex-col items-center gap-2 text-sm text-foreground">
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg border-2 border-dashed border-action/70 bg-surface/80">
+          <div className="flex flex-col items-center gap-2 text-sm text-text">
             <ImagePlusIcon className="size-6 text-action" />
             Drop images or videos to import
           </div>
@@ -335,7 +333,7 @@ function NameField({
         e.currentTarget.select()
       }}
       className={cn(
-        "min-w-0 flex-1 rounded border border-primary/60 bg-background px-1 py-0.5 text-foreground outline-none focus-visible:shadow-focus",
+        "min-w-0 flex-1 rounded border border-action/60 bg-surface px-1 py-0.5 text-text outline-none focus-visible:shadow-focus",
         className,
       )}
     />
@@ -364,9 +362,9 @@ function MediaThumb({
 }) {
   if (missing) {
     return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-muted/40 text-center">
+      <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-control/40 text-center">
         <AlertTriangleIcon className="size-4 text-warning" />
-        <span className="px-1 text-[0.5625rem] text-muted-foreground">File missing</span>
+        <span className="px-1 text-[0.5625rem] text-text-3">File missing</span>
       </div>
     )
   }
@@ -484,7 +482,7 @@ function MediaTile({
       data-live={isLive || undefined}
       className={cn(
         "group relative aspect-video cursor-pointer overflow-hidden rounded-md border bg-black transition-colors",
-        isLive ? "border-live" : "border-border hover:border-primary/50",
+        isLive ? "border-live" : "border-hairline hover:border-action/50",
       )}
     >
       <MediaThumb media={media} missing={missing} onMissing={onMissing} />
@@ -547,7 +545,7 @@ function MediaRow({
       data-live={isLive || undefined}
       className={cn(
         "group flex cursor-pointer items-center gap-2.5 rounded-md border p-1.5 transition-colors",
-        isLive ? "border-live bg-live/10" : "border-border hover:bg-control-hover",
+        isLive ? "border-live bg-live/10" : "border-hairline hover:bg-control-hover",
       )}
     >
       <div
@@ -564,11 +562,9 @@ function MediaRow({
           editing={editing}
           onCommit={onRename}
           onDone={() => setEditing(false)}
-          className="truncate text-xs text-foreground"
+          className="truncate text-xs text-text"
         />
-        <span className="text-[0.625rem] tracking-wider text-muted-foreground uppercase">
-          {media.kind}
-        </span>
+        <span className="text-[0.625rem] tracking-wider text-text-3 uppercase">{media.kind}</span>
       </div>
       {isLive && (
         <span
@@ -581,7 +577,7 @@ function MediaRow({
           onAdd={onAdd}
           onRename={() => setEditing(true)}
           onRemove={onRemove}
-          className="text-muted-foreground hover:text-foreground"
+          className="text-text-3 hover:text-text"
         />
       </div>
     </div>

@@ -95,10 +95,10 @@ function LivePartialLine() {
     <p
       ref={bindPartial}
       hidden
-      className="border-l-2 border-primary pl-2 text-base leading-relaxed text-foreground"
+      className="border-l-2 border-action pl-2 text-base leading-relaxed text-text"
     >
       {" "}
-      <span className="ml-1 inline-block size-1.5 animate-pulse rounded-full bg-primary align-middle" />
+      <span className="ml-1 inline-block size-1.5 animate-pulse rounded-full bg-action align-middle" />
     </p>
   )
 }
@@ -129,7 +129,7 @@ export function TranscriptPanel() {
   return (
     <div
       data-slot="transcript-panel"
-      className="flex flex-col overflow-hidden rounded-lg border border-card-edge bg-card"
+      className="flex flex-col overflow-hidden rounded-lg border border-card-edge bg-surface"
     >
       <PanelHeader title="Live transcript" icon={<MicIcon className="size-3" />}>
         <div className="flex items-end gap-2 pb-px">
@@ -155,7 +155,7 @@ export function TranscriptPanel() {
                     ? "animate-pulse bg-text-dim"
                     : connectionStatus === "error"
                       ? "bg-warning"
-                      : "bg-muted-foreground/40"
+                      : "bg-text-3/40"
               }`}
               title={connectionStatus}
             />
@@ -171,7 +171,7 @@ export function TranscriptPanel() {
             segments.length === 0 && !hasPartial && "h-full",
           )}
         >
-          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-linear-to-b from-card to-transparent" />
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-linear-to-b from-surface to-transparent" />
 
           {segments.length === 0 && !hasPartial && (
             <EmptyState
@@ -215,13 +215,13 @@ export function TranscriptPanel() {
       </div>
 
       {sermon.enabled && !summaryOnDesk && (
-        <div className="shrink-0 border-t border-border">
+        <div className="shrink-0 border-t border-hairline">
           <div className="flex items-center gap-2 px-3 pt-2">
-            <SparklesIcon className="size-3 text-primary" />
-            <span className="text-[0.625rem] font-semibold tracking-wider text-muted-foreground uppercase">
+            <SparklesIcon className="size-3 text-action" />
+            <span className="text-[0.625rem] font-semibold tracking-wider text-text-3 uppercase">
               Sermon summary
             </span>
-            <span className="flex-1 truncate text-[0.625rem] text-muted-foreground">
+            <span className="flex-1 truncate text-[0.625rem] text-text-3">
               {sermon.status === "updating"
                 ? "updating…"
                 : sermon.lastUpdatedAt
@@ -233,14 +233,14 @@ export function TranscriptPanel() {
                       : "not listening"}
             </span>
             {sermon.status === "error" && (
-              <span className="text-[0.625rem] text-destructive">failed, will retry</span>
+              <span className="text-[0.625rem] text-warning">failed, will retry</span>
             )}
           </div>
           {sermon.paragraphs.length > 0 && (
             <div className="max-h-48 overflow-y-auto px-3 py-2">
               <div className="flex flex-col gap-2">
                 {sermon.paragraphs.map((para, i) => (
-                  <p key={i} className="text-xs leading-relaxed text-foreground/80">
+                  <p key={i} className="text-xs leading-relaxed text-text/80">
                     {para}
                   </p>
                 ))}
@@ -274,12 +274,12 @@ export function TranscriptPanel() {
         </div>
       )}
 
-      <div className="flex gap-2 border-t border-border px-3 py-2">
+      <div className="flex gap-2 border-t border-hairline px-3 py-2">
         {listening || stopFailed ? (
           <Button
             variant="ghost"
             size="sm"
-            className="text-destructive hover:text-destructive"
+            className="text-warning hover:text-warning"
             onClick={stopTranscription}
           >
             <MicOffIcon className="size-3" />

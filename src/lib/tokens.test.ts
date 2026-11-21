@@ -85,7 +85,7 @@ const TEXT: [string, string][] = [
       [t, "mono-surface-card"],
       [t, "mono-surface-raised"],
       [t, "mono-control-dark"],
-      [t, "popover"],
+      [t, "color-popup"],
     ],
   ),
   // Rows and buttons lighten to the control hover under their labels. Dim text
@@ -105,7 +105,7 @@ const TEXT: [string, string][] = [
   ["color-live", "mono-surface-card"],
   ["color-hear", "mono-surface-card"],
   ["color-warning", "mono-surface-card"],
-  ["color-warning", "popover"],
+  ["color-warning", "color-popup"],
   // Labels on a live or cued row, whose wash sits on the card.
   ["color-live", "color-live/10"],
   ["color-text", "color-live/10"],
@@ -116,14 +116,6 @@ const TEXT: [string, string][] = [
   // A row Hark heard holds still. Its label and AI badge sit on the Glacier wash.
   ["color-text", "color-hear/15"],
   ["color-ai-direct", "color-hear/15+color-ai-direct/15"],
-  // The shadcn names the older screens still use.
-  ["foreground", "card"],
-  ["foreground", "popover"],
-  ["muted-foreground", "card"],
-  ["muted-foreground", "popover"],
-  ["muted-foreground", "muted"],
-  ["accent-foreground", "accent"],
-  ["primary-foreground", "primary"],
 ]
 
 /** Control edges that must reach 3:1, as [edge, background]. */
@@ -132,7 +124,7 @@ const EDGES: [string, string][] = [
   ["color-canvas-edge", "mono-canvas"],
   ["color-control-line", "mono-surface-card"],
   ["color-control-line", "mono-control-dark"],
-  ["color-control-line", "popover"],
+  ["color-control-line", "color-popup"],
   ["color-field-edge", "mono-control-dark"],
   ["color-action", "mono-surface-card"],
   ["mono-selection-fill", "mono-surface-card"],
@@ -142,12 +134,12 @@ const EDGES: [string, string][] = [
   // The scrollbar thumb is often the only sign of where a long list is.
   ["mono-scroll-thumb", "mono-surface-card"],
   ["mono-scroll-thumb", "mono-canvas"],
-  ["color-scroll-thumb", "popover"],
+  ["color-scroll-thumb", "color-popup"],
 ]
 
 /**
  * Row and tile hovers, as [hover fill, background]. A hover is not required to
- * reach 3:1, but it has to show. The old muted/50 fill was about 1.07:1.
+ * reach 3:1, but it has to show. The old control/50 fill was about 1.07:1.
  */
 const HOVERS: [string, string][] = [["color-control-hover", "mono-surface-card"]]
 
@@ -164,24 +156,24 @@ describe.each(["light", "booth"] as const)("Mono tokens in %s", (mode) => {
     expect(contrast(front, back, mode)).toBeGreaterThanOrEqual(3)
   })
 
-  it.each(["mono-canvas", "mono-surface-card", "mono-control-dark", "popover"])(
+  it.each(["mono-canvas", "mono-surface-card", "mono-control-dark", "color-popup"])(
     "shows the focus ring at 3:1 or more on %s",
     (back) => {
       // The ring is an ink gap and a chalk ring. One of them must stand out.
-      const best = Math.max(contrast("ring", back, mode), contrast("color-ink", back, mode))
+      const best = Math.max(contrast("color-focus", back, mode), contrast("color-ink", back, mode))
       expect(best).toBeGreaterThanOrEqual(3)
     },
   )
 })
 
 describe("Mono focus", () => {
-  it("draws one chalk everywhere: --ring, shadow-focus and the fallback outline", () => {
-    const chalk = token("ring", "light")
+  it("draws one chalk everywhere: --color-focus, shadow-focus and the fallback outline", () => {
+    const chalk = token("color-focus", "light")
     expect(blocks.theme).toMatch(
       new RegExp(`--shadow-focus: 0 0 0 2px #0b0b0b, 0 0 0 4px ${chalk};`),
     )
     expect(css).toMatch(
-      /:focus-visible \{\s*outline: 2px solid var\(--ring\);\s*outline-offset: 2px;\s*box-shadow: 0 0 0 2px var\(--color-ink\);/,
+      /:focus-visible \{\s*outline: 2px solid var\(--color-focus\);\s*outline-offset: 2px;\s*box-shadow: 0 0 0 2px var\(--color-ink\);/,
     )
   })
 })
@@ -222,10 +214,22 @@ describe("Mono native chrome", () => {
     }
   })
 
-  it("keeps the bridge colours equal to the Mono action and warning", () => {
-    for (const mode of ["light", "booth"] as const) {
-      expect(token("primary", mode)).toBe(token("color-action", mode))
-      expect(token("destructive", mode)).toBe(token("color-warning", mode))
+  it("names colours only with Mono tokens, not the shadcn ones", () => {
+    // `npx shadcn add` brings components and variables with names such as
+    // bg-primary and text-muted-foreground. Rename them to Mono before they land.
+    const shadcn =
+      "background|foreground|card|popover|primary|secondary|muted|accent|destructive|border|input|ring"
+    for (const b of [blocks.theme, blocks.light]) {
+      expect(b).not.toMatch(new RegExp(`--(?:color-)?(?:${shadcn})(?:-foreground)?:`))
+    }
+    const uses = new RegExp(
+      `(?<![\\w-])(?:bg|text|border(?:-[xytrblse])?|ring-offset|ring|outline|fill|stroke|from|via|to|divide|caret|accent|decoration|placeholder)-(?:${shadcn})(?:-foreground)?(?![\\w-])`,
+    )
+    const dir = join(here, "..")
+    for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+      if (!/\.(tsx?|css)$/.test(file) || /\.test\.tsx?$/.test(file)) continue
+      const src = readFileSync(join(dir, file), "utf8")
+      expect(src.match(uses)?.[0], file).toBeUndefined()
     }
   })
 
@@ -235,7 +239,7 @@ describe("Mono native chrome", () => {
       if (!file.endsWith(".tsx")) continue
       const src = readFileSync(join(dir, file), "utf8")
       // A muted control whose only edge is the hairline (1.2:1) does not read as a button.
-      expect(src, file).not.toMatch(/border-border[^"]*text-muted-foreground hover:/)
+      expect(src, file).not.toMatch(/border-hairline[^"]*text-text-3 hover:/)
     }
   })
 
@@ -249,13 +253,13 @@ describe("Mono native chrome", () => {
     }
   })
 
-  it("never edges a control with the --input fill, which is under 3:1 on a card", () => {
-    expect(contrast("input", "mono-surface-card", "booth")).toBeLessThan(3)
+  it("never edges a control with the wash fill, which is under 3:1 on a card", () => {
+    expect(contrast("color-wash", "mono-surface-card", "booth")).toBeLessThan(3)
     const dir = join(here, "../components")
     for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
       if (!file.endsWith(".tsx")) continue
       const src = readFileSync(join(dir, file), "utf8")
-      expect(src, file).not.toMatch(/\bborder-input\b/)
+      expect(src, file).not.toMatch(/\bborder-wash(?![\w-])/)
     }
   })
 })
@@ -286,13 +290,13 @@ describe("Mono dim text and chart colours", () => {
 })
 
 describe("Mono row hover", () => {
-  it("lights rows with the control hover, not the muted fill that barely shows", () => {
-    expect(contrast("muted/50", "mono-surface-card", "booth")).toBeLessThan(1.1)
+  it("lights rows with the control hover, not a see-through control fill that barely shows", () => {
+    expect(contrast("color-control/50", "mono-surface-card", "booth")).toBeLessThan(1.1)
     const dir = join(here, "../components")
     for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
       if (!file.endsWith(".tsx")) continue
       const src = readFileSync(join(dir, file), "utf8")
-      expect(src, file).not.toMatch(/hover:bg-muted\b/)
+      expect(src, file).not.toMatch(/hover:bg-control\//)
     }
   })
 })

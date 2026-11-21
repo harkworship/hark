@@ -131,8 +131,8 @@ function NamePrompt({
   }
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-3">
-      <label className="text-xs font-medium text-muted-foreground">{label}</label>
+    <div className="flex flex-col gap-3 rounded-lg border border-hairline bg-control/30 p-3">
+      <label className="text-xs font-medium text-text-3">{label}</label>
       <Input
         autoFocus
         value={value}
@@ -186,7 +186,7 @@ function HymnalRow({
   )
 
   return (
-    <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2">
+    <div className="flex items-center gap-2 rounded-lg border border-hairline bg-surface px-3 py-2">
       {renaming ? (
         <RenameField
           name={hymnal.name}
@@ -198,8 +198,8 @@ function HymnalRow({
         />
       ) : (
         <div className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-sm font-medium text-foreground">{hymnal.name}</span>
-          <span className="text-[0.625rem] text-muted-foreground">
+          <span className="truncate text-sm font-medium text-text">{hymnal.name}</span>
+          <span className="text-[0.625rem] text-text-3">
             {hymnal.songCount} {hymnal.songCount === 1 ? "song" : "songs"}
             {hymnal.language !== "en" && ` · ${hymnal.language.toUpperCase()}`}
           </span>
@@ -207,7 +207,7 @@ function HymnalRow({
       )}
 
       {hymnal.builtin ? (
-        <Badge variant="outline" className="shrink-0 text-[0.5625rem] text-muted-foreground">
+        <Badge variant="outline" className="shrink-0 text-[0.5625rem] text-text-3">
           Built-in
         </Badge>
       ) : (
@@ -314,7 +314,7 @@ function ImportActionsBar({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[0.6875rem] font-medium tracking-wider text-muted-foreground uppercase">
+        <span className="text-[0.6875rem] font-medium tracking-wider text-text-3 uppercase">
           Import
         </span>
         <Button
@@ -543,7 +543,7 @@ export function ManageHymnalsDialog({
 
         <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
           {hymnals.length === 0 ? (
-            <p className="p-4 text-center text-xs text-muted-foreground">No hymnals loaded</p>
+            <p className="p-4 text-center text-xs text-text-3">No hymnals loaded</p>
           ) : (
             hymnals.map((hymnal) => (
               <HymnalRow
@@ -558,7 +558,7 @@ export function ManageHymnalsDialog({
         </div>
 
         {/* Import actions stay pinned to the bottom. */}
-        <div className="shrink-0 border-t border-border pt-3">
+        <div className="shrink-0 border-t border-hairline pt-3">
           <ImportActionsBar
             pending={pending}
             busy={busy}

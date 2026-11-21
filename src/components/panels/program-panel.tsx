@@ -100,7 +100,7 @@ export function ProgramPanel() {
   return (
     <div
       data-slot="program-panel"
-      className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-card-edge bg-card"
+      className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-card-edge bg-surface"
     >
       {/* At the 1024px minimum window Program can be 160px wide. Below 25rem
           the buttons drop their visible labels (the text stays for screen
@@ -160,7 +160,7 @@ export function ProgramPanel() {
               >
                 <ChevronLeftIcon className="size-3.5" />
               </Button>
-              <span className="px-0.5 text-[0.625rem] text-muted-foreground tabular-nums">
+              <span className="px-0.5 text-[0.625rem] text-text-3 tabular-nums">
                 {inGap ? "–" : liveSlideIndex + 1}/{liveSlideCount}
                 {totalBuilds > 0 && (
                   <span className="@max-[25rem]/panel-header:hidden">
@@ -184,7 +184,7 @@ export function ProgramPanel() {
       </PanelHeader>
 
       {program && (
-        <div className="shrink-0 truncate border-b border-border px-3 py-1 text-[0.625rem] text-muted-foreground">
+        <div className="shrink-0 truncate border-b border-hairline px-3 py-1 text-[0.625rem] text-text-3">
           {program.reference}
         </div>
       )}
@@ -207,7 +207,7 @@ export function ProgramPanel() {
         {!onAir && (
           // Comes in once the fade to black is over.
           <div
-            className="absolute inset-0 flex animate-in bg-card fill-mode-both fade-in"
+            className="absolute inset-0 flex animate-in bg-surface fill-mode-both fade-in"
             style={{ animationDelay: `${transitionDurationSeconds(programTransition)}s` }}
           >
             {retained ? (

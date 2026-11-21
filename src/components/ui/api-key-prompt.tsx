@@ -44,7 +44,7 @@ export function ApiKeyPrompt({
         }}
       >
         <DialogHeader>
-          <div className="mx-auto mb-3 flex size-14 items-center justify-center rounded-full bg-control text-muted-foreground">
+          <div className="mx-auto mb-3 flex size-14 items-center justify-center rounded-full bg-control text-text-3">
             <KeyRoundIcon className="size-6" strokeWidth={1.5} />
           </div>
           <DialogTitle className="text-center">{service} API key required</DialogTitle>
@@ -64,7 +64,7 @@ export function ApiKeyPrompt({
           </Button>
           <Button
             variant="ghost"
-            className="w-full text-muted-foreground"
+            className="w-full text-text-3"
             onClick={() => onOpenChange(false)}
           >
             Not now

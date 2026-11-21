@@ -19,8 +19,8 @@ const SOURCE_COLORS: Record<string, { bg: string; text: string; label: string }>
 
 function SourceBadge({ source }: { source: string }) {
   const style = SOURCE_COLORS[source] ?? {
-    bg: "bg-muted",
-    text: "text-muted-foreground",
+    bg: "bg-control",
+    text: "text-text-3",
     label: source,
   }
   return (
@@ -65,15 +65,15 @@ function DetectionCard({ detection }: { detection: DetectionResult }) {
   }
 
   return (
-    <div className="border-b border-border p-3 last:border-0" onDoubleClick={handlePresent}>
+    <div className="border-b border-hairline p-3 last:border-0" onDoubleClick={handlePresent}>
       <div className="flex items-center gap-2">
         <ConfidenceDot confidence={detection.confidence} />
         <SourceBadge source={detection.source} />
-        <span className="text-sm font-semibold text-foreground">{detection.verse_ref}</span>
+        <span className="text-sm font-semibold text-text">{detection.verse_ref}</span>
       </div>
 
       {detection.verse_text && (
-        <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
+        <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-text-3">
           {detection.verse_text}
         </p>
       )}
@@ -152,15 +152,15 @@ function SongDetectionCard({ detection }: { detection: SongDetectionResult }) {
     detection.number != null ? `#${detection.number} · ${detection.title}` : detection.title
 
   return (
-    <div className="border-b border-border p-3 last:border-0" onDoubleClick={handlePresent}>
+    <div className="border-b border-hairline p-3 last:border-0" onDoubleClick={handlePresent}>
       <div className="flex items-center gap-2">
         <ConfidenceDot confidence={detection.confidence} />
-        <MusicIcon className="size-3 text-muted-foreground" />
+        <MusicIcon className="size-3 text-text-3" />
         <SourceBadge source={detection.source} />
-        <span className="text-sm font-semibold text-foreground">{primary}</span>
+        <span className="text-sm font-semibold text-text">{primary}</span>
       </div>
 
-      <p className="mt-1 text-xs text-muted-foreground">
+      <p className="mt-1 text-xs text-text-3">
         {detection.collection} · {Math.round(detection.confidence * 100)}%
       </p>
 
@@ -185,7 +185,7 @@ export function DetectionsPanel() {
   return (
     <div
       data-slot="detections-panel"
-      className="flex h-full flex-col overflow-hidden rounded-lg border border-card-edge bg-card"
+      className="flex h-full flex-col overflow-hidden rounded-lg border border-card-edge bg-surface"
     >
       <PanelHeader title="Heard today">
         <button
@@ -193,7 +193,7 @@ export function DetectionsPanel() {
             detectionActions.clearDetections()
             useSongDetectionStore.getState().clearSongDetections()
           }}
-          className="text-[0.625rem] text-muted-foreground transition-colors hover:text-foreground"
+          className="text-[0.625rem] text-text-3 transition-colors hover:text-text"
         >
           Clear all
         </button>

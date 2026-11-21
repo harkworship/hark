@@ -300,13 +300,13 @@ export function SummaryPiece() {
   return (
     <div
       data-slot="summary-piece"
-      className="[container-type:size] min-h-0 overflow-hidden rounded-lg border border-card-edge bg-card"
+      className="[container-type:size] min-h-0 overflow-hidden rounded-lg border border-card-edge bg-surface"
     >
       <div
         data-part="body"
         className="flex h-full flex-col [@container(height<20rem)]:overflow-y-auto"
       >
-        <div className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-3 [@container(height<20rem)]:py-2">
+        <div className="flex shrink-0 items-center gap-3 border-b border-hairline px-4 py-3 [@container(height<20rem)]:py-2">
           <h2
             ref={heading}
             data-part="heading"
@@ -346,7 +346,7 @@ export function SummaryPiece() {
         {sermon.status === "error" && (
           <div
             ref={holdFocus}
-            className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2"
+            className="flex shrink-0 items-center gap-3 border-b border-hairline px-4 py-2"
           >
             <p className="flex-1 text-sm text-warning">
               Couldn't rewrite just now. Your points are unchanged.
@@ -476,7 +476,7 @@ export function SummaryPiece() {
           )}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-4 py-3 [@container(height<20rem)]:py-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-hairline px-4 py-3 [@container(height<20rem)]:py-2">
           <p className="mr-auto text-sm text-text-2">
             {count === 0
               ? "No points yet."
@@ -545,7 +545,7 @@ function EarlierSection({
       ref={holdFocus}
       aria-labelledby={headingId}
       data-part="earlier"
-      className="shrink-0 border-b border-border bg-inset px-4 py-3"
+      className="shrink-0 border-b border-hairline bg-inset px-4 py-3"
     >
       <div className="flex flex-wrap items-center gap-2">
         <div className="mr-auto min-w-0">
@@ -704,7 +704,7 @@ function PointEditor({
           <blockquote
             id={wordingId}
             data-part="replacing"
-            className="border-l-2 border-border pl-2 text-xs text-text-2"
+            className="border-l-2 border-hairline pl-2 text-xs text-text-2"
           >
             {replacing}
           </blockquote>
