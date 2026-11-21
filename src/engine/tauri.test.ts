@@ -24,4 +24,27 @@ describe("on", () => {
 
     expect(failed).not.toHaveBeenCalled()
   })
+
+  it("removes the listeners a part registered when it then throws", async () => {
+    const unlisten = vi.fn()
+    listen.mockResolvedValueOnce(unlisten)
+    expect(() =>
+      reportListenFailures(vi.fn(), () => {
+        on("stt_ended", () => {})
+        throw new Error("part broke")
+      }),
+    ).toThrow("part broke")
+    await new Promise<void>((r) => setTimeout(r, 0))
+
+    expect(unlisten).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps the listeners of a part that starts fine", async () => {
+    const unlisten = vi.fn()
+    listen.mockResolvedValueOnce(unlisten)
+    reportListenFailures(vi.fn(), () => on("stt_ended", () => {}))
+    await new Promise<void>((r) => setTimeout(r, 0))
+
+    expect(unlisten).not.toHaveBeenCalled()
+  })
 })

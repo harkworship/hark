@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { notify } from "@/engine/notify"
 import { openStore, saveOrReport } from "@/lib/saved-store"
 import { invoke } from "@tauri-apps/api/core"
 import type { Translation, Verse, CrossReference } from "@/types"
@@ -96,7 +97,10 @@ export async function initBiblePersistence(): Promise<void> {
         })
       }, 500)
     })
-  } catch {
-    console.warn("[bible] Failed to init persistence subscription")
+  } catch (e) {
+    console.error("[bible] Failed to init persistence subscription", e)
+    notify.error("Hark could not start saving the Bible translation", {
+      detail: "The translation you pick will not be remembered after you quit.",
+    })
   }
 }
