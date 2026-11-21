@@ -182,6 +182,35 @@ describe("settings store", () => {
     expect(threshold()).toBe(0.92)
   })
 
+  it("keeps the sermon target in whole minutes from 1 to 240", async () => {
+    mockGet.mockResolvedValue(null)
+    const { clampSermonMinutes, useSettingsStore } = await import("./settings-store")
+    const { setSermonTargetMinutes } = useSettingsStore.getState()
+    const target = () => useSettingsStore.getState().sermonTargetMinutes
+
+    expect(target()).toBe(35)
+    setSermonTargetMinutes(0)
+    expect(target()).toBe(1)
+    setSermonTargetMinutes(500)
+    expect(target()).toBe(240)
+    setSermonTargetMinutes(42.6)
+    expect(target()).toBe(43)
+    setSermonTargetMinutes(Number.NaN)
+    expect(target()).toBe(43)
+    expect(clampSermonMinutes("40")).toBe(35)
+  })
+
+  it("persists the sermon target and clamps a bad saved one", async () => {
+    mockGet.mockImplementation(async (key: string) => (key === "sermonTargetMinutes" ? 900 : null))
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    expect(useSettingsStore.getState().sermonTargetMinutes).toBe(240)
+
+    useSettingsStore.getState().setSermonTargetMinutes(30)
+    await flushSave()
+    expect(mockSet).toHaveBeenCalledWith("sermonTargetMinutes", 30)
+  })
+
   it("raises a saved threshold of 0.5 to 0.80 on hydrate", async () => {
     mockGet.mockImplementation(async (key: string) => (key === "confidenceThreshold" ? 0.5 : null))
     const { hydrateSettings, useSettingsStore } = await import("./settings-store")

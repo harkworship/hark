@@ -25,11 +25,29 @@ describe("templates", () => {
     },
   )
 
-  it("Main fills the whole grid with every piece", () => {
+  const area = (layout: Layout) =>
+    piecesOn(layout).reduce((n, id) => n + layout[id]!.w * layout[id]!.h, 0)
+
+  it("Main fills the whole grid with every piece but the sermon ones", () => {
     const layout = templateLayout("main")
-    expect(piecesOn(layout)).toEqual([...PIECES])
-    const area = piecesOn(layout).reduce((n, id) => n + layout[id]!.w * layout[id]!.h, 0)
-    expect(area).toBe(COLS * ROWS)
+    expect(piecesOn(layout)).toEqual(PIECES.filter((id) => id !== "summary" && id !== "timer"))
+    expect(area(layout)).toBe(COLS * ROWS)
+  })
+
+  it("Sermon fills the whole grid with the summary and the timer", () => {
+    const layout = templateLayout("sermon")
+    expect(piecesOn(layout)).toEqual([
+      "schedule",
+      "transcript",
+      "preview",
+      "program",
+      "summary",
+      "timer",
+    ])
+    expect(area(layout)).toBe(COLS * ROWS)
+    // At 1024x600 four rows are about 190 px, short of the 230 px the timer
+    // needs, which hid its buttons in the piece's scroll. Five are about 237.
+    expect(layout.timer!.h).toBe(5)
   })
 
   it("hands out a fresh copy each time", () => {
@@ -87,9 +105,9 @@ describe("freeSpot", () => {
   })
 
   it("finds a hole and shrinks to fit it", () => {
-    const layout = templateLayout("sermon")
+    const layout = templateLayout("main")
     delete layout.heard
-    expect(freeSpot(layout)).toEqual({ x: 4, y: 5, w: 4, h: 4 })
+    expect(freeSpot(layout)).toEqual({ x: 9, y: 0, w: 3, h: 4 })
   })
 
   it("returns null on a full desk", () => {
@@ -99,8 +117,13 @@ describe("freeSpot", () => {
 
 describe("missingPieces", () => {
   it("lists what Add piece can offer", () => {
-    expect(missingPieces(templateLayout("worship"))).toEqual(["transcript", "heard"])
-    expect(missingPieces(templateLayout("main"))).toEqual([])
+    expect(missingPieces(templateLayout("worship"))).toEqual([
+      "transcript",
+      "heard",
+      "summary",
+      "timer",
+    ])
+    expect(missingPieces(templateLayout("main"))).toEqual(["summary", "timer"])
   })
 })
 

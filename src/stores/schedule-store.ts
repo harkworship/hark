@@ -82,8 +82,19 @@ interface ScheduleState {
     reference: string,
     resolved: Pick<Verse, "text" | "translation_id">,
   ) => boolean
-  /** Replace a presentation item's slides/title in place (summary re-present). Returns false when no item carries that presentationId. */
-  updatePresentationItem: (presentationId: string, slides: Slide[], title: string) => boolean
+  /**
+   * Replace a presentation item's slides and title in place (summary
+   * re-present). The live item keeps its slides until the next Take, unless
+   * `live` is set, as after a PowerPoint re-render, where the same slides
+   * have new images and Program must follow. Returns false when no item
+   * carries that presentationId.
+   */
+  updatePresentationItem: (
+    presentationId: string,
+    slides: Slide[],
+    title: string,
+    live?: boolean,
+  ) => boolean
 }
 
 /**
@@ -273,17 +284,17 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
     return found
   },
 
-  updatePresentationItem: (presentationId, slides, title) => {
+  updatePresentationItem: (presentationId, slides, title, live = false) => {
     let found = false
     set((state) => {
-      // The live and cued items can be one-off cues from the library, outside
-      // the schedule. Refresh them by deck too, so the strip and the next
-      // advance use the new slides.
+      // A cued copy of this deck picks up the new slides, even a one-off cue
+      // from the library that is outside the schedule. The live item is left
+      // alone unless `live` is set: it is what Program shows, and that
+      // changes only on Take.
       const sameDeck = (i: ScheduleItem | null) =>
         i?.kind === "presentation" && i.presentationId === presentationId
-      const liveItem = sameDeck(state.liveItem)
-        ? { ...state.liveItem!, slides, title }
-        : state.liveItem
+      const liveItem =
+        live && sameDeck(state.liveItem) ? { ...state.liveItem!, slides, title } : state.liveItem
       const cuedItem = sameDeck(state.cuedItem)
         ? { ...state.cuedItem!, slides, title }
         : state.cuedItem
@@ -570,25 +581,13 @@ export const scheduleActions = {
   cuePresentation: (presentation: Presentation, index: number) =>
     cueItem(presentationItem(presentation), index),
 
-  /**
-   * Cue the cued item's slide into Preview again from its current slides,
-   * clamped to the last one. Call it after swapping the cued item's slides,
-   * so Take airs what Preview shows.
-   */
-  recue: () => {
-    const { cuedItem, cuedIndex } = useScheduleStore.getState()
-    if (!cuedItem) return
-    const count = slidesForItem(cuedItem, scriptureTheme()).length
-    cueItem(cuedItem, clamp(cuedIndex, 0, Math.max(count - 1, 0)))
-  },
-
-  /** Single-click a schedule item to cue it into Preview. */
-  selectItem: (id: string) => {
+  /** Single-click a schedule item to cue it into Preview, at its first slide or at `index`. */
+  selectItem: (id: string, index = 0) => {
     const s = useScheduleStore.getState()
     const item = s.items.find((i) => i.id === id)
     if (!item) return
     s.setActiveItem(id)
-    cueItem(item, 0)
+    cueItem(item, index)
   },
   /** Double-click a schedule item to cue it and take it live. */
   takeItem: (id: string) => {

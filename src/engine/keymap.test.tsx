@@ -16,7 +16,7 @@ import { search } from "@/search/store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { island, SETTLE_MS } from "./island"
-import { startKeymap } from "./keymap"
+import { keepFocus, startKeymap } from "./keymap"
 
 function press(target: Element, init: KeyboardEventInit): KeyboardEvent {
   const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })
@@ -132,6 +132,43 @@ describe("operator keys", () => {
     b.focus()
     press(b, { code: "Space", key: " " })
     expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps Space on a button Tab moved to when its row is moved, until a click", () => {
+    const list = document.createElement("div")
+    document.body.appendChild(list)
+    const first = document.createElement("button")
+    const drop = document.createElement("button")
+    list.append(first, drop)
+    tabTo(drop)
+    // A rewrite swaps the rows. React moves the node and puts focus back on it.
+    list.insertBefore(drop, first)
+    drop.focus()
+    press(drop, { code: "Space", key: " " })
+    expect(take).not.toHaveBeenCalled()
+
+    // A click hands the keys back to Take.
+    drop.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    press(drop, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("gives Space and Enter back to Take after a click on a control keepFocus moved to", () => {
+    for (const tag of ["button", "h2"]) {
+      take.mockClear()
+      const to = document.createElement(tag)
+      to.tabIndex = -1
+      document.body.appendChild(to)
+      // Reset went away under the operator's Tab, so focus moved here with the keys.
+      keepFocus(to, true)
+      press(to, { code: "Space", key: " " })
+      expect(take).not.toHaveBeenCalled()
+
+      to.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+      press(to, { code: "Space", key: " " })
+      press(to, { code: "Enter", key: "Enter" })
+      expect(take).toHaveBeenCalledTimes(2)
+    }
   })
 
   it("takes on Space when a closing dialog puts focus back on the button that opened it", () => {

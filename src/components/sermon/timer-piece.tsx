@@ -1,0 +1,262 @@
+import { useRef, useState } from "react"
+import { PauseIcon, PlayIcon, RotateCcwIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { elapsed as clockText } from "@/engine/island"
+import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { notify } from "@/engine/notify"
+import {
+  focusTimer,
+  sermonTimer,
+  subscribeSermonClock,
+  UNDO_MS,
+  useSermonClock,
+} from "@/engine/sermon-timer"
+import {
+  isFresh,
+  isRunning,
+  msToNextChange,
+  type Phase,
+  phaseAnnouncement,
+  phaseAt,
+  progress,
+  standingText,
+} from "@/lib/sermon-timer"
+import { clampSermonMinutes, useSettingsStore } from "@/stores/settings-store"
+
+const PRESETS = [20, 25, 30, 35, 40, 45]
+
+/**
+ * Paint the running time straight into the DOM, once a second while the clock
+ * runs and not at all while it is paused. React only renders when the clock
+ * starts, pauses or resets, or the target changes. When the piece is hidden
+ * its refs detach, which stops the ticking.
+ */
+function bindTimer(root: HTMLDivElement | null) {
+  if (!root) return
+  const digits = root.querySelector<HTMLElement>("[data-part=digits]")!
+  const bar = root.querySelector<HTMLElement>("[data-part=bar]")!
+  const standing = root.querySelector<HTMLElement>("[data-part=standing]")!
+  const announce = root.querySelector<HTMLElement>("[data-part=announce]")!
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let last: Phase | undefined
+
+  const paint = () => {
+    clearTimeout(timer)
+    const clock = sermonTimer.get()
+    const target = useSettingsStore.getState().sermonTargetMinutes * 60_000
+    const time = sermonTimer.elapsed()
+    const phase = phaseAt(time, target)
+    digits.textContent = clockText(time)
+    bar.style.transform = `scaleX(${progress(time, target)})`
+    standing.textContent = isFresh(clock)
+      ? "Starts when Sermon starts listening"
+      : standingText(time, target)
+    root.dataset.phase = phase
+    // Say it once when the phase moves on, not when the piece first shows.
+    if (last !== undefined && phase !== last)
+      announce.textContent = phaseAnnouncement(phase, target, time)
+    last = phase
+    // A few ms past the second, so the next paint lands after it flips.
+    if (isRunning(clock)) timer = setTimeout(paint, msToNextChange(time) + 5)
+  }
+
+  paint()
+  const offClock = subscribeSermonClock(paint)
+  const offTarget = useSettingsStore.subscribe((s, prev) => {
+    if (s.sermonTargetMinutes !== prev.sermonTargetMinutes) paint()
+  })
+  return () => {
+    clearTimeout(timer)
+    offClock()
+    offTarget()
+  }
+}
+
+const RESET_ID = "sermon-timer-reset"
+
+/**
+ * Reset can be undone, since a slip mid-sermon would lose the count. Reset
+ * and Undo both hide themselves, so focus moves to Start or Pause. Once a new
+ * count starts, Undo would throw it away, so it goes.
+ */
+function resetTimer() {
+  const was = sermonTimer.reset()
+  focusTimer()
+  notify.info("Sermon timer reset", {
+    id: RESET_ID,
+    ms: UNDO_MS,
+    action: {
+      label: "Undo",
+      run: () => {
+        sermonTimer.restore(was)
+        focusTimer()
+      },
+    },
+  })
+  const off = subscribeSermonClock(() => {
+    if (isFresh(sermonTimer.get())) return
+    off()
+    notify.clear(RESET_ID)
+  })
+}
+
+/**
+ * The Sermon timer piece: how long the sermon has run against the target the
+ * operator sets. Amber as the target nears and once it passes, never red,
+ * since red means on air.
+ */
+export function TimerPiece() {
+  const clock = useSermonClock()
+  const minutes = useSettingsStore((s) => s.sermonTargetMinutes)
+  const running = isRunning(clock)
+  const fresh = isFresh(clock)
+
+  return (
+    <div
+      ref={bindTimer}
+      data-slot="timer-piece"
+      data-phase="under"
+      className="group/timer @container flex min-h-0 flex-col gap-3 overflow-y-auto rounded-lg border border-card-edge bg-card p-4"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-text">Sermon timer</h2>
+        <TargetPicker minutes={minutes} />
+      </div>
+
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <span
+          data-part="digits"
+          className="font-display text-5xl leading-none font-semibold text-text tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning @[18rem]:text-6xl"
+        >
+          0:00
+        </span>
+        <span className="text-sm text-text-3">of {clockText(minutes * 60_000)}</span>
+      </div>
+
+      <div className="h-1.5 shrink-0 overflow-hidden rounded-full bg-inset">
+        {/* No scale class here: Tailwind's scale-x-* sets the CSS scale
+            property, which multiplies with the transform the paint sets. */}
+        <div
+          data-part="bar"
+          className="h-full origin-left rounded-full bg-text group-data-[phase=near]/timer:bg-warning group-data-[phase=over]/timer:bg-warning"
+        />
+      </div>
+
+      <p
+        data-part="standing"
+        className="text-sm text-text-2 tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning"
+      />
+      <p data-part="announce" role="status" className="sr-only" />
+
+      <div className="mt-auto flex flex-wrap gap-2">
+        {running ? (
+          <Button data-part="run" variant="secondary" size="sm" onClick={sermonTimer.pause}>
+            <PauseIcon />
+            Pause
+          </Button>
+        ) : (
+          <Button data-part="run" size="sm" onClick={sermonTimer.start}>
+            <PlayIcon />
+            {fresh ? "Start" : "Resume"}
+          </Button>
+        )}
+        {!fresh && (
+          <Button variant="outline" size="sm" onClick={resetTimer}>
+            <RotateCcwIcon />
+            Reset
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** The target, set in whole minutes. Presets for the usual lengths, or type one. */
+function TargetPicker({ minutes }: { minutes: number }) {
+  const setMinutes = useSettingsStore((s) => s.setSermonTargetMinutes)
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  // Enter in the field or Escape closes the popover. Focus goes back to the
+  // trigger, and if the keys were the operator's it keeps them, so the next
+  // Space or Enter does not reach Take.
+  const fromKeys = useRef(false)
+  // The field keeps its node while the target changes, so it never loses
+  // focus to a remount. A preset or a clamped value is written into it.
+  const field = useRef<HTMLInputElement>(null)
+  const choose = (m: number) => {
+    setMinutes(m)
+    if (field.current) field.current.value = String(m)
+  }
+  const commit = (value: string) => {
+    if (value.trim() !== "") choose(clampSermonMinutes(Number(value)))
+  }
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button ref={trigger} variant="outline" size="xs">
+          Target {minutes} min
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        className="w-64 gap-3"
+        onEscapeKeyDown={() => (fromKeys.current = focusHoldsKeys())}
+        onCloseAutoFocus={(e) => {
+          if (!fromKeys.current || !trigger.current) return
+          fromKeys.current = false
+          e.preventDefault()
+          keepFocus(trigger.current, true)
+        }}
+      >
+        <form
+          className="flex flex-col gap-1.5"
+          onSubmit={(e) => {
+            e.preventDefault()
+            fromKeys.current = focusHoldsKeys()
+            commit(new FormData(e.currentTarget).get("minutes") as string)
+            setOpen(false)
+          }}
+        >
+          <label htmlFor="sermon-target" className="text-xs font-semibold text-text-2">
+            Target in minutes
+          </label>
+          <Input
+            ref={field}
+            id="sermon-target"
+            name="minutes"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={240}
+            defaultValue={minutes}
+            onBlur={(e) => commit(e.currentTarget.value)}
+          />
+        </form>
+        <div role="group" aria-label="Usual lengths" className="flex flex-wrap gap-1">
+          {PRESETS.map((m) => (
+            <button
+              key={m}
+              type="button"
+              aria-pressed={m === minutes}
+              aria-label={`${m} minutes`}
+              onClick={() => choose(m)}
+              className={
+                m === minutes
+                  ? "h-8 rounded-full bg-sel px-3 text-[13px] font-semibold text-sel-text outline-none focus-visible:shadow-focus"
+                  : "h-8 rounded-full bg-control px-3 text-[13px] font-semibold text-text-2 outline-none hover:text-text focus-visible:shadow-focus"
+              }
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+        <p className="text-xs text-text-3">
+          The timer turns amber 5 minutes before the target, or for the last fifth of a shorter
+          sermon.
+        </p>
+      </PopoverContent>
+    </Popover>
+  )
+}

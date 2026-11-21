@@ -584,6 +584,92 @@ describe("transcription.stopAll", () => {
   })
 })
 
+describe("transcription.stoppedByHand", () => {
+  it("is set by the operator's stop and cleared by the next service start", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription } = await load()
+    expect(transcription.stoppedByHand()).toBe(false)
+    await transcription.start()
+    await transcription.stop()
+    expect(transcription.stoppedByHand()).toBe(true)
+
+    await transcription.start()
+    expect(transcription.stoppedByHand()).toBe(false)
+    await transcription.resume()
+    await transcription.stop()
+    expect(transcription.stoppedByHand()).toBe(true)
+    await transcription.resume()
+    expect(transcription.stoppedByHand()).toBe(false)
+  })
+
+  it("stays clear for a stop that restarts listening and for the boot stop", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription } = await load()
+    await transcription.start()
+    await transcription.stopToRestart()
+    expect(transcription.stoppedByHand()).toBe(false)
+
+    await transcription.stopAll()
+    expect(transcription.stoppedByHand()).toBe(false)
+  })
+
+  it("is not set by ending Test mic, and Test mic does not clear it", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription } = await load()
+    await transcription.start()
+    await transcription.stop()
+    expect(transcription.stoppedByHand()).toBe(true)
+
+    await transcription.startTest()
+    expect(transcription.stoppedByHand()).toBe(true)
+    await transcription.stop()
+    expect(transcription.stoppedByHand()).toBe(true)
+
+    await transcription.start()
+    await transcription.stopToRestart()
+    await transcription.startTest()
+    await transcription.stop()
+    expect(transcription.stoppedByHand()).toBe(false)
+  })
+
+  it("says a provider that ends the service on its own was not stopped by hand", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start()
+    await transcription.stop()
+    expect(transcription.stoppedByHand()).toBe(true)
+    await transcription.start()
+    emit("stt_connected", null)
+    emit("stt_ended", { error: "socket closed", translation_id: 1, revision: 1 })
+    expect(transcription.stoppedByHand()).toBe(false)
+  })
+
+  it("is left as it was by a retry of a failed stop", async () => {
+    const { transcription } = await load()
+    // A restart's stop fails, then the operator's stop retries it.
+    mockInvoke.mockResolvedValue(undefined)
+    await transcription.start()
+    mockInvoke.mockRejectedValue("IPC bridge closed")
+    await transcription.stopToRestart()
+    expect(transcription.unconfirmed()).toBe(true)
+    mockInvoke.mockReset().mockResolvedValue(undefined)
+    await transcription.stop()
+    expect(transcription.unconfirmed()).toBe(false)
+    expect(transcription.stoppedByHand()).toBe(false)
+
+    // And the other way round: a stop by hand that failed stays by hand.
+    await transcription.start()
+    mockInvoke.mockRejectedValue("IPC bridge closed")
+    await transcription.stop()
+    expect(transcription.stoppedByHand()).toBe(true)
+    mockInvoke.mockReset().mockResolvedValue(undefined)
+    await transcription.stopToRestart()
+    expect(transcription.unconfirmed()).toBe(false)
+    expect(transcription.stoppedByHand()).toBe(true)
+  })
+})
+
 describe("backend events", () => {
   it("reads a recovered mic out on the problem's line, not the status line", async () => {
     const { startEvents } = await load()

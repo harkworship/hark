@@ -68,6 +68,8 @@ vi.mock("@/components/panels/slide-strip", () => ({ SlideStrip: () => <Plain lab
 vi.mock("@/components/panels/transcript-panel", () => ({
   TranscriptPanel: () => <Counter label="transcript" />,
 }))
+vi.mock("@/components/sermon/summary-piece", () => ({ SummaryPiece: () => <p>summary</p> }))
+vi.mock("@/components/sermon/timer-piece", () => ({ TimerPiece: () => <p>timer</p> }))
 
 import { TopBar } from "@/components/shell/top-bar"
 import { desks, flushDesks, hydrateDesks } from "@/desks/store"
@@ -119,6 +121,16 @@ function key(el: HTMLElement, init: KeyboardEventInit) {
 }
 
 describe("DeskView", () => {
+  it("puts the summary and the timer on the Sermon desk", () => {
+    act(() => desks.switchTo("sermon"))
+    expect(shown("summary")).toBe(true)
+    expect(piece("summary").textContent).toBe("summary")
+    expect(piece("summary").getAttribute("aria-label")).toBe("Sermon summary")
+    expect(piece("timer").style.gridRow).toBe("8 / span 5")
+    act(() => desks.switchTo("main"))
+    expect(shown("timer")).toBe(false)
+  })
+
   it("places each piece on its grid spot", () => {
     expect(piece("preview").style.gridColumn).toBe("4 / span 3")
     expect(piece("preview").style.gridRow).toBe("1 / span 5")
@@ -219,14 +231,15 @@ describe("DeskView", () => {
       const grid = piece("preview").parentElement!
       expect(grid.hasAttribute("inert")).toBe(true)
       expect(byLabel("Move Transcript")).toBeTruthy()
-      expect(byLabel("Move Schedule")).toBeNull()
+      expect(byLabel("Move Sermon timer")).toBeTruthy()
+      expect(byLabel("Move Search")).toBeNull()
     })
 
     it("moves with the arrows and resizes with Shift", () => {
       act(() => desks.startEdit())
       key(byLabel("Move Transcript"), { key: "ArrowLeft", shiftKey: true })
-      expect(desks.get().edit!.draft.transcript).toEqual({ x: 0, y: 0, w: 3, h: 12 })
-      expect(said()).toBe("Transcript: column 1, row 1, 3 wide, 12 high")
+      expect(desks.get().edit!.draft.transcript).toEqual({ x: 0, y: 0, w: 2, h: 7 })
+      expect(said()).toBe("Transcript: column 1, row 1, 2 wide, 7 high")
 
       // One column is free now, so the first step right fits and the second runs into Preview.
       key(byLabel("Move Transcript"), { key: "ArrowRight" })
@@ -256,10 +269,10 @@ describe("DeskView", () => {
       expect(status()).toBe("")
       act(() => desks.startEdit())
       expect(said()).toBe("Editing Sermon. Done saves, Esc cancels.")
-      act(() => byLabel("Remove Heard today").click())
-      expect(said()).toBe("Heard today removed")
-      act(() => void desks.add("heard"))
-      expect(said()).toBe("Heard today added")
+      act(() => byLabel("Remove Sermon summary").click())
+      expect(said()).toBe("Sermon summary removed")
+      act(() => void desks.add("summary"))
+      expect(said()).toBe("Sermon summary added")
       act(() => desks.undo())
       expect(said()).toBe("Undone")
       act(() => desks.undo())
@@ -297,12 +310,12 @@ describe("DeskView", () => {
 
     it("removes a plain piece at once and keeps focus on the desk", async () => {
       act(() => desks.startEdit())
-      byLabel("Remove Heard today").focus()
-      act(() => byLabel("Remove Heard today").click())
-      expect(desks.get().edit!.draft.heard).toBeUndefined()
-      expect(byLabel("Move Heard today")).toBeNull()
+      byLabel("Remove Sermon summary").focus()
+      act(() => byLabel("Remove Sermon summary").click())
+      expect(desks.get().edit!.draft.summary).toBeUndefined()
+      expect(byLabel("Move Sermon summary")).toBeNull()
       await new Promise((r) => requestAnimationFrame(r))
-      expect(document.activeElement).toBe(byLabel("Move Search"))
+      expect(document.activeElement).toBe(byLabel("Move Sermon timer"))
     })
 
     describe("with the top bar and the operator keys", () => {
@@ -345,11 +358,11 @@ describe("DeskView", () => {
         act(() => {
           desks.create("One", "empty")
           desks.startEdit()
-          desks.add("heard")
+          desks.add("summary")
         })
-        tabTo(byLabel("Remove Heard today"))
-        enter(byLabel("Remove Heard today"))
-        expect(desks.get().edit!.draft.heard).toBeUndefined()
+        tabTo(byLabel("Remove Sermon summary"))
+        enter(byLabel("Remove Sermon summary"))
+        expect(desks.get().edit!.draft.summary).toBeUndefined()
         await frame()
 
         expect(document.activeElement).toBe(document.querySelector("[data-add-piece]"))
@@ -359,12 +372,12 @@ describe("DeskView", () => {
 
       it("hands Enter and Space to the next grip when a piece is removed by keyboard", async () => {
         act(() => desks.startEdit())
-        tabTo(byLabel("Remove Heard today"))
-        enter(byLabel("Remove Heard today"))
-        expect(desks.get().edit!.draft.heard).toBeUndefined()
+        tabTo(byLabel("Remove Sermon summary"))
+        enter(byLabel("Remove Sermon summary"))
+        expect(desks.get().edit!.draft.summary).toBeUndefined()
         await frame()
 
-        const grip = byLabel("Move Search")
+        const grip = byLabel("Move Sermon timer")
         expect(document.activeElement).toBe(grip)
         enter(grip)
         key(grip, { code: "Space", key: " " })
@@ -378,41 +391,41 @@ describe("DeskView", () => {
 
       it("leaves the grip without the keys when Remove was clicked", async () => {
         act(() => desks.startEdit())
-        const remove = byLabel("Remove Heard today")
+        const remove = byLabel("Remove Sermon summary")
         remove.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }))
         remove.focus()
         act(() => remove.click())
         await frame()
 
-        expect(document.activeElement).toBe(byLabel("Move Search"))
+        expect(document.activeElement).toBe(byLabel("Move Sermon timer"))
         key(document.activeElement as HTMLElement, { code: "Space", key: " " })
         expect(take).toHaveBeenCalledTimes(1)
       })
 
       it("gives the keys back when Remove is clicked after Tab put focus on it", async () => {
         act(() => desks.startEdit())
-        const remove = byLabel("Remove Heard today")
+        const remove = byLabel("Remove Sermon summary")
         tabTo(remove)
         remove.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }))
         act(() => remove.click())
         await frame()
 
-        expect(document.activeElement).toBe(byLabel("Move Search"))
+        expect(document.activeElement).toBe(byLabel("Move Sermon timer"))
         key(document.activeElement as HTMLElement, { code: "Space", key: " " })
         expect(take).toHaveBeenCalledTimes(1)
       })
 
       it("puts focus on the handle of the piece after the one removed, in desk order", async () => {
         act(() => desks.startEdit())
-        tabTo(byLabel("Remove Search"))
-        enter(byLabel("Remove Search"))
+        tabTo(byLabel("Remove Sermon summary"))
+        enter(byLabel("Remove Sermon summary"))
         await frame()
-        expect(document.activeElement).toBe(byLabel("Move Heard today"))
+        expect(document.activeElement).toBe(byLabel("Move Sermon timer"))
 
         // The last piece hands focus back to the one before it.
-        tabTo(byLabel("Remove Heard today"))
-        enter(byLabel("Remove Heard today"))
-        expect(desks.get().edit!.draft.heard).toBeUndefined()
+        tabTo(byLabel("Remove Sermon timer"))
+        enter(byLabel("Remove Sermon timer"))
+        expect(desks.get().edit!.draft.timer).toBeUndefined()
         await frame()
         expect(document.activeElement).toBe(byLabel("Move On screen"))
       })

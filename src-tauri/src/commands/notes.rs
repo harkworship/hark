@@ -6,12 +6,16 @@ use hark_notes::{summarize, SummaryResult, OPENROUTER_URL};
 /// key with each call, like the Deepgram key in `start_transcription`, so the
 /// backend never stores it.
 ///
-/// Tauri 2 maps the frontend's camelCase `priorSummary` and `apiKey` to these
-/// snake_case parameters.
+/// `keep` holds the points in the operator's wording, which the model keeps
+/// word for word. `leave_out` holds the points they dropped, which it leaves
+/// out. Tauri 2 maps the frontend's camelCase `priorSummary`, `leaveOut` and
+/// `apiKey` to these snake_case parameters.
 #[tauri::command]
 pub async fn summarize_transcript(
     transcript: String,
     prior_summary: Option<String>,
+    keep: Option<Vec<String>>,
+    leave_out: Option<Vec<String>>,
     model: String,
     api_key: String,
 ) -> Result<SummaryResult, String> {
@@ -25,6 +29,8 @@ pub async fn summarize_transcript(
         &model,
         &transcript,
         prior_summary.as_deref(),
+        keep.as_deref().unwrap_or_default(),
+        leave_out.as_deref().unwrap_or_default(),
     )
     .await
     .map_err(|e| e.to_string())

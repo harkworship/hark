@@ -69,6 +69,12 @@ let resumedSession: number | null = null
 /** The session the service started in, which a mic change carries on. */
 let origin = 0
 
+/**
+ * The operator stopped listening for the service. A drop, a restart for a new
+ * mic, the boot-time stop and the end of Test mic are not their stop.
+ */
+let byHand = false
+
 /** The session whose start is waiting on the backend. */
 let pending: number | null = null
 
@@ -229,19 +235,35 @@ export const transcription = {
    * session started since. When the stop fails, the backend may still be
    * listening, so `unconfirmed` holds until a stop goes through.
    */
-  stop: (): Promise<void> => halt(false),
+  stop: (): Promise<void> => halt({ byHand: true }),
+
+  /** Stop so listening can start again at once, as for a new mic. Not the operator's stop. */
+  stopToRestart: (): Promise<void> => halt({}),
+
+  /**
+   * Listening for the service last ended with the operator's stop, not a
+   * drop, a restart for a new mic or the end of Test mic.
+   */
+  stoppedByHand: () => byHand,
 
   /**
    * Stop whatever the backend runs, from this webview or the one before a
    * reload. Hark runs it once at boot. Until it is confirmed, nothing starts
    * and every stop is sent like it.
    */
-  stopAll: (): Promise<void> => halt(true),
+  stopAll: (): Promise<void> => halt({ all: true }),
 }
 
-/** Stop listening. See `transcription.stop`. */
-async function halt(all: boolean): Promise<void> {
+/**
+ * Stop listening. See `transcription.stop`. `all` stops whatever the backend
+ * runs. `byHand` says the operator pressed stop for the service.
+ */
+async function halt({ all = false, byHand: hand = false }: { all?: boolean; byHand?: boolean }) {
   const transcript = useTranscriptStore.getState()
+  // Test mic is not the service, so its end says nothing about the service.
+  // A stop sent while an earlier one is unconfirmed is a retry. It ends
+  // nothing new, so it leaves the flag as the first stop set it.
+  if (!transcription.testOnly() && !unconfirmed()) byHand = hand
   // A start still on its way to the backend is refused when it gets there.
   const stopping = session++
   const unscoped = all || unscopedOwed
@@ -317,6 +339,7 @@ async function begin(kind: "service" | "test" | "resume"): Promise<StartResult> 
   if (kind === "service") closeMicTest()
   const transcript = useTranscriptStore.getState()
   const id = ++session
+  if (!test) byHand = false
   testSession = test ? id : null
   if (test) tests.add(id)
   resumedSession = kind === "resume" ? id : null

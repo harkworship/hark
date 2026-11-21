@@ -298,7 +298,7 @@ async function rerenderDeck(id: string): Promise<void> {
   const before = useBroadcastStore.getState()
   const onAir =
     isDeck(sched.liveItem, id) && programShows(before, sched.liveItem, sched.liveSlideIndex)
-  sched.updatePresentationItem(id, updated.slides, updated.title)
+  sched.updatePresentationItem(id, updated.slides, updated.title, true)
   const { liveItem, cuedItem } = useScheduleStore.getState()
   if (onAir) {
     scheduleActions.selectSlide(Math.min(sched.liveSlideIndex, updated.slides.length - 1))

@@ -218,7 +218,7 @@ function restartListening(): void {
   const test = transcription.testOnly()
   const restart = { test, stopped: NaN, done: Promise.resolve<StartResult>("held") }
   restarting = restart
-  const stopping = transcription.stop()
+  const stopping = transcription.stopToRestart()
   restart.stopped = transcription.session()
   restart.done = listenAgain(test, stopping, restart.stopped)
 }

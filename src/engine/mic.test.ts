@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
+import { RESUME_WITHIN_MS, isRunning } from "@/lib/sermon-timer"
 import { useDetectionStore } from "@/stores/detection-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
@@ -12,6 +13,7 @@ import { island } from "./island"
 import { micTest, startMicWatch, switchToDefaultMic, useMicCheck, useMicTest } from "./mic"
 import { notify } from "./notify"
 import { sermon, startSermonLoop } from "./sermon"
+import { sermonTimer } from "./sermon-timer"
 import { startTranscriptionEvents, transcription } from "./transcription"
 
 const calls: Array<[string, Record<string, unknown> | undefined]> = []
@@ -41,7 +43,9 @@ vi.mock("@tauri-apps/api/event", () => ({
   },
 }))
 
-vi.mock("./notify", () => ({ notify: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }))
+vi.mock("./notify", () => ({
+  notify: { error: vi.fn(), info: vi.fn(), success: vi.fn(), warn: vi.fn(), clear: vi.fn() },
+}))
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))
 const sent = (cmd: string) => calls.filter(([c]) => c === cmd)
@@ -602,10 +606,46 @@ describe("mic watch", () => {
     expect(mics()).toEqual(["mic-1", "mic-2"])
     expect(useSermonSummaryStore.getState().summaryText).toBe("the sermon so far")
 
-    // A new service after a stop still starts a fresh summary.
+    // A stop by hand and a start within ten minutes is the same sermon, so the
+    // summary carries on. After ten minutes the next start is a new sermon.
     await transcription.stop()
     await transcription.start()
+    expect(useSermonSummaryStore.getState().summaryText).toBe("the sermon so far")
+    await transcription.stop()
+    const real = performance.now.bind(performance)
+    const later = vi
+      .spyOn(performance, "now")
+      .mockImplementation(() => real() + RESUME_WITHIN_MS + 1)
+    try {
+      await transcription.start()
+    } finally {
+      later.mockRestore()
+    }
     expect(useSermonSummaryStore.getState().summaryText).toBe("")
+  })
+
+  it("keeps the sermon timer counting while a mic change restarts listening", async () => {
+    sermonTimer.reset()
+    useSermonSummaryStore.getState().reset()
+    useSermonSummaryStore.setState({ enabled: true })
+    cleanups.push(startSermonLoop(), startMicWatch())
+    await transcription.start()
+    useTranscriptStore.setState({ connectionStatus: "connected" })
+    expect(isRunning(sermonTimer.get())).toBe(true)
+
+    // The old session has stopped and the new one is still starting.
+    const finishStart = holdStart()
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    await tick()
+    expect(sent("stop_transcription")).toHaveLength(1)
+    expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+    // Not the operator's stop, so the count carries on through the gap.
+    expect(isRunning(sermonTimer.get())).toBe(true)
+    expect(transcription.stoppedByHand()).toBe(false)
+    finishStart()
+    await tick()
+    expect(transcription.listening()).toBe(true)
+    expect(isRunning(sermonTimer.get())).toBe(true)
   })
 
   describe("mic lost and back from the run a mic change replaced", () => {
@@ -1014,7 +1054,9 @@ describe("mic watch", () => {
     cleanups.push(startMicWatch())
     await transcription.start()
 
-    const stop = vi.spyOn(transcription, "stop").mockRejectedValueOnce(new Error("bridge gone"))
+    const stop = vi
+      .spyOn(transcription, "stopToRestart")
+      .mockRejectedValueOnce(new Error("bridge gone"))
     useSettingsStore.setState({ audioDeviceId: "mic-2" })
     await tick()
     stop.mockRestore()

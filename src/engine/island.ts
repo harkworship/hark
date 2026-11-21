@@ -40,6 +40,11 @@ export interface Notice {
   ms?: number
   /** Shown but not read out, because its words are read out on another line. */
   quiet?: boolean
+  /**
+   * Wait behind a short notice that has a button and show once it goes,
+   * instead of replacing it. For offers posted together, so neither is lost.
+   */
+  wait?: boolean
 }
 
 /** A standing problem that stays until it is fixed, such as a lost mic. */
@@ -177,6 +182,11 @@ function onScreen(s: IslandState): string | undefined {
 function changed(a: Heard | undefined, b: Heard | undefined): boolean {
   return a?.key !== b?.key || a?.title !== b?.title || a?.tag !== b?.tag || a?.text !== b?.text
 }
+
+/** Short notices waiting for the one up, which has a button, to go. Oldest first. */
+let waiting: Notice[] = []
+/** When the short notice up times out, in ms since the epoch. 0 when it stays until cleared. */
+let timedEnds = 0
 
 function set(patch: Partial<IslandState>) {
   const before = state.heard[state.page]
@@ -423,6 +433,7 @@ export const island = {
   notify(notice: Omit<Notice, "id"> & { id?: string }): string {
     const id = notice.id ?? `notice-${++noticeCount}`
     const next: Notice = { ...notice, id }
+    waiting = waiting.filter((n) => n.id !== id)
     let errors = forget(id)
     if (next.tone === "error") {
       // The same error again, a speech provider retrying say, moves up instead of piling on.
@@ -435,9 +446,21 @@ export const island = {
       saidBy = { id, words: spoken(next) }
       showNotice({ errors, ...speak("said", saidBy.words, saying(id)) })
     } else {
+      const up = timed
+      if (next.wait && up?.action) {
+        waiting.push(next)
+        return id
+      }
+      // A notice with a button that a newer one replaces comes back, with the
+      // time it had left, so its Save or Undo is not lost.
+      if (up?.action && timedEnds - Date.now() > 0) {
+        waiting.unshift({ ...up, ms: timedEnds - Date.now() })
+      }
       clearTimeout(noticeTimer)
       timed = next
-      noticeTimer = setTimeout(() => island.clearNotice(id), next.ms ?? NOTICE_MS[next.tone])
+      const ms = next.ms ?? NOTICE_MS[next.tone]
+      timedEnds = Date.now() + ms
+      noticeTimer = setTimeout(() => island.clearNotice(id), ms)
       if (next.quiet) {
         showNotice({ errors })
         return id
@@ -457,11 +480,16 @@ export const island = {
    * Take a notice down. Ids are unique, so this never clears a newer one. Its
    * words leave the status line too, if nothing newer was said since, so the
    * same notice is read out again next time, such as a second "Mic is back".
+   * If the short notice came down, the next one waiting shows.
    */
   clearNotice(id: string) {
+    waiting = waiting.filter((n) => n.id !== id)
+    const wasTimed = timed?.id === id
     const mine = saidBy?.id === id && saidBy.words === state.said
     if (saidBy?.id === id) saidBy = null
     showNotice({ errors: forget(id), ...(mine && { said: "" }) })
+    const next = wasTimed ? waiting.shift() : undefined
+    if (next) island.notify(next)
   },
 
   /** Dismiss every error at once. */
@@ -527,6 +555,8 @@ export const island = {
   reset() {
     clearTimeout(heardTimer)
     clearTimeout(noticeTimer)
+    waiting = []
+    timedEnds = 0
     clearTimeout(again.said)
     clearTimeout(again.alarm)
     clearTimeout(again.problemSaid)

@@ -15,6 +15,7 @@ import { startTranscriptionEvents } from "./transcription"
 export { notify } from "./notify"
 export { outputs } from "./outputs"
 export { sermon } from "./sermon"
+export { sermonTimer } from "./sermon-timer"
 export { transcription } from "./transcription"
 
 let stop: (() => void) | null = null

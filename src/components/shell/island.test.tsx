@@ -7,6 +7,8 @@ const { invoke } = vi.hoisted(() => ({
   invoke: vi.fn<(cmd: string) => Promise<unknown>>(() => Promise.resolve(null)),
 }))
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
+vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }))
+vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile: vi.fn() }))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
@@ -14,7 +16,10 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { HEARD_MS, island, SETTLE_MS, type Heard } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
+import { startSermonLoop } from "@/engine/sermon"
+import { sermonTimer } from "@/engine/sermon-timer"
 import { startTranscriptionEvents, transcription } from "@/engine/transcription"
+import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { listen } from "@tauri-apps/api/event"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions } from "@/stores/schedule-store"
@@ -1025,5 +1030,123 @@ describe("Island", () => {
     expect(seen()).not.toContain("Hark can't hear the sermon")
     act(() => button("Details")!.click())
     expect(seen()).toContain("Hark can't hear the sermon")
+  })
+
+  describe("with the keyboard", () => {
+    let stopKeys: () => void
+    let take: ReturnType<typeof vi.spyOn>
+    beforeEach(() => {
+      stopKeys = startKeymap()
+      take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    })
+    afterEach(() => {
+      stopKeys()
+      take.mockRestore()
+    })
+
+    // The island keeps focus on its own frame, which the page never tabs to.
+    const home = () => page().querySelector('[data-slot="island"] [tabindex="-1"]')
+    const key = (el: Element, init: KeyboardEventInit) =>
+      el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }))
+    /** Tab to `el` and press Space, as the webview does: keydown, then click. */
+    const tabAndPress = (el: HTMLElement) => {
+      key(document.activeElement ?? document.body, { key: "Tab" })
+      act(() => el.focus())
+      key(el, { code: "Space", key: " " })
+      act(() => el.click())
+    }
+    const space = () => key(document.activeElement ?? document.body, { code: "Space", key: " " })
+
+    it("keeps focus and Space in the island after Undo, with no timer piece to take it", async () => {
+      vi.useFakeTimers({ now: 0 })
+      const stopLoop = startSermonLoop()
+      const sermonOn = (on: boolean) =>
+        act(() => {
+          useSermonSummaryStore.setState({ enabled: on })
+          useTranscriptStore.setState({ isTranscribing: on })
+        })
+      try {
+        // A paused count from long ago, so Sermon on starts a new one with Undo.
+        sermonTimer.reset()
+        sermonOn(false)
+        sermonOn(true)
+        vi.advanceTimersByTime(60_000)
+        sermonOn(false)
+        vi.advanceTimersByTime(60 * 60_000)
+        sermonOn(true)
+        expect(island.get().notice?.title).toBe("Sermon timer started again")
+
+        tabAndPress(button("Undo")!)
+        expect(button("Undo")).toBeUndefined()
+        await flush()
+        expect(document.activeElement).toBe(home())
+        space()
+        expect(take).not.toHaveBeenCalled()
+      } finally {
+        stopLoop()
+        act(() => useSermonSummaryStore.setState({ enabled: false }))
+        vi.useRealTimers()
+      }
+    })
+
+    /** Tab to `el` without pressing it. */
+    const tabTo = (el: HTMLElement) => {
+      key(document.activeElement ?? document.body, { key: "Tab" })
+      act(() => el.focus())
+    }
+    const offer = () =>
+      island.notify({
+        tone: "info",
+        title: "Sermon summary is ready",
+        action: { label: "Save", run: () => {} },
+        ms: 20_000,
+      })
+
+    it("keeps focus and Space in the island when a notice it was on runs out", async () => {
+      vi.useFakeTimers()
+      try {
+        act(() => void offer())
+        tabTo(button("Save")!)
+        act(() => vi.advanceTimersByTime(20_000))
+        expect(button("Save")).toBeUndefined()
+        await flush()
+        expect(document.activeElement).toBe(home())
+        space()
+        expect(take).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("moves focus to the island when a newer notice replaces the one it was on", async () => {
+      act(() => void offer())
+      tabTo(button("Save")!)
+      act(() => void island.notify({ tone: "info", title: "Settings saved" }))
+      expect(page().textContent).toContain("Settings saved")
+      await flush()
+      expect(document.activeElement).toBe(home())
+      space()
+      expect(take).not.toHaveBeenCalled()
+    })
+
+    it("keeps focus and Space in the island after Dismiss", async () => {
+      act(() => void island.notify({ tone: "info", title: "Saved" }))
+      tabAndPress(button("Dismiss")!)
+      expect(page().textContent).not.toContain("Saved")
+      await flush()
+      expect(document.activeElement).toBe(home())
+      space()
+      expect(take).not.toHaveBeenCalled()
+    })
+
+    it("still takes on Space after a notice button was clicked", () => {
+      act(() => void island.notify({ tone: "info", title: "Saved" }))
+      const dismiss = button("Dismiss")!
+      dismiss.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+      act(() => dismiss.focus())
+      act(() => dismiss.click())
+      space()
+      expect(take).toHaveBeenCalledTimes(1)
+    })
   })
 })

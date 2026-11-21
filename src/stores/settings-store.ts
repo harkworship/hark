@@ -19,6 +19,15 @@ export function clampThreshold(value: unknown): number {
   return Math.min(1, Math.max(MIN_CONFIDENCE_THRESHOLD, value))
 }
 
+export const DEFAULT_SERMON_MINUTES = 35
+export const MAX_SERMON_MINUTES = 240
+
+/** A sermon target in whole minutes, 1 to 240. Anything that is not a number gets the default. */
+export function clampSermonMinutes(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_SERMON_MINUTES
+  return Math.min(MAX_SERMON_MINUTES, Math.max(1, Math.round(value)))
+}
+
 interface SettingsState {
   deepgramApiKey: string | null
   openaiApiKey: string | null
@@ -56,6 +65,8 @@ interface SettingsState {
   openrouterApiKey: string | null
   /** OpenRouter model id to use for rolling sermon summaries. */
   summaryModel: string
+  /** How long the sermon should run, in whole minutes. The Sermon timer warns near it. */
+  sermonTargetMinutes: number
 
   setDeepgramApiKey: (key: string | null) => void
   setOpenaiApiKey: (key: string | null) => void
@@ -75,6 +86,7 @@ interface SettingsState {
   setAiAcceleration: (mode: "auto" | "cpu") => void
   setOpenrouterApiKey: (key: string | null) => void
   setSummaryModel: (model: string) => void
+  setSermonTargetMinutes: (minutes: number) => void
 }
 
 export const useSettingsStore = create<SettingsState>((set) => ({
@@ -96,6 +108,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   aiAcceleration: "auto",
   openrouterApiKey: null,
   summaryModel: "anthropic/claude-haiku-4.5",
+  sermonTargetMinutes: DEFAULT_SERMON_MINUTES,
 
   setDeepgramApiKey: (deepgramApiKey) => set({ deepgramApiKey }),
   setOpenaiApiKey: (openaiApiKey) => set({ openaiApiKey }),
@@ -123,6 +136,9 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   },
   setOpenrouterApiKey: (openrouterApiKey) => set({ openrouterApiKey }),
   setSummaryModel: (summaryModel) => set({ summaryModel }),
+  setSermonTargetMinutes: (minutes) => {
+    if (Number.isFinite(minutes)) set({ sermonTargetMinutes: clampSermonMinutes(minutes) })
+  },
 }))
 
 const PERSISTED_KEYS = [
@@ -142,6 +158,7 @@ const PERSISTED_KEYS = [
   "aiAcceleration",
   "openrouterApiKey",
   "summaryModel",
+  "sermonTargetMinutes",
 ] as const satisfies readonly (keyof SettingsState)[]
 
 let tauriStore: Store | null = null
@@ -171,6 +188,9 @@ export function hydrateSettings(): Promise<void> {
     // A threshold saved by an older version can sit below the floor.
     if (patch.confidenceThreshold !== undefined) {
       patch.confidenceThreshold = clampThreshold(patch.confidenceThreshold)
+    }
+    if (patch.sermonTargetMinutes !== undefined) {
+      patch.sermonTargetMinutes = clampSermonMinutes(patch.sermonTargetMinutes)
     }
     if (Object.keys(patch).length > 0) {
       useSettingsStore.setState(patch)

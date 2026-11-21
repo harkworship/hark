@@ -6,6 +6,8 @@ import { ProgramPanel } from "@/components/panels/program-panel"
 import { SchedulePanel } from "@/components/panels/schedule-panel"
 import { SlideStrip } from "@/components/panels/slide-strip"
 import { SearchPiece } from "@/components/search/search-piece"
+import { SummaryPiece } from "@/components/sermon/summary-piece"
+import { TimerPiece } from "@/components/sermon/timer-piece"
 import { TranscriptPanel } from "@/components/panels/transcript-panel"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -42,6 +44,8 @@ const CONTENT: Record<PieceId, ReactElement> = {
   search: <SearchPiece />,
   slides: <SlideStrip />,
   heard: <DetectionsPanel />,
+  summary: <SummaryPiece />,
+  timer: <TimerPiece />,
 }
 
 /** Same grid for the pieces and the edit layer over them, so both line up cell for cell. */

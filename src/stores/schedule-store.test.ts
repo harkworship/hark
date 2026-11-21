@@ -427,7 +427,7 @@ describe("updatePresentationItem", () => {
     expect(useScheduleStore.getState().items).toBe(itemsBefore)
   })
 
-  it("refreshes liveItem/cuedItem when they reference the same presentationId", () => {
+  it("refreshes a cued copy of the deck and leaves the live one as it aired", () => {
     useScheduleStore.getState().addPresentation(deck("d1", "Old", [slide("s1", "old")]))
     const item = useScheduleStore.getState().items[0]
     useScheduleStore.getState().setLive(item, 0)
@@ -436,8 +436,7 @@ describe("updatePresentationItem", () => {
     useScheduleStore.getState().updatePresentationItem("d1", [slide("s2", "new")], "New Title")
 
     const s = useScheduleStore.getState()
-    expect((s.liveItem as PresentationScheduleItem).title).toBe("New Title")
-    expect((s.liveItem as PresentationScheduleItem).slides[0].id).toBe("s2")
+    expect(s.liveItem).toBe(item)
     expect((s.cuedItem as PresentationScheduleItem).title).toBe("New Title")
     expect((s.cuedItem as PresentationScheduleItem).slides[0].id).toBe("s2")
   })

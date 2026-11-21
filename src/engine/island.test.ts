@@ -385,6 +385,113 @@ describe("notices", () => {
     island.clearNotice(busy)
     expect(island.get().notice?.title).toBe("Imported")
   })
+
+  it("lets a waiting notice go behind one with a button, then gives it its full time", () => {
+    const run = () => {}
+    island.notify({ tone: "info", title: "Offer", action: { label: "Save", run }, ms: 20_000 })
+    island.notify({
+      tone: "info",
+      title: "Undo",
+      action: { label: "Undo", run },
+      ms: 20_000,
+      wait: true,
+    })
+    expect(island.get().notice?.title).toBe("Offer")
+    vi.advanceTimersByTime(20_000)
+    expect(island.get().notice?.title).toBe("Undo")
+    vi.advanceTimersByTime(19_999)
+    expect(island.get().notice?.title).toBe("Undo")
+    vi.advanceTimersByTime(1)
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("shows the waiting notice when the one up is cleared, and drops a waiting one that is cleared", () => {
+    const run = () => {}
+    const offer = island.notify({ tone: "info", title: "Offer", action: { label: "Save", run } })
+    const undo = island.notify({
+      tone: "info",
+      title: "Undo",
+      action: { label: "Undo", run },
+      wait: true,
+    })
+    island.notify({ tone: "info", title: "Later", wait: true })
+    island.clearNotice(undo)
+    island.clearNotice(offer)
+    expect(island.get().notice?.title).toBe("Later")
+  })
+
+  it("shows a waiting notice beside an error, which has its own row", () => {
+    const error = island.notify({ tone: "error", title: "Mic lost" })
+    island.notify({
+      tone: "info",
+      title: "Offer",
+      action: { label: "Save", run: () => {} },
+      wait: true,
+    })
+    expect(island.get().errors[0]?.title).toBe("Mic lost")
+    expect(island.get().notice?.title).toBe("Offer")
+    island.clearNotice(error)
+    expect(island.get().notice?.title).toBe("Offer")
+  })
+
+  it("brings back a notice with a button that a newer one replaced, with the time it had left", () => {
+    const run = () => {}
+    // Save and the timer's Undo go up together. Save is pressed, so Undo shows.
+    const offer = island.notify({
+      tone: "info",
+      title: "Offer",
+      action: { label: "Save", run },
+      ms: 20_000,
+    })
+    island.notify({
+      tone: "info",
+      title: "Undo",
+      action: { label: "Undo", run },
+      ms: 20_000,
+      wait: true,
+    })
+    island.clearNotice(offer)
+    expect(island.get().notice?.title).toBe("Undo")
+    vi.advanceTimersByTime(5000)
+
+    // The write lands quickly. Its confirmation shows, then Undo comes back.
+    island.notify({ tone: "success", title: "Summary saved" })
+    expect(island.get().notice?.title).toBe("Summary saved")
+    vi.advanceTimersByTime(4000)
+    expect(island.get().notice).toMatchObject({ title: "Undo", action: { label: "Undo" } })
+    vi.advanceTimersByTime(14_999)
+    expect(island.get().notice?.title).toBe("Undo")
+    vi.advanceTimersByTime(1)
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("does not bring back a notice that a newer one with its id replaced, or a busy one", () => {
+    const run = () => {}
+    island.notify({ id: "drop", tone: "info", title: "Dropped", action: { label: "Undo", run } })
+    island.notify({
+      id: "drop",
+      tone: "info",
+      title: "Dropped again",
+      action: { label: "Undo", run },
+    })
+    island.notify({ tone: "success", title: "Saved" })
+    vi.advanceTimersByTime(4000)
+    expect(island.get().notice?.title).toBe("Dropped again")
+    island.clearNotice("drop")
+    expect(island.get().notice).toBeNull()
+
+    island.notify({ tone: "busy", title: "Importing" })
+    island.notify({ tone: "success", title: "Imported" })
+    vi.advanceTimersByTime(4000)
+    // The busy one is still running, so it shows again. It is not a second copy.
+    expect(island.get().notice).toMatchObject({ tone: "busy", title: "Importing" })
+  })
+
+  it("replaces a notice without a button even when waiting", () => {
+    island.notify({ tone: "info", title: "Saved" })
+    island.notify({ tone: "info", title: "Offer", wait: true })
+    expect(island.get().notice?.title).toBe("Offer")
+  })
 })
 
 describe("notice announcements", () => {
