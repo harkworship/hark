@@ -12,6 +12,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { island, type LostScreen } from "@/engine/island"
 import { crashDetails } from "@/lib/crash"
+import { emptyScheduleKeepingCopy, noteCrash, saveBeforeReload } from "@/lib/crash-recovery"
 import { cn } from "@/lib/utils"
 import { useOutputStore } from "@/stores/output-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -49,6 +50,11 @@ function lostLine({ name, why }: Pick<LostScreen, "name" | "why">): string {
  * What the control window shows when it hits a render error: a calm card with
  * Reload and the details to send on.
  */
+/** A ref callback that does not change, so a re-render does not pull focus back. */
+function focusOnce(el: HTMLElement | null) {
+  el?.focus()
+}
+
 export function CrashCard({
   error,
   componentStack,
@@ -59,6 +65,10 @@ export function CrashCard({
   const [still] = useState(whatStillRuns)
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState<"yes" | "no" | null>(null)
+  const [looping] = useState(() => noteCrash() >= 2)
+  const [busy, setBusy] = useState(false)
+  const [lost, setLost] = useState(false)
+  const [resetFailed, setResetFailed] = useState(false)
   const details = crashDetails(error, componentStack)
 
   const copy = () => {
@@ -66,6 +76,31 @@ export function CrashCard({
       () => setCopied("yes"),
       () => setCopied("no"),
     )
+  }
+
+  // The reload does not run the close-time save, so this does. A write that
+  // fails is said, and a second press reloads anyway.
+  const reload = async () => {
+    if (lost) return location.reload()
+    setBusy(true)
+    const saved = await saveBeforeReload()
+    if (saved) return location.reload()
+    setBusy(false)
+    setLost(true)
+  }
+
+  const startEmpty = async () => {
+    setBusy(true)
+    try {
+      // Write first, so the copy has the latest schedule and no waiting save
+      // can land over the empty one.
+      await saveBeforeReload()
+      await emptyScheduleKeepingCopy()
+      location.reload()
+    } catch {
+      setBusy(false)
+      setResetFailed(true)
+    }
   }
 
   return (
@@ -87,7 +122,12 @@ export function CrashCard({
             <TriangleAlertIcon aria-hidden className="size-6 text-warning" />
           </span>
           <div className="flex flex-col gap-1">
-            <h1 id="crash-title" className="font-display text-3xl leading-tight font-semibold">
+            <h1
+              id="crash-title"
+              ref={focusOnce}
+              tabIndex={-1}
+              className="rounded-sm font-display text-3xl leading-tight font-semibold outline-none focus-visible:shadow-focus"
+            >
               Hark hit a problem
             </h1>
             <p id="crash-summary" className="text-[15px] text-text-2">
@@ -104,7 +144,9 @@ export function CrashCard({
             </Fact>
           )}
           <Fact icon={SaveIcon} title="Your work">
-            Your schedule, songs and settings are saved on this computer.
+            {lost
+              ? "Some recent changes could not be saved, and Reload Hark will lose them."
+              : "Hark saves your schedule, songs and sermon summary just before it reloads."}
           </Fact>
           {still.listening && (
             <Fact icon={MicIcon} title="Listening">
@@ -137,6 +179,14 @@ export function CrashCard({
           )}
         </div>
 
+        {looping && (
+          <p role="status" className="text-[13px] text-text-2">
+            {resetFailed
+              ? "Hark could not empty the schedule. Reload again, or send the details."
+              : "Hark has crashed twice in a row. Starting with an empty schedule first keeps a copy of the old one in schedule.json, under a name that starts with items-backup and ends with the date and time."}
+          </p>
+        )}
+
         <div className="flex flex-wrap items-center gap-3 border-t border-hairline pt-5">
           <p className="min-w-56 flex-1 text-[13px] text-text-2">
             If it happens again, copy details and send them to whoever set up Hark.
@@ -148,9 +198,14 @@ export function CrashCard({
             {copied === "yes" ? <CheckIcon /> : <CopyIcon />}
             {copied === "yes" ? "Copied" : copied === "no" ? "Couldn't copy" : "Copy details"}
           </Button>
-          <Button autoFocus onClick={() => location.reload()}>
+          {looping && (
+            <Button variant="outline" disabled={busy} onClick={startEmpty}>
+              Start with an empty schedule
+            </Button>
+          )}
+          <Button disabled={busy} onClick={reload}>
             <RotateCcwIcon />
-            Reload Hark
+            {lost ? "Reload anyway" : "Reload Hark"}
           </Button>
         </div>
       </section>

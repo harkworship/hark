@@ -1154,4 +1154,91 @@ describe("Bible picker", () => {
     expect(switches.map(([, a]) => a)).toEqual([{ translationId: 51 }, { translationId: 52 }])
     expect(useBibleStore.getState().activeTranslationId).toBe(52)
   })
+
+  describe("when a lookup fails", () => {
+    const bible = (id: number) =>
+      useBibleStore.setState({
+        activeTranslationId: id,
+        translations: [
+          {
+            id,
+            abbreviation: "BROKE",
+            title: "Broken",
+            language: "en",
+            is_copyrighted: false,
+            is_downloaded: true,
+          },
+        ],
+      })
+
+    it("says it could not read the books, not that no Bible is installed, and tries again", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      bible(201)
+      let down = true
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "list_books" && down) throw new Error("database is locked")
+        return answer(cmd, args)
+      })
+      await open()
+      expect(document.body.textContent).toContain("Hark couldn't read BROKE. Try again.")
+      expect(document.body.textContent).not.toContain("No Bible is installed")
+      down = false
+      await act(async () => button("Try again").click())
+      await settle()
+      expect(tiles().map((t) => t.textContent)).toContain("John")
+      expect(document.body.textContent).not.toContain("Hark couldn't read")
+    })
+
+    it("says it could not read the chapter, not that the verse is missing", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      bible(202)
+      const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "get_chapter") throw new Error("database is locked")
+        return answer(cmd, args)
+      })
+      await open("John 3:16")
+      await press("Enter")
+      expect(cue).not.toHaveBeenCalled()
+      expect(island.get().notice?.title).toBe("Hark couldn't read BROKE. Try again.")
+      expect(search.get().open).toBe("picker")
+    })
+
+    it("opens at the picked verse after a failed book list, trying the list once more", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      bible(203)
+      let lists = 0
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "list_books" && ++lists === 1) throw new Error("database is locked")
+        return answer(cmd, args)
+      })
+      await act(async () => search.openPicker({ book_number: 43, chapter: 3, verse: 16 }))
+      await settle()
+      expect(lists).toBe(2)
+      expect(search.get().open).toBe("picker")
+      expect(field().value).toBe("John 3:16")
+      expect(document.body.textContent).not.toContain("Hark couldn't read")
+    })
+
+    it("opens and says the books could not be read when the second try fails too", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      bible(204)
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "list_books") throw new Error("database is locked")
+        return answer(cmd, args)
+      })
+      await act(async () => search.openPicker({ book_number: 43, chapter: 3, verse: 16 }))
+      await settle()
+      expect(search.get().open).toBe("picker")
+      expect(document.body.textContent).toContain("Hark couldn't read BROKE. Try again.")
+      expect(document.body.textContent).not.toContain("No Bible is installed")
+    })
+
+    it("leaves an Enter that commits an IME composition alone", async () => {
+      await open("John 3:16")
+      await press("Enter", { isComposing: true })
+      expect(search.get().open).toBe("picker")
+      expect(useScheduleStore.getState().items).toHaveLength(0)
+    })
+  })
 })

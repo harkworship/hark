@@ -70,9 +70,6 @@ let supersededStart: ((test: boolean) => boolean) | null = null
 /** The session the mic test started, which only shows words. */
 let testSession: number | null = null
 
-/** A session that carries on the service after a mic change. */
-let resumedSession: number | null = null
-
 /** The session the service started in, which a mic change carries on. */
 let origin = 0
 
@@ -245,12 +242,6 @@ export const transcription = {
   testOnly: () => testSession === session,
 
   /**
-   * The current session carries on the service from before a mic change, so
-   * it is the same sermon, not a new one.
-   */
-  resumed: () => resumedSession === session,
-
-  /**
    * The session the current one started as. A mic change starts a new
    * session for the same service, which keeps this.
    */
@@ -299,6 +290,15 @@ export const transcription = {
     begin("service", o?.ownErrors ?? false),
 
   /**
+   * The caller that started with `ownErrors` can no longer say them, for
+   * example because its card was hidden. A failure from here on goes to the
+   * island like any other start's.
+   */
+  releaseErrors(): void {
+    ownedFor = null
+  },
+
+  /**
    * Why the last `start({ ownErrors: true })` was refused or held, or null.
    * With `ownErrors`, the caller says it, and the island does not.
    */
@@ -325,7 +325,7 @@ export const transcription = {
   /** Start listening for Test mic only. See `testOnly`. */
   startTest: (): Promise<StartResult> => begin("test"),
 
-  /** Start listening for the service again on a new mic. See `resumed`. */
+  /** Start listening for the service again on a new mic. It is the same sermon, not a new one. */
   resume: (): Promise<StartResult> => begin("resume"),
 
   /**
@@ -368,6 +368,7 @@ async function halt({ all = false, byHand: hand = false }: { all?: boolean; byHa
   answerWaiting(STOPPED)
   ownedFor = null
   const stopping = session++
+  if (testSession !== stopping) island.stopService()
   const unscoped = all || unscopedOwed
   // Sent first, so a mic check that starts when listening ends reaches the
   // backend after it.
@@ -453,7 +454,6 @@ async function begin(kind: "service" | "test" | "resume", ownErrors = false): Pr
   testSession = test ? id : null
   ownedFor = ownErrors ? id : null
   if (test) tests.add(id)
-  resumedSession = kind === "resume" ? id : null
   if (kind !== "resume") origin = id
   pending = id
   metered = id
@@ -517,7 +517,7 @@ async function begin(kind: "service" | "test" | "resume", ownErrors = false): Pr
     transcript.setConnectionStatus("error")
     if (msg.includes(MISSING_DEEPGRAM_KEY_MARKER)) {
       useUiStore.getState().setKeyPrompt("deepgram")
-    } else if (!ownErrors) {
+    } else if (ownedFor !== id) {
       notify.error("Could not start transcription", { detail: msg })
     }
     ownedFor = null
@@ -572,6 +572,7 @@ export function startTranscriptionEvents(): () => void {
       const said = owned()
       answerWaiting(error ?? PROVIDER_CLOSED)
       ownedFor = null
+      if (!transcription.testOnly()) island.stopService()
       session++
       quietMeter()
       followTranslation(ended)
@@ -609,6 +610,7 @@ export function startTranscriptionEvents(): () => void {
       if (!isReady()) answerWaiting(MIC_FAILED)
       if (owned()) return
       island.setProblem({
+        label: "Mic disconnected",
         title: "Hark can't hear the sermon",
         detail: `Check the mic cable or pick another mic. Nothing heard since ${clock()}. Detection is paused.`,
         action: { label: "Fix mic", run: () => openSettings("audio") },

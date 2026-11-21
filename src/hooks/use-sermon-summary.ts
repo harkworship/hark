@@ -66,5 +66,7 @@ export function useSermonSummary() {
     present: sermon.present,
     toggle: sermon.toggle,
     exportSummary: sermon.exportSummary,
+    saveEarlier: sermon.saveEarlier,
+    dismissEarlier: sermon.dismissEarlier,
   }
 }

@@ -416,9 +416,12 @@ describe("SettingsDialog", () => {
     expect(dialog().textContent).toContain("Video feed is off")
     expect(dialog().textContent).not.toContain("Video feed is on")
     expect(dialog().textContent).toContain("The feed didn't start: NDI runtime not found")
+    // The switch went off with it, so Screens says the same.
+    expect(useNdiStore.getState().audience.enabled).toBe(false)
 
     // Once the backend has started it, it says so.
     invoke.mockImplementation(() => Promise.resolve())
+    act(() => useNdiStore.getState().setOutput("audience", { enabled: true }))
     await act(() => applyNdiOutput("audience"))
     expect(dialog().textContent).toContain("Video feed is on")
     act(() => useNdiStore.getState().setOutput("audience", { enabled: false }))
@@ -516,9 +519,12 @@ describe("SettingsDialog", () => {
     open("ndi")
     await act(() => applyNdiOutput("audience"))
 
-    // The start failed, so the feed is off while its switch is on.
+    // The start failed, so the feed is off and so is its switch.
     expect(dialog().textContent).toContain("Video feed is off")
     expect(dialog().textContent).not.toContain("while the feed is on")
+    expect(dialog().textContent).not.toContain("These settings lock while the feed is switched on")
+    expect(dialog().textContent).toContain("Next, turn the feed on in Screens.")
+    act(() => useNdiStore.getState().setOutput("audience", { enabled: true }))
     expect(dialog().textContent).toContain(
       "These settings lock while the feed is switched on in Screens. To change them, switch it off there.",
     )

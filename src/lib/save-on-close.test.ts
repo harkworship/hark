@@ -21,7 +21,11 @@ const disk = vi.hoisted(() => ({
   // A write waits on this before it lands, so a test can hold the disk.
   hold: null as Promise<void> | null,
 }))
-const { askMock } = vi.hoisted(() => ({ askMock: vi.fn() }))
+const { askMock, flushSermon } = vi.hoisted(() => ({
+  askMock: vi.fn(),
+  flushSermon: vi.fn(() => Promise.resolve(true)),
+}))
+vi.mock("@/stores/sermon-summary-persist", () => ({ flushSermonSummary: flushSermon }))
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(() => Promise.resolve()),
   convertFileSrc: (p: string) => p,
@@ -99,6 +103,12 @@ beforeEach(() => {
 })
 
 describe("saveOnClose", () => {
+  it("writes the sermon summary draft too", async () => {
+    flushSermon.mockClear()
+    expect((await closeWindow()).destroyed).toBe(true)
+    expect(flushSermon).toHaveBeenCalled()
+  })
+
   it("writes the open deck, edits and all, before the window goes", async () => {
     // An edit the Studio hasn't saved yet: its pause hasn't run out.
     usePresentationStore.getState().addText()

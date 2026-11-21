@@ -64,16 +64,16 @@ function KeyHead({ service }: { service: KeyService }) {
     <CardHead
       title={NAME[service]}
       detail="Turns the sermon into words when Speech to text is set to Online."
-      aside={saved && <Connected />}
+      aside={saved && <KeySaved />}
     />
   )
 }
 
-function Connected() {
+function KeySaved() {
   return (
     <span className="flex shrink-0 items-center gap-1.5 text-[13px] text-text-2">
       <CheckIcon className="size-4" aria-hidden />
-      Connected
+      Key saved
     </span>
   )
 }

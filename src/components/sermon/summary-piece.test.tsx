@@ -7,7 +7,14 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => new Promise(() => {
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }))
 
 const { sermon } = vi.hoisted(() => ({
-  sermon: { toggle: vi.fn(), refresh: vi.fn(), present: vi.fn(), exportSummary: vi.fn() },
+  sermon: {
+    toggle: vi.fn(),
+    refresh: vi.fn(),
+    present: vi.fn(),
+    exportSummary: vi.fn(),
+    saveEarlier: vi.fn(),
+    dismissEarlier: vi.fn(),
+  },
 }))
 vi.mock("@/engine/sermon", () => ({ sermon, wordCount: (t: string) => t.split(" ").length }))
 
@@ -45,7 +52,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   island.reset()
   store().reset()
-  useSermonSummaryStore.setState({ enabled: true })
+  useSermonSummaryStore.setState({ enabled: true, editing: null, editorText: null, earlier: [] })
   useTranscriptStore.setState({ isTranscribing: true, segments: [] })
   host = document.body.appendChild(document.createElement("div"))
   root = createRoot(host)
@@ -767,5 +774,53 @@ describe.each([
       space()
       expect(take).toHaveBeenCalledTimes(1)
     })
+  })
+})
+
+describe("an earlier summary in the piece", () => {
+  const earlier = {
+    id: "earlier-1",
+    generation: null,
+    startedAt: new Date(2026, 10, 15, 10, 30).getTime(),
+    paragraphs: ["Grace comes first.", "Then we answer it."],
+    mine: [null, null],
+    ids: ["a", "b"],
+    dropped: [],
+    words: 400,
+    draft: false,
+  }
+
+  it("shows it with Save earlier summary and Dismiss until the operator acts", () => {
+    act(() => useSermonSummaryStore.setState({ earlier: [earlier] }))
+    expect(host.textContent).toContain("Earlier sermon summary")
+    expect(host.textContent).toContain("2 points")
+    act(() => button("Save earlier summary")!.click())
+    expect(sermon.saveEarlier).toHaveBeenCalledWith("earlier-1")
+    act(() => button("Dismiss")!.click())
+    expect(sermon.dismissEarlier).toHaveBeenCalledWith("earlier-1")
+  })
+
+  it("goes once it is removed", () => {
+    act(() => useSermonSummaryStore.setState({ earlier: [earlier] }))
+    act(() => store().removeEarlier("earlier-1"))
+    expect(host.textContent).not.toContain("Earlier sermon summary")
+  })
+})
+
+describe("the point editor across a desk switch", () => {
+  it("is still open, with what was typed, when the piece mounts again", () => {
+    land(["Grace comes first."])
+    act(() => button("Edit point 1")!.click())
+    type(host.querySelector("textarea")!, "Grace, always first.")
+
+    // Alt+1 to Alt+9 swaps the desk, which unmounts the piece and mounts it again.
+    act(() => root.unmount())
+    root = createRoot(host)
+    act(() => root.render(<SummaryPiece />))
+
+    const field = host.querySelector<HTMLTextAreaElement>("textarea")
+    expect(field?.value).toBe("Grace, always first.")
+    act(() => button("Save")!.click())
+    expect(store().paragraphs).toEqual(["Grace, always first."])
   })
 })

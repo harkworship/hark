@@ -22,7 +22,7 @@ function Slider({
     ? value.length
     : Array.isArray(defaultValue)
       ? defaultValue.length
-      : 2
+      : 1
 
   return (
     <SliderPrimitive.Root

@@ -31,7 +31,7 @@ beforeEach(() => {
   root = createRoot(document.body.appendChild(document.createElement("div")))
 })
 
-/** The last start or stop sent. Screens also polls the status every two seconds. */
+/** The last start or stop sent. */
 const lastFeedCall = () =>
   invoke.mock.calls
     .map(([cmd]) => cmd as string)
@@ -222,4 +222,104 @@ it("keeps a feed's profile locked in Screens while Hark can't tell if it is off,
   expect(lastFeedCall()).toBe("stop_ndi")
   expect(document.body.textContent).not.toContain("Hark can't tell if this feed is off.")
   expect(sourceName().disabled).toBe(false)
+})
+
+it.each([
+  ["audience", 0],
+  ["stage", 1],
+] as const)(
+  "shows why a %s start failed in Screens and leaves its switch off",
+  async (id, index) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "start_ndi") return Promise.reject("NDI runtime not found")
+      // The failed start left nothing running.
+      if (cmd === "get_ndi_status") return Promise.resolve(null)
+      return Promise.resolve()
+    })
+    act(() => root.render(<NdiSection />))
+    const toggle = () => document.querySelectorAll<HTMLButtonElement>('[role="switch"]')[index]!
+    // Nothing polls the backend while the card is open.
+    expect(invoke).not.toHaveBeenCalled()
+
+    await act(async () => {
+      toggle().click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(invoke).toHaveBeenCalledWith(
+      "start_ndi",
+      expect.objectContaining({ outputId: `hark-${id}` }),
+    )
+    expect(document.body.textContent).toContain("Didn't start: NDI runtime not found")
+    expect(toggle().getAttribute("aria-checked")).toBe("false")
+    expect(document.body.textContent).not.toContain("Sending as")
+    // The profile is open again, so it can be fixed before trying again.
+    expect(document.querySelectorAll("input")[index]!.disabled).toBe(false)
+  },
+)
+
+it.each([
+  ["audience", 0],
+  ["stage", 1],
+] as const)(
+  "turns the %s switch off in the store after a failed start, so Screens and Video agree",
+  async (id, index) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "start_ndi") return Promise.reject("NDI runtime not found")
+      if (cmd === "get_ndi_status") return Promise.resolve(null)
+      return Promise.resolve()
+    })
+    act(() =>
+      root.render(
+        <>
+          <NdiSection />
+          <VideoSection />
+        </>,
+      ),
+    )
+    await act(async () => {
+      document.querySelectorAll<HTMLButtonElement>('[role="switch"]')[index]!.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(useNdiStore.getState()[id].enabled).toBe(false)
+    const switches = document.querySelectorAll<HTMLButtonElement>('[role="switch"]')
+    expect(switches[index]!.getAttribute("aria-checked")).toBe("false")
+    if (id === "audience") {
+      const text = document.body.textContent
+      expect(text).toContain("The feed didn't start: NDI runtime not found")
+      expect(text).toContain("Video feed is off")
+      expect(text).not.toContain("These settings lock while the feed is switched on")
+      expect(text).not.toContain("Starting the feed")
+      expect(text).toContain("Next, turn the feed on in Screens.")
+      expect(document.getElementById("feed-size")!.hasAttribute("disabled")).toBe(false)
+    }
+  },
+)
+
+it("reads a failed stop as a stop that failed in Screens and Video, with the feed still on", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "stop_ndi") return Promise.reject("NDI runtime busy")
+    if (cmd === "get_ndi_status") return Promise.resolve({ active: true })
+    return Promise.resolve()
+  })
+  act(() =>
+    root.render(
+      <>
+        <NdiSection />
+        <VideoSection />
+      </>,
+    ),
+  )
+  act(() => useNdiStore.getState().setOutput("audience", { enabled: true }))
+  act(() => useNdiFeeds.setState({ audience: { ...NDI_FEED_OFF, on: true } }))
+  act(() => useNdiStore.getState().setOutput("audience", { enabled: false }))
+  await act(() => applyNdiOutput("audience"))
+  const text = document.body.textContent
+  expect(text).toContain("Didn't stop: NDI runtime busy")
+  expect(text).toContain("The feed didn't stop: NDI runtime busy")
+  expect(text).toContain('Sending as "Hark (Audience)"')
+  expect(text).toContain("Video feed is on")
+  expect(document.getElementById("feed-size")!.hasAttribute("disabled")).toBe(true)
 })

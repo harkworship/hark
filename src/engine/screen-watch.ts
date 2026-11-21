@@ -356,6 +356,41 @@ function misplaced(placed: Placement, expected: Display | undefined): string | n
   return null
 }
 
+/**
+ * Where the display the backend put a window on is in the list now, or -1.
+ * The backend's display is as it was at the show and may have moved since, so
+ * the pick's rule finds it. Without one, it is `fallback`, found by its fields.
+ */
+function indexOfShown(
+  monitors: Display[],
+  screen: Screen,
+  shown: Display | null | undefined,
+  fallback: Display,
+): number {
+  return shown
+    ? matchDisplay(monitors, { ...shown, nameUnique: carriedFlag(screen, shown) })
+    : monitors.findIndex((o) => sameDisplay(o, fallback))
+}
+
+/**
+ * Whether the saved choice for `screen` was made while another display shared
+ * its name, and `now` is that choice. Its name is never found, even with only
+ * one of the two connected.
+ */
+function sharedNameChoice(screen: Screen, now: Display): boolean {
+  const was = chosenDisplay(screen)
+  return !!was && !was.nameUnique && sameDisplay(was, now)
+}
+
+/**
+ * Why a watched display is not in the list. "unsure" when something still
+ * sits at its place under its name, so a look-alike went and the watch can't
+ * tell which. Otherwise "missing".
+ */
+function whyMissing(monitors: Display[], w: Watched): "unsure" | "missing" {
+  return monitors.some((m) => m.name === w.name && placeOf(m) === w.place) ? "unsure" : "missing"
+}
+
 export function startScreenWatch(): () => void {
   const watched: Partial<Record<Screen, Watched>> = {}
   const moving = new Set<Screen>()
@@ -521,9 +556,7 @@ export function startScreenWatch(): () => void {
           if (m && isOpen(screen) && !watched[screen]) {
             // The backend's display is as it was at the show, and may have
             // moved since. The pick's rule finds it.
-            const at = shown
-              ? matchDisplay(monitors, { ...shown, nameUnique: carriedFlag(screen, shown) })
-              : monitors.findIndex((o) => sameDisplay(o, m))
+            const at = indexOfShown(monitors, screen, shown, m)
             const now = at === -1 ? m : monitors[at]
             const fresh = watch(
               monitors,
@@ -534,10 +567,7 @@ export function startScreenWatch(): () => void {
             watched[screen] = fresh
             // A choice whose name was shared at the pick is never found by
             // that name, even with only one of the two connected now.
-            const was = chosenDisplay(screen)
-            if (was && !was.nameUnique && sameDisplay(was, now)) {
-              fresh.twins = Math.max(fresh.twins, 2)
-            }
+            if (sharedNameChoice(screen, now)) fresh.twins = Math.max(fresh.twins, 2)
             countTwins(monitors, fresh, twinsSeen)
             if (shown && at === -1) {
               // Its display went before the watch saw it, as when the
@@ -567,11 +597,11 @@ export function startScreenWatch(): () => void {
         if (at === -1) {
           // Still at its place under its name, so a look-alike went and the
           // watch can't tell which.
-          const unsure = monitors.some((m) => m.name === w.name && placeOf(m) === w.place)
+          const why = whyMissing(monitors, w)
           if (!w.lost) Object.assign(w, noticed())
           w.lost = true
           w.failed = false
-          w.why = unsure ? "unsure" : "missing"
+          w.why = why
         } else if (!w.lost) {
           // Another display came or went before this one in the list, or it
           // moved in the layout and the window with it. The watch follows it

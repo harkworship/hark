@@ -1,6 +1,70 @@
 import type { Presentation, Slide, SlideMaster, TextElement } from "@/types"
 import { SLIDE_W, SLIDE_H } from "@/types/presentation"
 
+const BASE_FONT = 52
+const MIN_FONT = 36
+const BOX_W = 1600
+const BOX_H = 800
+const LINE_HEIGHT = 1.3
+/** Average glyph width as a share of the font size, generous so wide text still fits. */
+const GLYPH_W = 0.6
+/** Leave a third of the box empty. Real text is uneven and fonts vary. */
+const FILL = 0.7
+
+/** How many characters fit the text box at a font size, with a margin. */
+export function charsThatFit(fontSize: number): number {
+  const lines = Math.floor(BOX_H / (fontSize * LINE_HEIGHT))
+  const perLine = Math.floor(BOX_W / (fontSize * GLYPH_W))
+  return Math.floor(lines * perLine * FILL)
+}
+
+interface Part {
+  text: string
+  fontSize: number
+}
+
+/** Cut at the last word break that leaves room for the ellipsis. */
+function clip(text: string, max: number): string {
+  if (text.length <= max) return text
+  const room = text.slice(0, max - 1)
+  const space = room.lastIndexOf(" ")
+  return `${(space > 0 ? room.slice(0, space) : room).trimEnd()}\u2026`
+}
+
+/**
+ * Split one point into the slides it needs. Sentences are packed onto a slide
+ * while they fit at the base size. One sentence too long for that gets its own
+ * slide at the largest smaller size that fits, down to the minimum, and is cut
+ * at a word break with an ellipsis if it still does not.
+ */
+export function fitPoint(text: string): Part[] {
+  const limit = charsThatFit(BASE_FONT)
+  const body = text.trim()
+  if (body.length <= limit) return [{ text, fontSize: BASE_FONT }]
+  const sentences = body.match(/[^.!?]+(?:[.!?]+["')\]]*)?\s*/g)?.map((x) => x.trim()) ?? [body]
+  const parts: Part[] = []
+  let run = ""
+  const flush = () => {
+    if (run) parts.push({ text: run, fontSize: BASE_FONT })
+    run = ""
+  }
+  for (const sentence of sentences.filter(Boolean)) {
+    if (sentence.length > limit) {
+      flush()
+      let size = BASE_FONT
+      while (size > MIN_FONT && charsThatFit(size) < sentence.length) size -= 2
+      parts.push({ text: clip(sentence, charsThatFit(size)), fontSize: size })
+    } else if (run && run.length + 1 + sentence.length > limit) {
+      flush()
+      run = sentence
+    } else {
+      run = run ? `${run} ${sentence}` : sentence
+    }
+  }
+  flush()
+  return parts
+}
+
 /**
  * Build the summary deck, one prose slide per paragraph, themed by the
  * operator's presentation master. The id is the caller's stable deck id, so
@@ -23,14 +87,18 @@ export function summaryToPresentation(
   // Never return an empty deck. An empty summary still presents one blank slide.
   const bodies = paragraphs.length > 0 ? paragraphs : [""]
 
-  const slides: Slide[] = bodies.map((paragraph, i) => {
-    const id = `${presentationId}-${ids[i] ?? "blank"}`
-    return {
-      id,
-      background: structuredClone(master.background),
-      elements: [summarySlideText(`${id}-text`, paragraph, master.textDefaults)],
-    }
-  })
+  // A long point runs over several slides. The first keeps the point's id, so
+  // presenting again still finds it. The rest are numbered after it.
+  const slides: Slide[] = bodies.flatMap((paragraph, i) =>
+    fitPoint(paragraph).map((part, n) => {
+      const id = `${presentationId}-${ids[i] ?? "blank"}${n === 0 ? "" : `-part${n + 1}`}`
+      return {
+        id,
+        background: structuredClone(master.background),
+        elements: [summarySlideText(`${id}-text`, part.text, master.textDefaults, part.fontSize)],
+      }
+    }),
+  )
 
   return {
     id: presentationId,
@@ -54,6 +122,7 @@ function summarySlideText(
   id: string,
   paragraph: string,
   textDefaults: Partial<TextElement>,
+  fontSize: number,
 ): TextElement {
   return {
     id,
@@ -80,6 +149,8 @@ function summarySlideText(
     outline: null,
     // Theme defaults win over the prose base (typography/color)…
     ...textDefaults,
+    // …a long sentence may need a smaller size than either…
+    ...(fontSize < BASE_FONT ? { fontSize } : {}),
     // …but the paragraph text always wins over any default `text`.
     text: paragraph,
   }

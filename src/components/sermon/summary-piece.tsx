@@ -12,21 +12,19 @@ import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
 import { notify } from "@/engine/notify"
 import { UNDO_MS } from "@/engine/sermon-timer"
 import { useHeardAny, useSermonSummary, useWordsHeard } from "@/hooks/use-sermon-summary"
-import { closestPoint, useSermonSummaryStore } from "@/stores/sermon-summary-store"
+import {
+  closestPoint,
+  type EarlierSummary,
+  type Editing,
+  useSermonSummaryStore,
+} from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 
-/** The point being edited. `was` is its text when editing began, so a rewrite can be caught. */
-interface Editing {
-  /** The point's key from pointKeys, so its row follows it when a rewrite adds a point above. */
-  key: string
-  was: string
-  /** The summary it belongs to. A new sermon's summary never takes it. */
-  generation: number
-  /** The operator pressed Save after a rewrite reworded the point, so the next Save replaces it. */
-  moved: boolean
-  /** What they typed, when a rewrite moved the point to another row. */
-  draft?: string
-}
+/**
+ * What was typed in the editor before the piece unmounted, as on a desk
+ * switch. Read at mount only, so typing does not render the piece.
+ */
+const typedText = () => useSermonSummaryStore.getState().editorText
 
 /** Focus the field when it opens. Stable, so it runs once per opening. */
 function focusField(el: HTMLTextAreaElement | null) {
@@ -190,7 +188,11 @@ export function SummaryPiece() {
   const sermon = useSermonSummary()
   const listening = useTranscriptStore((s) => s.isTranscribing)
   const heardAny = useHeardAny()
-  const [editing, setEditing] = useState<Editing | null>(null)
+  // Held in the store, so an editor left open survives a desk switch, which
+  // unmounts this piece.
+  const editing = useSermonSummaryStore((s) => s.editing)
+  const setEditing = useSermonSummaryStore.getState().setEditing
+  const earlier = useSermonSummaryStore((s) => s.earlier)
   const updating = sermon.status === "updating"
   const count = sermon.paragraphs.length
   // Listening started again after a break, so the point being edited belongs
@@ -332,6 +334,15 @@ export function SummaryPiece() {
           </p>
         </div>
 
+        {earlier.map((e) => (
+          <EarlierSection
+            key={e.id}
+            summary={e}
+            save={sermon.saveEarlier}
+            dismiss={sermon.dismissEarlier}
+          />
+        ))}
+
         {sermon.status === "error" && (
           <div
             ref={holdFocus}
@@ -385,7 +396,7 @@ export function SummaryPiece() {
                     {editing && i === at ? (
                       <PointEditor
                         number={i + 1}
-                        initial={editing.draft ?? text}
+                        initial={typedText() ?? editing.draft ?? text}
                         {...editorNote(editing)}
                         confirmRef={focusRef(i, "confirm")}
                         canSave={!stale}
@@ -450,7 +461,7 @@ export function SummaryPiece() {
                       </span>
                       <PointEditor
                         number={count + 1}
-                        initial={editing.draft ?? editing.was}
+                        initial={typedText() ?? editing.draft ?? editing.was}
                         {...editorNote(editing)}
                         canSave={!stale}
                         onSave={save}
@@ -505,6 +516,67 @@ export function SummaryPiece() {
         </div>
       </div>
     </div>
+  )
+}
+
+/**
+ * The points of a sermon that ended before the one now. They stay here until
+ * the operator saves or dismisses them, since the island's offer goes after
+ * 20 seconds and a reload would take them away.
+ */
+function EarlierSection({
+  summary,
+  save,
+  dismiss,
+}: {
+  summary: EarlierSummary
+  save: (id: string) => Promise<boolean>
+  dismiss: (id: string) => Promise<boolean>
+}) {
+  const when = new Date(summary.startedAt).toLocaleString([], {
+    weekday: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  })
+  const n = summary.paragraphs.length
+  const headingId = useId()
+  return (
+    <section
+      ref={holdFocus}
+      aria-labelledby={headingId}
+      data-part="earlier"
+      className="shrink-0 border-b border-border bg-inset px-4 py-3"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="mr-auto min-w-0">
+          <h3 id={headingId} className="text-sm font-semibold text-text">
+            Earlier sermon summary
+          </h3>
+          <p className="text-xs text-text-2">
+            {when} · {plural(n, "point", "points")} · Not saved to a file
+            {summary.draft && <span className="text-warning"> · Misses the end</span>}
+          </p>
+        </div>
+        <Button variant="outline" size="xs" onClick={() => void save(summary.id)}>
+          Save earlier summary
+        </Button>
+        <Button variant="outline" size="xs" onClick={() => void dismiss(summary.id)}>
+          Dismiss
+        </Button>
+      </div>
+      <details className="mt-2 text-xs text-text-2">
+        <summary className="w-fit cursor-pointer rounded-sm outline-none focus-visible:shadow-focus">
+          Show the points
+        </summary>
+        <ol className="mt-2 flex max-h-40 flex-col gap-1.5 overflow-y-auto">
+          {summary.paragraphs.map((text, i) => (
+            <li key={summary.ids[i] ?? i} className="leading-relaxed">
+              {i + 1}. {text}
+            </li>
+          ))}
+        </ol>
+      </details>
+    </section>
   )
 }
 
@@ -600,7 +672,10 @@ function PointEditor({
         ref={focusField}
         aria-label={`Point ${number}`}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value)
+          useSermonSummaryStore.getState().setEditorText(e.target.value)
+        }}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.preventDefault()

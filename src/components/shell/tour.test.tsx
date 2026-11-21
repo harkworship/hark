@@ -286,7 +286,13 @@ describe("the tour", () => {
     expect(card()).toBeNull()
 
     startFrom("Settings")
-    act(() => island.setProblem({ title: "Mic lost", detail: "Check the cable." }))
+    act(() =>
+      island.setProblem({
+        label: "Mic disconnected",
+        title: "Mic lost",
+        detail: "Check the cable.",
+      }),
+    )
     expect(useTour.getState().steps).toBeNull()
   })
 
@@ -383,7 +389,13 @@ describe("the tour and the operator keys", () => {
     // Started with a click, then stepped with the arrow keys.
     act(() => void tour.start(settings()))
     key("ArrowRight")
-    act(() => island.setProblem({ title: "Mic lost", detail: "Check the cable." }))
+    act(() =>
+      island.setProblem({
+        label: "Mic disconnected",
+        title: "Mic lost",
+        detail: "Check the cable.",
+      }),
+    )
     expect(useTour.getState().steps).toBeNull()
     expect(document.activeElement).toBe(settings())
     enterAndSpace()
@@ -406,7 +418,13 @@ describe("the tour and the operator keys", () => {
   it("follows the click rule after an automatic end of a tour run by mouse: Space Takes", () => {
     act(() => void tour.start(settings()))
     act(() => button("Next")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })))
-    act(() => island.setProblem({ title: "Mic lost", detail: "Check the cable." }))
+    act(() =>
+      island.setProblem({
+        label: "Mic disconnected",
+        title: "Mic lost",
+        detail: "Check the cable.",
+      }),
+    )
     expect(document.activeElement).toBe(settings())
     key(" ", { code: "Space" })
     expect(useBroadcastStore.getState().program).toEqual(next)

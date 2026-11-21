@@ -69,6 +69,23 @@ describe("settings store", () => {
     expect(mockGet).not.toHaveBeenCalledWith("autoMode")
   })
 
+  it("loads a settings file that still holds the removed OpenAI and Claude keys", async () => {
+    mockGet.mockImplementation(async (key: string) => {
+      if (key === "openaiApiKey") return "sk-old"
+      if (key === "claudeApiKey") return "sk-ant-old"
+      if (key === "gain") return 1.5
+      return null
+    })
+
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+
+    const state = useSettingsStore.getState() as unknown as Record<string, unknown>
+    expect(state.gain).toBe(1.5)
+    expect(state).not.toHaveProperty("openaiApiKey")
+    expect(state).not.toHaveProperty("claudeApiKey")
+  })
+
   it("hydrate leaves first launch setup to do on a fresh install", async () => {
     mockGet.mockResolvedValue(null)
 
@@ -91,6 +108,13 @@ describe("settings store", () => {
       await hydrateSettings()
       expect(useSettingsStore.getState().setupDone).toBe(true)
     }
+  })
+
+  it("hydrate counts setup as done for a Whisper copy from before setup on the default mic", async () => {
+    mockGet.mockImplementation(async (k: string) => (k === "sttProvider" ? "whisper" : undefined))
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    expect(useSettingsStore.getState().setupDone).toBe(true)
   })
 
   it("hydrate brings back setup that was started and not finished", async () => {

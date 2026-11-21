@@ -88,7 +88,12 @@ const TEXT: [string, string][] = [
       [t, "popover"],
     ],
   ),
-  ["color-text", "mono-control-dark-hover"],
+  // Rows and buttons lighten to the control hover under their labels. Dim text
+  // is left out: it is 4.27:1 there, and the test below keeps it off that fill.
+  ...["color-text", "color-text-2", "color-text-3"].map((t): [string, string] => [
+    t,
+    "mono-control-dark-hover",
+  ]),
   ["color-sel-text", "mono-selection-fill"],
   ["color-sel-muted", "mono-selection-fill"],
   ["color-on-action", "color-action"],
@@ -251,6 +256,31 @@ describe("Mono native chrome", () => {
       if (!file.endsWith(".tsx")) continue
       const src = readFileSync(join(dir, file), "utf8")
       expect(src, file).not.toMatch(/\bborder-input\b/)
+    }
+  })
+})
+
+describe("Mono dim text and chart colours", () => {
+  const sources = () => {
+    const dir = join(here, "..")
+    return readdirSync(dir, { recursive: true, encoding: "utf8" })
+      .filter((f) => /\.tsx?$/.test(f) && !f.endsWith(".test.ts") && !f.endsWith(".test.tsx"))
+      .map((f) => [f, readFileSync(join(dir, f), "utf8")] as const)
+  }
+
+  it("keeps text-dim off the control hover fill, where it is under 4.5:1", () => {
+    expect(contrast("color-text-dim", "mono-control-dark-hover", "booth")).toBeLessThan(4.5)
+    for (const [file, src] of sources()) {
+      // One class string holding both, as a row or button would.
+      for (const classes of src.match(/"[^"\n]*text-text-dim[^"\n]*"/g) ?? []) {
+        expect(classes, file).not.toMatch(/(?:hover|focus-visible):bg-control-hover/)
+      }
+    }
+  })
+
+  it("does not use the chart colours as text, since chart-3 to chart-5 are under 4.5:1", () => {
+    for (const [file, src] of sources()) {
+      expect(src, file).not.toMatch(/\btext-chart-\d/)
     }
   })
 })

@@ -7,6 +7,7 @@ import type { Window } from "@tauri-apps/api/window"
 import { ask } from "@tauri-apps/plugin-dialog"
 import { flushPresentations, usePresentationStore } from "@/stores/presentation-store"
 import { flushSchedule, useScheduleStore } from "@/stores/schedule-store"
+import { flushSermonSummary } from "@/stores/sermon-summary-persist"
 import { useBroadcastStore } from "@/stores"
 import { isDirty as sceneThemeDirty } from "@/components/studio/theme/actions"
 import { isDirty as presThemeDirty } from "@/components/studio/pres-theme/actions"
@@ -37,11 +38,12 @@ function themeDraftUnsaved(): boolean {
 let saving: Promise<boolean> | null = null
 
 /**
- * Write the open deck, the library and the schedule, and go round again while
- * edits land during the write. Resolves true once nothing is newer than the
- * disk, and false when a write fails. A field can be typed in while the write
- * runs, so it is committed again before the check. A call while a save runs
- * joins it, so two callers never publish the same draft over each other.
+ * Write the open deck, the library, the schedule and the sermon summary
+ * draft, and go round again while edits land during the write. Resolves true
+ * once nothing is newer than the disk, and false when a write fails. A field
+ * can be typed in while the write runs, so it is committed again before the
+ * check. A call while a save runs joins it, so two callers never publish the
+ * same draft over each other.
  */
 export function saveLatest(): Promise<boolean> {
   saving ??= saveLoop().finally(() => (saving = null))
@@ -61,7 +63,13 @@ async function saveLoop(): Promise<boolean> {
     }
     const items = usePresentationStore.getState().items
     const rows = useScheduleStore.getState().items
-    const [library, schedule] = await Promise.all([flushPresentations(), flushSchedule()])
+    // The summary draft is written too, but a failed write tells the operator
+    // itself, and it does not hold the close back like a deck does.
+    const [library, schedule] = await Promise.all([
+      flushPresentations(),
+      flushSchedule(),
+      flushSermonSummary(),
+    ])
     failed = { library: !library, schedule: !schedule }
     if (!library || !schedule) return false
     commitFocusedField()

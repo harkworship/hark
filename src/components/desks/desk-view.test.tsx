@@ -68,7 +68,13 @@ vi.mock("@/components/panels/slide-strip", () => ({ SlideStrip: () => <Plain lab
 vi.mock("@/components/panels/transcript-panel", () => ({
   TranscriptPanel: () => <Counter label="transcript" />,
 }))
-vi.mock("@/components/sermon/summary-piece", () => ({ SummaryPiece: () => <p>summary</p> }))
+const boom = vi.hoisted(() => ({ on: false }))
+vi.mock("@/components/sermon/summary-piece", () => ({
+  SummaryPiece: () => {
+    if (boom.on) throw new Error("summary broke")
+    return <p>summary</p>
+  },
+}))
 vi.mock("@/components/sermon/timer-piece", () => ({ TimerPiece: () => <p>timer</p> }))
 
 import { TopBar } from "@/components/shell/top-bar"
@@ -119,6 +125,36 @@ function key(el: HTMLElement, init: KeyboardEventInit) {
     el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }))
   })
 }
+
+describe("a piece that throws while rendering", () => {
+  it("shows its own card and leaves the other pieces and the top bar working", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    act(() => root.unmount())
+    boom.on = true
+    root = createRoot(host)
+    act(() =>
+      root.render(
+        <>
+          <TopBar />
+          <DeskView />
+        </>,
+      ),
+    )
+    act(() => desks.switchTo("sermon"))
+    expect(piece("summary").textContent).toContain("Sermon summary stopped working.")
+    expect(piece("timer").textContent).toBe("timer")
+    expect(host.querySelector('[data-slot="crash"]')).toBeNull()
+    expect(log).toHaveBeenCalled()
+
+    boom.on = false
+    const again = [...piece("summary").querySelectorAll("button")].find(
+      (b) => b.textContent === "Try again",
+    )!
+    act(() => again.click())
+    expect(piece("summary").textContent).toBe("summary")
+    log.mockRestore()
+  })
+})
 
 describe("DeskView", () => {
   it("puts the summary and the timer on the Sermon desk", () => {
@@ -268,7 +304,7 @@ describe("DeskView", () => {
     it("says what each edit step did", () => {
       expect(status()).toBe("")
       act(() => desks.startEdit())
-      expect(said()).toBe("Editing Sermon. Done saves, Esc cancels.")
+      expect(said()).toBe("Editing Sermon. Done saves. Esc asks before discarding changes.")
       act(() => byLabel("Remove Sermon summary").click())
       expect(said()).toBe("Sermon summary removed")
       act(() => void desks.add("summary"))
@@ -290,7 +326,7 @@ describe("DeskView", () => {
       act(() => desks.finishEdit())
       await act(() => new Promise((r) => setTimeout(r, 0)))
       expect(store.save).toHaveBeenCalled()
-      expect(said()).toBe("Editing Sermon. Done saves, Esc cancels.")
+      expect(said()).toBe("Editing Sermon. Done saves. Esc asks before discarding changes.")
       finish()
       await act(() => flushDesks())
       expect(said()).toBe("Sermon saved")
@@ -299,12 +335,13 @@ describe("DeskView", () => {
     it("says Done did not save when the write fails", async () => {
       vi.spyOn(console, "warn").mockImplementation(() => {})
       await act(() => flushDesks())
-      store.save.mockRejectedValueOnce(new Error("The disk is full"))
+      store.save.mockRejectedValue(new Error("The disk is full"))
       act(() => desks.startEdit())
       act(() => desks.finishEdit())
       await act(() => flushDesks())
       expect(said()).toBe("Sermon changed but not saved")
       expect(island.get().notice?.title).toBe("Desks were not saved")
+      store.save.mockReset()
       vi.restoreAllMocks()
     })
 
@@ -465,6 +502,72 @@ describe("DeskView", () => {
         expect(desks.get().edit).toBeNull()
         await frame()
         expect(document.activeElement).toBe(document.querySelector("[data-desk-button]"))
+      })
+    })
+
+    describe("Esc while editing", () => {
+      let stop: () => void
+      beforeEach(() => void (stop = startKeymap()))
+      afterEach(() => stop())
+      const esc = () => key(document.body, { key: "Escape", code: "Escape" })
+      const dialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]')
+
+      it("puts a dragged piece back and keeps the edit open", () => {
+        act(() => desks.startEdit())
+        const before = { ...desks.get().edit!.draft.transcript! }
+        const grip = byLabel("Move Transcript")
+        grip.setPointerCapture = () => {}
+        const fire = (type: string, clientX: number) =>
+          act(() => void grip.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX })))
+        fire("pointerdown", 0)
+        fire("pointermove", 1)
+        expect(document.body.textContent).toMatch(
+          /Release to place Transcript|No room here\. Transcript goes back/,
+        )
+
+        esc()
+        expect(document.body.textContent).not.toMatch(/Release to place|No room here/)
+        expect(dialog()).toBeNull()
+        expect(desks.get().edit).not.toBeNull()
+        expect(said()).toBe("Transcript went back")
+
+        // The pointer coming up afterwards has nothing left to drop.
+        fire("pointerup", 1)
+        expect(desks.get().edit!.draft.transcript).toEqual(before)
+        expect(desks.get().edit!.undo).toHaveLength(0)
+      })
+
+      it("ends the edit at once when nothing changed", () => {
+        act(() => desks.startEdit())
+        esc()
+        expect(desks.get().edit).toBeNull()
+        expect(dialog()).toBeNull()
+      })
+
+      it("asks before dropping changes, with Keep editing focused", () => {
+        act(() => desks.startEdit())
+        act(() => byLabel("Remove Sermon summary").click())
+        esc()
+        expect(desks.get().edit).not.toBeNull()
+        expect(dialog()!.textContent).toContain("Discard your changes to this desk?")
+        expect(document.activeElement?.textContent).toBe("Keep editing")
+
+        // Esc on the question answers no.
+        act(() => {
+          document.activeElement!.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+          )
+        })
+        expect(dialog()).toBeNull()
+        expect(desks.get().edit!.draft.summary).toBeUndefined()
+
+        esc()
+        const discard = [...dialog()!.querySelectorAll("button")].find(
+          (b) => b.textContent === "Discard",
+        )!
+        act(() => discard.click())
+        expect(desks.get().edit).toBeNull()
+        expect(desks.get().desks.find((d) => d.id === "sermon")!.pieces.summary).toBeDefined()
       })
     })
 

@@ -3,6 +3,9 @@ import {
   guidance,
   closestPoint,
   shouldRefresh,
+  capTranscript,
+  retryDelayMs,
+  MAX_TRANSCRIPT_CHARS,
   REFRESH_MIN_NEW_WORDS,
   REFRESH_MIN_INTERVAL_MS,
   useSermonSummaryStore,
@@ -451,5 +454,39 @@ describe("closestPoint", () => {
         "Jesus heals Susan's son",
       ]),
     ).toBe(1)
+  })
+})
+
+describe("capTranscript", () => {
+  it("leaves a short transcript whole", () => {
+    expect(capTranscript("grace comes first")).toBe("grace comes first")
+  })
+
+  it("keeps the most recent part, starting at a word", () => {
+    const text = Array.from({ length: 6000 }, (_, i) => `word${i}`).join(" ")
+    const capped = capTranscript(text)
+    expect(capped.length).toBeLessThanOrEqual(MAX_TRANSCRIPT_CHARS)
+    expect(capped.length).toBeGreaterThan(MAX_TRANSCRIPT_CHARS - 12)
+    expect(capped.endsWith("word5999")).toBe(true)
+    // The cut never leaves half a word at the start.
+    expect(capped).toMatch(/^word\d+ /)
+    expect(text.endsWith(` ${capped}`)).toBe(true)
+  })
+
+  it("keeps a whole word that the cut lands right before", () => {
+    expect(capTranscript("aaaa bbbb cccc", 9)).toBe("bbbb cccc")
+  })
+})
+
+describe("retryDelayMs", () => {
+  it("backs off 1, 2, 4 and then 8 minutes", () => {
+    expect([1, 2, 3, 4, 5, 9].map((n) => retryDelayMs(n) / 60_000)).toEqual([1, 2, 4, 8, 8, 8])
+  })
+
+  it("holds a rewrite back for the back-off after a failure", () => {
+    const failedAt = 1_000_000
+    const s = { status: "error" as const, lastUpdatedAt: null, wordCountAtLastRun: 0, failedAt }
+    expect(shouldRefresh({ ...s, failures: 3 }, failedAt + 3 * 60_000, 200)).toBe(false)
+    expect(shouldRefresh({ ...s, failures: 3 }, failedAt + 4 * 60_000, 200)).toBe(true)
   })
 })

@@ -14,7 +14,6 @@ pub enum RemoteCommand {
     Show,
     Hide,
     Theme(String),
-    Opacity(f32),
     Confidence(f32),
     OnAir(bool),
 }
@@ -27,7 +26,6 @@ impl fmt::Display for RemoteCommand {
             RemoteCommand::Show => write!(f, "show"),
             RemoteCommand::Hide => write!(f, "hide"),
             RemoteCommand::Theme(name) => write!(f, "theme({name})"),
-            RemoteCommand::Opacity(val) => write!(f, "opacity({val:.2})"),
             RemoteCommand::Confidence(val) => write!(f, "confidence({val:.2})"),
             RemoteCommand::OnAir(active) => write!(f, "on_air({active})"),
         }
@@ -71,12 +69,6 @@ mod tests {
     }
 
     #[test]
-    fn serialize_opacity() {
-        let json = serde_json::to_value(&RemoteCommand::Opacity(0.75)).unwrap();
-        assert_eq!(json, serde_json::json!({"command": "opacity", "value": 0.75}));
-    }
-
-    #[test]
     fn serialize_confidence() {
         let json = serde_json::to_value(&RemoteCommand::Confidence(0.75)).unwrap();
         assert_eq!(json, serde_json::json!({"command": "confidence", "value": 0.75}));
@@ -110,6 +102,13 @@ mod tests {
         assert_eq!(cmd, RemoteCommand::Confidence(0.75));
     }
 
+    #[test]
+    fn opacity_is_not_a_command() {
+        // The output has no opacity control, so a client is refused, not ignored.
+        let parsed = serde_json::from_str::<RemoteCommand>(r#"{"command":"opacity","value":0.5}"#);
+        assert!(parsed.is_err());
+    }
+
     // --- Round-trip tests ---
 
     #[test]
@@ -120,7 +119,6 @@ mod tests {
             RemoteCommand::Show,
             RemoteCommand::Hide,
             RemoteCommand::Theme("Classic Dark".into()),
-            RemoteCommand::Opacity(0.5),
             RemoteCommand::Confidence(0.9),
             RemoteCommand::OnAir(false),
         ];
@@ -153,11 +151,6 @@ mod tests {
     }
 
     #[test]
-    fn display_opacity() {
-        assert_eq!(RemoteCommand::Opacity(0.75).to_string(), "opacity(0.75)");
-    }
-
-    #[test]
     fn display_confidence() {
         assert_eq!(
             RemoteCommand::Confidence(0.80).to_string(),
@@ -174,8 +167,8 @@ mod tests {
     // --- Exhaustive match test ---
 
     #[test]
-    fn enum_has_exactly_8_variants() {
-        // Covers all 8 variants. Adding a variant breaks the build here
+    fn enum_has_exactly_7_variants() {
+        // Covers all 7 variants. Adding a variant breaks the build here
         // until this match handles it.
         let cmds: Vec<RemoteCommand> = vec![
             RemoteCommand::Next,
@@ -183,7 +176,6 @@ mod tests {
             RemoteCommand::Show,
             RemoteCommand::Hide,
             RemoteCommand::Theme(String::new()),
-            RemoteCommand::Opacity(0.0),
             RemoteCommand::Confidence(0.0),
             RemoteCommand::OnAir(false),
         ];
@@ -195,12 +187,11 @@ mod tests {
                 RemoteCommand::Show => {}
                 RemoteCommand::Hide => {}
                 RemoteCommand::Theme(_) => {}
-                RemoteCommand::Opacity(_) => {}
                 RemoteCommand::Confidence(_) => {}
                 RemoteCommand::OnAir(_) => {}
             }
         }
 
-        assert_eq!(cmds.len(), 8);
+        assert_eq!(cmds.len(), 7);
     }
 }

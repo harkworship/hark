@@ -483,6 +483,41 @@ describe("saving desks as the window goes", () => {
     }
   })
 
+  it("tries a failed save once more after 5 seconds, and takes the warning down when it works", async () => {
+    island.reset()
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    expect(await flushDesks()).toBe("saved")
+    save.mockRejectedValueOnce(new Error("disk busy"))
+    desks.rename("main", "Front")
+    expect(await flushDesks()).toBe("failed")
+    expect(island.get().notice?.title).toBe("Desks were not saved")
+
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(island.get().notice?.title).toBe("Desks were not saved")
+    await vi.advanceTimersByTimeAsync(1)
+    expect(island.get().notice?.title).not.toBe("Desks were not saved")
+    expect(savedNames()).toEqual(["Front", "Worship", "Sermon"])
+  })
+
+  it("keeps the warning, and retries only once, when the retry fails too", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    expect(await flushDesks()).toBe("saved")
+    save.mockRejectedValue(new Error("disk gone"))
+    try {
+      desks.rename("main", "Front")
+      expect(await flushDesks()).toBe("failed")
+      const before = save.mock.calls.length
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(save.mock.calls.length).toBe(before + 1)
+      expect(island.get().notice?.title).toBe("Desks were not saved")
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(save.mock.calls.length).toBe(before + 1)
+    } finally {
+      save.mockReset()
+      save.mockImplementation(() => Promise.resolve())
+    }
+  })
+
   it("hands the store the desks again on a reload after a set failed", async () => {
     set.mockImplementationOnce(() => Promise.reject<number | undefined>(new Error("store busy")))
     desks.rename("main", "Front")

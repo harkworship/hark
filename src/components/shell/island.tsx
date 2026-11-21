@@ -1,3 +1,4 @@
+import { useCallback, useState } from "react"
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react"
 import { createPortal } from "react-dom"
 import {
@@ -47,22 +48,26 @@ const ROW_WIDTH = "w-[min(720px,calc(100vw-480px))]"
  * first in tab and reading order, as it is first on screen.
  */
 export function Island() {
+  const [host, setHost] = useState<HTMLElement | null>(null)
+  // The island's own node at the start of the body. It is made when the slot
+  // mounts, not during render, and goes when the slot does.
+  const slot = useCallback((el: HTMLElement | null) => {
+    if (!el) return
+    const node = document.createElement("div")
+    node.id = "island"
+    document.body.prepend(node)
+    setHost(node)
+    return () => {
+      node.remove()
+      setHost(null)
+    }
+  }, [])
   return (
     <>
-      <div aria-hidden className={cn("h-13", ROW_WIDTH)} />
-      {createPortal(<IslandBody />, islandHost())}
+      <div ref={slot} aria-hidden className={cn("h-13", ROW_WIDTH)} />
+      {host && createPortal(<IslandBody />, host)}
     </>
   )
-}
-
-/** The island's own node at the start of the body. */
-function islandHost(): HTMLElement {
-  const found = document.getElementById("island")
-  if (found) return found
-  const host = document.createElement("div")
-  host.id = "island"
-  document.body.prepend(host)
-  return host
 }
 
 /**
@@ -87,9 +92,6 @@ function IslandBody() {
   const problemOpen = useIsland((s) => s.problem?.open ?? false)
   const lostOpen = useIsland((s) => s.screenLost?.open ?? false)
   const hasNotice = useIsland((s) => s.errors.length > 0 || s.notice !== null)
-  const said = useIsland((s) => s.said)
-  const alarm = useIsland((s) => s.alarm)
-  const problemSaid = useIsland((s) => s.problemSaid)
   const open = hasHeard || problemOpen || lostOpen || hasNotice
 
   // The status row stays put. The dark card behind it widens and grows down
@@ -108,15 +110,9 @@ function IslandBody() {
           there, and the explicit aria-live keeps them readable while a dialog
           hides the rest of the page from screen readers. The last one is the
           standing problem's own, so a notice can't clear it. */}
-      <p role="status" aria-live="polite" className="sr-only">
-        {said}
-      </p>
-      <p role="alert" aria-live="assertive" className="sr-only">
-        {alarm}
-      </p>
-      <p role="alert" aria-live="assertive" data-slot="problem-alert" className="sr-only">
-        {problemSaid}
-      </p>
+      <SaidLine />
+      <AlarmLine />
+      <ProblemLine />
       <div
         ref={keepFocusHome}
         tabIndex={-1}
@@ -152,6 +148,33 @@ function IslandBody() {
         </div>
       </div>
     </section>
+  )
+}
+
+function SaidLine() {
+  const said = useIsland((s) => s.said)
+  return (
+    <p role="status" aria-live="polite" className="sr-only">
+      {said}
+    </p>
+  )
+}
+
+function AlarmLine() {
+  const alarm = useIsland((s) => s.alarm)
+  return (
+    <p role="alert" aria-live="assertive" className="sr-only">
+      {alarm}
+    </p>
+  )
+}
+
+function ProblemLine() {
+  const problemSaid = useIsland((s) => s.problemSaid)
+  return (
+    <p role="alert" aria-live="assertive" data-slot="problem-alert" className="sr-only">
+      {problemSaid}
+    </p>
   )
 }
 
@@ -202,12 +225,13 @@ function keepFocusHome(home: HTMLElement | null) {
 /**
  * Both sides of the on-air pill take equal widths when there is room, so the
  * pill sits in the same place. When there isn't, the pill's label truncates
- * first: the sides never shrink below their content, so nothing runs out of
- * the row over the top bar's buttons.
+ * first, then the sides give way, and their text truncates while the buttons
+ * stay whole. The row never grows past its slot, so nothing runs out of it
+ * over the top bar's buttons.
  */
 function StatusRow() {
   return (
-    <div className="grid h-13 max-w-full shrink-0 grid-cols-[minmax(min-content,1fr)_minmax(0,auto)_minmax(min-content,1fr)] items-center gap-3 px-4">
+    <div className="grid h-13 max-w-full shrink-0 grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] items-center gap-3 px-4">
       <span className="flex min-w-0 items-center justify-end gap-3">
         <Hearing />
         <Editing />
@@ -232,9 +256,11 @@ function Hearing() {
 
   if (problem) {
     return (
-      <span className="flex items-center gap-1.5 text-sm font-semibold text-warning">
-        {!problem.open && <AlertCircleIcon className="size-4" aria-hidden />}
-        Mic disconnected
+      <span className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-warning">
+        {!problem.open && <AlertCircleIcon className="size-4 shrink-0" aria-hidden />}
+        <span className="truncate" title={problem.label}>
+          {problem.label}
+        </span>
       </span>
     )
   }
@@ -248,7 +274,7 @@ function Hearing() {
   const connecting = status === "connecting" || (status === "connected" && !listening)
 
   return (
-    <span className="flex items-center gap-2.5 border-r border-hairline pr-3">
+    <span className="flex min-w-0 items-center gap-2.5 border-r border-hairline pr-3">
       {dropped ? (
         <span className="flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap text-warning">
           <AlertCircleIcon className="size-4" aria-hidden />
@@ -267,7 +293,10 @@ function Hearing() {
         // button when that works, so focus stays on it.
         <>
           {stopFailed && (
-            <span className="text-sm font-semibold whitespace-nowrap text-warning">
+            <span
+              className="min-w-0 truncate text-sm font-semibold text-warning"
+              title="Listening may still be on"
+            >
               Listening may still be on
             </span>
           )}
@@ -300,7 +329,17 @@ function UndoEdit() {
   const canUndo = useDesks((s) => (s.edit?.undo.length ?? 0) > 0)
   if (!editing) return null
   return (
-    <Button variant="secondary" size="sm" disabled={!canUndo} onClick={desks.undo}>
+    // Not disabled: a disabled button that has focus would eat the keys the
+    // keymap needs, so it stays focusable and the press does nothing.
+    <Button
+      variant="secondary"
+      size="sm"
+      aria-disabled={!canUndo}
+      className={ARIA_OFF}
+      onClick={() => {
+        if (canUndo) desks.undo()
+      }}
+    >
       Undo
     </Button>
   )
@@ -712,8 +751,11 @@ function onPressClick(e: ReactMouseEvent) {
   if (seen !== null && !island.stillShows(seen)) e.stopPropagation()
 }
 
-/** A pager button at its end stays focusable, so Enter on it never falls through to Take. */
-const PAGER_END = "aria-disabled:cursor-default aria-disabled:opacity-40"
+/**
+ * A button that is off but stays focusable. Enter on it never falls through to
+ * Take, and the keys keep working while it has focus. Its click must check.
+ */
+export const ARIA_OFF = "aria-disabled:cursor-default aria-disabled:opacity-40"
 
 /** `below` puts a rule between it and the problem card above. */
 function HeardCard({ below }: { below: boolean }) {
@@ -745,7 +787,7 @@ function HeardCard({ below }: { below: boolean }) {
                 size="icon-sm"
                 aria-label="Newer"
                 aria-disabled={page === 0}
-                className={PAGER_END}
+                className={ARIA_OFF}
                 onClick={() => island.turn(-1)}
               >
                 <ChevronLeftIcon />
@@ -755,7 +797,7 @@ function HeardCard({ below }: { below: boolean }) {
                 size="icon-sm"
                 aria-label="Older"
                 aria-disabled={page === heard.length - 1}
-                className={PAGER_END}
+                className={ARIA_OFF}
                 onClick={() => island.turn(1)}
               >
                 <ChevronRightIcon />

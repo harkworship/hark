@@ -474,7 +474,6 @@ describe("mic watch", () => {
     expect(mics()).toEqual(["mic-1", "mic-2"])
     expect(sent("start_transcription")[1]?.[1]).toMatchObject({ test: false })
     expect(transcription.testOnly()).toBe(false)
-    expect(transcription.resumed()).toBe(true)
     expect(useMicTest.getState().open).toBe(true)
 
     // Closing Settings ends the test but leaves the service listening.
@@ -612,10 +611,8 @@ describe("mic watch", () => {
     await transcription.start()
     expect(useSermonSummaryStore.getState().summaryText).toBe("the sermon so far")
     await transcription.stop()
-    const real = performance.now.bind(performance)
-    const later = vi
-      .spyOn(performance, "now")
-      .mockImplementation(() => real() + RESUME_WITHIN_MS + 1)
+    const real = Date.now.bind(Date)
+    const later = vi.spyOn(Date, "now").mockImplementation(() => real() + RESUME_WITHIN_MS + 1)
     try {
       await transcription.start()
     } finally {
@@ -967,7 +964,6 @@ describe("mic watch", () => {
 
     // The mic change started listening again on the new mic. Sermon did not start its own.
     expect(mics()).toEqual(["mic-1", "mic-2"])
-    expect(transcription.resumed()).toBe(true)
 
     sermon.toggle()
     await tick()

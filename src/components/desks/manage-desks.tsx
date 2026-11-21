@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { type Desk, shortcutFor } from "@/desks/model"
-import { holdSaid } from "@/desks/said"
+import { useHeldSaid } from "@/desks/use-held-said"
 import { desks, NAME_MAX, useDesks } from "@/desks/store"
 import { cn } from "@/lib/utils"
 import { Said } from "./said"
@@ -243,7 +243,7 @@ function DeskRow({
   // while the menu hides the rest of the dialog. The move runs on select, and
   // what it says waits until the menu has closed. Focus then goes back to the
   // row's ··· button, wherever the row is now.
-  const moved = useRef<(() => void) | null>(null)
+  const { hold, release } = useHeldSaid()
 
   return (
     <li ref={rowRef} data-desk-row={desk.id} className="relative">
@@ -349,11 +349,8 @@ function DeskRow({
                 align="end"
                 className="w-48 bg-popover"
                 onCloseAutoFocus={(e) => {
-                  const speak = moved.current
-                  moved.current = null
-                  if (speak) {
+                  if (release()) {
                     e.preventDefault()
-                    speak()
                     requestAnimationFrame(() =>
                       rowRef.current?.querySelector<HTMLElement>("[data-more]")?.focus(),
                     )
@@ -380,18 +377,14 @@ function DeskRow({
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={index === 0}
-                  onSelect={() =>
-                    (moved.current = holdSaid(() => desks.reorder(desk.id, index - 1)))
-                  }
+                  onSelect={() => hold(() => desks.reorder(desk.id, index - 1))}
                 >
                   <ArrowUpIcon />
                   Move up
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={index === count - 1}
-                  onSelect={() =>
-                    (moved.current = holdSaid(() => desks.reorder(desk.id, index + 1)))
-                  }
+                  onSelect={() => hold(() => desks.reorder(desk.id, index + 1))}
                 >
                   <ArrowDownIcon />
                   Move down
@@ -421,31 +414,48 @@ function RenameField({
   onDone: (how: "enter" | "blur") => void
 }) {
   const [name, setName] = useState(desk.name)
+  const [problem, setProblem] = useState<string | null>(null)
   // Esc or Enter unmounts the field, which can fire a blur. That blur must not save again.
   const done = useRef(false)
   const save = (how: "enter" | "blur") => {
     if (done.current) return
+    const result = desks.rename(desk.id, name)
+    if (result !== "ok") {
+      // The field stays open so the name is not lost without a word.
+      setProblem(result === "blank" ? "Give the desk a name." : "Another desk has that name.")
+      return
+    }
     done.current = true
-    desks.rename(desk.id, name)
     onDone(how)
   }
   return (
-    <Input
-      autoFocus={autoFocus}
-      aria-label={`Name for ${desk.name}`}
-      maxLength={NAME_MAX}
-      value={name}
-      onFocus={(e) => e.currentTarget.select()}
-      onChange={(e) => setName(e.target.value)}
-      onBlur={() => save("blur")}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") done.current = true
-        if (e.key === "Enter") {
-          e.preventDefault()
-          save("enter")
-        }
-      }}
-      className="h-9 flex-1"
-    />
+    <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <Input
+        autoFocus={autoFocus}
+        aria-label={`Name for ${desk.name}`}
+        aria-invalid={problem !== null}
+        maxLength={NAME_MAX}
+        value={name}
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => {
+          setName(e.target.value)
+          setProblem(null)
+        }}
+        onBlur={() => save("blur")}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") done.current = true
+          if (e.key === "Enter") {
+            e.preventDefault()
+            save("enter")
+          }
+        }}
+        className="h-9 flex-1"
+      />
+      {problem && (
+        <p role="alert" className="text-xs text-warning">
+          {problem}
+        </p>
+      )}
+    </div>
   )
 }
