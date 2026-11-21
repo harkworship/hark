@@ -1,0 +1,67 @@
+/**
+ * What the crash card does besides Reload: save before it, notice a crash
+ * loop, and offer a way out of one.
+ */
+import { openStore } from "@/lib/saved-store"
+import { saveLatest } from "@/lib/save-on-close"
+
+const KEY = "hark-crashes"
+/** Two crashes this close together mean Reload is not fixing it. */
+export const LOOP_WITHIN_MS = 2 * 60_000
+/** A hung write must not keep Reload from working. */
+export const SAVE_WAIT_MS = 3_000
+
+interface Crash {
+  at: number
+  /** The page load it happened in. The card can render twice for one crash. */
+  page: number
+}
+
+function read(): Crash[] {
+  try {
+    const list: unknown = JSON.parse(sessionStorage.getItem(KEY) ?? "[]")
+    if (!Array.isArray(list)) return []
+    return list.filter((c): c is Crash => typeof c?.at === "number" && typeof c?.page === "number")
+  } catch {
+    return []
+  }
+}
+
+/** Record a crash and say how many there were in the last two minutes. */
+export function noteCrash(now = Date.now(), page = performance.timeOrigin): number {
+  const recent = read().filter((c) => now - c.at < LOOP_WITHIN_MS)
+  if (recent.some((c) => c.page === page)) return recent.length
+  recent.push({ at: now, page })
+  try {
+    sessionStorage.setItem(KEY, JSON.stringify(recent))
+  } catch {
+    // Without session storage there is no loop count. Reload still works.
+  }
+  return recent.length
+}
+
+/** Write what the close path writes. False when a write failed or ran out of time. */
+export async function saveBeforeReload(): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<false>((r) => (timer = setTimeout(() => r(false), SAVE_WAIT_MS)))
+  try {
+    return await Promise.race([saveLatest().catch(() => false), late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * Keep a copy of the saved schedule next to it, then empty it. Returns the
+ * name the copy was kept under in schedule.json.
+ */
+export async function emptyScheduleKeepingCopy(now = new Date()): Promise<string> {
+  const file = await openStore("schedule.json")
+  const items = await file.get<unknown>("items")
+  const stamp = now.toISOString().slice(0, 16).replace(/[T:]/g, "-")
+  const copy = `items-backup-${stamp}`
+  if (items !== undefined && items !== null) await file.set(copy, items)
+  await file.set("items", [])
+  await file.save()
+  return copy
+}

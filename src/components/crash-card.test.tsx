@@ -4,6 +4,17 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
+const disk = vi.hoisted(() => ({ data: new Map<string, unknown>(), saves: 0 }))
+vi.mock("@tauri-apps/plugin-store", () => ({
+  load: () =>
+    Promise.resolve({
+      get: (k: string) => Promise.resolve(disk.data.get(k)),
+      set: (k: string, v: unknown) => Promise.resolve(void disk.data.set(k, structuredClone(v))),
+      save: () => Promise.resolve(void disk.saves++),
+    }),
+}))
+const saveLatest = vi.hoisted(() => vi.fn<() => Promise<boolean>>())
+vi.mock("@/lib/save-on-close", () => ({ saveLatest }))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
@@ -14,6 +25,7 @@ import { startKeymap } from "@/engine/keymap"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import { LOOP_WITHIN_MS, noteCrash, SAVE_WAIT_MS } from "@/lib/crash-recovery"
 import { CrashCard } from "./crash-card"
 import { ErrorBoundary } from "./error-boundary"
 
@@ -30,7 +42,18 @@ beforeAll(() => {
   Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
 })
 
+const reload = vi.fn()
+
 beforeEach(() => {
+  sessionStorage.clear()
+  disk.data.clear()
+  disk.saves = 0
+  saveLatest.mockReset().mockResolvedValue(true)
+  reload.mockClear()
+  Object.defineProperty(window, "location", {
+    value: { ...window.location, reload },
+    configurable: true,
+  })
   writeText.mockReset()
   writeText.mockResolvedValue()
   useOutputStore.setState({ outputOpen: false })
@@ -78,8 +101,9 @@ describe("the crash card", () => {
     expect(alert.getAttribute("aria-modal")).toBe("true")
     expect(alert.textContent).toContain("Hark hit a problem")
     expect(alert.textContent).toContain("The control screen stopped. Reload it to carry on.")
-    expect(document.activeElement?.textContent).toBe("Reload Hark")
-    expect(host.textContent).toContain("Your schedule, songs and settings are saved")
+    // Focus is on the heading, so a Space or Enter meant for Take does not reload.
+    expect(document.activeElement?.id).toBe("crash-title")
+    expect(host.textContent).not.toContain("are saved on this computer")
   })
 
   it("only mentions room screens and listening when they are running", () => {
@@ -182,6 +206,58 @@ describe("the crash card", () => {
   })
 })
 
+describe("Reload Hark", () => {
+  it("writes the same stores the close path writes, then reloads", async () => {
+    crash()
+    await act(async () => button("Reload Hark")!.click())
+    expect(saveLatest).toHaveBeenCalledTimes(1)
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not wait on a write that hangs", async () => {
+    vi.useFakeTimers()
+    saveLatest.mockReturnValue(new Promise(() => {}))
+    crash()
+    await act(async () => button("Reload Hark")!.click())
+    expect(reload).not.toHaveBeenCalled()
+    await act(async () => vi.advanceTimersByTimeAsync(SAVE_WAIT_MS))
+    vi.useRealTimers()
+    // It could not say the work is saved, so it asks again before it reloads.
+    expect(reload).not.toHaveBeenCalled()
+    expect(host.textContent).toContain("could not be saved")
+    await act(async () => button("Reload anyway")!.click())
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("a crash loop", () => {
+  const items = [{ id: "a", kind: "scripture", verses: [] }]
+
+  it("does not offer an empty schedule on the first crash", () => {
+    crash()
+    expect(button("Start with an empty schedule")).toBeUndefined()
+  })
+
+  it("offers it on a second crash within two minutes, and keeps a copy first", async () => {
+    noteCrash(Date.now() - 10_000, 1)
+    disk.data.set("items", items)
+    crash()
+    const start = button("Start with an empty schedule")!
+    expect(host.textContent).toContain("keeps a copy of the old one in schedule.json")
+    await act(async () => start.click())
+    expect(disk.data.get("items")).toEqual([])
+    const [name] = [...disk.data.keys()].filter((k) => k.startsWith("items-backup-"))
+    expect(disk.data.get(name!)).toEqual(items)
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it("forgets crashes older than two minutes", () => {
+    noteCrash(Date.now() - LOOP_WITHIN_MS - 1, 1)
+    crash()
+    expect(button("Start with an empty schedule")).toBeUndefined()
+  })
+})
+
 describe("keys on the crash card", () => {
   // The operator keys run on the window, as in the app. The card must keep
   // Space, Enter and B, so a press meant for Reload never changes the room.
@@ -205,7 +281,9 @@ describe("keys on the crash card", () => {
 
   it("lets Enter and Space on Reload Hark reload, not Take", () => {
     crash()
-    expect(document.activeElement?.textContent).toBe("Reload Hark")
+    const reload = button("Reload Hark")!
+    reload.focus()
+    expect(document.activeElement).toBe(reload)
     press({ key: "Enter", code: "Enter" })
     press({ key: " ", code: "Space" })
     expect(useBroadcastStore.getState().program).toBeNull()
