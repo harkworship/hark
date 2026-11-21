@@ -32,7 +32,7 @@ export function VideoSection() {
   const feed = useNdiStore((s) => s.audience)
   const setOutput = useNdiStore((s) => s.setOutput)
   // What the backend reported, not the switch: a start can fail.
-  const { on, unknown, error, busy } = useNdiFeeds((s) => s.audience)
+  const { on, unknown, error, failed, busy } = useNdiFeeds((s) => s.audience)
   // Changes reach a feed only when it starts, so they lock while one runs,
   // even one a failed stop left on or one Hark can't tell is off, and while
   // a start or stop is out.
@@ -98,11 +98,11 @@ export function VideoSection() {
           {error ? (
             <p className="flex items-start gap-2 text-[13px] font-medium text-warning">
               <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
-              {feed.enabled
-                ? on
+              {failed === "stop"
+                ? "The feed didn't stop"
+                : on
                   ? "The feed didn't restart"
-                  : "The feed didn't start"
-                : "The feed didn't stop"}
+                  : "The feed didn't start"}
               : {error}
             </p>
           ) : (

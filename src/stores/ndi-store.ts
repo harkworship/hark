@@ -55,6 +55,8 @@ export interface NdiFeed {
   unknown: boolean
   /** Why the last start or stop failed. Cleared when a new one is asked for. */
   error: string | null
+  /** Which request `error` belongs to. The switch can't say once a failed start turns it off. */
+  failed?: "start" | "stop"
   /**
    * A start or stop is queued or waiting on the backend. A start takes the
    * profile when it is asked for, so the profile stays locked until all of
@@ -63,7 +65,12 @@ export interface NdiFeed {
   busy: boolean
 }
 
-export const NDI_FEED_OFF: NdiFeed = { on: false, unknown: false, error: null, busy: false }
+export const NDI_FEED_OFF: NdiFeed = {
+  on: false,
+  unknown: false,
+  error: null,
+  busy: false,
+}
 
 /** Each output's feed as the backend reports it, apart from what was asked for. */
 export const useNdiFeeds = create<Record<NdiOutputId, NdiFeed>>(() => ({

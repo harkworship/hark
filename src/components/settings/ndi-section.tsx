@@ -32,14 +32,10 @@ const BACKGROUNDS: [NdiAlphaMode, string][] = [
 function OutputCard({ id, title, detail }: { id: NdiOutputId; title: string; detail: string }) {
   const cfg = useNdiStore((s) => s[id])
   const setOutput = useNdiStore((s) => s.setOutput)
-  const { on, unknown, error, busy } = useNdiFeeds((s) => s[id])
-  // A start that failed with nothing running leaves the switch asked for but
-  // off. It reads as off, so one click tries again.
-  const failedStart = cfg.enabled && error !== null && !on && !unknown && !busy
-  const checked = cfg.enabled && !failedStart
+  const { on, unknown, error, failed, busy } = useNdiFeeds((s) => s[id])
   // The profile is locked while live, while Hark can't tell whether the feed
   // is off, and while a start or stop is out. Change it while off, then turn on.
-  const locked = (cfg.enabled && !failedStart) || on || unknown || busy
+  const locked = cfg.enabled || on || unknown || busy
   const toggle = (enabled: boolean) => {
     setOutput(id, { enabled })
     void applyNdiOutput(id)
@@ -55,7 +51,7 @@ function OutputCard({ id, title, detail }: { id: NdiOutputId; title: string; det
         aside={
           <Switch
             aria-label={`Send ${title} as an NDI source`}
-            checked={checked}
+            checked={cfg.enabled}
             onCheckedChange={toggle}
           />
         }
@@ -81,7 +77,7 @@ function OutputCard({ id, title, detail }: { id: NdiOutputId; title: string; det
       {error && (
         <p className="flex items-start gap-2 text-[13px] font-medium text-warning">
           <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
-          {cfg.enabled ? (on ? "Didn't restart" : "Didn't start") : "Didn't stop"}: {error}
+          {failed === "stop" ? "Didn't stop" : on ? "Didn't restart" : "Didn't start"}: {error}
         </p>
       )}
       {unknown && <UnknownFeed id={id} />}

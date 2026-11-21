@@ -257,3 +257,72 @@ it.each([
     expect(document.querySelectorAll("input")[index]!.disabled).toBe(false)
   },
 )
+
+it.each([
+  ["audience", 0],
+  ["stage", 1],
+] as const)(
+  "turns the %s switch off in the store after a failed start, so Screens and Video agree",
+  async (id, index) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "start_ndi") return Promise.reject("NDI runtime not found")
+      if (cmd === "get_ndi_status") return Promise.resolve(null)
+      return Promise.resolve()
+    })
+    act(() =>
+      root.render(
+        <>
+          <NdiSection />
+          <VideoSection />
+        </>,
+      ),
+    )
+    await act(async () => {
+      document.querySelectorAll<HTMLButtonElement>('[role="switch"]')[index]!.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(useNdiStore.getState()[id].enabled).toBe(false)
+    expect(
+      document
+        .querySelectorAll<HTMLButtonElement>('[role="switch"]')
+        [index]!.getAttribute("aria-checked"),
+    ).toBe("false")
+    if (id === "audience") {
+      const text = document.body.textContent
+      expect(text).toContain("The feed didn't start: NDI runtime not found")
+      expect(text).toContain("Video feed is off")
+      expect(text).not.toContain("These settings lock while the feed is switched on")
+      expect(text).not.toContain("Starting the feed")
+      expect(text).toContain("Next, turn the feed on in Screens.")
+      expect(document.getElementById("feed-size")!.hasAttribute("disabled")).toBe(false)
+    }
+  },
+)
+
+it("reads a failed stop as a stop that failed in Screens and Video, with the feed still on", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "stop_ndi") return Promise.reject("NDI runtime busy")
+    if (cmd === "get_ndi_status") return Promise.resolve({ active: true })
+    return Promise.resolve()
+  })
+  act(() =>
+    root.render(
+      <>
+        <NdiSection />
+        <VideoSection />
+      </>,
+    ),
+  )
+  act(() => useNdiStore.getState().setOutput("audience", { enabled: true }))
+  act(() => useNdiFeeds.setState({ audience: { ...NDI_FEED_OFF, on: true } }))
+  act(() => useNdiStore.getState().setOutput("audience", { enabled: false }))
+  await act(() => applyNdiOutput("audience"))
+  const text = document.body.textContent
+  expect(text).toContain("Didn't stop: NDI runtime busy")
+  expect(text).toContain("The feed didn't stop: NDI runtime busy")
+  expect(text).toContain('Sending as "Hark (Audience)"')
+  expect(text).toContain("Video feed is on")
+  expect(document.getElementById("feed-size")!.hasAttribute("disabled")).toBe(true)
+})

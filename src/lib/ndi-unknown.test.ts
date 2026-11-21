@@ -85,6 +85,7 @@ it("shows a feed the boot read found on as still on when a later stop and its re
     on: true,
     unknown: false,
     error: "NDI runtime busy",
+    failed: "stop",
     busy: false,
   })
 })
@@ -120,6 +121,7 @@ it("keeps a feed on or unknown when a stop asked for during the boot read fails 
       on: true,
       unknown: false,
       error: "busy",
+      failed: "stop",
       busy: false,
     })
   }
@@ -176,6 +178,7 @@ it("keeps the switch off when a read after a failed stop finds the feed still on
     on: true,
     unknown: false,
     error: "NDI runtime busy",
+    failed: "stop",
     busy: false,
   })
   // The Off that was asked for stands, so Hark offers the stop again.
@@ -244,6 +247,7 @@ it("keeps a feed unknown when a failed start and then a failed stop both lose th
     on: false,
     unknown: true,
     error: "NDI runtime busy",
+    failed: "stop",
     busy: false,
   })
 })
@@ -259,6 +263,7 @@ it("shows a feed confirmed off as off when a start and its read-back fail", asyn
     on: false,
     unknown: false,
     error: "NDI runtime busy",
+    failed: "start",
     busy: false,
   })
 })
@@ -284,6 +289,7 @@ it("makes a feed confirmed on unknown when a start and its read-back fail", asyn
     on: false,
     unknown: true,
     error: "NDI runtime busy",
+    failed: "start",
     busy: false,
   })
 })
