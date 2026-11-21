@@ -7,6 +7,9 @@ import type { Window } from "@tauri-apps/api/window"
 import { ask } from "@tauri-apps/plugin-dialog"
 import { flushPresentations, usePresentationStore } from "@/stores/presentation-store"
 import { flushSchedule, useScheduleStore } from "@/stores/schedule-store"
+import { useBroadcastStore } from "@/stores"
+import { isDirty as sceneThemeDirty } from "@/components/studio/theme/actions"
+import { isDirty as presThemeDirty } from "@/components/studio/pres-theme/actions"
 
 /**
  * Fields such as the deck name commit when they lose focus. Blur the focused
@@ -17,6 +20,17 @@ function commitFocusedField(): void {
   if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) {
     el.blur()
   }
+}
+
+/** What the last save could not write: the deck library, the schedule, or both. */
+let failed = { library: false, schedule: false }
+
+/** True while a Scripture, Song or Presentation theme Studio holds changes that are not saved. */
+function themeDraftUnsaved(): boolean {
+  const ps = usePresentationStore.getState()
+  if (ps.themeEditingId !== null) return presThemeDirty()
+  const bs = useBroadcastStore.getState()
+  return bs.isDesignerOpen && bs.designerTab !== "presentation" && sceneThemeDirty()
 }
 
 /** The save running now. Done and a quit that overlap share it. */
@@ -48,6 +62,7 @@ async function saveLoop(): Promise<boolean> {
     const items = usePresentationStore.getState().items
     const rows = useScheduleStore.getState().items
     const [library, schedule] = await Promise.all([flushPresentations(), flushSchedule()])
+    failed = { library: !library, schedule: !schedule }
     if (!library || !schedule) return false
     commitFocusedField()
     const now = usePresentationStore.getState()
@@ -60,15 +75,26 @@ async function saveLoop(): Promise<boolean> {
   }
 }
 
-const ASK = {
+/** What did not reach the disk, in the words the question uses. */
+function failedWhat(what: keyof typeof ASK_ENDING): string {
+  const { library, schedule } = failed
+  const subject =
+    library && schedule
+      ? "this deck and the schedule"
+      : schedule && !library
+        ? "the schedule"
+        : "this deck"
+  return what === "studio" ? subject : subject.replace("this deck", "your latest deck changes")
+}
+
+const ASK_ENDING = {
   studio: {
-    message:
-      "Hark couldn't write this deck to disk. If you close the Studio, your changes stay in Hark until it quits, but they are not saved.",
+    ending:
+      "If you close the Studio, your changes stay in Hark until it quits, but they are not saved.",
     okLabel: "Close anyway",
   },
   quit: {
-    message:
-      "Hark couldn't write your latest deck changes to disk. If you quit now, they are lost.",
+    ending: "If you quit now, they are lost.",
     okLabel: "Quit without saving",
   },
 } as const
@@ -78,12 +104,14 @@ const ASK = {
  * question itself can't be shown, leaving goes ahead so a broken dialog can't
  * trap the operator.
  */
-async function askLeave(what: keyof typeof ASK): Promise<boolean> {
+async function askLeave(what: keyof typeof ASK_ENDING): Promise<boolean> {
   try {
-    return await ask(ASK[what].message, {
-      title: "The deck didn't save",
+    const { ending, okLabel } = ASK_ENDING[what]
+    const { schedule, library } = failed
+    return await ask(`Hark couldn't write ${failedWhat(what)} to disk. ${ending}`, {
+      title: schedule && !library ? "The schedule didn't save" : "The deck didn't save",
       kind: "warning",
-      okLabel: ASK[what].okLabel,
+      okLabel,
       cancelLabel: what === "quit" ? "Don't quit" : "Keep editing",
     })
   } catch (err) {
@@ -96,7 +124,7 @@ async function askLeave(what: keyof typeof ASK): Promise<boolean> {
  * Save the latest deck. When that fails, ask whether to leave anyway.
  * Resolves true when it is fine to leave.
  */
-export async function saveBeforeLeaving(what: keyof typeof ASK): Promise<boolean> {
+export async function saveBeforeLeaving(what: keyof typeof ASK_ENDING): Promise<boolean> {
   return (await saveLatest()) || askLeave(what)
 }
 
@@ -136,7 +164,26 @@ async function saveForQuit(): Promise<boolean> {
   if (saved === "stalled") {
     saved = await Promise.race([saving, askQuitWhileSaving().then((quit) => quit || saving)])
   }
-  return saved || askLeave("quit")
+  if (!saved) return askLeave("quit")
+  return !themeDraftUnsaved() || askQuitWithThemeDraft()
+}
+
+/** Ask whether to quit with a theme draft that was never saved. Resolves true to quit. */
+async function askQuitWithThemeDraft(): Promise<boolean> {
+  try {
+    return await ask(
+      "A theme in the Studio has changes you haven't saved. If you quit now, they are lost.",
+      {
+        title: "The theme didn't save",
+        kind: "warning",
+        okLabel: "Quit without saving",
+        cancelLabel: "Don't quit",
+      },
+    )
+  } catch (err) {
+    console.error("[save] could not ask about the theme draft", err)
+    return true
+  }
 }
 
 /**

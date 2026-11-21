@@ -59,6 +59,8 @@ import {
 import { hydrateSchedule, startDeckFollow, useScheduleStore } from "@/stores/schedule-store"
 import type { Presentation } from "@/types/presentation"
 import type { ScheduleItem } from "@/types/schedule"
+import { useBroadcastStore } from "@/stores"
+import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { SAVE_STALL_MS, saveBeforeLeaving, saveLatest, saveOnClose } from "./save-on-close"
 
 type Handler = (event: { preventDefault: () => void }) => Promise<void>
@@ -130,6 +132,60 @@ describe("saveOnClose", () => {
 
     askMock.mockResolvedValue(true)
     expect((await closeWindow()).destroyed).toBe(true)
+  })
+
+  it("names the schedule when only the schedule write fails", async () => {
+    disk.failFile = "schedule.json"
+    askMock.mockResolvedValue(false)
+    const row = usePresentationStore.getState()
+    row.saveEditor()
+    useScheduleStore.getState().addPresentation(row.items[0])
+    expect((await closeWindow()).destroyed).toBe(false)
+    const [message, opts] = askMock.mock.calls.at(-1)!
+    expect(message).toContain("the schedule")
+    expect(message).not.toContain("deck changes")
+    expect(opts.title).toBe("The schedule didn't save")
+  })
+
+  describe("a theme draft", () => {
+    afterEach(() => {
+      usePresentationStore.getState().closeThemeDesigner()
+      useBroadcastStore.setState({ isDesignerOpen: false, draftTheme: null, editingThemeId: null })
+    })
+
+    it("asks before quitting with an unsaved Scripture theme, and stays open on Don't quit", async () => {
+      const { openTheme } = await import("@/components/studio/theme/actions")
+      useBroadcastStore.setState({ designerTab: "scripture", isDesignerOpen: true })
+      openTheme(BUILTIN_THEMES[0].id)
+      useBroadcastStore.getState().updateDraft({ name: "Edited" })
+      askMock.mockResolvedValue(false)
+      expect((await closeWindow()).destroyed).toBe(false)
+      expect(askMock).toHaveBeenCalledWith(
+        expect.stringContaining("theme in the Studio"),
+        expect.objectContaining({ cancelLabel: "Don't quit" }),
+      )
+      askMock.mockResolvedValue(true)
+      expect((await closeWindow()).destroyed).toBe(true)
+    })
+
+    it("asks before quitting with an unsaved Presentation theme", async () => {
+      const { openTheme } = await import("@/components/studio/pres-theme/actions")
+      usePresentationStore.getState().closeEditor()
+      useBroadcastStore.setState({ designerTab: "presentation", isDesignerOpen: true })
+      openTheme()
+      usePresentationStore.getState().setThemeDraftName("Edited")
+      askMock.mockResolvedValue(false)
+      expect((await closeWindow()).destroyed).toBe(false)
+      expect(askMock).toHaveBeenCalledTimes(1)
+    })
+
+    it("does not ask when the theme has no unsaved changes", async () => {
+      const { openTheme } = await import("@/components/studio/theme/actions")
+      useBroadcastStore.setState({ designerTab: "scripture", isDesignerOpen: true })
+      openTheme(BUILTIN_THEMES[0].id)
+      expect((await closeWindow()).destroyed).toBe(true)
+      expect(askMock).not.toHaveBeenCalled()
+    })
   })
 
   it("still closes when the handler throws", async () => {
