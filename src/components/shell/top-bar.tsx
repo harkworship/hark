@@ -11,6 +11,7 @@ import {
   SunIcon,
   TimerIcon,
   TimerOffIcon,
+  TriangleAlertIcon,
   TvIcon,
 } from "lucide-react"
 import { BroadcastSettings } from "@/components/broadcast/broadcast-settings"
@@ -29,11 +30,13 @@ import { missingPieces, PIECE_NAME } from "@/desks/model"
 import { changeEdit } from "@/desks/focus"
 import { holdSaid } from "@/desks/said"
 import { desks, useDesks } from "@/desks/store"
+import { useIsland } from "@/engine/island"
 import { isKeyboardHome } from "@/engine/keymap"
 import { toggleMode, useMode } from "@/lib/mode"
 import { openSettings } from "@/lib/settings-dialog"
 import { cn } from "@/lib/utils"
 import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useUiStore } from "@/stores/ui-store"
 import markUrl from "@/assets/brand/hark-mark.svg"
 import { Island } from "./island"
@@ -65,7 +68,6 @@ function bindDate(el: HTMLElement | null) {
  * being edited the right side holds Blank screen, Add piece and Done.
  */
 export function TopBar() {
-  const screens = useUiStore((s) => s.screens)
   const [countdownOpen, setCountdownOpen] = useState(false)
   const editing = useDesks((s) => s.edit !== null)
   const more = useRef<HTMLButtonElement>(null)
@@ -107,6 +109,7 @@ export function TopBar() {
               key="done"
               onClick={() => changeEdit(desks.finishEdit)}
               aria-keyshortcuts="Alt+E"
+              data-focus-home
             >
               <CheckIcon />
               Done
@@ -116,19 +119,7 @@ export function TopBar() {
           <>
             <MoreMenu trigger={more} onCountdown={() => setCountdownOpen(true)} />
             <BlankButton />
-            <BroadcastSettings
-              key="screens"
-              open={screens !== null}
-              tab={screens ?? undefined}
-              onOpenChange={(open) =>
-                open ? useUiStore.getState().openScreens() : useUiStore.getState().closeScreens()
-              }
-            >
-              <Button variant="secondary" className={cn(ON_CANVAS, NARROW_CIRCLE)} title="Screens">
-                <TvIcon />
-                <Label>Screens</Label>
-              </Button>
-            </BroadcastSettings>
+            <ScreensButton />
             <Button
               variant="secondary"
               size="icon"
@@ -136,6 +127,7 @@ export function TopBar() {
               aria-label="Settings"
               title="Settings"
               data-tour="settings"
+              data-focus-home
               data-settings-gear
               onClick={() => openSettings()}
             >
@@ -174,11 +166,45 @@ function Label({ children }: { children: string }) {
   return <span className="max-[1535px]:sr-only">{children}</span>
 }
 
+/**
+ * Opens the Screens dialog, and focus goes back to it on close. A lost screen
+ * marks it amber and opens the Output tab.
+ */
+function ScreensButton() {
+  const screens = useUiStore((s) => s.screens)
+  const lost = useIsland((s) => s.screenLost !== null)
+  return (
+    <BroadcastSettings
+      key="screens"
+      open={screens !== null}
+      tab={screens ?? undefined}
+      onOpenChange={(open) =>
+        open
+          ? useUiStore.getState().openScreens(lost ? "output" : undefined)
+          : useUiStore.getState().closeScreens()
+      }
+    >
+      <Button
+        variant="secondary"
+        className={cn(ON_CANVAS, NARROW_CIRCLE)}
+        title={lost ? "Screens: a screen is disconnected" : "Screens"}
+        data-tour="screens"
+      >
+        {lost ? <TriangleAlertIcon className="text-warning" /> : <TvIcon />}
+        <Label>Screens</Label>
+        {lost && <span className="sr-only">, a screen is disconnected</span>}
+      </Button>
+    </BroadcastSettings>
+  )
+}
+
 /** Blank every screen, or bring back what was on them (the B key does the same). */
 function BlankButton() {
   const onAir = useBroadcastStore(isOnAir)
   const held = useBroadcastStore(isHeld)
   const blank = !onAir && held
+  // The room screen kept a frame across a reload of this window. Blank clears it.
+  const retained = useOutputStore(roomShowsRetained)
 
   return (
     <Button
@@ -187,7 +213,7 @@ function BlankButton() {
       aria-pressed={blank}
       aria-keyshortcuts="B"
       title={blank ? "Bring the screens back (B)" : "Blank every screen (B)"}
-      disabled={!onAir && !held}
+      disabled={!onAir && !held && !retained}
       onClick={() => useBroadcastStore.getState().toggleBlack()}
     >
       {blank ? <MonitorIcon /> : <MonitorOffIcon />}

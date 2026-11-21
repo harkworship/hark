@@ -490,6 +490,151 @@ describe("transcription.stop", () => {
   })
 })
 
+describe("transcription.refusal", () => {
+  const STOP_UNCONFIRMED =
+    "Hark couldn't stop listening before. Try stopping again, then try again."
+
+  it("says why a start that owns its errors was held by a failed stop, and only for that start", async () => {
+    mockInvoke.mockRejectedValue("IPC bridge closed")
+    const { transcription } = await load()
+    await transcription.stop()
+
+    expect(await transcription.start()).toBe("held")
+    expect(transcription.refusal()).toBeNull()
+    expect(await transcription.start({ ownErrors: true })).toBe("held")
+    expect(transcription.refusal()).toBe(STOP_UNCONFIRMED)
+  })
+
+  it("says Hark is already starting while another start is on its way", async () => {
+    mockInvoke.mockReturnValue(new Promise(() => {}))
+    const { transcription } = await load()
+    void transcription.start()
+
+    expect(await transcription.start()).toBe("held")
+    expect(transcription.refusal()).toBeNull()
+    expect(await transcription.start({ ownErrors: true })).toBe("held")
+    expect(transcription.refusal()).toBe("Hark is already starting. Try again in a moment.")
+  })
+
+  it("says the stop failed when a start that waited on it is held", async () => {
+    let fail: (e: string) => void = () => {}
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription"
+        ? new Promise((_, reject) => (fail = reject))
+        : Promise.resolve(undefined),
+    )
+    const { transcription } = await load()
+    const stopped = transcription.stop()
+    const started = transcription.start({ ownErrors: true })
+    fail("IPC bridge closed")
+    await stopped
+
+    expect(await started).toBe("held")
+    expect(transcription.refusal()).toBe(STOP_UNCONFIRMED)
+  })
+
+  it("says listening was stopped when a stop ends a start that waited on an earlier stop", async () => {
+    const replies: Array<() => void> = []
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription"
+        ? new Promise((r) => replies.push(() => r(kjv)))
+        : Promise.resolve(undefined),
+    )
+    const { transcription } = await load()
+    const first = transcription.stop()
+    const started = transcription.start({ ownErrors: true })
+    const second = transcription.stop()
+    for (const reply of replies) reply()
+    await Promise.all([first, second])
+
+    expect(await started).toBe("held")
+    expect(transcription.refusal()).toBe("Listening was stopped.")
+    expect(mockInvoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
+  })
+
+  it("keeps the backend's reason for a refused start that owns its errors, and the island stays quiet", async () => {
+    mockInvoke.mockRejectedValueOnce("Whisper model not found").mockResolvedValue(undefined)
+    const { transcription } = await load()
+
+    expect(await transcription.start({ ownErrors: true })).toBe("refused")
+    expect(transcription.refusal()).toBe("Whisper model not found")
+    expect(mockError).not.toHaveBeenCalled()
+
+    // The next start goes out, so the reason goes.
+    expect(await transcription.start({ ownErrors: true })).toBe("sent")
+    expect(transcription.refusal()).toBeNull()
+  })
+})
+
+describe("transcription.ready", () => {
+  const MIC_FAILED =
+    "Hark can't open the microphone. Check that it's plugged in, or choose another."
+  const loud = { rms: 0.2, peak: 0.4 }
+  /** What a promise settled with, or "still waiting", without waiting on it. */
+  const settled = <T>(p: Promise<T>) => Promise.race([p, Promise.resolve("still waiting")])
+
+  async function listening(ownErrors = false) {
+    mockInvoke.mockResolvedValue(kjv)
+    const loaded = await load()
+    loaded.startEvents()
+    expect(await loaded.transcription.start({ ownErrors })).toBe("sent")
+    const { island } = await import("./island")
+    return { ...loaded, island }
+  }
+
+  it("is ready once the provider connects after the mic already sent audio", async () => {
+    const { transcription } = await listening()
+    emit("audio_level", loud)
+    const ready = transcription.ready()
+    expect(await settled(ready)).toBe("still waiting")
+
+    emit("stt_connected", null)
+    expect(await settled(ready)).toBeNull()
+  })
+
+  it("waits for audio from a mic that came back, not the zero sent as it was lost", async () => {
+    const { transcription, settings } = await listening()
+    emit("stt_connected", null)
+    emit("audio_source_lost", null)
+    emit("audio_level", { rms: 0, peak: 0 })
+    emit("audio_source_recovered", null)
+
+    const ready = transcription.ready()
+    expect(await settled(ready)).toBe("still waiting")
+    expect(transcription.waitingForMic()).toBe(true)
+    expect(settings.getState().setupDone).toBe(false)
+
+    emit("audio_level", loud)
+    expect(await settled(ready)).toBeNull()
+    expect(settings.getState().setupDone).toBe(true)
+  })
+
+  it("tells a caller still waiting on the mic that listening was stopped", async () => {
+    const { transcription } = await listening()
+    emit("stt_connected", null)
+    const ready = transcription.ready()
+    await transcription.stop()
+
+    expect(await settled(ready)).toBe("Listening was stopped.")
+  })
+
+  it("leaves a lost mic to a caller that owns its errors until the session is ready", async () => {
+    const { transcription, island } = await listening(true)
+    emit("stt_connected", null)
+    const ready = transcription.ready()
+    emit("audio_source_lost", null)
+    expect(await settled(ready)).toBe(MIC_FAILED)
+    expect(island.get().problem).toBeNull()
+
+    // Once ready, the session's errors are the island's again.
+    emit("audio_source_recovered", null)
+    emit("audio_level", loud)
+    expect(await settled(transcription.ready())).toBeNull()
+    emit("audio_source_lost", null)
+    expect(island.get().problem?.title).toBe("Hark can't hear the sermon")
+  })
+})
+
 describe("transcription.stopAll", () => {
   /**
    * The backend as stop_transcription sees it after a reload: the old

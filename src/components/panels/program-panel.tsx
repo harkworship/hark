@@ -1,11 +1,13 @@
 import { outputs } from "@/engine"
 import { PanelHeader } from "@/components/ui/panel-header"
 import { Button } from "@/components/ui/button"
+import { EmptyState } from "@/components/ui/empty-state"
 import { StagePreview, STAGE_BODY, STAGE_FIT } from "@/components/ui/stage-preview"
 import { useBroadcastStore, useScheduleStore, scheduleActions } from "@/stores"
 import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
-import { useOutputStore } from "@/stores/output-store"
+import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { totalClickSteps } from "@/lib/element-builds"
+import { transitionDurationSeconds } from "@/lib/transition"
 import { cn } from "@/lib/utils"
 import {
   MonitorIcon,
@@ -76,6 +78,9 @@ export function ProgramPanel() {
   const canStep = liveSlideCount > 1 || totalBuilds > 0
 
   const outputOpen = useOutputStore((s) => s.outputOpen)
+  // After this window reloads, Program starts empty while the room screen may
+  // still show what was sent before. Black clears that too.
+  const retained = useOutputStore(roomShowsRetained) && !onAir
 
   return (
     <div
@@ -105,7 +110,7 @@ export function ProgramPanel() {
               variant="outline"
               size="sm"
               className={cn("h-7 gap-1.5 text-xs", COMPACT_BUTTON)}
-              disabled={!onAir}
+              disabled={!onAir && !retained}
               title="Black"
               onClick={() => useBroadcastStore.getState().clearProgram()}
             >
@@ -117,6 +122,7 @@ export function ProgramPanel() {
               size="sm"
               className={cn("h-7 gap-1.5 text-xs", COMPACT_BUTTON)}
               title={outputOpen ? "Hide output" : "Show output"}
+              data-room-show
               onClick={() => void outputs.toggle("live")}
             >
               {outputOpen ? (
@@ -167,7 +173,9 @@ export function ProgramPanel() {
           {program.reference}
         </div>
       )}
-      <div className={STAGE_BODY}>
+      {/* The stage stays mounted when the screen goes black, so the fade to
+          black plays here as in the room and the next take fades in. */}
+      <div className={cn(STAGE_BODY, "relative")}>
         <StagePreview
           className={STAGE_FIT}
           theme={activeTheme}
@@ -181,6 +189,27 @@ export function ProgramPanel() {
           foregroundKey={programForegroundKey}
           buildStep={programBuildStep}
         />
+        {!onAir && (
+          // Comes in once the fade to black is over.
+          <div
+            className="absolute inset-0 flex animate-in bg-card fill-mode-both fade-in"
+            style={{ animationDelay: `${transitionDurationSeconds(programTransition)}s` }}
+          >
+            {retained ? (
+              <EmptyState
+                icon={MonitorIcon}
+                title="Still on the room screen"
+                detail="Hark reloaded, and the room screen kept what was showing before. Press Black to clear it, or take something from Preview."
+              />
+            ) : (
+              <EmptyState
+                icon={MonitorIcon}
+                title="Nothing on screen"
+                detail="No verse, song, slide or media is showing. Take something from Preview to show it."
+              />
+            )}
+          </div>
+        )}
       </div>
     </div>
   )

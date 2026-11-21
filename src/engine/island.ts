@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react"
 
 /**
- * The island at the top of the window: what Hark heard, short notices and
- * the one standing problem (the mic). It is a plain store, so engine code can
+ * The island at the top of the window: what Hark heard, short notices, the
+ * standing mic problem and a lost screen. It is a plain store, so engine code can
  * write to it without React, and each part of the island subscribes only to
  * the slice it shows.
  */
@@ -30,12 +30,24 @@ export interface Heard {
 
 export type NoticeTone = "info" | "success" | "warn" | "error" | "busy"
 
+/** A notice's button. The notice goes when it is pressed. */
+export interface NoticeAction {
+  label: string
+  run: () => void
+  /**
+   * Selectors for the control that takes focus from the button as it goes,
+   * first match wins. Without one, focus would drop to the page, where the
+   * next Space is Take.
+   */
+  focus?: string[]
+}
+
 export interface Notice {
   id: string
   tone: NoticeTone
   title: string
   detail?: string
-  action?: { label: string; run: () => void }
+  action?: NoticeAction
   /** How long it stays up, when not the usual time for its tone. */
   ms?: number
   /** Shown but not read out, because its words are read out on another line. */
@@ -56,6 +68,38 @@ export interface Problem {
   open: boolean
 }
 
+/**
+ * Why a screen is in trouble: its display is gone, one of two look-alike
+ * displays went and Hark can't tell which, or the display is back but Hark
+ * couldn't confirm the window landed on it.
+ */
+export type LostWhy = "missing" | "unsure" | "unconfirmed"
+
+/** A screen window whose display went away while it was showing. */
+export interface LostScreen {
+  screen: "live" | "stage"
+  /** The display's name as the Screens dialog lists it. */
+  name: string
+  /**
+   * What On screen held when Hark noticed the loss, if anything. Hark can't
+   * tell what the display itself shows.
+   */
+  onScreen: string | null
+  /**
+   * `onScreen` is the frame the room kept from before Hark loaded, which is
+   * up on the room screen. Otherwise it is the last frame Hark sent.
+   */
+  kept: boolean
+  why: LostWhy
+}
+
+/** The screens in trouble, room first, and whether the card is open. */
+export interface ScreenLost {
+  screens: LostScreen[]
+  /** False once the operator hides the details down to the status row. */
+  open: boolean
+}
+
 export interface IslandState {
   /** Newest first. */
   heard: Heard[]
@@ -68,6 +112,7 @@ export interface IslandState {
   /** The latest short notice, or else the newest busy one. */
   notice: Notice | null
   problem: Problem | null
+  screenLost: ScreenLost | null
   /** When listening first started, in ms since the epoch. 0 before that. */
   serviceStart: number
   /** What the island's status line tells screen readers. */
@@ -120,6 +165,7 @@ const EMPTY: IslandState = {
   errors: [],
   notice: null,
   problem: null,
+  screenLost: null,
   serviceStart: 0,
   said: "",
   alarm: "",
@@ -329,6 +375,9 @@ function resume(now: number) {
 
 export const island = {
   get: (): IslandState => state,
+
+  /** Hear every change, outside React. Returns the unsubscribe. */
+  subscribe: (listener: () => void): (() => void) => subscribe(listener),
 
   /**
    * Something was heard. It goes in the queue by batch, newest first. The
@@ -546,6 +595,29 @@ export const island = {
     if (state.problem) set({ problem: { ...state.problem, open: !state.problem.open } })
   },
 
+  /** The screens whose display went away, or none once they are back or closed. */
+  setScreenLost(screens: LostScreen[] | null) {
+    const was = state.screenLost
+    if (!screens?.length) {
+      if (was) set({ screenLost: null })
+      return
+    }
+    // The watch reports the same losses every few seconds. Leave them as they
+    // are, so nothing re-renders and the operator's choice to hide them stays.
+    // What was on screen can arrive late, after a reload, so it counts.
+    const key = (x: LostScreen) => `${x.screen} ${x.name} ${x.why} ${x.kept} ${x.onScreen}`
+    const before = new Set(was?.screens.map(key))
+    if (before.size === screens.length && screens.every((x) => before.has(key(x)))) return
+    // Only a screen fixed or closed keeps Hide details. Anything new opens the card.
+    const fresh = screens.some((x) => !before.has(key(x)))
+    set({ screenLost: { screens, open: fresh || !was ? true : was.open } })
+  },
+
+  /** Hide the lost screen's details down to the status row, or open them again. */
+  toggleScreenLost() {
+    if (state.screenLost) set({ screenLost: { ...state.screenLost, open: !state.screenLost.open } })
+  },
+
   /** Listening started. The service clock counts from the first time. */
   startService() {
     if (state.serviceStart === 0) set({ serviceStart: Date.now() })
@@ -588,9 +660,11 @@ export function elapsed(ms: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`
 }
 
-function subscribe(listener: () => void) {
+function subscribe(listener: () => void): () => void {
   listeners.add(listener)
-  return () => listeners.delete(listener)
+  return () => {
+    listeners.delete(listener)
+  }
 }
 
 /** Read one slice of the island. The selector must return a stored value, not a new object. */

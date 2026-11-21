@@ -12,7 +12,11 @@ import {
   MonitorPlayIcon,
   XIcon,
   GripVerticalIcon,
+  ListIcon,
+  PlusIcon,
 } from "lucide-react"
+import { EmptyState } from "@/components/ui/empty-state"
+import { search } from "@/search/store"
 import { useScheduleStore, useBroadcastStore, scheduleActions, programShows } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { ScheduleItem, Song } from "@/types"
@@ -249,11 +253,18 @@ export function SchedulePanel() {
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleExternalDrop}
       >
-        <div className="flex flex-col gap-0.5 p-1.5">
+        <div className={cn("flex flex-col gap-0.5 p-1.5", items.length === 0 && "h-full")}>
           {items.length === 0 && (
-            <p className="p-4 text-center text-xs text-muted-foreground">
-              Add or drag songs and verses here to build your service plan
-            </p>
+            <EmptyState
+              icon={ListIcon}
+              title="Nothing planned yet"
+              detail="Add scripture, songs and slides in the order you will use them."
+            >
+              <Button onClick={() => search.openFinder()}>
+                <PlusIcon />
+                Add item
+              </Button>
+            </EmptyState>
           )}
           {items.map((item, idx) => (
             <ScheduleRow

@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react"
+import { useId, useRef, useState, type ReactNode, type RefObject } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { CheckIcon, EyeIcon, EyeOffIcon, LoaderCircleIcon, TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/select"
 import { keyTail, serviceKeys, useServiceKeys, type KeyService } from "@/lib/service-keys"
 import { cn } from "@/lib/utils"
+import { keepFocus } from "@/engine/keymap"
 import { useSettingsStore } from "@/stores/settings-store"
 import { Card, CardHead, FieldLabel, SectionHead } from "./parts"
 
@@ -84,14 +85,18 @@ const useSaved = (service: KeyService) =>
  * One key: the saved key masked, or a field for a new one. A new key is saved
  * only once its service accepts it, and until then the saved key stays in use.
  * The key stays hidden until the operator presses Show key, and hides again
- * whenever the field switches between the saved key and a new one.
+ * whenever the field switches between the saved key and a new one. First
+ * launch setup uses it too, with a quiet Check key while another step leads.
  */
-function KeyField({ service }: { service: KeyService }) {
+export function KeyField({ service, quiet = false }: { service: KeyService; quiet?: boolean }) {
   const saved = useSaved(service)
   const { status, draft } = useServiceKeys((s) => s[service])
   const entering = status !== "idle" || saved === null
   const checking = status === "checking"
-  const id = `${service}-key`
+  // Setup and Settings can both show a field for the same service, so the
+  // ids are made per field.
+  const id = useId()
+  const input = useRef<HTMLInputElement>(null)
   const label = saved && entering ? `New ${NAME[service]} key` : `${NAME[service]} key`
 
   const [shown, setShown] = useState(false)
@@ -116,11 +121,17 @@ function KeyField({ service }: { service: KeyService }) {
     // Keep current key, typing or another paste while the clipboard was read wins.
     if (paste !== lastPaste.current || useServiceKeys.getState()[service] !== before) return
     serviceKeys.edit(service, text)
-    document.getElementById(id)?.focus()
+    input.current?.focus()
     if (text) void serviceKeys.check(service, text)
   }
 
   const check = () => void serviceKeys.check(service)
+  // Replace, Remove and Check key go away once pressed, so focus moves to the
+  // key field that stays. Without this it drops to the page, where the next
+  // Space is Take.
+  const toField = () => {
+    if (input.current) keepFocus(input.current)
+  }
   const value = entering ? draft : (saved ?? "")
 
   return (
@@ -128,6 +139,7 @@ function KeyField({ service }: { service: KeyService }) {
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <div className="flex items-center gap-2">
         <Input
+          ref={input}
           id={id}
           data-key-service={service}
           // A new key is a password field. The saved key shows as dots and its
@@ -170,7 +182,10 @@ function KeyField({ service }: { service: KeyService }) {
             <Button
               variant="outline"
               className="text-warning"
-              onClick={() => serviceKeys.remove(service)}
+              onClick={() => {
+                toField()
+                serviceKeys.remove(service)
+              }}
             >
               Remove
             </Button>
@@ -181,7 +196,13 @@ function KeyField({ service }: { service: KeyService }) {
           </>
         ) : !entering ? (
           <>
-            <Button variant="outline" onClick={() => serviceKeys.edit(service)}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                toField()
+                serviceKeys.edit(service)
+              }}
+            >
               Replace key
             </Button>
             <Button variant="outline" onClick={() => setRemoving(true)}>
@@ -191,17 +212,32 @@ function KeyField({ service }: { service: KeyService }) {
         ) : status === "rejected" ? (
           <Button onClick={() => void pasteNew()}>Paste new key</Button>
         ) : (
-          <Button disabled={checking || !draft.trim()} onClick={check}>
+          <Button
+            variant={quiet ? "secondary" : "default"}
+            disabled={checking || !draft.trim()}
+            onClick={() => {
+              toField()
+              check()
+            }}
+          >
             Check key
           </Button>
         )}
       </div>
-      <KeyStatusLine service={service} id={`${id}-status`} />
+      <KeyStatusLine service={service} id={`${id}-status`} field={input} />
     </div>
   )
 }
 
-function KeyStatusLine({ service, id }: { service: KeyService; id: string }) {
+function KeyStatusLine({
+  service,
+  id,
+  field,
+}: {
+  service: KeyService
+  id: string
+  field: RefObject<HTMLInputElement | null>
+}) {
   const saved = useSaved(service)
   const status = useServiceKeys((s) => s[service].status)
   const current = saved ? `Current key ••••${keyTail(saved)}` : null
@@ -252,7 +288,15 @@ function KeyStatusLine({ service, id }: { service: KeyService; id: string }) {
         {line}
       </p>
       {saved && status !== "idle" && status !== "checking" && (
-        <Button variant="outline" size="sm" onClick={() => serviceKeys.cancel(service)}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            // This button goes too. Focus moves to the key field.
+            if (field.current) keepFocus(field.current)
+            serviceKeys.cancel(service)
+          }}
+        >
           Keep current key
         </Button>
       )}

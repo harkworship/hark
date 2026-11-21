@@ -389,7 +389,7 @@ describe("Finder", () => {
     expect(buttons.every((b) => b.getAttribute("aria-hidden") === "true")).toBe(true)
     await type("zzzz")
     expect(list.querySelector("p")).toBeNull()
-    expect(document.body.textContent).toContain("Nothing in Hark matches")
+    expect(document.body.textContent).toContain("Nothing found for “zzzz”")
   })
   it("drops a waiting Enter once the finder closes, even if it opens on the same text", async () => {
     // A verse goes out with no second load, so only the Enter's own check can stop it.
@@ -1056,5 +1056,35 @@ describe("Finder", () => {
       await settle()
       stop()
     }
+  })
+
+  it("says nothing was found and clears the search", async () => {
+    await open()
+    await type("xyzzy")
+    const empty = document.querySelector('[data-slot="empty-state"]')!
+    expect(empty.textContent).toContain("Nothing found for “xyzzy”")
+    expect(empty.textContent).toContain("Check the spelling or try another search.")
+    expect(document.getElementById("finder-list")!.hidden).toBe(true)
+
+    const clear = [...empty.querySelectorAll("button")].find(
+      (b) => b.textContent === "Clear search",
+    )!
+    await act(async () => clear.click())
+    await settle()
+    expect(search.get().query).toBe("")
+    expect(document.querySelector('[data-slot="empty-state"]')).toBeNull()
+    expect(document.activeElement).toBe(field())
+  })
+
+  it("says which scope it looked in when nothing was found there", async () => {
+    await open()
+    const songs = [...document.querySelectorAll('[role="radio"]')].find(
+      (b) => b.textContent === "Songs",
+    )!
+    await act(async () => (songs as HTMLElement).click())
+    await type("xyzzy")
+    expect(document.querySelector('[data-slot="empty-state"]')?.textContent).toContain(
+      "This looked in Songs only. Check the spelling, or look in All.",
+    )
   })
 })

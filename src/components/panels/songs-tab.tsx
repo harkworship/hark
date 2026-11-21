@@ -1,5 +1,6 @@
-import { useState, useCallback, useMemo } from "react"
+import { useState, useCallback, useMemo, useRef } from "react"
 import { ArrowLeftIcon, MusicIcon, SearchIcon, ListPlusIcon, FolderInputIcon } from "lucide-react"
+import { EmptyState } from "@/components/ui/empty-state"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import {
@@ -25,7 +26,7 @@ import {
 import { slidesForItem } from "@/lib/schedule-slides"
 import { ManageHymnalsDialog } from "@/components/panels/manage-hymnals-dialog"
 import { pairSections } from "@/lib/hymn-pairing"
-import { pickFocus } from "@/engine/keymap"
+import { keepFocus, pickFocus } from "@/engine/keymap"
 
 /** Select value for "All hymnals". Radix Select doesn't allow an empty string. */
 const ALL_HYMNALS = "__all"
@@ -44,8 +45,12 @@ export function SongsTab() {
   const familySibling = useSongStore((s) => s.familySibling)
   const displayMode = useSongStore((s) => s.displayMode)
   const [query, setQuery] = useState("")
+  const searchField = useRef<HTMLInputElement>(null)
   const [hymnalPick] = useState(pickFocus)
   const [manageOpen, setManageOpen] = useState(false)
+  // The list is empty until the first browse answers, which says nothing
+  // about the library yet.
+  const browsed = useSongStore((s) => s.listed)
   // Clicking a stanza only cues it. It turns red once Program shows it and
   // stops being red when the screen is blacked or cleared. Program keeps the
   // language it was taken in, so switching language here without a Take
@@ -100,6 +105,11 @@ export function SongsTab() {
     songActions.searchTyped(value)
   }
 
+  const clearSearch = () => {
+    setQuery("")
+    void search("")
+  }
+
   // Uppercase language code for a hymnal slug, such as "TW" or "EN". Unknown
   // slugs get a generic label.
   const langOf = useCallback(
@@ -117,6 +127,7 @@ export function SongsTab() {
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
         <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
         <Input
+          ref={searchField}
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
           placeholder="Search hymns by number or title..."
@@ -321,8 +332,39 @@ export function SongsTab() {
         </div>
       ) : (
         <div className="min-h-0 grow basis-12 overflow-y-auto">
-          {results.length === 0 ? (
-            <p className="p-4 text-center text-xs text-muted-foreground">No hymns found</p>
+          {results.length === 0 && !browsed ? null : results.length === 0 ? (
+            query.trim() ? (
+              <EmptyState
+                icon={SearchIcon}
+                title={`Nothing found for “${query.trim()}”`}
+                detail="Check the spelling or try another search."
+                className="h-full"
+              >
+                <Button
+                  onClick={() => {
+                    // The button goes with the empty state. Focus moves to the
+                    // search field, so the next Space is not Take.
+                    if (searchField.current) keepFocus(searchField.current)
+                    clearSearch()
+                  }}
+                >
+                  Clear search
+                </Button>
+              </EmptyState>
+            ) : (
+              // Songs come from hymnals. Hark has no way to write a song by hand yet.
+              <EmptyState
+                icon={MusicIcon}
+                title="No songs yet"
+                detail="Import a hymnal and its songs appear here."
+                className="h-full"
+              >
+                <Button onClick={() => setManageOpen(true)}>
+                  <FolderInputIcon />
+                  Import hymnal
+                </Button>
+              </EmptyState>
+            )
           ) : (
             <div className="flex flex-col p-2">
               {results.map((song) => (

@@ -14,6 +14,7 @@ import {
   TextQuoteIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { EmptyState } from "@/components/ui/empty-state"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { island } from "@/engine/island"
 import { MOD } from "@/lib/keys"
@@ -346,6 +347,7 @@ function FinderList({
 
   const q = query.trim()
   const scopeName = SCOPES.find((s) => s.value === scope)!.label
+  const nothing = q !== "" && rows.length === 0 && !loading
 
   return (
     <>
@@ -397,22 +399,41 @@ function FinderList({
         />
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-2">
+      {nothing && (
+        <EmptyState
+          icon={SearchIcon}
+          title={`Nothing found for “${q}”`}
+          detail={
+            scope === "all"
+              ? "Check the spelling or try another search."
+              : `This looked in ${scopeName} only. Check the spelling, or look in All.`
+          }
+          className="min-h-0 overflow-y-auto"
+        >
+          <Button
+            onClick={() => {
+              search.setQuery("")
+              document.querySelector<HTMLElement>('[aria-controls="finder-list"]')?.focus()
+            }}
+          >
+            Clear search
+          </Button>
+        </EmptyState>
+      )}
+      <div hidden={nothing} className="min-h-0 flex-1 overflow-y-auto p-2">
         {!q && scope === "all" && (
           <p className="px-4 pt-3 pb-2 text-sm text-text-2">
             Type a hymn number or title, a reference like John 3:16, or words from a verse.
           </p>
         )}
-        {rows.length === 0 && !loading && (
+        {rows.length === 0 && !loading && !q && (
           <p className="px-4 py-6 text-center text-sm text-text-2">
-            {q
-              ? `Nothing in ${scope === "all" ? "Hark" : scopeName} matches “${q}”.`
-              : scope === "songs"
-                ? "Type a hymn number, a title or a line."
-                : `No ${scopeName.toLowerCase()} yet.`}
+            {scope === "songs"
+              ? "Type a hymn number, a title or a line."
+              : `No ${scopeName.toLowerCase()} yet.`}
           </p>
         )}
-        <div id="finder-list" role="listbox" aria-label="Results">
+        <div id="finder-list" role="listbox" aria-label="Results" hidden={nothing}>
           {rows.map((r, i) => (
             <FinderRow
               key={r.key}

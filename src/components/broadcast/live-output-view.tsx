@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+import { flushSync } from "react-dom"
 import { emit, listen } from "@tauri-apps/api/event"
 import { renderVerse } from "@/lib/verse-renderer"
 import { ensureThemeImages } from "@/lib/theme-images"
@@ -18,6 +19,7 @@ import {
   trimStart,
 } from "@/lib/media-trim"
 import {
+  FRAME_APPLIED,
   followState,
   hideSelf,
   MEDIA_ENDED,
@@ -51,6 +53,34 @@ interface LivePayload {
   transition?: TransitionSpec
   /** How many of the live slide's click builds are revealed. */
   buildStep?: number
+  /**
+   * Set when the control window is about to show this window from hidden.
+   * The frame replaces the one held here at once, with no transition, and
+   * the window says so with `FRAME_APPLIED`, so no old frame shows.
+   */
+  cut?: number
+}
+
+/** The key of the frame's foreground layer, or null when it has none. */
+function foregroundOf(p: LivePayload | null): string | null {
+  return p?.foregroundKey != null && renderFrame(p).foreground != null ? p.foregroundKey : null
+}
+
+/**
+ * True when `root` holds the frame for `p` and nothing else: one background
+ * layer with its key, its foreground layer if it has one, and no layer still
+ * going out. This reads what is mounted, so it holds whichever way the
+ * frames before it went.
+ */
+function showsOnly(root: HTMLElement | null, p: LivePayload | null): boolean {
+  if (!root) return false
+  const mounted = [...root.querySelectorAll<HTMLElement>("[data-frame-layer]")].map(
+    (el) => `${el.dataset.frameLayer} ${el.dataset.frameKey}`,
+  )
+  const want = [`background ${p?.backgroundKey ?? "__black__"}`]
+  const fg = foregroundOf(p)
+  if (fg !== null) want.push(`foreground ${fg}`)
+  return mounted.length === want.length && want.every((w) => mounted.includes(w))
 }
 
 /** True when the verse canvas is live. NDI captures nothing else. */
@@ -76,6 +106,9 @@ function isVerseLive(p: LivePayload | null): boolean {
  */
 export function LiveOutputView() {
   const [payload, setPayload] = useState<LivePayload | null>(null)
+  /** Bumped by a cut, so the old frame is dropped rather than animated out. */
+  const [cuts, setCuts] = useState(0)
+  const rootRef = useRef<HTMLDivElement>(null)
   const payloadRef = useRef<LivePayload | null>(null)
   const ndiCanvasRef = useRef<HTMLCanvasElement>(null)
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map())
@@ -107,7 +140,20 @@ export function LiveOutputView() {
   const apply = useCallback(
     (p: LivePayload | null) => {
       payloadRef.current = p
-      setPayload(p)
+      const cut = p?.cut
+      if (cut !== undefined) {
+        // A cut to the frame already up alone keeps it mounted, so a video on
+        // air plays on rather than restart from its in-point. With anything
+        // else up, or going out, it mounts the frame alone.
+        const keep = showsOnly(rootRef.current, p)
+        flushSync(() => {
+          setPayload(p)
+          if (!keep) setCuts((n) => n + 1)
+        })
+        void emit(FRAME_APPLIED, cut).catch(() => {})
+      } else {
+        setPayload(p)
+      }
       if (p?.theme)
         ensureThemeImages(p.theme, imageCacheRef.current, () => drawNdi(payloadRef.current))
       drawNdi(p)
@@ -162,7 +208,10 @@ export function LiveOutputView() {
 
   const frame = renderFrame(payload)
   return (
-    <div style={{ position: "fixed", inset: 0, background: "#000", overflow: "hidden" }}>
+    <div
+      ref={rootRef}
+      style={{ position: "fixed", inset: 0, background: "#000", overflow: "hidden" }}
+    >
       {/* NDI reads this canvas with drawImage, which uses the backing store,
           so opacity 0 still captures. It takes no part in the transition. */}
       <canvas
@@ -179,6 +228,7 @@ export function LiveOutputView() {
         }}
       />
       <LayeredTransition
+        key={cuts}
         transition={payload?.transition ?? DEFAULT_TRANSITION}
         backgroundKey={payload?.backgroundKey ?? "__black__"}
         background={frame.background}

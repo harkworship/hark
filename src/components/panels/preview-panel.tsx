@@ -1,7 +1,8 @@
 import { PanelHeader } from "@/components/ui/panel-header"
 import { StagePreview, STAGE_BODY, STAGE_FIT } from "@/components/ui/stage-preview"
 import { Button } from "@/components/ui/button"
-import { SendHorizonalIcon, XIcon } from "lucide-react"
+import { EyeIcon, SendHorizonalIcon, XIcon } from "lucide-react"
+import { EmptyState } from "@/components/ui/empty-state"
 import { useBroadcastStore, scheduleActions } from "@/stores"
 import { pickThemeForKind } from "@/stores/broadcast-store"
 
@@ -58,13 +59,21 @@ export function PreviewPanel() {
         </Button>
       </PanelHeader>
       <div className={STAGE_BODY}>
-        <StagePreview
-          className={STAGE_FIT}
-          theme={activeTheme}
-          verse={preview}
-          media={previewMedia}
-          slide={previewSlide}
-        />
+        {hasPreview ? (
+          <StagePreview
+            className={STAGE_FIT}
+            theme={activeTheme}
+            verse={preview}
+            media={previewMedia}
+            slide={previewSlide}
+          />
+        ) : (
+          <EmptyState
+            icon={EyeIcon}
+            title="Nothing in Preview"
+            detail="Add something to the schedule, or search for a verse."
+          />
+        )}
       </div>
     </div>
   )

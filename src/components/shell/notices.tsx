@@ -1,5 +1,6 @@
 import { AlertCircleIcon, CheckIcon, InfoIcon, LoaderIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
 import { island, useIsland, type Notice } from "@/engine/island"
 import { cn } from "@/lib/utils"
 
@@ -94,6 +95,19 @@ function onlyOnTop(el: HTMLElement | null) {
   return () => watch.disconnect()
 }
 
+/**
+ * A notice's button goes with the notice. If it has focus, move focus to the
+ * first control `to` names, so it does not drop to the page.
+ */
+function handOffFocus(from: HTMLElement, to: string[] = []) {
+  if (document.activeElement !== from) return
+  const held = focusHoldsKeys()
+  for (const selector of to) {
+    const control = document.querySelector<HTMLElement>(selector)
+    if (control) return keepFocus(control, held)
+  }
+}
+
 function NoticeLine({ notice }: { notice: Notice }) {
   const Icon = NOTICE_ICON[notice.tone]
   const alarm = notice.tone === "warn" || notice.tone === "error"
@@ -123,7 +137,8 @@ function NoticeLine({ notice }: { notice: Notice }) {
         <Button
           variant="secondary"
           size="sm"
-          onClick={() => {
+          onClick={(e) => {
+            handOffFocus(e.currentTarget, notice.action?.focus)
             island.clearNotice(notice.id)
             notice.action?.run()
           }}

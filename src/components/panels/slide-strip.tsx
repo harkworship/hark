@@ -1,5 +1,6 @@
 import { useMemo } from "react"
-import { FilmIcon } from "lucide-react"
+import { FilmIcon, GalleryHorizontalEndIcon } from "lucide-react"
+import { EmptyState } from "@/components/ui/empty-state"
 import { useScheduleStore, scheduleActions, useLiveOnAir, programHasSlide } from "@/stores"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { MediaControls } from "@/components/panels/media-controls"
@@ -129,9 +130,12 @@ export function SlideStrip() {
       className="flex h-full items-center gap-2 overflow-x-auto rounded-lg border border-card-edge bg-card px-2"
     >
       {slides.length === 0 ? (
-        <p className="w-full text-center text-xs text-muted-foreground">
-          Nothing is live. Take a song, verse or media item to control it here.
-        </p>
+        <EmptyState
+          inline
+          icon={GalleryHorizontalEndIcon}
+          title="No slides yet"
+          detail="Take a song, verse or presentation and its slides appear here to step through."
+        />
       ) : (
         slides.map((slide, idx) => {
           const firstLine = slide.render.segments[0]?.text?.split("\n")[0] ?? ""

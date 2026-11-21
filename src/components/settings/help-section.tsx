@@ -1,13 +1,20 @@
 import { useState } from "react"
+import { PlayIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { SHORTCUTS } from "@/lib/keys"
+import { useSettingsDialogStore } from "@/lib/settings-dialog"
+import { tour, useTourBlocked } from "@/lib/tour"
 import licence from "../../../LICENSE?raw"
 import { Card, CardHead, SectionHead } from "./parts"
 
 export function HelpSection() {
   return (
     <>
-      <SectionHead title="Help" intro="Look up shortcuts, or see where Hark comes from." />
+      <SectionHead
+        title="Help"
+        intro="Take the tour, look up shortcuts, or see where Hark comes from."
+      />
+      <TourCard />
       <Card>
         <CardHead
           title="Keyboard shortcuts"
@@ -27,6 +34,39 @@ export function HelpSection() {
       </Card>
       <About />
     </>
+  )
+}
+
+/** Settings closes first, so the tour can point at the live screen. */
+function TourCard() {
+  const blocked = useTourBlocked()
+  /** `byKey`: pressed from the keyboard, so the tour's end hands the keys back. */
+  const start = (byKey: boolean) => {
+    useSettingsDialogStore.getState().closeSettings()
+    // Wait a frame for the dialog to let go of focus, then focus goes back to
+    // the Settings button when the tour ends.
+    requestAnimationFrame(() =>
+      tour.start(document.querySelector<HTMLElement>('[data-tour="settings"]'), byKey),
+    )
+  }
+  return (
+    <Card>
+      <CardHead
+        title="Take the tour again"
+        detail={`A short walk around the live screen. ${blocked ?? "About two minutes."}`}
+        aside={
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={blocked !== null}
+            onClick={(e) => start(e.detail === 0)}
+          >
+            <PlayIcon />
+            Start tour
+          </Button>
+        }
+      />
+    </Card>
   )
 }
 

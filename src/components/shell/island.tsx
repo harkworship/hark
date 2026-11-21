@@ -9,16 +9,23 @@ import {
   ChevronUpIcon,
   MicIcon,
   MicOffIcon,
+  RotateCcwIcon,
+  TriangleAlertIcon,
+  TvIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { LevelMeter } from "@/components/ui/level-meter"
 import { activeDesk, desks, useDesks } from "@/desks/store"
-import { elapsed, HEARD_MS, island, useIsland, type Heard } from "@/engine/island"
+import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { elapsed, HEARD_MS, island, useIsland, type Heard, type LostScreen } from "@/engine/island"
+import { retryScreen } from "@/engine/screen-watch"
 import { transcription } from "@/engine/transcription"
 import { cn } from "@/lib/utils"
 import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import { useUiStore } from "@/stores/ui-store"
 import type { ScheduleItem } from "@/types"
 import { Notices } from "./notices"
 
@@ -78,11 +85,12 @@ function pauseUnderDialogs(el: HTMLElement | null) {
 function IslandBody() {
   const hasHeard = useIsland((s) => s.heard.length > 0)
   const problemOpen = useIsland((s) => s.problem?.open ?? false)
+  const lostOpen = useIsland((s) => s.screenLost?.open ?? false)
   const hasNotice = useIsland((s) => s.errors.length > 0 || s.notice !== null)
   const said = useIsland((s) => s.said)
   const alarm = useIsland((s) => s.alarm)
   const problemSaid = useIsland((s) => s.problemSaid)
-  const open = hasHeard || problemOpen || hasNotice
+  const open = hasHeard || problemOpen || lostOpen || hasNotice
 
   // The status row stays put. The dark card behind it widens and grows down
   // over the panels when something opens, without moving anything else.
@@ -117,7 +125,7 @@ function IslandBody() {
         <StatusRow />
         <div
           data-open={open ? "" : undefined}
-          data-heard={hasHeard && !problemOpen ? "" : undefined}
+          data-heard={hasHeard && !problemOpen && !lostOpen ? "" : undefined}
           className={cn(
             // Under a dialog the open card hides. Its time is paused there, and
             // the dialog shows the notices itself.
@@ -135,7 +143,8 @@ function IslandBody() {
               <div aria-hidden className="h-13 shrink-0" />
               <div className="flex min-h-0 flex-col overflow-y-auto overscroll-contain">
                 {problemOpen && <ProblemCard />}
-                {hasHeard && <HeardCard below={problemOpen} />}
+                {lostOpen && <ScreenLostCard />}
+                {hasHeard && <HeardCard below={problemOpen || lostOpen} />}
                 <Notices />
               </div>
             </>
@@ -203,7 +212,7 @@ function StatusRow() {
         <Hearing />
         <Editing />
       </span>
-      <AirPill />
+      <AirOrLost />
       <span className="flex min-w-0 items-center gap-3">
         <UndoEdit />
         <ServiceClock />
@@ -219,6 +228,7 @@ function Hearing() {
   const status = useTranscriptStore((s) => s.connectionStatus)
   const stopFailed = useTranscriptStore((s) => s.stopError !== null)
   const problem = useIsland((s) => s.problem)
+  const screenLost = useIsland((s) => s.screenLost !== null)
 
   if (problem) {
     return (
@@ -248,7 +258,7 @@ function Hearing() {
         <>
           <LevelMeter tone="hear" bars={10} className="items-center" />
           <span className="text-sm font-semibold whitespace-nowrap">
-            {connecting ? "Connecting…" : "Listening"}
+            {connecting ? "Connecting…" : screenLost ? "Still listening" : "Listening"}
           </span>
         </>
       ) : (
@@ -304,7 +314,63 @@ function itemLabel(item: ScheduleItem | null): string {
   return item.title
 }
 
-/** On air with what, off air, or blank with something held to come back. */
+/**
+ * A lost room screen takes the pill's place, since what is on air may not be
+ * showing. A lost stage screen sits beside the pill: the room still shows.
+ */
+function AirOrLost() {
+  const lost = useIsland((s) => s.screenLost)
+  const live = lost?.screens.find((l) => l.screen === "live")
+  const stage = lost?.screens.find((l) => l.screen === "stage")
+  if (!lost || (!live && !stage)) return <AirPill />
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      {live ? <LostPill label="Screen lost" name={live.name} open={lost.open} /> : <AirPill />}
+      {stage && <LostPill label="Stage lost" name={stage.name} open={lost.open} compact={!!live} />}
+    </span>
+  )
+}
+
+function LostPill({
+  label,
+  name,
+  open,
+  compact = false,
+}: {
+  label: string
+  name: string
+  open: boolean
+  /** Beside the room's lost pill: the name goes, so the row keeps its width. */
+  compact?: boolean
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      title={open ? "Hide details" : "Show details"}
+      onClick={island.toggleScreenLost}
+      className="flex h-9 min-w-0 cursor-pointer items-center gap-2 rounded-full border-2 border-warning px-3.5 text-sm font-semibold whitespace-nowrap outline-none focus-visible:shadow-focus"
+    >
+      <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
+      {label}
+      {compact ? (
+        <span className="sr-only">{name}</span>
+      ) : (
+        <span className="max-w-40 truncate font-medium" title={name}>
+          {name}
+        </span>
+      )}
+    </button>
+  )
+}
+
+/**
+ * On air with what, off air, or blank with something held to come back.
+ * After this window reloads, Program is empty while the room screen can still
+ * show the frame it had. That is not off air, so the pill says so in amber.
+ * It says so only for that kept frame. Once the backend has taken a push
+ * since, the pill follows Program.
+ */
 function AirPill() {
   const air = useBroadcastStore((s) => (isOnAir(s) ? "on" : isHeld(s) ? "held" : "off"))
   const label = useBroadcastStore((s) => {
@@ -315,8 +381,20 @@ function AirPill() {
     return verse?.reference ?? media?.name ?? null
   })
   const liveTitle = useScheduleStore((s) => itemLabel(s.liveItem))
+  const retained = useOutputStore((s) => roomShowsRetained(s) && s.retainedKept)
   const what = label ?? liveTitle
 
+  if (air === "off" && retained) {
+    return (
+      <span
+        title="Hark reloaded, and the room screen kept what was showing. Black clears it."
+        className="flex h-9 items-center gap-2 rounded-full border-2 border-warning px-3.5 text-sm font-semibold whitespace-nowrap"
+      >
+        <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
+        Still on room screen
+      </span>
+    )
+  }
   if (air === "off") {
     return (
       <span className="flex items-center gap-2 text-sm font-semibold text-text-2">
@@ -428,6 +506,143 @@ function ProblemCard() {
         <ChevronUpIcon />
         Hide
       </Button>
+    </div>
+  )
+}
+
+/**
+ * A screen's display went away. Hark only knows the display is missing and
+ * what On screen held when it noticed, so that is what it says. Room and
+ * stage each get their part, and the operator can fix either first.
+ */
+function ScreenLostCard() {
+  const lost = useIsland((s) => s.screenLost)
+  if (!lost) return null
+  return (
+    <div
+      ref={keepFocusWhenGone}
+      role="alert"
+      className="mx-4 flex flex-col gap-4 border-t border-hairline py-4"
+    >
+      {lost.screens.map((l) => (
+        <LostPart key={l.screen} lost={l} />
+      ))}
+      <div className="flex items-center justify-end gap-2">
+        <Button onClick={() => useUiStore.getState().openScreens("output")}>
+          <TvIcon />
+          Choose screen
+        </Button>
+        <Button variant="secondary" onClick={(e) => hideLostDetails(e.currentTarget)}>
+          <ChevronUpIcon />
+          Hide details
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Ref callback for the lost-screen card and each part of it. The screen poll
+ * can clear the card or one part while the operator has tabbed to a button in
+ * it. When that happens focus would drop to the page, where Space is Take, so
+ * it goes to the top bar's home control instead. It is a module-level function
+ * so React only calls it on mount, and runs the cleanup on unmount while the
+ * node is still in the document.
+ */
+function keepFocusWhenGone(el: HTMLElement | null) {
+  if (!el) return
+  return () => {
+    if (!el.contains(document.activeElement)) return
+    const home = document.querySelector<HTMLElement>("[data-focus-home]")
+    if (home) keepFocus(home, focusHoldsKeys())
+  }
+}
+
+/**
+ * Hide the lost-screen card. Its Hide details button goes with it, so focus
+ * moves to the lost pill that stays. Without this it drops to the page,
+ * where the next Space is Take.
+ */
+function hideLostDetails(from: HTMLElement) {
+  const held = focusHoldsKeys()
+  const pill = from
+    .closest('[data-slot="island"]')
+    ?.querySelector<HTMLElement>("button[aria-expanded]")
+  if (pill) keepFocus(pill, held)
+  island.toggleScreenLost()
+}
+
+/** What the card says about one screen, by why it is in trouble. */
+function lostCopy(l: LostScreen): { title: string; lines: string[] } {
+  const what = l.screen === "live" ? "projector" : "stage screen"
+  if (l.why === "unsure") {
+    return {
+      title: `One of the two ${l.name} displays went`,
+      lines: [
+        `They look the same to Hark, so it can't tell which one went or whether the ${what} is still showing.`,
+        `Check both, then choose the screen again.`,
+      ],
+    }
+  }
+  if (l.why === "unconfirmed") {
+    return {
+      title: `Hark couldn't confirm the ${what} is on ${l.name}`,
+      lines: [
+        `${l.name} is connected, but the window wasn't read back on it.`,
+        `Try again, or choose the screen again.`,
+      ],
+    }
+  }
+  return {
+    title: `Hark can't find ${l.name}`,
+    lines: [
+      `The display is missing from this computer, so Hark can't check what the ${what} shows.`,
+      `Check the cable and that the ${what} is on, then choose the screen again.`,
+    ],
+  }
+}
+
+function LostPart({ lost }: { lost: LostScreen }) {
+  const { title, lines } = lostCopy(lost)
+  return (
+    <div ref={keepFocusWhenGone} className="flex flex-col gap-3">
+      <div className="flex items-start gap-3">
+        <TriangleAlertIcon aria-hidden className="mt-0.5 size-5 shrink-0 text-warning" />
+        <div className="min-w-0 flex-1">
+          <p className="font-display text-lg leading-tight font-semibold text-warning">{title}</p>
+          <p className="text-sm text-text-2">{lines[0]}</p>
+          <p className="mt-1 text-sm text-text-2">{lines[1]}</p>
+        </div>
+      </div>
+      {(lost.onScreen || lost.why === "unconfirmed") && (
+        <div className="flex items-center gap-3 pl-8">
+          {lost.onScreen && (
+            <div className="flex min-w-0 items-center gap-3">
+              <span
+                aria-hidden
+                className="flex h-10 w-16 shrink-0 flex-col justify-center gap-1 rounded-md border border-hairline bg-control px-3 opacity-70"
+              >
+                <span className="h-0.5 rounded-full bg-text-3" />
+                <span className="h-0.5 w-3/4 rounded-full bg-text-3" />
+              </span>
+              <span className="flex min-w-0 flex-col leading-tight">
+                <span className="text-xs text-text-2">
+                  {lost.kept ? "On screen when Hark noticed" : "Last sent"}
+                </span>
+                <span className="truncate text-sm font-semibold" title={lost.onScreen}>
+                  {lost.onScreen}
+                </span>
+              </span>
+            </div>
+          )}
+          {lost.why === "unconfirmed" && (
+            <Button variant="outline" className="ml-auto" onClick={() => retryScreen(lost.screen)}>
+              <RotateCcwIcon />
+              Try again
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   )
 }

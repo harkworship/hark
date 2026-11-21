@@ -152,8 +152,8 @@ function systemDefault(devices: DeviceInfo[]): string | undefined {
   return name && name.toLowerCase() !== "default" ? name : undefined
 }
 
-/** The mic choice. A saved mic that is no longer plugged in shows as not found. */
-function DeviceSelect(props: { id: string; "aria-label"?: string }) {
+/** The mic choice. A saved mic that is no longer plugged in shows as not found. First launch setup uses it too. */
+export function DeviceSelect(props: { id: string; "aria-label"?: string }) {
   const devices = useAudioStore((s) => s.devices)
   const lost = useAudioStore((s) => s.sourceLost)
   const deviceId = useSettingsStore((s) => s.audioDeviceId)
@@ -241,8 +241,8 @@ function bindMeter(el: HTMLDivElement | null) {
   ])
 }
 
-/** The input level as 48 segments, with the zone speech should reach. */
-function MicMeter() {
+/** The input level as 48 segments, with the zone speech should reach. First launch setup uses it too. */
+export function MicMeter() {
   return (
     <div ref={bindMeter} className="flex flex-col gap-2">
       <div className="flex items-center justify-between">

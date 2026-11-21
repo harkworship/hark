@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client"
 
 import "./index.css"
 import App from "./App"
+import { CrashCard } from "@/components/crash-card"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { bibleActions } from "@/hooks/use-bible"
@@ -54,7 +55,9 @@ transcription
     flushSync(() =>
       root.render(
         <StrictMode>
-          <ErrorBoundary>
+          <ErrorBoundary
+            fallback={(error, stack) => <CrashCard error={error} componentStack={stack} />}
+          >
             <TooltipProvider>
               <App />
             </TooltipProvider>

@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react"
+import { EmptyState } from "@/components/ui/empty-state"
 import {
   MonitorPlayIcon,
   ListPlusIcon,
@@ -8,6 +9,7 @@ import {
   RefreshCwIcon,
   DownloadIcon,
   LayersIcon,
+  PresentationIcon,
   PlusIcon,
   FileUpIcon,
   Grid2x2Icon,
@@ -196,13 +198,16 @@ export function PresentationsTab() {
       </div>
 
       {items.length === 0 ? (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-          <LayersIcon className="size-6 text-muted-foreground/50" />
-          <p className="text-xs text-muted-foreground">
-            No presentations yet. Click <span className="text-foreground">New</span> to create one,
-            or <span className="text-foreground">Import</span> a PowerPoint file.
-          </p>
-        </div>
+        <EmptyState
+          icon={PresentationIcon}
+          title="No presentations yet"
+          detail="Make a presentation for announcements or song words, or import a PowerPoint file."
+        >
+          <Button variant="secondary" onClick={() => createAndEdit()}>
+            <PlusIcon />
+            New presentation
+          </Button>
+        </EmptyState>
       ) : view === "list" || view === "tiles" ? (
         <div className="min-h-0 grow basis-12 overflow-y-auto p-2">
           <div className={cn("grid gap-1.5", view === "tiles" ? GRID_COLS.tiles : "grid-cols-1")}>

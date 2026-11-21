@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import { EmptyState } from "@/components/ui/empty-state"
 import {
   ImagePlusIcon,
   FilmIcon,
@@ -20,6 +21,7 @@ import { useScheduleStore, scheduleActions } from "@/stores"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useMediaStore } from "@/stores/media-store"
 import type { MediaItem } from "@/types"
+import { keepFocus } from "@/engine/keymap"
 
 type MediaFilter = "all" | "image" | "video"
 type MediaView = "large" | "medium" | "small" | "tiles" | "list"
@@ -59,6 +61,7 @@ export function MediaTab() {
   const { items, importFiles, importDroppedFiles, present, remove } = useMedia()
   const liveMedia = useBroadcastStore((s) => s.programMedia)
   const [filter, setFilter] = useState<MediaFilter>("all")
+  const allFilter = useRef<HTMLButtonElement>(null)
   const [dragOver, setDragOver] = useState(false)
   const [missing, setMissing] = useState<Set<string>>(new Set())
   const [view, setView] = useState<MediaView>(() => {
@@ -147,6 +150,7 @@ export function MediaTab() {
           {FILTERS.map((f) => (
             <button
               key={f.value}
+              ref={f.value === "all" ? allFilter : undefined}
               aria-pressed={filter === f.value}
               onClick={() => setFilter(f.value)}
               className={cn(
@@ -211,16 +215,34 @@ export function MediaTab() {
       </div>
 
       {items.length === 0 ? (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-          <ImageIcon className="size-6 text-muted-foreground/50" />
-          <p className="text-xs text-muted-foreground">
-            No media yet. Import images or videos to show them live.
-          </p>
-        </div>
+        <EmptyState
+          icon={ImageIcon}
+          title="No media yet"
+          detail="Add images or videos to show them during a service."
+        >
+          <Button variant="secondary" onClick={() => void importFiles()}>
+            <ImagePlusIcon />
+            Add media
+          </Button>
+        </EmptyState>
       ) : shown.length === 0 ? (
-        <p className="p-6 text-center text-xs text-muted-foreground">
-          No {filter === "video" ? "videos" : "images"} in the library yet.
-        </p>
+        <EmptyState
+          icon={filter === "video" ? FilmIcon : ImageIcon}
+          title={filter === "video" ? "No videos yet" : "No images yet"}
+          detail="The library has media of the other kind."
+        >
+          <Button
+            variant="secondary"
+            onClick={() => {
+              // The button goes with the empty state. Focus moves to the All
+              // filter it turns on, so the next Space is not Take.
+              if (allFilter.current) keepFocus(allFilter.current)
+              setFilter("all")
+            }}
+          >
+            Show all media
+          </Button>
+        </EmptyState>
       ) : view === "list" || view === "tiles" ? (
         <div className="min-h-0 grow basis-12 overflow-y-auto p-2">
           <div className={cn("grid gap-1.5", view === "tiles" ? GRID_COLS.tiles : "grid-cols-1")}>

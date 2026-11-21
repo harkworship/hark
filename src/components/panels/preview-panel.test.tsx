@@ -10,6 +10,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { PreviewPanel } from "./preview-panel"
+import { useBroadcastStore } from "@/stores"
 
 // jsdom has no container queries, so this checks the classes that make the
 // header compact. Measured in Chrome, the title and full controls need 210px
@@ -56,6 +57,10 @@ describe("preview header", () => {
   })
 
   it("fits the frame to both the body's width and height", async () => {
+    // The empty state sits in the body when nothing is cued, so cue a verse.
+    useBroadcastStore.setState({
+      preview: { reference: "John 3:16", text: "For God so loved the world", translation: "KJV" },
+    } as never)
     await act(async () => root.render(<PreviewPanel />))
     const body = document.querySelector('[data-slot="preview-panel"]')!.lastElementChild!
     const frame = body.firstElementChild!

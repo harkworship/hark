@@ -151,8 +151,13 @@ interface BroadcastState {
   startCountdown: (countdown: CountdownState) => void
   /** Clear the live countdown (goes to black). */
   stopCountdown: () => void
-  /** Re-push the current program to the output window (after it opens / theme change). */
-  syncProgramToOutput: () => void
+  /**
+   * Re-push the current program to the output window (after it opens / theme
+   * change). With `cut`, the room window replaces its frame at once and
+   * says so (see `LivePayload.cut`). Resolves true once the backend has the
+   * frame, false when nothing was sent.
+   */
+  syncProgramToOutput: (cut?: number) => Promise<boolean>
   /**
    * Consume one click-build step (Page Down/Up) on the live slide. Returns true
    * when a step was consumed; false lets the caller advance the slide instead.
@@ -233,7 +238,8 @@ function pushToOutput(
   foregroundKey: string | null,
   transition: TransitionSpec,
   buildStep: number,
-): void {
+  cut: number | undefined,
+): Promise<boolean> {
   const key = media ? `${media.id}|${media.src}` : null
   const newTake = key !== takenMedia
   const seeked = media?.seekToken !== undefined && media.seekToken !== sentSeek
@@ -249,7 +255,7 @@ function pushToOutput(
   sentSeek = media?.seekToken
   if (media?.seekToken !== staleSeek) staleSeek = undefined
   if (media && (newTake || seeked || restarted)) mediaRev++
-  void invoke("set_live_output", {
+  return invoke("set_live_output", {
     payload: {
       theme,
       verse,
@@ -262,8 +268,12 @@ function pushToOutput(
       foregroundKey,
       transition,
       buildStep,
+      cut,
     },
-  }).catch(() => {})
+  }).then(
+    () => true,
+    () => false,
+  )
 }
 
 /** A cheap, stable signature of a slide background so a shared master bg keeps the same key. */
@@ -350,7 +360,7 @@ function emitDraftToBroadcast(state: BroadcastState): void {
       state.draftTheme,
       globalDefault,
     )
-    pushToOutput(
+    void pushToOutput(
       state.draftTheme,
       state.program,
       state.programMedia,
@@ -360,6 +370,7 @@ function emitDraftToBroadcast(state: BroadcastState): void {
       foregroundKey,
       transition,
       state.programBuildStep,
+      undefined,
     )
   }
 }
@@ -636,10 +647,10 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
     }
     get().syncProgramToOutput()
   },
-  syncProgramToOutput: () => {
+  syncProgramToOutput: (cut) => {
     const s = get()
     const theme = pickThemeForKind(s.themes, s.scriptureThemeId, s.songThemeId, s.programKind)
-    if (!theme) return
+    if (!theme) return Promise.resolve(false)
     const globalDefault = useSettingsStore.getState().defaultTransition
     const { backgroundKey, foregroundKey, transition } = deriveProgramFrame(s, theme, globalDefault)
     set({
@@ -647,7 +658,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programForegroundKey: foregroundKey,
       programTransition: transition,
     })
-    pushToOutput(
+    return pushToOutput(
       theme,
       s.program,
       s.programMedia,
@@ -657,6 +668,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       foregroundKey,
       transition,
       s.programBuildStep,
+      cut,
     )
   },
   stepProgramBuild: (delta) => {

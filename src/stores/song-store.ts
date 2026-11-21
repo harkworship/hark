@@ -11,6 +11,11 @@ interface SongState {
   selectedHymnal: string | null
   /** Current search/browse results. */
   results: SongSummary[]
+  /**
+   * A search or browse has answered. Until then an empty list says nothing
+   * about the library.
+   */
+  listed: boolean
   /** The song the operator has opened for presentation. */
   selectedSong: Song | null
   /** Index into `selectedSong.sections` currently shown live (null = none). */
@@ -38,6 +43,7 @@ export const useSongStore = create<SongState>((set) => ({
   // Default to the bundled SDA Hymnal until the real list loads / the operator chooses.
   selectedHymnal: "sda",
   results: [],
+  listed: false,
   selectedSong: null,
   activeSectionIndex: null,
   familySibling: null,
@@ -45,7 +51,7 @@ export const useSongStore = create<SongState>((set) => ({
 
   setHymnals: (hymnals) => set({ hymnals }),
   setSelectedHymnal: (selectedHymnal) => set({ selectedHymnal }),
-  setResults: (results) => set({ results }),
+  setResults: (results) => set({ results, listed: true }),
   // Opening a different song clears the active-section highlight and the stale
   // sibling (loadSong re-fetches the correct one for the new song).
   setSelectedSong: (selectedSong) =>

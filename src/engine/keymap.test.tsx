@@ -171,6 +171,149 @@ describe("operator keys", () => {
     }
   })
 
+  it("doesn't hand Space to a control a click moves focus to after the tabbed one went alone", () => {
+    const gone = button()
+    tabTo(gone)
+    gone.remove()
+    // The tabbed control went alone, so nothing held the keys and `to` doesn't keep them.
+    const to = button()
+    keepFocus(to)
+    press(to, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("doesn't hand Space on when the tabbed control stays and a clicked one went", () => {
+    const stays = button()
+    tabTo(stays)
+    stays.blur()
+    // A webview that doesn't focus a clicked button: the click leaves tabbedTo on the control that stays.
+    const clicked = button()
+    const to = button()
+    clicked.remove()
+    keepFocus(to)
+    press(to, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("eats one Space or Enter on the page after the tabbed control went with its press", () => {
+    for (const key of [
+      { code: "Space", key: " " },
+      { code: "Enter", key: "Enter" },
+    ]) {
+      take.mockClear()
+      const b = button()
+      tabTo(b)
+      press(b, key)
+      b.remove()
+      const first = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...key })
+      document.body.dispatchEvent(first)
+      expect(take).not.toHaveBeenCalled()
+      expect(first.defaultPrevented).toBe(true)
+      // The next press Takes.
+      press(document.body, key)
+      expect(take).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it("takes on Space when the tabbed control stays after its press and focus drops to the page", () => {
+    const b = button()
+    tabTo(b)
+    press(b, { code: "Space", key: " " })
+    b.blur()
+    press(document.body, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("forgets the control the last press went to when the keymap stops and starts again", () => {
+    const b = button()
+    tabTo(b)
+    press(b, { code: "Space", key: " " })
+    b.remove()
+    stop()
+    stop = startKeymap()
+    press(document.body, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("takes on Space when a click follows the tabbed control going", () => {
+    const b = button()
+    tabTo(b)
+    press(b, { code: "Space", key: " " })
+    b.remove()
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    press(document.body, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps Space on a tabbed control that stays through a click elsewhere", () => {
+    const b = button()
+    tabTo(b)
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    press(b, { code: "Space", key: " " })
+    expect(take).not.toHaveBeenCalled()
+  })
+
+  it("takes on Space from the page when a click took focus off a tabbed control that stays", () => {
+    const b = button()
+    tabTo(b)
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    b.blur()
+    press(document.body, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("takes on Space after a clicked button went, since nobody tabbed to it", () => {
+    const b = button()
+    b.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    b.focus()
+    b.remove()
+    press(document.body, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("takes on Space from a control that isn't the page after the tabbed one went", () => {
+    const b = button()
+    tabTo(b)
+    press(b, { code: "Space", key: " " })
+    b.remove()
+    const div = document.createElement("div")
+    document.body.appendChild(div)
+    press(div, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("doesn't hand Space on when no control is named as the one that went", () => {
+    const gone = button()
+    tabTo(gone)
+    gone.remove()
+    const to = button()
+    keepFocus(to, false)
+    press(to, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("takes on the first Space after a dialog with a tabbed field in it closes", () => {
+    // Tab moves to a field in the finder, Enter there sends the find to Preview
+    // and the finder closes, taking the field with it.
+    const field = document.createElement("input")
+    document.body.appendChild(field)
+    tabTo(field)
+    press(field, { code: "Enter", key: "Enter" })
+    field.remove()
+    press(document.body, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("takes on Space when a tabbed button went after another key, not with its press", () => {
+    const b = button()
+    tabTo(b)
+    press(b, { code: "Space", key: " " })
+    press(b, { key: "a", code: "KeyA" })
+    b.remove()
+    press(document.body, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
   it("takes on Space when a closing dialog puts focus back on the button that opened it", () => {
     const trigger = button()
     trigger.dispatchEvent(new Event("pointerdown", { bubbles: true }))

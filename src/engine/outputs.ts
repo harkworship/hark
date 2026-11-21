@@ -1,7 +1,21 @@
 import { invoke } from "@tauri-apps/api/core"
-import { useBroadcastStore } from "@/stores"
-import { useOutputStore } from "@/stores/output-store"
-import { commands, HIDDEN, type Screen } from "@/lib/screens"
+import { listen } from "@tauri-apps/api/event"
+import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import {
+  roomShowsRetained,
+  SHOWN_AS_ASKED,
+  useOutputStore,
+  type ShownAs,
+} from "@/stores/output-store"
+import {
+  commands,
+  followState,
+  FRAME_APPLIED,
+  HIDDEN,
+  type Display,
+  type Placement,
+  type Screen,
+} from "@/lib/screens"
 import { notify } from "./notify"
 import { on } from "./tauri"
 
@@ -11,13 +25,84 @@ import { on } from "./tauri"
  */
 const changes: Record<Screen, number> = { live: 0, stage: 0 }
 
-function apply(screen: Screen, open: boolean) {
-  useOutputStore.setState(screen === "live" ? { outputOpen: open } : { stageOpen: open })
+/**
+ * Bumped by every hide asked for here and every screen-hidden event, as when
+ * Esc or Alt+F4 hides a screen. A show reply that was asked for before the
+ * latest hide is dropped, so it can't mark a hidden screen open.
+ */
+const hides: Record<Screen, number> = { live: 0, stage: 0 }
+
+/**
+ * Open or closed, and the display a show put it on and how. A closed screen
+ * is on none. Without `on`, an open screen keeps the display it has.
+ */
+function apply(screen: Screen, open: boolean, on?: Display | null, as?: ShownAs) {
+  const s = useOutputStore.getState()
+  const shownOn = {
+    ...s.shownOn,
+    [screen]: open ? (on === undefined ? s.shownOn[screen] : on) : null,
+  }
+  const shownAs = {
+    ...s.shownAs,
+    [screen]: open ? (as ?? s.shownAs[screen]) : SHOWN_AS_ASKED,
+  }
+  useOutputStore.setState(
+    screen === "live"
+      ? { outputOpen: open, shownOn, shownAs }
+      : { stageOpen: open, shownOn, shownAs },
+  )
 }
 
-function setOpen(screen: Screen, open: boolean) {
+function setOpen(screen: Screen, open: boolean, on?: Display | null, as?: ShownAs) {
   changes[screen]++
-  apply(screen, open)
+  apply(screen, open, on, as)
+}
+
+/** How long a show waits for the room window to put up Program. */
+export const APPLY_WAIT_MS = 1000
+
+/**
+ * Numbers each push that must replace the room window's frame at once. It
+ * starts from the clock, so a cut after this window reloads is never one the
+ * room window answered before.
+ */
+let cuts = Date.now()
+
+/**
+ * Before a hidden room window shows, push Program as a cut and wait until the
+ * window says it put that up. The window still holds the frame it had when
+ * it was hidden, and after a reload of this window that can be a verse long
+ * gone from Program, even before this window hears what the backend kept.
+ * False when the push failed or no answer came within `APPLY_WAIT_MS`.
+ */
+async function programFirst(): Promise<boolean> {
+  const cut = ++cuts
+  let done: (applied: boolean) => void = () => {}
+  const applied = new Promise<boolean>((resolve) => (done = resolve))
+  const off = await listen<number>(FRAME_APPLIED, (e) => {
+    if (e.payload === cut) done(true)
+  }).catch(() => null)
+  const timer = setTimeout(() => done(false), APPLY_WAIT_MS)
+  try {
+    return (await useBroadcastStore.getState().syncProgramToOutput(cut)) && (await applied)
+  } finally {
+    clearTimeout(timer)
+    off?.()
+  }
+}
+
+/** The room window wasn't shown, as it might still hold an old frame. */
+function sayStillHidden() {
+  notify.warn("The room screen stays hidden", {
+    id: "room-still-hidden",
+    detail: "The room window didn't confirm it has what is on screen now, so Hark didn't show it.",
+    action: {
+      label: "Retry",
+      run: () => void (isOpen("live") || toggle("live")),
+      // The room's Show control, or Screens when no Program panel is on the desk.
+      focus: ["[data-room-show]", '[data-tour="screens"]'],
+    },
+  })
 }
 
 function isOpen(screen: Screen) {
@@ -26,54 +111,211 @@ function isOpen(screen: Screen) {
 }
 
 /**
- * Record a show or hide reply. If the window changed while the command ran,
- * for example the window manager hid it, the reply is out of date, so ask the
- * backend instead.
+ * Show a screen window on `display` wherever it now is in the list, or on the
+ * display picked for it. The backend refuses a display that is gone or that
+ * two displays match, rather than use whatever now sits at the saved index.
+ * Settings saved before displays were kept have only the index, and use it.
+ * With `confirm`, the backend waits until the window reports its display and
+ * gives that as `on`. Without it, `on` is null and the reply comes at once.
+ * Resolves to where it went, or null when the window stays hidden: a hide
+ * overtook it, or the room window didn't confirm it put up Program.
  */
-function settle(screen: Screen, asked: number, open: boolean) {
-  if (asked === changes[screen]) setOpen(screen, open)
+async function show(screen: Screen, display?: Display, confirm = false): Promise<Placement | null> {
+  // Read before the show: only a room window that is already up shows the
+  // frame the backend kept. A hidden one appears with its old frame, so it
+  // gets Program, empty or not, before it shows.
+  const keepFrame = screen === "live" && roomShowsRetained(useOutputStore.getState())
+  const hidden = screen === "live" && !useOutputStore.getState().outputOpen
+  const asked = hides[screen]
+  const ready = !hidden || (await programFirst())
+  if (asked !== hides[screen]) return null
+  if (!ready) {
+    sayStillHidden()
+    return null
+  }
+  const s = useOutputStore.getState()
+  const seen = changes[screen]
+  let placed: Placement | null
+  try {
+    placed = await invoke<Placement | null>(commands[screen].show, {
+      monitorIndex: screen === "live" ? s.monitorIndex : s.stageMonitorIndex,
+      display: display ?? (screen === "live" ? s.monitor : s.stageMonitor),
+      confirm,
+    })
+  } catch (e) {
+    if (asked !== hides[screen]) return null
+    throw e
+  }
+  if (asked !== hides[screen] || placed?.hidden) return null
+  // A room window that was already up gets Program again. Not while Program
+  // is empty and the room has a frame from before a reload: moving the
+  // window must not blank it. Black or a Take clears that frame.
+  const b = useBroadcastStore.getState()
+  if (screen === "live" && !hidden && (isOnAir(b) || !keepFrame)) void b.syncProgramToOutput()
+  // The window changed while the command ran (the window manager hid it, say),
+  // so the reply is out of date. Ask the backend instead.
+  if (seen !== changes[screen]) refreshScreen(screen)
+  else {
+    setOpen(screen, true, placed?.display ?? null, {
+      chosen: placed?.chosen ?? true,
+      unconfirmed: false,
+    })
+  }
+  return placed ?? null
+}
+/**
+ * Hide a screen window. If the window changed while the command ran, for
+ * example the window manager showed it again, the reply is out of date, so
+ * ask the backend instead.
+ */
+async function hide(screen: Screen) {
+  hides[screen]++
+  const seen = changes[screen]
+  await invoke(commands[screen].hide)
+  if (seen === changes[screen]) setOpen(screen, false)
   else refreshScreen(screen)
 }
 
-async function show(screen: Screen) {
-  const s = useOutputStore.getState()
-  const asked = changes[screen]
-  await invoke(commands[screen].show, {
-    monitorIndex: screen === "live" ? s.monitorIndex : s.stageMonitorIndex,
-  })
-  // The window pulls state when it loads. Push once more so it is in sync
-  // the moment it appears.
-  if (screen === "live") useBroadcastStore.getState().syncProgramToOutput()
-  settle(screen, asked, true)
-}
-
-async function hide(screen: Screen) {
-  const asked = changes[screen]
-  await invoke(commands[screen].hide)
-  settle(screen, asked, false)
-}
-
+/** Ask the backend about one screen, as `refresh` does for both. */
 function refreshScreen(screen: Screen) {
-  const asked = changes[screen]
+  ask(screen, changes[screen], PENDING_ASKS)
+}
+
+function sameDisplay(a: Display, b: Display): boolean {
+  return (
+    a.name === b.name &&
+    a.position.x === b.position.x &&
+    a.position.y === b.position.y &&
+    a.size.width === b.size.width &&
+    a.size.height === b.size.height
+  )
+}
+
+/**
+ * The screen watch saw the shown display move in the layout, and the window
+ * with it. Tell the backend, so after a reload this window looks for the
+ * display where it is now. The backend takes it only while it still holds
+ * the display this window last heard of, so a newer show wins.
+ */
+function follow(screen: Screen, display: Display) {
+  const from = useOutputStore.getState().shownOn[screen]
+  if (!from || !isOpen(screen) || sameDisplay(from, display)) return
+  apply(screen, true, display)
+  void invoke(commands[screen].follow, { from, to: display }).catch(() => {})
+}
+
+/**
+ * A plain Show whose chosen display isn't connected goes to the primary
+ * display. Say so. The screen watch doesn't keep that display as the choice.
+ */
+function sayFallback(screen: Screen, placed: Placement | null) {
+  if (!placed || placed.chosen) return
+  notify.warn("The chosen display isn't connected", {
+    detail: `The ${screen === "live" ? "room" : "stage"} screen went to ${
+      placed.display?.name ?? "another display"
+    } for now. That display isn't kept as its choice.`,
+  })
+}
+
+/** The parts of a live payload from the backend that say what it shows. */
+interface Frame {
+  backgroundKey?: string
+  foregroundKey?: string | null
+  verse?: { reference?: string } | null
+  media?: { name?: string } | null
+  slide?: unknown
+  countdown?: unknown
+}
+
+/** Whether a live payload from the backend puts anything on the room screen. */
+function hasContent(p: Frame | null): boolean {
+  return !!p && (["verse", "media", "slide", "countdown"] as const).some((k) => p[k] != null)
+}
+
+/** What a live payload shows, said as the on-air pill says it, or null. */
+function titleOf(p: Frame | null): string | null {
+  if (!p || !hasContent(p)) return null
+  if (p.countdown != null) return "Countdown"
+  return p.verse?.reference ?? p.media?.name ?? "A slide"
+}
+
+/** A frame's keys, as Program's keys say them. */
+export function frameKeys(background: string | undefined, foreground: string | null | undefined) {
+  return JSON.stringify([background ?? "__black__", foreground ?? null])
+}
+
+/**
+ * The keys of the frame the backend holds, and whether it is the frame it
+ * kept from before this window loaded. A push the backend took replaces it.
+ * One it refused doesn't, though Program here changed.
+ */
+let held = { keys: frameKeys(undefined, null), kept: true }
+
+export function heldFrame(): Readonly<typeof held> {
+  return held
+}
+
+/** Where the backend last showed a screen window: `Shown` in live_output.rs. */
+interface Shown {
+  /** The display the show sent the window to. */
+  display: Display
+  chosen: boolean
+  /** The show read the window's display back. */
+  checked: boolean
+  /** That read-back is still running. */
+  pending?: boolean
+  /** What the window reported then, or null. */
+  on: Display | null
+}
+
+/** How long to wait before asking again about a read-back still running. */
+export const PENDING_WAIT_MS = 250
+
+/** Asks about a running read-back give up after this many, about 5 s. */
+const PENDING_ASKS = 20
+
+/**
+ * Ask the backend which windows are showing, and for an open one, where it
+ * was last shown. After this window reloads, that is how the screen watch
+ * knows which display to watch, and whether the window was read back there.
+ * A read-back still running is asked about again until it ends, so the
+ * watch hears how it ended.
+ */
+function refresh() {
+  for (const screen of ["live", "stage"] as const) ask(screen, changes[screen], PENDING_ASKS)
+}
+
+function ask(screen: Screen, asked: number, left: number) {
   void invoke<boolean>(commands[screen].isOpen)
-    .then((open) => {
-      if (asked === changes[screen]) apply(screen, open)
+    .then(async (open) => {
+      const shown = open
+        ? await invoke<Shown | null>(commands[screen].shownOn).catch(() => null)
+        : null
+      if (asked !== changes[screen]) return
+      if (!shown) return apply(screen, open)
+      apply(screen, open, shown.display, {
+        chosen: shown.chosen,
+        unconfirmed: shown.checked && !(shown.on && sameDisplay(shown.on, shown.display)),
+      })
+      if (shown.pending && left > 1) {
+        setTimeout(() => ask(screen, asked, left - 1), PENDING_WAIT_MS)
+      }
     })
     .catch(() => {})
 }
 
-/** Ask the backend which windows are showing. */
-function refresh() {
-  refreshScreen("live")
-  refreshScreen("stage")
-}
+/**
+ * The show a Show press started, per screen, until it ends. A room show can
+ * wait up to `APPLY_WAIT_MS` with the screen still closed, so a second press
+ * then must not start another show.
+ */
+const showing: Record<Screen, Promise<void> | null> = { live: null, stage: null }
 
-export const outputs = {
-  show,
-  hide,
-  refresh,
-  toggle: (screen: Screen) =>
-    (isOpen(screen) ? hide(screen) : show(screen)).catch((e: unknown) => {
+function toggle(screen: Screen): Promise<void> {
+  const open = isOpen(screen)
+  if (!open && showing[screen]) return showing[screen]
+  const run = (open ? hide(screen) : show(screen).then((p) => sayFallback(screen, p))).catch(
+    (e: unknown) => {
       notify.error(
         screen === "live" ? "Could not change the output" : "Could not change the stage display",
         {
@@ -81,12 +323,45 @@ export const outputs = {
         },
       )
       refresh()
-    }),
+    },
+  )
+  if (open) return run
+  const pending = run.finally(() => {
+    if (showing[screen] === pending) showing[screen] = null
+  })
+  showing[screen] = pending
+  return pending
+}
+
+export const outputs = {
+  show,
+  hide,
+  refresh,
+  follow,
+  toggle,
 }
 
 export function startOutputEvents(): () => void {
   // Listen first, so a screen hidden while the first refresh is out is heard.
-  const off = on<Screen>(HIDDEN, (screen) => setOpen(screen, false))
+  const off = on<Screen>(HIDDEN, (screen) => {
+    hides[screen]++
+    setOpen(screen, false)
+  })
   refresh()
-  return off
+  // The backend keeps the live frame across a reload of this window, so the
+  // room can show something while Program here is still empty.
+  held = { keys: frameKeys(undefined, null), kept: true }
+  useOutputStore.setState({ retainedKept: true })
+  const unfollow = followState<Frame>("live-output-changed", "get_live_output", (p, changed) => {
+    held = { keys: frameKeys(p?.backgroundKey, p?.foregroundKey), kept: held.kept && !changed }
+    useOutputStore.setState({
+      retainedOnAir: hasContent(p),
+      retainedTitle: titleOf(p),
+      retainedKept: held.kept,
+    })
+  })
+  return () => {
+    off()
+    unfollow()
+  }
 }

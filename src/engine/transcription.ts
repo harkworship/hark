@@ -107,12 +107,71 @@ function quietMeter(): void {
 
 /**
  * The provider is ready, so listening began. The service clock starts here,
- * not on the start's reply, and never for Test mic.
+ * not on the start's reply, and never for Test mic. Not `transcription.ready`,
+ * which also waits for the mic's audio.
  */
-function ready(): void {
+function providerReady(): void {
   readySession = session
   if (!transcription.testOnly()) island.startService()
 }
+
+/** The session the mic has sent audio for, so it is known to work. */
+let micFor = 0
+
+/**
+ * The session whose caller says its startup errors itself, as setup does,
+ * until the session is ready. Its errors aren't also posted to the island,
+ * so each is announced once.
+ */
+let ownedFor: number | null = null
+
+/** Why the last start by a caller that owns its errors did not go through. */
+let refusal: string | null = null
+
+/** Callers of `ready`, each told once the session is ready or fails first. */
+let waiting: Array<{ id: number; answer: (error: string | null) => void }> = []
+
+/** Tell the current session's waiters it connected (null) or why it ended. */
+function answerWaiting(error: string | null): void {
+  const mine = waiting.filter((w) => w.id === session)
+  waiting = waiting.filter((w) => w.id !== session)
+  for (const w of mine) w.answer(error)
+}
+
+const PROVIDER_CLOSED = "The speech provider closed the connection."
+const MIC_FAILED = "Hark can't open the microphone. Check that it's plugged in, or choose another."
+const STOPPED = "Listening was stopped."
+const STOP_UNCONFIRMED = "Hark couldn't stop listening before. Try stopping again, then try again."
+const STARTING = "Hark is already starting. Try again in a moment."
+
+/**
+ * The session is listening: the speech service connected, the mic sent audio,
+ * and the mic hasn't been lost since.
+ */
+function isReady(): boolean {
+  const t = useTranscriptStore.getState()
+  return (
+    t.isTranscribing &&
+    t.connectionStatus === "connected" &&
+    micFor === session &&
+    !useAudioStore.getState().sourceLost
+  )
+}
+
+/**
+ * Tell the waiters once the session is ready. A session for the service,
+ * started from setup or anywhere else, also marks setup done, so setup stops
+ * asking once Hark has really listened. Test mic never does either.
+ */
+function answerIfReady(): void {
+  if (testSession === session || !isReady()) return
+  if (!useSettingsStore.getState().setupDone) useSettingsStore.getState().setSetupDone(true)
+  if (ownedFor === session) ownedFor = null
+  answerWaiting(null)
+}
+
+/** The current session's caller says its startup errors itself. */
+const owned = () => ownedFor === session
 
 /**
  * Rust replies to a start or a stop with its active translation, and sends it
@@ -221,7 +280,32 @@ export const transcription = {
    * Start listening for the service. While Test mic is listening, its
    * session stops and a full one starts.
    */
-  start: (): Promise<StartResult> => begin("service"),
+  start: (o?: { ownErrors?: boolean }): Promise<StartResult> =>
+    begin("service", o?.ownErrors ?? false),
+
+  /**
+   * Why the last `start({ ownErrors: true })` was refused or held, or null.
+   * With `ownErrors`, the caller says it, and the island does not.
+   */
+  refusal: (): string | null => refusal,
+
+  /**
+   * Waits until the running session is ready: the provider said it is
+   * connected (the backend's stt_connected event) and the mic sent audio.
+   * The start command returns before either, so a Deepgram socket or a
+   * Whisper model can still fail afterwards, and so can the mic. Resolves to
+   * null once ready, or to why it failed or ended first.
+   */
+  ready(): Promise<string | null> {
+    if (!useTranscriptStore.getState().isTranscribing) return Promise.resolve(PROVIDER_CLOSED)
+    if (isReady()) return Promise.resolve(null)
+    if (useAudioStore.getState().sourceLost) return Promise.resolve(MIC_FAILED)
+    return new Promise((answer) => waiting.push({ id: session, answer }))
+  },
+
+  /** Whether the running session has the speech service connected but no audio yet. */
+  waitingForMic: (): boolean =>
+    useTranscriptStore.getState().connectionStatus === "connected" && micFor !== session,
 
   /** Start listening for Test mic only. See `testOnly`. */
   startTest: (): Promise<StartResult> => begin("test"),
@@ -265,6 +349,9 @@ async function halt({ all = false, byHand: hand = false }: { all?: boolean; byHa
   // nothing new, so it leaves the flag as the first stop set it.
   if (!transcription.testOnly() && !unconfirmed()) byHand = hand
   // A start still on its way to the backend is refused when it gets there.
+  // Whoever waits on this session being ready hears it was stopped.
+  answerWaiting(STOPPED)
+  ownedFor = null
   const stopping = session++
   const unscoped = all || unscopedOwed
   // Sent first, so a mic check that starts when listening ends reaches the
@@ -321,19 +408,27 @@ function confirmStop(stopped: number, unscoped: boolean): void {
 }
 
 /** Start a session, for the service or for Test mic. See `StartResult`. */
-async function begin(kind: "service" | "test" | "resume"): Promise<StartResult> {
+async function begin(kind: "service" | "test" | "resume", ownErrors = false): Promise<StartResult> {
   const test = kind === "test"
+  refusal = null
   // The backend may still be listening after a failed stop. Try stopping again first.
   if (unconfirmed()) {
     if (test) closeMicTest()
     stopFailed()
+    if (ownErrors) refusal = STOP_UNCONFIRMED
     return "held"
   }
   if (transcription.listening()) {
     // A second click while one start is in flight would race it.
-    if (test || !transcription.testOnly()) return "held"
+    if (test || !transcription.testOnly()) {
+      if (ownErrors) refusal = STARTING
+      return "held"
+    }
     await transcription.stop()
-    if (transcription.listening()) return "held"
+    if (transcription.listening()) {
+      if (ownErrors) refusal = STARTING
+      return "held"
+    }
   }
   // The service takes over from Test mic, which closes and takes its words with it.
   if (kind === "service") closeMicTest()
@@ -341,6 +436,7 @@ async function begin(kind: "service" | "test" | "resume"): Promise<StartResult> 
   const id = ++session
   if (!test) byHand = false
   testSession = test ? id : null
+  ownedFor = ownErrors ? id : null
   if (test) tests.add(id)
   resumedSession = kind === "resume" ? id : null
   if (kind !== "resume") origin = id
@@ -359,6 +455,9 @@ async function begin(kind: "service" | "test" | "resume"): Promise<StartResult> 
       transcript.setConnectionStatus("disconnected")
       if (test) closeMicTest()
     }
+    // A second service start is held while this one waits, so only a stop
+    // can have ended it.
+    if (ownErrors) refusal = id === session ? STOP_UNCONFIRMED : STOPPED
     return "held"
   }
 
@@ -382,6 +481,7 @@ async function begin(kind: "service" | "test" | "resume"): Promise<StartResult> 
       // marked before the start settles, so the mic watch still sees a start
       // that was on its way when the mic changed.
       transcript.setTranscribing(true)
+      answerIfReady()
     }
     settle(id)
   } catch (e) {
@@ -394,9 +494,11 @@ async function begin(kind: "service" | "test" | "resume"): Promise<StartResult> 
     transcript.setConnectionStatus("error")
     if (msg.includes(MISSING_DEEPGRAM_KEY_MARKER)) {
       useUiStore.getState().setKeyPrompt("deepgram")
-    } else {
+    } else if (!ownErrors) {
       notify.error("Could not start transcription", { detail: msg })
     }
+    ownedFor = null
+    refusal = msg
     return "refused"
   }
   return "sent"
@@ -419,7 +521,7 @@ function clock(): string {
  * out, and neither sends stt_connected again.
  */
 function heardWords(): void {
-  ready()
+  providerReady()
   const t = useTranscriptStore.getState()
   if (
     t.isTranscribing &&
@@ -434,8 +536,9 @@ export function startTranscriptionEvents(): () => void {
   const transcript = () => useTranscriptStore.getState()
   return all([
     onSession("stt_connected", () => {
-      ready()
+      providerReady()
       transcript().setConnectionStatus("connected")
+      answerIfReady()
     }),
     onSession("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),
     // The provider ended without a stop from here, so nothing is listening now.
@@ -443,6 +546,9 @@ export function startTranscriptionEvents(): () => void {
     onSession<Ended>("stt_ended", (ended) => {
       const error = ended.error
       const began = readySession === session
+      const said = owned()
+      answerWaiting(error ?? PROVIDER_CLOSED)
+      ownedFor = null
       session++
       quietMeter()
       followTranslation(ended)
@@ -453,9 +559,11 @@ export function startTranscriptionEvents(): () => void {
       t.setPartial("")
       t.setConnectionStatus(error ? "error" : "disconnected")
       endMicProblem()
+      // Setup owns the errors of its own start and says this one itself.
+      if (said) return
       if (began) {
         notify.error("Transcription stopped", {
-          detail: error ?? "The speech provider closed the connection.",
+          detail: error ?? PROVIDER_CLOSED,
         })
       } else {
         notify.error("Could not start transcription", {
@@ -465,7 +573,9 @@ export function startTranscriptionEvents(): () => void {
     }),
     onSession<string>("stt_error", (msg) => {
       transcript().setConnectionStatus("error")
-      notify.error("Transcription error", { detail: msg })
+      // An error before the session is ready means it won't be.
+      answerWaiting(msg)
+      if (!owned()) notify.error("Transcription error", { detail: msg })
     }),
 
     // The Rust fanout watchdog reports when the OS device disappears and comes
@@ -473,6 +583,8 @@ export function startTranscriptionEvents(): () => void {
     // run a mic change replaced says nothing about the mic in use now.
     onSession("audio_source_lost", () => {
       useAudioStore.getState().setSourceLost(true)
+      if (!isReady()) answerWaiting(MIC_FAILED)
+      if (owned()) return
       island.setProblem({
         title: "Hark can't hear the sermon",
         detail: `Check the mic cable or pick another mic. Nothing heard since ${clock()}. Detection is paused.`,
@@ -482,6 +594,7 @@ export function startTranscriptionEvents(): () => void {
     onSession("audio_source_recovered", () => {
       useAudioStore.getState().setSourceLost(false)
       island.fixProblem("Mic is back")
+      answerIfReady()
     }),
 
     // Levels come from two places. Transcription tags them with its session:
@@ -493,6 +606,13 @@ export function startTranscriptionEvents(): () => void {
       if (tagged.session === null ? !transcription.listening() : tagged.session === metered) {
         useAudioStore.getState().setLevel(tagged.data)
       }
+      // Only a level this session's own capture measured says its mic works.
+      // The mic check's levels carry no session. The zero sent with a lost
+      // source follows audio_source_lost, so the lost flag is already set.
+      if (tagged.session !== session || useAudioStore.getState().sourceLost) return
+      if (micFor === session) return
+      micFor = session
+      answerIfReady()
     }),
 
     // A partial from a session that has ended would never be replaced.

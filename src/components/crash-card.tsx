@@ -1,0 +1,179 @@
+import { useState, type ReactNode } from "react"
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  CopyIcon,
+  MicIcon,
+  MonitorIcon,
+  RotateCcwIcon,
+  SaveIcon,
+  TriangleAlertIcon,
+} from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { island, type LostScreen } from "@/engine/island"
+import { crashDetails } from "@/lib/crash"
+import { cn } from "@/lib/utils"
+import { useOutputStore } from "@/stores/output-store"
+import { useTranscriptStore } from "@/stores/transcript-store"
+
+/**
+ * Read once when the card shows. The room screens are separate windows, so a
+ * crash here doesn't change them. What they show isn't said: Program can hold
+ * an item whose send to the room failed.
+ */
+function whatStillRuns() {
+  const lost = island.get().screenLost
+  return {
+    screenOpen: useOutputStore.getState().outputOpen,
+    lost: lost?.screens.find((l) => l.screen === "live") ?? null,
+    listening: useTranscriptStore.getState().isTranscribing,
+  }
+}
+
+/**
+ * Why Hark can't vouch for the room screen, said the way the island said it.
+ * When one of two look-alike displays went, the one left may be the room's.
+ */
+function lostLine({ name, why }: Pick<LostScreen, "name" | "why">): string {
+  const sees = "so Hark can't tell what the room sees."
+  if (why === "unsure") {
+    return `One of the two ${name} displays went before this, and they look the same, ${sees}`
+  }
+  if (why === "unconfirmed") {
+    return `Hark couldn't confirm the room screen was on ${name} before this, ${sees}`
+  }
+  return `${name} was disconnected before this, ${sees}`
+}
+
+/**
+ * What the control window shows when it hits a render error: a calm card with
+ * Reload and the details to send on.
+ */
+export function CrashCard({
+  error,
+  componentStack,
+}: {
+  error: Error
+  componentStack: string | null
+}) {
+  const [still] = useState(whatStillRuns)
+  const [open, setOpen] = useState(false)
+  const [copied, setCopied] = useState<"yes" | "no" | null>(null)
+  const details = crashDetails(error, componentStack)
+
+  const copy = () => {
+    navigator.clipboard.writeText(details).then(
+      () => setCopied("yes"),
+      () => setCopied("no"),
+    )
+  }
+
+  return (
+    <div
+      data-slot="crash"
+      className="fixed inset-0 z-[99999] flex items-center justify-center overflow-y-auto bg-canvas p-6 text-text"
+    >
+      {/* Modal, so Space, Enter and B press Reload here and never reach the
+          operator keys behind it. */}
+      <section
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="crash-title"
+        aria-describedby="crash-summary"
+        className="flex w-[min(620px,100%)] flex-col gap-6 rounded-card border border-card-edge bg-ink p-8 shadow-[0_12px_32px_#00000066]"
+      >
+        <div className="flex items-start gap-4">
+          <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-warning/12">
+            <TriangleAlertIcon aria-hidden className="size-6 text-warning" />
+          </span>
+          <div className="flex flex-col gap-1">
+            <h1 id="crash-title" className="font-display text-3xl leading-tight font-semibold">
+              Hark hit a problem
+            </h1>
+            <p id="crash-summary" className="text-[15px] text-text-2">
+              The control screen stopped. Reload it to carry on.
+            </p>
+          </div>
+        </div>
+
+        <ul className="flex flex-col gap-4 rounded-tile bg-control p-5">
+          {still.screenOpen && (
+            <Fact icon={MonitorIcon} title="Room screens">
+              {still.lost ? `${lostLine(still.lost)} ` : ""}
+              They run separately, so this did not reach them.
+            </Fact>
+          )}
+          <Fact icon={SaveIcon} title="Your work">
+            Your schedule, songs and settings are saved on this computer.
+          </Fact>
+          {still.listening && (
+            <Fact icon={MicIcon} title="Listening">
+              Listening stops when Hark reloads. Press Start listening again after.
+            </Fact>
+          )}
+        </ul>
+
+        <div className="flex flex-col gap-2">
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls="crash-details"
+            onClick={() => setOpen(!open)}
+            className="flex h-9 w-fit cursor-pointer items-center gap-1.5 rounded-sm text-[13px] font-medium text-text-2 outline-none hover:text-text focus-visible:shadow-focus"
+          >
+            <ChevronDownIcon
+              aria-hidden
+              className={cn("size-4 transition-transform", open && "rotate-180")}
+            />
+            {open ? "Hide technical details" : "Show technical details"}
+          </button>
+          {open && (
+            <pre
+              id="crash-details"
+              className="max-h-56 overflow-auto rounded-tile bg-inset p-4 font-mono text-xs whitespace-pre-wrap text-text-2"
+            >
+              {details}
+            </pre>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 border-t border-hairline pt-5">
+          <p className="min-w-56 flex-1 text-[13px] text-text-2">
+            If it happens again, copy details and send them to whoever set up Hark.
+          </p>
+          <span role="status" className="sr-only">
+            {copied === "yes" ? "Details copied" : copied === "no" ? "Couldn't copy details" : ""}
+          </span>
+          <Button variant="outline" onClick={copy}>
+            {copied === "yes" ? <CheckIcon /> : <CopyIcon />}
+            {copied === "yes" ? "Copied" : copied === "no" ? "Couldn't copy" : "Copy details"}
+          </Button>
+          <Button autoFocus onClick={() => location.reload()}>
+            <RotateCcwIcon />
+            Reload Hark
+          </Button>
+        </div>
+      </section>
+    </div>
+  )
+}
+
+function Fact({
+  icon: Icon,
+  title,
+  children,
+}: {
+  icon: typeof MonitorIcon
+  title: string
+  children: ReactNode
+}) {
+  return (
+    <li className="flex items-start gap-3">
+      <Icon aria-hidden className="mt-0.5 size-5 shrink-0 text-text-2" />
+      <div className="flex flex-col gap-0.5">
+        <p className="text-sm font-semibold">{title}</p>
+        <p className="text-[13px] text-text-2">{children}</p>
+      </div>
+    </li>
+  )
+}
