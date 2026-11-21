@@ -113,7 +113,7 @@ const nameKey = (name: string) => name.trim().toLowerCase()
 const nameKeys = (exceptId?: string) =>
   new Set(state.desks.filter((d) => d.id !== exceptId).map((d) => nameKey(d.name)))
 
-/** "Youth night", then "Youth night 2" and so on, cut so the ending fits. */
+/** "New desk", then "New desk 2" and so on, cut so the ending fits. */
 function uniqueName(name: string): string {
   const taken = nameKeys()
   for (let n = 1; ; n++) {
@@ -156,6 +156,8 @@ export const desks = {
         tone: "info",
         title: `${to.name} desk`,
         ms: 2000,
+        // Back is only right while this desk is the one just left.
+        requeue: false,
         action: {
           label: back ? `${from.name} ${back}` : `Back to ${from.name}`,
           run: () => desks.switchTo(from.id),
@@ -180,18 +182,24 @@ export const desks = {
     if (desk) desks.switchTo(desk.id)
   },
 
-  /** Make a desk and go to it. Returns its id. */
-  create(name: string, start: DeskStart): string {
+  /**
+   * Make a desk and go to it. Returns its id, or "taken" when the name is one
+   * another desk has. A blank name becomes "New desk", made unique.
+   */
+  create(name: string, start: DeskStart): { id: string } | "taken" {
+    const clean = cleanName(name)
+    if (clean && nameKeys().has(nameKey(clean))) return "taken"
+
     const pieces =
       start === "copy"
         ? copyLayout(activeDesk(state).pieces)
         : start === "empty"
           ? {}
           : templateLayout(start)
-    const desk: Desk = { id: newId(), name: uniqueName(cleanName(name) || "New desk"), pieces }
+    const desk: Desk = { id: newId(), name: clean || uniqueName("New desk"), pieces }
     set({ desks: [...state.desks, desk] })
     desks.switchTo(desk.id)
-    return desk.id
+    return { id: desk.id }
   },
 
   /** Refuses a blank name and one another desk has, and says which. */

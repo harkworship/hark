@@ -537,6 +537,24 @@ describe("DeskView", () => {
         expect(desks.get().edit!.undo).toHaveLength(0)
       })
 
+      it("ignores a second pointer while a drag is under way", () => {
+        act(() => desks.startEdit())
+        const grip = byLabel("Move Transcript")
+        const other = byLabel("Move Sermon summary")
+        grip.setPointerCapture = () => {}
+        other.setPointerCapture = () => {}
+        const fire = (el: HTMLElement, type: string, clientX: number) =>
+          act(() => void el.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX })))
+        fire(grip, "pointerdown", 0)
+        fire(grip, "pointermove", 1)
+        fire(other, "pointerdown", 0)
+        fire(other, "pointermove", 1)
+        // Esc still reaches the first drag, so it is not left stuck.
+        esc()
+        expect(document.body.textContent).not.toMatch(/Release to place|No room here/)
+        expect(said()).toBe("Transcript went back")
+      })
+
       it("ends the edit at once when nothing changed", () => {
         act(() => desks.startEdit())
         esc()

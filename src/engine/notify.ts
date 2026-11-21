@@ -16,6 +16,8 @@ export interface NotifyOptions {
   ms?: number
   /** Wait behind a message that has a button instead of replacing it. */
   wait?: boolean
+  /** False if the button is only good right now, so it does not come back once replaced. */
+  requeue?: boolean
 }
 
 function post(tone: NoticeTone, title: string, o?: NotifyOptions) {

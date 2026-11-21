@@ -137,6 +137,20 @@ describe("loading desks.json", () => {
     expect(island.get().notice?.title).toBe("Saved desks did not load")
   })
 
+  it("keeps the warning up past the usual 8 seconds", async () => {
+    vi.useFakeTimers()
+    try {
+      disk.set("desks.json", BAD)
+      const { hydrateDesks } = await freshStore()
+      const { island } = await import("@/engine/island")
+      await hydrateDesks()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(island.get().notice?.title).toBe("Saved desks did not load")
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("never writes over a file that does not parse, even after a change", async () => {
     disk.set("desks.json", BAD)
     const { desks, flushDesks, hydrateDesks } = await freshStore()

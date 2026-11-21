@@ -58,6 +58,12 @@ export interface Notice {
    * instead of replacing it. For offers posted together, so neither is lost.
    */
   wait?: boolean
+  /**
+   * False for a button that is only good right now, such as going back a desk.
+   * It then goes for good when a newer notice replaces it. Save and Undo leave
+   * this on, so they come back.
+   */
+  requeue?: boolean
 }
 
 /** A standing problem that stays until it is fixed, such as a lost mic. */
@@ -508,7 +514,7 @@ export const island = {
       // A notice with a button that a newer one replaces comes back, with the
       // time it had left, so its Save or Undo is not lost. It was read out
       // already, so it comes back quiet.
-      if (up?.action && (timedEnds === 0 || timedEnds - Date.now() > 0)) {
+      if (up?.action && up.requeue !== false && (timedEnds === 0 || timedEnds - Date.now() > 0)) {
         waiting.unshift({ ...up, ms: timedEnds === 0 ? 0 : timedEnds - Date.now(), quiet: true })
       }
       clearTimeout(noticeTimer)

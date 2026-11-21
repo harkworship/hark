@@ -87,6 +87,21 @@ describe("NewDeskDialog", () => {
     expect(desks.get().desks).toHaveLength(4)
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
+
+  it("stays open and says so when another desk has the name", () => {
+    onOpenChange.mockClear()
+    create(" worship ", "Empty")
+    expect(desks.get().desks).toHaveLength(3)
+    expect(onOpenChange).not.toHaveBeenCalled()
+    const input = document.querySelector<HTMLInputElement>('input[placeholder="Youth night"]')!
+    expect(input.getAttribute("aria-invalid")).toBe("true")
+    const note = document.getElementById(input.getAttribute("aria-describedby")!)!
+    expect(note.textContent).toBe("Another desk has that name.")
+    // Typing again clears it.
+    type(input, "Worship 2")
+    expect(input.getAttribute("aria-invalid")).toBe("false")
+    expect(document.body.textContent).not.toContain("Another desk has that name.")
+  })
 })
 
 describe("desk button dialogs, by keyboard", () => {

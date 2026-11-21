@@ -27,7 +27,7 @@ import {
   shift,
 } from "@/desks/model"
 import { changeEdit } from "@/desks/focus"
-import { setDragCancel } from "@/desks/drag"
+import { isDragging, setDragCancel } from "@/desks/drag"
 import { say } from "@/desks/said"
 import { activeDesk, desks, shownLayout, useDesks } from "@/desks/store"
 import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
@@ -196,7 +196,8 @@ function EditLayer({ layout }: { layout: Layout }) {
 
   function begin(e: React.PointerEvent, id: PieceId, edges?: Edges) {
     const grid = (e.currentTarget as HTMLElement).closest("[data-edit-layer]")
-    if (e.button !== 0 || !grid) return
+    // A second pointer would overwrite the cancel slot of the drag under way.
+    if (e.button !== 0 || !grid || isDragging()) return
     e.preventDefault()
     const start = layout[id]!
     const box = grid.getBoundingClientRect()

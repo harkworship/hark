@@ -286,6 +286,9 @@ describe("Island", () => {
       expect(page().textContent).toContain("Still on room screen")
       expect(page().textContent).not.toContain("Off air")
       expect(page().querySelector(".bg-live")).toBeNull()
+      // The hint is in the pill's accessible name, and names the Program button.
+      const pill = page().querySelector<HTMLElement>('[role="group"][aria-label^="Still on room"]')!
+      expect(pill.getAttribute("aria-label")).toContain("Press Black in Program to clear it")
       act(() => useBroadcastStore.setState({ program: verse("Psalm 23:1") }))
       expect(page().textContent).toContain("On airPsalm 23:1")
     } finally {

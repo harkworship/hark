@@ -17,3 +17,8 @@ export function cancelDrag(): boolean {
   fn()
   return true
 }
+
+/** Whether a drag is in progress. A second pointer must not start another. */
+export function isDragging(): boolean {
+  return cancel !== null
+}

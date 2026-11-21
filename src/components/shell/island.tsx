@@ -126,11 +126,13 @@ function IslandBody() {
             // Under a dialog the open card hides. Its time is paused there, and
             // the dialog shows the notices itself.
             "absolute top-0 left-1/2 -z-10 flex h-full w-full min-w-full -translate-x-1/2 flex-col rounded-[26px] border border-card-edge bg-ink shadow-[0_8px_24px_#0000004d] modal-open:invisible",
-            // The open card stops short of the top bar's buttons. With their
-            // labels hidden, below 1536 px, they take 184 px plus the 16 px gutter.
-            // It also stops short of the window's foot, and what is under the
-            // status row scrolls.
-            "data-open:h-auto data-open:max-h-[calc(100dvh-12px)] data-open:w-[min(640px,calc(100vw-416px))] data-open:rounded-3xl",
+            // The open card stops short of the top bar's side columns. Below
+            // 1200 px each column is 208 px wide after the 16 px gutter, and the
+            // desk button can fill the left one, so the card, centred, is 100vw
+            // minus twice (16 + 208 + 8) wide, keeping 8 px clear of it. At the
+            // 1024 px minimum this is 560 px. The card also stops short of the
+            // window's foot, and what is under the status row scrolls.
+            "data-open:h-auto data-open:max-h-[calc(100dvh-12px)] data-open:w-[min(640px,calc(100vw-464px))] data-open:rounded-3xl",
             "data-heard:border-hear data-heard:shadow-hear",
           )}
         >
@@ -426,7 +428,9 @@ function AirPill() {
   if (air === "off" && retained) {
     return (
       <span
-        title="Hark reloaded, and the room screen kept what was showing. Black clears it."
+        role="group"
+        aria-label="Still on room screen. Hark reloaded, and the room screen kept what was showing. Press Black in Program to clear it, or take something from Preview."
+        title="Hark reloaded, and the room screen kept what was showing. Press Black in Program to clear it, or take something from Preview."
         className="flex h-9 items-center gap-2 rounded-full border-2 border-warning px-3.5 text-sm font-semibold whitespace-nowrap"
       >
         <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />

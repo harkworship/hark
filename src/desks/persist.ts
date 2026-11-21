@@ -136,7 +136,8 @@ function readSaved(raw: unknown): Saved | null {
 
 function warn(title: string, detail: string) {
   warnedAbout = host.get().desks
-  island.notify({ id: FILE_NOTICE, tone: "warn", title, detail })
+  // Nothing retries after the usual 8 s, so it stays until a save or load works.
+  island.notify({ id: FILE_NOTICE, tone: "warn", title, detail, ms: 0 })
 }
 
 /** How many times a set dropped for a higher number is sent again. */
@@ -194,13 +195,13 @@ export function scheduleSave() {
   saveTimer = undefined
   // Read the file again now, before anything can be written to it.
   if (unread) {
-    pendingSave = pendingSave.then(persist)
+    pendingSave = pendingSave.then(() => persist(false))
     return
   }
   send()
   saveTimer = setTimeout(() => {
     saveTimer = undefined
-    pendingSave = pendingSave.then(persist)
+    pendingSave = pendingSave.then(() => persist(false))
   }, SAVE_DEBOUNCE_MS)
 }
 
@@ -221,7 +222,7 @@ export async function flushDesks(): Promise<FlushResult> {
   do {
     clearTimeout(saveTimer)
     saveTimer = undefined
-    pendingSave = pendingSave.then(persist)
+    pendingSave = pendingSave.then(() => persist(false))
     if (!(await pendingSave)) return "failed"
   } while (saveTimer !== undefined || !isShown(written))
   return reloads === loads ? "saved" : "reloaded"
@@ -308,8 +309,6 @@ async function reread(): Promise<boolean> {
 /** A failed save is tried once more after this long. */
 const RETRY_MS = 5000
 let retryTimer: ReturnType<typeof setTimeout> | undefined
-/** The save now running is the retry, so its failure does not schedule another. */
-let retrying = false
 
 /**
  * Try the failed save once more, since the cause (a busy disk, a file held
@@ -320,15 +319,15 @@ function retryOnce() {
   clearTimeout(retryTimer)
   retryTimer = setTimeout(() => {
     retryTimer = undefined
-    retrying = true
-    pendingSave = pendingSave.then(persist)
+    pendingSave = pendingSave.then(() => persist(true))
   }, RETRY_MS)
 }
 
-/** Write what is on screen. Returns false when the save failed. */
-async function persist(): Promise<boolean> {
-  const wasRetry = retrying
-  retrying = false
+/**
+ * Write what is on screen. Returns false when the save failed. A retry's
+ * failure does not schedule another retry.
+ */
+async function persist(wasRetry: boolean): Promise<boolean> {
   if (isShown(written)) return true
   try {
     if (unread && (await reread())) return true

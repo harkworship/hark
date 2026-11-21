@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useId, useRef, useState } from "react"
 import { RadioGroup as RadioGroupPrimitive } from "radix-ui"
 import {
   CheckIcon,
@@ -163,6 +163,8 @@ function NewDeskForm({ onDone }: { onDone: () => void }) {
   const count = useDesks((s) => s.desks.length)
   const current = useDesks(activeDesk)
   const [name, setName] = useState("")
+  const [taken, setTaken] = useState(false)
+  const problemId = useId()
   const [start, setStart] = useState<DeskStart>("copy")
   const key = shortcutFor(count)
 
@@ -180,7 +182,11 @@ function NewDeskForm({ onDone }: { onDone: () => void }) {
       onSubmit={(e) => {
         e.preventDefault()
         if (!name.trim()) return
-        desks.create(name, start)
+        // The dialog stays open so the typed name is not lost without a word.
+        if (desks.create(name, start) === "taken") {
+          setTaken(true)
+          return
+        }
         onDone()
       }}
     >
@@ -200,8 +206,18 @@ function NewDeskForm({ onDone }: { onDone: () => void }) {
           maxLength={NAME_MAX}
           value={name}
           placeholder="Youth night"
-          onChange={(e) => setName(e.target.value)}
+          aria-invalid={taken}
+          aria-describedby={taken ? problemId : undefined}
+          onChange={(e) => {
+            setName(e.target.value)
+            setTaken(false)
+          }}
         />
+        {taken && (
+          <p id={problemId} role="alert" className="text-xs font-normal text-warning">
+            Another desk has that name.
+          </p>
+        )}
       </label>
       <fieldset className="grid gap-2">
         <legend className="mb-2 text-sm font-semibold">Start from</legend>
