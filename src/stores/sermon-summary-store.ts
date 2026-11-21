@@ -31,6 +31,12 @@ interface SermonSummaryState {
   mine: (Mine | null)[]
   /** Points the operator dropped this session, so a rewrite leaves them out. */
   dropped: string[]
+  /**
+   * Each point's id, lined up with `paragraphs`. It stays with the point
+   * through edits, drops and rewrites, so its slide keeps its id when the
+   * summary is presented again.
+   */
+  ids: string[]
   /** Epoch ms of the last successful refresh; null before the first. */
   lastUpdatedAt: number | null
   /** Final-transcript word count at the last successful refresh. */
@@ -93,12 +99,15 @@ export interface Mine {
   replaced: string | null
 }
 
-/** The points, which of them are the operator's and what they dropped, as one snapshot. */
+/** The points, which of them are the operator's, what they dropped and their ids, as one snapshot. */
 export interface Points {
   paragraphs: string[]
   mine: (Mine | null)[]
   dropped: string[]
+  ids: string[]
 }
+
+const newId = () => crypto.randomUUID()
 
 /** The summary text the model gets back as its prior summary, rebuilt from the points. */
 function joined(paragraphs: string[]): string {
@@ -168,23 +177,31 @@ function sameWording(a: string, b: string): boolean {
  * since it may be a different point. Their points the rewrite left out go
  * back at their old place, in front of whatever is there now, so their words
  * are never lost and no new point is overwritten.
+ *
+ * Their points keep their ids. A point of Hark's keeps the id of the old
+ * point of Hark's with the same words, so a point that only moved keeps its
+ * slide. Words that are new, or that more than one point shares, take a new
+ * id. An id never passes to different words, so a point on air never changes
+ * under the room.
  */
 export function keepMine(rewrite: string[], old: Points): Points {
   const theirs = old.paragraphs.flatMap((text, at) => {
     const mark = old.mine[at]
-    return mark ? [{ text, mark, at }] : []
+    return mark ? [{ text, mark, at, id: old.ids[at]! }] : []
   })
   const isTheirs = (p: string, t: (typeof theirs)[number]) =>
     sameWording(p, t.text) || (t.mark.replaced !== null && sameWording(p, t.mark.replaced))
   const placed = new Set<(typeof theirs)[number]>()
   const paragraphs: string[] = []
   const mine: (Mine | null)[] = []
+  const ids: (string | null)[] = []
   for (const p of rewrite) {
     const own = theirs.find((t) => !placed.has(t) && isTheirs(p, t))
     if (own) {
       placed.add(own)
       paragraphs.push(own.text)
       mine.push(own.mark)
+      ids.push(own.id)
     } else if (
       // A second copy of their point, or of the wording it replaced, stays out.
       !theirs.some((t) => isTheirs(p, t)) &&
@@ -192,6 +209,7 @@ export function keepMine(rewrite: string[], old: Points): Points {
     ) {
       paragraphs.push(p)
       mine.push(null)
+      ids.push(null)
     }
   }
   for (const t of theirs) {
@@ -199,8 +217,23 @@ export function keepMine(rewrite: string[], old: Points): Points {
     const at = Math.min(t.at, paragraphs.length)
     paragraphs.splice(at, 0, t.text)
     mine.splice(at, 0, t.mark)
+    ids.splice(at, 0, t.id)
   }
-  return { paragraphs, mine, dropped: old.dropped }
+  const tally = (texts: string[], skip: (Mine | null)[]) => {
+    const n = new Map<string, number>()
+    texts.forEach((t, i) => skip[i] || n.set(t.trim(), (n.get(t.trim()) ?? 0) + 1))
+    return n
+  }
+  const before = tally(old.paragraphs, old.mine)
+  const after = tally(paragraphs, mine)
+  const idOf = new Map<string, string>()
+  old.paragraphs.forEach((t, i) => old.mine[i] || idOf.set(t.trim(), old.ids[i]!))
+  const placedIds = ids.map((id, i) => {
+    if (id !== null) return id
+    const t = paragraphs[i]!.trim()
+    return before.get(t) === 1 && after.get(t) === 1 ? idOf.get(t)! : newId()
+  })
+  return { paragraphs, mine, dropped: old.dropped, ids: placedIds }
 }
 
 /** What the model is told to keep word for word, and to leave out. */
@@ -217,6 +250,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
   paragraphs: [],
   mine: [],
   dropped: [],
+  ids: [],
   lastUpdatedAt: null,
   wordCountAtLastRun: 0,
   errorMessage: null,
@@ -263,6 +297,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       paragraphs: [],
       mine: [],
       dropped: [],
+      ids: [],
       lastUpdatedAt: null,
       wordCountAtLastRun: 0,
       errorMessage: null,
@@ -276,7 +311,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
     if (to > from) set((state) => ({ skipped: [...state.skipped, [from, to] as const] }))
   },
   editPoint: (index, was, text) => {
-    const { paragraphs, mine, dropped } = get()
+    const { paragraphs, mine, dropped, ids } = get()
     const next = text.trim()
     if (paragraphs[index] !== was || !next) return false
     if (next === was) return true
@@ -284,18 +319,24 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       paragraphs: paragraphs.map((p, i) => (i === index ? next : p)),
       mine: mine.map((m, i) => (i === index ? (m ?? { replaced: was }) : m)),
       dropped,
+      ids,
     })
     return true
   },
   addPoint: (text) => {
-    const { paragraphs, mine, dropped } = get()
+    const { paragraphs, mine, dropped, ids } = get()
     const next = text.trim()
     if (!next) return false
-    commit(set, { paragraphs: [...paragraphs, next], mine: [...mine, { replaced: null }], dropped })
+    commit(set, {
+      paragraphs: [...paragraphs, next],
+      mine: [...mine, { replaced: null }],
+      dropped,
+      ids: [...ids, newId()],
+    })
     return true
   },
   dropPoint: (index, was) => {
-    const { paragraphs, mine, dropped } = get()
+    const { paragraphs, mine, dropped, ids } = get()
     if (paragraphs[index] !== was) return false
     // Hark's wording under an edited point stays out too.
     const replaced = mine[index]?.replaced
@@ -303,6 +344,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       paragraphs: paragraphs.filter((_, i) => i !== index),
       mine: mine.filter((_, i) => i !== index),
       dropped: replaced ? [...dropped, was, replaced] : [...dropped, was],
+      ids: ids.filter((_, i) => i !== index),
     })
     return true
   },

@@ -325,6 +325,7 @@ export const sermon = {
     const deck = summaryToPresentation(
       s.presentationId,
       s.paragraphs,
+      s.ids,
       master,
       Date.now(),
       new Date().toLocaleDateString(),
@@ -344,14 +345,22 @@ export const sermon = {
     if (!item) return
     // With this deck on air, cue the slide on air, so Take keeps the place.
     // After Clear the deck is still the live item, but nothing of it is on air.
-    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
+    // A point on air that was dropped is no longer in the deck. It stays on
+    // air, and the cue goes to the point after it, which is what Next airs.
+    const { liveItem, liveSlideIndex, liveGap, liveSlideId } = useScheduleStore.getState()
     const onAir =
       liveItem?.kind === "presentation" &&
       liveItem.presentationId === deck.id &&
-      programShows(useBroadcastStore.getState(), liveItem, liveSlideIndex)
+      programShows(
+        useBroadcastStore.getState(),
+        liveItem,
+        liveSlideIndex,
+        liveGap ? liveSlideId : null,
+      )
+    const cue = liveGap ? liveSlideIndex + 1 : liveSlideIndex
     scheduleActions.selectItem(
       item.id,
-      onAir ? Math.min(liveSlideIndex, deck.slides.length - 1) : 0,
+      onAir ? Math.max(0, Math.min(cue, deck.slides.length - 1)) : 0,
     )
     useScheduleStore.getState().flashItem(item.id)
   },
@@ -591,6 +600,7 @@ function beginSermon() {
     e.points = {
       paragraphs: s.paragraphs,
       mine: s.mine,
+      ids: s.ids,
       dropped: s.dropped,
       revision: s.revision,
       wordCount: s.wordCountAtLastRun,

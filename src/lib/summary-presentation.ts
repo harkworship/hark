@@ -5,7 +5,9 @@ import { SLIDE_W, SLIDE_H } from "@/types/presentation"
  * Build the summary deck, one prose slide per paragraph, themed by the
  * operator's presentation master. The id is the caller's stable deck id, so
  * re-presenting updates the same presentation and schedule item instead of
- * adding another.
+ * adding another. `ids` lines up with `paragraphs` and gives each slide the
+ * id its point keeps, so presenting again leaves the live point's slide with
+ * the same id however the points around it changed.
  *
  * This is pure. It imports no stores and never calls `Date.now()`. The caller
  * passes `now` and the `dateLabel`.
@@ -13,6 +15,7 @@ import { SLIDE_W, SLIDE_H } from "@/types/presentation"
 export function summaryToPresentation(
   presentationId: string,
   paragraphs: string[],
+  ids: string[],
   master: SlideMaster,
   now: number,
   dateLabel: string,
@@ -20,11 +23,14 @@ export function summaryToPresentation(
   // Never return an empty deck. An empty summary still presents one blank slide.
   const bodies = paragraphs.length > 0 ? paragraphs : [""]
 
-  const slides: Slide[] = bodies.map((paragraph) => ({
-    id: crypto.randomUUID(),
-    background: structuredClone(master.background),
-    elements: [summarySlideText(paragraph, master.textDefaults)],
-  }))
+  const slides: Slide[] = bodies.map((paragraph, i) => {
+    const id = `${presentationId}-${ids[i] ?? "blank"}`
+    return {
+      id,
+      background: structuredClone(master.background),
+      elements: [summarySlideText(`${id}-text`, paragraph, master.textDefaults)],
+    }
+  })
 
   return {
     id: presentationId,
@@ -44,9 +50,13 @@ export function summaryToPresentation(
  * the same way `makeText` and `addText` apply textDefaults last. The paragraph
  * `text` always wins, so textDefaults can't overwrite the content.
  */
-function summarySlideText(paragraph: string, textDefaults: Partial<TextElement>): TextElement {
+function summarySlideText(
+  id: string,
+  paragraph: string,
+  textDefaults: Partial<TextElement>,
+): TextElement {
   return {
-    id: crypto.randomUUID(),
+    id,
     type: "text",
     x: 160,
     y: 140,

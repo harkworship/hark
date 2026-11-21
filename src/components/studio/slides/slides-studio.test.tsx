@@ -1,0 +1,3160 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn((cmd: string) => Promise.resolve(cmd === "list_system_fonts" ? [] : undefined)),
+  convertFileSrc: (p: string) => p,
+}))
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(() => Promise.resolve(() => {})),
+  emit: vi.fn(() => Promise.resolve()),
+}))
+const { askMock } = vi.hoisted(() => ({ askMock: vi.fn() }))
+vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: askMock, open: vi.fn(), save: vi.fn() }))
+// A disk the tests control: a write can be held back or made to fail.
+const disk = vi.hoisted(() => ({
+  staged: null as unknown,
+  items: null as unknown,
+  writes: 0,
+  hold: null as Promise<void> | null,
+  fail: false,
+}))
+vi.mock("@tauri-apps/plugin-store", () => ({
+  load: vi.fn(() =>
+    Promise.resolve({
+      get: vi.fn(),
+      set: vi.fn(async (key: string, value: unknown) => {
+        if (key === "items") disk.staged = structuredClone(value)
+      }),
+      save: vi.fn(async () => {
+        if (disk.hold) await disk.hold
+        if (disk.fail) throw new Error("disk full")
+        disk.items = disk.staged
+        disk.writes++
+      }),
+    }),
+  ),
+}))
+
+import { island } from "@/engine/island"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import {
+  flushPresentations,
+  hydratePresentations,
+  usePresentationStore,
+} from "@/stores/presentation-store"
+import { useMediaStore } from "@/stores/media-store"
+import type { Presentation, TextElement, TextParagraph } from "@/types/presentation"
+import { effectiveParagraphs } from "@/lib/rich-text"
+import { saveOnClose } from "@/lib/save-on-close"
+import { liveText } from "./actions"
+import { slideLayers } from "@/components/broadcast/slide-layers"
+import { scheduleActions } from "@/stores/schedule-store"
+import { useBroadcastStore } from "@/stores/broadcast-store"
+import { DEFAULT_TRANSITION } from "@/types/transition"
+import { SlidesStudio } from "./slides-studio"
+import { studioUi } from "./studio-ui"
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean
+}
+
+const ps = () => usePresentationStore.getState()
+
+// The stage measures itself; give it a real size so the canvas renders.
+class SizedObserver {
+  private cb: ResizeObserverCallback
+  constructor(cb: ResizeObserverCallback) {
+    this.cb = cb
+  }
+  observe(target: Element) {
+    this.cb(
+      [{ target, contentRect: { width: 1280, height: 720 } } as unknown as ResizeObserverEntry],
+      this as unknown as ResizeObserver,
+    )
+  }
+  unobserve() {}
+  disconnect() {}
+}
+
+beforeAll(async () => {
+  await hydratePresentations()
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  globalThis.ResizeObserver = SizedObserver as unknown as typeof ResizeObserver
+  Element.prototype.scrollIntoView ??= () => {}
+  Element.prototype.scrollBy ??= () => {}
+  Element.prototype.hasPointerCapture ??= () => false
+  Element.prototype.releasePointerCapture ??= () => {}
+  document.queryCommandState ??= () => false
+  document.execCommand ??= () => false
+  window.matchMedia ??= ((q: string) => ({
+    matches: false,
+    media: q,
+    addEventListener() {},
+    removeEventListener() {},
+  })) as unknown as typeof window.matchMedia
+})
+
+let root: Root
+let host: HTMLElement
+
+/** A three slide deck; the first slide holds a text box under a shape. */
+function openDeck() {
+  ps().openNew()
+  ps().addSlide()
+  ps().addSlide()
+  const first = ps().draft!.slides[0].id
+  ps().setActiveSlide(first)
+  ps().addText()
+  ps().addShape("rect")
+  usePresentationStore.setState({ selectedIds: [], past: [], future: [] })
+}
+
+const els = () => {
+  const s = ps()
+  return s.draft!.slides.find((x) => x.id === s.activeSlideId)!.elements
+}
+const shape = () => els().find((e) => e.type === "shape")!
+const order = () => ps().draft!.slides.map((s) => s.id)
+
+beforeEach(() => {
+  Object.assign(disk, { hold: null, fail: false })
+  askMock.mockReset()
+  studioUi.reset()
+  openDeck()
+  host = document.createElement("div")
+  document.body.appendChild(host)
+  root = createRoot(host)
+  act(() =>
+    root.render(
+      <TooltipProvider>
+        <SlidesStudio />
+      </TooltipProvider>,
+    ),
+  )
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  usePresentationStore.setState({ isEditorOpen: false, draft: null })
+})
+
+// A small accessible-name lookup, so the tests find controls the way a screen
+// reader would rather than by class.
+function nameOf(el: Element): string {
+  const label = el.getAttribute("aria-label")
+  if (label) return label
+  const by = el.getAttribute("aria-labelledby")
+  if (by)
+    return by
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ")
+      .trim()
+  return (el.textContent ?? "").replace(/\s+/g, " ").trim()
+}
+
+function roleOf(el: Element): string | null {
+  const role = el.getAttribute("role")
+  if (role) return role
+  if (el.tagName === "BUTTON") return "button"
+  if (el.tagName === "MAIN") return "main"
+  if (el.tagName === "ASIDE") return "complementary"
+  return null
+}
+
+function all(role: string, name: string | RegExp): HTMLElement[] {
+  return [...document.body.querySelectorAll<HTMLElement>("*")].filter((el) => {
+    if (roleOf(el) !== role) return false
+    const n = nameOf(el)
+    return typeof name === "string" ? n === name : name.test(n)
+  })
+}
+
+function get(role: string, name: string | RegExp): HTMLElement {
+  const hits = all(role, name)
+  if (hits.length !== 1) throw new Error(`Found ${hits.length} ${role} named ${String(name)}`)
+  return hits[0]
+}
+
+function key(target: Element, k: string, mods: KeyboardEventInit = {}) {
+  act(() => {
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...mods }),
+    )
+  })
+}
+
+function click(el: HTMLElement, init: MouseEventInit = {}) {
+  act(() => {
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...init }))
+  })
+}
+
+async function frames(n = 2) {
+  for (let i = 0; i < n; i++)
+    await act(() => new Promise<void>((r) => requestAnimationFrame(() => r())))
+}
+
+const studio = () => get("dialog", "Slides studio")
+const canvas = () => get("application", /^Slide canvas/)
+
+function focusCanvas() {
+  const c = canvas()
+  act(() => c.focus())
+  return c
+}
+
+describe("SlidesStudio", () => {
+  it("gives every button in the studio a name", () => {
+    const unnamed = [...studio().querySelectorAll("button")].filter((b) => !nameOf(b))
+    expect(unnamed.map((b) => b.outerHTML.slice(0, 120))).toEqual([])
+  })
+
+  // jsdom has no layout, so these check the classes that keep the 1024 wide
+  // window readable: the stage label and the hint row.
+  describe("narrow stage", () => {
+    it("keeps the slide label whole and gives it a short form", () => {
+      const stage = get("main", "Slide")
+      expect(stage.className).toContain("@container/stage")
+      const label = stage.querySelector("[data-stage-label]")!
+      expect(label.className).toContain("whitespace-nowrap")
+      expect(label.className).not.toContain("truncate")
+      // The label column never shrinks below its text.
+      expect(label.parentElement!.className).toContain("minmax(max-content,1fr)")
+      const [full, short] = label.children
+      expect(full.textContent).toBe("Slide 1 of 3")
+      expect(full.className).toContain("@max-[800px]/stage:sr-only")
+      expect(short.textContent).toBe("1 / 3")
+      expect(short.getAttribute("aria-hidden")).toBe("true")
+      expect(short.className).toContain("hidden")
+      expect(short.className).toContain("@max-[800px]/stage:inline")
+    })
+
+    it("folds the end of the text bar into More, where every folded tool still works", () => {
+      const text = els().find((e) => e.type === "text")!
+      act(() => usePresentationStore.setState({ selectedIds: [text.id] }))
+      const bar = get("toolbar", "Text tools")
+      // Effects, Position and Animate sit in a group that shows only on a
+      // stage 1200px or wider. jsdom lays nothing out, so here it is folded.
+      const folds = bar.querySelector<HTMLElement>("[data-folds]")!
+      expect(folds.className).toContain("hidden")
+      expect(folds.className).toContain("@min-[1200px]/stage:flex")
+      expect([...folds.querySelectorAll("button")].map(nameOf)).toEqual([
+        "Effects",
+        "Position",
+        "Animate",
+      ])
+      // The words on a button hide with the fold, and its name stays.
+      const colour = get("button", "Text colour")
+      expect(colour.querySelector(".hidden")?.textContent).toBe("Colour")
+      // More is on the arrow path: Left from the first tool wraps to it.
+      const font = get("button", /^Font: /)
+      act(() => font.focus())
+      key(font, "ArrowLeft")
+      const more = get("button", "More")
+      expect(document.activeElement).toBe(more)
+      key(more, "Enter")
+      for (const name of ["Effects", "Position", "Animate"]) get("menuitem", name)
+      click(get("menuitem", "Effects"))
+      expect(studioUi.get().panel).toBe("effects")
+    })
+
+    it("keeps Cancel and Apply on a crop bar at 1024 wide with the drawer open", () => {
+      act(() => ps().addImage("photo.png", 1600, 900))
+      click(get("button", "Crop"))
+      const bar = get("toolbar", "Crop tools")
+      // Under 1200px the shapes fold into one menu and Reset shows its icon.
+      const shapes = bar.querySelector<HTMLElement>("[data-crop-shapes]")!
+      expect(shapes.className).toContain("hidden")
+      expect(shapes.className).toContain("@min-[1200px]/stage:flex")
+      const menu = get("button", "Shape: Free")
+      expect(menu.className).toContain("@min-[1200px]/stage:hidden")
+      expect(get("button", "Reset").querySelector(".hidden")?.textContent).toBe("Reset")
+      // Under 760px the size boxes go too. That is the stage at 1024 wide
+      // with the drawer open.
+      const size = bar.querySelector<HTMLElement>("[data-crop-size]")!
+      expect(size.className).toContain("hidden")
+      expect(size.className).toContain("@min-[760px]/stage:flex")
+      // Cancel and Apply never hide, and keep their words.
+      for (const name of ["Cancel", "Apply crop"]) {
+        const b = get("button", name)
+        expect(b.className).toContain("shrink-0")
+        for (let el: HTMLElement | null = b; el && el !== bar; el = el.parentElement)
+          expect(el.className).not.toMatch(/(^|\s)hidden(\s|$)/)
+      }
+      // The menu picks a shape the same way the buttons do.
+      act(() => menu.focus())
+      key(menu, "Enter")
+      click(get("menuitem", /^16:9/))
+      expect(studioUi.get().crop?.ratio).toBe("16:9")
+      expect(nameOf(get("button", "Shape: 16:9"))).toBe("Shape: 16:9")
+      click(get("button", "Apply crop"))
+      expect(studioUi.get().crop).toBeNull()
+    })
+
+    it("keeps each hint on one line and clips the ones that don't fit", () => {
+      const row = studio().querySelector("[data-hint-row]")!
+      // One line high; hints that don't fit wrap below and are clipped whole.
+      expect(row.className).toContain("h-8")
+      expect(row.className).toContain("flex-wrap")
+      expect(row.className).toContain("overflow-hidden")
+      const hints = [...row.children]
+      expect(hints.map((h) => h.textContent)).toEqual([
+        "Shift-clickAdd to selection",
+        "DragSelect several",
+        "Right-clickMore options",
+      ])
+      for (const h of hints) {
+        expect(h.className).toContain("whitespace-nowrap")
+        expect(h.className).toContain("shrink-0")
+        expect(h.className).toContain("h-8")
+      }
+    })
+  })
+
+  describe("canvas keys", () => {
+    it("picks items with Tab, nudges, resizes, rotates and deletes", () => {
+      const c = focusCanvas()
+      const [text, rect] = els()
+
+      key(c, "Tab")
+      expect(ps().selectedIds).toEqual([text.id])
+      key(c, "Tab")
+      expect(ps().selectedIds).toEqual([rect.id])
+      expect(get("toolbar", /shape/i)).toBeTruthy()
+
+      const { x, y, w, h } = shape()
+      key(c, "ArrowRight")
+      expect(shape().x).toBe(x + 1)
+      key(c, "ArrowDown", { shiftKey: true })
+      expect(shape().y).toBe(y + 10)
+
+      key(c, "ArrowRight", { altKey: true })
+      expect(shape().w).toBe(w + 1)
+      key(c, "ArrowDown", { altKey: true, shiftKey: true })
+      expect(shape().h).toBe(h + 10)
+      key(c, "ArrowRight", { altKey: true, shiftKey: true })
+      expect(shape().rotation).toBe(15)
+
+      key(c, "Delete")
+      expect(els().map((e) => e.id)).toEqual([text.id])
+      expect(ps().selectedIds).toEqual([])
+      expect(document.activeElement).toBe(c)
+    })
+
+    it("undoes with Ctrl Z and redoes with Ctrl Shift Z through the canvas", () => {
+      const c = focusCanvas()
+      key(c, "Tab")
+      key(c, "Tab")
+      key(c, "ArrowRight", { altKey: true, shiftKey: true })
+      expect(shape().rotation).toBe(15)
+
+      key(c, "z", { ctrlKey: true })
+      expect(shape().rotation).toBe(0)
+      key(c, "z", { ctrlKey: true, shiftKey: true })
+      expect(shape().rotation).toBe(15)
+    })
+
+    it("stops once on each group and leaves after the last one", () => {
+      // Two groups whose members interleave in the stack: A, B, A, B.
+      ps().addShape("rect")
+      ps().addShape("ellipse")
+      usePresentationStore.setState({ selectedIds: [] })
+      const [t, r1, r2, r3] = els()
+      ps().commitElements((list) =>
+        list.map((e) =>
+          e.id === t.id || e.id === r2.id
+            ? { ...e, groupId: "A" }
+            : e.id === r1.id || e.id === r3.id
+              ? { ...e, groupId: "B" }
+              : e,
+        ),
+      )
+      const c = focusCanvas()
+      key(c, "Tab")
+      expect([...ps().selectedIds].sort()).toEqual([t.id, r2.id].sort())
+      key(c, "Tab")
+      expect([...ps().selectedIds].sort()).toEqual([r1.id, r3.id].sort())
+      const ev = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })
+      act(() => void c.dispatchEvent(ev))
+      expect(ps().selectedIds).toEqual([])
+      expect(ev.defaultPrevented).toBe(false)
+    })
+
+    it("lets Tab leave the canvas past the last item", () => {
+      const c = focusCanvas()
+      key(c, "Tab")
+      key(c, "Tab")
+      const ev = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })
+      act(() => void c.dispatchEvent(ev))
+      expect(ps().selectedIds).toEqual([])
+      // Not prevented, so the browser moves focus on as usual.
+      expect(ev.defaultPrevented).toBe(false)
+    })
+  })
+
+  describe("Esc", () => {
+    it("backs out one step at a time and never closes the studio", () => {
+      // A template on trial goes first.
+      click(get("button", "Try Title on this slide"))
+      expect(get("toolbar", "Template preview")).toBeTruthy()
+      key(focusCanvas(), "Escape")
+      expect(all("toolbar", "Template preview")).toHaveLength(0)
+      expect(els()).toHaveLength(2)
+
+      // Then an open side panel.
+      const c = focusCanvas()
+      key(c, "Tab")
+      key(c, "Tab")
+      click(get("button", "Position"))
+      expect(get("complementary", "Position")).toBeTruthy()
+      key(c, "Escape")
+      expect(all("complementary", "Position")).toHaveLength(0)
+      // The panel's Esc did not also drop the selection.
+      expect(ps().selectedIds).toHaveLength(1)
+
+      // Then the selection, on the canvas.
+      key(c, "Escape")
+      expect(ps().selectedIds).toEqual([])
+
+      // Then the grid goes back to the canvas.
+      click(get("button", "Grid view"))
+      const option = get("option", /^Slide 1,/)
+      act(() => option.focus())
+      key(option, "Escape")
+      expect(all("main", "All slides")).toHaveLength(0)
+      expect(get("main", "Slide")).toBeTruthy()
+
+      // With nothing left, Esc does nothing at all.
+      key(focusCanvas(), "Escape")
+      key(focusCanvas(), "Escape")
+      expect(ps().isEditorOpen).toBe(true)
+      expect(studio()).toBeTruthy()
+    })
+  })
+
+  describe("template preview", () => {
+    const trialShown = () => document.querySelector("[data-template-trial]")
+
+    it("tries a template over the slide, then Go back leaves the slide as it was", async () => {
+      const draft = ps().draft
+      click(get("button", "Try Title on this slide"))
+      expect(trialShown()).not.toBeNull()
+      expect(ps().draft).toBe(draft)
+      expect(get("button", "Use on slide 1")).toBeTruthy()
+
+      const back = get("button", "Go back")
+      act(() => back.focus())
+      click(back)
+      await frames()
+      expect(trialShown()).toBeNull()
+      expect(ps().draft).toBe(draft)
+      expect(all("toolbar", "Template preview")).toHaveLength(0)
+      // Nothing was undone, so there is nothing to redo.
+      expect(get("button", "Redo")).toHaveProperty("disabled", true)
+      // The bar went away under the focus, so focus lands on the canvas.
+      expect(document.activeElement).toBe(canvas())
+    })
+
+    it("keeps the canvas keys off the slide under a trial", () => {
+      // One change first, so Undo would have something to take back.
+      const c = focusCanvas()
+      key(c, "a", { ctrlKey: true })
+      key(c, "ArrowRight")
+      usePresentationStore.setState({ selectedIds: [] })
+      const draft = ps().draft
+      click(get("button", "Try Title on this slide"))
+      act(() => c.focus())
+
+      const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })
+      act(() => void c.dispatchEvent(tab))
+      // Tab picks nothing and leaves the canvas.
+      expect(tab.defaultPrevented).toBe(false)
+      expect(ps().selectedIds).toEqual([])
+      for (const [k, mods] of [
+        ["Delete", {}],
+        ["ArrowRight", {}],
+        ["Enter", {}],
+        ["a", { ctrlKey: true }],
+        ["d", { ctrlKey: true }],
+        ["v", { ctrlKey: true }],
+        ["z", { ctrlKey: true }],
+      ] as const) {
+        key(c, k, mods)
+        expect(ps().selectedIds).toEqual([])
+        expect(ps().draft).toBe(draft)
+        expect(trialShown()).not.toBeNull()
+      }
+
+      // Esc goes back, and the keys reach the slide again.
+      key(c, "Escape")
+      expect(trialShown()).toBeNull()
+      key(c, "Tab")
+      expect(ps().selectedIds).toHaveLength(1)
+    })
+
+    it("Use on slide N keeps the template as one undo step", async () => {
+      const before = els().map((e) => e.id)
+      click(get("button", "Try Title on this slide"))
+      const use = get("button", "Use on slide 1")
+      act(() => use.focus())
+      click(use)
+      await frames()
+      const used = els().map((e) => e.id)
+      expect(used).not.toEqual(before)
+      expect(trialShown()).toBeNull()
+      expect(all("toolbar", "Template preview")).toHaveLength(0)
+      expect(document.activeElement).toBe(canvas())
+
+      key(canvas(), "z", { ctrlKey: true })
+      expect(els().map((e) => e.id)).toEqual(before)
+      key(canvas(), "z", { ctrlKey: true, shiftKey: true })
+      expect(els().map((e) => e.id)).toEqual(used)
+    })
+
+    it("moving to another slide or adding one ends the trial and keeps the slide", () => {
+      const [first, second] = order()
+      const before = els().map((e) => e.id)
+      click(get("button", "Try Title on this slide"))
+      click(get("button", /^Slide 2,/))
+      expect(ps().activeSlideId).toBe(second)
+      expect(trialShown()).toBeNull()
+      expect(all("toolbar", "Template preview")).toHaveLength(0)
+
+      ps().setActiveSlide(first)
+      click(get("button", "Try Title on this slide"))
+      click(get("button", "Add slide"))
+      expect(trialShown()).toBeNull()
+      expect(
+        ps()
+          .draft!.slides.find((x) => x.id === first)!
+          .elements.map((e) => e.id),
+      ).toEqual(before)
+      // Undo takes away the new slide and nothing else.
+      key(focusCanvas(), "z", { ctrlKey: true })
+      expect(order()).toHaveLength(3)
+      expect(els().map((e) => e.id)).toEqual(before)
+      expect(get("button", "Redo")).toHaveProperty("disabled", false)
+    })
+
+    describe("saving", () => {
+      // The deck as the disk holds it, which is what survives a quit.
+      const onDisk = () =>
+        (disk.items as Presentation[] | null)?.find((p) => p.id === ps().draft!.id)
+      const diskSlide = () =>
+        onDisk()!
+          .slides.find((x) => x.id === ps().activeSlideId)!
+          .elements.map((e) => e.id)
+      const saveLabel = () => get("status", /saved|Saving/).textContent
+      const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+      const hold = () => {
+        let release = () => {}
+        disk.hold = new Promise<void>((r) => (release = r))
+        return async () => {
+          disk.hold = null
+          release()
+          await wait(0)
+        }
+      }
+      const nudge = () => {
+        const c = focusCanvas()
+        key(c, "Tab")
+        key(c, "Tab")
+        key(c, "ArrowRight")
+      }
+
+      beforeEach(async () => {
+        ps().saveEditor()
+        await flushPresentations()
+        vi.useFakeTimers()
+      })
+      afterEach(() => vi.useRealTimers())
+
+      it("says saved only once the write is on disk, and writes once per pause", async () => {
+        const writes = disk.writes
+        const c = focusCanvas()
+        key(c, "Tab")
+        key(c, "Tab")
+        for (let i = 0; i < 3; i++) key(c, "ArrowRight")
+        const x = shape().x
+        expect(saveLabel()).toBe("Saving")
+        const release = hold()
+        await wait(700)
+        // The deck went to the disk, but the disk hasn't finished.
+        expect(saveLabel()).toBe("Saving")
+        expect(onDisk()!.slides[0].elements.find((e) => e.type === "shape")?.x).not.toBe(x)
+        await release()
+        expect(saveLabel()).toBe("All changes saved")
+        expect(onDisk()!.slides[0].elements.find((e) => e.type === "shape")?.x).toBe(x)
+        expect(disk.writes).toBe(writes + 1)
+      })
+
+      it("saves a new deck as it opens, and says Saving until it is on disk", async () => {
+        act(() => usePresentationStore.setState({ isEditorOpen: false, draft: null }))
+        const release = hold()
+        act(() => openDeck())
+        const id = ps().draft!.id
+        expect(ps().items.some((p) => p.id === id)).toBe(true)
+        expect(saveLabel()).toBe("Saving")
+        await release()
+        expect(saveLabel()).toBe("All changes saved")
+        expect(onDisk()).toBeDefined()
+      })
+
+      it("says not saved when the write fails", async () => {
+        disk.fail = true
+        nudge()
+        await wait(700)
+        expect(saveLabel()).toBe("Not saved")
+      })
+
+      it("never saves a template on trial and saves once it is used", async () => {
+        const before = els().map((e) => e.id)
+        click(get("button", "Try Title on this slide"))
+        await wait(2000)
+        expect(diskSlide()).toEqual(before)
+        expect(saveLabel()).toBe("Trial not saved")
+
+        click(get("button", "Use on slide 1"))
+        await wait(700)
+        expect(diskSlide()).toEqual(els().map((e) => e.id))
+        expect(diskSlide()).not.toEqual(before)
+        expect(saveLabel()).toBe("All changes saved")
+      })
+
+      it("saves a change made just before the trial", async () => {
+        nudge()
+        const moved = shape().x
+        click(get("button", "Try Title on this slide"))
+        await wait(2000)
+        expect(onDisk()!.slides[0].elements.find((e) => e.type === "shape")?.x).toBe(moved)
+      })
+
+      it("Done waits for the disk before closing", async () => {
+        nudge()
+        const moved = shape().x
+        const release = hold()
+        click(get("button", "Done"))
+        await wait(0)
+        // Still open while the write runs.
+        expect(ps().isEditorOpen).toBe(true)
+        await release()
+        expect(ps().isEditorOpen).toBe(false)
+        expect(
+          (disk.items as Presentation[])[0].slides[0].elements.find((e) => e.type === "shape")?.x,
+        ).toBe(moved)
+      })
+
+      it("Done saves an edit made while its write runs before closing", async () => {
+        nudge()
+        const release = hold()
+        click(get("button", "Done"))
+        await wait(0)
+        act(() => ps().setTitle("Renamed during Done"))
+        await release()
+        expect(ps().isEditorOpen).toBe(false)
+        expect((disk.items as Presentation[])[0].title).toBe("Renamed during Done")
+        expect(askMock).not.toHaveBeenCalled()
+      })
+
+      it("Done saves a name still in its field when the write it waited on lands", async () => {
+        nudge()
+        const release = hold()
+        click(get("button", "Done"))
+        await wait(0)
+        // The name is typed while the write runs, and the field still has focus.
+        click(get("button", /^Name: .*Rename$/))
+        const field = studio().querySelector<HTMLInputElement>('input[aria-label="Name"]')!
+        expect(document.activeElement).toBe(field)
+        field.value = "Typed during Done"
+        await release()
+        expect(ps().isEditorOpen).toBe(false)
+        expect((disk.items as Presentation[])[0].title).toBe("Typed during Done")
+        expect(askMock).not.toHaveBeenCalled()
+      })
+
+      it("Done asks before closing when the write fails, even after a failed autosave", async () => {
+        disk.fail = true
+        nudge()
+        await wait(700)
+        // The autosave failed first. Done must still ask, not close.
+        expect(saveLabel()).toBe("Not saved")
+        askMock.mockResolvedValueOnce(false)
+        click(get("button", "Done"))
+        await wait(0)
+        expect(askMock).toHaveBeenCalledTimes(1)
+        expect(askMock.mock.calls[0][1]).toMatchObject({
+          okLabel: "Close anyway",
+          cancelLabel: "Keep editing",
+        })
+        expect(ps().isEditorOpen).toBe(true)
+        expect(saveLabel()).toBe("Not saved")
+
+        askMock.mockResolvedValueOnce(true)
+        click(get("button", "Done"))
+        await wait(0)
+        expect(ps().isEditorOpen).toBe(false)
+      })
+
+      it("Done closes without asking once the disk works again", async () => {
+        disk.fail = true
+        nudge()
+        await wait(700)
+        disk.fail = false
+        const moved = shape().x
+        click(get("button", "Done"))
+        await wait(0)
+        expect(askMock).not.toHaveBeenCalled()
+        expect(ps().isEditorOpen).toBe(false)
+        expect(
+          (disk.items as Presentation[])[0].slides[0].elements.find((e) => e.type === "shape")?.x,
+        ).toBe(moved)
+      })
+    })
+
+    it("Shift-click adds the template as a new slide instead", () => {
+      click(get("button", "Try Title on this slide"), { shiftKey: true })
+      expect(ps().draft!.slides).toHaveLength(4)
+      expect(all("toolbar", "Template preview")).toHaveLength(0)
+    })
+
+    it("Undo and Redo of a new template slide open a slide that exists", () => {
+      const [first] = order()
+      click(get("button", "Try Title on this slide"), { shiftKey: true })
+      const added = ps().activeSlideId!
+      studioUi.set({ slideSel: [first, added] })
+      key(focusCanvas(), "z", { ctrlKey: true })
+      expect(order()).not.toContain(added)
+      // Back on the slide the template was added from, with its items on the canvas.
+      expect(ps().activeSlideId).toBe(first)
+      expect(canvas().getAttribute("aria-label")).toMatch(/^Slide canvas\. 2 items/)
+      const strip = (n: number) => get("button", new RegExp(`^Slide ${n},`))
+      expect(strip(1).getAttribute("aria-current")).toBe("page")
+      expect(strip(1).tabIndex).toBe(0)
+      expect(studioUi.get().slideSel).toEqual([first])
+
+      key(canvas(), "z", { ctrlKey: true, shiftKey: true })
+      expect(ps().activeSlideId).toBe(added)
+      expect(strip(order().indexOf(added) + 1).getAttribute("aria-current")).toBe("page")
+    })
+  })
+
+  describe("focus", () => {
+    it("lands on the canvas when the studio opens from a button outside it", () => {
+      act(() => usePresentationStore.setState({ isEditorOpen: false, draft: null }))
+      const opener = document.createElement("button")
+      document.body.appendChild(opener)
+      try {
+        act(() => opener.focus())
+        act(() => openDeck())
+        expect(document.activeElement).toBe(canvas())
+        act(() => ps().setSelection([shape().id]))
+        const { x } = shape()
+        key(document.activeElement!, "ArrowRight")
+        expect(shape().x).toBe(x + 1)
+      } finally {
+        opener.remove()
+      }
+    })
+
+    it("lands on the canvas after deleting from the More menu", async () => {
+      const c = focusCanvas()
+      key(c, "Tab")
+      key(c, "Tab")
+      const more = get("button", "More")
+      act(() => more.focus())
+      key(more, "Enter")
+      const del = get("menuitem", /^Delete/)
+      click(del)
+      await frames(3)
+      expect(els()).toHaveLength(1)
+      expect(document.activeElement).toBe(canvas())
+      expect(studio().contains(document.activeElement)).toBe(true)
+    })
+
+    it("lands on the canvas when a side panel closes from its button", async () => {
+      const c = focusCanvas()
+      key(c, "Tab")
+      click(get("button", "Position"))
+      const close = get("button", "Close Position")
+      act(() => close.focus())
+      click(close)
+      await frames()
+      expect(document.activeElement).toBe(canvas())
+    })
+
+    it("Esc in a Position box drops what was typed and closes the panel", async () => {
+      focusCanvas()
+      act(() => ps().setSelection([shape().id]))
+      const { x } = shape()
+      const steps = ps().past.length
+      click(get("button", "Position"))
+      const box = document.querySelector<HTMLInputElement>('input[aria-label="X"]')!
+      act(() => box.focus())
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, "999")
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      key(box, "Escape")
+      expect(box.value).toBe(String(x))
+      await frames(3)
+      expect(all("complementary", "Position")).toHaveLength(0)
+      expect(document.activeElement).toBe(canvas())
+      expect(shape().x).toBe(x)
+      expect(ps().past).toHaveLength(steps)
+      key(canvas(), "ArrowRight")
+      expect(shape().x).toBe(x + 1)
+    })
+  })
+
+  describe("a text edit ends with its box and its focus", () => {
+    const handles = () => document.querySelectorAll("[data-studio-handle]").length
+    const text = () => els().find((e) => e.type === "text")
+    /** Select the text box, open it with Enter and type into it. */
+    function startTyping() {
+      const c = focusCanvas()
+      act(() => ps().setSelection([text()!.id]))
+      key(c, "Enter")
+      const box = get("textbox", "Text box. Esc to finish.")
+      act(() => {
+        box.textContent = "Typed"
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      return box
+    }
+
+    it("Esc in a side panel opened while typing goes back to the text box", async () => {
+      const box = startTyping()
+      const id = text()!.id
+      click(get("button", "Position"))
+      const close = get("button", "Close Position")
+      act(() => close.focus())
+      expect(studioUi.get().editingTextId).toBe(id)
+      key(close, "Escape")
+      await frames(3)
+      expect(all("complementary", "Position")).toHaveLength(0)
+      // Still typing, in the box, so an arrow moves the caret and not the box.
+      expect(document.activeElement).toBe(box)
+      const { x } = text()!
+      key(box, "ArrowRight")
+      expect(text()!.x).toBe(x)
+      // Esc ends the edit: the handles come back and the arrow moves the box.
+      key(box, "Escape")
+      expect(studioUi.get().editingTextId).toBeNull()
+      expect(document.activeElement).toBe(canvas())
+      expect(handles()).toBeGreaterThan(0)
+      key(canvas(), "ArrowRight")
+      expect(text()!.x).toBe(x + 1)
+    })
+
+    it("focus that reaches the canvas while typing ends the edit", () => {
+      startTyping()
+      const id = text()!.id
+      const { x } = text()!
+      click(get("button", "Position"))
+      act(() => document.querySelector<HTMLInputElement>('input[aria-label="X"]')!.focus())
+      const c = focusCanvas()
+      expect(studioUi.get().editingTextId).toBeNull()
+      expect(ps().selectedIds).toEqual([id])
+      expect(handles()).toBeGreaterThan(0)
+      key(c, "ArrowRight")
+      expect(text()!.x).toBe(x + 1)
+    })
+
+    it.each(["Delete", "Hide"])("More > %s while typing ends the edit", async (name) => {
+      startTyping()
+      const more = get("button", "More")
+      act(() => more.focus())
+      expect(studioUi.get().editingTextId).not.toBeNull()
+      key(more, "Enter")
+      click(get("menuitem", new RegExp(`^${name}`)))
+      // The edit ends with the box, before focus moves anywhere.
+      expect(text()?.hidden ?? true).toBe(true)
+      expect(studioUi.get().editingTextId).toBeNull()
+      expect(studioUi.get().inline).toBeNull()
+      await frames(3)
+      // A delete takes the toolbar away, so focus lands on the canvas. A hide
+      // keeps the box selected and its toolbar, so focus stays on More.
+      if (name === "Delete") expect(document.activeElement).toBe(canvas())
+      // The shape takes handles and the arrow moves it.
+      const c = focusCanvas()
+      key(c, "Tab")
+      expect(ps().selectedIds).toEqual([shape().id])
+      expect(handles()).toBeGreaterThan(0)
+      const { x } = shape()
+      key(c, "ArrowRight")
+      expect(shape().x).toBe(x + 1)
+      // The hint row no longer offers typing keys.
+      expect(studio().querySelector("[data-hint-row]")!.textContent).not.toContain("Stop typing")
+    })
+
+    it("keys typed in one box take one undo step", () => {
+      const before = structuredClone(text()!)
+      const box = startTyping()
+      act(() => {
+        box.textContent = "Typed more"
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      expect(ps().past).toHaveLength(1)
+      const undo = get("button", "Undo")
+      act(() => undo.focus())
+      click(undo)
+      expect(text()).toEqual(before)
+    })
+
+    describe("once focus has passed through a side panel", () => {
+      const hints = () => studio().querySelector("[data-hint-row]")!.textContent
+      const editors = () => all("textbox", "Text box. Esc to finish.")
+      /** A real click: the control takes focus, then the click lands. */
+      function press(el: HTMLElement) {
+        act(() => el.focus())
+        click(el)
+      }
+      /** Type in the box, open Position and put focus in its X field. */
+      function typeThenX() {
+        const before = structuredClone(text()!)
+        startTyping()
+        click(get("button", "Position"))
+        act(() => document.querySelector<HTMLInputElement>('input[aria-label="X"]')!.focus())
+        expect(studioUi.get().editingTextId).toBe(before.id)
+        return before
+      }
+
+      it("Undo on the top bar ends the edit, so the box shows the old text", () => {
+        const before = typeThenX()
+        press(get("button", "Undo"))
+        expect(text()).toEqual(before)
+        expect(studioUi.get().editingTextId).toBeNull()
+        expect(editors()).toHaveLength(0)
+        expect(hints()).not.toContain("Stop typing")
+      })
+
+      it("Ctrl Z on a panel button, then Esc, lands on the canvas and keeps the redo", async () => {
+        const before = typeThenX()
+        const close = get("button", "Close Position")
+        act(() => close.focus())
+        key(close, "z", { ctrlKey: true })
+        expect(text()).toEqual(before)
+        expect(studioUi.get().editingTextId).toBeNull()
+        key(close, "Escape")
+        await frames(3)
+        // Not the old box, which would write its typed text back on the next key.
+        expect(editors()).toHaveLength(0)
+        expect(document.activeElement).toBe(canvas())
+        expect(ps().past).toHaveLength(0)
+        expect(ps().future).toHaveLength(1)
+        key(canvas(), "y", { ctrlKey: true })
+        expect(text()).not.toEqual(before)
+        expect(ps().past).toHaveLength(1)
+      })
+
+      it("Elements > Add square ends the edit, and the square takes handles", () => {
+        typeThenX()
+        press(get("button", "Elements"))
+        press(get("button", "Add square"))
+        expect(studioUi.get().editingTextId).toBeNull()
+        const [picked] = ps().selectedIds
+        expect(els().find((e) => e.id === picked)?.type).toBe("shape")
+        expect(handles()).toBeGreaterThan(0)
+        expect(hints()).not.toContain("Stop typing")
+      })
+    })
+
+    it("Ctrl Z on the Position button while typing ends the edit with the old text", () => {
+      const before = structuredClone(text()!)
+      startTyping()
+      const position = get("button", "Position")
+      act(() => position.focus())
+      expect(studioUi.get().editingTextId).toBe(before.id)
+      key(position, "z", { ctrlKey: true })
+      expect(text()).toEqual(before)
+      expect(studioUi.get().editingTextId).toBeNull()
+      expect(all("textbox", "Text box. Esc to finish.")).toHaveLength(0)
+    })
+  })
+
+  describe("preview", () => {
+    // Slide 1 has a click build and a hidden click build, slide 2 is hidden.
+    function buildDeck() {
+      const d = ps().draft!
+      const click = { type: "fade", durationMs: 300, delayMs: 0, trigger: "click" } as const
+      const [first, second, third] = d.slides
+      usePresentationStore.setState({
+        draft: {
+          ...d,
+          slides: [
+            {
+              ...first,
+              elements: first.elements.map((e, n) => ({
+                ...e,
+                animation: click,
+                hidden: n === 0 ? true : undefined,
+              })),
+            },
+            { ...second, hidden: true },
+            third,
+          ],
+        },
+      })
+    }
+    const counter = () => document.querySelector("[role=dialog][aria-label^=Preview] [aria-live]")!
+
+    it("plays builds and slides the way the output does, skipping hidden ones", () => {
+      buildDeck()
+      click(get("button", "Preview"))
+      const preview = get("dialog", /^Preview, slide 1 of 2$/)
+      // The same background and foreground layers the live output draws.
+      expect(preview.querySelector('[data-slide-layer="background"]')).toBeTruthy()
+      expect(preview.querySelector('[data-slide-layer="foreground"]')).toBeTruthy()
+      expect(counter().textContent).toBe("1 of 2 · Build 0 of 1")
+      key(preview, "ArrowRight")
+      expect(counter().textContent).toBe("1 of 2 · Build 1 of 1")
+      expect(get("dialog", /^Preview, slide 1 of 2$/)).toBe(preview)
+      // The hidden build takes no press and the hidden slide is not shown.
+      key(preview, "ArrowRight")
+      expect(get("dialog", /^Preview, slide 2 of 2$/)).toBe(preview)
+      expect(counter().textContent).toBe("2 of 2")
+      expect(get("button", "Next slide").hasAttribute("disabled")).toBe(true)
+      key(preview, "ArrowLeft")
+      expect(counter().textContent).toBe("1 of 2 · Build 0 of 1")
+    })
+
+    it("keeps undo, redo and zoom keys from the deck behind", () => {
+      const c = focusCanvas()
+      key(c, "Tab")
+      key(c, "ArrowRight", { shiftKey: true })
+      key(c, "z", { ctrlKey: true })
+      const before = ps().draft
+      const zoom = studioUi.get().zoom
+      expect(ps().future).toHaveLength(1)
+
+      click(get("button", "Preview"))
+      const preview = get("dialog", /^Preview, slide 1 of 3$/)
+      for (const mods of [{}, { shiftKey: true }]) {
+        key(preview, "z", { ctrlKey: true, ...mods })
+        expect(ps().draft).toBe(before)
+        expect(ps().future).toHaveLength(1)
+      }
+      key(preview, "y", { ctrlKey: true })
+      expect(ps().draft).toBe(before)
+      for (const k of ["=", "-", "0"]) {
+        key(preview, k, { ctrlKey: true })
+        expect(studioUi.get().zoom).toBe(zoom)
+      }
+      // Tab still goes round inside the preview.
+      const close = get("button", "Close preview")
+      act(() => close.focus())
+      key(close, "Tab")
+      expect(preview.contains(document.activeElement)).toBe(true)
+    })
+
+    it("keeps focus inside while open, leaves Space to its buttons and gives focus back", async () => {
+      buildDeck()
+      const open = get("button", "Preview")
+      act(() => open.focus())
+      click(open)
+      await frames()
+      const preview = get("dialog", /^Preview, slide 1 of 2$/)
+      expect(document.activeElement).toBe(preview)
+
+      // Tab past the last button comes round to the first one in the preview.
+      const close = get("button", "Close preview")
+      act(() => close.focus())
+      key(close, "Tab")
+      expect(preview.contains(document.activeElement)).toBe(true)
+      expect(document.activeElement).not.toBe(close)
+      // Focus can't land on the studio behind.
+      act(() => get("button", "Done").focus())
+      expect(preview.contains(document.activeElement)).toBe(true)
+
+      // Space on Close preview is the button's, not a step forward.
+      act(() => close.focus())
+      const space = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })
+      act(() => void close.dispatchEvent(space))
+      expect(space.defaultPrevented).toBe(false)
+      expect(counter().textContent).toBe("1 of 2 · Build 0 of 1")
+      // Space on the preview itself still steps.
+      key(preview, " ")
+      expect(counter().textContent).toBe("1 of 2 · Build 1 of 1")
+
+      click(close)
+      await act(() => new Promise((r) => setTimeout(r, 0)))
+      expect(all("dialog", /^Preview/)).toHaveLength(0)
+      expect(document.activeElement).toBe(open)
+    })
+
+    it("says why nothing shows when every slide is hidden", () => {
+      const d = ps().draft!
+      usePresentationStore.setState({
+        draft: { ...d, slides: d.slides.map((x) => ({ ...x, hidden: true })) },
+      })
+      click(get("button", "Preview"))
+      const preview = get("dialog", "Preview, nothing to show")
+      expect(preview.textContent).toContain("Every slide is hidden, so nothing shows on screen.")
+      expect(preview.querySelector("[data-slide-layer]")).toBeNull()
+      click(get("button", "Close preview"))
+      expect(all("dialog", /^Preview/)).toHaveLength(0)
+    })
+  })
+
+  describe("slide grid", () => {
+    function openGrid() {
+      click(get("button", "Grid view"))
+      const first = get("option", /^Slide 1,/)
+      act(() => first.focus())
+      return first
+    }
+
+    it("puts options straight under the listbox, each with its own menu button", () => {
+      click(get("button", "Grid view"))
+      const list = get("listbox", /^Slides\./)
+      const items = [...list.children]
+      expect(items).toHaveLength(3)
+      for (const li of items) {
+        expect(li.getAttribute("role")).toBe("presentation")
+        const option = li.querySelector('[role="option"]')!
+        expect(option.parentElement).toBe(li)
+        // The menu button sits beside the option, not inside it, and Tab reaches it.
+        const menu = [...li.querySelectorAll("button")].find((b) => nameOf(b) === "Slide options")!
+        expect(option.contains(menu)).toBe(false)
+        expect(menu.tabIndex).toBe(0)
+      }
+    })
+
+    it("marks the active slide when the grid opens, as the strip does", () => {
+      ps().setActiveSlide(order()[1])
+      click(get("button", "Grid view"))
+      const [first, second] = all("option", /./)
+      expect(second.getAttribute("aria-current")).toBe("page")
+      expect(second.getAttribute("aria-selected")).toBe("true")
+      expect(second.className).toContain("ring-chalk")
+      expect(first.getAttribute("aria-current")).toBeNull()
+      expect(first.getAttribute("aria-selected")).toBe("false")
+      expect(first.className).not.toContain("ring-chalk")
+    })
+
+    it("keeps the active slide marked when another tile is selected", () => {
+      ps().setActiveSlide(order()[1])
+      click(get("button", "Grid view"))
+      click(get("option", /^Slide 3,/))
+      const [first, second, third] = all("option", /./)
+      expect(third.getAttribute("aria-selected")).toBe("true")
+      expect(second.getAttribute("aria-selected")).toBe("false")
+      // The selection ring moved, but the slide on the canvas still says so.
+      expect(second.getAttribute("aria-current")).toBe("page")
+      expect(second.querySelector("[data-current-mark]")?.textContent).toBe("On canvas")
+      expect(first.querySelector("[data-current-mark]")).toBeNull()
+      expect(third.querySelector("[data-current-mark]")).toBeNull()
+    })
+
+    it("Esc goes back to the slide being edited, not the selected tile", async () => {
+      const [first, second] = order()
+      const tile = openGrid()
+      key(tile, "ArrowRight")
+      await frames()
+      expect(studioUi.get().slideSel).toEqual([second])
+      const other = get("option", /^Slide 2,/)
+      expect(document.activeElement).toBe(other)
+      key(other, "Escape")
+      await frames()
+      expect(all("main", "All slides")).toHaveLength(0)
+      expect(ps().activeSlideId).toBe(first)
+      expect(document.activeElement).toBe(canvas())
+    })
+
+    it("Enter on a tile opens that slide with focus on the canvas", async () => {
+      const [first, second] = order()
+      ps().setActiveSlide(second)
+      const tile = openGrid()
+      key(tile, "Enter")
+      await frames()
+      expect(all("main", "All slides")).toHaveLength(0)
+      expect(ps().activeSlideId).toBe(first)
+      expect(document.activeElement).toBe(canvas())
+      // The canvas has the keys: Tab picks an item and an arrow moves it.
+      key(document.activeElement!, "Tab")
+      const [id] = ps().selectedIds
+      const x = () => els().find((e) => e.id === id)!.x
+      const before = x()
+      key(document.activeElement!, "ArrowRight")
+      expect(x()).toBe(before + 1)
+    })
+
+    it("Esc before the canvas is measured still lands on the canvas", async () => {
+      const tile = openGrid()
+      // The stage reports its size late, so the page is not there when Esc lands.
+      const late: (() => void)[] = []
+      globalThis.ResizeObserver = class extends SizedObserver {
+        observe(target: Element) {
+          late.push(() => super.observe(target))
+        }
+      } as unknown as typeof ResizeObserver
+      try {
+        key(tile, "Escape")
+        await frames()
+        expect(all("main", "All slides")).toHaveLength(0)
+        expect(all("application", /^Slide canvas/)).toHaveLength(0)
+        act(() => late.forEach((f) => f()))
+      } finally {
+        globalThis.ResizeObserver = SizedObserver as unknown as typeof ResizeObserver
+      }
+      expect(document.activeElement).toBe(canvas())
+      key(document.activeElement!, "Tab")
+      const [id] = ps().selectedIds
+      const x = () => els().find((e) => e.id === id)!.x
+      const before = x()
+      key(document.activeElement!, "ArrowRight")
+      expect(x()).toBe(before + 1)
+    })
+
+    it("moves focus with the arrows and extends with Shift", async () => {
+      const first = openGrid()
+      key(first, "ArrowRight")
+      await frames()
+      expect(nameOf(document.activeElement!)).toMatch(/^Slide 2,/)
+      key(document.activeElement!, "ArrowRight", { shiftKey: true })
+      expect(all("option", /./).map((o) => o.getAttribute("aria-selected"))).toEqual([
+        "false",
+        "true",
+        "true",
+      ])
+    })
+
+    it("reorders with Ctrl and the arrows and says where the slide went", async () => {
+      const ids = order()
+      const first = openGrid()
+      key(first, "ArrowRight", { ctrlKey: true })
+      await frames()
+      expect(order()).toEqual([ids[1], ids[0], ids[2]])
+      expect(get("status", "Moved to position 2")).toBeTruthy()
+      expect(nameOf(document.activeElement!)).toMatch(/^Slide 2,/)
+    })
+  })
+
+  describe("page strip", () => {
+    it("reorders with Alt and the arrows and says where the slide went", () => {
+      const ids = order()
+      const strip = get("button", /^Slide 1,.*Alt and arrows move it\.$/)
+      act(() => strip.focus())
+      key(strip, "ArrowRight", { altKey: true })
+      expect(order()).toEqual([ids[1], ids[0], ids[2]])
+      expect(get("status", "Moved to position 2")).toBeTruthy()
+      key(strip, "ArrowLeft", { altKey: true })
+      expect(order()).toEqual(ids)
+      expect(get("status", "Moved to position 1")).toBeTruthy()
+    })
+
+    it("steps between slides with the arrows", () => {
+      const ids = order()
+      const strip = get("button", /^Slide 1,/)
+      act(() => strip.focus())
+      key(strip, "ArrowRight")
+      expect(ps().activeSlideId).toBe(ids[1])
+    })
+  })
+
+  describe("a font picked for a selection across paragraphs", () => {
+    const text = () => els().find((e) => e.type === "text")!
+    /** Open a box holding two paragraphs, each with its own alignment. */
+    function openTwoParagraphs() {
+      const id = text().id
+      act(() =>
+        ps().updateElement(
+          id,
+          {
+            // jsdom does not inherit font-weight, so the box reads back 400.
+            fontWeight: 400,
+            fontFamily: "Inter",
+            align: "left",
+            paragraphs: [
+              { runs: [{ text: "First" }], align: "center" },
+              { runs: [{ text: "Second" }], align: "right" },
+            ],
+          },
+          false,
+        ),
+      )
+      const c = focusCanvas()
+      act(() => ps().setSelection([id]))
+      key(c, "Enter")
+      return get("textbox", "Text box. Esc to finish.")
+    }
+    function selectText(box: HTMLElement, from: [number, number], to: [number, number]) {
+      const [a, b] = [...box.children].map((d) => d.firstChild!)
+      const nodes = [a, b]
+      const r = document.createRange()
+      r.setStart(nodes[from[0]], from[1])
+      r.setEnd(nodes[to[0]], to[1])
+      act(() => {
+        const s = window.getSelection()!
+        s.removeAllRanges()
+        s.addRange(r)
+        document.dispatchEvent(new Event("selectionchange"))
+      })
+    }
+    function pickFont(font: string) {
+      click(get("button", /^Font: /))
+      click(get("option", font))
+    }
+
+    it("keeps both paragraphs and their alignment when both are selected whole", () => {
+      const box = openTwoParagraphs()
+      selectText(box, [0, 0], [1, 6])
+      pickFont("Georgia")
+      expect(text().paragraphs).toEqual([
+        { runs: [{ text: "First", fontFamily: "Georgia" }], align: "center" },
+        { runs: [{ text: "Second", fontFamily: "Georgia" }], align: "right" },
+      ])
+    })
+
+    it("styles only the selected part of each paragraph", () => {
+      const box = openTwoParagraphs()
+      selectText(box, [0, 2], [1, 3])
+      pickFont("Georgia")
+      expect(text().paragraphs).toEqual([
+        {
+          runs: [{ text: "Fi" }, { text: "rst", fontFamily: "Georgia" }],
+          align: "center",
+        },
+        {
+          runs: [{ text: "Sec", fontFamily: "Georgia" }, { text: "ond" }],
+          align: "right",
+        },
+      ])
+      // The selection still covers what was styled, so a second pick restyles it.
+      const s = window.getSelection()!
+      expect(s.toString()).toBe("rstSec")
+    })
+  })
+
+  describe("styling typed text", () => {
+    const text = () => els().find((e) => e.type === "text")!
+    /** Open a box holding `paragraphs`. Opening it selects all its text. */
+    function openBox(paragraphs: TextParagraph[], fontSize = 48) {
+      const id = text().id
+      act(() =>
+        ps().updateElement(
+          id,
+          { fontWeight: 400, fontFamily: "Inter", color: "#ffffff", fontSize, paragraphs },
+          false,
+        ),
+      )
+      const c = focusCanvas()
+      act(() => ps().setSelection([id]))
+      key(c, "Enter")
+      // A browser says the box's select-all changed the selection; jsdom does not.
+      act(() => void document.dispatchEvent(new Event("selectionchange")))
+      return get("textbox", "Text box. Esc to finish.")
+    }
+    const runs = () => text().paragraphs!.map((p) => p.runs)
+    const sizeInput = () => all("group", "Font size")[0].querySelector("input") as HTMLInputElement
+
+    it("steps the size of a typed selection from the selection's size", () => {
+      openBox([{ runs: [{ text: "Grace" }] }])
+      expect(sizeInput().value).toBe("48")
+      click(get("button", "Bigger font size"))
+      click(get("button", "Bigger font size"))
+      expect(runs()).toEqual([[{ text: "Grace", fontSize: 56 }]])
+      expect(sizeInput().value).toBe("56")
+      click(get("button", "Smaller font size"))
+      expect(runs()).toEqual([[{ text: "Grace", fontSize: 52 }]])
+      expect(sizeInput().value).toBe("52")
+    })
+
+    it("shows the font and colour of a typed selection, not the box's own", () => {
+      openBox([{ runs: [{ text: "Grace", fontFamily: "Georgia", color: "#ff0000" }] }])
+      const dot = () =>
+        get("button", "Text colour").querySelector<HTMLElement>("span[aria-hidden]")!.style
+          .background
+      expect(get("button", /^Font: /).getAttribute("aria-label")).toBe("Font: Georgia")
+      expect(dot()).toBe("rgb(255, 0, 0)")
+      click(get("button", /^Font: /))
+      click(get("option", "Arial"))
+      // The font alone changing is enough for the toolbar to follow.
+      expect(get("button", /^Font: /).getAttribute("aria-label")).toBe("Font: Arial")
+      act(() => void liveText.current!.style("color", "#00ff00"))
+      act(() => void document.dispatchEvent(new Event("selectionchange")))
+      expect(get("button", /^Font: /).getAttribute("aria-label")).toBe("Font: Arial")
+      expect(dot()).toBe("rgb(0, 255, 0)")
+      // Once typing ends, the toolbar shows the box's own again.
+      key(get("textbox", "Text box. Esc to finish."), "Escape")
+      expect(get("button", /^Font: /).getAttribute("aria-label")).toBe("Font: Inter")
+      expect(dot()).toBe("rgb(255, 255, 255)")
+    })
+
+    it("leaves no empty run behind for the caret to type into", () => {
+      const box = openBox([{ runs: [{ text: "Gr", color: "#ff0000" }, { text: "ace" }] }])
+      const red = box.querySelector("span")!.firstChild!
+      const r = document.createRange()
+      r.setStart(red, 0)
+      r.setEnd(box.firstElementChild!.lastChild!, 3)
+      act(() => {
+        const s = window.getSelection()!
+        s.removeAllRanges()
+        s.addRange(r)
+        document.dispatchEvent(new Event("selectionchange"))
+      })
+      click(get("button", "Bigger font size"))
+      expect(box.textContent).toBe("Grace")
+      expect([...box.querySelectorAll("span")].filter((s) => !s.textContent)).toEqual([])
+    })
+
+    it("picks a second font over two paragraphs that already have one", () => {
+      openBox([{ runs: [{ text: "First" }] }, { runs: [{ text: "Second" }] }])
+      for (const font of ["Georgia", "Arial"]) {
+        click(get("button", /^Font: /))
+        click(get("option", font))
+      }
+      expect(runs()).toEqual([
+        [{ text: "First", fontFamily: "Arial" }],
+        [{ text: "Second", fontFamily: "Arial" }],
+      ])
+    })
+
+    it("turns a red word white with the rest, and keeps a bold run bold", () => {
+      openBox([
+        {
+          runs: [
+            { text: "Bold", fontWeight: 700 },
+            { text: " and " },
+            { text: "red", color: "#ff0000" },
+          ],
+        },
+      ])
+      // The colour panel's pick, on release, over the whole box.
+      act(() => void liveText.current!.style("color", "#ffffff"))
+      expect(runs()).toEqual([[{ text: "Bold", fontWeight: 700 }, { text: " and red" }]])
+    })
+
+    /** Paste with `html` and `plain` on the clipboard, as a copy from a web page has. */
+    function paste(box: HTMLElement, plain: string, html = "") {
+      const event = new Event("paste", { bubbles: true, cancelable: true })
+      const data: Record<string, string> = { "text/plain": plain, "text/html": html }
+      Object.defineProperty(event, "clipboardData", {
+        value: { getData: (type: string) => data[type] ?? "", types: Object.keys(data) },
+      })
+      act(() => void box.dispatchEvent(event))
+      return event
+    }
+
+    it("pastes a web page's verse as plain paragraphs in the box's own style", () => {
+      const box = openBox([{ runs: [{ text: "Old" }] }])
+      const event = paste(
+        box,
+        "For God so loved the world,\r\nthat he gave\n\nJohn 3:16",
+        '<div style="font-size:12px;color:#222;font-family:Times"><p>For God so loved the world,' +
+          "<br>that he gave</p><p>John 3:16</p></div>",
+      )
+      expect(event.defaultPrevented).toBe(true)
+      expect(runs()).toEqual([
+        [{ text: "For God so loved the world," }],
+        [{ text: "that he gave" }],
+        [{ text: "" }],
+        [{ text: "John 3:16" }],
+      ])
+      // The caret ends after the pasted text, so typing carries on there.
+      const s = window.getSelection()!
+      expect(s.isCollapsed).toBe(true)
+      expect(s.anchorNode?.textContent).toBe("John 3:16")
+      expect(s.anchorOffset).toBe("John 3:16".length)
+    })
+
+    it("pastes at the caret and splits the paragraph there, keeping its runs", () => {
+      const box = openBox([
+        { runs: [{ text: "Grace " }, { text: "mercy", color: "#00ff00" }], align: "right" },
+      ])
+      const r = document.createRange()
+      r.setStart(box.firstChild!.firstChild!, 6)
+      r.collapse(true)
+      act(() => {
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(r)
+      })
+      paste(box, "and\npeace ")
+      expect(text().paragraphs).toEqual([
+        { runs: [{ text: "Grace and" }], align: "right" },
+        { runs: [{ text: "peace " }, { text: "mercy", color: "#00ff00" }], align: "right" },
+      ])
+    })
+
+    it("airs the pasted, refonted, resized and recoloured text as the Studio shows it", () => {
+      // A browser's computed style inherits the size from the span around a
+      // run; jsdom's does not, so this test gives it that.
+      const own = window.getComputedStyle.bind(window)
+      const inherited = vi.spyOn(window, "getComputedStyle").mockImplementation((elt, pseudo) => {
+        const cs = own(elt, pseudo)
+        if (cs.fontSize || !elt.parentElement) return cs
+        const fontSize = window.getComputedStyle(elt.parentElement).fontSize
+        return new Proxy(cs, {
+          get: (t, k) => (k === "fontSize" ? fontSize : Reflect.get(t, k)),
+        })
+      })
+      const box = openBox([
+        { runs: [{ text: "For God " }, { text: "so", color: "#ff0000" }] },
+        { runs: [{ text: "loved", fontFamily: "Georgia" }] },
+      ])
+      // The caret at the end, then a verse reference pasted from a web page.
+      const end = document.createRange()
+      end.selectNodeContents(box)
+      end.collapse(false)
+      act(() => {
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(end)
+      })
+      paste(box, " the world\nJohn 3:16", '<p style="color:#111;font-size:11px">x</p>')
+      const all = document.createRange()
+      all.selectNodeContents(box)
+      act(() => {
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(all)
+        document.dispatchEvent(new Event("selectionchange"))
+      })
+      click(get("button", /^Font: /))
+      click(get("option", "Arial"))
+      click(get("button", "Bigger font size"))
+      click(get("button", "Bigger font size"))
+      act(() => void liveText.current!.style("color", "#00ff00"))
+
+      // Save, cue the slide from the schedule's deck and take it, as Program does.
+      act(() => ps().saveEditor())
+      const deck = ps().items.find((p) => p.id === ps().draft!.id)!
+      act(() => {
+        scheduleActions.cuePresentation(deck, 0)
+        scheduleActions.commitLive()
+      })
+      const live = useBroadcastStore.getState().programSlide!
+      expect(live.id).toBe(deck.slides[0].id)
+      // Draw it with the output window's own layers.
+      const out = document.createElement("div")
+      document.body.appendChild(out)
+      const outRoot = createRoot(out)
+      act(() => outRoot.render(<>{slideLayers(live, DEFAULT_TRANSITION, 0).foreground}</>))
+      const drawn = [...out.querySelectorAll<HTMLElement>("span")].filter((n) =>
+        n.textContent?.trim(),
+      )
+      expect(drawn.map((n) => n.textContent)).toEqual([
+        "For God so",
+        "loved the world",
+        "John 3:16",
+      ])
+      for (const n of drawn) {
+        expect(n.style.fontFamily).toBe("Arial")
+        expect(n.style.fontSize).toBe("56px")
+        expect(n.style.color).toBe("rgb(0, 255, 0)")
+      }
+      act(() => outRoot.unmount())
+      out.remove()
+      inherited.mockRestore()
+    })
+
+    it("leaves the caret in the new empty paragraph after a paste that ends a line", () => {
+      const box = openBox([{ runs: [{ text: "Amen" }] }])
+      paste(box, "Psalm 23\n")
+      expect(runs()).toEqual([[{ text: "Psalm 23" }], [{ text: "" }]])
+      const s = window.getSelection()!
+      expect(s.anchorNode).toBe(box.lastChild)
+      expect(box.lastChild?.firstChild?.nodeName).toBe("BR")
+    })
+
+    describe("a paste over text across paragraphs", () => {
+      const TWO: TextParagraph[] = [
+        { runs: [{ text: "Grace to you" }] },
+        { runs: [{ text: "and peace" }] },
+      ]
+      /** What the open box shows, one string per paragraph. */
+      const shows = (box: HTMLElement) => [...box.childNodes].map((n) => n.textContent)
+      function selectRange(r: Range) {
+        act(() => {
+          window.getSelection()!.removeAllRanges()
+          window.getSelection()!.addRange(r)
+          document.dispatchEvent(new Event("selectionchange"))
+        })
+      }
+
+      it("puts the text in the box's one paragraph when opening selected both", () => {
+        const box = openBox(TWO)
+        paste(box, "Hope")
+        expect(runs()).toEqual([[{ text: "Hope" }]])
+        expect(shows(box)).toEqual(["Hope"])
+        expect(box.children[0].nodeName).toBe("DIV")
+      })
+
+      it("puts the text in when both paragraphs' text is selected, as Ctrl+A does", () => {
+        const box = openBox(TWO)
+        const r = document.createRange()
+        r.setStart(box.children[0].firstChild!, 0)
+        r.setEnd(box.children[1].firstChild!, "and peace".length)
+        selectRange(r)
+        paste(box, "Hope")
+        expect(runs()).toEqual([[{ text: "Hope" }]])
+        expect(shows(box)).toEqual(["Hope"])
+      })
+
+      it("joins the paragraphs around the text from mid paragraph to mid paragraph", () => {
+        const box = openBox(TWO)
+        const r = document.createRange()
+        r.setStart(box.children[0].firstChild!, "Grace ".length)
+        r.setEnd(box.children[1].firstChild!, "and ".length)
+        selectRange(r)
+        paste(box, "X ")
+        expect(runs()).toEqual([[{ text: "Grace X peace" }]])
+        expect(shows(box)).toEqual(["Grace X peace"])
+        // Lines still split from where the text went.
+        paste(box, "and\n")
+        expect(runs()).toEqual([[{ text: "Grace X and" }], [{ text: "peace" }]])
+        expect(shows(box)).toEqual(["Grace X and", "peace"])
+      })
+
+      it("puts the text in a paragraph after Delete left the box holding a line break", () => {
+        const box = openBox(TWO)
+        // What Chrome leaves after Delete takes all the text.
+        act(() => {
+          box.innerHTML = "<br>"
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        const r = document.createRange()
+        r.setStart(box, 0)
+        selectRange(r)
+        paste(box, "Hope")
+        expect(runs()).toEqual([[{ text: "Hope" }]])
+        expect(box.innerHTML).toBe("<div>Hope</div>")
+      })
+
+      it("puts typed text left straight in the box into the paragraph with the paste", () => {
+        const box = openBox(TWO)
+        act(() => {
+          box.innerHTML = "Amen<br>"
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        const r = document.createRange()
+        r.setStart(box.firstChild!, 4)
+        selectRange(r)
+        paste(box, " and amen")
+        expect(runs()).toEqual([[{ text: "Amen and amen" }]])
+        expect(box.innerHTML).toBe("<div>Amen and amen</div>")
+      })
+
+      it("gives a box the browser emptied a paragraph for the text", () => {
+        const box = openBox(TWO)
+        act(() => {
+          box.replaceChildren()
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        const r = document.createRange()
+        r.setStart(box, 0)
+        selectRange(r)
+        paste(box, "Hope")
+        expect(runs()).toEqual([[{ text: "Hope" }]])
+        expect(box.innerHTML).toBe("<div>Hope</div>")
+      })
+
+      it("keeps lines left straight in the box on either side of a paragraph in order", () => {
+        const box = openBox(TWO)
+        act(() => {
+          box.innerHTML = "Amen<div>and</div>amen"
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        const r = document.createRange()
+        r.setStart(box.lastChild!, 4)
+        selectRange(r)
+        paste(box, "!")
+        expect(runs()).toEqual([[{ text: "Amen" }], [{ text: "and" }], [{ text: "amen!" }]])
+        expect(box.innerHTML).toBe("<div>Amen</div><div>and</div><div>amen!</div>")
+      })
+
+      it("joins paragraphs held as p, as a dropped web page leaves them", () => {
+        const box = openBox(TWO)
+        act(() => {
+          box.innerHTML = "<p>Grace to you</p><p>and peace</p>"
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        const r = document.createRange()
+        r.setStart(box.children[0].firstChild!, "Grace ".length)
+        r.setEnd(box.children[1].firstChild!, "and ".length)
+        selectRange(r)
+        paste(box, "X ")
+        expect(runs()).toEqual([[{ text: "Grace X peace" }]])
+        expect(box.innerHTML).toBe("<p>Grace X peace</p>")
+      })
+    })
+
+    it("keeps the selection when the clipboard holds no text, only a picture", () => {
+      const box = openBox([{ runs: [{ text: "Grace" }] }, { runs: [{ text: "peace" }] }])
+      const event = paste(box, "", '<img src="data:image/png;base64,AAAA">')
+      expect(event.defaultPrevented).toBe(true)
+      expect(runs()).toEqual([[{ text: "Grace" }], [{ text: "peace" }]])
+      expect(box.textContent).toBe("Gracepeace")
+      expect(window.getSelection()!.toString()).toBe("Gracepeace")
+    })
+
+    describe("a drop on the open box", () => {
+      const TWO: TextParagraph[] = [
+        { runs: [{ text: "Grace to you" }] },
+        { runs: [{ text: "and peace" }] },
+      ]
+      const WEB = '<p style="color:#123456;font-size:11px;font-family:Times"><b>Amen</b></p>'
+      /** Drop `plain` and `html` with the text under the pointer at `at`. */
+      function drop(box: HTMLElement, at: [Node, number], plain: string, html = "") {
+        const event = new Event("drop", { bubbles: true, cancelable: true })
+        const data: Record<string, string> = { "text/plain": plain, "text/html": html }
+        Object.defineProperty(event, "dataTransfer", {
+          value: { getData: (type: string) => data[type] ?? "" },
+        })
+        Object.defineProperty(document, "caretPositionFromPoint", {
+          configurable: true,
+          value: () => ({ offsetNode: at[0], offset: at[1] }),
+        })
+        try {
+          act(() => void box.dispatchEvent(event))
+        } finally {
+          delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint
+        }
+        return event
+      }
+
+      it("puts text dragged in from another app where it lands, as plain text", () => {
+        const box = openBox(TWO)
+        const event = drop(box, [box.children[0].firstChild!, 12], " Amen\nSecond line", WEB)
+        expect(event.defaultPrevented).toBe(true)
+        expect(runs()).toEqual([
+          [{ text: "Grace to you Amen" }],
+          [{ text: "Second line" }],
+          [{ text: "and peace" }],
+        ])
+        expect(box.querySelectorAll("span, b, p")).toHaveLength(0)
+        const s = window.getSelection()!
+        expect([s.anchorNode?.textContent, s.anchorOffset]).toEqual(["Second line", 11])
+        // A size with the caret there is the box's, as after a paste.
+        click(get("button", "Bigger font size"))
+        expect(text().fontSize).toBe(52)
+        expect(box.querySelectorAll("span")).toHaveLength(0)
+      })
+
+      it("puts nothing in where the text under the pointer is not the box's", () => {
+        const box = openBox(TWO)
+        const event = drop(box, [document.body, 0], "Amen")
+        expect(event.defaultPrevented).toBe(true)
+        expect(runs()).toEqual([[{ text: "Grace to you" }], [{ text: "and peace" }]])
+        expect(document.body.textContent).not.toContain("Amen")
+      })
+
+      it("leaves a word moved inside the box to the browser's own move", () => {
+        const box = openBox(TWO)
+        act(() => void box.children[0].dispatchEvent(new Event("dragstart", { bubbles: true })))
+        expect(drop(box, [box.children[1].firstChild!, 9], "to").defaultPrevented).toBe(false)
+        act(() => void box.children[0].dispatchEvent(new Event("dragend", { bubbles: true })))
+        expect(drop(box, [box.children[1].firstChild!, 9], "!").defaultPrevented).toBe(true)
+        expect(runs()).toEqual([[{ text: "Grace to you" }], [{ text: "and peace!" }]])
+      })
+
+      it("puts nothing in for a drag that holds no text, only a file", () => {
+        const box = openBox(TWO)
+        const event = drop(box, [box.children[0].firstChild!, 0], "")
+        expect(event.defaultPrevented).toBe(true)
+        expect(runs()).toEqual([[{ text: "Grace to you" }], [{ text: "and peace" }]])
+        expect(box.textContent).toBe("Grace to youand peace")
+      })
+    })
+
+    describe("a caret in a run with its own style", () => {
+      /** A 48 px box with one word at 56 px, Georgia and red. */
+      function caretInWord() {
+        const box = openBox([
+          {
+            runs: [
+              { text: "Grace " },
+              { text: "to", fontSize: 56, fontFamily: "Georgia", color: "#ff0000" },
+              { text: " you" },
+            ],
+          },
+        ])
+        const word = box.querySelector("span")!.firstChild!
+        const r = document.createRange()
+        r.setStart(word, 1)
+        act(() => {
+          window.getSelection()!.removeAllRanges()
+          window.getSelection()!.addRange(r)
+          document.dispatchEvent(new Event("selectionchange"))
+        })
+        return box
+      }
+      /** Type a key in the box, which saves what it shows. */
+      const typed = (box: HTMLElement) =>
+        act(() => void box.dispatchEvent(new Event("input", { bubbles: true })))
+      const styled = (box: HTMLElement, prop: "fontSize" | "fontFamily" | "color") =>
+        [...box.querySelectorAll<HTMLElement>("span")].filter((n) => n.style[prop])
+
+      it("shows and steps the box's size, and the word at the caret follows", () => {
+        const box = caretInWord()
+        expect(sizeInput().value).toBe("48")
+        for (const size of [52, 56]) {
+          click(get("button", "Bigger font size"))
+          expect(text().fontSize).toBe(size)
+          expect(sizeInput().value).toBe(String(size))
+          expect(runs()).toEqual([
+            [
+              { text: "Grace " },
+              { text: "to", fontFamily: "Georgia", color: "#ff0000" },
+              { text: " you" },
+            ],
+          ])
+          expect(styled(box, "fontSize")).toEqual([])
+          typed(box)
+          expect(runs()[0][1]).toEqual({ text: "to", fontFamily: "Georgia", color: "#ff0000" })
+        }
+      })
+
+      it("keeps the caret where it was in a word whose only style was its size", () => {
+        const box = openBox([
+          { runs: [{ text: "Grace " }, { text: "to", fontSize: 56 }, { text: " you" }] },
+        ])
+        const word = box.querySelector("span")!.firstChild!
+        const r = document.createRange()
+        r.setStart(word, 1)
+        act(() => {
+          window.getSelection()!.removeAllRanges()
+          window.getSelection()!.addRange(r)
+          document.dispatchEvent(new Event("selectionchange"))
+        })
+        click(get("button", "Bigger font size"))
+        expect(box.innerHTML).toBe('<div style="">Grace to you</div>')
+        const s = window.getSelection()!
+        expect([s.anchorNode, s.anchorOffset]).toEqual([word, 1])
+        // A second press before the browser reports the moved caret keeps it too.
+        click(get("button", "Bigger font size"))
+        expect([s.anchorNode, s.anchorOffset]).toEqual([word, 1])
+      })
+
+      it("takes no undo step for a Bold that changes nothing after a box-wide size", () => {
+        caretInWord()
+        click(get("button", "Bigger font size"))
+        const steps = ps().past.length
+        click(get("button", "Bold"))
+        expect(ps().past).toHaveLength(steps)
+      })
+
+      it("shows and sets the box's font, and the word at the caret follows", () => {
+        const box = caretInWord()
+        const font = () => get("button", /^Font: /).getAttribute("aria-label")
+        expect(font()).toBe("Font: Inter")
+        click(get("button", /^Font: /))
+        click(get("option", "Arial"))
+        expect(text().fontFamily).toBe("Arial, sans-serif")
+        expect(font()).toBe("Font: Arial")
+        expect(styled(box, "fontFamily")).toEqual([])
+        typed(box)
+        expect(runs()).toEqual([
+          [{ text: "Grace " }, { text: "to", fontSize: 56, color: "#ff0000" }, { text: " you" }],
+        ])
+      })
+
+      it("shows and sets the box's colour, and the word at the caret follows", () => {
+        const box = caretInWord()
+        click(get("button", "Text colour"))
+        const hex = () =>
+          document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!
+        expect(hex().value).toBe("#FFFFFF")
+        act(() => {
+          hex().focus()
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+            hex(),
+            "#00ff00",
+          )
+          hex().dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        key(hex(), "Enter")
+        expect(text().color).toBe("#00ff00")
+        expect(styled(box, "color")).toEqual([])
+        typed(box)
+        expect(runs()).toEqual([
+          [
+            { text: "Grace " },
+            { text: "to", fontSize: 56, fontFamily: "Georgia" },
+            { text: " you" },
+          ],
+        ])
+      })
+    })
+
+    it("opens the colour panel on a typed selection's colour", () => {
+      const box = openBox([{ runs: [{ text: "red", color: "#ff0000" }, { text: " word" }] }])
+      const r = document.createRange()
+      r.selectNodeContents(box.querySelector("span")!)
+      act(() => {
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(r)
+        document.dispatchEvent(new Event("selectionchange"))
+      })
+      click(get("button", "Text colour"))
+      const hex = document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!
+      expect(hex.value).toBe("#FF0000")
+    })
+
+    it("opens the colour panel on the box's colour once a template trial ended the typing", () => {
+      const box = openBox([{ runs: [{ text: "red", color: "#ff0000" }, { text: " word" }] }])
+      const r = document.createRange()
+      r.selectNodeContents(box.querySelector("span")!)
+      act(() => {
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(r)
+        document.dispatchEvent(new Event("selectionchange"))
+      })
+      click(get("button", "Try Title on this slide"))
+      expect(studioUi.get().editingTextId).toBeNull()
+      click(get("button", "Go back"))
+      act(() => ps().setSelection([text().id]))
+      click(get("button", "Text colour"))
+      const hex = document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!
+      expect(hex.value).toBe("#FFFFFF")
+    })
+
+    it("sends a hex typed again after a swatch changed the colour Enter sent", () => {
+      act(() => ps().updateElement(text().id, { color: "#ffffff" }, false))
+      act(() => ps().setSelection([text().id]))
+      click(get("button", "Text colour"))
+      const hex = () => document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!
+      const type = (v: string) =>
+        act(() => {
+          hex().focus()
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(hex(), v)
+          hex().dispatchEvent(new Event("input", { bubbles: true }))
+        })
+      type("#00ff00")
+      key(hex(), "Enter")
+      expect(text().color).toBe("#00ff00")
+      click(all("button", "#000000")[0])
+      expect(text().color).toBe("#000000")
+      type("#00ff00")
+      act(() => hex().blur())
+      expect(text().color).toBe("#00ff00")
+    })
+
+    it("reads a selection that starts at the end of the run before it from the run it holds", () => {
+      const box = openBox([{ runs: [{ text: "Grace " }, { text: "to", color: "#ff0000" }] }])
+      const r = document.createRange()
+      r.setStart(box.querySelector("div")!.firstChild!, 6)
+      r.setEnd(box.querySelector("span")!.firstChild!, 2)
+      act(() => {
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(r)
+        document.dispatchEvent(new Event("selectionchange"))
+      })
+      click(get("button", "Text colour"))
+      const hex = document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!
+      expect(hex.value).toBe("#FF0000")
+    })
+
+    it("colours a typed selection on Enter in the hex field and keeps focus there", () => {
+      const box = openBox([{ runs: [{ text: "Grace to you" }] }])
+      const r = document.createRange()
+      r.setStart(box.querySelector("div")!.firstChild!, 6)
+      r.setEnd(box.querySelector("div")!.firstChild!, 8)
+      act(() => {
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(r)
+        document.dispatchEvent(new Event("selectionchange"))
+      })
+      click(get("button", "Text colour"))
+      const hex = document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!
+      act(() => {
+        hex.focus()
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+          hex,
+          "#0000ff",
+        )
+        hex.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      key(hex, "Enter")
+      expect(document.activeElement).toBe(hex)
+      expect(box.querySelectorAll('span[style*="color"]')).toHaveLength(1)
+      expect(runs()).toEqual([
+        [{ text: "Grace " }, { text: "to", color: "#0000ff" }, { text: " you" }],
+      ])
+    })
+
+    it("lets typing in the box through once the key that brought focus back is done", async () => {
+      const box = openBox([{ runs: [{ text: "Grace to you" }] }])
+      const r = document.createRange()
+      r.setStart(box.querySelector("div")!.firstChild!, 6)
+      r.setEnd(box.querySelector("div")!.firstChild!, 8)
+      act(() => {
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(r)
+        document.dispatchEvent(new Event("selectionchange"))
+      })
+      act(() => get("button", "Bold").focus())
+      click(get("button", "Bold"))
+      expect(document.activeElement).toBe(box)
+      // The Enter that pressed the button lands in the box, now focused.
+      const enter = new InputEvent("beforeinput", {
+        inputType: "insertParagraph",
+        bubbles: true,
+        cancelable: true,
+      })
+      box.dispatchEvent(enter)
+      expect(enter.defaultPrevented).toBe(true)
+      await act(() => new Promise((done) => setTimeout(done, 0)))
+      const typing = new InputEvent("beforeinput", {
+        inputType: "insertText",
+        data: "a",
+        bubbles: true,
+        cancelable: true,
+      })
+      box.dispatchEvent(typing)
+      expect(typing.defaultPrevented).toBe(false)
+    })
+
+    /** Select from `a` to `b`, each a text node and offset. */
+    function selectFrom(a: [Node, number], b: [Node, number] = a) {
+      const r = document.createRange()
+      r.setStart(...a)
+      r.setEnd(...b)
+      act(() => {
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(r)
+        document.dispatchEvent(new Event("selectionchange"))
+      })
+    }
+    /** Put `html` in the box as Chrome leaves it after a key, and let the box save it. */
+    function chromeLeaves(box: HTMLElement, html: string) {
+      act(() => {
+        box.innerHTML = html
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+    }
+    const textNodes = (n: Node) => {
+      const out: Text[] = []
+      const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT)
+      for (let t = w.nextNode(); t; t = w.nextNode()) out.push(t as Text)
+      return out
+    }
+    /** Find `word` in the box's text and select it. */
+    function selectWord(box: HTMLElement, word: string) {
+      const t = textNodes(box).find((n) => n.data.includes(word))!
+      const at = t.data.indexOf(word)
+      selectFrom([t, at], [t, at + word.length])
+    }
+
+    /** Type `text` at the caret a key at a time, as the browser does. */
+    function typeIn(box: HTMLElement, text: string) {
+      for (const ch of text) {
+        act(() => {
+          const e = new InputEvent("beforeinput", {
+            inputType: "insertText",
+            data: ch,
+            bubbles: true,
+            cancelable: true,
+          })
+          box.dispatchEvent(e)
+          if (e.defaultPrevented) return
+          const s = window.getSelection()!
+          const r = s.getRangeAt(0)
+          r.deleteContents()
+          const c = r.startContainer
+          if (c instanceof Text) {
+            const at = r.startOffset
+            c.insertData(at, ch)
+            s.collapse(c, at + 1)
+          } else {
+            const t = document.createTextNode(ch)
+            r.insertNode(t)
+            s.collapse(t, 1)
+          }
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+          document.dispatchEvent(new Event("selectionchange"))
+        })
+      }
+    }
+
+    describe("underline set around the text", () => {
+      it("keeps the box's underline on text typed in it", () => {
+        act(() => ps().updateElement(text().id, { underline: true }, false))
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        const t = box.querySelector("div")!.firstChild as Text
+        act(() => {
+          t.appendData("!")
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        expect(runs()).toEqual([[{ text: "Grace!" }]])
+      })
+
+      it("keeps a sentence's underline on a word made bigger inside it", () => {
+        const box = openBox([{ runs: [{ text: "Grace to you", underline: true }] }])
+        const t = box.querySelector("span")!.firstChild!
+        selectFrom([t, 6], [t, 8])
+        click(get("button", "Bigger font size"))
+        expect(box.querySelector("span span")).not.toBeNull()
+        expect(runs()).toEqual([
+          [
+            { text: "Grace ", underline: true },
+            { text: "to", underline: true, fontSize: 52 },
+            { text: " you", underline: true },
+          ],
+        ])
+      })
+    })
+
+    describe("a restyle then a delete", () => {
+      it("keeps the alignment of a box emptied down to one bare paragraph", () => {
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        chromeLeaves(box, '<div style="text-align: right"></div>')
+        expect(text().paragraphs).toEqual([{ runs: [{ text: "" }], align: "right" }])
+      })
+
+      it("leaves no empty text beside the restyled part", () => {
+        const box = openBox([{ runs: [{ text: "Grace to" }] }, { runs: [{ text: "you all" }] }])
+        const [a, b] = [...box.children].map((d) => d.firstChild!)
+        selectFrom([a, 3], [b, 7])
+        click(get("button", "Bigger font size"))
+        expect(textNodes(box).map((t) => t.data)).toEqual(["Gra", "ce to", "you all"])
+      })
+
+      it("saves no line for an empty paragraph the open box shows at no height", () => {
+        const box = openBox([{ runs: [{ text: "Grace to" }] }, { runs: [{ text: "you all" }] }])
+        // What Chrome left after Bigger over "ce to / you all", then Backspace.
+        chromeLeaves(box, '<div style="">Gra</div><div style=""></div>')
+        expect(runs()).toEqual([[{ text: "Gra" }]])
+        // An empty paragraph with a line break shows a line, so it stays.
+        chromeLeaves(box, '<div style="">Gra</div><div style=""><br></div>')
+        expect(runs()).toEqual([[{ text: "Gra" }], [{ text: "" }]])
+      })
+    })
+
+    const hex = () => document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!
+
+    describe("leaving the hex field", () => {
+      const tabThrough = () =>
+        act(() => {
+          hex().focus()
+          hex().blur()
+        })
+
+      it("keeps a closed box's red word and takes no undo step", () => {
+        act(() =>
+          ps().updateElement(
+            text().id,
+            {
+              color: "#ffffff",
+              paragraphs: [{ runs: [{ text: "Grace " }, { text: "to", color: "#ff0000" }] }],
+            },
+            false,
+          ),
+        )
+        act(() => ps().setSelection([text().id]))
+        click(get("button", "Text colour"))
+        const steps = ps().past.length
+        tabThrough()
+        expect(runs()).toEqual([[{ text: "Grace " }, { text: "to", color: "#ff0000" }]])
+        expect(ps().past).toHaveLength(steps)
+      })
+
+      it("leaves a typed selection that starts red and goes on white as it was", () => {
+        const box = openBox([{ runs: [{ text: "Grace ", color: "#ff0000" }, { text: "to you" }] }])
+        selectFrom([box.querySelector("span")!.firstChild!, 0], [box.firstChild!.lastChild!, 6])
+        click(get("button", "Text colour"))
+        expect(hex().value).toBe("#FF0000")
+        tabThrough()
+        expect(runs()).toEqual([[{ text: "Grace ", color: "#ff0000" }, { text: "to you" }]])
+        expect(box.querySelectorAll('span[style*="color"]')).toHaveLength(1)
+      })
+
+      it("takes no undo step for a shape's fill", () => {
+        act(() => ps().setSelection([shape().id]))
+        click(get("button", "Fill colour"))
+        const steps = ps().past.length
+        tabThrough()
+        expect(ps().past).toHaveLength(steps)
+      })
+    })
+
+    describe("Chrome's font tags", () => {
+      it("are cleared by a box-wide colour set with the caret", () => {
+        const box = openBox([
+          { runs: [{ text: "Grace", color: "#ff0000" }] },
+          { runs: [{ text: "to you", color: "#ff0000" }] },
+        ])
+        // Typing over both red paragraphs, as Chrome writes it.
+        chromeLeaves(box, '<div style=""><font color="#ff0000">x</font></div>')
+        const x = textNodes(box)[0]
+        selectFrom([x, 1])
+        click(get("button", "Text colour"))
+        act(() => {
+          hex().focus()
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+            hex(),
+            "#00ff00",
+          )
+          hex().dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        key(hex(), "Enter")
+        expect(text().color).toBe("#00ff00")
+        expect(box.querySelectorAll('font, [style*="color"]')).toHaveLength(0)
+        expect(runs()).toEqual([[{ text: "x" }]])
+      })
+
+      it("show their font, and the box's font set with the caret clears it", () => {
+        const box = openBox([
+          { runs: [{ text: "Grace", fontFamily: "Georgia" }] },
+          { runs: [{ text: "to you", fontFamily: "Georgia" }] },
+        ])
+        chromeLeaves(box, '<div style=""><font face="Georgia">xy</font></div>')
+        const x = textNodes(box)[0]
+        selectFrom([x, 0], [x, 2])
+        expect(get("button", /^Font: /).getAttribute("aria-label")).toBe("Font: Georgia")
+        selectFrom([x, 1])
+        click(get("button", /^Font: /))
+        click(get("option", "Arial"))
+        expect(text().fontFamily).toBe("Arial, sans-serif")
+        expect(box.querySelectorAll('font, [style*="font-family"]')).toHaveLength(0)
+      })
+
+      it("keep the caret where it was once they are spans", () => {
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        act(() => {
+          box.innerHTML = '<div><font color="#ff0000" size="7">xy</font></div>'
+        })
+        const x = textNodes(box)[0]
+        selectFrom([x, 1])
+        act(() => void box.dispatchEvent(new Event("input", { bubbles: true })))
+        const span = box.querySelector("span")!
+        expect(span.style.color).toBe("rgb(255, 0, 0)")
+        expect(span.style.fontSize).toBe("xxx-large")
+        const s = window.getSelection()!
+        expect([s.anchorNode, s.anchorOffset]).toEqual([x, 1])
+      })
+
+      it("give a tag's own style colour over its colour attribute", () => {
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        chromeLeaves(box, '<div><font color="#ff0000" style="color: rgb(0, 0, 255)">x</font></div>')
+        expect(box.querySelector("span")!.style.color).toBe("rgb(0, 0, 255)")
+        expect(runs()).toEqual([[{ text: "x", color: "#0000ff" }]])
+      })
+    })
+
+    it("leaves one size run on a word stepped up three times and down three", () => {
+      const box = openBox([{ runs: [{ text: "Grace to you" }] }])
+      const t = box.querySelector("div")!.firstChild!
+      selectFrom([t, 6], [t, 8])
+      for (let i = 0; i < 3; i++) click(get("button", "Bigger font size"))
+      expect(box.querySelectorAll("span")).toHaveLength(1)
+      for (let i = 0; i < 3; i++) click(get("button", "Smaller font size"))
+      expect(runs()).toEqual([[{ text: "Grace to you" }]])
+      const sized = [...box.querySelectorAll<HTMLElement>("span")].filter((n) => n.style.fontSize)
+      expect(sized.map((n) => [n.textContent, n.style.fontSize])).toEqual([["to", "48px"]])
+    })
+
+    it("keeps the size of the rest of a sized run when one word in it is made bigger", () => {
+      const box = openBox([{ runs: [{ text: "Grace " }, { text: "to you", fontSize: 56 }] }])
+      const t = box.querySelector("span")!.firstChild!
+      selectFrom([t, 0], [t, 2])
+      click(get("button", "Bigger font size"))
+      const r = runs()[0]
+      expect(r.map((x) => x.text)).toEqual(["Grace ", "to", " you"])
+      expect(r[2]).toEqual({ text: " you", fontSize: 56 })
+      expect(r[1].fontSize).toBeGreaterThan(56)
+    })
+
+    it("gives the open box's joined text the letter spacing the slider sets", () => {
+      const box = openBox([{ runs: [{ text: "Grace" }] }, { runs: [{ text: "to you" }] }])
+      // Backspace at the start of the second line, as Chrome joins them.
+      chromeLeaves(box, '<div style="">Grace<span style="letter-spacing: 0px;">to you</span></div>')
+      const t = textNodes(box)[1]
+      selectFrom([t, 2])
+      click(get("button", "Paragraph"))
+      key(get("slider", "Letter spacing"), "ArrowRight")
+      expect(text().letterSpacing).toBe(1)
+      expect(box.querySelectorAll('[style*="letter-spacing"]')).toHaveLength(0)
+      // Back in the box, the caret is in the text it was in.
+      act(() => liveText.current!.focus())
+      const s = window.getSelection()!
+      expect([s.anchorNode, s.anchorOffset]).toEqual([t, 2])
+      act(() => void box.dispatchEvent(new Event("input", { bubbles: true })))
+      expect(runs()).toEqual([[{ text: "Graceto you" }]])
+    })
+
+    describe("a paste or a drop", () => {
+      it("is one undo step of its own, so Ctrl+Z takes back only the paste", () => {
+        const box = openBox([{ runs: [{ text: "" }] }])
+        selectFrom([box.firstChild!, 0])
+        typeIn(box, "Grace")
+        paste(box, " Hope\r\nand peace")
+        expect(box.textContent).toBe("Grace Hopeand peace")
+        expect(runs()).toEqual([[{ text: "Grace Hope" }], [{ text: "and peace" }]])
+        key(box, "z", { ctrlKey: true })
+        expect(box.textContent).toBe("Grace")
+        expect(runs()).toEqual([[{ text: "Grace" }]])
+        key(box, "z", { ctrlKey: true, shiftKey: true })
+        expect(runs()).toEqual([[{ text: "Grace Hope" }], [{ text: "and peace" }]])
+      })
+
+      it("puts a drop in where it lands, as one undo step", () => {
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        const t = box.querySelector("div")!.firstChild!
+        const event = new Event("drop", { bubbles: true, cancelable: true })
+        Object.defineProperty(event, "dataTransfer", {
+          value: { getData: (type: string) => (type === "text/plain" ? " Amen" : "") },
+        })
+        Object.defineProperty(document, "caretPositionFromPoint", {
+          configurable: true,
+          value: () => ({ offsetNode: t, offset: 5 }),
+        })
+        try {
+          act(() => void box.dispatchEvent(event))
+        } finally {
+          delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint
+        }
+        expect(runs()).toEqual([[{ text: "Grace Amen" }]])
+        key(box, "z", { ctrlKey: true })
+        expect(runs()).toEqual([[{ text: "Grace" }]])
+      })
+
+      it("puts the text in a paragraph after Delete left the box holding a line break", () => {
+        const box = openBox([{ runs: [{ text: "Grace" }] }, { runs: [{ text: "to you" }] }])
+        chromeLeaves(box, "<br>")
+        selectFrom([box, 0])
+        paste(box, "Hope")
+        expect(box.firstElementChild?.nodeName).toBe("DIV")
+        expect(runs()).toEqual([[{ text: "Hope" }]])
+      })
+    })
+
+    describe("the open box's own undo", () => {
+      it("takes back a restyle on typed text without garbling it", () => {
+        const box = openBox([{ runs: [{ text: "x" }] }])
+        selectFrom([textNodes(box)[0], 0])
+        typeIn(box, "The Lord is my shepherd")
+        selectWord(box, "is")
+        click(get("button", "Bigger font size"))
+        expect(runs()).toEqual([
+          [{ text: "The Lord " }, { text: "is", fontSize: 52 }, { text: " my shepherdx" }],
+        ])
+        key(box, "z", { ctrlKey: true })
+        expect(box.textContent).toBe("The Lord is my shepherdx")
+        expect(box.querySelector("span")).toBeNull()
+        expect(runs()).toEqual([[{ text: "The Lord is my shepherdx" }]])
+        expect(window.getSelection()!.toString()).toBe("is")
+        // Typing goes back a word at a time.
+        key(box, "z", { ctrlKey: true })
+        expect(runs()).toEqual([[{ text: "The Lord is myx" }]])
+        // Redo brings both back, by either key.
+        key(box, "z", { ctrlKey: true, shiftKey: true })
+        expect(runs()).toEqual([[{ text: "The Lord is my shepherdx" }]])
+        key(box, "y", { ctrlKey: true })
+        expect(runs()).toEqual([
+          [{ text: "The Lord " }, { text: "is", fontSize: 52 }, { text: " my shepherdx" }],
+        ])
+        expect(box.textContent).toBe("The Lord is my shepherdx")
+      })
+
+      it("takes back typing after a pause apart from the typing before it", () => {
+        const now = vi.spyOn(performance, "now").mockReturnValue(1000)
+        try {
+          const box = openBox([{ runs: [{ text: "x" }] }])
+          selectFrom([textNodes(box)[0], 0])
+          typeIn(box, "Gra")
+          now.mockReturnValue(2500)
+          typeIn(box, "ce")
+          expect(runs()).toEqual([[{ text: "Gracex" }]])
+          key(box, "z", { ctrlKey: true })
+          expect(runs()).toEqual([[{ text: "Grax" }]])
+          key(box, "z", { ctrlKey: true })
+          expect(runs()).toEqual([[{ text: "x" }]])
+        } finally {
+          now.mockRestore()
+        }
+      })
+
+      it("answers the browser's own undo and redo, as from the Edit menu", () => {
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        selectWord(box, "Grace")
+        click(get("button", "Bigger font size"))
+        const history = (inputType: string) => {
+          const e = new InputEvent("beforeinput", { inputType, bubbles: true, cancelable: true })
+          act(() => void box.dispatchEvent(e))
+          return e.defaultPrevented
+        }
+        expect(history("historyUndo")).toBe(true)
+        expect(runs()).toEqual([[{ text: "Grace" }]])
+        expect(history("historyRedo")).toBe(true)
+        expect(runs()).toEqual([[{ text: "Grace", fontSize: 52 }]])
+      })
+
+      it("hands an undo past the box's first state on to the studio's undo", () => {
+        act(() => ps().updateElement(shape().id, { x: shape().x + 40 }))
+        const x = shape().x
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        selectFrom([textNodes(box)[0], 5])
+        typeIn(box, "!")
+        key(box, "z", { ctrlKey: true })
+        // The typing goes first, with the box still open.
+        expect(studioUi.get().editingTextId).toBe(text().id)
+        expect(runs()).toEqual([[{ text: "Grace" }]])
+        // The next one saves the newest state and hands on, so the studio's
+        // undo takes the whole typing and its redo can bring it back.
+        key(box, "z", { ctrlKey: true })
+        expect(studioUi.get().editingTextId).toBeNull()
+        expect(shape().x).toBe(x)
+        key(canvas(), "z", { ctrlKey: true })
+        expect(shape().x).toBe(x - 40)
+      })
+    })
+
+    describe("undo and redo that run past the box's first state", () => {
+      /** Press Ctrl+Z or Ctrl+Shift+Z where focus is: in the box, else the studio. */
+      const press = (shift = false) => {
+        const open = document.querySelector<HTMLElement>("[data-studio-text-editor]")
+        key(open ?? canvas(), "z", { ctrlKey: true, shiftKey: shift })
+      }
+      const saved = () =>
+        effectiveParagraphs(text() as TextElement)
+          .map((p) => p.runs.map((r) => r.text).join(""))
+          .join("|")
+
+      it("keeps the typing when undo walks back to the first state and redo follows", () => {
+        act(() => ps().updateElement(shape().id, { x: shape().x + 40 }))
+        const moved = shape().x
+        const box = openBox([{ runs: [{ text: "x" }] }])
+        selectFrom([textNodes(box)[0], 0])
+        typeIn(box, " one two three")
+        const typed = saved()
+        expect(typed).toBe(" one two threex")
+        for (let i = 0; i < 4; i++) press()
+        // The deck now holds the typing, so the studio's undo took it as one step.
+        expect(studioUi.get().editingTextId).toBeNull()
+        expect(saved()).toBe("x")
+        expect(shape().x).toBe(moved)
+        for (let i = 0; i < 4; i++) press(true)
+        expect(saved()).toBe(typed)
+        expect(shape().x).toBe(moved)
+      })
+
+      it("brings back typing made after a restyle, once undone and redone", () => {
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        selectFrom([textNodes(box)[0], 5])
+        typeIn(box, " abc")
+        click(get("button", "Bigger font size"))
+        selectFrom([textNodes(box).at(-1)!, textNodes(box).at(-1)!.length])
+        typeIn(box, " def")
+        const typed = saved()
+        expect(typed).toBe("Grace abc def")
+        for (let i = 0; i < 6; i++) press()
+        expect(saved()).toBe("Grace")
+        const after = () => document.querySelector("[data-studio-text-editor]")
+        for (let i = 0; i < 6; i++) press(true)
+        expect(after() ? box.textContent : saved()).toBe(typed)
+        expect(saved()).toBe(typed)
+      })
+
+      it("restores the typing in the open box, the deck and the closed slide", () => {
+        act(() => ps().updateElement(shape().id, { x: shape().x + 40 }))
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        selectFrom([textNodes(box)[0], 5])
+        typeIn(box, "!")
+        press()
+        expect(box.textContent).toBe("Grace")
+        press(true)
+        expect(box.textContent).toBe("Grace!")
+        expect(saved()).toBe("Grace!")
+        press()
+        press()
+        expect(saved()).toBe("Grace")
+        press(true)
+        expect(saved()).toBe("Grace!")
+        const shown = document.querySelector(`[data-eid="${text().id}"]`)!
+        expect(shown.textContent).toBe("Grace!")
+      })
+    })
+
+    describe("underline in a box that draws it", () => {
+      it("undoes a selection's underline change apart from the typing before it", () => {
+        act(() => ps().updateElement(text().id, { underline: true }, false))
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        selectFrom([textNodes(box)[0], 5])
+        typeIn(box, " abc")
+        act(() => void window.getSelection()!.selectAllChildren(box))
+        act(() => void document.dispatchEvent(new Event("selectionchange")))
+        click(get("button", "Underline"))
+        expect(text().underline).toBe(false)
+        key(box, "z", { ctrlKey: true })
+        expect(text().underline).toBe(true)
+        expect(runs()).toEqual([[{ text: "Grace abc" }]])
+      })
+
+      it("undoes an underline change with nothing typed first, and keeps the box open", () => {
+        act(() => ps().updateElement(text().id, { underline: true }, false))
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        click(get("button", "Underline"))
+        expect(text().underline).toBe(false)
+        key(box, "z", { ctrlKey: true })
+        expect(studioUi.get().editingTextId).toBe(text().id)
+        expect(text().underline).toBe(true)
+      })
+
+      it("turns the whole box's underline off for a caret", () => {
+        act(() => ps().updateElement(text().id, { underline: true }, false))
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        // A browser reads underline at the caret while the box draws it.
+        const state = vi
+          .spyOn(document, "queryCommandState")
+          .mockImplementation((cmd) => cmd === "underline")
+        try {
+          selectFrom([textNodes(box)[0], 2])
+          expect(get("button", "Underline").getAttribute("aria-pressed")).toBe("true")
+          click(get("button", "Underline"))
+        } finally {
+          state.mockRestore()
+        }
+        expect(text().underline).toBe(false)
+        expect(box.style.textDecoration).toBe("none")
+        expect(get("button", "Underline").getAttribute("aria-pressed")).toBe("false")
+        typeIn(box, "z")
+        expect(runs()).toEqual([[{ text: "Grzace" }]])
+        expect(text().underline).toBe(false)
+      })
+
+      it("undoes a caret's underline change as its own step and keeps the typing", () => {
+        act(() => ps().updateElement(text().id, { underline: true }, false))
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        selectFrom([textNodes(box)[0], 5])
+        typeIn(box, " abc")
+        click(get("button", "Underline"))
+        expect(text().underline).toBe(false)
+        key(box, "z", { ctrlKey: true })
+        expect(text().underline).toBe(true)
+        expect(runs()).toEqual([[{ text: "Grace abc" }]])
+      })
+    })
+
+    describe("focus after an undo that clears the selection", () => {
+      it("returns to the canvas after Ctrl+Z, the top bar Undo and Ctrl+Shift+Z", async () => {
+        // A frame an earlier test left could put focus on the canvas itself.
+        await frames()
+        const id = text().id
+        const c = focusCanvas()
+        act(() => ps().setSelection([id]))
+        const italic = get("button", "Italic")
+        act(() => italic.focus())
+        click(italic)
+        // The selection clears, the toolbar goes, and focus has nowhere to stay.
+        key(italic, "z", { ctrlKey: true })
+        await frames()
+        expect(document.activeElement).toBe(c)
+        click(get("button", "Redo"))
+        act(() => ps().setSelection([id]))
+        click(get("button", "Italic"))
+        const undo = get("button", "Undo")
+        act(() => undo.focus())
+        click(undo)
+        // Undo has nothing left to take, so it goes disabled and drops focus.
+        act(() => undo.blur())
+        await frames()
+        expect(document.activeElement).toBe(canvas())
+        // Redo that takes the selected element away again does the same.
+        act(() => ps().commitElements((els) => els.filter((e) => e.id !== id)))
+        act(() => ps().undo())
+        act(() => ps().setSelection([id]))
+        const bold = get("button", "Bold")
+        act(() => bold.focus())
+        key(bold, "z", { ctrlKey: true, shiftKey: true })
+        expect(bold.isConnected).toBe(false)
+        await frames()
+        expect(document.activeElement).toBe(canvas())
+      })
+    })
+
+    describe("focus outside the open box", () => {
+      // Chrome moves focus into an editable box a range is added in.
+      let addRange: typeof Selection.prototype.addRange
+      beforeEach(() => {
+        addRange = Selection.prototype.addRange
+        Selection.prototype.addRange = function (r: Range) {
+          addRange.call(this, r)
+          const host = r.startContainer.parentElement?.closest<HTMLElement>("[contenteditable]")
+          if (host && document.activeElement !== host) host.focus()
+        }
+      })
+      afterEach(() => {
+        Selection.prototype.addRange = addRange
+      })
+
+      it("stays on the Letter spacing slider while it steps the open box", () => {
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        selectFrom([textNodes(box)[0], 2])
+        click(get("button", "Paragraph"))
+        const slider = get("slider", "Letter spacing")
+        act(() => slider.focus())
+        // Chrome leaves the page selection in the box when a control takes
+        // focus. jsdom moves it, so put it back.
+        act(() => void window.getSelection()!.collapse(textNodes(box)[0], 2))
+        for (let i = 0; i < 3; i++) key(document.activeElement!, "ArrowRight")
+        expect(document.activeElement).toBe(get("slider", "Letter spacing"))
+        expect(studioUi.get().editingTextId).toBe(text().id)
+        expect(text().letterSpacing).toBe(3)
+        expect(box.style.letterSpacing).toBe("3px")
+      })
+
+      it("stays on Hue and the saturation square while they colour a typed word", () => {
+        const box = openBox([
+          { runs: [{ text: "Grace " }, { text: "to", color: "#cc0000" }, { text: " you" }] },
+        ])
+        selectWord(box, "to")
+        click(get("button", "Text colour"))
+        const seen = new Set<string>()
+        const word = () => runs()[0].find((r) => r.text === "to")?.color
+        for (const [name, k] of [
+          ["Hue", "ArrowRight"],
+          ["Saturation and brightness", "ArrowUp"],
+        ]) {
+          const control = get("slider", name)
+          act(() => control.focus())
+          for (let i = 0; i < 3; i++) {
+            key(control, k)
+            expect(document.activeElement).toBe(control)
+            expect(runs()[0].map((r) => r.text)).toEqual(["Grace ", "to", " you"])
+            seen.add(word()!)
+          }
+        }
+        // Each step took the colour on from the last.
+        expect(seen.size).toBe(6)
+      })
+
+      it("colours the kept word when the page selection has moved elsewhere in the box", () => {
+        const box = openBox([
+          { runs: [{ text: "Grace " }, { text: "to", color: "#cc0000" }, { text: " you" }] },
+        ])
+        selectWord(box, "to")
+        click(get("button", "Text colour"))
+        const hue = get("slider", "Hue")
+        act(() => hue.focus())
+        // A restyle made with focus outside the box leaves the page selection
+        // where it was, so it can sit anywhere in the box. Only the kept one counts.
+        act(() => void window.getSelection()!.collapse(textNodes(box)[0], 0))
+        key(hue, "ArrowRight")
+        const [grace, to, you] = runs()[0]
+        expect([grace.text, to.text, you.text]).toEqual(["Grace ", "to", " you"])
+        expect(grace.color).toBeUndefined()
+        expect(to.color).not.toBe("#cc0000")
+        expect(studioUi.get().panel).toBe("colour")
+        expect(studioUi.get().editingTextId).toBe(text().id)
+        expect(box.querySelectorAll('span[style*="color"]')).toHaveLength(1)
+      })
+    })
+
+    describe("underline on part of an underlined box", () => {
+      /** Whether the closed slide draws a line under the run that reads `t`. */
+      function drawn(t: string) {
+        const shown = document.querySelector(`[data-eid="${text().id}"]`)!
+        const span = [...shown.querySelectorAll("span")].find((n) => n.textContent === t)!
+        let on = false
+        for (let e: HTMLElement | null = span; e && e !== shown; e = e.parentElement)
+          on ||= e.style.textDecoration.includes("underline")
+        return on
+      }
+
+      it("turns off for a selected word, and the closed slide shows the same", () => {
+        act(() => ps().updateElement(text().id, { underline: true }, false))
+        const box = openBox([{ runs: [{ text: "Grace to you" }] }])
+        selectWord(box, "to")
+        click(get("button", "Underline"))
+        expect(text().underline).toBe(false)
+        expect(runs()).toEqual([
+          [{ text: "Grace ", underline: true }, { text: "to" }, { text: " you", underline: true }],
+        ])
+        expect(box.style.textDecoration).toBe("none")
+        expect(window.getSelection()!.toString()).toBe("to")
+        // Pressed again, the word takes it back.
+        click(get("button", "Underline"))
+        expect(runs()).toEqual([[{ text: "Grace to you", underline: true }]])
+        key(box, "z", { ctrlKey: true })
+        key(box, "z", { ctrlKey: true })
+        expect(text().underline).toBe(true)
+        expect(runs()).toEqual([[{ text: "Grace to you" }]])
+        key(box, "z", { ctrlKey: true, shiftKey: true })
+        key(box, "Escape")
+        expect([drawn("Grace "), drawn("to"), drawn(" you")]).toEqual([true, false, true])
+      })
+
+      it("opens a box with a run that has it off without drawing it there", () => {
+        act(() => ps().updateElement(text().id, { underline: true }, false))
+        const box = openBox([{ runs: [{ text: "Grace " }, { text: "to", underline: false }] }])
+        expect(box.style.textDecoration).toBe("none")
+        const t = textNodes(box)[0]
+        act(() => {
+          t.appendData("!")
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        expect(runs()).toEqual([[{ text: "Grace !" }, { text: "to", underline: false }]])
+        expect(text().underline).toBe(true)
+        key(box, "Escape")
+        expect([drawn("Grace !"), drawn("to")]).toEqual([true, false])
+      })
+    })
+  })
+
+  describe("undo steps", () => {
+    /** Three nudges of the shape, all undone, so three redo steps wait. */
+    function threeRedos() {
+      const c = focusCanvas()
+      act(() => ps().setSelection([shape().id]))
+      for (let n = 0; n < 3; n++) key(c, "ArrowRight")
+      for (let n = 0; n < 3; n++) key(c, "z", { ctrlKey: true })
+      expect(ps().future).toHaveLength(3)
+      expect(ps().past).toHaveLength(0)
+      // Undo clears the selection.
+      act(() => ps().setSelection([shape().id]))
+      return c
+    }
+
+    it("a text box left without typing keeps redo and adds no step", () => {
+      const c = threeRedos()
+      const text = els().find((e) => e.type === "text")!
+      act(() => ps().setSelection([text.id]))
+      key(c, "Enter")
+      expect(studioUi.get().editingTextId).toBe(text.id)
+      key(get("textbox", "Text box. Esc to finish."), "Escape")
+      expect(studioUi.get().editingTextId).toBeNull()
+      expect(ps().future).toHaveLength(3)
+      expect(ps().past).toHaveLength(0)
+      key(c, "y", { ctrlKey: true })
+      expect(ps().future).toHaveLength(2)
+    })
+
+    it("a text box opened, then deleted from More without typing, is one undo step", () => {
+      const c = focusCanvas()
+      const text = els().find((e) => e.type === "text")!
+      act(() => ps().setSelection([text.id]))
+      key(c, "Enter")
+      expect(studioUi.get().editingTextId).toBe(text.id)
+      const more = get("button", "More")
+      act(() => more.focus())
+      key(more, "Enter")
+      click(get("menuitem", /^Delete/))
+      expect(ps().past).toHaveLength(1)
+      key(canvas(), "z", { ctrlKey: true })
+      expect(els().find((e) => e.id === text.id)).toEqual(text)
+      expect(ps().past).toHaveLength(0)
+    })
+
+    it("a text box with typing in it is one undo step", () => {
+      const c = threeRedos()
+      const text = els().find((e) => e.type === "text")!
+      act(() => ps().setSelection([text.id]))
+      key(c, "Enter")
+      const box = get("textbox", "Text box. Esc to finish.")
+      act(() => {
+        box.textContent = "Typed"
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      key(box, "Escape")
+      expect(ps().past).toHaveLength(1)
+      expect(ps().future).toHaveLength(0)
+      key(c, "z", { ctrlKey: true })
+      expect(els().find((e) => e.id === text.id)).toEqual(text)
+    })
+
+    it("a text box typed in and typed back adds no step and keeps redo", () => {
+      // jsdom does not inherit font-weight, so the box reads back 400. A box
+      // at 400 reads back as it is, as a browser reads back any weight.
+      const id = els().find((e) => e.type === "text")!.id
+      act(() => ps().updateElement(id, { fontWeight: 400 }, false))
+      const c = threeRedos()
+      const text = els().find((e) => e.type === "text")!
+      act(() => ps().setSelection([text.id]))
+      key(c, "Enter")
+      const box = get("textbox", "Text box. Esc to finish.")
+      const was = box.innerHTML
+      act(() => {
+        box.textContent = "Typed"
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      expect(ps().past).toHaveLength(1)
+      act(() => {
+        box.innerHTML = was
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      key(box, "Escape")
+      expect(els().find((e) => e.id === text.id)).toEqual(text)
+      expect(ps().past).toHaveLength(0)
+      expect(ps().future).toHaveLength(3)
+      key(c, "y", { ctrlKey: true })
+      expect(ps().future).toHaveLength(2)
+    })
+
+    it("a text box typed back with a full history keeps the oldest step", () => {
+      const id = els().find((e) => e.type === "text")!.id
+      act(() => ps().updateElement(id, { fontWeight: 400 }, false))
+      // Fifty moves of the shape fill the history.
+      const x = shape().x
+      act(() => {
+        for (let n = 1; n <= 50; n++) ps().updateElement(shape().id, { x: x + n })
+      })
+      expect(ps().past).toHaveLength(50)
+      const oldest = ps().past[0]
+      const c = focusCanvas()
+      act(() => ps().setSelection([id]))
+      key(c, "Enter")
+      const box = get("textbox", "Text box. Esc to finish.")
+      const was = box.innerHTML
+      act(() => {
+        box.textContent = "Typed"
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      act(() => {
+        box.innerHTML = was
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      key(box, "Escape")
+      expect(ps().past).toHaveLength(50)
+      expect(ps().past[0]).toBe(oldest)
+      // All fifty undo back to where the shape started.
+      act(() => {
+        for (let n = 0; n < 50; n++) ps().undo()
+      })
+      expect(shape().x).toBe(x)
+    })
+
+    it("a text box typed back after another step keeps that step", () => {
+      const id = els().find((e) => e.type === "text")!.id
+      act(() => ps().updateElement(id, { fontWeight: 400 }, false))
+      const c = focusCanvas()
+      const text = els().find((e) => e.type === "text")!
+      act(() => ps().setSelection([text.id]))
+      key(c, "Enter")
+      const box = get("textbox", "Text box. Esc to finish.")
+      const was = box.innerHTML
+      act(() => {
+        box.textContent = "Typed"
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      act(() => {
+        box.innerHTML = was
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      // A step that is not the typing's, taken while the box is still open.
+      const x = shape().x
+      act(() => ps().updateElement(shape().id, { x: x + 10 }))
+      expect(ps().past).toHaveLength(2)
+      key(box, "Escape")
+      expect(shape().x).toBe(x + 10)
+      expect(ps().past).toHaveLength(2)
+      key(c, "z", { ctrlKey: true })
+      expect(shape().x).toBe(x)
+    })
+
+    it("a held arrow is one undo step and keeps the steps before it", () => {
+      const c = focusCanvas()
+      act(() => ps().setSelection([shape().id]))
+      // An earlier step: a turn of 15°.
+      key(c, "ArrowRight", { altKey: true, shiftKey: true })
+      const x = shape().x
+      // Held for longer than the history holds: one press, then 60 repeats.
+      key(c, "ArrowRight")
+      for (let n = 0; n < 60; n++) key(c, "ArrowRight", { repeat: true })
+      expect(shape().x).toBe(x + 61)
+      expect(ps().past).toHaveLength(2)
+      key(c, "z", { ctrlKey: true })
+      expect(shape().x).toBe(x)
+      expect(shape().rotation).toBe(15)
+      key(c, "z", { ctrlKey: true })
+      expect(shape().rotation).toBe(0)
+    })
+
+    it("a held arrow after an undo opens its own step", () => {
+      const c = focusCanvas()
+      act(() => ps().setSelection([shape().id]))
+      const x = shape().x
+      key(c, "ArrowRight")
+      key(c, "z", { ctrlKey: true })
+      act(() => ps().setSelection([shape().id]))
+      // A repeat with no first press of its own after the undo still takes a step.
+      key(c, "ArrowRight", { repeat: true })
+      expect(shape().x).toBe(x + 1)
+      key(c, "z", { ctrlKey: true })
+      expect(shape().x).toBe(x)
+    })
+
+    it("a slider press that changes nothing keeps redo and adds no step", () => {
+      threeRedos()
+      click(get("button", "Position"))
+      const thumb = get("slider", "Transparency")
+      // Transparency is already 0, so Home changes nothing.
+      key(thumb, "Home")
+      expect(ps().future).toHaveLength(3)
+      expect(ps().past).toHaveLength(0)
+      key(thumb, "ArrowRight")
+      expect(shape().opacity).toBe(0.99)
+      expect(ps().past).toHaveLength(1)
+      key(thumb, "z", { ctrlKey: true })
+      expect(shape().opacity).toBe(1)
+    })
+  })
+
+  describe("lock", () => {
+    it("turns off the place, size, rotation and transparency fields", () => {
+      act(() => ps().setSelection([shape().id]))
+      click(get("button", "Position"))
+      const fields = ["X", "Y", "W", "H", "Rotate"].map(
+        (n) => document.querySelector<HTMLInputElement>(`input[aria-label="${n}"]`)!,
+      )
+      expect(fields.every((f) => !f.disabled)).toBe(true)
+
+      const lock = document.getElementById(
+        [...document.querySelectorAll("label")].find((l) => l.textContent === "Lock")!.htmlFor,
+      )!
+      click(lock)
+      expect(shape().locked).toBe(true)
+      for (const f of fields) {
+        expect(f.disabled).toBe(true)
+        act(() => f.focus())
+        expect(document.activeElement).not.toBe(f)
+      }
+      const thumb = get("slider", "Transparency")
+      expect(thumb.hasAttribute("data-disabled")).toBe(true)
+      const before = shape()
+      key(thumb, "ArrowRight")
+      expect(shape()).toBe(before)
+    })
+  })
+
+  it("quitting while the name field has focus saves the name typed in it", async () => {
+    const id = ps().draft!.id
+    click(get("button", /^Name: .*Rename$/))
+    const field = studio().querySelector<HTMLInputElement>('input[aria-label="Name"]')!
+    expect(document.activeElement).toBe(field)
+    field.value = "Harvest Sunday"
+
+    let close!: (e: { preventDefault: () => void }) => Promise<void>
+    await saveOnClose({
+      onCloseRequested: async (h: typeof close) => {
+        close = h
+        return () => {}
+      },
+    } as never)
+    const event = { preventDefault: vi.fn() }
+    await act(() => close(event))
+
+    expect(event.preventDefault).not.toHaveBeenCalled()
+    const saved = (disk.items as Presentation[]).find((p) => p.id === id)
+    expect(saved?.title).toBe("Harvest Sunday")
+  })
+
+  describe("adding a photo from Uploads", () => {
+    // Photos load their size before they are added. Each load waits here
+    // until the test finishes it.
+    const loads: (() => void)[] = []
+    const RealImage = globalThis.Image
+    beforeEach(() => {
+      loads.length = 0
+      globalThis.Image = class {
+        naturalWidth = 1600
+        naturalHeight = 900
+        onload: (() => void) | null = null
+        onerror: (() => void) | null = null
+        set src(_: string) {
+          loads.push(() => this.onload?.())
+        }
+      } as unknown as typeof Image
+      useMediaStore.setState({
+        items: [
+          {
+            id: "m1",
+            kind: "image",
+            src: "photo.png",
+            path: "/media/photo.png",
+            name: "Photo",
+            fit: "cover",
+            loop: false,
+            mute: false,
+          } as never,
+        ],
+      })
+      act(() => studioUi.openTab("uploads"))
+    })
+    afterEach(() => {
+      globalThis.Image = RealImage
+      useMediaStore.setState({ items: [] })
+    })
+    const images = (slideId: string) =>
+      ps()
+        .draft!.slides.find((x) => x.id === slideId)!
+        .elements.filter((e) => e.type === "image")
+
+    it("lands on the slide it was picked on, though the operator moved on while it loaded", async () => {
+      const [first, second] = order()
+      click(get("button", "Add Photo to the slide"))
+      act(() => ps().setActiveSlide(second))
+      await act(async () => loads.forEach((done) => done()))
+
+      expect(images(first)).toHaveLength(1)
+      expect(images(second)).toHaveLength(0)
+      expect(ps().selectedIds).toEqual([])
+    })
+
+    it("is dropped when another deck opened while it loaded", async () => {
+      click(get("button", "Add Photo to the slide"))
+      act(() => ps().openNew())
+      const other = ps().draft!.id
+      await act(async () => loads.forEach((done) => done()))
+
+      expect(ps().draft!.id).toBe(other)
+      expect(ps().draft!.slides.flatMap((x) => x.elements)).toEqual([])
+    })
+  })
+
+  describe("crop", () => {
+    const photo = () => els().find((e) => e.type === "image")!
+
+    it("Ctrl Z under an open crop ends it, so the next crop starts where the photo is", () => {
+      act(() => ps().addImage("photo.png", 1600, 900))
+      const start = { x: photo().x, y: photo().y }
+      const c = focusCanvas()
+      key(c, "ArrowRight", { shiftKey: true })
+      expect(photo().x).not.toBe(start.x)
+
+      key(c, "Enter")
+      expect(studioUi.get().crop).not.toBeNull()
+      key(c, "z", { ctrlKey: true })
+      expect(photo()).toMatchObject(start)
+      expect(studioUi.get().crop).toBeNull()
+
+      // Undo clears the selection. Enter then opens a fresh crop on the photo
+      // where it is now, and applies it.
+      act(() => ps().setSelection([photo().id]))
+      key(c, "Enter")
+      expect(studioUi.get().crop?.full).toMatchObject(start)
+      key(c, "Enter")
+      expect(studioUi.get().crop).toBeNull()
+      expect(photo()).toMatchObject(start)
+    })
+
+    it("Ctrl Y under an open crop ends it too", () => {
+      act(() => ps().addImage("photo.png", 1600, 900))
+      const c = focusCanvas()
+      key(c, "ArrowRight", { shiftKey: true })
+      key(c, "z", { ctrlKey: true })
+      act(() => ps().setSelection([photo().id]))
+      key(c, "Enter")
+      expect(studioUi.get().crop).not.toBeNull()
+      key(c, "y", { ctrlKey: true })
+      expect(studioUi.get().crop).toBeNull()
+    })
+
+    it("Crop on the photo bar puts focus on the canvas, so Enter applies it", () => {
+      act(() => ps().addImage("photo.png", 1600, 900))
+      const crop = get("button", "Crop")
+      act(() => crop.focus())
+      click(crop)
+      expect(studioUi.get().crop).not.toBeNull()
+      expect(document.activeElement).toBe(canvas())
+      key(document.activeElement!, "Enter")
+      expect(studioUi.get().crop).toBeNull()
+    })
+
+    for (const end of ["Apply crop", "Cancel"]) {
+      it(`${end} on the crop bar puts focus back on the canvas, so an arrow nudges`, async () => {
+        act(() => ps().addImage("photo.png", 1600, 900))
+        click(get("button", "Crop"))
+        const button = get("button", end)
+        act(() => button.focus())
+        click(button)
+        await frames()
+        expect(all("toolbar", "Crop tools")).toHaveLength(0)
+        expect(document.activeElement).toBe(canvas())
+
+        const x = photo().x
+        key(document.activeElement!, "ArrowRight")
+        expect(photo().x).toBe(x + 1)
+      })
+    }
+
+    it("moving to another slide ends the crop and leaves no crop bar", () => {
+      const ids = order()
+      act(() => ps().addImage("photo.png", 1600, 900))
+      click(get("button", "Crop"))
+      expect(get("toolbar", "Crop tools")).toBeTruthy()
+      const strip = get("button", /^Slide 1,/)
+      act(() => strip.focus())
+      key(strip, "ArrowRight")
+      expect(ps().activeSlideId).toBe(ids[1])
+      expect(studioUi.get().crop).toBeNull()
+      expect(all("toolbar", "Crop tools")).toHaveLength(0)
+    })
+  })
+
+  describe("photo flip", () => {
+    /** The part of the source picture the slide shows across its box, left to right. */
+    function shown(img: HTMLImageElement): [number, number] {
+      const L = parseFloat(img.style.left) / 100
+      const W = parseFloat(img.style.width) / 100
+      // A flip mirrors the <img> about its own middle.
+      if (img.style.transform.startsWith("scale(-1")) return [(L + W) / W, (L + W - 1) / W]
+      return [-L / W, (1 - L) / W]
+    }
+    const photo = () => els().find((e) => e.type === "image")!
+    const slideImg = () =>
+      studio().querySelector<HTMLImageElement>(`[data-eid="${photo().id}"] img`)!
+
+    it("keeps the cropped part of the photo, mirrored, on the slide and in the crop", () => {
+      act(() => ps().addImage("photo.png", 1500, 500))
+      const box = { x: photo().x, y: photo().y, w: photo().w, h: photo().h }
+      // Keep the left third.
+      act(() =>
+        ps().updateElement(photo().id, { crop: { x: 0, y: 0, w: 1 / 3, h: 1 }, fit: "stretch" }),
+      )
+      expect(shown(slideImg())[0]).toBeCloseTo(0)
+      expect(shown(slideImg())[1]).toBeCloseTo(1 / 3)
+
+      const flip = get("button", "Flip")
+      act(() => flip.focus())
+      key(flip, "Enter")
+      click(get("menuitem", /^Flip horizontal/))
+
+      // The box still shows the left third of the photo, now running right to left.
+      const [from, to] = shown(slideImg())
+      expect(from).toBeCloseTo(1 / 3)
+      expect(to).toBeCloseTo(0)
+      expect(photo()).toMatchObject(box)
+
+      // The crop opens on that same part of the photo.
+      act(() => ps().setSelection([photo().id]))
+      click(get("button", "Crop"))
+      const { full, rect } = studioUi.get().crop!
+      expect(rect.x).toBeCloseTo(full.w * (2 / 3))
+      expect(full.x + rect.x).toBeCloseTo(box.x)
+      // On the flipped picture, the right third shows the photo's left third.
+      expect(1 - (rect.x + rect.w) / full.w).toBeCloseTo(0)
+      expect(1 - rect.x / full.w).toBeCloseTo(1 / 3)
+    })
+  })
+
+  describe("layers tab", () => {
+    it("moves an item up and down the stack with Alt and the arrows", () => {
+      click(get("button", "Layers"))
+      const list = () => all("button", /Alt and arrows move it up or down\.$/).map(nameOf)
+      // Top first: the shape sits over the text.
+      expect(list()[0]).toMatch(/^Shape/)
+      const row = get("button", /^Shape\. Alt and arrows/)
+      act(() => row.focus())
+      key(row, "ArrowDown", { altKey: true })
+      expect(list()[0]).toMatch(/^New text/)
+      key(document.activeElement!, "ArrowUp", { altKey: true })
+      expect(list()[0]).toMatch(/^Shape/)
+    })
+  })
+
+  it("shows a notice inside the Studio, which covers the island, and Dismiss works there", () => {
+    act(() => island.reset())
+    act(() => island.notify({ tone: "success", title: "Theme saved" }))
+    const studio = document.querySelector("[data-studio-root]")!
+    const slot = studio.querySelector<HTMLElement>('[data-slot="dialog-notices"]')
+    expect(slot?.textContent).toContain("Theme saved")
+    const dismiss = slot?.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]')
+    expect(dismiss?.className).not.toContain("hidden")
+    act(() => dismiss?.click())
+    expect(studio.querySelector('[data-slot="dialog-notices"]')).toBeNull()
+  })
+})

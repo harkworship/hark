@@ -1,7 +1,8 @@
 import { create } from "zustand"
 import { invoke } from "@tauri-apps/api/core"
-import { useScheduleStore } from "@/stores/schedule-store"
+import { currentItem, neighborWithSlides, useScheduleStore } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { usePresentationStore } from "@/stores/presentation-store"
 import { slidesForItem } from "@/lib/schedule-slides"
 
 /**
@@ -42,23 +43,20 @@ function computeNext(): StageNext | null {
   const bs = useBroadcastStore.getState()
   const theme = bs.themes.find((t) => t.id === bs.scriptureThemeId)
 
-  const slides = slidesForItem(s.liveItem, theme)
+  const slides = slidesForItem(currentItem(s.liveItem), theme)
   const within = slides[s.liveSlideIndex + 1]
   if (within) return { label: within.label, text: textOf(within.render.segments) }
 
+  // Next skips a deck with every slide hidden, so the stage does too.
   const idx = s.items.findIndex((i) => i.id === s.liveItem?.id)
-  const neighbor = idx >= 0 ? s.items[idx + 1] : undefined
-  if (neighbor) {
-    const first = slidesForItem(neighbor, theme)[0]
-    if (first) return { label: first.label, text: textOf(first.render.segments) }
-  }
-  return null
+  const first = idx >= 0 ? neighborWithSlides(s.items, idx, 1)?.slides[0] : undefined
+  return first ? { label: first.label, text: textOf(first.render.segments) } : null
 }
 
 let started = false
 
-/** Start pushing `{ next, message }` whenever the live cursor or the operator
- *  message changes. Runs once in the control window. */
+/** Start pushing `{ next, message }` whenever the live cursor, the operator
+ *  message or a saved deck changes. Runs once in the control window. */
 export function initStageSync(): void {
   if (started) return
   started = true
@@ -79,6 +77,18 @@ export function initStageSync(): void {
   useStageStore.subscribe(push)
   useBroadcastStore.subscribe((state, prev) => {
     if (state.scriptureThemeId !== prev.scriptureThemeId || state.themes !== prev.themes) push()
+  })
+  // A deck saved in the Studio can change the next slide, or hide every slide
+  // of the next deck so Next passes over it. A save of the live deck waits for
+  // the deck follow to move the live cursor onto the saved slides. That change
+  // pushes, so Next is never worked out from the new deck and the old cursor.
+  usePresentationStore.subscribe((state, prev) => {
+    if (state.items === prev.items) return
+    const live = useScheduleStore.getState().liveItem
+    const id = live?.kind === "presentation" ? live.presentationId : null
+    const saved = state.items.find((p) => p.id === id)
+    if (saved && saved !== prev.items.find((p) => p.id === id)) return
+    push()
   })
   push()
 }

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type {
   Song,
   Verse,
@@ -15,8 +15,17 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn().mockResolvedValue({ get: vi.fn(), set: vi.fn(), save: vi.fn() }),
 }))
 
-import { useScheduleStore, scheduleActions, programShows } from "./schedule-store"
+import {
+  useScheduleStore,
+  scheduleActions,
+  programShows,
+  programSourceKey,
+  startDeckFollow,
+} from "./schedule-store"
 import { useBroadcastStore } from "./broadcast-store"
+import { usePresentationStore } from "./presentation-store"
+import { island } from "@/engine/island"
+import { slidesForItem } from "@/lib/schedule-slides"
 
 const SONG: Song = {
   id: 7,
@@ -439,6 +448,303 @@ describe("updatePresentationItem", () => {
     expect(s.liveItem).toBe(item)
     expect((s.cuedItem as PresentationScheduleItem).title).toBe("New Title")
     expect((s.cuedItem as PresentationScheduleItem).slides[0].id).toBe("s2")
+  })
+
+  describe("hidden slides", () => {
+    const aired = () =>
+      invokeMock.mock.calls
+        .filter(([cmd]) => cmd === "set_live_output")
+        .map(([, arg]) => (arg as { payload: { slide: Slide | null } }).payload.slide)
+
+    beforeEach(() => {
+      useBroadcastStore.getState().clearProgram()
+      invokeMock.mockClear()
+      const n = island.get().notice
+      if (n) island.clearNotice(n.id)
+    })
+
+    it("airs nothing from a deck whose only slide is hidden, and says why", () => {
+      const only = { ...slide("s1", "secret"), hidden: true }
+      scheduleActions.cuePresentation(deck("d1", "Notices", [only]), 0)
+      scheduleActions.commitLive()
+      expect(useBroadcastStore.getState().programSlide).toBeNull()
+      expect(aired().filter(Boolean)).toEqual([])
+      expect(island.get().notice).toMatchObject({
+        tone: "warn",
+        title: "Nothing to show from Notices",
+      })
+    })
+
+    it("skips a hidden slide even in an item saved before it was hidden", () => {
+      const hidden = { ...slide("s1", "secret"), hidden: true }
+      useScheduleStore.getState().addPresentation(deck("d1", "Deck", [slide("s0", "first")]))
+      // An older schedule kept the slide; it was hidden in the Studio since.
+      useScheduleStore
+        .getState()
+        .updatePresentationItem("d1", [hidden, slide("s2", "shown")], "Deck")
+      scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+      const live = useBroadcastStore.getState().programSlide
+      expect(live?.elements.map((e) => e.id)).toEqual(["s2-t"])
+      scheduleActions.nextSlide()
+      expect(useBroadcastStore.getState().programSlide?.elements.map((e) => e.id)).toEqual(["s2-t"])
+      expect(aired().some((x) => x?.elements.some((e) => e.id === "s1-t"))).toBe(false)
+    })
+
+    it("spends Next only on builds that show", () => {
+      const click = { type: "fade", durationMs: 300, delayMs: 0, trigger: "click" } as const
+      const base = slide("s1", "one")
+      const built: Slide = {
+        ...base,
+        elements: [
+          { ...base.elements[0], animation: click },
+          { ...base.elements[0], id: "s1-hidden", hidden: true, animation: click },
+        ],
+      }
+      scheduleActions.cuePresentation(deck("d1", "Deck", [built, slide("s2", "two")]), 0)
+      scheduleActions.commitLive()
+      const live = () => useBroadcastStore.getState()
+      expect(live().programSlide?.elements[0].id).toBe("s1-t")
+      expect(live().programBuildStep).toBe(0)
+      scheduleActions.nextSlide()
+      expect(live().programBuildStep).toBe(1)
+      expect(live().programSlide?.elements[0].id).toBe("s1-t")
+      // The hidden build would have taken this press before.
+      scheduleActions.nextSlide()
+      expect(live().programSlide?.elements.map((e) => e.id)).toEqual(["s2-t"])
+    })
+  })
+
+  describe("a deck edited in the Studio after it was scheduled", () => {
+    const shown = () => useBroadcastStore.getState().programSlide?.elements.map((e) => e.id) ?? null
+    const itemFor = (deckId: string) =>
+      useScheduleStore
+        .getState()
+        .items.find((i) => i.kind === "presentation" && i.presentationId === deckId)!.id
+
+    beforeEach(() => {
+      useBroadcastStore.getState().clearProgram()
+      usePresentationStore.setState({ items: [] })
+    })
+
+    it("airs the deck as saved: a slide hidden since is skipped", () => {
+      const d = deck("d1", "Notices", [slide("s1", "one"), slide("s2", "two")])
+      usePresentationStore.getState().upsert(d)
+      useScheduleStore.getState().addPresentation(d)
+
+      // Hide the first slide in the Studio and save.
+      const ps = usePresentationStore.getState()
+      ps.openEditor("d1")
+      usePresentationStore.setState({
+        draft: { ...d, slides: [{ ...d.slides[0], hidden: true }, d.slides[1]] },
+      })
+      usePresentationStore.getState().saveEditor()
+      usePresentationStore.getState().closeEditor()
+
+      scheduleActions.takeItem(itemFor("d1"))
+      expect(shown()).toEqual(["s2-t"])
+      expect(useScheduleStore.getState().liveItem).toMatchObject({ slides: [{ id: "s2" }] })
+    })
+
+    it("falls back to the scheduled copy when the deck is gone", () => {
+      const d = deck("d1", "Notices", [slide("s1", "one")])
+      useScheduleStore.getState().addPresentation(d)
+      scheduleActions.takeItem(itemFor("d1"))
+      expect(shown()).toEqual(["s1-t"])
+    })
+
+    it("airs the deck as last saved once the deck leaves the library", () => {
+      const stop = startDeckFollow()
+      try {
+        const d = deck("d1", "Notices", [slide("s1", "one"), slide("s2", "two")])
+        usePresentationStore.getState().upsert(d)
+        useScheduleStore.getState().addPresentation(d)
+
+        // Hide the first slide and retitle the deck in the Studio, then
+        // delete the deck from the library.
+        usePresentationStore.getState().openEditor("d1")
+        usePresentationStore.setState({
+          draft: {
+            ...d,
+            title: "Notices 2",
+            slides: [{ ...d.slides[0], hidden: true }, d.slides[1]],
+          },
+        })
+        usePresentationStore.getState().saveEditor()
+        usePresentationStore.getState().closeEditor()
+        usePresentationStore.getState().removeItem("d1")
+
+        scheduleActions.takeItem(itemFor("d1"))
+        expect(shown()).toEqual(["s2-t"])
+        expect(useScheduleStore.getState().liveItem).toMatchObject({
+          title: "Notices 2",
+          slides: [{ id: "s2" }],
+        })
+      } finally {
+        stop()
+      }
+    })
+
+    it("steps over a deck with every slide hidden, both ways", () => {
+      const a = deck("a", "A", [slide("a1", "a")])
+      const empty = deck("e", "Empty", [slide("e1", "e")])
+      const b = deck("b", "B", [slide("b1", "b")])
+      for (const d of [a, empty, b]) {
+        usePresentationStore.getState().upsert(d)
+        useScheduleStore.getState().addPresentation(d)
+      }
+      // Every slide of the middle deck is hidden after it was scheduled.
+      usePresentationStore
+        .getState()
+        .upsert({ ...empty, slides: [{ ...empty.slides[0], hidden: true }] })
+
+      scheduleActions.takeItem(itemFor("a"))
+      expect(shown()).toEqual(["a1-t"])
+      scheduleActions.nextSlide()
+      expect(shown()).toEqual(["b1-t"])
+      expect(useScheduleStore.getState().liveItem?.id).toBe(itemFor("b"))
+      scheduleActions.prevSlide()
+      expect(shown()).toEqual(["a1-t"])
+      expect(useScheduleStore.getState().liveItem?.id).toBe(itemFor("a"))
+    })
+  })
+
+  describe("the key Program keeps when a Studio save changes the live deck", () => {
+    const bs = () => useBroadcastStore.getState()
+    const live = () => useScheduleStore.getState()
+    const D = deck("d1", "Notices", [slide("s1", "one"), slide("s2", "two"), slide("s3", "three")])
+    let stop: () => void
+
+    /** The deck taken live on s2, as the Studio's library holds it. */
+    function takeS2() {
+      usePresentationStore.getState().upsert(D)
+      useScheduleStore.getState().addPresentation(D)
+      scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+      scheduleActions.selectSlide(1)
+      expect(bs().programSlide?.id).toBe("s2")
+    }
+    /** A save that renames the deck: the live slide stays, the key changes. */
+    const rename = () => usePresentationStore.getState().upsert({ ...D, title: "Renamed" })
+    const hideS2 = () =>
+      usePresentationStore.getState().upsert({
+        ...D,
+        slides: [D.slides[0], { ...D.slides[1], hidden: true }, D.slides[2]],
+      })
+
+    beforeEach(() => {
+      bs().clearProgram()
+      usePresentationStore.setState({ items: [] })
+      stop = startDeckFollow()
+    })
+    afterEach(() => stop())
+
+    it("moves the key and keeps the row on air when the live slide stays", () => {
+      takeS2()
+      const before = bs().programSource
+      rename()
+      expect(bs().programSource).not.toBe(before)
+      expect(bs().programSource).toBe(programSourceKey(live().liveItem!, 1))
+      expect(programShows(bs(), live().liveItem, live().liveSlideIndex)).toBe(true)
+    })
+
+    it("moves Black's held key too, so the row is red again once Black ends", () => {
+      takeS2()
+      bs().toggleBlack()
+      expect(bs().programSource).toBeNull()
+      rename()
+      expect(bs().preBlackSource).toBe(programSourceKey(live().liveItem!, 1))
+      bs().toggleBlack()
+      expect(bs().programSource).toBe(programSourceKey(live().liveItem!, 1))
+      expect(programShows(bs(), live().liveItem, live().liveSlideIndex)).toBe(true)
+    })
+
+    it("leaves Black's held key alone when the save hides the held slide", () => {
+      takeS2()
+      const held = bs().preBlackSource
+      bs().toggleBlack()
+      expect(bs().preBlackSource).not.toBe(held)
+      expect(bs().preBlackSource).toBe(programSourceKey(live().liveItem!, 1))
+      hideS2()
+      expect(live().liveGap).not.toBeNull()
+      // The cursor sits on s1 now. A key that moved to it would name s1 while
+      // Program shows the hidden s2 once Black ends.
+      bs().toggleBlack()
+      expect(bs().programSlide?.id).toBe("s2")
+      expect(bs().programSource).not.toBe(programSourceKey(live().liveItem!, live().liveSlideIndex))
+      expect(programShows(bs(), live().liveItem, live().liveSlideIndex)).toBe(false)
+      // The hidden slide still counts as on air, by its id.
+      expect(programShows(bs(), live().liveItem, live().liveSlideIndex, "s2")).toBe(true)
+    })
+
+    it("does not move the key while the on-air slide is hidden", () => {
+      takeS2()
+      // Program lags the cursor: it holds s1 under the key of slide 2. The
+      // slide at the cursor after the save (s1) is then the one on air.
+      const item = live().liveItem!
+      const s1 = slidesForItem(item)[0]
+      bs().setProgram(s1.render, null, s1.slide ?? null, null, programSourceKey(item, 1))
+      const key = bs().programSource
+      hideS2()
+      expect(live().liveGap).not.toBeNull()
+      expect(bs().programSource).toBe(key)
+    })
+
+    it("does not move the key when Program is not showing the live slide", () => {
+      takeS2()
+      const item = live().liveItem!
+      const s3 = slidesForItem(item)[2]
+      bs().setProgram(s3.render, null, s3.slide ?? null, null, programSourceKey(item, 1))
+      const key = bs().programSource
+      rename()
+      expect(bs().programSource).toBe(key)
+    })
+
+    it("does not move the key when the deck comes back without the on-air slide", () => {
+      takeS2()
+      const onAir = bs().programSlide
+      usePresentationStore.getState().removeItem("d1")
+      // The same deck returns to the library with other slides. The row's
+      // copy still airs s2, and nothing at the cursor is on air.
+      usePresentationStore
+        .getState()
+        .upsert({ ...D, slides: [slide("x1", "new one"), slide("x2", "new two")] })
+      expect(bs().programSlide).toBe(onAir)
+      expect(programShows(bs(), live().liveItem, live().liveSlideIndex)).toBe(false)
+    })
+
+    it("reads the gap's slide as on air only for this row and this slide", () => {
+      takeS2()
+      const item = live().liveItem!
+      const key = bs().programSource!
+      const base = { programCountdown: null, programSource: key, programSlide: { id: "s2" } }
+      // A gap open on s2, with s2 on air from this row.
+      expect(programShows(base as never, item, 0, "s2")).toBe(true)
+      // Program is on another slide of this row: the gap's slide is not on air.
+      expect(programShows({ ...base, programSlide: { id: "s3" } } as never, item, 0, "s2")).toBe(
+        false,
+      )
+      // Program holds the gap's slide id from another row of the same deck.
+      expect(programShows({ ...base, programSource: "row-b|rev|1" } as never, item, 0, "s2")).toBe(
+        false,
+      )
+      // No gap open: only the exact key counts.
+      expect(programShows(base as never, item, 0)).toBe(false)
+    })
+
+    it("does not move the key of another row of the same deck", () => {
+      takeS2()
+      const rowA = live().liveItem!
+      const rowB = { ...rowA, id: "row-b" }
+      useScheduleStore.setState({ items: [rowA, rowB] })
+      scheduleActions.takeItem(rowB.id)
+      scheduleActions.selectSlide(1)
+      expect(bs().programSource?.startsWith("row-b|")).toBe(true)
+      // Row A is the live item while Program shows row B's copy of s2.
+      useScheduleStore.getState().setLive(rowA, 1)
+      const key = bs().programSource
+      rename()
+      expect(live().liveItem?.id).toBe(rowA.id)
+      expect(bs().programSource).toBe(key)
+    })
   })
 
   it("does not touch non-presentation items", () => {

@@ -163,6 +163,7 @@ describe("the operator's points", () => {
     paragraphs: store().paragraphs,
     mine: store().mine,
     dropped: store().dropped,
+    ids: store().ids,
   })
 
   beforeEach(() => {
@@ -319,8 +320,84 @@ describe("the operator's points", () => {
 
     expect(store().restorePoints(before, store().paragraphs)).toBe(true)
     expect(store().paragraphs).toEqual(["one", "two", "Third, mine"])
+    expect(store().ids).toEqual(before.ids)
     expect(theirs()).toEqual([false, false, true])
     expect(store().dropped).toEqual([])
+  })
+
+  it("keeps each point's id through edits, drops, adds and rewrites", () => {
+    const [one, two, three] = store().ids
+    expect(new Set([one, two, three]).size).toBe(3)
+    store().editPoint(2, "three", "Third, mine")
+    expect(store().ids).toEqual([one, two, three])
+    store().dropPoint(0, "one")
+    expect(store().ids).toEqual([two, three])
+    store().addPoint("Last")
+    const last = store().ids[2]
+    expect([one, two, three]).not.toContain(last)
+    // A rewrite keeps the id of a point with the same words, and a kept point
+    // of the operator's keeps its own.
+    store().applyResult("x", ["two"], 500, 2)
+    expect(store().paragraphs).toEqual(["two", "Third, mine", "Last"])
+    expect(store().ids).toEqual([two, three, last])
+  })
+
+  it("matches ids to points by their words, not their place", () => {
+    const [one, two, three] = store().ids
+    store().applyResult("x", ["one", "new", "two", "three"], 500, 2)
+    const ids = store().ids
+    expect([ids[0], ids[2], ids[3]]).toEqual([one, two, three])
+    expect([one, two, three]).not.toContain(ids[1])
+    // Reworded words take a new id rather than the old one at their place.
+    store().applyResult("x", ["one", "new", "Two, reworded", "three"], 700, 3)
+    expect(store().ids[2]).not.toBe(two)
+  })
+
+  it("gives words more than one point shares a new id", () => {
+    const [one, , three] = store().ids
+    store().applyResult("x", ["one", "one", "three"], 500, 2)
+    const ids = store().ids
+    expect(ids).not.toContain(one)
+    expect(ids[0]).not.toBe(ids[1])
+    expect(ids[2]).toBe(three)
+  })
+
+  it("keeps the operator's point id when a rewrite holds it, by its words or the ones it replaced", () => {
+    const [one, , three] = store().ids
+    store().editPoint(2, "three", "Third, mine")
+    store().applyResult("x", ["one", "Third, mine", "new"], 500, 2)
+    expect(store().paragraphs).toEqual(["one", "Third, mine", "new"])
+    expect(store().ids.slice(0, 2)).toEqual([one, three])
+    expect([one, three]).not.toContain(store().ids[2])
+
+    // The rewrite wrote Hark's old wording back. It is still their point.
+    store().applyResult("x", ["one", "three", "newer"], 700, 3)
+    expect(store().paragraphs).toEqual(["one", "Third, mine", "newer"])
+    expect(store().ids.slice(0, 2)).toEqual([one, three])
+  })
+
+  it("keeps the operator's point id when it is put back after a rewrite left it out", () => {
+    const [one, , three] = store().ids
+    store().editPoint(2, "three", "Third, mine")
+    store().applyResult("x", ["one", "new"], 500, 2)
+    expect(store().paragraphs).toEqual(["one", "new", "Third, mine"])
+    expect(store().ids[0]).toBe(one)
+    expect(store().ids[2]).toBe(three)
+    expect([one, three]).not.toContain(store().ids[1])
+  })
+
+  it("keeps the id of Hark's point whose text matches one of the operator's with no words in it", () => {
+    // Text with no words is never taken for the operator's wording, so both
+    // can stand side by side, and each keeps its own id.
+    store().reset()
+    store().applyResult("x", ["\u2014", "two"], 300, 1)
+    const [hark, other] = store().ids
+    store().editPoint(1, "two", "\u2014")
+    expect(store().mine).toEqual([null, { replaced: "two" }])
+    store().applyResult("x", ["\u2014", "new"], 500, 2)
+    expect(store().paragraphs).toEqual(["\u2014", "\u2014", "new"])
+    expect(store().mine).toEqual([null, { replaced: "two" }, null])
+    expect(store().ids.slice(0, 2)).toEqual([hark, other])
   })
 
   it("will not undo over a rewrite that landed since", () => {

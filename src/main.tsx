@@ -1,6 +1,7 @@
 import { StrictMode } from "react"
 import { flushSync } from "react-dom"
 import { createRoot } from "react-dom/client"
+import { getCurrentWindow } from "@tauri-apps/api/window"
 
 import "./index.css"
 import App from "./App"
@@ -8,11 +9,12 @@ import { CrashCard } from "@/components/crash-card"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { bibleActions } from "@/hooks/use-bible"
-import { loadSavedData } from "@/lib/startup"
+import { loadSavedData, PRESENTATIONS } from "@/lib/startup"
 import { startEngine } from "@/engine"
 import { notify } from "@/engine/notify"
 import { transcription } from "@/engine/transcription"
 import { applyMode } from "@/lib/mode"
+import { saveOnClose } from "@/lib/save-on-close"
 
 applyMode()
 
@@ -50,6 +52,12 @@ transcription
     return null
   })
   .then((failed) => {
+    // Only the main window holds the Studio, so only it waits to save on close.
+    // A library that did not load is never written this session, and the
+    // notice below says so, so a quit doesn't ask about it again.
+    if (failed && !failed.includes(PRESENTATIONS)) {
+      void saveOnClose(getCurrentWindow()).catch(console.error)
+    }
     // Rendered synchronously, so the window paints before the engine starts.
     // A part that fails to start is reported on screen.
     flushSync(() =>

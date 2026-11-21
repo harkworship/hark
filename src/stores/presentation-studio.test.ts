@@ -1,0 +1,359 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { Presentation, SlideMaster } from "@/types/presentation"
+import { PRESENTATION_VERSION } from "@/types/presentation"
+import { DEFAULT_TRANSITION } from "@/types/transition"
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(),
+  convertFileSrc: (p: string) => p,
+}))
+
+vi.mock("@tauri-apps/plugin-store", () => ({
+  load: vi.fn().mockResolvedValue({ get: vi.fn(), set: vi.fn(), save: vi.fn() }),
+}))
+
+/** A fresh store with a five slide deck open, slide ids s0..s4. */
+async function openDeck() {
+  const { usePresentationStore } = await import("./presentation-store")
+  const s = usePresentationStore.getState()
+  s.openNew()
+  for (let i = 0; i < 4; i++) usePresentationStore.getState().addSlide()
+  const draft = usePresentationStore.getState().draft!
+  usePresentationStore.setState({
+    draft: { ...draft, slides: draft.slides.map((x, i) => ({ ...x, id: `s${i}` })) },
+    activeSlideId: "s0",
+    past: [],
+    future: [],
+  })
+  const get = () => usePresentationStore.getState()
+  const ids = () => get().draft!.slides.map((x) => x.id)
+  return { get, ids, store: usePresentationStore }
+}
+
+describe("Studio slide actions with undo and redo", () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+
+  it("moveSlides moves a picked group as one step and undoes back", async () => {
+    const { get, ids } = await openDeck()
+    get().moveSlides(["s1", "s2"], 2)
+    expect(ids()).toEqual(["s0", "s3", "s1", "s2", "s4"])
+    expect(get().past).toHaveLength(1)
+    get().undo()
+    expect(ids()).toEqual(["s0", "s1", "s2", "s3", "s4"])
+    get().redo()
+    expect(ids()).toEqual(["s0", "s3", "s1", "s2", "s4"])
+  })
+
+  it("moveSlides to the same place takes no undo step", async () => {
+    const { get } = await openDeck()
+    get().moveSlides(["s1"], 1)
+    expect(get().past).toHaveLength(0)
+  })
+
+  it("setSlidesHidden hides and shows slides", async () => {
+    const { get } = await openDeck()
+    get().setSlidesHidden(["s1", "s3"], true)
+    expect(
+      get()
+        .draft!.slides.filter((x) => x.hidden)
+        .map((x) => x.id),
+    ).toEqual(["s1", "s3"])
+    get().setSlidesHidden(["s1"], false)
+    expect("hidden" in get().draft!.slides[1]).toBe(false)
+    get().undo()
+    get().undo()
+    expect(get().draft!.slides.some((x) => x.hidden)).toBe(false)
+  })
+
+  it("deleteSlides picks a new active slide and always keeps one", async () => {
+    const { get, ids } = await openDeck()
+    get().setActiveSlide("s2")
+    get().deleteSlides(["s2", "s3"])
+    expect(ids()).toEqual(["s0", "s1", "s4"])
+    expect(get().activeSlideId).toBe("s4")
+    get().deleteSlides(["s0", "s1", "s4"])
+    expect(ids()).toEqual(["s0", "s1", "s4"])
+    get().undo()
+    expect(ids()).toHaveLength(5)
+  })
+
+  it("duplicateSlides puts each copy after its slide with new element ids", async () => {
+    const { get, ids } = await openDeck()
+    get().addText()
+    const original = get().draft!.slides[0].elements[0].id
+    get().duplicateSlides(["s0"])
+    expect(ids()).toHaveLength(6)
+    const copy = get().draft!.slides[1]
+    expect(copy.id).not.toBe("s0")
+    expect(copy.elements[0].id).not.toBe(original)
+    expect(get().activeSlideId).toBe(copy.id)
+  })
+
+  it("replaceSlide swaps content with new ids and keeps the transition", async () => {
+    const { get } = await openDeck()
+    get().setSlidesTransition(["s0"], DEFAULT_TRANSITION)
+    const { textEl } = await import("@/components/studio/slides/templates")
+    const content = {
+      background: { type: "solid" as const, color: "#123456" },
+      elements: [textEl({ id: "keep", text: "Hi", x: 0, y: 0, w: 10, h: 10 })],
+    }
+    get().replaceSlide("s0", content)
+    const s0 = get().draft!.slides[0]
+    expect(s0.background.color).toBe("#123456")
+    expect(s0.transition?.type).toBe("fade")
+    expect(s0.elements).toHaveLength(1)
+    expect(s0.elements[0].id).not.toBe("keep")
+    get().undo()
+    expect(get().draft!.slides[0].background.color).not.toBe("#123456")
+  })
+
+  it("setBackgroundOnAll gives every slide the background in one step", async () => {
+    const { get } = await openDeck()
+    get().setBackgroundOnAll({ type: "solid", color: "#abcdef" })
+    expect(get().draft!.slides.every((x) => x.background.color === "#abcdef")).toBe(true)
+    expect(get().past).toHaveLength(1)
+    get().undo()
+    expect(get().draft!.slides.some((x) => x.background.color === "#abcdef")).toBe(false)
+  })
+
+  it("setSlidesTransition sets some slides or all of them", async () => {
+    const { get } = await openDeck()
+    const fade = DEFAULT_TRANSITION
+    get().setSlidesTransition(["s1"], fade)
+    expect(get().draft!.slides.map((x) => x.transition?.type ?? null)).toEqual([
+      null,
+      "fade",
+      null,
+      null,
+      null,
+    ])
+    get().setSlidesTransition(null, { ...fade, type: "zoom" })
+    expect(get().draft!.slides.every((x) => x.transition?.type === "zoom")).toBe(true)
+    get().undo()
+    expect(get().draft!.slides[1].transition?.type).toBe("fade")
+  })
+
+  it("commitElements and patchElements are one undo step each", async () => {
+    const { get } = await openDeck()
+    get().addShape("rect")
+    const id = get().draft!.slides[0].elements[0].id
+    const before = get().past.length
+    get().patchElements({ [id]: { x: 777 } })
+    expect(get().draft!.slides[0].elements[0].x).toBe(777)
+    expect(get().past.length).toBe(before + 1)
+    get().undo()
+    expect(get().draft!.slides[0].elements[0].x).not.toBe(777)
+  })
+
+  it("addElements stacks on top and selects the new items", async () => {
+    const { get } = await openDeck()
+    get().addShape("rect")
+    const first = get().draft!.slides[0].elements[0]
+    get().addElements([{ ...first, id: "new", zIndex: 0 }])
+    const added = get().draft!.slides[0].elements.find((e) => e.id === "new")!
+    expect(added.zIndex).toBeGreaterThan(first.zIndex)
+    expect(get().selectedIds).toEqual(["new"])
+  })
+
+  it("insertSlide adds after the given slide and opens it", async () => {
+    const { get, ids } = await openDeck()
+    get().insertSlide("s1")
+    expect(ids()[2]).toBe(get().activeSlideId)
+    expect(ids()).toHaveLength(6)
+  })
+})
+
+describe("template preview", () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+
+  it("a trial leaves the deck and its history alone until Use", async () => {
+    const { get } = await openDeck()
+    const { previewTemplate, leaveTemplate, keepTemplate } =
+      await import("@/components/studio/slides/template-preview")
+    const { TEMPLATES } = await import("@/components/studio/slides/templates")
+    const { studioUi } = await import("@/components/studio/slides/studio-ui")
+    get().addText()
+    const draft = get().draft
+    const before = structuredClone(draft!.slides[0].elements)
+    const pastLen = get().past.length
+
+    previewTemplate(TEMPLATES[0])
+    previewTemplate(TEMPLATES[1])
+    expect(get().draft).toBe(draft)
+    expect(get().past.length).toBe(pastLen)
+    expect(studioUi.get().templatePreview?.name).toBe(TEMPLATES[1].name)
+
+    leaveTemplate()
+    expect(studioUi.get().templatePreview).toBeNull()
+    expect(get().draft).toBe(draft)
+    expect(get().future).toEqual([])
+
+    previewTemplate(TEMPLATES[2])
+    keepTemplate()
+    expect(studioUi.get().templatePreview).toBeNull()
+    expect(get().draft!.slides[0].elements).not.toEqual(before)
+    expect(get().past.length).toBe(pastLen + 1)
+    get().undo()
+    expect(get().draft!.slides[0].elements).toEqual(before)
+  })
+
+  it("does nothing in master mode", async () => {
+    const { get } = await openDeck()
+    const { previewTemplate } = await import("@/components/studio/slides/template-preview")
+    const { TEMPLATES } = await import("@/components/studio/slides/templates")
+    const { studioUi } = await import("@/components/studio/slides/studio-ui")
+    get().setMasterMode(true)
+    previewTemplate(TEMPLATES[0])
+    expect(studioUi.get().templatePreview).toBeNull()
+  })
+})
+
+describe("migration", () => {
+  const master = (): SlideMaster => ({
+    background: { type: "solid", color: "#000000" },
+    elements: [],
+    textDefaults: {},
+    shapeDefaults: {},
+  })
+
+  it("fills in what older decks left out", async () => {
+    const { migratePresentation } = await import("@/lib/presentation-migrate")
+    const old = {
+      id: "p",
+      title: 5,
+      slides: [
+        {
+          id: "a",
+          hidden: "yes",
+          elements: [
+            { id: "e1", type: "shape", shape: "rect", x: 10, y: 10, w: 0, h: 50 },
+            { id: "e2", type: "image", src: "x", x: 0, y: 0, w: 10, h: 10, opacity: 4, locked: 1 },
+            { type: "text" },
+            null,
+          ],
+        },
+      ],
+    } as unknown as Presentation
+    const p = migratePresentation(old, master)
+    expect(p.version).toBe(PRESENTATION_VERSION)
+    expect(p.title).toBe("Untitled")
+    expect(p.master).toEqual(master())
+    const slide = p.slides[0]
+    expect("hidden" in slide).toBe(false)
+    expect(slide.background).toEqual({ type: "solid", color: "#000000" })
+    expect(slide.elements.map((e) => e.id)).toEqual(["e1", "e2"])
+    const [shape, image] = slide.elements
+    expect(shape).toMatchObject({ w: 1, rotation: 0, opacity: 1, zIndex: 1 })
+    expect(image).toMatchObject({ opacity: 1, zIndex: 2, fit: "contain" })
+    expect("locked" in image).toBe(false)
+  })
+
+  it("keeps a crop inside the picture", async () => {
+    const { migrateElement } = await import("@/lib/presentation-migrate")
+    const img = {
+      id: "i",
+      type: "image",
+      src: "x",
+      x: 0,
+      y: 0,
+      w: 10,
+      h: 10,
+      fit: "cover",
+      crop: { x: 0.8, y: -1, w: 0.5, h: 0.5 },
+    }
+    const out = migrateElement(img as never, 0)
+    // It slides back inside the picture and keeps its size, as the crop tool does.
+    expect(out.type === "image" && out.crop).toEqual({ x: 0.5, y: 0, w: 0.5, h: 0.5 })
+    // A crop with no height shows no picture, so it goes.
+    const flat = migrateElement({ ...img, crop: { x: 0, y: 0, w: 1, h: 0 } } as never, 0)
+    expect(flat.type === "image" && flat.crop).toBeNull()
+  })
+
+  it("opens again every crop the crop tool can make", async () => {
+    const { migrateElement } = await import("@/lib/presentation-migrate")
+    const { applyCrop, clampRect } = await import("@/components/studio/crop")
+    // The smallest crop, hard against the right edge of a 1920 px picture.
+    const full = { x: 0, y: 0, w: 1920, h: 1080 }
+    const rect = clampRect({ x: 1920, y: 0, w: 1, h: 1080 }, full)
+    expect(rect).toEqual({ x: 1904, y: 0, w: 16, h: 1080 })
+    const { box, crop } = applyCrop(full, rect)
+    const img = { id: "i", type: "image", src: "x", ...box, fit: "cover", crop } as never
+    const out = migrateElement(img, 0)
+    expect(out.type === "image" && out.crop).toEqual(crop)
+  })
+
+  it("is safe to run twice", async () => {
+    const { migratePresentation } = await import("@/lib/presentation-migrate")
+    const { SAMPLE_PRESENTATION } = await import("@/lib/sample-presentation")
+    const once = migratePresentation(structuredClone(SAMPLE_PRESENTATION), master)
+    expect(migratePresentation(structuredClone(once), master)).toEqual(once)
+  })
+
+  it("visibleSlides skips hidden slides, even when all are hidden", async () => {
+    const { visibleSlides } = await import("@/lib/presentation-migrate")
+    const bg = { type: "solid" as const, color: "#000" }
+    const a = { id: "a", background: bg, elements: [] }
+    const b = { id: "b", background: bg, elements: [], hidden: true }
+    expect(visibleSlides([a, b]).map((x) => x.id)).toEqual(["a"])
+    expect(visibleSlides([b])).toEqual([])
+  })
+})
+
+describe("studio helpers", () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+
+  it("stepZoom walks the zoom steps both ways", async () => {
+    const { stepZoom } = await import("@/components/studio/slides/studio-ui")
+    expect(stepZoom(0.5, 1)).toBe(0.67)
+    expect(stepZoom(0.6, -1)).toBe(0.5)
+    expect(stepZoom(2, 1)).toBe(2)
+    expect(stepZoom(0.1, -1)).toBe(0.1)
+  })
+
+  it("scaleText scales the type and its runs with the box", async () => {
+    const { scaleText } = await import("@/components/studio/slides/actions")
+    const { textEl } = await import("@/components/studio/slides/templates")
+    const el = textEl({
+      text: "Hi",
+      x: 0,
+      y: 0,
+      w: 10,
+      h: 10,
+      fontSize: 60,
+      letterSpacing: 2,
+      paragraphs: [{ runs: [{ text: "Hi", fontSize: 30 }] }],
+    })
+    const out = scaleText(el, 1.5)
+    expect(out.fontSize).toBe(90)
+    expect(out.letterSpacing).toBe(3)
+    expect(out.paragraphs![0].runs[0].fontSize).toBe(45)
+    expect(scaleText(el, 0.01).fontSize).toBe(4)
+  })
+
+  it("every template builds with the deck's font and fits the slide", async () => {
+    const { TEMPLATES, buildTemplate } = await import("@/components/studio/slides/templates")
+    const { SLIDE_W, SLIDE_H } = await import("@/types/presentation")
+    const m: SlideMaster = {
+      background: { type: "solid", color: "#101010" },
+      elements: [],
+      textDefaults: { fontFamily: "Lora, serif" },
+      shapeDefaults: {},
+    }
+    for (const t of TEMPLATES) {
+      const built = buildTemplate(t, m)
+      expect(built.background.color).toBe("#101010")
+      for (const e of built.elements) {
+        if (e.type === "text") expect(e.fontFamily).toBe("Lora, serif")
+        expect(e.x).toBeGreaterThanOrEqual(0)
+        expect(e.x + e.w).toBeLessThanOrEqual(SLIDE_W)
+        expect(e.y + e.h).toBeLessThanOrEqual(SLIDE_H)
+      }
+    }
+  })
+})

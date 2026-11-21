@@ -13,6 +13,8 @@ export function paragraphCount(el: TextElement): number {
  * text element consumes one click per paragraph; any other click build is one.
  */
 export function clickStepsFor(el: SlideElement): number {
+  // A hidden element never shows, so it takes no click.
+  if (el.hidden) return 0
   const a = el.animation
   if (!a || a.type === "none" || (a.trigger ?? "auto") !== "click") return 0
   if (a.byParagraph && el.type === "text") return Math.max(1, paragraphCount(el))
@@ -48,4 +50,19 @@ export function clickRevealMap(
     consumed += steps
   }
   return map
+}
+
+/**
+ * The build step after one press forward or back, or null when the slide has
+ * no build left that way and the press should move to another slide. The
+ * live output and the Studio preview both step with this.
+ */
+export function nextBuildStep(
+  slide: Pick<Slide, "elements"> | null | undefined,
+  step: number,
+  delta: 1 | -1,
+): number | null {
+  const total = totalClickSteps(slide)
+  const next = step + delta
+  return total === 0 || next < 0 || next > total ? null : next
 }

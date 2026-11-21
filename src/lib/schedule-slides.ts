@@ -2,7 +2,7 @@ import type { ScheduleItem, ScheduleSlide } from "@/types/schedule"
 import type { BroadcastTheme } from "@/types/broadcast"
 import { translationAbbrev } from "@/hooks/use-broadcast"
 import { bilingualRenderData } from "@/lib/hymn-pairing"
-import { flattenForDisplay } from "@/lib/flatten-slide"
+import { outputSlides } from "@/lib/flatten-slide"
 import { paginatePassage } from "@/lib/passage-reflow"
 import { verseReflowConfig, makeVerseMeasurer } from "@/lib/measure-canvas"
 import { formatPassageReference } from "@/lib/reference-parser"
@@ -69,16 +69,12 @@ export function slidesForItem(
   }
 
   if (item.kind === "presentation") {
-    return item.slides.map((slide, idx) => ({
+    // Hidden slides never air, even from an item saved before they were hidden.
+    return outputSlides(item.slides, item.master).map((slide, idx) => ({
       id: `${item.id}:${idx}`,
       label: `Slide ${idx + 1}`,
       render: { reference: item.title, segments: [] },
-      // Use the master's transition as the slide's fallback, so the live output
-      // animates each slide with its own spec or the master's.
-      slide: {
-        ...flattenForDisplay(slide, item.master),
-        transition: slide.transition ?? item.master.transition,
-      },
+      slide,
     }))
   }
 

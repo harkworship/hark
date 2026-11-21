@@ -195,7 +195,9 @@ describe("refreshRenderedDeck on a shorter deck", () => {
 
     scheduleActions.commitLive()
     const after = useScheduleStore.getState()
-    expect(after.liveItem).toBe(cuedItem)
+    // The Studio airs a deck item as the library holds it, a copy with the
+    // shown slides, so this compares by value.
+    expect(after.liveItem).toEqual(cuedItem)
     expect(programShows(useBroadcastStore.getState(), after.liveItem, 1)).toBe(true)
   })
 
@@ -326,7 +328,8 @@ describe("refreshRenderedDeck when PowerPoint fails to render", () => {
     await refreshRenderedDeck("deck")
 
     const item = useScheduleStore.getState().items[0]
-    expect(item.kind === "presentation" && item.slides).toBe(deck.slides)
+    // The row's slides are the deck's shown slides, a new array, so compare by value.
+    expect(item.kind === "presentation" && item.slides).toEqual(deck.slides)
   })
 })
 

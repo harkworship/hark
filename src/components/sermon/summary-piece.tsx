@@ -157,7 +157,12 @@ function announceRewrites(el: HTMLElement | null) {
 /** Drop a point, with Undo. Returns false if a rewrite moved it first. */
 function dropPoint(index: number, was: string): boolean {
   const store = useSermonSummaryStore.getState()
-  const before = { paragraphs: store.paragraphs, mine: store.mine, dropped: store.dropped }
+  const before = {
+    paragraphs: store.paragraphs,
+    mine: store.mine,
+    dropped: store.dropped,
+    ids: store.ids,
+  }
   if (!store.dropPoint(index, was)) return false
   const after = useSermonSummaryStore.getState().paragraphs
   notify.info("Point dropped", {

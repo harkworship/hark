@@ -2,7 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { Slide } from "@/types"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
-import { programShows, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import {
+  programShows,
+  scheduleActions,
+  startDeckFollow,
+  useScheduleStore,
+} from "@/stores/schedule-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -2252,6 +2257,144 @@ describe("sermon.present", () => {
     useSermonSummaryStore.getState().dropPoint(1, "b")
     sermon.present()
     expect(useScheduleStore.getState().items).toHaveLength(1)
+  })
+
+  it("keeps a live summary on its point when presented again", () => {
+    const stop = startDeckFollow()
+    try {
+      useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+      useSermonSummaryStore.getState().reset()
+      useSermonSummaryStore.getState().applyResult("a\n\nb\n\nc", ["a", "b", "c"], 0, 1)
+      sermon.present()
+      scheduleActions.commitLive()
+      scheduleActions.nextSlide()
+      expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
+
+      sermon.present()
+      const s = useScheduleStore.getState()
+      expect(s.liveSlideIndex).toBe(1)
+      const { presentationId, ids } = useSermonSummaryStore.getState()
+      expect(s.liveSlideId).toBe(`${presentationId}-${ids[1]}`)
+    } finally {
+      stop()
+    }
+  })
+
+  describe("a point dropped while the summary is live", () => {
+    /** Point b on air out of a, b, c, with deck follow running as in the app. */
+    function bOnAir() {
+      const stop = startDeckFollow()
+      useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+      useBroadcastStore.getState().clearProgram()
+      useSermonSummaryStore.getState().reset()
+      useSermonSummaryStore.getState().applyResult("a\n\nb\n\nc", ["a", "b", "c"], 0, 1)
+      sermon.present()
+      scheduleActions.commitLive()
+      scheduleActions.nextSlide()
+      return stop
+    }
+    const onAir = () => {
+      const el = useBroadcastStore.getState().programSlide?.elements[0]
+      return el?.type === "text" ? el.text : undefined
+    }
+
+    it("dropping a point before the live one keeps Program on the live point", () => {
+      const stop = bOnAir()
+      try {
+        expect(onAir()).toBe("b")
+        useSermonSummaryStore.getState().dropPoint(0, "a")
+        sermon.present()
+        expect(onAir()).toBe("b")
+        scheduleActions.nextSlide()
+        expect(onAir()).toBe("c")
+      } finally {
+        stop()
+      }
+    })
+
+    it("a rolling refresh that adds a point before the live one keeps Program on it", () => {
+      const stop = bOnAir()
+      try {
+        const live = useScheduleStore.getState().liveSlideId
+        useSermonSummaryStore.getState().applyResult("a\n\nx\n\nb\n\nc", ["a", "x", "b", "c"], 0, 2)
+        sermon.present()
+        expect(onAir()).toBe("b")
+        expect(useScheduleStore.getState().liveSlideId).toBe(live)
+        scheduleActions.nextSlide()
+        expect(onAir()).toBe("c")
+      } finally {
+        stop()
+      }
+    })
+
+    it("a refresh that rewords the live last point and adds one: Next airs the reworded point", () => {
+      const stop = bOnAir()
+      try {
+        scheduleActions.nextSlide()
+        expect(onAir()).toBe("c")
+        useSermonSummaryStore
+          .getState()
+          .applyResult("a\n\nb\n\nc more\n\nd", ["a", "b", "c more", "d"], 0, 2)
+        sermon.present()
+        expect(onAir()).toBe("c")
+        scheduleActions.nextSlide()
+        expect(onAir()).toBe("c more")
+        scheduleActions.nextSlide()
+        expect(onAir()).toBe("d")
+      } finally {
+        stop()
+      }
+    })
+
+    it("a one-point summary reworded with a point added: Next airs the reworded point", () => {
+      const stop = startDeckFollow()
+      try {
+        useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+        useBroadcastStore.getState().clearProgram()
+        useSermonSummaryStore.getState().reset()
+        useSermonSummaryStore.getState().applyResult("a", ["a"], 0, 1)
+        sermon.present()
+        scheduleActions.commitLive()
+        expect(onAir()).toBe("a")
+        useSermonSummaryStore.getState().applyResult("a more\n\nb", ["a more", "b"], 0, 2)
+        sermon.present()
+        expect(onAir()).toBe("a")
+        scheduleActions.nextSlide()
+        expect(onAir()).toBe("a more")
+      } finally {
+        stop()
+      }
+    })
+
+    it("dropping the live point cues the point after it, which is what Take keeps the place with", () => {
+      const stop = bOnAir()
+      try {
+        useSermonSummaryStore.getState().dropPoint(1, "b")
+        sermon.present()
+        expect(useScheduleStore.getState().liveGap).not.toBeNull()
+        // The deck is now a, c. Preview holds c, the point Next airs, and not
+        // a, which sits at the cursor before the gap.
+        expect(useScheduleStore.getState().cuedIndex).toBe(1)
+        const cued = useBroadcastStore.getState().previewSlide?.elements[0]
+        expect(cued?.type === "text" ? cued.text : undefined).toBe("c")
+        expect(onAir()).toBe("b")
+      } finally {
+        stop()
+      }
+    })
+
+    it("dropping the live point leaves Program alone, and Next airs the point after it", () => {
+      const stop = bOnAir()
+      try {
+        useSermonSummaryStore.getState().dropPoint(1, "b")
+        sermon.present()
+        expect(onAir()).toBe("b")
+        scheduleActions.nextSlide()
+        expect(onAir()).toBe("c")
+      } finally {
+        stop()
+      }
+    })
   })
 
   it("cues new points without changing what is on air until Take", () => {

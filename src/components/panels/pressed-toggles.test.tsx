@@ -20,7 +20,8 @@ import { usePresentationStore } from "@/stores/presentation-store"
 import type { MediaItem } from "@/types"
 import { CountdownDialog } from "@/components/controls/countdown-dialog"
 import { ThemeDesigner } from "@/components/broadcast/theme-designer"
-import { SlideList } from "@/components/presentation/slide-list"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { PageStrip } from "@/components/studio/slides/page-strip"
 import { MediaControls } from "./media-controls"
 import { MediaTab } from "./media-tab"
 import { PresentationsTab } from "./presentations-tab"
@@ -93,16 +94,22 @@ describe("selected segments carry aria-pressed", () => {
     expect(document.querySelectorAll(pressed)).toHaveLength(groups)
   })
 
-  it("marks the Slides and Master switch in the deck editor", async () => {
+  it("marks the Master toggle in the Slides studio", async () => {
+    // The Studio replaced the Slides and Master pair with one Master toggle.
     usePresentationStore.getState().openNew()
-    await act(async () => root.render(<SlideList />))
-    const [slides, master] = [...document.querySelectorAll("button[aria-pressed]")]
-    expect(slides.textContent).toBe("Slides")
-    expect(slides.matches(pressed)).toBe(true)
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <PageStrip />
+        </TooltipProvider>,
+      ),
+    )
+    const master = [...document.querySelectorAll("button[aria-pressed]")].find(
+      (b) => b.textContent === "Master",
+    ) as HTMLButtonElement
     expect(master.matches(pressed)).toBe(false)
-    await act(async () => (master as HTMLButtonElement).click())
+    await act(async () => master.click())
     expect(master.matches(pressed)).toBe(true)
-    expect(slides.matches(pressed)).toBe(false)
   })
 
   // The full designer is heavy to mount, so give it room on a busy machine.

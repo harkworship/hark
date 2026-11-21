@@ -19,6 +19,7 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { search } from "@/search/store"
 import { useScheduleStore, useBroadcastStore, scheduleActions, programShows } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
+import { visibleSlides } from "@/lib/presentation-migrate"
 import type { ScheduleItem, Song } from "@/types"
 
 function itemLabel(item: ScheduleItem): string {
@@ -100,12 +101,14 @@ function ScheduleRow({
         : item.kind === "presentation"
           ? MonitorPlayIcon
           : BookOpenIcon
+  // A deck counts the slides it airs now, from the library copy when there is one.
+  const deckSlides = usePresentationStore((s) =>
+    item.kind === "presentation"
+      ? (s.items.find((p) => p.id === item.presentationId)?.slides ?? item.slides)
+      : null,
+  )
   const slideCount =
-    item.kind === "song"
-      ? item.sections.length
-      : item.kind === "presentation"
-        ? item.slides.length
-        : 1
+    item.kind === "song" ? item.sections.length : deckSlides ? visibleSlides(deckSlides).length : 1
 
   return (
     <div
@@ -148,6 +151,11 @@ function ScheduleRow({
           className="size-1.5 shrink-0 animate-pulse rounded-full bg-hear"
         />
       )}
+      {item.kind === "presentation" && slideCount === 0 && (
+        <Badge variant="outline" className="shrink-0 text-[0.5rem]" title="Every slide is hidden">
+          All hidden
+        </Badge>
+      )}
       {slideCount > 1 && (
         <Badge variant="outline" className="shrink-0 text-[0.5rem]">
           {slideCount}
@@ -184,8 +192,11 @@ export function SchedulePanel() {
   // A row is red only while Program shows its current content. Detection can
   // refine a taken verse in place, which keeps the id but not the words.
   const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
+  const gapSlideId = useScheduleStore((s) => (s.liveGap ? s.liveSlideId : null))
   const liveRow = items.find((i) => i.id === liveItemId) ?? null
-  const liveRowOnAir = useBroadcastStore((s) => programShows(s, liveRow, liveSlideIndex))
+  const liveRowOnAir = useBroadcastStore((s) =>
+    programShows(s, liveRow, liveSlideIndex, gapSlideId),
+  )
   const highlightedId = useScheduleStore((s) => s.highlightedId)
   const [dragIndex, setDragIndex] = useState<number | null>(null)
 

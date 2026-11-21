@@ -11,6 +11,7 @@ import {
 } from "@/lib/saved-shape"
 import type {
   ScheduleItem,
+  ScheduleSlide,
   ScheduleSource,
   ScriptureScheduleItem,
   SongScheduleItem,
@@ -21,13 +22,24 @@ import type {
   MediaItem,
   Presentation,
   Slide,
-  ScheduleSlide,
 } from "@/types"
 import type { VerseRenderData, VerseSegment } from "@/types/broadcast"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import type { BroadcastTheme } from "@/types/broadcast"
 import { pairSections, type HymnDisplayMode } from "@/lib/hymn-pairing"
+import { visibleSlides } from "@/lib/presentation-migrate"
+import { notify } from "@/engine/notify"
+import { usePresentationStore, writeBeforeLibrary } from "@/stores/presentation-store"
+
+/**
+ * Where an on-air slide the deck no longer shows was: the id of the deck slide
+ * before it, or null when it was first. Next airs the first shown slide after
+ * `before` in the deck as it is now, so a slide added after the gap airs too.
+ */
+export interface LiveGap {
+  before: string | null
+}
 
 interface ScheduleState {
   items: ScheduleItem[]
@@ -46,6 +58,20 @@ interface ScheduleState {
   cuedIndex: number
   liveItem: ScheduleItem | null
   liveSlideIndex: number
+  /**
+   * The id of the deck slide that went on air, or null for other items. It is
+   * kept apart from `liveSlideIndex`, the cursor that Next steps from. When the
+   * on-air slide is hidden in the Studio the cursor moves to the slide before
+   * the gap, but this still names the slide Program shows.
+   */
+  liveSlideId: string | null
+  /**
+   * Where the on-air slide was, while the deck no longer shows it: the id of
+   * the slide before it in the deck. Later saves keep it pointing at a slide
+   * still in the deck, so Next and Back step from the real neighbours. Null
+   * while the on-air slide is shown.
+   */
+  liveGap: LiveGap | null
 
   // Pure setters
   addScripture: (
@@ -123,6 +149,8 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
   cuedIndex: 0,
   liveItem: null,
   liveSlideIndex: 0,
+  liveSlideId: null,
+  liveGap: null,
 
   addScripture: (verses, reference, opts) =>
     set((state) => {
@@ -200,7 +228,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
         id: crypto.randomUUID(),
         presentationId: presentation.id,
         title: presentation.title,
-        slides: presentation.slides,
+        slides: visibleSlides(presentation.slides),
         master: presentation.master,
         source: opts?.source ?? "manual",
         confidence: 1,
@@ -214,6 +242,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
       items: state.items.filter((i) => i.id !== id),
       activeItemId: state.activeItemId === id ? null : state.activeItemId,
       liveItem: state.liveItem?.id === id ? null : state.liveItem,
+      liveGap: state.liveItem?.id === id ? null : state.liveGap,
       cuedItem: state.cuedItem?.id === id ? null : state.cuedItem,
     })),
 
@@ -235,7 +264,13 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
 
   setActiveItem: (activeItemId) => set({ activeItemId }),
   setCued: (cuedItem, cuedIndex) => set({ cuedItem, cuedIndex }),
-  setLive: (liveItem, liveSlideIndex) => set({ liveItem, liveSlideIndex }),
+  setLive: (liveItem, liveSlideIndex) =>
+    set({
+      liveItem,
+      liveSlideIndex,
+      liveSlideId: deckSlideId(liveItem, liveSlideIndex),
+      liveGap: null,
+    }),
 
   findDuplicateScripture: (bookNumber, chapter, verse) =>
     get().items.findIndex(
@@ -399,7 +434,7 @@ function presentationItem(p: Presentation): PresentationScheduleItem {
     id: `p-${p.id}`,
     presentationId: p.id,
     title: p.title,
-    slides: p.slides,
+    slides: visibleSlides(p.slides),
     master: p.master,
     source: "manual",
     confidence: 1,
@@ -408,6 +443,12 @@ function presentationItem(p: Presentation): PresentationScheduleItem {
 }
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(n, hi))
+
+/** The id of a deck item's slide at `index`, or null for other items. */
+function deckSlideId(item: ScheduleItem | null, index: number): string | null {
+  if (item?.kind !== "presentation") return null
+  return slidesForItem(item)[index]?.slide?.id ?? null
+}
 
 // Action helpers that drive both the schedule and broadcast stores.
 
@@ -422,9 +463,302 @@ function scriptureTheme(): BroadcastTheme | undefined {
   return bs.themes.find((t) => t.id === bs.scriptureThemeId)
 }
 
+/**
+ * A deck item as the library holds the deck now, so slides hidden or edited in
+ * the Studio after the deck was scheduled air as saved. The item's own copy is
+ * used only when the deck is no longer in the library.
+ */
+export function currentItem(item: ScheduleItem): ScheduleItem {
+  if (item.kind !== "presentation") return item
+  const deck = usePresentationStore.getState().items.find((p) => p.id === item.presentationId)
+  if (!deck) return item
+  return { ...item, title: deck.title, slides: visibleSlides(deck.slides), master: deck.master }
+}
+
+/**
+ * The first id in `order` from `id` on, going `dir`, that `keep` holds. The
+ * slide a gap names may go in a later save; this finds the one that took its
+ * side of the gap.
+ */
+function nearestKept(
+  order: readonly string[],
+  id: string | null,
+  dir: 1 | -1,
+  keep: ReadonlySet<string>,
+): string | null {
+  if (id === null) return null
+  for (let i = order.indexOf(id); i >= 0 && i < order.length; i += dir) {
+    if (keep.has(order[i])) return order[i]
+  }
+  return keep.has(id) ? id : null
+}
+
+/**
+ * The shown slide Back airs from a gap: the first shown slide from `before`
+ * back through the deck's full order, or -1 when there is none.
+ */
+function shownBefore(
+  order: readonly string[],
+  slides: readonly ScheduleSlide[],
+  before: string | null,
+): number {
+  const from = before === null ? -1 : order.indexOf(before)
+  for (let i = from; i >= 0; i--) {
+    const at = slides.findIndex((s) => s.slide?.id === order[i])
+    if (at >= 0) return at
+  }
+  return -1
+}
+
+/**
+ * The shown slide Next airs from a gap: the first shown slide after `before`
+ * in the deck's full order, from the start when `before` is null. Past the
+ * end it is `slides.length`.
+ */
+function shownAfter(
+  order: readonly string[],
+  slides: readonly ScheduleSlide[],
+  before: string | null,
+): number {
+  const from = before === null ? 0 : order.indexOf(before) + 1
+  for (let i = from; i < order.length; i++) {
+    const at = slides.findIndex((s) => s.slide?.id === order[i])
+    if (at >= 0) return at
+  }
+  return slides.length
+}
+
+/**
+ * The item and cursor after its deck changed in the library, or null when the
+ * item is not a deck or its deck did not change. The cursor follows `anchor`,
+ * then the slide at the cursor, to its new place. When neither is shown any
+ * more, `gap` names the slide before where it was, and the cursor sits just
+ * before the first shown slide after that (-1 at the start), so Next airs it.
+ * `kept` is then false.
+ */
+function followDeck(
+  item: ScheduleItem | null,
+  index: number,
+  decks: readonly Presentation[],
+  before: readonly Presentation[],
+  anchor: string | null = null,
+  oldGap: LiveGap | null = null,
+): { item: ScheduleItem; index: number; kept: boolean; gap: LiveGap | null } | null {
+  if (item?.kind !== "presentation") return null
+  const deck = decks.find((p) => p.id === item.presentationId)
+  const old = before.find((p) => p.id === item.presentationId)
+  if (!deck && old && oldGap) {
+    // The deck left the library, so the item airs from its copy, which holds
+    // only shown slides. The gap's edge moves to the nearest of those before it.
+    const shown = item.slides
+    const keep = new Set(shown.map((x) => x.id))
+    const was = old.slides.map((x) => x.id)
+    const gap = { before: nearestKept(was, oldGap.before, -1, keep) }
+    const order = shown.map((x) => x.id)
+    const slides = slidesForItem(item)
+    return { item, index: shownAfter(order, slides, gap.before) - 1, kept: false, gap }
+  }
+  if (!deck || deck === old) return null
+  const slideId = deckSlideId(item, index)
+  const next = currentItem(item)
+  const slides = slidesForItem(next)
+  const at = (id: string | null) => (id ? slides.findIndex((s) => s.slide?.id === id) : -1)
+  // While a gap is open the slide at the cursor is not on air, so only the
+  // on-air slide is followed.
+  const moved = at(anchor) >= 0 ? at(anchor) : oldGap ? -1 : at(slideId)
+  if (moved >= 0) return { item: next, index: moved, kept: true, gap: null }
+  // The gap, read from the deck that still holds the lost slide: the new one
+  // if it was hidden, the old one if it was deleted. A gap from an earlier
+  // save is carried over, its edge moved to a slide this deck still has.
+  const lost = anchor ?? slideId
+  const now = deck.slides.map((x) => x.id)
+  const was = old?.slides.map((x) => x.id) ?? []
+  const keep = new Set(now)
+  const edge = (order: string[], i: number) => nearestKept(order, order[i - 1] ?? null, -1, keep)
+  let gap: LiveGap | null = null
+  if (lost !== null && now.includes(lost)) {
+    gap = { before: edge(now, now.indexOf(lost)) }
+  } else if (lost !== null && was.includes(lost)) {
+    gap = { before: edge(was, was.indexOf(lost)) }
+  } else if (oldGap) {
+    gap = { before: nearestKept(was, oldGap.before, -1, keep) }
+  }
+  if (!gap) return { item: next, index: clamp(index - 1, -1, slides.length - 1), kept: false, gap }
+  return { item: next, index: shownAfter(now, slides, gap.before) - 1, kept: false, gap }
+}
+
+/**
+ * The schedule rows with each deck saved since `before` copied in, or null
+ * when no row's deck changed. A row keeps this copy for when its deck leaves
+ * the library, so it airs the deck as last saved.
+ */
+function followRows(
+  items: readonly ScheduleItem[],
+  decks: readonly Presentation[],
+  before: readonly Presentation[],
+): ScheduleItem[] | null {
+  let changed = false
+  const next = items.map((item) => {
+    if (item.kind !== "presentation") return item
+    const deck = decks.find((p) => p.id === item.presentationId)
+    if (!deck || deck === before.find((p) => p.id === item.presentationId)) return item
+    changed = true
+    return currentItem(item)
+  })
+  return changed ? next : null
+}
+
+/**
+ * Keep the schedule rows and the live and cued decks as the library holds
+ * them. When the Studio saves a deck that is live or cued, the strip, the
+ * Program count and a click on a tile all use the saved slides, so the tile
+ * clicked is the slide that airs.
+ *
+ * The live cursor returns to the on-air slide when that slide is shown again.
+ * The cue moves with its slide and Preview shows the saved slide. When the
+ * cued slide is hidden or deleted, the cue and Preview both clear, so Take
+ * cannot air a slide the operator is not looking at.
+ */
+export function startDeckFollow(): () => void {
+  return usePresentationStore.subscribe((s, prev) => {
+    if (s.items === prev.items) return
+    const st = useScheduleStore.getState()
+    const live = followDeck(
+      st.liveItem,
+      st.liveSlideIndex,
+      s.items,
+      prev.items,
+      st.liveSlideId,
+      st.liveGap,
+    )
+    const cued = followDeck(st.cuedItem, st.cuedIndex, s.items, prev.items)
+    const items = followRows(st.items, s.items, prev.items)
+    if (!live && !cued && !items) return
+    useScheduleStore.setState({
+      ...(items && { items }),
+      ...(live && { liveItem: live.item, liveSlideIndex: live.index, liveGap: live.gap }),
+      ...(cued &&
+        (cued.kept
+          ? { cuedItem: cued.item, cuedIndex: cued.index }
+          : { cuedItem: null, cuedIndex: 0 })),
+    })
+    if (live && st.liveItem) rekeyProgramSource(st.liveItem, st.liveSlideIndex, live)
+    if (!cued) return
+    // Preview follows the cue only while it still shows the cued slide.
+    const bs = useBroadcastStore.getState()
+    const cuedId = deckSlideId(st.cuedItem, st.cuedIndex)
+    if (!cuedId || bs.previewSlide?.id !== cuedId) return
+    const slide = cued.kept ? slidesForItem(cued.item)[cued.index] : undefined
+    if (slide) bs.setPreview(slide.render, null, slide.slide ?? null, null)
+    else bs.setPreview(null)
+  })
+}
+
+/**
+ * A deck edit changes the live item's content revision and the live slide's
+ * index, so the key Program kept no longer names what is on air. Re-key it
+ * while the same slide is still on air, or Program would read as stale and the
+ * row and tile would lose their red. Black's held key follows when it named
+ * the old live slide.
+ */
+function rekeyProgramSource(
+  before: ScheduleItem,
+  beforeIndex: number,
+  live: { item: ScheduleItem; index: number; gap: LiveGap | null },
+) {
+  const bs = useBroadcastStore.getState()
+  const oldKey = programSourceKey(before, beforeIndex)
+  const newKey = programSourceKey(live.item, live.index)
+  if (oldKey === newKey) return
+  const patch: { programSource?: string; preBlackSource?: string } = {}
+  const onAirId = bs.programSlide?.id
+  if (
+    !live.gap &&
+    bs.programSource?.startsWith(`${live.item.id}|`) &&
+    onAirId !== undefined &&
+    onAirId === deckSlideId(live.item, live.index)
+  ) {
+    patch.programSource = newKey
+  }
+  if (bs.programSource === null && bs.preBlackSource === oldKey && !live.gap) {
+    patch.preBlackSource = newKey
+  }
+  if (Object.keys(patch).length > 0) useBroadcastStore.setState(patch)
+}
+
+/**
+ * Where Next or Back goes while the on-air slide is not shown: from the first
+ * shown slide after the gap's edge, or the slide before the gap. Null when
+ * there is no gap.
+ */
+function gapTarget(
+  item: ScheduleItem,
+  gap: LiveGap | null,
+  slides: readonly ScheduleSlide[],
+  delta: number,
+): number | null {
+  if (!gap || item.kind !== "presentation") return null
+  const deck = usePresentationStore.getState().items.find((p) => p.id === item.presentationId)
+  // A deck no longer in the library airs from the item's copy, and its gap's
+  // edge is a slide of that copy.
+  const order = (deck?.slides ?? item.slides).map((x) => x.id)
+  return delta > 0
+    ? shownAfter(order, slides, gap.before) + delta - 1
+    : shownBefore(order, slides, gap.before) + delta + 1
+}
+
+/** Slides of an item as it airs now. */
+function liveSlidesOf(item: ScheduleItem) {
+  return slidesForItem(currentItem(item), scriptureTheme())
+}
+
+/**
+ * Whether Next (1) or Back (-1) airs another slide of the live item from the
+ * open gap, the way `liveAdvance` picks it. False when no gap is open.
+ */
+export function gapStepsInItem(
+  s: { liveItem: ScheduleItem | null; liveGap: LiveGap | null },
+  delta: 1 | -1,
+): boolean {
+  if (!s.liveItem || !s.liveGap) return false
+  const slides = liveSlidesOf(s.liveItem)
+  const target = gapTarget(s.liveItem, s.liveGap, slides, delta)
+  return target !== null && target >= 0 && target < slides.length
+}
+
+/**
+ * The nearest schedule item after (`dir` 1) or before (`dir` -1) index `from`
+ * that has a slide to show. A deck with every slide hidden is passed over.
+ */
+export function neighborWithSlides(
+  items: readonly ScheduleItem[],
+  from: number,
+  dir: 1 | -1,
+): { item: ScheduleItem; slides: ScheduleSlide[] } | null {
+  for (let i = from + dir; i >= 0 && i < items.length; i += dir) {
+    const slides = liveSlidesOf(items[i])
+    if (slides.length > 0) return { item: items[i], slides }
+  }
+  return null
+}
+
+/**
+ * Say why a deck shows nothing. A deck always keeps one slide, so a deck with
+ * no slides to show has every slide hidden.
+ */
+function sayNothingToShow(item: ScheduleItem, slides: unknown[]): void {
+  if (item.kind !== "presentation" || slides.length > 0) return
+  notify.warn(`Nothing to show from ${item.title}`, {
+    id: "deck-all-hidden",
+    detail: "Every slide is hidden. Show a slide in the Studio to present it.",
+  })
+}
+
 /** Cue an item's slide into Preview on single click. Nothing airs. */
-function cueItem(item: ScheduleItem, index: number): void {
+function cueItem(scheduled: ScheduleItem, index: number): void {
+  const item = currentItem(scheduled)
   const slides = slidesForItem(item, scriptureTheme())
+  sayNothingToShow(item, slides)
   const slide = slides[index]
   useScheduleStore.getState().setCued(item, index)
   useBroadcastStore
@@ -438,8 +772,10 @@ function cueItem(item: ScheduleItem, index: number): void {
 }
 
 /** Move the live program to a slide of the live item. The strip and ↑/↓ keys use this. */
-function liveGoto(item: ScheduleItem, index: number): void {
+function liveGoto(scheduled: ScheduleItem, index: number): void {
+  const item = currentItem(scheduled)
   const slides = slidesForItem(item, scriptureTheme())
+  sayNothingToShow(item, slides)
   const slide = slides[index]
   if (!slide) return
   useScheduleStore.getState().setLive(item, index)
@@ -490,6 +826,11 @@ export function programSourceKey(item: ScheduleItem, index: number): string {
 
 type ProgramState = ReturnType<typeof useBroadcastStore.getState>
 
+/** Whether Preview holds anything to take. An empty Preview never airs black. */
+function hasPreview(s: ProgramState): boolean {
+  return s.preview !== null || s.previewMedia !== null || s.previewSlide !== null
+}
+
 /**
  * Point Black's held frame at a slide of the live item. Black keeps the
  * slide and its source key to restore later. The key names the item's
@@ -511,15 +852,23 @@ export function holdForBlack(item: ScheduleItem, index: number, buildStep: numbe
  * Whether Program is showing this exact item, content and slide right now.
  * Black, Clear and a countdown keep the live item as the strip's cursor but
  * take it off air, so the red on-air markers follow this and not `liveItem`
- * alone.
+ * alone. `gapSlideId` is the on-air slide while a gap is open: the deck no
+ * longer shows it, so no index of the item matches, but it is still on air.
  */
 export function programShows(
   s: ProgramState,
   item: ScheduleItem | null,
   slideIndex: number,
+  gapSlideId: string | null = null,
 ): boolean {
   if (!item || s.programCountdown || s.programSource === null) return false
-  return s.programSource === programSourceKey(item, slideIndex)
+  if (s.programSource === programSourceKey(item, slideIndex)) return true
+  return (
+    gapSlideId !== null &&
+    item.kind === "presentation" &&
+    s.programSlide?.id === gapSlideId &&
+    s.programSource.startsWith(`${item.id}|`)
+  )
 }
 
 const sameSegments = (a: VerseSegment[] | undefined, b: VerseSegment[] | undefined) =>
@@ -561,7 +910,8 @@ function frameHasSlide(
 export function useLiveOnAir(): boolean {
   const liveItem = useScheduleStore((s) => s.liveItem)
   const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
-  return useBroadcastStore((s) => programShows(s, liveItem, liveSlideIndex))
+  const gapSlideId = useScheduleStore((s) => (s.liveGap ? s.liveSlideId : null))
+  return useBroadcastStore((s) => programShows(s, liveItem, liveSlideIndex, gapSlideId))
 }
 
 export const scheduleActions = {
@@ -608,7 +958,7 @@ export const scheduleActions = {
   },
   lastSlide: () => {
     const { liveItem } = useScheduleStore.getState()
-    if (liveItem) liveGoto(liveItem, slidesForItem(liveItem, scriptureTheme()).length - 1)
+    if (liveItem) liveGoto(liveItem, liveSlidesOf(liveItem).length - 1)
   },
 
   nextItem: () => {
@@ -643,7 +993,7 @@ export const scheduleActions = {
     const s = useScheduleStore.getState()
     if (s.cuedItem) {
       liveGoto(s.cuedItem, s.cuedIndex)
-    } else {
+    } else if (hasPreview(useBroadcastStore.getState())) {
       // Nothing was cued from the schedule. Publish whatever Preview holds as
       // a one-off with no live item, so the strip stays empty.
       s.setLive(null, 0)
@@ -654,7 +1004,8 @@ export const scheduleActions = {
   /**
    * Advance the live program without touching Preview. Steps within the live
    * item. Stepping past its last or first slide moves to the next or previous
-   * schedule item, but only when the live item is in the schedule.
+   * schedule item that has a slide to show, but only when the live item is in
+   * the schedule.
    */
   liveAdvance: (delta: number) => {
     // Consume the live slide's click builds before moving slides. This sits
@@ -662,18 +1013,17 @@ export const scheduleActions = {
     if (useBroadcastStore.getState().stepProgramBuild(delta > 0 ? 1 : -1)) return
     const s = useScheduleStore.getState()
     if (!s.liveItem) return
-    const slides = slidesForItem(s.liveItem, scriptureTheme())
-    const target = s.liveSlideIndex + delta
+    const slides = liveSlidesOf(s.liveItem)
+    const target = gapTarget(s.liveItem, s.liveGap, slides, delta) ?? s.liveSlideIndex + delta
     if (target >= 0 && target < slides.length) {
       liveGoto(s.liveItem, target)
       return
     }
     const idx = s.items.findIndex((i) => i.id === s.liveItem?.id)
     if (idx === -1) return // ephemeral live item, no cross-item advance
-    const neighbor = s.items[idx + (delta > 0 ? 1 : -1)]
-    if (!neighbor) return
-    const nSlides = slidesForItem(neighbor, scriptureTheme())
-    liveGoto(neighbor, delta > 0 ? 0 : nSlides.length - 1)
+    const dir = delta > 0 ? 1 : -1
+    const neighbor = neighborWithSlides(s.items, idx, dir)
+    if (neighbor) liveGoto(neighbor.item, dir > 0 ? 0 : neighbor.slides.length - 1)
   },
 }
 
@@ -683,7 +1033,10 @@ export const scheduleActions = {
 let tauriStore: Store | null = null
 let hydrationPromise: Promise<void> | null = null
 let saveTimer: ReturnType<typeof setTimeout> | null = null
-let pendingSave: Promise<unknown> = Promise.resolve()
+/** The schedule's last write. It resolves true once that write reached the disk. */
+let pendingSave: Promise<boolean> = Promise.resolve(true)
+/** True when the last write failed, so the next flush writes again. */
+let scheduleUnsaved = false
 /** The schedule as the file last held it. Null until hydration reads it. */
 let savedItems: ScheduleItem[] | null = null
 /**
@@ -795,6 +1148,15 @@ export function hydrateSchedule(): Promise<void> {
         pendingSave = pendingSave.then(() => persistSchedule(useScheduleStore.getState().items))
       }, SAVE_DEBOUNCE_MS)
     })
+    // A row keeps its deck's last saved copy for when the deck leaves the
+    // library, so that copy reaches the disk before the library does.
+    writeBeforeLibrary(flushSchedule, (decks) =>
+      useScheduleStore
+        .getState()
+        .items.some(
+          (r) => r.kind === "presentation" && !decks.some((p) => p.id === r.presentationId),
+        ),
+    )
   })()
   return hydrationPromise
 }
@@ -815,6 +1177,7 @@ async function persistSchedule(items: ScheduleItem[]): Promise<boolean> {
     fileKnown = true
     saved = true
   })
+  scheduleUnsaved = !saved
   return saved
 }
 
@@ -829,6 +1192,15 @@ export function saveScheduleNow(): Promise<boolean> {
   const run = pendingSave.then(() => persistSchedule(useScheduleStore.getState().items))
   pendingSave = run
   return run
+}
+
+/**
+ * Write the schedule now if a save is waiting or the last one failed, and
+ * wait for the write. Otherwise wait for the last one. Resolves false if the
+ * write failed.
+ */
+export function flushSchedule(): Promise<boolean> {
+  return saveTimer || scheduleUnsaved ? saveScheduleNow() : pendingSave
 }
 
 /** The items the schedule file holds, or may yet hold once a save that started lands. */
