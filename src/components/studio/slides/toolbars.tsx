@@ -20,6 +20,7 @@ import {
   FlipVertical2Icon,
   FrameIcon,
   GroupIcon,
+  ImageIcon,
   ItalicIcon,
   LockIcon,
   LockOpenIcon,
@@ -892,30 +893,43 @@ function SlideBar() {
       <ToolButton
         label="Background colour"
         icon={PaintBucketIcon}
+        className={ICON_WHEN_NARROW}
         onClick={() => studioUi.openColour("background")}
       >
-        Background
+        <Words>Background</Words>
       </ToolButton>
       <ToolButton
         label="More backgrounds"
         tip="Colours, gradients, photos and video loops"
+        icon={ImageIcon}
+        className={ICON_WHEN_NARROW}
         onClick={() => studioUi.openTab("background")}
       >
-        More backgrounds
+        <Words>More backgrounds</Words>
       </ToolButton>
       {themeMode && (
         <>
           <BarDivider />
-          <PanelButton panel="defaults" label="Default styles" icon={TypeIcon}>
-            Default styles
+          <PanelButton
+            panel="defaults"
+            label="Default styles"
+            icon={TypeIcon}
+            className={ICON_WHEN_NARROW}
+          >
+            <Words>Default styles</Words>
           </PanelButton>
         </>
       )}
       {(!masterMode || themeMode) && (
         <>
           <BarDivider />
-          <PanelButton panel="transition" label="Transition" icon={BlendIcon}>
-            Transition
+          <PanelButton
+            panel="transition"
+            label="Transition"
+            icon={BlendIcon}
+            className={ICON_WHEN_NARROW}
+          >
+            <Words>Transition</Words>
           </PanelButton>
         </>
       )}
