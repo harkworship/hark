@@ -17,7 +17,7 @@ import { initStageSync } from "@/lib/stage-sync"
 
 const BIBLE = "Bible translation"
 const SCHEDULE = "schedule"
-const PRESENTATIONS = "presentations"
+export const PRESENTATIONS = "presentations"
 
 /** Each part of the saved data, named as the operator would know it. */
 const PARTS: ReadonlyArray<readonly [string, () => Promise<void>]> = [
