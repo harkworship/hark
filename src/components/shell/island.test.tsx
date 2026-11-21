@@ -691,7 +691,11 @@ describe("Island", () => {
 
   it("shows the heard card under an open mic problem, so its time never runs out unseen", () => {
     act(() => {
-      island.setProblem({ title: "Hark can't hear the sermon", detail: "Nothing heard." })
+      island.setProblem({
+        label: "Mic disconnected",
+        title: "Hark can't hear the sermon",
+        detail: "Nothing heard.",
+      })
       island.hear(item("John 3:16", 1))
     })
     expect(text()).toContain("Hark can't hear the sermon")
@@ -723,7 +727,11 @@ describe("Island", () => {
 
   it("reads a lost mic out once, and keeps it there when a notice lands in the same turn", () => {
     act(() => {
-      island.setProblem({ title: "Hark can't hear the sermon", detail: "Nothing heard." })
+      island.setProblem({
+        label: "Mic disconnected",
+        title: "Hark can't hear the sermon",
+        detail: "Nothing heard.",
+      })
       island.notify({ tone: "info", title: "Saved" })
       island.notify({ tone: "busy", title: "Importing" })
     })
@@ -735,7 +743,13 @@ describe("Island", () => {
   })
 
   it("reads the mic coming back once, even with a notice in the same turn", () => {
-    act(() => island.setProblem({ title: "Hark can't hear the sermon", detail: "Nothing heard." }))
+    act(() =>
+      island.setProblem({
+        label: "Mic disconnected",
+        title: "Hark can't hear the sermon",
+        detail: "Nothing heard.",
+      }),
+    )
     act(() => {
       island.fixProblem("Mic is back")
       island.notify({ tone: "info", title: "Saved" })
@@ -890,6 +904,7 @@ describe("Island", () => {
         act(() => settingsRoot.render(<SettingsDialog />))
         act(() =>
           island.setProblem({
+            label: "Mic disconnected",
             title: "Hark can't hear the sermon",
             detail: "Nothing heard.",
             action: { label: "Fix mic", run: () => openSettings("audio") },
@@ -1010,6 +1025,7 @@ describe("Island", () => {
         )
         act(() =>
           island.setProblem({
+            label: "Mic disconnected",
             title: "Hark can't hear the sermon",
             detail: "Nothing heard.",
             action: { label: "Fix mic", run: () => openSettings("audio") },
@@ -1075,10 +1091,18 @@ describe("Island", () => {
     },
   )
 
+  it("says the problem's own label on the status row", () => {
+    act(() => island.setProblem({ label: "Screen trouble", title: "Something", detail: "Detail." }))
+    act(() => button("Hide")!.click())
+    expect(text()).toContain("Screen trouble")
+    expect(text()).not.toContain("Mic disconnected")
+  })
+
   it("opens a mic problem with its fix, and hides it down to the status row", () => {
     const fix = vi.fn()
     act(() =>
       island.setProblem({
+        label: "Mic disconnected",
         title: "Hark can't hear the sermon",
         detail: "Nothing heard since 10:44.",
         action: { label: "Fix mic", run: fix },

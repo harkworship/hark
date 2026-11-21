@@ -87,6 +87,27 @@ describe("ManageDesksDialog", () => {
     expect(byLabel("Name for Worship")).toBeNull()
   })
 
+  it("keeps the field open and says why when the name is taken or blank", () => {
+    const input = startRename("Worship")
+    type(input, " sermon ")
+    key(input, "Enter")
+    expect(names()).toEqual(["Main", "Worship", "Sermon"])
+    expect(byLabel("Name for Worship")).not.toBeNull()
+    expect(document.querySelector('[role="alert"]')!.textContent).toBe(
+      "Another desk has that name.",
+    )
+    expect(input.getAttribute("aria-invalid")).toBe("true")
+
+    type(input, "   ")
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+    key(input, "Enter")
+    expect(document.querySelector('[role="alert"]')!.textContent).toBe("Give the desk a name.")
+
+    type(input, "Songs")
+    key(input, "Enter")
+    expect(names()).toEqual(["Main", "Songs", "Sermon"])
+  })
+
   it("renames from the ··· menu", async () => {
     key(byLabel("More for Worship"), "Enter")
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(

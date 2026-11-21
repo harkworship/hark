@@ -111,7 +111,13 @@ describe("Start tour in Settings Help", () => {
       expect(useTour.getState().steps).not.toBeNull()
 
       // The mic drops mid-tour, so the island warns and the tour ends.
-      act(() => island.setProblem({ title: "Mic lost", detail: "Check the cable." }))
+      act(() =>
+        island.setProblem({
+          label: "Mic disconnected",
+          title: "Mic lost",
+          detail: "Check the cable.",
+        }),
+      )
       expect(useTour.getState().steps).toBeNull()
       expect(document.activeElement).toBe(settings)
       for (const init of [{ key: "Enter" }, { key: " ", code: "Space" }]) {

@@ -2,6 +2,7 @@ import { scheduleActions } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useUiStore } from "@/stores/ui-store"
+import { cancelDrag } from "@/desks/drag"
 import { changeEdit, dropFocusOffDesk } from "@/desks/focus"
 import { activeDesk, desks } from "@/desks/store"
 import { search } from "@/search/store"
@@ -300,7 +301,9 @@ function onKeyDown(e: KeyboardEvent): void {
 
   if (e.key === "Escape" && desks.get().edit) {
     e.preventDefault()
-    changeEdit(desks.cancelEdit)
+    // Esc in a drag puts the piece back. Otherwise it leaves, asking first
+    // when there are changes.
+    if (!cancelDrag()) changeEdit(desks.escapeEdit)
     return
   }
 

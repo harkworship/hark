@@ -869,6 +869,36 @@ describe("backend events", () => {
     expect(island.get().serviceStart).toBeGreaterThan(0)
   })
 
+  it("restarts the service clock for a second service after a long stop", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      vi.setSystemTime(1_000_000)
+      mockInvoke.mockResolvedValue(undefined)
+      const { transcription, startEvents } = await load()
+      const { island } = await import("./island")
+      startEvents()
+
+      await transcription.start()
+      emit("stt_connected", null)
+      expect(island.get().serviceStart).toBe(1_000_000)
+      await transcription.stop()
+
+      // A short gap is the same service.
+      vi.setSystemTime(1_000_000 + 5 * 60_000)
+      await transcription.start()
+      emit("stt_connected", null)
+      expect(island.get().serviceStart).toBe(1_000_000)
+      await transcription.stop()
+
+      vi.setSystemTime(1_000_000 + 30 * 60_000)
+      await transcription.start()
+      emit("stt_connected", null)
+      expect(island.get().serviceStart).toBe(1_000_000 + 30 * 60_000)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("starts the service clock when words arrive without stt_connected", async () => {
     mockInvoke.mockResolvedValue(undefined)
     const { transcription, startEvents } = await load()

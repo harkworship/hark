@@ -28,8 +28,8 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { missingPieces, PIECE_NAME } from "@/desks/model"
 import { changeEdit } from "@/desks/focus"
-import { holdSaid } from "@/desks/said"
 import { desks, useDesks } from "@/desks/store"
+import { useHeldSaid } from "@/desks/use-held-said"
 import { useIsland } from "@/engine/island"
 import { isKeyboardHome } from "@/engine/keymap"
 import { toggleMode, useMode } from "@/lib/mode"
@@ -39,7 +39,7 @@ import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useUiStore } from "@/stores/ui-store"
 import markUrl from "@/assets/brand/hark-mark.svg"
-import { Island } from "./island"
+import { ARIA_OFF, Island } from "./island"
 
 function today(): string {
   return new Date().toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })
@@ -205,16 +205,21 @@ function BlankButton() {
   const blank = !onAir && held
   // The room screen kept a frame across a reload of this window. Blank clears it.
   const retained = useOutputStore(roomShowsRetained)
+  // Not disabled: it can empty while it has focus, and a disabled button that
+  // has focus would eat the keys the keymap needs.
+  const off = !onAir && !held && !retained
 
   return (
     <Button
       variant="secondary"
-      className={cn(ON_CANVAS, NARROW_CIRCLE)}
+      className={cn(ON_CANVAS, NARROW_CIRCLE, ARIA_OFF)}
       aria-pressed={blank}
       aria-keyshortcuts="B"
       title={blank ? "Bring the screens back (B)" : "Blank every screen (B)"}
-      disabled={!onAir && !held && !retained}
-      onClick={() => useBroadcastStore.getState().toggleBlack()}
+      aria-disabled={off}
+      onClick={() => {
+        if (!off) useBroadcastStore.getState().toggleBlack()
+      }}
     >
       {blank ? <MonitorIcon /> : <MonitorOffIcon />}
       <Label>{blank ? "Show screens" : "Blank screen"}</Label>
@@ -229,7 +234,7 @@ function AddPiece() {
   // While the menu is open the rest of the window is hidden from screen
   // readers, so "added" would go unheard. The piece goes in on select, and
   // what it says waits until the menu has let go of the window.
-  const said = useRef<(() => void) | null>(null)
+  const { hold, release } = useHeldSaid()
 
   return (
     <DropdownMenu>
@@ -239,23 +244,12 @@ function AddPiece() {
           <Label>Add piece</Label>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        className="w-56 bg-popover"
-        onCloseAutoFocus={() => {
-          const speak = said.current
-          said.current = null
-          speak?.()
-        }}
-      >
+      <DropdownMenuContent align="end" className="w-56 bg-popover" onCloseAutoFocus={release}>
         {ids.length === 0 ? (
           <DropdownMenuItem disabled>Every piece is on this desk</DropdownMenuItem>
         ) : (
           ids.map((id) => (
-            <DropdownMenuItem
-              key={id}
-              onSelect={() => (said.current = holdSaid(() => desks.add(id)))}
-            >
+            <DropdownMenuItem key={id} onSelect={() => hold(() => desks.add(id))}>
               {PIECE_NAME[id]}
             </DropdownMenuItem>
           ))

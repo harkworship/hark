@@ -1,4 +1,4 @@
-import { Activity, memo, type ReactElement, useRef, useState } from "react"
+import { Activity, memo, type ReactElement, useState } from "react"
 import { GripVerticalIcon, LayoutGridIcon, Trash2Icon } from "lucide-react"
 import { DetectionsPanel } from "@/components/panels/detections-panel"
 import { PreviewPanel } from "@/components/panels/preview-panel"
@@ -27,10 +27,12 @@ import {
   shift,
 } from "@/desks/model"
 import { changeEdit } from "@/desks/focus"
+import { setDragCancel } from "@/desks/drag"
 import { say } from "@/desks/said"
 import { activeDesk, desks, shownLayout, useDesks } from "@/desks/store"
 import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
 import { cn } from "@/lib/utils"
+import { StudioConfirm } from "@/components/studio/theme-kind"
 import { Said } from "./said"
 
 // One element per piece for the life of the window. React skips an element it
@@ -49,7 +51,10 @@ const CONTENT: Record<PieceId, ReactElement> = {
 }
 
 /** Same grid for the pieces and the edit layer over them, so both line up cell for cell. */
-const GRID = "grid grid-cols-12 grid-rows-12 gap-3"
+const GRID = "grid grid-cols-12 grid-rows-12"
+/** The gap between cells, in px. The drag maths reads the same number. */
+const GAP = 12
+const GRID_STYLE = { gap: GAP }
 
 function area(r: Rect) {
   return { gridColumn: `${r.x + 1} / span ${r.w}`, gridRow: `${r.y + 1} / span ${r.h}` }
@@ -64,6 +69,7 @@ export function DeskView() {
   const layout = useDesks(shownLayout)
   const editing = useDesks((s) => s.edit !== null)
   const empty = piecesOn(layout).length === 0
+  const discarding = useDesks((s) => s.edit?.discarding === true)
 
   return (
     <main
@@ -79,7 +85,11 @@ export function DeskView() {
           editing && "outline-2 outline-offset-4 outline-action outline-dashed",
         )}
       >
-        <div inert={editing} className={cn(GRID, "h-full", editing && "opacity-40")}>
+        <div
+          inert={editing}
+          style={GRID_STYLE}
+          className={cn(GRID, "h-full", editing && "opacity-40")}
+        >
           {PIECES.map((id) => (
             <Piece key={id} id={id} rect={layout[id]} />
           ))}
@@ -87,6 +97,19 @@ export function DeskView() {
         {empty && <EmptyDesk editing={editing} />}
         {editing && <EditLayer layout={layout} />}
       </div>
+      <StudioConfirm
+        open={discarding}
+        title="Discard your changes to this desk?"
+        body="The desk goes back to how it was before you started editing."
+        onCancel={desks.keepEditing}
+      >
+        <Button data-autofocus variant="ghost" onClick={desks.keepEditing}>
+          Keep editing
+        </Button>
+        <Button variant="outline" onClick={() => changeEdit(desks.cancelEdit)}>
+          Discard
+        </Button>
+      </StudioConfirm>
       <Said />
     </main>
   )
@@ -140,21 +163,26 @@ interface Drag {
   ok: boolean
 }
 
+/** A drag cannot outlive the edit layer, so Esc never reaches a drag that is gone. */
+function dropDragOnLeave(el: HTMLElement | null) {
+  if (el) return () => setDragCancel(null)
+}
+
 /**
  * Handles over each piece while editing: drag the bar to move, pull an edge
  * or the corner to resize, or use the arrow keys on the bar. A drop that
  * would leave the grid or cover another piece goes back where it was.
  */
 function EditLayer({ layout }: { layout: Layout }) {
-  const gridRef = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
 
   function begin(e: React.PointerEvent, id: PieceId, edges?: Edges) {
-    if (e.button !== 0 || !gridRef.current) return
+    const grid = (e.currentTarget as HTMLElement).closest("[data-edit-layer]")
+    if (e.button !== 0 || !grid) return
     e.preventDefault()
     const start = layout[id]!
-    const box = gridRef.current.getBoundingClientRect()
-    const gap = 12
+    const box = grid.getBoundingClientRect()
+    const gap = GAP
     const cellW = (box.width + gap) / COLS
     const cellH = (box.height + gap) / ROWS
     const sx = e.clientX
@@ -174,11 +202,15 @@ function EditLayer({ layout }: { layout: Layout }) {
       last = to
       setDrag({ id, edges, to, ok: fits(layout, id, to) })
     }
-    const end = (ev: PointerEvent) => {
+    const stop = () => {
       el.removeEventListener("pointermove", move)
       el.removeEventListener("pointerup", end)
       el.removeEventListener("pointercancel", end)
+      setDragCancel(null)
       setDrag(null)
+    }
+    const end = (ev: PointerEvent) => {
+      stop()
       if (ev.type === "pointerup" && last !== start) {
         say(
           desks.place(id, last)
@@ -190,6 +222,11 @@ function EditLayer({ layout }: { layout: Layout }) {
     el.addEventListener("pointermove", move)
     el.addEventListener("pointerup", end)
     el.addEventListener("pointercancel", end)
+    // Esc puts the piece back and keeps the edit open.
+    setDragCancel(() => {
+      stop()
+      if (last !== start) say(`${PIECE_NAME[id]} went back`)
+    })
     setDrag({ id, edges, to: start, ok: true })
   }
 
@@ -215,7 +252,12 @@ function EditLayer({ layout }: { layout: Layout }) {
   }
 
   return (
-    <div ref={gridRef} data-edit-layer className={cn(GRID, "absolute inset-0")}>
+    <div
+      ref={dropDragOnLeave}
+      data-edit-layer
+      style={GRID_STYLE}
+      className={cn(GRID, "absolute inset-0")}
+    >
       {piecesOn(layout).map((id) => (
         <PieceHandles
           key={id}
@@ -231,7 +273,7 @@ function EditLayer({ layout }: { layout: Layout }) {
         aria-hidden
         className="pointer-events-none absolute bottom-3 left-1/2 z-30 -translate-x-1/2 rounded-full bg-action px-4 py-1.5 text-[13px] font-semibold whitespace-nowrap text-on-action shadow-lg"
       >
-        Drag to move · pull an edge to resize · Esc cancels
+        Drag to move · pull an edge to resize · Esc cancels a drag or leaves
       </p>
     </div>
   )
