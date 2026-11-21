@@ -125,7 +125,15 @@ const els = () => {
 const shape = () => els().find((e) => e.type === "shape")!
 const order = () => ps().draft!.slides.map((s) => s.id)
 
+/**
+ * The clock the typing history reads. It stands still, so a slow machine can't
+ * stretch a pause between two keys past the point where typing splits into
+ * two undo steps. A test moves it to make a pause.
+ */
+let clock = 1000
 beforeEach(() => {
+  clock = 1000
+  vi.spyOn(performance, "now").mockImplementation(() => clock)
   Object.assign(disk, { hold: null, fail: false })
   askMock.mockReset()
   studioUi.reset()
@@ -143,6 +151,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.mocked(performance.now).mockRestore()
   act(() => root.unmount())
   host.remove()
   usePresentationStore.setState({ isEditorOpen: false, draft: null })
@@ -2357,21 +2366,16 @@ describe("SlidesStudio", () => {
       })
 
       it("takes back typing after a pause apart from the typing before it", () => {
-        const now = vi.spyOn(performance, "now").mockReturnValue(1000)
-        try {
-          const box = openBox([{ runs: [{ text: "x" }] }])
-          selectFrom([textNodes(box)[0], 0])
-          typeIn(box, "Gra")
-          now.mockReturnValue(2500)
-          typeIn(box, "ce")
-          expect(runs()).toEqual([[{ text: "Gracex" }]])
-          key(box, "z", { ctrlKey: true })
-          expect(runs()).toEqual([[{ text: "Grax" }]])
-          key(box, "z", { ctrlKey: true })
-          expect(runs()).toEqual([[{ text: "x" }]])
-        } finally {
-          now.mockRestore()
-        }
+        const box = openBox([{ runs: [{ text: "x" }] }])
+        selectFrom([textNodes(box)[0], 0])
+        typeIn(box, "Gra")
+        clock = 2500
+        typeIn(box, "ce")
+        expect(runs()).toEqual([[{ text: "Gracex" }]])
+        key(box, "z", { ctrlKey: true })
+        expect(runs()).toEqual([[{ text: "Grax" }]])
+        key(box, "z", { ctrlKey: true })
+        expect(runs()).toEqual([[{ text: "x" }]])
       })
 
       it("answers the browser's own undo and redo, as from the Edit menu", () => {

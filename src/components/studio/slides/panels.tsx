@@ -719,32 +719,38 @@ const DIRECTIONS = [
 ] as const
 
 function TransitionPanel() {
-  const draft = usePresentationStore((s) => s.draft)
+  // The master, the slide shown and the one before it. A change to any other
+  // slide or to the title does not render the panel.
+  const master = usePresentationStore((s) => s.draft?.master ?? null)
   const slide = useActiveSlide()
   const themeMode = useThemeMode()
   const [token, setToken] = useState(0)
   // The theme Studio has no slide to pick. Its sample slide stands in for the preview.
-  const shown = themeMode ? (draft?.slides[0] ?? null) : slide
-  if (!draft || !shown)
+  const sample = usePresentationStore((s) => (themeMode ? (s.draft?.slides[0] ?? null) : null))
+  const shown = themeMode ? sample : slide
+  const before = usePresentationStore((s) => {
+    if (themeMode || !shown || !s.draft) return null
+    const at = s.draft.slides.findIndex((x) => x.id === shown.id)
+    return s.draft.slides[at - 1] ?? null
+  })
+  if (!master || !shown)
     return <Helper>Transitions belong to slides. Leave the master to set one.</Helper>
   const spec: TransitionSpec = themeMode
-    ? (draft.master.transition ?? DEFAULT_TRANSITION)
-    : (shown.transition ?? draft.master.transition ?? DEFAULT_TRANSITION)
+    ? (master.transition ?? DEFAULT_TRANSITION)
+    : (shown.transition ?? master.transition ?? DEFAULT_TRANSITION)
   const set = (patch: Partial<TransitionSpec>, history = true) => {
     if (themeMode) ps().updateTransition(patch, history)
     else ps().setSlidesTransition([shown.id], { ...spec, ...patch }, history)
     if (history) setToken((t) => t + 1)
   }
-  const index = draft.slides.findIndex((s) => s.id === shown.id)
-  const before = themeMode ? null : (draft.slides[index - 1] ?? null)
 
   return (
     <>
       <TransitionPreview
         spec={spec}
         token={token}
-        from={before ? flattenForDisplay(before, draft.master) : null}
-        to={flattenForDisplay(shown, draft.master)}
+        from={before ? flattenForDisplay(before, master) : null}
+        to={flattenForDisplay(shown, master)}
       />
       <Section
         title={themeMode ? "Into every slide" : "Into this slide"}
