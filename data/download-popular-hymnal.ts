@@ -365,7 +365,7 @@ function cleanLine(s: string): string {
   t = t.replace(/([A-Za-zÀ-ÿ])\s*\u2014\s+([A-Za-zÀ-ÿ])/g, "$1\u2014$2")
   // Hyphenated syllable splits across a space ("rich- est" -> "richest"),
   // unless the following token is a separate word (conjunction/article/etc.).
-  t = t.replace(/\b([A-Za-zÀ-ÿ]+)-\s+([A-Za-zÀ-ÿ]+)/g, (m, a, b) =>
+  t = t.replace(/\b([A-Za-zÀ-ÿ]+)-\s+([A-Za-zÀ-ÿ]+)/g, (_m, a, b) =>
     /^(and|but|or|nor|the|a|an|to|in|of|my|thy|his|her|we|ye|by|on|at|for|with|from|that|this|all|is|are|was|were|be)$/i.test(
       b,
     )
