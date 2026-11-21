@@ -10,7 +10,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 
 import { useServiceKeys } from "@/lib/service-keys"
 import { useSettingsStore } from "@/stores/settings-store"
-import { KeyField } from "./keys-section"
+import { KeyField, KeysSection } from "./keys-section"
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
@@ -106,5 +106,12 @@ describe("KeyField", () => {
       await act(async () => button("Check key").click())
       expect(document.activeElement).toBe(field())
     })
+  })
+
+  it("says a saved key is saved, not connected, since it is checked only when saved", () => {
+    useSettingsStore.setState({ deepgramApiKey: "dg-key-1234" })
+    act(() => root.render(<KeysSection />))
+    expect(host.textContent).toContain("Key saved")
+    expect(host.textContent).not.toContain("Connected")
   })
 })
