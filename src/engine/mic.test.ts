@@ -1182,6 +1182,49 @@ describe("a mic picked while a start is out that then fails", () => {
     expect(useTranscriptStore.getState().isTranscribing).toBe(true)
   })
 
+  it("does not retry a start that failed for a missing Deepgram key", async () => {
+    cleanups.push(startMicWatch())
+    const release = holdStart()
+    const starting = transcription.start()
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    release("No Deepgram API key set")
+    await starting
+    await tick()
+
+    expect(mics()).toEqual(["mic-1"])
+  })
+
+  it("leaves a failed setup start to setup, which says the error itself", async () => {
+    cleanups.push(startMicWatch())
+    const release = holdStart()
+    const starting = transcription.start({ ownErrors: true })
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    release("Microphone is busy")
+    expect(await starting).not.toBe("held")
+    await tick()
+
+    expect(mics()).toEqual(["mic-1"])
+  })
+
+  it("does not retry when a stop lands as the failure is reported", async () => {
+    cleanups.push(startMicWatch())
+    // Stops listening as the failed start settles, as closing Settings ends a test.
+    cleanups.push(
+      useTranscriptStore.subscribe((s, prev) => {
+        if (s.connectionStatus === "disconnected" && prev.connectionStatus === "connecting")
+          void transcription.stop()
+      }),
+    )
+    const release = holdStart()
+    const starting = transcription.start()
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    release("Microphone is busy")
+    await starting
+    await tick()
+
+    expect(mics()).toEqual(["mic-1"])
+  })
+
   it("does not retry once the operator stopped the start", async () => {
     cleanups.push(startMicWatch())
     const release = holdStart()

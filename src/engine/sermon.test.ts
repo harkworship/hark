@@ -32,6 +32,7 @@ const summaryArgs: Record<string, unknown>[] = []
 let stopFails: string | null = null
 let holdStop = false
 let failStop: () => void = () => {}
+let passStop: () => void = () => {}
 let finishStart: () => void = () => {}
 let refuseStart: () => void = () => {}
 let finishSummary: (r: { text: string; paragraphs: string[] }) => void = () => {}
@@ -52,7 +53,10 @@ vi.mock("@tauri-apps/api/core", () => ({
         failSummary = reject
       })
     if (cmd === "stop_transcription" && holdStop)
-      return new Promise((_, reject) => (failStop = () => reject("IPC bridge closed")))
+      return new Promise<void>((resolve, reject) => {
+        failStop = () => reject("IPC bridge closed")
+        passStop = resolve
+      })
     if (cmd === "stop_transcription" && stopFails) return Promise.reject(stopFails)
     return Promise.resolve()
   },
@@ -2634,6 +2638,41 @@ describe("a mic change during a sermon", () => {
       await tick()
 
       expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+      expect(summaries()).toBe(1)
+      finishSummary({ text: "grace and faith", paragraphs: ["grace and faith"] })
+      await tick()
+      expect(summaries()).toBe(1)
+      expect(offers()).toBe(1)
+
+      // The operator did not turn Sermon off, so a start by hand within ten
+      // minutes carries the same sermon on, as after a plain stop.
+      void transcription.start()
+      finishStart()
+      await tick()
+      expect(useSermonSummaryStore.getState().wordsAtStop).toBeNull()
+    } finally {
+      stopLoop()
+      stopEvents()
+    }
+  })
+
+  it("ends the sermon once when the operator stops during the switch", async () => {
+    const stopEvents = startEvents()
+    const stopLoop = startSermonLoop()
+    try {
+      await preaching()
+      holdStop = true
+      useSettingsStore.getState().setAudioDeviceId("usb-2")
+      await tick()
+      holdStop = false
+      // Stop pressed while the mic change's own stop is still out.
+      const stopping = transcription.stop()
+      passStop()
+      await stopping
+      await tick()
+      await tick()
+
+      expect(calls).not.toContain("start_transcription")
       expect(summaries()).toBe(1)
       finishSummary({ text: "grace and faith", paragraphs: ["grace and faith"] })
       await tick()
