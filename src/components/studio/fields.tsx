@@ -1,6 +1,7 @@
 /** Small Studio form controls: slider rows, number fields, a stepper and tiles. */
 import { useId, useRef, useState, type ReactNode } from "react"
 import { MinusIcon, PlusIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
@@ -215,15 +216,16 @@ export function Stepper({
       role="group"
       aria-label={label}
     >
-      <button
+      <Button
         type="button"
         aria-label={`Smaller ${label.toLowerCase()}`}
         disabled={value <= min}
         onClick={() => onChange(clamp(value - step))}
-        className="flex size-10 items-center justify-center rounded-full outline-none hover:bg-control-hover focus-visible:shadow-focus disabled:opacity-40"
+        variant="ghost"
+        size="icon"
       >
         <MinusIcon className="size-4" />
-      </button>
+      </Button>
       <input
         aria-label={label}
         inputMode="numeric"
@@ -244,15 +246,16 @@ export function Stepper({
         }}
         className="h-full w-10 bg-transparent text-center text-[14px] text-text tabular-nums outline-none"
       />
-      <button
+      <Button
         type="button"
         aria-label={`Bigger ${label.toLowerCase()}`}
         disabled={value >= max}
         onClick={() => onChange(clamp(value + step))}
-        className="flex size-10 items-center justify-center rounded-full outline-none hover:bg-control-hover focus-visible:shadow-focus disabled:opacity-40"
+        variant="ghost"
+        size="icon"
       >
         <PlusIcon className="size-4" />
-      </button>
+      </Button>
     </div>
   )
 }
