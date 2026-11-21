@@ -283,11 +283,8 @@ it.each([
       await new Promise((r) => setTimeout(r, 0))
     })
     expect(useNdiStore.getState()[id].enabled).toBe(false)
-    expect(
-      document
-        .querySelectorAll<HTMLButtonElement>('[role="switch"]')
-        [index]!.getAttribute("aria-checked"),
-    ).toBe("false")
+    const switches = document.querySelectorAll<HTMLButtonElement>('[role="switch"]')
+    expect(switches[index]!.getAttribute("aria-checked")).toBe("false")
     if (id === "audience") {
       const text = document.body.textContent
       expect(text).toContain("The feed didn't start: NDI runtime not found")
