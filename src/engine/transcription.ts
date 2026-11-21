@@ -60,6 +60,13 @@ const STOP_FAILED = "stop-failed"
  */
 let session = 0
 
+/**
+ * Asked when a start fails: was it on a mic choice that has changed since? If
+ * so it takes the failure over, starts again on the mic chosen now, and the
+ * start reports "held" with no notice. The mic watch sets it.
+ */
+let supersededStart: ((test: boolean) => boolean) | null = null
+
 /** The session the mic test started, which only shows words. */
 let testSession: number | null = null
 
@@ -272,6 +279,14 @@ export const transcription = {
 
   /** Put the failed stop's notice up again, with its retry. */
   stopFailed,
+
+  /** Let `takeOver` handle a failed start made on a mic choice that has since changed. */
+  onSupersededStart(takeOver: (test: boolean) => boolean): () => void {
+    supersededStart = takeOver
+    return () => {
+      if (supersededStart === takeOver) supersededStart = null
+    }
+  },
 
   /** The mic the current session opened, or is opening. Null is the system default. */
   device: () => device,
@@ -489,6 +504,14 @@ async function begin(kind: "service" | "test" | "resume", ownErrors = false): Pr
     if (id !== session) return "sent"
     quietMeter()
     const msg = String(e)
+    // The mic it opened is not the one chosen now, which gets its own try.
+    // A missing key fails the same on any mic. A caller that owns its errors
+    // says this one itself.
+    if (!ownErrors && !msg.includes(MISSING_DEEPGRAM_KEY_MARKER) && supersededStart?.(test)) {
+      transcript.setConnectionStatus("disconnected")
+      ownedFor = null
+      return "held"
+    }
     // Nothing is listening, so a test opened while this start was on its way has nothing to show.
     closeMicTest()
     transcript.setConnectionStatus("error")

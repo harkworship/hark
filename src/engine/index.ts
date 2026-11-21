@@ -3,6 +3,7 @@ import { refreshRenderedDeck } from "@/hooks/use-presentations"
 import { startDeckFollow, startSongFollow } from "@/stores/schedule-store"
 import { startCountdownWatch } from "./countdown"
 import { startDetectionEvents } from "./detection"
+import { startFileDropGuard } from "./file-drop"
 import { startKeymap } from "./keymap"
 import { startMicWatch } from "./mic"
 import { startOutputEvents } from "./outputs"
@@ -31,6 +32,8 @@ const parts: Record<string, () => () => void> = {
   detection: startDetectionEvents,
   sermon: startSermonLoop,
   keys: startKeymap,
+  // A file dropped outside a drop target would open in the window and replace Hark.
+  "file drops": () => startFileDropGuard(),
   remote: startRemote,
   outputs: startOutputEvents,
   "lost screens": startScreenWatch,
