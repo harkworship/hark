@@ -207,6 +207,15 @@ function click(el: HTMLElement) {
   })
 }
 
+/** A pointer event. jsdom has no PointerEvent, so it is a MouseEvent with an id. */
+function pointer(target: EventTarget, type: string, init: MouseEventInit = {}) {
+  const ev = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, ...init })
+  Object.defineProperty(ev, "pointerId", { value: 1 })
+  act(() => {
+    target.dispatchEvent(ev)
+  })
+}
+
 /** Let a write reach the disk and come back. */
 async function written(ms = 0) {
   await act(() => new Promise<void>((r) => setTimeout(r, ms)))
@@ -246,7 +255,7 @@ describe("Presentation theme Studio", () => {
     // No page strip, no Master toggle, no Preview, no Templates.
     expect(all("button", "Preview")).toHaveLength(0)
     expect(all("button", "Templates")).toHaveLength(0)
-    expect(document.querySelector("[data-page-strip]")).toBeNull()
+    expect(all("group", "Slides. Arrows go between them.")).toHaveLength(0)
     for (const t of ["Themes", "Elements", "Text", "Uploads", "Background", "Layers"])
       expect(get("button", t)).toBeTruthy()
   })
@@ -272,7 +281,27 @@ describe("Presentation theme Studio", () => {
     act(() => ps().openNew())
     expect(ps().themeEditingId).toBeNull()
     expect(ps().isEditorOpen).toBe(true)
+    // The deck Studio has its page strip back, and no theme Default styles.
+    expect(get("group", "Slides. Arrows go between them.")).toBeTruthy()
+    expect(all("button", "Default styles")).toHaveLength(0)
     act(() => ps().closeEditor())
+  })
+
+  it("leaves theme mode when a saved deck is opened over an open theme", () => {
+    const deck = ps().items[0]
+    expect(deck).toBeTruthy()
+    act(() => ps().openEditor(deck.id))
+    expect(ps().themeEditingId).toBeNull()
+    expect(ps().editingId).toBe(deck.id)
+    act(() => ps().closeEditor())
+  })
+
+  it("drops the draft when the designer is closed from outside", () => {
+    addTextBox()
+    act(() => bs().setDesignerOpen(false))
+    expect(ps().themeEditingId).toBeNull()
+    expect(ps().draft).toBeNull()
+    expect(presThemeUi.get().savedMaster).toBeNull()
   })
 
   it("shows the themes as tiles, marks the default and opens one on click", () => {
@@ -376,6 +405,20 @@ describe("Presentation theme Studio", () => {
       expect((disk.saved as PresentationTheme[]).map((t) => t.name)).toEqual(["Black"])
     })
 
+    it("keeps an edit made while the save was out as unsaved", async () => {
+      let release!: () => void
+      disk.hold = new Promise<void>((r) => (release = r))
+      addTextBox()
+      click(doneButton())
+      await written()
+      click(get("button", "Add a heading"))
+      release()
+      await written()
+      expect(disk.themeWrites).toBe(1)
+      expect(bar().textContent).toContain("Unsaved changes")
+      expect(doneButton().disabled).toBe(false)
+    })
+
     it("stays open and says Not saved when the write fails, then saves on a second Done", async () => {
       disk.fail = true
       addTextBox()
@@ -446,6 +489,24 @@ describe("Presentation theme Studio", () => {
       await written()
       expect(bs().isDesignerOpen).toBe(false)
       expect((disk.saved as PresentationTheme[]).length).toBe(1)
+    })
+
+    it("Save and leave saves an edit made while an earlier save was out", async () => {
+      let release!: () => void
+      disk.hold = new Promise<void>((r) => (release = r))
+      addTextBox()
+      click(doneButton())
+      await written()
+      click(get("button", "Add a heading"))
+      click(get("button", "Back"))
+      click(get("button", "Save and leave"))
+      await written()
+      expect(bs().isDesignerOpen).toBe(true)
+      release()
+      await written()
+      expect(bs().isDesignerOpen).toBe(false)
+      expect(disk.themeWrites).toBe(2)
+      expect((disk.saved as PresentationTheme[])[0].master.elements).toHaveLength(2)
     })
 
     it("Save and leave stays open when the write fails", async () => {
@@ -642,6 +703,21 @@ describe("Presentation theme Studio", () => {
       expect(get("button", "400").getAttribute("aria-pressed")).toBe("true")
       expect(get("button", "Fill: #ffffff")).toBeTruthy()
       expect((get("textbox", "Corner radius") as HTMLInputElement).value).toBe("0")
+    })
+
+    it("make a whole colour drag one undo step", () => {
+      act(() => studioUi.set({ panel: "defaults" }))
+      click(get("button", /^Text colour: /))
+      const square = get("slider", "Saturation and brightness")
+      square.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect
+      square.hasPointerCapture = () => true
+      const before = ps().past.length
+      pointer(square, "pointerdown", { clientX: 20, clientY: 20 })
+      pointer(square, "pointermove", { clientX: 40, clientY: 30 })
+      pointer(square, "pointermove", { clientX: 60, clientY: 40 })
+      pointer(square, "pointerup", { clientX: 70, clientY: 50 })
+      expect(ps().past).toHaveLength(before + 1)
+      expect(master().textDefaults.color).not.toBe("#ffffff")
     })
 
     it("open from the toolbar when nothing is selected", () => {

@@ -118,6 +118,37 @@ describe("a deck library that failed to load", () => {
   })
 })
 
+describe("a themes file that failed to load", () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+
+  it("answers a themes flush with false and leaves the file alone", async () => {
+    const set = vi.fn()
+    const save = vi.fn()
+    const { load } = await import("@tauri-apps/plugin-store")
+    vi.mocked(load).mockResolvedValue({
+      get: vi.fn(async (k: string) => (k === "customThemes" ? [{ nope: true }] : undefined)),
+      set,
+      save,
+    } as never)
+    const { hydratePresentationThemes, flushPresentationThemes, usePresentationStore } =
+      await import("./presentation-store")
+
+    await expect(hydratePresentationThemes()).rejects.toThrow("not a valid theme")
+    // A theme saved in the Studio is in memory only. The file still holds the operator's own.
+    const s = usePresentationStore.getState()
+    s.openThemeDesigner()
+    s.saveThemeDesigner()
+    expect(usePresentationStore.getState().themes.some((t) => !t.builtin)).toBe(true)
+
+    // So Done says it was not saved, and nothing is written over the file.
+    expect(await flushPresentationThemes()).toBe(false)
+    expect(set).not.toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
+  })
+})
+
 describe("a saved deck whose master lacks newer fields", () => {
   beforeEach(() => {
     vi.resetModules()
