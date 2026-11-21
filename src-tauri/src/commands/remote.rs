@@ -157,6 +157,10 @@ pub async fn start_osc(
 /// since a sync one would run on the main thread.
 #[tauri::command]
 pub async fn stop_osc(state: State<'_, Mutex<OscRuntime>>) -> Result<(), String> {
+    stop_osc_runtime(&state).await
+}
+
+async fn stop_osc_runtime(state: &Mutex<OscRuntime>) -> Result<(), String> {
     let mut handle = {
         let mut runtime = state.lock().map_err(|e| e.to_string())?;
         let Some(handle) = runtime.handle.take() else {
@@ -548,6 +552,59 @@ fn qr_svg(url: &str) -> Option<String> {
             .light_color(svg::Color("#ffffff"))
             .build(),
     )
+}
+
+#[cfg(test)]
+mod osc_stop_tests {
+    use super::{stop_osc_runtime, OscRuntime};
+    use hark_api::{start_osc_listener, CommandError, CommandSink, OscConfig};
+    use std::sync::{Arc, Mutex};
+
+    struct Quiet;
+    impl CommandSink for Quiet {
+        fn emit_event(&self, _: &str, _: &str) -> Result<(), CommandError> {
+            Ok(())
+        }
+        fn invoke_backend(&self, _: &str, _: &str) -> Result<(), CommandError> {
+            Ok(())
+        }
+    }
+
+    fn start(runtime: &Mutex<OscRuntime>, port: u16) -> u16 {
+        let config = OscConfig { port, host: "127.0.0.1".into() };
+        let started = start_osc_listener(config, Arc::new(Quiet)).unwrap();
+        let mut runtime = runtime.lock().unwrap();
+        runtime.handle = Some(started.handle);
+        runtime.bound_port = Some(started.bound_port);
+        started.bound_port
+    }
+
+    #[test]
+    fn a_stop_joins_the_listener_and_frees_the_lock_and_the_port() {
+        let runtime = Mutex::new(OscRuntime::new());
+        let port = start(&runtime, 0);
+
+        tauri::async_runtime::block_on(stop_osc_runtime(&runtime)).unwrap();
+
+        // The mutex is free and the runtime reads as stopped.
+        let guard = runtime.try_lock().expect("stop must not leave the lock held");
+        assert!(guard.handle.is_none());
+        assert_eq!(guard.bound_port, None);
+        drop(guard);
+
+        // The thread was joined before stop returned, so its socket is closed
+        // and the same port binds again.
+        assert_eq!(start(&runtime, port), port);
+        tauri::async_runtime::block_on(stop_osc_runtime(&runtime)).unwrap();
+    }
+
+    #[test]
+    fn a_stop_with_no_listener_says_so_and_changes_nothing() {
+        let runtime = Mutex::new(OscRuntime::new());
+        let err = tauri::async_runtime::block_on(stop_osc_runtime(&runtime)).unwrap_err();
+        assert_eq!(err, "OSC listener is not running");
+        assert!(runtime.try_lock().is_ok());
+    }
 }
 
 #[cfg(test)]
