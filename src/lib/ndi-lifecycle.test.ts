@@ -1,0 +1,129 @@
+import { describe, expect, it, vi } from "vitest"
+import { NDI_FEED_OFF, useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
+import { applyNdiOutput } from "./ndi-lifecycle"
+
+const invoke = vi.fn()
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invoke(...args) as unknown,
+}))
+vi.mock("@tauri-apps/api/event", () => ({ emit: () => Promise.resolve() }))
+
+describe("applyNdiOutput", () => {
+  it("keeps the feed on when an earlier start fails after a later On started it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    useNdiFeeds.setState({ audience: NDI_FEED_OFF })
+    let failFirst: (error: string) => void = () => {}
+    let starts = 0
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "start_ndi" && ++starts === 1) {
+        return new Promise((_, reject) => (failFirst = reject))
+      }
+      return Promise.resolve()
+    })
+    const set = (enabled: boolean) => {
+      useNdiStore.getState().setOutput("audience", { enabled })
+      return applyNdiOutput("audience")
+    }
+
+    // On, Off, On while the first start is still out.
+    const applied = [set(true), set(false), set(true)]
+    await new Promise((r) => setTimeout(r, 0))
+    failFirst("NDI runtime not found")
+    await Promise.all(applied)
+
+    expect(invoke.mock.calls.map(([cmd]) => cmd as string)).toEqual([
+      "start_ndi",
+      // The failed start asks what is running.
+      "get_ndi_status",
+      "stop_ndi",
+      "start_ndi",
+    ])
+    expect(useNdiFeeds.getState().audience).toEqual({
+      on: true,
+      unknown: false,
+      error: null,
+      busy: false,
+    })
+  })
+
+  it("says the feed is on when an Off fails after an earlier On started it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    useNdiFeeds.setState({ audience: NDI_FEED_OFF })
+    let finishStart: () => void = () => {}
+    let native = false
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "start_ndi") {
+        return new Promise<void>((resolve) => {
+          finishStart = () => {
+            native = true
+            resolve()
+          }
+        })
+      }
+      if (cmd === "stop_ndi") return Promise.reject("NDI runtime busy")
+      if (cmd === "get_ndi_status") return Promise.resolve(native ? { active: true } : null)
+      return Promise.resolve()
+    })
+    const set = (enabled: boolean) => {
+      useNdiStore.getState().setOutput("audience", { enabled })
+      return applyNdiOutput("audience")
+    }
+
+    // On, then Off while the start is still out. The start succeeds, the stop fails.
+    const applied = [set(true), set(false)]
+    await new Promise((r) => setTimeout(r, 0))
+    finishStart()
+    await Promise.all(applied)
+
+    expect(useNdiFeeds.getState().audience).toEqual({
+      on: true,
+      unknown: false,
+      error: "NDI runtime busy",
+      busy: false,
+    })
+  })
+
+  it("asks the backend after a failed start, and says a feed it left running is on", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    useNdiFeeds.setState({ audience: NDI_FEED_OFF })
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "start_ndi") return Promise.reject("lock poisoned")
+      if (cmd === "get_ndi_status") return Promise.resolve({ active: true })
+      return Promise.resolve()
+    })
+    useNdiStore.getState().setOutput("audience", { enabled: true })
+    await applyNdiOutput("audience")
+
+    expect(invoke).toHaveBeenCalledWith("get_ndi_status", { outputId: expect.any(String) })
+    expect(useNdiFeeds.getState().audience).toEqual({
+      on: true,
+      unknown: false,
+      error: "lock poisoned",
+      busy: false,
+    })
+  })
+
+  it("falls back to the last confirmed state when the status cannot be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    useNdiFeeds.setState({ audience: NDI_FEED_OFF })
+    let finishStart: () => void = () => {}
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "start_ndi") return new Promise<void>((resolve) => (finishStart = resolve))
+      if (cmd === "stop_ndi") return Promise.reject("NDI runtime busy")
+      if (cmd === "get_ndi_status") return Promise.reject("lock poisoned")
+      return Promise.resolve()
+    })
+    const set = (enabled: boolean) => {
+      useNdiStore.getState().setOutput("audience", { enabled })
+      return applyNdiOutput("audience")
+    }
+
+    const applied = [set(true), set(false)]
+    await new Promise((r) => setTimeout(r, 0))
+    finishStart()
+    await Promise.all(applied)
+
+    expect(useNdiFeeds.getState().audience.on).toBe(true)
+  })
+})

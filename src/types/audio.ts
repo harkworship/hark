@@ -9,11 +9,6 @@ export interface DeviceInfo {
 export interface AudioLevel {
   rms: number
   peak: number
-  /**
-   * The transcription session whose capture measured it. The mic check's
-   * levels and the zero sent with a lost source have none.
-   */
-  session?: number | null
 }
 
 export interface AudioConfig {

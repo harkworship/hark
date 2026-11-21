@@ -1,0 +1,82 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+/** The picker's reply waits until the test releases it. */
+const reply = { release: () => {} }
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (cmd: string, args?: { translationId: number }) => {
+    if (cmd === "list_translations") {
+      return Promise.resolve([
+        { id: 1, abbreviation: "KJV", title: "King James", language: "en" },
+        { id: 2, abbreviation: "NIV", title: "New International", language: "en" },
+        { id: 3, abbreviation: "ESV", title: "English Standard", language: "en" },
+      ])
+    }
+    if (cmd === "get_active_translation") return Promise.resolve(1)
+    if (cmd === "set_active_translation") {
+      return new Promise((resolve) => {
+        reply.release = () => resolve({ translation_id: args!.translationId, revision: 1 })
+      })
+    }
+    return Promise.resolve(null)
+  },
+}))
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: () => Promise.resolve(() => {}),
+  emit: () => Promise.resolve(),
+}))
+
+import { useBibleStore } from "@/stores/bible-store"
+import { BibleSection } from "./bible-section"
+
+const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
+
+describe("Settings Bible version", () => {
+  let root: Root
+
+  beforeEach(async () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    Element.prototype.scrollIntoView = () => {}
+    Element.prototype.hasPointerCapture = () => false
+    useBibleStore.setState({
+      translations: ["KJV", "NIV", "ESV"].map((abbreviation, i) => ({
+        id: i + 1,
+        abbreviation,
+        title: abbreviation,
+        language: "en",
+        is_copyrighted: false,
+        is_downloaded: true,
+      })),
+      activeTranslationId: 1,
+      translationRevision: 0,
+    })
+    document.body.innerHTML = ""
+    root = createRoot(document.body.appendChild(document.createElement("div")))
+    await act(async () => root.render(<BibleSection />))
+    await settle()
+  })
+
+  afterEach(() => act(() => root.unmount()))
+
+  const inUse = () =>
+    [...document.querySelectorAll("li")].find((li) => li.textContent?.includes("In use"))
+
+  it("shows the voice switch that came after a slower pick", async () => {
+    expect(inUse()?.textContent).toContain("KJV")
+    const use = document.querySelector<HTMLElement>('[aria-label="Use NIV"]')!
+    act(() => use.click())
+    await settle()
+
+    // A voice command switches to ESV while the pick's reply is still out.
+    act(() => useBibleStore.getState().followTranslation({ translation_id: 3, revision: 2 }))
+    await settle()
+    reply.release()
+    await settle()
+
+    expect(useBibleStore.getState().activeTranslationId).toBe(3)
+    expect(inUse()?.textContent).toContain("ESV")
+  })
+})

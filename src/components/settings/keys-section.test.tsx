@@ -26,8 +26,8 @@ beforeAll(() => {
 beforeEach(() => {
   useSettingsStore.setState({ deepgramApiKey: null })
   useServiceKeys.setState({
-    deepgram: { status: "idle", draft: "" },
-    openrouter: { status: "idle", draft: "" },
+    deepgram: { status: "idle", draft: "", request: 0 },
+    openrouter: { status: "idle", draft: "", request: 0 },
   })
   host = document.body.appendChild(document.createElement("div"))
   root = createRoot(host)
@@ -80,7 +80,9 @@ describe("KeyField", () => {
     })
 
     it("from Remove key", () => {
+      // Remove key asks once more, and the confirming Remove is the button that goes.
       act(() => button("Remove key").click())
+      act(() => button("Remove").click())
       expect(useSettingsStore.getState().deepgramApiKey).toBeNull()
       expect(document.activeElement).toBe(field())
     })
@@ -95,7 +97,11 @@ describe("KeyField", () => {
 
     it("from Check key", async () => {
       act(() => button("Replace key").click())
-      act(() => useServiceKeys.setState({ deepgram: { status: "editing", draft: "dg-new-5678" } }))
+      act(() =>
+        useServiceKeys.setState({
+          deepgram: { status: "editing", draft: "dg-new-5678", request: 0 },
+        }),
+      )
       act(() => field().blur())
       await act(async () => button("Check key").click())
       expect(document.activeElement).toBe(field())

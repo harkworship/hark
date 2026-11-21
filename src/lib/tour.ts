@@ -1,6 +1,6 @@
 import { create } from "zustand"
 import { island, useIsland } from "@/engine/island"
-import { returnFocus } from "@/engine/keymap"
+import { keepFocus } from "@/engine/keymap"
 import { setup } from "@/lib/first-launch"
 import { MOD } from "@/lib/keys"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
@@ -204,7 +204,7 @@ export const tour = {
     returnTo = null
     const to = el?.isConnected ? el : document.querySelector<HTMLElement>('[data-tour="settings"]')
     if (!to) return
-    if (byKey) returnFocus(to)
+    if (byKey) keepFocus(to, true)
     else to.focus()
   },
 }

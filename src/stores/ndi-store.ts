@@ -1,5 +1,6 @@
 import { create } from "zustand"
-import { load, type Store } from "@tauri-apps/plugin-store"
+import type { Store } from "@tauri-apps/plugin-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
 import type { NdiResolution, NdiFrameRate, NdiAlphaMode } from "@/types/ndi"
 
 export type NdiOutputId = "audience" | "stage"
@@ -43,6 +44,33 @@ export const useNdiStore = create<NdiState>((set) => ({
   setOutput: (id, patch) => set((s) => ({ [id]: { ...s[id], ...patch } }) as Partial<NdiState>),
 }))
 
+/** What the backend said when an output's NDI session last started or stopped. */
+export interface NdiFeed {
+  /** The backend started the session and it has not been stopped since. */
+  on: boolean
+  /**
+   * The backend could not say whether the feed runs, and Hark has nothing
+   * confirmed to go by. It may still be on, so `on` says nothing.
+   */
+  unknown: boolean
+  /** Why the last start or stop failed. Cleared when a new one is asked for. */
+  error: string | null
+  /**
+   * A start or stop is queued or waiting on the backend. A start takes the
+   * profile when it is asked for, so the profile stays locked until all of
+   * them have replied.
+   */
+  busy: boolean
+}
+
+export const NDI_FEED_OFF: NdiFeed = { on: false, unknown: false, error: null, busy: false }
+
+/** Each output's feed as the backend reports it, apart from what was asked for. */
+export const useNdiFeeds = create<Record<NdiOutputId, NdiFeed>>(() => ({
+  audience: NDI_FEED_OFF,
+  stage: NDI_FEED_OFF,
+}))
+
 // Only the profile (name, resolution, fps, alpha) persists to ndi.json.
 // `enabled` always starts false so the app never broadcasts on boot.
 
@@ -62,44 +90,38 @@ let pendingSave: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 300
 
 async function getStore(): Promise<Store> {
-  if (!tauriStore) tauriStore = await load("ndi.json", { autoSave: false, defaults: {} })
+  if (!tauriStore) tauriStore = await openStore("ndi.json")
   return tauriStore
 }
 
 export function hydrateNdi(): Promise<void> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
-    try {
-      const store = await getStore()
-      const audience = (await store.get("audience")) as Partial<NdiProfile> | undefined
-      const stage = (await store.get("stage")) as Partial<NdiProfile> | undefined
-      useNdiStore.setState({
-        audience: { ...DEFAULT_AUDIENCE, ...audience, enabled: false },
-        stage: { ...DEFAULT_STAGE, ...stage, enabled: false },
-      })
-      useNdiStore.subscribe((state, prev) => {
-        if (state.audience === prev.audience && state.stage === prev.stage) return
-        if (saveTimer) clearTimeout(saveTimer)
-        saveTimer = setTimeout(() => {
-          saveTimer = null
-          pendingSave = pendingSave.then(persist)
-        }, SAVE_DEBOUNCE_MS)
-      })
-    } catch {
-      console.warn("[ndi] Failed to load persisted config, using defaults")
-    }
+    const store = await getStore()
+    const audience = (await store.get("audience")) as Partial<NdiProfile> | undefined
+    const stage = (await store.get("stage")) as Partial<NdiProfile> | undefined
+    useNdiStore.setState({
+      audience: { ...DEFAULT_AUDIENCE, ...audience, enabled: false },
+      stage: { ...DEFAULT_STAGE, ...stage, enabled: false },
+    })
+    useNdiStore.subscribe((state, prev) => {
+      if (state.audience === prev.audience && state.stage === prev.stage) return
+      if (saveTimer) clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => {
+        saveTimer = null
+        pendingSave = pendingSave.then(persist)
+      }, SAVE_DEBOUNCE_MS)
+    })
   })()
   return hydrationPromise
 }
 
-async function persist(): Promise<void> {
-  try {
+function persist(): Promise<void> {
+  return saveOrReport("ndi.json", "NDI outputs", async () => {
     const store = await getStore()
     const { audience, stage } = useNdiStore.getState()
     await store.set("audience", profileOf(audience))
     await store.set("stage", profileOf(stage))
     await store.save()
-  } catch {
-    console.warn("[ndi] Failed to persist config")
-  }
+  })
 }

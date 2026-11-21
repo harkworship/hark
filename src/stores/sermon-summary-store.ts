@@ -1,5 +1,21 @@
 import { create } from "zustand"
 
+/**
+ * The transcript segments that make up the current sermon: from its first,
+ * leaving out the ranges heard while Sermon was off.
+ */
+export function sermonPart<T>(
+  segments: readonly T[],
+  first: number,
+  skipped: readonly (readonly [number, number])[],
+): T[] {
+  const part: T[] = []
+  for (let i = first; i < segments.length; i++) {
+    if (!skipped.some(([from, to]) => i >= from && i < to)) part.push(segments[i])
+  }
+  return part
+}
+
 /** Lifecycle of the rolling sermon summary. */
 export type SummaryStatus = "idle" | "updating" | "error"
 
@@ -20,6 +36,8 @@ interface SermonSummaryState {
   /** Final-transcript word count at the last successful refresh. */
   wordCountAtLastRun: number
   errorMessage: string | null
+  /** Epoch ms of the last failed rewrite, null since a success or a new sermon. */
+  failedAt: number | null
   /**
    * Stable deck id for "Present". Generated once per app session, so
    * re-presenting updates the same schedule item instead of adding another.
@@ -31,13 +49,27 @@ interface SermonSummaryState {
   revision: number
   /** The first transcript segment of this sermon. The ones before it belong to an earlier one. */
   firstSegment: number
+  /**
+   * Segment ranges, from and to (not included), heard while Sermon was off
+   * between a stop and the same sermon carrying on. They are not part of it.
+   */
+  skipped: readonly (readonly [number, number])[]
+  /**
+   * Words heard by this sermon's stop, until it carries on or a new one
+   * starts. The piece counts these, not words heard since, such as late words
+   * from a mic stop or the announcements after Sermon off, as its rewrites
+   * take in only these. Null while the sermon is open.
+   */
+  wordsAtStop: number | null
 
   setEnabled: (enabled: boolean) => void
   setStatus: (status: SummaryStatus) => void
   applyResult: (text: string, paragraphs: string[], wordCount: number, now: number) => void
-  setError: (message: string) => void
+  setError: (message: string, now?: number) => void
   /** Start a new sermon, whose transcript begins at segment `firstSegment`. */
   reset: (firstSegment?: number) => void
+  /** Leave segments `from` up to `to` out of this sermon. */
+  skip: (from: number, to: number) => void
   /**
    * Replace point `index`, if it still reads `was`. A rewrite that landed
    * while the operator was typing moves the points, so this refuses and
@@ -188,31 +220,44 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
   lastUpdatedAt: null,
   wordCountAtLastRun: 0,
   errorMessage: null,
+  failedAt: null,
   presentationId: initialPresentationId,
   generation: 0,
   revision: 0,
   firstSegment: 0,
+  skipped: [],
+  wordsAtStop: null,
 
   setEnabled: (enabled) => set({ enabled }),
   setStatus: (status) => set({ status }),
   applyResult: (text, rewrite, wordCountAtLastRun, lastUpdatedAt) => {
-    const points = keepMine(rewrite, get())
+    const old = get()
+    const points = keepMine(rewrite, old)
     const asWritten =
       points.paragraphs.length === rewrite.length &&
       points.paragraphs.every((p, i) => p === rewrite[i])
+    // A rewrite that changes nothing keeps the points as they are, so an
+    // Undo waiting on them still works.
+    const same =
+      points.paragraphs.length === old.paragraphs.length &&
+      points.paragraphs.every((p, i) => p === old.paragraphs[i] && points.mine[i] === old.mine[i])
     set({
-      ...points,
+      ...(same ? {} : points),
       summaryText: asWritten ? text : joined(points.paragraphs),
       wordCountAtLastRun,
       lastUpdatedAt,
       status: "idle",
       errorMessage: null,
+      failedAt: null,
     })
   },
-  setError: (errorMessage) => set({ status: "error", errorMessage }),
+  setError: (errorMessage, failedAt = Date.now()) =>
+    set({ status: "error", errorMessage, failedAt }),
   reset: (firstSegment = 0) =>
     set((state) => ({
       firstSegment,
+      skipped: [],
+      wordsAtStop: null,
       status: "idle",
       summaryText: "",
       paragraphs: [],
@@ -221,11 +266,15 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       lastUpdatedAt: null,
       wordCountAtLastRun: 0,
       errorMessage: null,
+      failedAt: null,
       // Preserve enabled and presentationId
       enabled: state.enabled,
       presentationId: state.presentationId,
       generation: state.generation + 1,
     })),
+  skip: (from, to) => {
+    if (to > from) set((state) => ({ skipped: [...state.skipped, [from, to] as const] }))
+  },
   editPoint: (index, was, text) => {
     const { paragraphs, mine, dropped } = get()
     const next = text.trim()
@@ -279,14 +328,17 @@ export const REFRESH_MIN_INTERVAL_MS = 60_000
  * Should the rolling loop call the summarizer now? It is pure so the cadence
  * rules can be unit tested. At most one call is in flight, there must be enough
  * new material, and enough time must have passed since the last run. The first
- * run skips the clock and only the word count decides.
+ * run skips the clock and only the word count decides. After a failure it
+ * waits as long again before it tries by itself, so a bad key or no network
+ * is not retried on every poll. Try again does not wait.
  */
 export function shouldRefresh(
-  s: Pick<SermonSummaryState, "status" | "lastUpdatedAt" | "wordCountAtLastRun">,
+  s: Pick<SermonSummaryState, "status" | "lastUpdatedAt" | "wordCountAtLastRun" | "failedAt">,
   now: number,
   finalWordCount: number,
 ): boolean {
   if (s.status === "updating") return false
+  if (s.failedAt !== null && now - s.failedAt < REFRESH_MIN_INTERVAL_MS) return false
   if (finalWordCount - s.wordCountAtLastRun < REFRESH_MIN_NEW_WORDS) return false
   if (s.lastUpdatedAt !== null && now - s.lastUpdatedAt < REFRESH_MIN_INTERVAL_MS) return false
   return true

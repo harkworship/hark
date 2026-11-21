@@ -5,12 +5,18 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 const { invoke, starts, handlers, emit, heard, listening, live } = vi.hoisted(() => {
   const handlers = new Map<string, (e: { payload: unknown }) => void>()
-  /** A backend event, as the transcription engine hears it. */
-  const emit = (event: string, payload: unknown = null) => handlers.get(event)?.({ payload })
   /** The running transcription session, filled in once the engine is imported. */
   const live = { session: () => 0 }
+  /**
+   * A backend event, as the transcription engine hears it: tagged with the
+   * session it came from, the running one unless the test says otherwise.
+   */
+  const emit = (event: string, data: unknown = null, session?: number | null) =>
+    handlers.get(event)?.({
+      payload: { session: session === undefined ? live.session() : session, data },
+    })
   /** A level the running session's own capture measured. */
-  const heard = () => emit("audio_level", { rms: 0.1, peak: 0.2, session: live.session() })
+  const heard = () => emit("audio_level", { rms: 0.1, peak: 0.2 })
   /** The speech service connects and the mic sends a level, so Hark is listening. */
   const listening = () => {
     emit("stt_connected")
@@ -133,6 +139,7 @@ const stopped = () => invoke.mock.calls.some(([cmd]) => cmd === "stop_transcript
 
 /** Nothing about it on the island: setup says it, once. */
 function islandQuiet() {
+  expect(island.get().errors).toEqual([])
   expect(island.get().notice).toBeNull()
   expect(island.get().problem).toBeNull()
 }
@@ -232,7 +239,13 @@ describe("first launch setup", () => {
     await startListening()
     expect(useTranscriptStore.getState().isTranscribing).toBe(true)
 
-    await act(async () => emit("stt_ended", "Max reconnection attempts reached: HTTP 401"))
+    await act(async () =>
+      emit("stt_ended", {
+        error: "Max reconnection attempts reached: HTTP 401",
+        translation_id: 1,
+        revision: 1,
+      }),
+    )
     expect(useSettingsStore.getState().setupDone).toBe(false)
     expect(useSetup.getState().finished).toBe(false)
     expect(setupStatus()?.textContent).toContain(
@@ -325,7 +338,7 @@ describe("first launch setup", () => {
     starts.next = () => {
       emit("stt_connected")
       // The mic check closes as listening starts and sends a last zero.
-      emit("audio_level", { rms: 0, peak: 0, session: null })
+      emit("audio_level", { rms: 0, peak: 0 }, null)
       return Promise.resolve(null)
     }
     readyOffline()
@@ -333,7 +346,7 @@ describe("first launch setup", () => {
     expect(useSettingsStore.getState().setupDone).toBe(false)
     expect(setupCard()).not.toBeNull()
     // A level from an older session doesn't count either.
-    await act(async () => emit("audio_level", { rms: 0.1, peak: 0.2, session: 0 }))
+    await act(async () => emit("audio_level", { rms: 0.1, peak: 0.2 }, live.session() - 1))
     expect(useSettingsStore.getState().setupDone).toBe(false)
 
     await act(async () => heard())
@@ -402,7 +415,13 @@ describe("first launch setup", () => {
     act(() => button("Use this mic")!.click())
     act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
     await startListening()
-    await act(async () => emit("stt_ended", "Max reconnection attempts reached: HTTP 401"))
+    await act(async () =>
+      emit("stt_ended", {
+        error: "Max reconnection attempts reached: HTTP 401",
+        translation_id: 1,
+        revision: 1,
+      }),
+    )
     expect(setupStatus()?.textContent).toContain("HTTP 401")
     islandQuiet()
   })
@@ -430,7 +449,7 @@ describe("first launch setup", () => {
     act(() => button("Hide for now")!.click())
     starts.next = () => Promise.reject(new Error("Audio device busy"))
     await act(async () => void (await transcription.start()))
-    expect(island.get().notice).toMatchObject({ title: "Could not start transcription" })
+    expect(island.get().errors).toMatchObject([{ title: "Could not start transcription" }])
   })
 
   it("takes focus on its heading when it opens, and Space still takes", () => {

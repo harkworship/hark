@@ -1,0 +1,278 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest"
+
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
+vi.mock("@tauri-apps/api/core", () => ({ invoke }))
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(() => Promise.resolve(() => {})),
+  emit: vi.fn(() => Promise.resolve()),
+}))
+
+import { startRemote } from "@/engine/remote"
+import { NOT_RUNNING } from "@/engine/not-running"
+import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
+import { useSettingsStore } from "@/stores/settings-store"
+import { RemoteSection } from "./remote-section"
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean
+}
+
+const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
+
+let root: Root
+let stopRemote: () => void
+
+beforeAll(() => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+})
+
+beforeEach(() => {
+  useSettingsStore.setState({ remoteControl: false, oscControl: false })
+  useRemoteStore.setState({ servers: SERVERS_OFF })
+  root = createRoot(document.body.appendChild(document.createElement("div")))
+})
+
+afterEach(async () => {
+  // The engine's last stops run before the next test changes the replies.
+  stopRemote()
+  await settle()
+  act(() => root.unmount())
+  document.body.innerHTML = ""
+})
+
+const status = () => document.querySelector('[role="status"]')!.textContent
+
+it("says it is finding the phone address, not that there is no network, while the lookup runs", async () => {
+  let reply: (a: {
+    ip: string | null
+    phoneUrl: string | null
+    qrSvg: string | null
+  }) => void = () => {}
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "start_http") return Promise.resolve({ port: 8080, generation: 1 })
+    if (cmd === "get_remote_address") return new Promise((r) => (reply = r))
+    return Promise.resolve()
+  })
+  stopRemote = startRemote()
+  act(() => root.render(<RemoteSection />))
+
+  act(() => useSettingsStore.getState().setRemoteControl(true))
+  await settle()
+  expect(status()).toBe("Finding the phone address…")
+  expect(document.body.textContent).not.toContain("isn't on a network")
+  expect(document.body.textContent).not.toContain("Scan the code")
+
+  reply({
+    ip: "192.168.1.20",
+    phoneUrl: "http://192.168.1.20:8080/#key=abc",
+    qrSvg: "<svg/>",
+  })
+  await settle()
+  expect(status()).toBe("On. Scan the code below to connect a phone.")
+  expect(document.body.textContent).toContain("http://192.168.1.20:8080/#key=abc")
+})
+
+it("says phones can't reach the computer when the lookup finds no network", async () => {
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "start_http") return Promise.resolve({ port: 8080, generation: 1 })
+    if (cmd === "get_remote_address")
+      return Promise.resolve({ ip: null, phoneUrl: null, qrSvg: null })
+    return Promise.resolve()
+  })
+  stopRemote = startRemote()
+  act(() => root.render(<RemoteSection />))
+
+  act(() => useSettingsStore.getState().setRemoteControl(true))
+  await settle()
+  expect(status()).toBe("On, but phones can't reach this computer yet.")
+  expect(document.body.textContent).toContain("isn't on a network")
+  expect(document.body.textContent).not.toContain("Scan the code")
+})
+
+it("says it is finding the address for control pads while their lookup runs", async () => {
+  let reply: (a: {
+    ip: string | null
+    phoneUrl: string | null
+    qrSvg: string | null
+  }) => void = () => {}
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "start_osc") return Promise.resolve({ port: 8000, generation: 1 })
+    if (cmd === "get_remote_address") return new Promise((r) => (reply = r))
+    return Promise.resolve()
+  })
+  stopRemote = startRemote()
+  act(() => root.render(<RemoteSection />))
+  const padStatus = () => document.querySelectorAll('[role="status"]')[1].textContent
+
+  act(() => useSettingsStore.getState().setOscControl(true))
+  await settle()
+  expect(padStatus()).toBe("Finding the address…")
+  expect(document.body.textContent).not.toContain("isn't on a network")
+
+  reply({ ip: "192.168.1.20", phoneUrl: null, qrSvg: null })
+  await settle()
+  expect(padStatus()).toBe("On. Point your pad at the address below.")
+  expect(document.body.textContent).toContain("192.168.1.20 · port 8000")
+})
+
+it("says control pads can't reach the computer when the lookup finds no network", async () => {
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "start_osc") return Promise.resolve({ port: 8000, generation: 1 })
+    if (cmd === "get_remote_address")
+      return Promise.resolve({ ip: null, phoneUrl: null, qrSvg: null })
+    return Promise.resolve()
+  })
+  stopRemote = startRemote()
+  act(() => root.render(<RemoteSection />))
+  const padStatus = () => document.querySelectorAll('[role="status"]')[1].textContent
+
+  act(() => useSettingsStore.getState().setOscControl(true))
+  await settle()
+  expect(padStatus()).toBe("On, but control pads can't reach this computer yet.")
+  expect(document.body.textContent).toContain("isn't on a network")
+  expect(document.body.textContent).not.toContain("port 8000")
+})
+
+it("says phones may still control Hark after a failed stop, locks the switch and offers the stop again", async () => {
+  let reachable = true
+  let running = false
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "start_http") {
+      running = true
+      return Promise.resolve({ port: 8080, generation: 1 })
+    }
+    if (cmd === "stop_http") {
+      if (!reachable) return Promise.reject("IPC bridge closed")
+      if (!running) return Promise.reject(NOT_RUNNING.http)
+      running = false
+    }
+    if (cmd === "get_remote_address")
+      return Promise.resolve({ ip: "192.168.1.20", phoneUrl: "http://x/#key=a", qrSvg: null })
+    return Promise.resolve()
+  })
+  stopRemote = startRemote()
+  act(() => root.render(<RemoteSection />))
+  act(() => useSettingsStore.getState().setRemoteControl(true))
+  await settle()
+
+  reachable = false
+  act(() => useSettingsStore.getState().setRemoteControl(false))
+  await settle()
+  expect(running).toBe(true)
+  expect(status()).toBe(
+    "Phones may still see what's on air. Hark ignores their commands, but couldn't stop remote control: IPC bridge closed",
+  )
+  const toggle = document.getElementById("remote-control")!
+  expect(toggle.getAttribute("aria-disabled")).toBe("true")
+  act(() => toggle.click())
+  await settle()
+  expect(useSettingsStore.getState().remoteControl).toBe(false)
+
+  reachable = true
+  const retry = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent === "Try stopping again",
+  )!
+  retry.focus()
+  await act(async () => retry.click())
+  await settle()
+  expect(running).toBe(false)
+  expect(status()).toBe("Off. Phones and tablets can't control Hark.")
+  expect(document.body.textContent).not.toContain("Try stopping again")
+  expect(document.activeElement).toBe(toggle)
+})
+
+/** Click the switch as a mouse does, then as Space does once it has focus. */
+function clickAndPress(toggle: HTMLElement, after: () => void) {
+  act(() => toggle.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })))
+  after()
+  toggle.focus()
+  // jsdom does not turn a key press on a button into a click, so fire the
+  // click a browser sends for Space.
+  act(() => {
+    toggle.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }))
+    toggle.dispatchEvent(new KeyboardEvent("keyup", { key: " ", bubbles: true }))
+    toggle.click()
+  })
+  after()
+}
+
+/** The starts and stops sent since `from`. */
+const serverCalls = (from: number) =>
+  invoke.mock.calls
+    .slice(from)
+    .map(([cmd]) => cmd as string)
+    .filter((cmd) => cmd.startsWith("start_") || cmd.startsWith("stop_"))
+
+/**
+ * A backend whose stops fail while `reachable` is false. A server runs until
+ * a stop reaches it.
+ */
+function backend() {
+  const state = { reachable: true, http: false, osc: false }
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "start_http" || cmd === "start_osc") {
+      state[cmd === "start_http" ? "http" : "osc"] = true
+      return Promise.resolve({ port: cmd === "start_http" ? 8080 : 8000, generation: 1 })
+    }
+    if (cmd === "stop_http" || cmd === "stop_osc") {
+      const t = cmd === "stop_http" ? "http" : "osc"
+      if (!state.reachable) return Promise.reject("IPC bridge closed")
+      if (!state[t]) {
+        return Promise.reject(t === "http" ? NOT_RUNNING.http : NOT_RUNNING.osc)
+      }
+      state[t] = false
+    }
+    if (cmd === "get_remote_address")
+      return Promise.resolve({ ip: "192.168.1.20", phoneUrl: "http://x/#key=a", qrSvg: null })
+    return Promise.resolve()
+  })
+  return state
+}
+
+it("ignores a click or key on the phone switch while its stop is unconfirmed, even once a stop could go through", async () => {
+  const rust = backend()
+  stopRemote = startRemote()
+  act(() => root.render(<RemoteSection />))
+  act(() => useSettingsStore.getState().setRemoteControl(true))
+  await settle()
+  rust.reachable = false
+  act(() => useSettingsStore.getState().setRemoteControl(false))
+  await settle()
+  expect(useRemoteStore.getState().servers.stopError).toBe("IPC bridge closed")
+
+  // The bridge is back, but only Try stopping again sends the stop.
+  rust.reachable = true
+  const from = invoke.mock.calls.length
+  const toggle = document.getElementById("remote-control")!
+  clickAndPress(toggle, () => expect(useSettingsStore.getState().remoteControl).toBe(false))
+  await settle()
+  expect(serverCalls(from)).toEqual([])
+  expect(rust.http).toBe(true)
+  expect(status()).toContain("Phones may still see what's on air. Hark ignores their commands")
+})
+
+it("ignores a click or key on the pad switch while its stop is unconfirmed, even once a stop could go through", async () => {
+  const rust = backend()
+  stopRemote = startRemote()
+  act(() => root.render(<RemoteSection />))
+  act(() => useSettingsStore.getState().setOscControl(true))
+  await settle()
+  rust.reachable = false
+  act(() => useSettingsStore.getState().setOscControl(false))
+  await settle()
+  expect(useRemoteStore.getState().servers.oscStopError).toBe("IPC bridge closed")
+
+  rust.reachable = true
+  const from = invoke.mock.calls.length
+  const toggle = document.getElementById("osc-control")!
+  clickAndPress(toggle, () => expect(useSettingsStore.getState().oscControl).toBe(false))
+  await settle()
+  expect(serverCalls(from)).toEqual([])
+  expect(rust.osc).toBe(true)
+  expect(document.querySelectorAll('[role="status"]')[1].textContent).toContain(
+    "Hark ignores control pads, but couldn't stop listening for them",
+  )
+})

@@ -12,8 +12,10 @@ export interface NotifyOptions {
   id?: string
   /** Optional action button. */
   action?: NoticeAction
-  /** How long it stays up, when the usual time for its tone is too short. */
+  /** How long it stays up, when not the usual time for its tone. 0 keeps it up. */
   ms?: number
+  /** Wait behind a message that has a button instead of replacing it. */
+  wait?: boolean
 }
 
 function post(tone: NoticeTone, title: string, o?: NotifyOptions) {
@@ -25,6 +27,8 @@ export const notify = {
   success: (title: string, o?: NotifyOptions) => post("success", title, o),
   warn: (title: string, o?: NotifyOptions) => post("warn", title, o),
   error: (title: string, o?: NotifyOptions) => post("error", title, o),
+  /** Take down the message with this id, if it is still up. */
+  clear: (id: string) => island.clearNotice(id),
   /** A message that stays up until `done` is called. */
   busy(title: string): { done: () => void } {
     const id = island.notify({ tone: "busy", title })

@@ -1,5 +1,6 @@
 import { create } from "zustand"
-import { load, type Store } from "@tauri-apps/plugin-store"
+import type { Store } from "@tauri-apps/plugin-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
 import { availableMonitors } from "@tauri-apps/api/window"
 import { nameIsOwn, type Display } from "@/lib/screens"
 
@@ -118,63 +119,64 @@ let hydrated = false
 export async function hydrateOutput(): Promise<void> {
   if (hydrated) return
   hydrated = true
-  try {
-    outStore = await load("output.json", { autoSave: false, defaults: {} })
-    const saved = await outStore.get<number>("monitorIndex")
-    const savedStage = await outStore.get<number>("stageMonitorIndex")
+  outStore = await openStore("output.json")
+  const saved = await outStore.get<number>("monitorIndex")
+  const savedStage = await outStore.get<number>("stageMonitorIndex")
+  useOutputStore.setState({
+    picked: { live: typeof saved === "number", stage: typeof savedStage === "number" },
+  })
+  if (typeof saved === "number") {
     useOutputStore.setState({
-      picked: { live: typeof saved === "number", stage: typeof savedStage === "number" },
+      monitorIndex: saved,
+      monitor: asDisplay(await outStore.get("monitor")),
     })
-    if (typeof saved === "number") {
-      useOutputStore.setState({
-        monitorIndex: saved,
-        monitor: asDisplay(await outStore.get("monitor")),
-      })
-    } else {
-      // First run: target a secondary screen if present, so the output doesn't
-      // cover the operator's main screen. Primary is the one at (0,0).
-      const monitors = await availableMonitors()
-      if (monitors.length > 1) {
-        const primaryIdx = monitors.findIndex((m) => m.position.x === 0 && m.position.y === 0)
-        const secondaryIdx = monitors.findIndex((_, i) => i !== primaryIdx)
-        if (secondaryIdx >= 0) {
-          const picked = asDisplay(monitors[secondaryIdx])
-          useOutputStore.setState({
-            monitorIndex: secondaryIdx,
-            monitor: picked && {
-              ...picked,
-              nameUnique: nameIsOwn(monitors, monitors[secondaryIdx]),
-            },
-          })
-        }
+  } else {
+    // First run: target a secondary screen if present, so the output doesn't
+    // cover the operator's main screen. Primary is the one at (0,0).
+    const monitors = await availableMonitors()
+    if (monitors.length > 1) {
+      const primaryIdx = monitors.findIndex((m) => m.position.x === 0 && m.position.y === 0)
+      const secondaryIdx = monitors.findIndex((_, i) => i !== primaryIdx)
+      if (secondaryIdx >= 0) {
+        const picked = asDisplay(monitors[secondaryIdx])
+        useOutputStore.setState({
+          monitorIndex: secondaryIdx,
+          monitor: picked && {
+            ...picked,
+            nameUnique: nameIsOwn(monitors, monitors[secondaryIdx]),
+          },
+        })
       }
     }
-    if (typeof savedStage === "number") {
-      useOutputStore.setState({
-        stageMonitorIndex: savedStage,
-        stageMonitor: asDisplay(await outStore.get("stageMonitor")),
-      })
-    }
-    useOutputStore.subscribe((state, prev) => {
-      const live =
-        state.picked.live &&
-        (!prev.picked.live ||
-          state.monitorIndex !== prev.monitorIndex ||
-          state.monitor !== prev.monitor)
-      const stage =
-        state.picked.stage &&
-        (!prev.picked.stage ||
-          state.stageMonitorIndex !== prev.stageMonitorIndex ||
-          state.stageMonitor !== prev.stageMonitor)
-      if (!live && !stage) return
-      void Promise.all([
-        live && outStore?.set("monitorIndex", state.monitorIndex),
-        live && outStore?.set("monitor", state.monitor),
-        stage && outStore?.set("stageMonitorIndex", state.stageMonitorIndex),
-        stage && outStore?.set("stageMonitor", state.stageMonitor),
-      ]).then(() => outStore?.save())
-    })
-  } catch {
-    console.warn("[output] Failed to hydrate output preferences")
   }
+  if (typeof savedStage === "number") {
+    useOutputStore.setState({
+      stageMonitorIndex: savedStage,
+      stageMonitor: asDisplay(await outStore.get("stageMonitor")),
+    })
+  }
+  useOutputStore.subscribe((state, prev) => {
+    const live =
+      state.picked.live &&
+      (!prev.picked.live ||
+        state.monitorIndex !== prev.monitorIndex ||
+        state.monitor !== prev.monitor)
+    const stage =
+      state.picked.stage &&
+      (!prev.picked.stage ||
+        state.stageMonitorIndex !== prev.stageMonitorIndex ||
+        state.stageMonitor !== prev.stageMonitor)
+    if (!live && !stage) return
+    void saveOrReport("output.json", "output screens", async () => {
+      if (live) {
+        await outStore?.set("monitorIndex", state.monitorIndex)
+        await outStore?.set("monitor", state.monitor)
+      }
+      if (stage) {
+        await outStore?.set("stageMonitorIndex", state.stageMonitorIndex)
+        await outStore?.set("stageMonitor", state.stageMonitor)
+      }
+      await outStore?.save()
+    })
+  })
 }

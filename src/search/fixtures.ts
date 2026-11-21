@@ -1,3 +1,4 @@
+import type { ActiveTranslation } from "@/stores/bible-store"
 import type { Book, Song, SongHit, Verse } from "@/types"
 
 /** Small Bible and hymn data for the search tests. */
@@ -68,6 +69,29 @@ export const GRACE_HIT: SongHit = {
   sections: 4,
 }
 
+/**
+ * Rust's Bible switches, as the tests model them. Each switch takes the next
+ * number when it arrives, and an older one never undoes a newer one. The
+ * numbers only grow, so they stay ahead of the store across tests.
+ */
+export const rustBible = {
+  id: 1,
+  taken: 0,
+  inForce: 0,
+  /** Number a switch as it arrives. */
+  number(): number {
+    return ++this.taken
+  },
+  /** Put switch `revision` in force unless a newer one is. Returns what is in force. */
+  apply(revision: number, id: number): ActiveTranslation {
+    if (revision > this.inForce) {
+      this.inForce = revision
+      this.id = id
+    }
+    return { translation_id: this.id, revision: this.inForce }
+  },
+}
+
 /** Answers the Tauri commands that search uses. */
 export async function answer(cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
   switch (cmd) {
@@ -81,6 +105,8 @@ export async function answer(cmd: string, args: Record<string, unknown> = {}): P
       return args.id === GRACE.id ? GRACE : null
     case "search_verses":
       return String(args.query).includes('"love"') ? [verse(43, 3, 16)] : []
+    case "set_active_translation":
+      return rustBible.apply(rustBible.number(), args.translationId as number)
     case "semantic_search":
     case "list_hymnals":
       return []

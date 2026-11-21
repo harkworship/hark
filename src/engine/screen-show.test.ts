@@ -146,9 +146,9 @@ const LAPTOP = display("Built-in Display", 0)
 const PROJECTOR = display("Epson Projector", 1920)
 const TV = display("Samsung TV", 3840)
 
-/** The island's notice: title and detail. */
+/** The island's notice: title and detail. Errors pile up apart from the short notice. */
 const notice = () => {
-  const n = island.get().notice
+  const n = island.get().notice ?? island.get().errors.at(-1)
   return n ? { title: n.title, detail: n.detail } : null
 }
 const lost = () => island.get().screenLost

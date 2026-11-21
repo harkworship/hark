@@ -82,6 +82,29 @@ describe("formatPassageReference", () => {
 })
 
 describe("parseReference", () => {
+  it("matches book names and abbreviations without minding accents", () => {
+    const es = (book_number: number, name: string, abbreviation: string): Book => ({
+      id: book_number,
+      translation_id: 2,
+      book_number,
+      name,
+      abbreviation,
+      testament: "OT",
+      chapters: 50,
+    })
+    const ES = [es(1, "Génesis", "Gén"), es(6, "Josué", "Jos")]
+    expect(parseReference("Genesis 1:1", ES)).toMatchObject({ book: ES[0], chapter: 1 })
+    expect(parseReference("gen 2", ES)).toMatchObject({ book: ES[0], chapter: 2 })
+    expect(parseReference("Génesis 1:1", BOOKS)).toMatchObject({ book: { book_number: 1 } })
+    // A decomposed accent is two characters typed but one letter of the name.
+    expect(parseReference("Josue\u0301 1:9-10", ES)).toMatchObject({
+      book: ES[1],
+      chapter: 1,
+      startVerse: 9,
+      endVerse: 10,
+    })
+  })
+
   it("parses Book C:V into a single-verse range", () => {
     expect(parseReference("John 3:16", BOOKS)).toEqual({
       book: BOOKS[0],

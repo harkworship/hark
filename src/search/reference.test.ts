@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { Book } from "@/types"
+import type { Book, Verse } from "@/types"
 import {
   bookLabel,
   filterBooks,
@@ -10,6 +10,7 @@ import {
   readReference,
   referenceText,
   verseTextQuery,
+  versesBetween,
 } from "./reference"
 
 const book = (book_number: number, name: string, abbreviation: string, chapters: number): Book => ({
@@ -30,6 +31,17 @@ const BOOKS = [
   book(46, "I Corinthians", "1Co", 16),
   book(47, "II Corinthians", "2Co", 13),
   book(62, "I John", "1Jn", 5),
+]
+
+/** Names and abbreviations as the KJV in Hark's own database spells them. */
+const KJV = [
+  book(6, "Joshua", "Josh", 24),
+  book(32, "Jonah", "Jonah", 4),
+  book(40, "Matthew", "Matt", 28),
+  book(43, "John", "John", 21),
+  book(62, "I John", "1John", 5),
+  book(64, "III John", "3John", 1),
+  book(65, "Jude", "Jude", 1),
 ]
 
 const names = (books: Book[]) => books.map((b) => bookLabel(b.name))
@@ -60,6 +72,64 @@ describe("readReference", () => {
     expect(readReference("amazing grace 108", BOOKS)).toBeNull()
   })
 
+  it("takes a space or a dot between chapter and verse", () => {
+    const john316 = { book: { book_number: 43 }, chapter: 3, startVerse: 16, endVerse: 16 }
+    expect(readReference("john 3 16", KJV)).toMatchObject(john316)
+    expect(readReference("john 3.16", KJV)).toMatchObject(john316)
+    expect(readReference("John 3 16-18", KJV)).toMatchObject({ startVerse: 16, endVerse: 18 })
+    expect(readReference("1 john 3 16", KJV)).toMatchObject({ book: { book_number: 62 } })
+  })
+
+  it("takes the short forms people type", () => {
+    expect(readReference("jn 3:16", KJV)).toMatchObject({ book: { book_number: 43 } })
+    expect(readReference("mt 5:3", KJV)).toMatchObject({ book: { book_number: 40 } })
+    expect(readReference("3 jn 1:2", KJV)).toMatchObject({
+      book: { book_number: 64 },
+      chapter: 1,
+      startVerse: 2,
+    })
+    expect(readReference("1jn 4:8", KJV)).toMatchObject({ book: { book_number: 62 } })
+    // "jo" is John. Joshua and Jonah still come up by more of their name.
+    expect(readReference("jo 3:16", KJV)).toMatchObject({ book: { book_number: 43 } })
+    expect(readReference("josh 1:9", KJV)).toMatchObject({ book: { book_number: 6 } })
+    expect(readReference("jon 1:17", KJV)).toMatchObject({ book: { book_number: 32 } })
+  })
+
+  it("reads one number as a verse in a book of one chapter", () => {
+    expect(readReference("jude 5", KJV)).toMatchObject({ chapter: 1, startVerse: 5, endVerse: 5 })
+    expect(readReference("jude 3-5", KJV)).toMatchObject({ chapter: 1, startVerse: 3, endVerse: 5 })
+    expect(readReference("jude 1", KJV)).toMatchObject({ chapter: 1, startVerse: undefined })
+    expect(readReference("jude 1:24", KJV)).toMatchObject({ chapter: 1, startVerse: 24 })
+    expect(readReference("john 3-5", KJV)).toBeNull()
+  })
+
+  it("reads chapter 0 and verse 0 as no place", () => {
+    expect(readReference("john 3:0", BOOKS)).toBeNull()
+    expect(readReference("john 0", BOOKS)).toBeNull()
+    expect(readReference("john 0:5", BOOKS)).toBeNull()
+    expect(readReference("john 3:0-2", BOOKS)).toBeNull()
+  })
+
+  it("needs three letters to read the start of a name as a book", () => {
+    const books = [
+      ...KJV,
+      book(22, "Song of Solomon", "Song", 8),
+      book(23, "Isaiah", "Isa", 66),
+      book(30, "Amos", "Amos", 9),
+      book(39, "Malachi", "Mal", 4),
+      book(45, "Romans", "Rom", 16),
+      book(58, "Hebrews", "Heb", 13),
+    ]
+    for (const words of ["he 3", "so 2", "is 5", "am 3", "ma 5"]) {
+      expect(readReference(words, books)).toBeNull()
+    }
+    expect(readReference("heb 3", books)?.book.name).toBe("Hebrews")
+    // Common two-letter forms are listed, so they still read.
+    expect(readReference("ge 1:1", BOOKS)?.book.name).toBe("Genesis")
+    expect(readReference("ro 8:28", books)?.book.name).toBe("Romans")
+    expect(readReference("mal 3:10", books)?.book.name).toBe("Malachi")
+  })
+
   it("takes an en dash and ignores a trailing colon", () => {
     expect(readReference("John 3:16–18", BOOKS)).toMatchObject({ startVerse: 16, endVerse: 18 })
     expect(readReference("John 3:", BOOKS)).toMatchObject({ chapter: 3, startVerse: undefined })
@@ -70,6 +140,10 @@ describe("filterBooks", () => {
   it("matches the start of any word", () => {
     expect(names(filterBooks("cor", BOOKS))).toEqual(["1 Corinthians", "2 Corinthians"])
     expect(names(filterBooks("jo", BOOKS))).toEqual(["Jonah", "John", "1 John"])
+  })
+
+  it("matches a short form", () => {
+    expect(names(filterBooks("jn", KJV))).toEqual(["John"])
   })
 
   it("matches a numbered book typed with a digit", () => {
@@ -117,6 +191,42 @@ describe("pickerStep", () => {
   })
 })
 
+describe("accents", () => {
+  const ES = [
+    book(1, "Génesis", "Gén", 50),
+    book(6, "Josué", "Jos", 24),
+    book(43, "Juan", "Jn", 21),
+  ]
+
+  it("finds a book whose name has accents when it is typed without them", () => {
+    expect(readReference("Genesis 1:1", ES)).toMatchObject({ book: { book_number: 1 } })
+    expect(readReference("gen 1:1", ES)).toMatchObject({ book: { book_number: 1 } })
+    expect(readReference("genes 1", ES)).toMatchObject({ book: { book_number: 1 } })
+    expect(readReference("Josue 1:9", ES)).toMatchObject({ book: { book_number: 6 } })
+    expect(filterBooks("gene", ES).map((b) => b.book_number)).toEqual([1])
+    expect(filterBooks("jos", ES).map((b) => b.book_number)).toEqual([6])
+    expect(pickerStep("josue", ES)).toMatchObject({ kind: "chapters", book: { book_number: 6 } })
+  })
+
+  it("finds a book typed with an accent its name does not have", () => {
+    expect(readReference("Génesis 1:1", BOOKS)).toMatchObject({ book: { book_number: 1 } })
+    expect(filterBooks("Gén", BOOKS).map((b) => b.book_number)).toEqual([1])
+    expect(filterBooks("I Có", [book(46, "1 Corintios", "1Co", 16)])).toHaveLength(1)
+    expect(pickerStep("Génesis", BOOKS)).toMatchObject({
+      kind: "chapters",
+      book: { book_number: 1 },
+    })
+  })
+
+  it("reads an accent typed as a separate mark", () => {
+    expect(readReference("Josue\u0301 1:9", ES)).toMatchObject({
+      book: { book_number: 6 },
+      chapter: 1,
+      startVerse: 9,
+    })
+  })
+})
+
 describe("labels", () => {
   const john = BOOKS[3]!
   it("writes the field text for each step", () => {
@@ -160,6 +270,34 @@ describe("gridMove", () => {
     expect(gridMove(5, SECTIONS, 7, "End")).toBe(13)
     expect(gridMove(5, SECTIONS, 7, "a")).toBeNull()
     expect(gridMove(0, [], 7, "ArrowDown")).toBeNull()
+  })
+})
+
+describe("versesBetween", () => {
+  const verses = [1, 2, 3, 4, 5].map((n) => ({ verse: n }) as Verse)
+  const nums = (vs: Verse[]) => vs.map((v) => v.verse)
+
+  it("takes the verses from one end to the other, either way round", () => {
+    expect(nums(versesBetween(verses, 2, 4))).toEqual([2, 3, 4])
+    expect(nums(versesBetween(verses, 4, 2))).toEqual([2, 3, 4])
+    expect(nums(versesBetween(verses, 5, 5))).toEqual([5])
+  })
+
+  it("takes nothing when an end is not in the chapter", () => {
+    expect(versesBetween(verses, 3, 999)).toEqual([])
+    expect(versesBetween(verses, 0, 2)).toEqual([])
+  })
+
+  it("does not mind a gap inside the range", () => {
+    const gappy = verses.filter((v) => v.verse !== 3)
+    expect(nums(versesBetween(gappy, 1, 5))).toEqual([1, 2, 4, 5])
+  })
+
+  it("takes nothing when an end is a verse the chapter leaves out", () => {
+    const gappy = verses.filter((v) => v.verse !== 3)
+    expect(versesBetween(gappy, 3, 5)).toEqual([])
+    expect(versesBetween(gappy, 1, 3)).toEqual([])
+    expect(versesBetween(gappy, 3, 3)).toEqual([])
   })
 })
 

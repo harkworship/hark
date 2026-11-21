@@ -14,7 +14,7 @@ describe("shouldRefresh", () => {
   it("returns false while a refresh is already in flight, even when both gates pass", () => {
     expect(
       shouldRefresh(
-        { status: "updating", lastUpdatedAt: null, wordCountAtLastRun: 0 },
+        { status: "updating", lastUpdatedAt: null, wordCountAtLastRun: 0, failedAt: null },
         now,
         REFRESH_MIN_NEW_WORDS,
       ),
@@ -24,7 +24,7 @@ describe("shouldRefresh", () => {
   it("returns false at 149 new words (one below the minimum)", () => {
     expect(
       shouldRefresh(
-        { status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 0 },
+        { status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 0, failedAt: null },
         now,
         REFRESH_MIN_NEW_WORDS - 1,
       ),
@@ -34,7 +34,7 @@ describe("shouldRefresh", () => {
   it("returns true at exactly 150 new words on the first run (lastUpdatedAt null)", () => {
     expect(
       shouldRefresh(
-        { status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 0 },
+        { status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 0, failedAt: null },
         now,
         REFRESH_MIN_NEW_WORDS,
       ),
@@ -45,7 +45,7 @@ describe("shouldRefresh", () => {
     const lastUpdatedAt = now - (REFRESH_MIN_INTERVAL_MS - 1_000)
     expect(
       shouldRefresh(
-        { status: "idle", lastUpdatedAt, wordCountAtLastRun: 0 },
+        { status: "idle", lastUpdatedAt, wordCountAtLastRun: 0, failedAt: null },
         now,
         REFRESH_MIN_NEW_WORDS,
       ),
@@ -56,7 +56,7 @@ describe("shouldRefresh", () => {
     const lastUpdatedAt = now - REFRESH_MIN_INTERVAL_MS
     expect(
       shouldRefresh(
-        { status: "idle", lastUpdatedAt, wordCountAtLastRun: 0 },
+        { status: "idle", lastUpdatedAt, wordCountAtLastRun: 0, failedAt: null },
         now,
         REFRESH_MIN_NEW_WORDS,
       ),
@@ -65,13 +65,30 @@ describe("shouldRefresh", () => {
 
   it("counts new words relative to wordCountAtLastRun (449 - 300 = 149 → false)", () => {
     expect(
-      shouldRefresh({ status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 300 }, now, 449),
+      shouldRefresh(
+        { status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 300, failedAt: null },
+        now,
+        449,
+      ),
     ).toBe(false)
+  })
+
+  it("waits a minute after a failed rewrite before it tries by itself", () => {
+    const s = { status: "error", lastUpdatedAt: null, wordCountAtLastRun: 0 } as const
+    const words = REFRESH_MIN_NEW_WORDS
+    expect(shouldRefresh({ ...s, failedAt: now - REFRESH_MIN_INTERVAL_MS + 1 }, now, words)).toBe(
+      false,
+    )
+    expect(shouldRefresh({ ...s, failedAt: now - REFRESH_MIN_INTERVAL_MS }, now, words)).toBe(true)
   })
 
   it("counts new words relative to wordCountAtLastRun (450 - 300 = 150 → true)", () => {
     expect(
-      shouldRefresh({ status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 300 }, now, 450),
+      shouldRefresh(
+        { status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 300, failedAt: null },
+        now,
+        450,
+      ),
     ).toBe(true)
   })
 })

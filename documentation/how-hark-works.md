@@ -21,11 +21,11 @@ Four rules shape the whole layout:
 
 The reference frame is 1440 x 900. Pieces sit on a light grey canvas with 16 px margins and 10 px gaps between them. The default desk ("Main") has three columns:
 
-| Column | Width | Pieces, top to bottom |
-|---|---|---|
-| Left | 294 | Schedule, Transcript |
-| Middle | 800 | Live captions, Preview and On screen side by side, Search, Slides |
-| Right | 294 | Heard today, full height |
+| Column | Width | Pieces, top to bottom                                             |
+| ------ | ----- | ----------------------------------------------------------------- |
+| Left   | 294   | Schedule, Transcript                                              |
+| Middle | 800   | Live captions, Preview and On screen side by side, Search, Slides |
+| Right  | 294   | Heard today, full height                                          |
 
 The top bar runs across the top. Pieces start at y 90 and end at y 884.
 
@@ -55,18 +55,18 @@ At rest it has three parts:
 
 The on-air pill stays in exactly the same place in every state, so the operator's eye always knows where to look. The left and right groups have equal widths to keep it centred.
 
-| State | What it shows |
-|---|---|
-| Off | The mic is off. The room status still shows. |
-| Listening | The normal resting state. |
-| On air | Something is in the room. |
-| Blank | The room screens are blanked. |
-| Heard | Hark heard a verse, a hymn number or a song title. The island opens into a card under the status row: reference, a pager when there are several, a countdown, a two-line quote, and Not now, Preview and Show (Shift+Enter). For a hymn, the reference reads "Hymn 250" and the quote holds the title and first line. See [Hymns and songs](#hymns-and-songs). |
-| Shown | Brief confirmation after Show. |
-| Problem | Amber, never red. For example "Not hearing", with "Nothing heard since 10:44", a Glacier "Fix mic" button and a Hide pill. |
-| Problem collapsed | After Hide, a thin amber strip with Details and Fix mic stays until the problem is fixed. |
-| Notice | A short message that doesn't need action. |
-| Editing | "Editing Main" with Undo. Listening and the clock stay visible. |
+| State             | What it shows                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Off               | The mic is off. The room status still shows.                                                                                                                                                                                                                                                                                                                   |
+| Listening         | The normal resting state.                                                                                                                                                                                                                                                                                                                                      |
+| On air            | Something is in the room.                                                                                                                                                                                                                                                                                                                                      |
+| Blank             | The room screens are blanked.                                                                                                                                                                                                                                                                                                                                  |
+| Heard             | Hark heard a verse, a hymn number or a song title. The island opens into a card under the status row: reference, a pager when there are several, a countdown, a two-line quote, and Not now, Preview and Show (Shift+Enter). For a hymn, the reference reads "Hymn 250" and the quote holds the title and first line. See [Hymns and songs](#hymns-and-songs). |
+| Shown             | Brief confirmation after Show.                                                                                                                                                                                                                                                                                                                                 |
+| Problem           | Amber, never red. For example "Not hearing", with "Nothing heard since 10:44", a Glacier "Fix mic" button and a Hide pill.                                                                                                                                                                                                                                     |
+| Problem collapsed | After Hide, a thin amber strip with Details and Fix mic stays until the problem is fixed.                                                                                                                                                                                                                                                                      |
+| Notice            | A short message that doesn't need action.                                                                                                                                                                                                                                                                                                                      |
+| Editing           | "Editing Main" with Undo. Listening and the clock stay visible.                                                                                                                                                                                                                                                                                                |
 
 When the island opens (Heard or Problem), it covers the Live captions strip and nothing else. The other pieces don't move.
 
@@ -112,17 +112,17 @@ Blank screen (B) blanks the room without losing what was on air. Show instead pu
 
 Keyboard, from the Help page:
 
-| Action | Keys |
-|---|---|
-| Show Preview on screen | Space or Enter |
-| Step through slides on screen | Up / Down, or PgUp / PgDn |
-| First or last slide on screen | Home or End |
-| Step through the schedule | Left / Right |
-| Blank screen | B |
-| Show a heard verse | Shift+Enter |
-| Switch desk | Alt+1 to Alt+9 (Option on a Mac) |
-| Edit layout | Alt+E |
-| Show all shortcuts | ? |
+| Action                        | Keys                             |
+| ----------------------------- | -------------------------------- |
+| Show Preview on screen        | Space or Enter                   |
+| Step through slides on screen | Up / Down, or PgUp / PgDn        |
+| First or last slide on screen | Home or End                      |
+| Step through the schedule     | Left / Right                     |
+| Blank screen                  | B                                |
+| Show a heard verse            | Shift+Enter                      |
+| Switch desk                   | Alt+1 to Alt+9 (Option on a Mac) |
+| Edit layout                   | Alt+E                            |
+| Show all shortcuts            | ?                                |
 
 ## Hymns and songs
 
@@ -136,12 +136,12 @@ A number only means something in one hymnal, so Hark looks numbers up in the chu
 
 How sure Hark is decides what it's allowed to do:
 
-| Match | How sure | What Hark may do |
-|---|---|---|
-| A hymn number found in the chosen hymnal | 95% | Add it to the schedule. Show it if automatic showing is on. |
-| A title after a cue, word for word | 92% | Same as a hymn number. |
-| A title after a cue, mostly right | 72% | Suggest it only. |
-| A title or first line without a cue | 60–70% | Suggest it only. |
+| Match                                    | How sure | What Hark may do                                            |
+| ---------------------------------------- | -------- | ----------------------------------------------------------- |
+| A hymn number found in the chosen hymnal | 95%      | Add it to the schedule. Show it if automatic showing is on. |
+| A title after a cue, word for word       | 92%      | Same as a hymn number.                                      |
+| A title after a cue, mostly right        | 72%      | Suggest it only.                                            |
+| A title or first line without a cue      | 60–70%   | Suggest it only.                                            |
 
 A suggestion never reaches the room by itself, even if the operator lowers the confidence slider. If a heard hymn is already in the schedule, Hark highlights that item instead of adding it again. The same song won't come up again for 30 seconds, so a preacher repeating "hymn 250" doesn't flood the island.
 
@@ -175,11 +175,17 @@ If a rewrite fails, an amber line says "Couldn't rewrite just now. Your points a
 
 The room sees one point per slide: a full paragraph, left-aligned, about 64 px.
 
-When listening stops with points in hand, usually at the end of the service, the island offers "Sermon summary is ready" with a Save button, since listening again starts a new summary. Save summary in the piece does the same at any time. The file is Markdown or plain text, picked in the save dialog, and holds the date, the words heard and the points.
+When listening stops with points in hand, usually at the end of the service, the island offers "Sermon summary is ready" with a Save button. Listening again within 10 minutes carries on the same summary, as after a dropped connection. Listening again after that starts a new summary, and the island offers again to save the old points, since the piece no longer shows them. Save summary in the piece does the same at any time. The file is Markdown or plain text, picked in the save dialog, and holds the date, the words heard and the points. If the write fails, the island says so for 20 seconds, with Save to try again.
+
+Words heard while Sermon is off, such as the worship or the announcements, are left out of the summary. When Sermon goes on with the mic already listening, the summary starts from the words heard after that, unless a rewrite already has the earlier ones.
+
+A newer notice in the island never loses one with a button, such as Save or Undo. The older one comes back after it with the time it had left. The save offer and the timer's Undo also wait behind an error rather than replace it.
 
 ## Sermon timer
 
-The Sermon timer piece counts up from when the sermon starts. Turning on Sermon starts it, and Start, Pause and Reset work it by hand. Reset can be undone from the island. The operator sets a target in whole minutes, kept between services. The timer turns amber 5 minutes before the target, or for the last fifth of a shorter sermon, and stays amber once it passes, with "2:05 over" under the bar. It never turns red, since red means on air.
+The Sermon timer piece counts up from when the sermon starts. It starts when Sermon is on and Hark can hear the service: connected, with the mic working. A provider error after the session has connected does not stop it, since words keep coming. An error before the session ever connected, such as a Deepgram key that fails, is not hearing. Turning Sermon off, or stopping listening by hand, pauses the count at once, during a drop too, and turning it on or listening again within 10 minutes carries it on. Test mic in Settings is not the service, so it starts and stops nothing here. If the connection or the mic drops, or the speech provider ends listening, while Sermon is on, the count keeps going, since the preacher does. When Hark hears the service again within 10 minutes, the gap is counted. If not, the count stops at the moment hearing dropped. Listening again more than 10 minutes after it stopped is a new sermon: the timer starts a new count, and Undo in the island adds the old time back.
+
+Start, Pause and Reset work it by hand. Reset can be undone from the island. When Hark was counting, Undo puts back the count as it would stand now, with any pause or drop since the Reset. A clock the operator starts, pauses or resets is theirs: Hark leaves it as they left it until the next sermon, and one left running keeps running when listening stops. The operator sets a target in whole minutes, kept between services. The timer turns amber 5 minutes before the target, or for the last fifth of a shorter sermon, and stays amber once it passes, with "2:05 over" under the bar. It never turns red, since red means on air.
 
 ## Screens and themes
 
@@ -245,13 +251,13 @@ The look is called Mono: black rounded cards on a light grey canvas, with the re
 
 Colour has strict jobs:
 
-| Colour | Means | Used for |
-|---|---|---|
-| Red (#FF3B30) | On air | The on-air pill, the On screen outline and chip, the "On air" tag, the red rays on the on-air card. Nothing else. |
+| Colour            | Means                   | Used for                                                                                                            |
+| ----------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Red (#FF3B30)     | On air                  | The on-air pill, the On screen outline and chip, the "On air" tag, the red rays on the on-air card. Nothing else.   |
 | Glacier (#38D6FF) | Act, or Hark is hearing | Primary buttons, toggles, sliders, the mic level, verse references in the transcript. One Glacier primary per view. |
-| White | Selected | Selected schedule rows, nav items and segments. |
-| Amber | Something's wrong | Errors and warnings, told apart by icon (circle or triangle) and wording. |
-| Greys | Everything else | Delete is a plain button with a bin icon, never red. |
+| White             | Selected                | Selected schedule rows, nav items and segments.                                                                     |
+| Amber             | Something's wrong       | Errors and warnings, told apart by icon (circle or triangle) and wording.                                           |
+| Greys             | Everything else         | Delete is a plain button with a bin icon, never red.                                                                |
 
 Type is Barlow Condensed for piece titles and big numbers, Inter for the interface, and Source Serif 4 for scripture in the room. Text is 13 px at the smallest, and body text on operator screens is 14 px. Hit targets are at least 36 px. Everything that opens can be closed with Escape and used from the keyboard with visible focus.
 

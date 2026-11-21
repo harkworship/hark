@@ -4,6 +4,7 @@ import { MediaTab } from "@/components/panels/media-tab"
 import { PresentationsTab } from "@/components/panels/presentations-tab"
 import { SongsTab } from "@/components/panels/songs-tab"
 import { Button } from "@/components/ui/button"
+import { songActions } from "@/hooks/use-songs"
 import { MOD } from "@/lib/keys"
 import { search } from "@/search/store"
 import { Choice } from "./parts"
@@ -48,7 +49,12 @@ export function SearchPiece() {
         label="Library"
         value={library}
         options={LIBRARIES}
-        onChange={setLibrary}
+        onChange={(next) => {
+          // Songs opens with an empty field, so show the browse list, not
+          // what an earlier search left in the store.
+          if (next === "songs" && library !== "songs") void songActions.search("")
+          setLibrary(next)
+        }}
         className="shrink-0 border-b border-border px-2 py-2"
       />
       {library === "songs" && <SongsTab />}

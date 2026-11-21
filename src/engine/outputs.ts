@@ -20,8 +20,8 @@ import { notify } from "./notify"
 import { on } from "./tauri"
 
 /**
- * Bumped by every show, hide and screen-hidden event, so a refresh reply that
- * was asked for before one of them cannot undo it.
+ * Bumped by every show, hide and screen-hidden event, so a refresh, show or
+ * hide reply that was asked for before one of them cannot undo it.
  */
 const changes: Record<Screen, number> = { live: 0, stage: 0 }
 
@@ -134,6 +134,7 @@ async function show(screen: Screen, display?: Display, confirm = false): Promise
     return null
   }
   const s = useOutputStore.getState()
+  const seen = changes[screen]
   let placed: Placement | null
   try {
     placed = await invoke<Placement | null>(commands[screen].show, {
@@ -151,17 +152,33 @@ async function show(screen: Screen, display?: Display, confirm = false): Promise
   // window must not blank it. Black or a Take clears that frame.
   const b = useBroadcastStore.getState()
   if (screen === "live" && !hidden && (isOnAir(b) || !keepFrame)) void b.syncProgramToOutput()
-  setOpen(screen, true, placed?.display ?? null, {
-    chosen: placed?.chosen ?? true,
-    unconfirmed: false,
-  })
+  // The window changed while the command ran (the window manager hid it, say),
+  // so the reply is out of date. Ask the backend instead.
+  if (seen !== changes[screen]) refreshScreen(screen)
+  else {
+    setOpen(screen, true, placed?.display ?? null, {
+      chosen: placed?.chosen ?? true,
+      unconfirmed: false,
+    })
+  }
   return placed ?? null
 }
-
+/**
+ * Hide a screen window. If the window changed while the command ran, for
+ * example the window manager showed it again, the reply is out of date, so
+ * ask the backend instead.
+ */
 async function hide(screen: Screen) {
   hides[screen]++
+  const seen = changes[screen]
   await invoke(commands[screen].hide)
-  setOpen(screen, false)
+  if (seen === changes[screen]) setOpen(screen, false)
+  else refreshScreen(screen)
+}
+
+/** Ask the backend about one screen, as `refresh` does for both. */
+function refreshScreen(screen: Screen) {
+  ask(screen, changes[screen], PENDING_ASKS)
 }
 
 function sameDisplay(a: Display, b: Display): boolean {

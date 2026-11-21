@@ -1,3 +1,4 @@
+import { startDeskSaving } from "@/desks/store"
 import { refreshRenderedDeck } from "@/hooks/use-presentations"
 import { startCountdownWatch } from "./countdown"
 import { startDetectionEvents } from "./detection"
@@ -8,7 +9,7 @@ import { startProgramVideo } from "./program-video"
 import { startRemote } from "./remote"
 import { startScreenWatch } from "./screen-watch"
 import { startSermonLoop } from "./sermon"
-import { startSermonTimerLink } from "./sermon-timer"
+import { startSongs } from "./songs"
 import { all, on, reportListenFailures } from "./tauri"
 import { startTranscriptionEvents } from "./transcription"
 
@@ -22,11 +23,12 @@ let stop: (() => void) | null = null
 
 /** Each engine part, by the name used when it fails to start. */
 const parts: Record<string, () => () => void> = {
+  songs: startSongs,
+  desks: startDeskSaving,
   transcription: startTranscriptionEvents,
   mic: startMicWatch,
   detection: startDetectionEvents,
   sermon: startSermonLoop,
-  "sermon timer": startSermonTimerLink,
   keys: startKeymap,
   remote: startRemote,
   outputs: startOutputEvents,
@@ -38,9 +40,9 @@ const parts: Record<string, () => () => void> = {
 }
 
 /**
- * Everything the main window does outside of rendering: backend events,
- * detection policy, the sermon loop, operator keys, remote control,
- * countdown expiry and the live video's end behavior.
+ * Everything the main window does outside of rendering: the hymnal list,
+ * backend events, detection policy, the sermon loop, operator keys, remote
+ * control, countdown expiry and the live video's end behavior.
  * Called once from main.tsx after the stores hydrate. React components only
  * read stores and call actions.
  *

@@ -10,10 +10,12 @@ const start = () => transcription.start()
 export function useTranscription() {
   const segments = useTranscriptStore((s) => s.segments)
   const isTranscribing = useTranscriptStore((s) => s.isTranscribing)
+  const isStarting = useTranscriptStore((s) => s.isStarting)
   const connectionStatus = useTranscriptStore((s) => s.connectionStatus)
   return {
     segments,
     isTranscribing,
+    isStarting,
     connectionStatus,
     startTranscription: start,
     stopTranscription: transcription.stop,

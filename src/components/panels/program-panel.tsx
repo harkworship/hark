@@ -2,12 +2,13 @@ import { outputs } from "@/engine"
 import { PanelHeader } from "@/components/ui/panel-header"
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/ui/empty-state"
-import { FIT_STAGE, StagePreview } from "@/components/ui/stage-preview"
+import { StagePreview, STAGE_BODY, STAGE_FIT } from "@/components/ui/stage-preview"
 import { useBroadcastStore, useScheduleStore, scheduleActions } from "@/stores"
 import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { totalClickSteps } from "@/lib/element-builds"
 import { transitionDurationSeconds } from "@/lib/transition"
+import { cn } from "@/lib/utils"
 import {
   MonitorIcon,
   MonitorOffIcon,
@@ -15,6 +16,28 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
 } from "lucide-react"
+
+// Measured in Chrome: the title, gap and full controls with a 200/300 counter
+// need 376px inside the header's padding, and the container query measures
+// that inner width. Below 25rem (400px) they go compact. Panel headers are
+// 160px wide at a 1024px window, 288 at 1280, 368 at 1440 and 448 at 1600, so
+// only the 1600px window gets the full controls.
+/** In a narrow header a labelled button becomes a 24px circle like the arrows. */
+const COMPACT_BUTTON = "@max-[25rem]/panel-header:size-6 @max-[25rem]/panel-header:px-0!"
+/** The label leaves the layout in a narrow header but still names the button. */
+const COMPACT_LABEL = "@max-[25rem]/panel-header:sr-only"
+// The compact title and controls with a 200/300 counter need 217px on one
+// row. Below 14rem (224px) the step group takes its own row under the title
+// and output buttons, so the header stays two rows and never three. The
+// header's wrapper and the controls row then dissolve (`contents`), so the
+// groups wrap as header items. The output buttons come first in the DOM at
+// every width, so Tab follows the order on screen.
+/** Below 14rem the controls row dissolves into the header's own rows. */
+const TWO_ROW_CONTROLS = "@max-[14rem]/panel-header:contents"
+/** Below 14rem the step group fills the second row, aligned right. */
+const TWO_ROW_STEP = "@max-[14rem]/panel-header:basis-full @max-[14rem]/panel-header:justify-end"
+/** Below 14rem the output buttons sit at the right of the title row. */
+const TWO_ROW_OUTPUT = "@max-[14rem]/panel-header:ml-auto"
 
 /**
  * Program shows what is on the live output window. Only `take()` and
@@ -58,35 +81,77 @@ export function ProgramPanel() {
   // After this window reloads, Program starts empty while the room screen may
   // still show what was sent before. Black clears that too.
   const retained = useOutputStore(roomShowsRetained) && !onAir
-  // In a narrow panel (the 1024px window) the buttons show only their icons.
-  // The words stay for screen readers. The widths are the header's content
-  // box: title, Black and Show output need about 17rem, and the step controls
-  // add about 5rem.
-  const label = canStep
-    ? "@max-[22.5rem]/panel-header:sr-only"
-    : "@max-[17rem]/panel-header:sr-only"
 
   return (
     <div
       data-slot="program-panel"
       className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-card-edge bg-card"
     >
-      <PanelHeader title="On screen">
-        <div className="flex items-center gap-2">
+      {/* At the 1024px minimum window Program can be 160px wide. Below 25rem
+          the buttons drop their visible labels (the text stays for screen
+          readers) and the build count. Below 14rem the output buttons share
+          the title row and the step group takes the second row. */}
+      <PanelHeader title="On screen" className="flex-wrap gap-y-1 py-1.5 [&>div]:contents">
+        <div
+          data-slot="program-controls"
+          className={cn(
+            "flex flex-wrap items-center justify-end gap-x-2 gap-y-1 @max-[25rem]/panel-header:gap-x-1",
+            TWO_ROW_CONTROLS,
+          )}
+        >
+          <div
+            data-slot="program-output"
+            className={cn(
+              "flex items-center gap-2 @max-[25rem]/panel-header:gap-1",
+              TWO_ROW_OUTPUT,
+            )}
+          >
+            <Button
+              variant="outline"
+              size="sm"
+              className={cn("h-7 gap-1.5 text-xs", COMPACT_BUTTON)}
+              disabled={!onAir && !retained}
+              title="Black"
+              onClick={() => useBroadcastStore.getState().clearProgram()}
+            >
+              <SquareIcon className="size-3" />
+              <span className={COMPACT_LABEL}>Black</span>
+            </Button>
+            <Button
+              variant={outputOpen ? "secondary" : "outline"}
+              size="sm"
+              className={cn("h-7 gap-1.5 text-xs", COMPACT_BUTTON)}
+              title={outputOpen ? "Hide output" : "Show output"}
+              data-room-show
+              onClick={() => void outputs.toggle("live")}
+            >
+              {outputOpen ? (
+                <MonitorOffIcon className="size-3.5" />
+              ) : (
+                <MonitorIcon className="size-3.5" />
+              )}
+              <span className={COMPACT_LABEL}>{outputOpen ? "Hide output" : "Show output"}</span>
+            </Button>
+          </div>
           {canStep && (
-            <div className="flex items-center gap-0.5">
+            <div data-slot="program-step" className={cn("flex items-center gap-0.5", TWO_ROW_STEP)}>
               <Button
                 variant="outline"
                 size="icon-xs"
                 onClick={() => scheduleActions.liveAdvance(-1)}
                 disabled={liveSlideIndex <= 0 && programBuildStep <= 0}
                 title="Previous slide (PageUp)"
+                aria-label="Previous slide"
               >
                 <ChevronLeftIcon className="size-3.5" />
               </Button>
               <span className="px-0.5 text-[0.625rem] text-muted-foreground tabular-nums">
                 {liveSlideIndex + 1}/{liveSlideCount}
-                {totalBuilds > 0 ? ` · ${programBuildStep}/${totalBuilds}` : ""}
+                {totalBuilds > 0 && (
+                  <span className="@max-[25rem]/panel-header:hidden">
+                    {` · ${programBuildStep}/${totalBuilds}`}
+                  </span>
+                )}
               </span>
               <Button
                 variant="outline"
@@ -94,37 +159,12 @@ export function ProgramPanel() {
                 onClick={() => scheduleActions.liveAdvance(1)}
                 disabled={liveSlideIndex >= liveSlideCount - 1 && !buildsAhead}
                 title="Next slide (PageDown)"
+                aria-label="Next slide"
               >
                 <ChevronRightIcon className="size-3.5" />
               </Button>
             </div>
           )}
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 gap-1.5 text-xs"
-            disabled={!onAir && !retained}
-            title="Black"
-            onClick={() => useBroadcastStore.getState().clearProgram()}
-          >
-            <SquareIcon className="size-3" />
-            <span className={label}>Black</span>
-          </Button>
-          <Button
-            variant={outputOpen ? "secondary" : "outline"}
-            size="sm"
-            className="h-7 gap-1.5 text-xs"
-            title={outputOpen ? "Hide output" : "Show output"}
-            data-room-show
-            onClick={() => void outputs.toggle("live")}
-          >
-            {outputOpen ? (
-              <MonitorOffIcon className="size-3.5" />
-            ) : (
-              <MonitorIcon className="size-3.5" />
-            )}
-            <span className={label}>{outputOpen ? "Hide output" : "Show output"}</span>
-          </Button>
         </div>
       </PanelHeader>
 
@@ -133,12 +173,11 @@ export function ProgramPanel() {
           {program.reference}
         </div>
       )}
-      {/* A size container, so the 16:9 stage fits the piece however a desk shapes it. */}
-      <div className="[container-type:size] relative flex min-h-0 flex-1 items-center justify-center p-3">
-        {/* The stage stays mounted when the screen goes black, so the fade to
-            black plays here as in the room and the next take fades in. */}
+      {/* The stage stays mounted when the screen goes black, so the fade to
+          black plays here as in the room and the next take fades in. */}
+      <div className={cn(STAGE_BODY, "relative")}>
         <StagePreview
-          className={FIT_STAGE}
+          className={STAGE_FIT}
           theme={activeTheme}
           verse={program}
           media={programMedia}

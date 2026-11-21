@@ -7,6 +7,8 @@ export {
   scheduleActions,
   hydrateSchedule,
   programShows,
+  programHasSlide,
+  previewHasSlide,
   useLiveOnAir,
 } from "./schedule-store"
 export { useUiStore } from "./ui-store"

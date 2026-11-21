@@ -25,6 +25,7 @@ import { useMediaStore } from "@/stores/media-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { useSongStore } from "@/stores/song-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { MediaItem, VerseRenderData } from "@/types"
 import { DetectionsPanel } from "./detections-panel"
@@ -61,6 +62,7 @@ beforeEach(() => {
   useSettingsStore.setState({ setupDone: true })
   useScheduleStore.setState({ items: [], liveItem: null })
   useMediaStore.setState({ items: [] })
+  useSongStore.setState({ results: [], listed: false })
   useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
   useBroadcastStore.setState({
     preview: null,
@@ -183,7 +185,7 @@ describe("narrow panel headers", () => {
     for (const name of ["Black", "Show output"]) {
       const b = button(name)!
       expect(b.title).toBe(name)
-      expect(b.querySelector("span")!.className).toContain("@max-[17rem]/panel-header:sr-only")
+      expect(b.querySelector("span")!.className).toContain("@max-[25rem]/panel-header:sr-only")
     }
   })
 
@@ -196,6 +198,7 @@ describe("narrow panel headers", () => {
 
 describe("empty library", () => {
   it("Songs offers to import a hymnal, and no Add song", async () => {
+    useSongStore.getState().setResults([])
     await show(<SongsTab />)
     const e = empty()
     expect(e.title).toBe("No songs yet")
@@ -204,19 +207,12 @@ describe("empty library", () => {
   })
 
   it("Songs says nothing about the library until the first browse answers", async () => {
-    let answer: (rows: unknown) => void = () => {}
-    invoke.mockImplementation((cmd) =>
-      cmd === "list_songs" ? new Promise((r) => (answer = r)) : Promise.resolve([]),
-    )
-    try {
-      await show(<SongsTab />)
-      expect(empty().el).toBeNull()
-      expect(host.textContent).not.toContain("No songs yet")
-      await act(async () => answer([]))
-      expect(empty().title).toBe("No songs yet")
-    } finally {
-      invoke.mockImplementation(() => Promise.resolve([]))
-    }
+    // The engine loads songs at startup, so the store says when the first list landed.
+    await show(<SongsTab />)
+    expect(empty().el).toBeNull()
+    expect(host.textContent).not.toContain("No songs yet")
+    await act(async () => useSongStore.getState().setResults([]))
+    expect(empty().title).toBe("No songs yet")
   })
 
   it("Songs with no results offers Clear search", async () => {

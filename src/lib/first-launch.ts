@@ -145,10 +145,11 @@ export const setup = {
     const settings = useSettingsStore.getState()
     if (!useSetup.getState().offline && settings.deepgramApiKey) settings.setSttProvider("deepgram")
     useSetup.setState({ starting: true, error: null })
-    let error = await transcription.start({ ownErrors: true })
+    await transcription.start({ ownErrors: true })
+    let error: string | null
     if (useTranscriptStore.getState().isTranscribing) {
       error = await readyInTime(useSettingsStore.getState().sttProvider === "whisper")
-    } else error ??= "Try again."
+    } else error = transcription.refusal() ?? "Try again."
     if (error === null) {
       useSettingsStore.getState().setSetupDone(true)
       useSetup.setState({ starting: false, choosingMic: false, finished: true })

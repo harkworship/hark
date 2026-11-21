@@ -405,4 +405,35 @@ describe("pressing Show again while a show is out", () => {
       "set_live_output",
     ])
   })
+
+  it("does not mark a screen open when it was hidden while Show was running", async () => {
+    const stop = startOutputEvents()
+    replies.get("stage_display_is_open")!(false)
+    await flush()
+
+    const showing = outputs.show("stage")
+    // The window manager hides the stage window after it appears, before
+    // the Show reply lands.
+    handlers.get("screen-hidden")!({ payload: "stage" })
+    replies.get("show_stage_display")!(true)
+    await showing
+    // The hide event already closed it. The show reply then asks nothing.
+    await flush()
+    stop()
+
+    expect(useOutputStore.getState().stageOpen).toBe(false)
+  })
+
+  it("marks a screen open when nothing hid it while Show ran", async () => {
+    const stop = startOutputEvents()
+    replies.get("stage_display_is_open")!(false)
+    await flush()
+
+    const showing = outputs.show("stage")
+    replies.get("show_stage_display")!(true)
+    await showing
+    stop()
+
+    expect(useOutputStore.getState().stageOpen).toBe(true)
+  })
 })

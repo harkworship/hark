@@ -17,6 +17,12 @@ export interface SermonClock {
 
 export const STOPPED: SermonClock = { startedAt: null, banked: 0 }
 
+/**
+ * Sermon back on, or listening again, within this long of stopping is the
+ * same sermon: the count resumes and the summary carries on.
+ */
+export const RESUME_WITHIN_MS = 10 * 60_000
+
 /** Where the sermon stands against its target. */
 export type Phase = "under" | "near" | "over"
 

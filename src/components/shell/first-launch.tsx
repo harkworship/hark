@@ -11,7 +11,7 @@ import {
 import { DeviceSelect, MicMeter } from "@/components/settings/microphone-section"
 import { KeyField } from "@/components/settings/keys-section"
 import { Button } from "@/components/ui/button"
-import { keepFocus } from "@/engine/keymap"
+import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
 import { setup, speechReady, tourOffer, useSetup } from "@/lib/first-launch"
 import { tour, useTour, useTourBlocked } from "@/lib/tour"
 import { cn } from "@/lib/utils"
@@ -68,9 +68,9 @@ function focusHome(): HTMLElement | null {
  * to the top bar, which stays. Without this it drops to the page, where the
  * next Space is Take.
  */
-function closeCard(from: HTMLElement, close: () => void) {
+function closeCard(close: () => void) {
   const to = focusHome()
-  if (to) keepFocus(to, from)
+  if (to) keepFocus(to, focusHoldsKeys())
   close()
 }
 
@@ -80,7 +80,9 @@ function closeCard(from: HTMLElement, close: () => void) {
  * none. Without this it drops to the page, where the next Space is Take. If
  * focus went somewhere else while Hark started, it stays there.
  */
-async function startListening(from: HTMLElement) {
+async function startListening() {
+  // Read before the card goes, while focus is still on the button.
+  const held = focusHoldsKeys()
   await setup.finish()
   if (!useSetup.getState().finished) return
   // Render the offer now, rather than count on React having done so already.
@@ -89,7 +91,7 @@ async function startListening(from: HTMLElement) {
   if (active !== null && active !== document.body) return
   // The offer's first button is Not now, which is never disabled.
   const to = document.querySelector<HTMLElement>('[data-slot="tour-offer"] button') ?? focusHome()
-  if (to) keepFocus(to, from)
+  if (to) keepFocus(to, held)
 }
 
 /**
@@ -143,7 +145,7 @@ function Setup() {
               <PlayIcon />
               Take the tour
             </Button>
-            <Button variant="ghost" onClick={(e) => closeCard(e.currentTarget, () => setup.hide())}>
+            <Button variant="ghost" onClick={() => closeCard(() => setup.hide())}>
               Hide for now
             </Button>
           </div>
@@ -224,7 +226,7 @@ const NEXT = ["input", "button", "select"]
  */
 function keepMic(from: HTMLElement) {
   const next = from.closest("ol")?.querySelector<HTMLElement>(NEXT)
-  if (next) keepFocus(next)
+  if (next) keepFocus(next, focusHoldsKeys())
   setup.keepMic()
 }
 
@@ -236,9 +238,10 @@ function keepMic(from: HTMLElement) {
  */
 function switchSpeech(from: HTMLElement, to: "key" | "offline") {
   const list = from.closest("ol")
+  const held = focusHoldsKeys()
   flushSync(() => (to === "key" ? setup.useKey() : setup.useOffline()))
   const next = list?.querySelector<HTMLElement>(NEXT)
-  if (next) keepFocus(next, from)
+  if (next) keepFocus(next, held)
 }
 
 /**
@@ -248,9 +251,10 @@ function switchSpeech(from: HTMLElement, to: "key" | "offline") {
  */
 function chooseMic(from: HTMLElement) {
   const list = from.closest("ol")
+  const held = focusHoldsKeys()
   flushSync(() => setup.chooseMic())
   const select = list?.querySelector<HTMLElement>("#setup-mic")
-  if (select) keepFocus(select, from)
+  if (select) keepFocus(select, held)
 }
 
 /** The chosen mic's name, or the system default's. */
@@ -382,8 +386,8 @@ function ListenStep() {
             disabled={!ready}
             aria-disabled={starting || undefined}
             className="aria-disabled:cursor-default aria-disabled:border-field-edge aria-disabled:bg-transparent aria-disabled:text-off"
-            onClick={(e) => {
-              if (!starting) void startListening(e.currentTarget)
+            onClick={() => {
+              if (!starting) void startListening()
             }}
           >
             <MicIcon />
@@ -439,9 +443,7 @@ function TourOffer() {
         <Button
           variant="ghost"
           aria-describedby="tour-offer-ask"
-          onClick={(e) =>
-            closeCard(e.currentTarget, () => useSettingsStore.getState().setTourOffered(true))
-          }
+          onClick={() => closeCard(() => useSettingsStore.getState().setTourOffered(true))}
         >
           Not now
         </Button>

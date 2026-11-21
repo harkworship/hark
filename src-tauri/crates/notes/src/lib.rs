@@ -5,6 +5,8 @@
 //! so the tests don't need to mock HTTP. The URL is a parameter so a test can
 //! point it at a local stub.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 // ── Public types ─────────────────────────────────────────────────────────────
@@ -29,6 +31,10 @@ pub enum SummaryError {
 
 /// Production endpoint for `OpenRouter` chat completions.
 pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
+
+/// How long a rewrite may take, reply included, before it fails. Without a
+/// limit a stalled network would leave the summary updating for good.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 // ── Pure functions ────────────────────────────────────────────────────────────
 
@@ -214,22 +220,40 @@ pub async fn summarize(
         build_system_prompt(),
         &build_user_prompt(transcript, prior_summary, keep, leave_out),
     );
-    let client = reqwest::Client::new();
+    post(url, api_key, &body, REQUEST_TIMEOUT).await
+}
+
+/// Send a request body and parse the reply. Fails with [`SummaryError::Http`]
+/// if the whole exchange takes longer than `timeout`.
+async fn post(
+    url: &str,
+    api_key: &str,
+    body: &serde_json::Value,
+    timeout: Duration,
+) -> Result<SummaryResult, SummaryError> {
+    let http = |e: reqwest::Error| {
+        SummaryError::Http(if e.is_timeout() {
+            format!("no reply within {} seconds", timeout.as_secs_f32())
+        } else {
+            e.to_string()
+        })
+    };
+    let client = reqwest::Client::builder()
+        .timeout(timeout)
+        .build()
+        .map_err(http)?;
     let resp = client
         .post(url)
         .bearer_auth(api_key)
         // OpenRouter attribution headers. Optional, but their docs recommend them.
         .header("HTTP-Referer", "https://github.com/hijacker-mills/hark")
         .header("X-Title", "Hark")
-        .json(&body)
+        .json(body)
         .send()
         .await
-        .map_err(|e| SummaryError::Http(e.to_string()))?;
+        .map_err(http)?;
     let status = resp.status();
-    let text = resp
-        .text()
-        .await
-        .map_err(|e| SummaryError::Http(e.to_string()))?;
+    let text = resp.text().await.map_err(http)?;
     if !status.is_success() {
         // Keep the body snippet short. Error bodies can be huge HTML pages.
         let snippet: String = text.chars().take(300).collect();
@@ -243,6 +267,35 @@ pub async fn summarize(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── post ─────────────────────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn post_fails_when_the_server_never_answers() {
+        // A server that takes the connection and never replies, as on a
+        // stalled network.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let held = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            drop(socket);
+        });
+        let body = build_request_body("model", "sys", "usr");
+        let result = tokio::time::timeout(
+            Duration::from_secs(10),
+            post(&url, "key", &body, Duration::from_millis(200)),
+        )
+        .await
+        .expect("the request gives up on its own");
+        held.abort();
+        let err = result.expect_err("no reply is an error");
+        assert!(matches!(err, SummaryError::Http(_)), "{err:?}");
+        assert_eq!(
+            err.to_string(),
+            "OpenRouter request failed: no reply within 0.2 seconds"
+        );
+    }
 
     // ── build_user_prompt ────────────────────────────────────────────────────
 

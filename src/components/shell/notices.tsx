@@ -1,0 +1,161 @@
+import { AlertCircleIcon, CheckIcon, InfoIcon, LoaderIcon, XIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { island, useIsland, type Notice } from "@/engine/island"
+import { cn } from "@/lib/utils"
+
+const NOTICE_ICON = {
+  info: InfoIcon,
+  success: CheckIcon,
+  warn: AlertCircleIcon,
+  error: AlertCircleIcon,
+  busy: LoaderIcon,
+} satisfies Record<Notice["tone"], unknown>
+
+/** Errors show this many at a time. Older ones wait behind "Dismiss all". */
+const ERRORS_SHOWN = 3
+
+/**
+ * Errors, then the latest short or busy notice, in full. The island shows
+ * them under its status row, and every dialog shows them in its own slot.
+ * `inDialog` is the copy in a dialog's slot.
+ */
+export function Notices({ inDialog = false }: { inDialog?: boolean }) {
+  const errors = useIsland((s) => s.errors)
+  const notice = useIsland((s) => s.notice)
+  if (errors.length === 0 && !notice) return null
+  const older = errors.length - ERRORS_SHOWN
+
+  return (
+    <div className={cn(inDialog && "[&>*:first-child]:border-t-0")}>
+      {errors.slice(0, ERRORS_SHOWN).map((n) => (
+        <NoticeLine key={n.id} notice={n} />
+      ))}
+      {older > 0 && (
+        <div className="mx-4 flex items-center gap-3 border-t border-hairline py-2 text-sm text-text-2">
+          {older === 1 ? "1 older error" : `${older} older errors`}
+          <Button variant="secondary" size="sm" className="ml-auto" onClick={island.clearErrors}>
+            Dismiss all
+          </Button>
+        </div>
+      )}
+      {notice && <NoticeLine key={notice.id} notice={notice} />}
+    </div>
+  )
+}
+
+/**
+ * A dialog covers the island, notices and all, and its focus trap keeps Tab
+ * from reaching them there. This slot shows the same notices inside the
+ * dialog, so they are seen and their buttons can be reached. With one dialog
+ * open over another, only the top one shows it. The slot has no live region:
+ * the island's status lines read each notice out once.
+ *
+ * `className` places it. Shared dialogs give it a bounded row of its own, so
+ * it never covers their form. The full-screen editors float it under their
+ * toolbar with FLOATING_NOTICES.
+ */
+/** Floats the slot over a full-screen editor, under its 56 px toolbar. */
+export const FLOATING_NOTICES =
+  "absolute top-16 left-1/2 max-h-[calc(100%-72px)] w-[min(640px,calc(100%-16px))] -translate-x-1/2 shadow-[0_8px_24px_#0000004d]"
+
+export function DialogNotices({ className }: { className?: string }) {
+  const has = useIsland((s) => s.errors.length > 0 || s.notice !== null)
+  if (!has) return null
+  return (
+    <div
+      ref={onlyOnTop}
+      data-slot="dialog-notices"
+      className={cn(
+        "z-10 overflow-y-auto overscroll-contain rounded-3xl border border-card-edge bg-ink text-left text-text",
+        className,
+      )}
+    >
+      <Notices inDialog />
+    </div>
+  )
+}
+
+/** Open dialogs, in the order they sit on the body. The last one is on top. */
+const OPEN_DIALOGS = 'body > [role$="dialog"][data-state="open"]'
+
+/**
+ * Hide the slot while another dialog is open over this one. It writes the
+ * `hidden` attribute itself, so a dialog opening or closing doesn't render.
+ */
+function onlyOnTop(el: HTMLElement | null) {
+  if (!el) return
+  const check = () => {
+    const mine = el.closest('[role$="dialog"]')
+    el.hidden = [...document.querySelectorAll(OPEN_DIALOGS)].at(-1) !== mine
+  }
+  check()
+  const watch = new MutationObserver(check)
+  watch.observe(document.body, { childList: true })
+  return () => watch.disconnect()
+}
+
+/**
+ * A notice's button goes with the notice. If it has focus, move focus to the
+ * first control `to` names, so it does not drop to the page.
+ */
+function handOffFocus(from: HTMLElement, to: string[] = []) {
+  if (document.activeElement !== from) return
+  const held = focusHoldsKeys()
+  for (const selector of to) {
+    const control = document.querySelector<HTMLElement>(selector)
+    if (control) return keepFocus(control, held)
+  }
+}
+
+function NoticeLine({ notice }: { notice: Notice }) {
+  const Icon = NOTICE_ICON[notice.tone]
+  const alarm = notice.tone === "warn" || notice.tone === "error"
+
+  return (
+    // The island's live lines read notices out, so this one stays quiet.
+    <div data-slot="notice" className="mx-4 flex items-start gap-3 border-t border-hairline py-3">
+      <Icon
+        aria-hidden
+        className={cn(
+          "mt-0.5 size-4 shrink-0",
+          alarm && "text-warning",
+          notice.tone === "busy" && "animate-spin",
+        )}
+      />
+      <div className="min-w-0 flex-1 select-text">
+        <p className={cn("text-sm font-semibold break-words", alarm && "text-warning")}>
+          {notice.title}
+        </p>
+        {notice.detail && (
+          <p className="line-clamp-4 text-sm break-words text-text-2" title={notice.detail}>
+            {notice.detail}
+          </p>
+        )}
+      </div>
+      {notice.action && (
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={(e) => {
+            handOffFocus(e.currentTarget, notice.action?.focus)
+            island.clearNotice(notice.id)
+            notice.action?.run()
+          }}
+        >
+          {notice.action.label}
+        </Button>
+      )}
+      {notice.tone !== "busy" && (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Dismiss"
+          onClick={() => island.clearNotice(notice.id)}
+        >
+          <XIcon />
+        </Button>
+      )}
+    </div>
+  )
+}

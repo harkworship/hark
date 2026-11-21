@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useId, useRef, useState } from "react"
 import {
   DownloadIcon,
   LoaderCircleIcon,
@@ -8,16 +8,21 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
+import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
 import { notify } from "@/engine/notify"
-import { useSermonSummary } from "@/hooks/use-sermon-summary"
+import { UNDO_MS } from "@/engine/sermon-timer"
+import { useHeardAny, useSermonSummary, useWordsHeard } from "@/hooks/use-sermon-summary"
 import { closestPoint, useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 
 /** The point being edited. `was` is its text when editing began, so a rewrite can be caught. */
 interface Editing {
-  index: number
+  /** The point's key from pointKeys, so its row follows it when a rewrite adds a point above. */
+  key: string
   was: string
-  /** A rewrite changed the point while the operator typed. */
+  /** The summary it belongs to. A new sermon's summary never takes it. */
+  generation: number
+  /** The operator pressed Save after a rewrite reworded the point, so the next Save replaces it. */
   moved: boolean
   /** What they typed, when a rewrite moved the point to another row. */
   draft?: string
@@ -34,6 +39,121 @@ function plural(n: number, one: string, many: string) {
   return `${n.toLocaleString()} ${n === 1 ? one : many}`
 }
 
+/** Counts focus moves, so only the latest looks again. */
+let moves = 0
+
+/**
+ * A ref's part is going with focus in it: move focus to `to`, keeping the
+ * keys if the part had them. Two cases show only once React's commit is
+ * done, so look again after it. StrictMode lets go of a ref and sets it
+ * again on mount, with the part still in the page: put focus back where it
+ * was. React can move `to` within the page after this, as when the editor's
+ * row goes from first to last, which drops focus to the page: focus `to`
+ * again.
+ */
+function moveFocus(part: HTMLElement, to: HTMLElement) {
+  const was = document.activeElement
+  const held = focusHoldsKeys()
+  const move = ++moves
+  keepFocus(to, held)
+  queueMicrotask(() => {
+    // A later move knows better where focus goes.
+    if (move !== moves) return
+    const now = document.activeElement
+    if (
+      now === to &&
+      part.isConnected &&
+      was instanceof HTMLElement &&
+      part.contains(was) &&
+      !was.matches(":disabled")
+    ) {
+      keepFocus(was, held)
+    } else if (to.isConnected && (now === null || now === document.body)) {
+      keepFocus(to, held)
+    }
+  })
+}
+
+/**
+ * A rewrite or a new sermon can take a row away while focus is on its Edit,
+ * its Drop or its editor, and Try again goes once the rewrite it asks for
+ * starts. Put focus on the heading rather than let it fall to the page,
+ * where Space is Take. Stable, so React calls it only when the part goes,
+ * while it is still in the page.
+ *
+ * A button that turns disabled loses focus to the page too. Such a button
+ * takes this ref only while it is enabled: React lets go of the old ref
+ * before it sets `disabled`, so focus is still on the button then.
+ */
+function holdFocus(part: HTMLElement | null) {
+  return () => {
+    if (!part?.contains(document.activeElement)) return
+    const heading = part
+      .closest("[data-slot=summary-piece]")
+      ?.querySelector<HTMLElement>("[data-part=heading]")
+    if (heading) moveFocus(part, heading)
+  }
+}
+
+/**
+ * Save can put focus on the confirmation, and another rewrite can take it
+ * away: the point goes, or listening starts again. The editor stays, so put
+ * focus back in its field rather than let it fall to the page, where Space is
+ * Take. If the whole row goes, its own holdFocus has already moved focus to
+ * the heading. Stable and on a child of the confirmation, so React calls it
+ * only when the confirmation goes, while it is still in the page.
+ */
+function backToField(part: HTMLElement | null) {
+  return () => {
+    const confirm = part?.closest<HTMLElement>("[data-part=confirm]")
+    if (!confirm?.contains(document.activeElement)) return
+    const field = confirm.closest("form")?.querySelector("textarea")
+    if (field) moveFocus(confirm, field)
+  }
+}
+
+/** A part of a point row that takes focus once it renders. */
+type FocusPart = "edit" | "drop" | "confirm"
+
+/** The key of the row with the editor open. */
+const EDITING = "editing"
+
+/** A key for each point: its words, and which copy of them it is. */
+function pointKeys(paragraphs: string[]): string[] {
+  const seen = new Map<string, number>()
+  return paragraphs.map((text) => {
+    const n = seen.get(text) ?? 0
+    seen.set(text, n + 1)
+    return `${n}:${text}`
+  })
+}
+
+/**
+ * The row of the point being edited: the point with its key, or failing that
+ * the one most like its words, as after a rewrite rewords it. -1 if it is gone.
+ */
+function rowOf(e: Editing, paragraphs: string[]): number {
+  const at = pointKeys(paragraphs).indexOf(e.key)
+  return at >= 0 ? at : closestPoint(e.was, paragraphs)
+}
+
+/**
+ * Say when a rewrite lands. The status line changes with every word heard,
+ * so it is not a live region itself. Stable, so it subscribes once.
+ */
+function announceRewrites(el: HTMLElement | null) {
+  if (!el) return
+  return useSermonSummaryStore.subscribe((s, prev) => {
+    if (s.lastUpdatedAt === null || s.lastUpdatedAt === prev.lastUpdatedAt) return
+    const text =
+      s.paragraphs === prev.paragraphs
+        ? "Summary checked. No change."
+        : `Summary updated. ${plural(s.paragraphs.length, "point", "points")}.`
+    // A screen reader skips the same words again, so a space tells them apart.
+    el.textContent = el.textContent === text ? `${text}\u00a0` : text
+  })
+}
+
 /** Drop a point, with Undo. Returns false if a rewrite moved it first. */
 function dropPoint(index: number, was: string): boolean {
   const store = useSermonSummaryStore.getState()
@@ -42,6 +162,8 @@ function dropPoint(index: number, was: string): boolean {
   const after = useSermonSummaryStore.getState().paragraphs
   notify.info("Point dropped", {
     id: "sermon-point-dropped",
+    // As long as the other Undos. A dropped point stays out of rewrites.
+    ms: UNDO_MS,
     action: {
       label: "Undo",
       run: () => {
@@ -62,61 +184,107 @@ function dropPoint(index: number, was: string): boolean {
 export function SummaryPiece() {
   const sermon = useSermonSummary()
   const listening = useTranscriptStore((s) => s.isTranscribing)
+  const heardAny = useHeardAny()
   const [editing, setEditing] = useState<Editing | null>(null)
   const updating = sermon.status === "updating"
   const count = sermon.paragraphs.length
-  // A rewrite or a new transcription can take away the point being edited.
-  // Its editor stays open, so the typed words are not lost, and Save adds them.
-  const gone = editing !== null && editing.index >= count
+  // Listening started again after a break, so the point being edited belongs
+  // to the summary before. Its editor stays open so the words can be copied.
+  const stale = editing !== null && editing.generation !== sermon.generation
+  // The editor's row follows its point. A rewrite or a new transcription can
+  // take the point away. Its editor stays open, so the typed words are not
+  // lost, and Save adds them.
+  const at = editing === null || stale ? -1 : rowOf(editing, sermon.paragraphs)
+  const gone = editing !== null && at < 0
   const heading = useRef<HTMLHeadingElement>(null)
-  // Where focus goes once the editor closes or a point goes, so it never
-  // falls to the page, where Space and Enter are Take.
-  const focusNext = useRef<number | null>(null)
+  const keys = pointKeys(sermon.paragraphs)
+  // The button to focus once the editor closes or a point goes, so focus
+  // never falls to the page, where Space and Enter are Take. `held` says
+  // whether the keys were the operator's, as after Tab or while typing.
+  const focusNext = useRef<{ index: number; part: FocusPart; held: boolean } | null>(null)
 
-  /** Focus the Edit button of point `i` once it renders. */
-  const editRef = (i: number) => (el: HTMLButtonElement | null) => {
-    if (el && focusNext.current === i) {
+  /** Focus a part of point `i` once it renders, if it is the one waiting. */
+  const focusRef = (i: number, part: FocusPart) => (el: HTMLElement | null) => {
+    const next = focusNext.current
+    if (el && next?.index === i && next.part === part) {
       focusNext.current = null
-      el.focus()
+      keepFocus(el, next.held)
     }
+  }
+
+  /** Focus a button of point `index` once it renders, or the heading if there are none. */
+  function focusAfter(index: number, part: "edit" | "drop", held: boolean) {
+    if (index < 0) {
+      if (heading.current) keepFocus(heading.current, held)
+    } else focusNext.current = { index, part, held }
   }
 
   /** Close the editor and focus point `index`, or the heading if there are none. */
   function close(index: number) {
-    if (index < 0) heading.current?.focus()
-    else focusNext.current = index
+    focusAfter(index, "edit", focusHoldsKeys())
     setEditing(null)
   }
 
   function save(text: string) {
-    if (!editing) return
+    if (!editing || stale) return
     const store = useSermonSummaryStore.getState()
     if (!text.trim()) return
-    if (store.editPoint(editing.index, editing.was, text)) {
-      close(editing.index)
-      return
-    }
-    // A rewrite landed while the operator typed and may have moved the
-    // point. Find it by its words, not its place, since a point added above
-    // moves it down. If it only moved, save there. If it was reworded, point
-    // at the new wording so a second Save replaces it. If it is gone, add theirs.
+    // A rewrite that landed while the operator typed may have moved the
+    // point or reworded it. If it only moved, save there. If it was reworded,
+    // ask before replacing it: focus goes to the new wording, and Replace
+    // point puts theirs in its place. If it is gone, add theirs.
     const { paragraphs } = store
-    const at = closestPoint(editing.was, paragraphs)
+    const at = rowOf(editing, paragraphs)
     if (at < 0) {
       store.addPoint(text)
       close(useSermonSummaryStore.getState().paragraphs.length - 1)
     } else if (store.editPoint(at, editing.was, text)) {
       close(at)
     } else {
-      setEditing({ index: at, was: paragraphs[at]!, moved: true, draft: text })
+      const key = pointKeys(paragraphs)[at]!
+      focusNext.current = { index: at, part: "confirm", held: focusHoldsKeys() }
+      setEditing({ ...editing, key, was: paragraphs[at]!, moved: true, draft: text })
     }
   }
 
   function drop(index: number, text: string) {
+    const held = focusHoldsKeys()
     if (!dropPoint(index, text)) return
+    // The row in its place, or the new last row, takes focus on its Drop.
     const left = useSermonSummaryStore.getState().paragraphs.length
-    if (left === 0) heading.current?.focus()
-    else focusNext.current = Math.min(index, left - 1)
+    focusAfter(Math.min(index, left - 1), "drop", held)
+  }
+
+  function turnOn() {
+    const held = focusHoldsKeys()
+    sermon.toggle()
+    // The button goes once Sermon is on.
+    if (heading.current) keepFocus(heading.current, held)
+  }
+
+  /**
+   * The note under an open editor. When a rewrite reworded its point, the new
+   * wording shows at once. The first Save then asks before it replaces it.
+   */
+  const editorNote = (e: Editing): Pick<EditorProps, "note" | "replacing" | "confirming"> => {
+    if (stale)
+      return {
+        note: "Listening started again after a break, so this is a new summary. Your wording is not added to it.",
+      }
+    if (gone)
+      return {
+        note: "Hark rewrote the summary and this point is gone. Save to add your wording as a new point.",
+      }
+    const now = sermon.paragraphs[at]!
+    const confirming = e.moved && now === e.was
+    if (now === e.was && !confirming) return {}
+    return {
+      note: confirming
+        ? "Hark rewrote this point while you typed. Replace it with your wording? It now reads:"
+        : "Hark rewrote this point while you typed. It now reads:",
+      replacing: now,
+      confirming,
+    }
   }
 
   // The card is a size container. When it is short, as it can be at the
@@ -132,9 +300,15 @@ export function SummaryPiece() {
         className="flex h-full flex-col [@container(height<20rem)]:overflow-y-auto"
       >
         <div className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-3 [@container(height<20rem)]:py-2">
-          <h2 ref={heading} tabIndex={-1} className="text-sm font-semibold text-text outline-none">
+          <h2
+            ref={heading}
+            data-part="heading"
+            tabIndex={-1}
+            className="rounded-sm text-sm font-semibold text-text outline-none focus-visible:shadow-focus"
+          >
             Sermon summary
           </h2>
+          <p ref={announceRewrites} data-part="announce" role="status" className="sr-only" />
           <p className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-text-2">
             {updating && (
               <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 animate-spin" />
@@ -145,7 +319,6 @@ export function SummaryPiece() {
                 updating={updating}
                 listening={listening}
                 lastUpdatedAt={sermon.lastUpdatedAt}
-                words={sermon.wordsHeard}
               />
             </span>
           </p>
@@ -155,7 +328,10 @@ export function SummaryPiece() {
         </div>
 
         {sermon.status === "error" && (
-          <div className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2">
+          <div
+            ref={holdFocus}
+            className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2"
+          >
             <p className="flex-1 text-sm text-warning">
               Couldn't rewrite just now. Your points are unchanged.
             </p>
@@ -174,7 +350,7 @@ export function SummaryPiece() {
               <p className="max-w-prose text-sm text-text-2">
                 Turn on Sermon to listen and write the main points as the preacher speaks.
               </p>
-              <Button size="sm" onClick={sermon.toggle}>
+              <Button size="sm" onClick={turnOn}>
                 <SparklesIcon />
                 Turn on Sermon
               </Button>
@@ -183,27 +359,31 @@ export function SummaryPiece() {
             <FirstPoints updating={updating} listening={listening} />
           ) : (
             <ol aria-label="Points" className="flex flex-col gap-2">
-              {/* Keyed by place, so a rewrite under an open editor keeps what was
-                typed. The row for a point that has gone is in the same list with
-                the same key, for the same reason. */}
+              {/* Keyed by point, so focus on a row's Edit or Drop follows its
+                point when a rewrite adds one above. A row whose point is
+                reworded or gone goes, and focus moves to the heading. The
+                editor's row keeps one key, wherever its point went, so a
+                rewrite under it keeps what was typed. */}
               {sermon.paragraphs
                 .map((text, i) => (
-                  <li key={i} className="flex items-start gap-3 rounded-md bg-inset px-3 py-2.5">
+                  <li
+                    key={i === at ? EDITING : keys[i]}
+                    ref={holdFocus}
+                    className="flex items-start gap-3 rounded-md bg-inset px-3 py-2.5"
+                  >
                     <span
                       aria-hidden
                       className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-control text-xs font-semibold text-text tabular-nums"
                     >
                       {i + 1}
                     </span>
-                    {editing?.index === i ? (
+                    {editing && i === at ? (
                       <PointEditor
                         number={i + 1}
                         initial={editing.draft ?? text}
-                        note={
-                          editing.moved
-                            ? "Hark rewrote this point while you typed. Save again to put your wording in its place."
-                            : undefined
-                        }
+                        {...editorNote(editing)}
+                        confirmRef={focusRef(i, "confirm")}
+                        canSave={!stale}
                         onSave={save}
                         onCancel={() => close(i)}
                       />
@@ -219,16 +399,24 @@ export function SummaryPiece() {
                         </div>
                         <div className="flex shrink-0 gap-1">
                           <Button
-                            ref={editRef(i)}
+                            ref={focusRef(i, "edit")}
                             variant="outline"
                             size="xs"
                             aria-label={`Edit point ${i + 1}`}
                             disabled={editing !== null}
-                            onClick={() => setEditing({ index: i, was: text, moved: false })}
+                            onClick={() =>
+                              setEditing({
+                                key: keys[i]!,
+                                was: text,
+                                generation: sermon.generation,
+                                moved: false,
+                              })
+                            }
                           >
                             Edit
                           </Button>
                           <Button
+                            ref={focusRef(i, "drop")}
                             variant="outline"
                             size="xs"
                             aria-label={`Drop point ${i + 1}`}
@@ -245,7 +433,8 @@ export function SummaryPiece() {
                 .concat(
                   gone ? (
                     <li
-                      key={editing.index}
+                      key={EDITING}
+                      ref={holdFocus}
                       className="flex items-start gap-3 rounded-md bg-inset px-3 py-2.5"
                     >
                       <span
@@ -257,7 +446,8 @@ export function SummaryPiece() {
                       <PointEditor
                         number={count + 1}
                         initial={editing.draft ?? editing.was}
-                        note="Hark rewrote the summary and this point is gone. Save to add your wording as a new point."
+                        {...editorNote(editing)}
+                        canSave={!stale}
                         onSave={save}
                         onCancel={() => close(count - 1)}
                       />
@@ -277,15 +467,17 @@ export function SummaryPiece() {
               : `${plural(count, "point is", "points are")} ready to send.`}
           </p>
           <Button
+            ref={updating || !heardAny ? undefined : holdFocus}
             variant="outline"
             size="sm"
             onClick={sermon.refreshNow}
-            disabled={updating || sermon.wordsHeard === 0}
+            disabled={updating || !heardAny}
           >
             <RefreshCwIcon />
             Rewrite now
           </Button>
           <Button
+            ref={count === 0 ? undefined : holdFocus}
             variant="outline"
             size="sm"
             onClick={() => void sermon.exportSummary()}
@@ -294,7 +486,12 @@ export function SummaryPiece() {
             <DownloadIcon />
             Save summary
           </Button>
-          <Button size="sm" onClick={sermon.present} disabled={count === 0}>
+          <Button
+            ref={count === 0 ? undefined : holdFocus}
+            size="sm"
+            onClick={sermon.present}
+            disabled={count === 0}
+          >
             <MonitorUpIcon />
             {count === 0
               ? "Send to Preview"
@@ -311,14 +508,14 @@ function StatusText({
   updating,
   listening,
   lastUpdatedAt,
-  words,
 }: {
   enabled: boolean
   updating: boolean
   listening: boolean
   lastUpdatedAt: number | null
-  words: number
 }) {
+  // Read here, so a final segment renders only this text, not the points.
+  const words = useWordsHeard()
   const heard = plural(words, "word heard", "words heard")
   if (updating) return `Updating · ${heard}`
   if (!enabled) return "Sermon is off"
@@ -355,27 +552,43 @@ function FirstPoints({ updating, listening }: { updating: boolean; listening: bo
   )
 }
 
+interface EditorProps {
+  number: number
+  initial: string
+  /** Why the point changed under the editor, if it did. */
+  note?: string
+  /** The point's wording now, when a rewrite changed it. */
+  replacing?: string
+  /** Save was pressed after the rewrite, so the action replaces the new wording. */
+  confirming?: boolean
+  /** Takes the note and the new wording, to focus them after the first Save. */
+  confirmRef?: (el: HTMLElement | null) => void
+  canSave: boolean
+  onSave: (text: string) => void
+  onCancel: () => void
+}
+
 function PointEditor({
   number,
   initial,
   note,
+  replacing,
+  confirming = false,
+  confirmRef,
+  canSave,
   onSave,
   onCancel,
-}: {
-  number: number
-  initial: string
-  /** Why the point changed under the editor, if it did. */
-  note: string | undefined
-  onSave: (text: string) => void
-  onCancel: () => void
-}) {
+}: EditorProps) {
   const [text, setText] = useState(initial)
+  const ready = canSave && text.trim() !== ""
+  const noteId = useId()
+  const wordingId = useId()
   return (
     <form
       className="flex min-w-0 flex-1 flex-col gap-2"
       onSubmit={(e) => {
         e.preventDefault()
-        onSave(text)
+        if (ready) onSave(text)
       }}
     >
       <Textarea
@@ -390,14 +603,44 @@ function PointEditor({
             onCancel()
           } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
             e.preventDefault()
-            onSave(text)
+            if (ready) onSave(text)
           }
         }}
       />
-      {note && <p className="text-xs text-warning">{note}</p>}
+      {replacing ? (
+        // Focus comes here after the first Save, so a screen reader reads the
+        // new wording before the operator can replace it.
+        <div
+          ref={confirmRef}
+          data-part="confirm"
+          role="group"
+          tabIndex={-1}
+          aria-labelledby={`${noteId} ${wordingId}`}
+          className="flex flex-col gap-2 rounded-sm outline-none focus-visible:shadow-focus"
+        >
+          <p ref={backToField} id={noteId} className="text-xs text-warning">
+            {note}
+          </p>
+          <blockquote
+            id={wordingId}
+            data-part="replacing"
+            className="border-l-2 border-border pl-2 text-xs text-text-2"
+          >
+            {replacing}
+          </blockquote>
+        </div>
+      ) : (
+        note && <p className="text-xs text-warning">{note}</p>
+      )}
       <div className="flex gap-2">
-        <Button type="submit" size="xs" disabled={!text.trim()}>
-          Save
+        <Button
+          ref={ready ? holdFocus : undefined}
+          type="submit"
+          size="xs"
+          disabled={!ready}
+          aria-describedby={confirming ? wordingId : undefined}
+        >
+          {confirming ? "Replace point" : "Save"}
         </Button>
         <Button type="button" variant="ghost" size="xs" onClick={onCancel}>
           Cancel
