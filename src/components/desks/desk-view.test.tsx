@@ -299,12 +299,13 @@ describe("DeskView", () => {
     it("says Done did not save when the write fails", async () => {
       vi.spyOn(console, "warn").mockImplementation(() => {})
       await act(() => flushDesks())
-      store.save.mockRejectedValueOnce(new Error("The disk is full"))
+      store.save.mockRejectedValue(new Error("The disk is full"))
       act(() => desks.startEdit())
       act(() => desks.finishEdit())
       await act(() => flushDesks())
       expect(said()).toBe("Sermon changed but not saved")
       expect(island.get().notice?.title).toBe("Desks were not saved")
+      store.save.mockReset()
       vi.restoreAllMocks()
     })
 

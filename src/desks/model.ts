@@ -254,3 +254,18 @@ function onMac(): boolean {
 function clamp(n: number, lo: number, hi: number): number {
   return Math.min(Math.max(n, lo), hi)
 }
+
+export const NAME_MAX = 40
+
+/**
+ * The first `n` characters of `s`. Cut by code point, not by UTF-16 unit, so
+ * an emoji is never split. Half an emoji does not survive JSON on its way to
+ * Rust, and every save would fail.
+ */
+export function cut(s: string, n: number): string {
+  return [...s].slice(0, n).join("")
+}
+
+export function cleanName(name: string): string {
+  return cut(name.trim(), NAME_MAX)
+}
