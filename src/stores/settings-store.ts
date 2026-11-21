@@ -30,8 +30,6 @@ export function clampSermonMinutes(value: unknown): number {
 
 interface SettingsState {
   deepgramApiKey: string | null
-  openaiApiKey: string | null
-  claudeApiKey: string | null
   audioDeviceId: string | null
   gain: number
   /** Sure verses and songs Hark hears join the schedule. Replaces the old
@@ -73,14 +71,11 @@ interface SettingsState {
   tourOffered: boolean
 
   setDeepgramApiKey: (key: string | null) => void
-  setOpenaiApiKey: (key: string | null) => void
-  setClaudeApiKey: (key: string | null) => void
   setAudioDeviceId: (id: string | null) => void
   setGain: (gain: number) => void
   setAddHeardToSchedule: (add: boolean) => void
   setAutoTake: (auto: boolean) => void
   setConfidenceThreshold: (threshold: number) => void
-  setCooldownMs: (ms: number) => void
   setSttProvider: (provider: SttProvider) => void
   setSaveTranscripts: (save: boolean) => void
   setRemoteControl: (on: boolean) => void
@@ -97,8 +92,6 @@ interface SettingsState {
 
 export const useSettingsStore = create<SettingsState>((set) => ({
   deepgramApiKey: null,
-  openaiApiKey: null,
-  claudeApiKey: null,
   audioDeviceId: null,
   gain: 1.0,
   addHeardToSchedule: true,
@@ -119,8 +112,6 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   tourOffered: false,
 
   setDeepgramApiKey: (deepgramApiKey) => set({ deepgramApiKey }),
-  setOpenaiApiKey: (openaiApiKey) => set({ openaiApiKey }),
-  setClaudeApiKey: (claudeApiKey) => set({ claudeApiKey }),
   setAudioDeviceId: (audioDeviceId) => set({ audioDeviceId }),
   setGain: (gain) => set({ gain }),
   setAddHeardToSchedule: (addHeardToSchedule) => set({ addHeardToSchedule }),
@@ -128,7 +119,6 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setConfidenceThreshold: (threshold) => {
     if (Number.isFinite(threshold)) set({ confidenceThreshold: clampThreshold(threshold) })
   },
-  setCooldownMs: (cooldownMs) => set({ cooldownMs }),
   setSttProvider: (sttProvider) => set({ sttProvider }),
   setSaveTranscripts: (saveTranscripts) => set({ saveTranscripts }),
   setRemoteControl: (remoteControl) => set({ remoteControl }),
@@ -153,8 +143,6 @@ export const useSettingsStore = create<SettingsState>((set) => ({
 
 const PERSISTED_KEYS = [
   "deepgramApiKey",
-  "openaiApiKey",
-  "claudeApiKey",
   "audioDeviceId",
   "gain",
   "addHeardToSchedule",
