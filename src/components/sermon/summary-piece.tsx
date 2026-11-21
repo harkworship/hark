@@ -412,7 +412,7 @@ export function SummaryPiece() {
                         <div className="min-w-0 flex-1">
                           <p className="text-sm leading-relaxed text-text">{text}</p>
                           {sermon.mine[i] && (
-                            <span className="mt-1 inline-block rounded-full bg-control px-2 py-0.5 text-[11px] font-semibold text-text-2">
+                            <span className="mt-1 inline-block rounded-full bg-control px-2 py-0.5 text-2xs font-semibold text-text-2">
                               Your wording
                             </span>
                           )}

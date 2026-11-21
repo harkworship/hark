@@ -26,7 +26,7 @@ export function TransitionPreview({ transition }: { transition: TransitionSpec }
       <TransitionCompositor contentKey={`preview-${which}`} transition={transition}>
         <PreviewCard variant={which} />
       </TransitionCompositor>
-      <span className="pointer-events-none absolute right-1.5 bottom-1 text-[0.625rem] font-medium text-white/60">
+      <span className="pointer-events-none absolute right-1.5 bottom-1 text-2xs font-medium text-white/60">
         Preview
       </span>
     </div>

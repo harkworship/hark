@@ -52,7 +52,7 @@ export function PreviewPanel() {
           className="h-7 gap-1.5 text-xs font-medium @max-3xs/panel-header:px-2.5"
         >
           Take
-          <kbd className="rounded border border-white/25 bg-white/10 px-1 py-px text-[0.5625rem] font-medium tracking-wide @max-3xs/panel-header:hidden">
+          <kbd className="rounded border border-white/25 bg-white/10 px-1 py-px text-2xs font-medium tracking-wide @max-3xs/panel-header:hidden">
             Space
           </kbd>
           <SendHorizonalIcon className="size-3.5 @max-3xs/panel-header:hidden" />

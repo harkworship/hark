@@ -136,7 +136,7 @@ export function TranscriptPanel() {
           <Button
             variant={sermon.enabled ? "secondary" : "ghost"}
             size="sm"
-            className="h-5 gap-1 px-1.5 text-[0.625rem] font-medium"
+            className="h-5 gap-1 px-1.5 text-2xs font-medium"
             onClick={sermon.toggle}
             aria-pressed={sermon.enabled}
             title="Sermon mode. Listen, transcribe and summarize."
@@ -218,10 +218,10 @@ export function TranscriptPanel() {
         <div className="shrink-0 border-t border-hairline">
           <div className="flex items-center gap-2 px-3 pt-2">
             <SparklesIcon className="size-3 text-action" />
-            <span className="text-[0.625rem] font-semibold tracking-wider text-text-3 uppercase">
+            <span className="text-2xs font-semibold tracking-wider text-text-3 uppercase">
               Sermon summary
             </span>
-            <span className="flex-1 truncate text-[0.625rem] text-text-3">
+            <span className="flex-1 truncate text-2xs text-text-3">
               {sermon.status === "updating"
                 ? "updating…"
                 : sermon.lastUpdatedAt
@@ -233,7 +233,7 @@ export function TranscriptPanel() {
                       : "not listening"}
             </span>
             {sermon.status === "error" && (
-              <span className="text-[0.625rem] text-warning">failed, will retry</span>
+              <span className="text-2xs text-warning">failed, will retry</span>
             )}
           </div>
           {sermon.paragraphs.length > 0 && (

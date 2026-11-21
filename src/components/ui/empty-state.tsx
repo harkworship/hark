@@ -38,7 +38,7 @@ export function EmptyState({
       >
         {title}
       </p>
-      <p className="max-w-72 text-[13px] leading-snug text-text-2">{detail}</p>
+      <p className="max-w-72 text-compact leading-snug text-text-2">{detail}</p>
     </>
   )
   return (

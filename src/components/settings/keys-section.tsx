@@ -71,7 +71,7 @@ function KeyHead({ service }: { service: KeyService }) {
 
 function KeySaved() {
   return (
-    <span className="flex shrink-0 items-center gap-1.5 text-[13px] text-text-2">
+    <span className="flex shrink-0 items-center gap-1.5 text-compact text-text-2">
       <CheckIcon className="size-4" aria-hidden />
       Key saved
     </span>
@@ -178,7 +178,7 @@ export function KeyField({ service, quiet = false }: { service: KeyService; quie
         )}
         {!entering && removing ? (
           <>
-            <span className="text-[13px] font-medium text-text">Remove this key?</span>
+            <span className="text-compact font-medium text-text">Remove this key?</span>
             <Button
               variant="outline"
               className="text-warning"
@@ -281,7 +281,7 @@ function KeyStatusLine({
 
   return (
     <div className="flex min-h-5 items-start justify-between gap-4">
-      <p id={id} role="status" className="text-[13px] text-text-2">
+      <p id={id} role="status" className="text-compact text-text-2">
         {line}
       </p>
       {saved && status !== "idle" && status !== "checking" && (
@@ -332,7 +332,7 @@ function SummaryModel() {
           {!known && <SelectItem value={model}>{model}</SelectItem>}
         </SelectContent>
       </Select>
-      {!hasKey && <p className="text-[13px] text-text-2">Choose a model once a key is in.</p>}
+      {!hasKey && <p className="text-compact text-text-2">Choose a model once a key is in.</p>}
     </div>
   )
 }
@@ -350,7 +350,7 @@ function NoKeyYet({ service }: { service: KeyService }) {
   if (saved) return null
   const { site, after } = GET_ONE[service]
   return (
-    <p className="text-[13px] text-text-2">
+    <p className="text-compact text-text-2">
       <span className="font-semibold text-text">No key yet?</span> Get one at{" "}
       <button
         type="button"

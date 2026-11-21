@@ -73,7 +73,7 @@ export function Choice<T extends string | number>({
             onMouseDown={keepFocus ? (e) => e.preventDefault() : undefined}
             onClick={() => onChange(o.value)}
             className={cn(
-              "h-8 rounded-full px-3.5 text-[13px] font-semibold transition-colors outline-none focus-visible:shadow-focus",
+              "h-8 rounded-full px-3.5 text-compact font-semibold transition-colors outline-none focus-visible:shadow-focus",
               on ? "bg-sel text-sel-text" : "bg-control text-text-2 hover:text-text",
             )}
           >

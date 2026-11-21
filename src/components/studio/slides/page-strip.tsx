@@ -45,7 +45,7 @@ export function TransitionMark({ slide }: { slide: Slide }) {
   if (!t || t.type === "none") return null
   const label = TRANSITION_PRESETS.find((p) => p.type === t.type)?.label ?? "Transition"
   return (
-    <span className="absolute right-1.5 bottom-1.5 flex h-6 items-center gap-1 rounded-[8px] bg-ink/85 px-2 text-[12px] font-medium text-text">
+    <span className="absolute right-1.5 bottom-1.5 flex h-6 items-center gap-1 rounded-sm bg-ink/85 px-2 text-xs font-medium text-text">
       {label}
     </span>
   )
@@ -220,7 +220,7 @@ function StripThumb({
           ps().setActiveSlide(slide.id)
         }}
         className={cn(
-          "relative block aspect-video w-full overflow-hidden rounded-[10px] bg-ink outline-none focus-visible:shadow-focus",
+          "relative block aspect-video w-full overflow-hidden rounded-sm bg-ink outline-none focus-visible:shadow-focus",
           active
             ? "ring-2 ring-chalk ring-offset-2 ring-offset-surface"
             : "opacity-80 hover:opacity-100",
@@ -239,10 +239,7 @@ function StripThumb({
         )}
       />
       <div
-        className={cn(
-          "mt-1 truncate text-[12px]",
-          active ? "font-semibold text-text" : "text-text-2",
-        )}
+        className={cn("mt-1 truncate text-xs", active ? "font-semibold text-text" : "text-text-2")}
       >
         {index + 1} · {title}
         {slide.hidden && " · Hidden"}
@@ -330,7 +327,7 @@ export function PageStrip() {
           aria-pressed={masterMode}
           onClick={() => ps().setMasterMode(!masterMode)}
           className={cn(
-            "flex h-[74px] w-14 shrink-0 flex-col items-center justify-center gap-1 rounded-[10px] text-[12px] text-text-2 outline-none hover:bg-control focus-visible:shadow-focus",
+            "flex h-[74px] w-14 shrink-0 flex-col items-center justify-center gap-1 rounded-sm text-xs text-text-2 outline-none hover:bg-control focus-visible:shadow-focus",
             masterMode && "bg-chalk text-ink hover:bg-chalk",
           )}
         >
@@ -406,7 +403,7 @@ export function PageStrip() {
         <button
           type="button"
           onClick={() => ps().insertSlide(masterMode ? null : activeSlideId)}
-          className="flex h-[74px] w-[74px] shrink-0 flex-col items-center justify-center gap-1 rounded-[10px] border border-dashed border-control-line text-[12px] text-text-2 outline-none hover:bg-control focus-visible:shadow-focus"
+          className="flex h-[74px] w-[74px] shrink-0 flex-col items-center justify-center gap-1 rounded-sm border border-dashed border-control-line text-xs text-text-2 outline-none hover:bg-control focus-visible:shadow-focus"
         >
           <PlusIcon className="size-4" aria-hidden />
           Add slide

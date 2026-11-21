@@ -72,7 +72,7 @@ function TourCard() {
 
 function Keys({ keys }: { keys: string }) {
   return (
-    <kbd className="rounded-md bg-inset px-2 py-0.5 font-sans text-[13px] font-semibold text-text ring-1 ring-control-line">
+    <kbd className="rounded-md bg-inset px-2 py-0.5 font-sans text-compact font-semibold text-text ring-1 ring-control-line">
       {keys}
     </kbd>
   )

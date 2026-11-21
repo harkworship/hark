@@ -39,11 +39,11 @@ function Slider({
     >
       <SliderPrimitive.Track
         data-slot="slider-track"
-        className="relative grow overflow-hidden rounded-[2px] bg-control-line group-hover/slider:bg-text-dim data-horizontal:h-1 data-horizontal:w-full data-vertical:h-full data-vertical:w-1"
+        className="relative grow overflow-hidden rounded-xs bg-control-line group-hover/slider:bg-text-dim data-horizontal:h-1 data-horizontal:w-full data-vertical:h-full data-vertical:w-1"
       >
         <SliderPrimitive.Range
           data-slot="slider-range"
-          className="absolute rounded-[2px] bg-action data-horizontal:h-full data-vertical:w-full"
+          className="absolute rounded-xs bg-action data-horizontal:h-full data-vertical:w-full"
         />
       </SliderPrimitive.Track>
       {Array.from({ length: thumbs }, (_, index) => (

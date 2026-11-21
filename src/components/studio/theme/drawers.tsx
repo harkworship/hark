@@ -137,7 +137,7 @@ function LookTile({
       <span className="relative block">
         <span
           className={cn(
-            "block overflow-hidden rounded-[14px] ring-offset-2 ring-offset-surface group-hover:ring-1 group-hover:ring-text-3",
+            "block overflow-hidden rounded-md ring-offset-2 ring-offset-surface group-hover:ring-1 group-hover:ring-text-3",
             picked && "ring-2 ring-chalk group-hover:ring-2 group-hover:ring-chalk",
           )}
         >
@@ -166,7 +166,7 @@ function LookTile({
       >
         {look.name}
       </span>
-      <span className={cn("-mt-1.5 text-[13px] leading-5 text-text-2", menu && "pr-9")}>
+      <span className={cn("-mt-1.5 text-compact leading-5 text-text-2", menu && "pr-9")}>
         {look.feel}
       </span>
     </button>
@@ -258,7 +258,7 @@ function LooksDrawer() {
   return (
     <>
       {song && (
-        <p className="mb-3 text-[13px] leading-[18px] text-text-2">
+        <p className="mb-3 text-compact leading-[18px] text-text-2">
           A look sets background, fonts and colours. Layouts set placement.
         </p>
       )}
@@ -343,7 +343,7 @@ function TextDrawer() {
           <RoleRow role="verse" title="Verse text" style={verse} />
           <RoleRow role="reference" title="Reference" style={reference}>
             <div className="flex items-center gap-2 px-3 pt-1 pb-2" role="group" aria-label="Size">
-              <span className="mr-auto text-[13px] text-text-2">Size</span>
+              <span className="mr-auto text-compact text-text-2">Size</span>
               <Chip
                 on={same}
                 onClick={() => setReference({ fontSize: verse.fontSize })}
@@ -410,7 +410,7 @@ function TextDrawer() {
                   }))
                 }
                 className={cn(
-                  "flex h-24 flex-col justify-center rounded-[16px] bg-control px-3 text-left outline-none hover:bg-control-hover focus-visible:shadow-focus",
+                  "flex h-24 flex-col justify-center rounded-md bg-control px-3 text-left outline-none hover:bg-control-hover focus-visible:shadow-focus",
                   on && "ring-2 ring-chalk",
                 )}
               >
@@ -421,7 +421,7 @@ function TextDrawer() {
                   {p.name}
                 </span>
                 <span
-                  className="text-[13px] text-text-2"
+                  className="text-compact text-text-2"
                   style={{ fontFamily: `"${p.reference}"` }}
                 >
                   John 3:16
@@ -528,14 +528,14 @@ function BackgroundDrawer() {
                   aria-label={u.kind === "video" ? `Video ${name}` : "Uploaded photo"}
                   onClick={() => (u.kind === "image" ? setPhoto(u.src) : setVideo(u.src))}
                   className={cn(
-                    "flex aspect-video items-center justify-center overflow-hidden rounded-[12px] bg-control outline-none hover:ring-1 hover:ring-text-3 focus-visible:shadow-focus",
+                    "flex aspect-video items-center justify-center overflow-hidden rounded-sm bg-control outline-none hover:ring-1 hover:ring-text-3 focus-visible:shadow-focus",
                     on && "ring-2 ring-chalk hover:ring-2 hover:ring-chalk",
                   )}
                 >
                   {u.kind === "image" ? (
                     <img src={u.src} alt="" className="size-full object-cover" />
                   ) : (
-                    <span className="flex flex-col items-center gap-1 px-2 text-[13px] text-text-2">
+                    <span className="flex flex-col items-center gap-1 px-2 text-compact text-text-2">
                       <FilmIcon className="size-5" aria-hidden />
                       <span className="max-w-full truncate">{name}</span>
                     </span>
@@ -626,12 +626,12 @@ function BackgroundDrawer() {
                   })
                 }
                 className={cn(
-                  "flex aspect-video items-end rounded-[12px] border border-control-line p-1.5 outline-none focus-visible:shadow-focus",
+                  "flex aspect-video items-end rounded-sm border border-control-line p-1.5 outline-none focus-visible:shadow-focus",
                   on && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
                 )}
                 style={{ background: cssGradient(g) }}
               >
-                <span className="rounded-chip bg-ink/70 px-1.5 text-[13px] text-text">
+                <span className="rounded-chip bg-ink/70 px-1.5 text-compact text-text">
                   {g.name}
                 </span>
               </button>
@@ -666,7 +666,7 @@ function BrandFontMenu({ role, value }: { role: "verse" | "reference"; value: st
         <button
           type="button"
           aria-label={`${label}: ${value ?? "Not set"}`}
-          className="flex h-11 w-full items-center justify-between rounded-[12px] bg-control px-3 text-left text-[14px] text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
+          className="flex h-11 w-full items-center justify-between rounded-sm bg-control px-3 text-left text-[14px] text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
         >
           <span className="text-text-2">{label}</span>
           <span style={value ? { fontFamily: `"${value}"` } : undefined}>{value ?? "Not set"}</span>
@@ -727,12 +727,12 @@ function BrandDrawer() {
                 placeLogo(logo)
                 themeUi.set({ sel: "logo" })
               }}
-              className="flex size-20 items-center justify-center rounded-[12px] bg-control p-2 outline-none hover:ring-1 hover:ring-text-3 focus-visible:shadow-focus"
+              className="flex size-20 items-center justify-center rounded-sm bg-control p-2 outline-none hover:ring-1 hover:ring-text-3 focus-visible:shadow-focus"
             >
               <img src={logo} alt="" className="max-h-full max-w-full object-contain" />
             </button>
             <div className="flex flex-col items-start gap-1">
-              <span className="text-[13px] text-text-2">Click to put it on this theme.</span>
+              <span className="text-compact text-text-2">Click to put it on this theme.</span>
               <Button
                 variant="ghost"
                 size="sm"
@@ -806,7 +806,7 @@ function BrandDrawer() {
       </Section>
       <div className="mt-6">
         {applied ? (
-          <div className="flex items-center justify-between gap-2 rounded-[16px] bg-control px-3 py-2">
+          <div className="flex items-center justify-between gap-2 rounded-md bg-control px-3 py-2">
             <span className="text-[14px] text-text">Brand kit applied.</span>
             <Button variant="secondary" size="sm" onClick={undo}>
               <UndoIcon />
@@ -953,7 +953,7 @@ function LayersDrawer() {
   const hidden = rows.filter((r) => states?.[r.layer]?.hidden)
   return (
     <>
-      <p className="text-[13px] text-text-2">
+      <p className="text-compact text-text-2">
         Top sits in front. The logo can go in front of the words or behind them.
       </p>
       <ul className="mt-3 flex flex-col gap-1.5" aria-label="Layers">
@@ -965,7 +965,7 @@ function LayersDrawer() {
             <li
               key={r.id}
               className={cn(
-                "flex h-14 items-center gap-1 rounded-[14px] bg-control pr-1 pl-1",
+                "flex h-14 items-center gap-1 rounded-md bg-control pr-1 pl-1",
                 on && "ring-2 ring-chalk",
                 state.hidden && "opacity-60",
               )}
@@ -975,7 +975,7 @@ function LayersDrawer() {
                   type="button"
                   aria-pressed={on}
                   onClick={() => themeUi.set({ sel: r.sel })}
-                  className="flex h-12 min-w-0 flex-1 items-center rounded-[12px] px-3 text-left text-[14px] text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
+                  className="flex h-12 min-w-0 flex-1 items-center rounded-sm px-3 text-left text-[14px] text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
                 >
                   <span className="truncate">{r.name}</span>
                   {state.locked && (
@@ -1058,13 +1058,13 @@ function LayersDrawer() {
           )
         })}
       </ul>
-      <div className="mt-4 rounded-[14px] border border-hairline px-3 py-2.5">
+      <div className="mt-4 rounded-md border border-hairline px-3 py-2.5">
         {song ? (
           <>
             <p className="text-[14px] font-semibold text-text">
               Lyrics and Title come from the hymn
             </p>
-            <p className="text-[13px] text-text-2">
+            <p className="text-compact text-text-2">
               Each slide fills these from the hymnal. They can be hidden, not removed.
             </p>
           </>
@@ -1073,7 +1073,7 @@ function LayersDrawer() {
             <p className="text-[14px] font-semibold text-text">
               Verse text and Reference fill in live
             </p>
-            <p className="text-[13px] text-text-2">
+            <p className="text-compact text-text-2">
               Hark fills these as it hears. They can be hidden, not removed.
             </p>
           </>

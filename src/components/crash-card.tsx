@@ -167,7 +167,7 @@ export function CrashCard({
             aria-expanded={open}
             aria-controls="crash-details"
             onClick={() => setOpen(!open)}
-            className="flex h-9 w-fit cursor-pointer items-center gap-1.5 rounded-sm text-[13px] font-medium text-text-2 outline-none hover:text-text focus-visible:shadow-focus"
+            className="flex h-9 w-fit cursor-pointer items-center gap-1.5 rounded-sm text-compact font-medium text-text-2 outline-none hover:text-text focus-visible:shadow-focus"
           >
             <ChevronDownIcon
               aria-hidden
@@ -186,7 +186,7 @@ export function CrashCard({
         </div>
 
         {looping && (
-          <p role="status" className="text-[13px] text-text-2">
+          <p role="status" className="text-compact text-text-2">
             {resetFailed === "save"
               ? "Hark could not save your latest changes first, so the schedule was left as it is. Try again, or reload."
               : resetFailed === "empty"
@@ -196,7 +196,7 @@ export function CrashCard({
         )}
 
         <div className="flex flex-wrap items-center gap-3 border-t border-hairline pt-5">
-          <p className="min-w-56 flex-1 text-[13px] text-text-2">
+          <p className="min-w-56 flex-1 text-compact text-text-2">
             If it happens again, copy details and send them to whoever set up Hark.
           </p>
           <span role="status" className="sr-only">
@@ -235,7 +235,7 @@ function Fact({
       <Icon aria-hidden className="mt-0.5 size-5 shrink-0 text-text-2" />
       <div className="flex flex-col gap-0.5">
         <p className="text-sm font-semibold">{title}</p>
-        <p className="text-[13px] text-text-2">{children}</p>
+        <p className="text-compact text-text-2">{children}</p>
       </div>
     </li>
   )

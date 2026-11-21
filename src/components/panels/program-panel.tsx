@@ -160,7 +160,7 @@ export function ProgramPanel() {
               >
                 <ChevronLeftIcon className="size-3.5" />
               </Button>
-              <span className="px-0.5 text-[0.625rem] text-text-3 tabular-nums">
+              <span className="px-0.5 text-2xs text-text-3 tabular-nums">
                 {inGap ? "–" : liveSlideIndex + 1}/{liveSlideCount}
                 {totalBuilds > 0 && (
                   <span className="@max-[25rem]/panel-header:hidden">
@@ -184,7 +184,7 @@ export function ProgramPanel() {
       </PanelHeader>
 
       {program && (
-        <div className="shrink-0 truncate border-b border-hairline px-3 py-1 text-[0.625rem] text-text-3">
+        <div className="shrink-0 truncate border-b border-hairline px-3 py-1 text-2xs text-text-3">
           {program.reference}
         </div>
       )}

@@ -409,7 +409,7 @@ function FinderList({
             }}
             className="min-w-0 flex-1 bg-transparent font-display text-[32px] leading-tight font-semibold text-text outline-none placeholder:text-text-3"
           />
-          <span aria-live="polite" className="shrink-0 text-[13px] text-text-2">
+          <span aria-live="polite" className="shrink-0 text-compact text-text-2">
             {q || scope !== "all"
               ? loading
                 ? "Searching…"
@@ -566,7 +566,7 @@ function RowIcon({ row }: { row: Row }) {
 
 /** A pill on the white picked row. It takes the dark selection colors. */
 const onSel =
-  "h-8 rounded-full border border-sel-text/25 px-3 text-[13px] font-semibold text-sel-text hover:bg-sel-text/8"
+  "h-8 rounded-full border border-sel-text/25 px-3 text-compact font-semibold text-sel-text hover:bg-sel-text/8"
 
 function FinderRow({
   row,
@@ -646,7 +646,7 @@ function FinderRow({
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[15px] font-semibold">{title}</span>
-        <span className={cn("block truncate text-[13px]", on ? "text-sel-muted" : "text-text-2")}>
+        <span className={cn("block truncate text-compact", on ? "text-sel-muted" : "text-text-2")}>
           {meta}
         </span>
       </span>
@@ -735,7 +735,7 @@ function SongVerses({ hit, onBack }: { hit: SongHit; onBack: () => void }) {
         <h2 className="truncate font-display text-[28px] leading-tight font-semibold">
           {song.title}
         </h2>
-        <span className="min-w-0 truncate text-[13px] text-text-2">{songMeta(hit, again)}</span>
+        <span className="min-w-0 truncate text-compact text-text-2">{songMeta(hit, again)}</span>
         <span className="flex-1" />
         <Button variant="ghost" size="sm" onClick={add}>
           <PlusIcon />
@@ -744,7 +744,7 @@ function SongVerses({ hit, onBack }: { hit: SongHit; onBack: () => void }) {
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
-        <p className="px-3 pt-2 pb-1 text-[13px] text-text-2">
+        <p className="px-3 pt-2 pb-1 text-compact text-text-2">
           <span className="font-semibold text-text">Verses</span> Tick more than one to send them
           together
         </p>
@@ -758,7 +758,7 @@ function SongVerses({ hit, onBack }: { hit: SongHit; onBack: () => void }) {
           <Tick state={allTicked ? "on" : ticked.size > 0 ? "some" : "off"} />
           <span>
             <span className="block text-[15px] font-semibold">Select all</span>
-            <span className="block text-[13px] text-text-2">
+            <span className="block text-compact text-text-2">
               {ticked.size} of {sections.length} ticked
             </span>
           </span>
@@ -809,7 +809,7 @@ function SongVerses({ hit, onBack }: { hit: SongHit; onBack: () => void }) {
                   <span className="block text-[15px] font-semibold">{s.label}</span>
                   <span
                     className={cn(
-                      "block truncate text-[13px]",
+                      "block truncate text-compact",
                       i === at ? "text-sel-muted" : "text-text-2",
                     )}
                   >
@@ -856,7 +856,7 @@ function Tick({ state, onSel = false }: { state: "on" | "off" | "some"; onSel?: 
     <span
       aria-hidden
       className={cn(
-        "grid size-[22px] shrink-0 place-items-center rounded-[6px] border-2",
+        "grid size-[22px] shrink-0 place-items-center rounded border-2",
         state === "off"
           ? onSel
             ? "border-sel-text/50"

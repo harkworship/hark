@@ -79,7 +79,7 @@ function Threshold() {
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between text-[13px]">
+      <div className="flex items-center justify-between text-compact">
         <FieldLabel id="threshold-label" className="text-sm font-semibold text-text">
           How sure Hark must be that it heard a verse or hymn
         </FieldLabel>
@@ -93,11 +93,11 @@ function Threshold() {
         value={[percent]}
         onValueChange={([v]) => setThreshold(v / 100)}
       />
-      <div className="flex justify-between text-[13px] text-text-2">
+      <div className="flex justify-between text-compact text-text-2">
         <span>Recommended</span>
         <span>Fewer, surer</span>
       </div>
-      <p className="text-[13px] text-text-2">
+      <p className="text-compact text-text-2">
         Raise it if Hark adds or shows verses or hymns nobody mentioned.
       </p>
     </div>

@@ -102,7 +102,7 @@ export function LayoutBar() {
         <span className="truncate text-[14px] font-semibold">
           {ownArea ? OWN_AREA : layoutName(layout)}
         </span>
-        <span className="truncate text-[13px] text-text-2" data-testid="layout-scope">
+        <span className="truncate text-compact text-text-2" data-testid="layout-scope">
           {scopeLine(withChoruses)}
         </span>
       </span>
@@ -175,7 +175,7 @@ function LayoutTile({
     >
       <span
         className={cn(
-          "relative block overflow-hidden rounded-[14px] ring-offset-2 ring-offset-surface group-hover:ring-1 group-hover:ring-text-3",
+          "relative block overflow-hidden rounded-md ring-offset-2 ring-offset-surface group-hover:ring-1 group-hover:ring-text-3",
           on && "ring-2 ring-chalk group-hover:ring-2 group-hover:ring-chalk",
         )}
       >
@@ -214,7 +214,7 @@ export function LayoutsDrawer() {
   return (
     <>
       <Section title={chorusLayout === null ? "Verse and chorus layouts" : "Verse layouts"}>
-        <p className="mb-3 text-[13px] text-text-2">Title slide keeps its own layout.</p>
+        <p className="mb-3 text-compact text-text-2">Title slide keeps its own layout.</p>
         <div className="grid grid-cols-2 gap-x-3 gap-y-4" role="group" aria-label="Layouts">
           {SONG_LAYOUTS.map((l) => (
             <LayoutTile
@@ -238,11 +238,11 @@ export function LayoutsDrawer() {
           checked={!!autoFit}
           onChange={(on) => setSong({ autoFit: on })}
         />
-        <p className="mt-1.5 text-[13px] text-text-2">
+        <p className="mt-1.5 text-compact text-text-2">
           Long lines shrink, never below {SONG_MIN_PT} pt.
         </p>
         <p
-          className={cn("mt-1 text-[13px] text-text-2", fit?.overflow && "text-warning")}
+          className={cn("mt-1 text-compact text-text-2", fit?.overflow && "text-warning")}
           data-testid="fit-line"
         >
           {fitLine(fit)}
@@ -254,11 +254,11 @@ export function LayoutsDrawer() {
         type="button"
         aria-expanded={settings}
         onClick={() => setSettings((o) => !o)}
-        className="mt-3 flex w-full items-center gap-2 rounded-[12px] px-1 py-2 text-left outline-none hover:bg-control-hover focus-visible:shadow-focus"
+        className="mt-3 flex w-full items-center gap-2 rounded-sm px-1 py-2 text-left outline-none hover:bg-control-hover focus-visible:shadow-focus"
       >
         <span className="flex flex-1 flex-col">
           <span className="text-[14px] font-semibold text-text">Slide settings</span>
-          <span className="text-[13px] text-text-2" data-testid="slide-settings-line">
+          <span className="text-compact text-text-2" data-testid="slide-settings-line">
             {slideSettingsLine(!!titleSlide, !!footer, linesPerSlide)}
           </span>
         </span>
@@ -297,7 +297,7 @@ export function LayoutsDrawer() {
                 </Chip>
               ))}
             </div>
-            <p className="mt-1.5 text-[13px] text-text-2">
+            <p className="mt-1.5 text-compact text-text-2">
               Longer verses and choruses split at line breaks, as Verse 1a and Verse 1b.
             </p>
           </div>
@@ -431,7 +431,7 @@ export function SectionsDrawer() {
               title={off ? "This hymn has no chorus" : undefined}
               onClick={() => pickPart(p.id)}
               className={cn(
-                "h-9 flex-1 rounded-full text-[13px] font-medium text-text outline-none hover:bg-control-hover focus-visible:shadow-focus disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent",
+                "h-9 flex-1 rounded-full text-compact font-medium text-text outline-none hover:bg-control-hover focus-visible:shadow-focus disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent",
                 part === p.id && "bg-chalk text-ink hover:bg-chalk",
               )}
             >
@@ -514,7 +514,7 @@ export function SectionsDrawer() {
           {onChorus && !same && chorus && (
             <>
               <Section title="Chorus colour">
-                <p className="mb-2 text-[13px] text-text-2">In theme colours</p>
+                <p className="mb-2 text-compact text-text-2">In theme colours</p>
                 <div className="flex gap-3">
                   {colours.map((c) => (
                     <Swatch
@@ -627,7 +627,7 @@ export function SongTextDrawer() {
                   })
                 }
                 className={cn(
-                  "flex h-24 flex-col justify-center rounded-[16px] bg-control px-3 text-left outline-none hover:bg-control-hover focus-visible:shadow-focus",
+                  "flex h-24 flex-col justify-center rounded-md bg-control px-3 text-left outline-none hover:bg-control-hover focus-visible:shadow-focus",
                   on && "ring-2 ring-chalk",
                 )}
               >
@@ -638,7 +638,7 @@ export function SongTextDrawer() {
                   {p.name}
                 </span>
                 <span
-                  className="text-[13px] text-text-2"
+                  className="text-compact text-text-2"
                   style={{ fontFamily: `"${p.reference}"` }}
                 >
                   Hymn 633

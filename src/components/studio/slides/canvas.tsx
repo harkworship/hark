@@ -606,7 +606,7 @@ export function SlidesCanvas() {
               aria-roledescription="slide canvas"
               aria-label={`Slide canvas. ${elements.length} items. Arrows move, Tab picks the next item, Enter edits.`}
               onKeyDown={onKeyDown}
-              className="absolute rounded-[4px] shadow-lifted outline-none focus-visible:shadow-focus"
+              className="absolute rounded shadow-lifted outline-none focus-visible:shadow-focus"
               style={{
                 left: (sizerW - pageW) / 2,
                 top: (sizerH - pageH) / 2,
@@ -716,11 +716,11 @@ export function SlidesCanvas() {
                 <div ref={guideRef} className="absolute inset-0" />
                 <div
                   ref={marqueeRef}
-                  className="absolute hidden rounded-[2px] border border-chalk bg-chalk/10 shadow-[0_0_0_1px_var(--color-ink)]"
+                  className="absolute hidden rounded-xs border border-chalk bg-chalk/10 shadow-[0_0_0_1px_var(--color-ink)]"
                 />
                 <div
                   ref={readoutRef}
-                  className="absolute hidden -translate-x-1/2 rounded-full bg-chalk px-2.5 py-0.5 text-[12px] font-semibold text-ink tabular-nums shadow-lifted"
+                  className="absolute hidden -translate-x-1/2 rounded-full bg-chalk px-2.5 py-0.5 text-xs font-semibold text-ink tabular-nums shadow-lifted"
                 />
               </div>
             </div>

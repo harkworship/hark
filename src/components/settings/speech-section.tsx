@@ -80,7 +80,7 @@ export function SpeechSection() {
 
 function NextTime() {
   return (
-    <p className="-mt-2 text-[13px] text-text-2">Applies the next time Hark starts listening.</p>
+    <p className="-mt-2 text-compact text-text-2">Applies the next time Hark starts listening.</p>
   )
 }
 
@@ -101,9 +101,9 @@ function Choice({
       <RadioGroupItem id={id} value={value} className={cn(CHOSEN, "mt-0.5")} />
       <label htmlFor={id} className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5">
         <span className="text-sm font-semibold text-text">{title}</span>
-        <span className="text-[13px] text-text-2">{detail}</span>
+        <span className="text-compact text-text-2">{detail}</span>
       </label>
-      <span className="shrink-0 text-[13px] text-text-2">{aside}</span>
+      <span className="shrink-0 text-compact text-text-2">{aside}</span>
     </div>
   )
 }
@@ -114,7 +114,7 @@ function SpeedOptions() {
   const setMode = useSettingsStore((s) => s.setAiAcceleration)
   return (
     <div className="flex flex-col gap-3">
-      <p id="speed-label" className="text-[13px] font-medium text-text-2">
+      <p id="speed-label" className="text-compact font-medium text-text-2">
         Speed
       </p>
       <RadioGroup
@@ -131,13 +131,13 @@ function SpeedOptions() {
         ).map(([value, label]) => (
           <div key={value} className="flex items-center gap-2">
             <RadioGroupItem id={`speed-${value}`} value={value} className={CHOSEN} />
-            <label htmlFor={`speed-${value}`} className="cursor-pointer text-[13px] text-text">
+            <label htmlFor={`speed-${value}`} className="cursor-pointer text-compact text-text">
               {label}
             </label>
           </div>
         ))}
       </RadioGroup>
-      <p className="text-[13px] text-text-2">
+      <p className="text-compact text-text-2">
         Choose Processor only if the screens stutter. Speech uses it the next time Hark starts
         listening, and verse matching after Hark restarts.
       </p>

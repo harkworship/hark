@@ -96,7 +96,7 @@ export function VideoSection() {
                   : "Video feed is off"}
           </p>
           {error ? (
-            <p className="flex items-start gap-2 text-[13px] font-medium text-warning">
+            <p className="flex items-start gap-2 text-compact font-medium text-warning">
               <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
               {failed === "stop"
                 ? "The feed didn't stop"
@@ -106,7 +106,7 @@ export function VideoSection() {
               : {error}
             </p>
           ) : (
-            <p className="text-[13px] text-text-2">
+            <p className="text-compact text-text-2">
               {unknown
                 ? "Hark couldn't read whether the feed is sending."
                 : on
@@ -149,12 +149,12 @@ export function VideoSection() {
             />
           </Field>
         </div>
-        <p className="text-[13px] text-text-2">
+        <p className="text-compact text-text-2">
           See-through places verses over camera video in OBS or vMix.
         </p>
         {unknown ? (
           <div className="flex items-center gap-4">
-            <p className="text-[13px] text-text-2">
+            <p className="text-compact text-text-2">
               These settings stay locked until Hark knows the feed is off. Read it again, or stop
               it.
             </p>
@@ -181,7 +181,7 @@ export function VideoSection() {
           </div>
         ) : stuck || retrying === "stop" ? (
           <div className="flex items-center gap-4">
-            <p className="text-[13px] text-text-2">
+            <p className="text-compact text-text-2">
               {retrying
                 ? "These settings stay locked until the feed has stopped."
                 : "These settings lock while the feed is on. The feed is still running, so stop it again."}
@@ -199,7 +199,7 @@ export function VideoSection() {
           </div>
         ) : (
           locked && (
-            <p className="text-[13px] text-text-2">
+            <p className="text-compact text-text-2">
               {stopping
                 ? "These settings stay locked until the feed has stopped."
                 : "These settings lock while the feed is switched on in Screens. To change them, switch it off there."}
@@ -217,7 +217,7 @@ export function VideoSection() {
             <CastIcon />
             Open Screens
           </Button>
-          <span className="text-[13px] text-text-2">
+          <span className="text-compact text-text-2">
             {stopping
               ? "Or turn the feed back on in Screens."
               : locked

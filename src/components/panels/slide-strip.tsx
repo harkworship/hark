@@ -110,7 +110,7 @@ export function SlideStrip() {
               className="size-1.5 shrink-0 animate-pulse rounded-full bg-live"
             />
             <span className="truncate text-xs font-medium text-text">{programMedia.name}</span>
-            <span className="shrink-0 text-[0.625rem] tracking-wider text-text-3 uppercase">
+            <span className="shrink-0 text-2xs tracking-wider text-text-3 uppercase">
               {programMedia.kind}
             </span>
           </div>
@@ -164,7 +164,7 @@ export function SlideStrip() {
               )}
             >
               <div className="flex items-center justify-between">
-                <span className="text-[0.5625rem] font-medium tracking-wider text-text-3 uppercase">
+                <span className="text-2xs font-medium tracking-wider text-text-3 uppercase">
                   {slide.label}
                 </span>
                 {isLive && (
@@ -179,9 +179,7 @@ export function SlideStrip() {
                   <ScaledSlideView slide={slide.slide} />
                 </div>
               ) : (
-                <p className="line-clamp-2 text-[0.6875rem] leading-snug text-text/70">
-                  {firstLine}
-                </p>
+                <p className="line-clamp-2 text-2xs leading-snug text-text/70">{firstLine}</p>
               )}
             </button>
           )

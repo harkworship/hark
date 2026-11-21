@@ -40,7 +40,7 @@ export function Tip({
         <TooltipPrimitive.Content
           side={side}
           sideOffset={6}
-          className="z-[70] max-w-xs rounded-chip bg-chalk px-3 py-1.5 text-[13px] font-medium text-ink shadow-lifted"
+          className="z-[70] max-w-xs rounded-chip bg-chalk px-3 py-1.5 text-compact font-medium text-ink shadow-lifted"
         >
           {label}
         </TooltipPrimitive.Content>
@@ -53,7 +53,7 @@ export function Kbd({ children, className }: { children: ReactNode; className?: 
   return (
     <kbd
       className={cn(
-        "inline-flex h-6 items-center rounded-[8px] bg-control px-2 font-sans text-[13px] font-medium text-text-2",
+        "inline-flex h-6 items-center rounded-sm bg-control px-2 font-sans text-compact font-medium text-text-2",
         className,
       )}
     >
@@ -146,7 +146,7 @@ export function StudioTopBar({
         </Tip>
         <div className="min-w-0">
           <NameField name={name} onRename={onRename} />
-          <p className="truncate text-[13px] text-on-canvas-muted">{status}</p>
+          <p className="truncate text-compact text-on-canvas-muted">{status}</p>
         </div>
       </div>
       <div
@@ -185,7 +185,7 @@ export function StudioTopBar({
           <span
             data-testid="on-screen-now"
             title="On screen now: edits show live"
-            className="flex h-7 items-center gap-1.5 rounded-full bg-live px-3 text-[13px] font-semibold whitespace-nowrap text-on-live"
+            className="flex h-7 items-center gap-1.5 rounded-full bg-live px-3 text-compact font-semibold whitespace-nowrap text-on-live"
           >
             <span aria-hidden className="size-2 shrink-0 rounded-full bg-on-live" />
             On screen now
@@ -198,7 +198,7 @@ export function StudioTopBar({
           <span
             data-testid="deck-on-air"
             title="On air now: changes show when the slide changes"
-            className="flex h-7 items-center gap-1.5 rounded-full bg-live px-3 text-[13px] font-semibold whitespace-nowrap text-on-live"
+            className="flex h-7 items-center gap-1.5 rounded-full bg-live px-3 text-compact font-semibold whitespace-nowrap text-on-live"
           >
             <span aria-hidden className="size-2 shrink-0 rounded-full bg-on-live" />
             On air
@@ -208,13 +208,13 @@ export function StudioTopBar({
           </span>
         )}
         {warning && (
-          <span className="flex items-center gap-1.5 text-[13px] text-on-canvas">
+          <span className="flex items-center gap-1.5 text-compact text-on-canvas">
             <span aria-hidden className="size-2 rounded-full bg-warning" />
             {warning}
           </span>
         )}
         <span
-          className="flex items-center gap-1.5 text-[13px] whitespace-nowrap text-on-canvas"
+          className="flex items-center gap-1.5 text-compact whitespace-nowrap text-on-canvas"
           role="status"
         >
           {saveState === "saved" ? (
@@ -286,7 +286,7 @@ function NameField({ name, onRename }: { name: string; onRename: (name: string) 
           e.currentTarget.blur()
         }
       }}
-      className="h-7 w-64 rounded-[8px] bg-chalk px-2 font-display text-[22px] font-semibold text-ink outline-none focus-visible:shadow-focus"
+      className="h-7 w-64 rounded-sm bg-chalk px-2 font-display text-[22px] font-semibold text-ink outline-none focus-visible:shadow-focus"
     />
   )
 }
@@ -327,7 +327,7 @@ export function StudioRail<T extends string>({
             aria-controls="studio-drawer"
             onClick={() => onSelect(t.id)}
             className={cn(
-              "relative flex h-16 flex-col items-center justify-center gap-1 rounded-[24px] text-[13px] text-text-3 outline-none hover:bg-control hover:text-text focus-visible:shadow-focus",
+              "relative flex h-16 flex-col items-center justify-center gap-1 rounded-xl text-compact text-text-3 outline-none hover:bg-control hover:text-text focus-visible:shadow-focus",
               on && "bg-control text-text",
             )}
           >
@@ -440,7 +440,7 @@ export function Section({
 }
 
 export function Helper({ children }: { children: ReactNode }) {
-  return <p className="mt-2 text-[13px] text-text-3">{children}</p>
+  return <p className="mt-2 text-compact text-text-3">{children}</p>
 }
 
 /** A round filter chip. White when picked. */
@@ -455,7 +455,7 @@ export function Chip({
       aria-pressed={on}
       {...props}
       className={cn(
-        "h-9 shrink-0 rounded-full bg-control px-3.5 text-[13px] font-medium text-text outline-none hover:bg-control-hover focus-visible:shadow-focus",
+        "h-9 shrink-0 rounded-full bg-control px-3.5 text-compact font-medium text-text outline-none hover:bg-control-hover focus-visible:shadow-focus",
         on && "bg-chalk text-ink hover:bg-chalk",
         props.className,
       )}
@@ -476,7 +476,7 @@ export function HintRow({ hints }: { hints: [key: string, label: string][] }) {
   return (
     <div
       data-hint-row
-      className="flex h-8 min-w-0 flex-1 flex-wrap gap-x-4 overflow-hidden text-[13px] text-text-2"
+      className="flex h-8 min-w-0 flex-1 flex-wrap gap-x-4 overflow-hidden text-compact text-text-2"
       aria-hidden
     >
       {hints.map(([k, label]) => (
@@ -596,9 +596,9 @@ export type MenuSpec = (MenuEntry | "separator")[]
 type MenuNs = typeof ContextMenu | typeof DropdownMenu
 
 const ITEM =
-  "flex h-9 cursor-default items-center gap-3 rounded-[12px] px-3 text-[14px] text-text outline-none select-none data-[disabled]:opacity-40 data-[highlighted]:bg-control-hover"
+  "flex h-9 cursor-default items-center gap-3 rounded-sm px-3 text-[14px] text-text outline-none select-none data-[disabled]:opacity-40 data-[highlighted]:bg-control-hover"
 const CONTENT =
-  "z-[60] min-w-[248px] rounded-[20px] border border-hairline bg-control p-1.5 text-text shadow-lifted"
+  "z-[60] min-w-[248px] rounded-lg border border-hairline bg-control p-1.5 text-text shadow-lifted"
 
 function MenuBody({ ns, spec }: { ns: MenuNs; spec: MenuSpec }) {
   const M = ns as typeof DropdownMenu
@@ -634,7 +634,7 @@ function MenuBody({ ns, spec }: { ns: MenuNs; spec: MenuSpec }) {
             {Icon && <Icon className="size-4 text-text-2" aria-hidden />}
             <span className="flex-1">{entry.label}</span>
             {entry.checked && <CheckIcon className="size-4 text-action" aria-label="On" />}
-            {entry.hint && <span className="text-[13px] text-text-3">{entry.hint}</span>}
+            {entry.hint && <span className="text-compact text-text-3">{entry.hint}</span>}
           </M.Item>
         )
       })}
@@ -645,7 +645,7 @@ function MenuBody({ ns, spec }: { ns: MenuNs; spec: MenuSpec }) {
 function MenuFooter() {
   return (
     <div
-      className="mt-1 flex items-center gap-2 border-t border-hairline px-3 pt-2 pb-1 text-[13px] text-text-3"
+      className="mt-1 flex items-center gap-2 border-t border-hairline px-3 pt-2 pb-1 text-compact text-text-3"
       aria-hidden
     >
       <Kbd className="h-5 bg-control-hover">Esc</Kbd>
@@ -691,7 +691,7 @@ export function StudioMenu({
           collisionPadding={12}
         >
           {title && (
-            <DropdownMenu.Label className="px-3 pt-1.5 pb-1 text-[13px] text-text-3">
+            <DropdownMenu.Label className="px-3 pt-1.5 pb-1 text-compact text-text-3">
               {title}
             </DropdownMenu.Label>
           )}
@@ -728,7 +728,7 @@ export function StudioContextMenu({
       <ContextMenu.Portal>
         <ContextMenu.Content data-studio-keep-text className={CONTENT} collisionPadding={12}>
           {title && (
-            <ContextMenu.Label className="px-3 pt-1.5 pb-1 text-[13px] text-text-3">
+            <ContextMenu.Label className="px-3 pt-1.5 pb-1 text-compact text-text-3">
               {title}
             </ContextMenu.Label>
           )}
@@ -768,7 +768,7 @@ export function StudioPopover({
           sideOffset={8}
           collisionPadding={12}
           className={cn(
-            "z-[60] w-72 rounded-[20px] border border-hairline bg-control p-4 text-text shadow-lifted outline-none",
+            "z-[60] w-72 rounded-lg border border-hairline bg-control p-4 text-text shadow-lifted outline-none",
             className,
           )}
         >

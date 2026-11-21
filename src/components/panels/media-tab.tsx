@@ -157,7 +157,7 @@ export function MediaTab() {
               aria-pressed={filter === f.value}
               onClick={() => setFilter(f.value)}
               className={cn(
-                "rounded-md border px-2 py-1 text-[0.6875rem] font-medium transition-colors",
+                "rounded-md border px-2 py-1 text-2xs font-medium transition-colors",
                 filter === f.value
                   ? "border-sel-edge bg-sel text-sel-text"
                   : "border-control-line text-text-3 hover:text-text",
@@ -181,7 +181,7 @@ export function MediaTab() {
             value={sort}
             onChange={(e) => setSort(e.target.value as MediaSort)}
             title="Sort"
-            className="h-7 rounded-md border border-control-line bg-control px-1.5 text-[0.6875rem] text-text hover:border-field-edge"
+            className="h-7 rounded-md border border-control-line bg-control px-1.5 text-2xs text-text hover:border-field-edge"
           >
             <option value="newest">Newest</option>
             <option value="name">Name</option>
@@ -364,7 +364,7 @@ function MediaThumb({
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-control/40 text-center">
         <AlertTriangleIcon className="size-4 text-warning" />
-        <span className="px-1 text-[0.5625rem] text-text-3">File missing</span>
+        <span className="px-1 text-2xs text-text-3">File missing</span>
       </div>
     )
   }
@@ -508,7 +508,7 @@ function MediaTile({
             editing={editing}
             onCommit={onRename}
             onDone={() => setEditing(false)}
-            className="flex-1 truncate text-[0.625rem] text-white/90"
+            className="flex-1 truncate text-2xs text-white/90"
           />
           <ActionButtons
             onAdd={onAdd}
@@ -564,7 +564,7 @@ function MediaRow({
           onDone={() => setEditing(false)}
           className="truncate text-xs text-text"
         />
-        <span className="text-[0.625rem] tracking-wider text-text-3 uppercase">{media.kind}</span>
+        <span className="text-2xs tracking-wider text-text-3 uppercase">{media.kind}</span>
       </div>
       {isLive && (
         <span

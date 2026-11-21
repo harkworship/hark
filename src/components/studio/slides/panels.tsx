@@ -476,7 +476,7 @@ function PanelPill({
   return (
     <Button
       variant="outline"
-      className="h-9 w-full justify-start gap-2 px-3 text-[13px] has-[>svg:first-child]:pl-3"
+      className="h-9 w-full justify-start gap-2 px-3 text-compact has-[>svg:first-child]:pl-3"
       {...props}
     >
       {Icon && <Icon className="size-5" aria-hidden />}
@@ -842,7 +842,7 @@ function TransitionPreview({
   }
   return (
     <div
-      className="relative mt-1 aspect-video overflow-hidden rounded-[14px] bg-ink"
+      className="relative mt-1 aspect-video overflow-hidden rounded-md bg-ink"
       aria-label="Transition preview"
       role="img"
     >

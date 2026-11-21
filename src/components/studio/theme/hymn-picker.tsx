@@ -154,9 +154,9 @@ export function HymnPicker() {
           align="end"
           sideOffset={8}
           collisionPadding={12}
-          className="z-[60] flex max-h-[min(480px,var(--radix-popover-content-available-height))] w-[360px] flex-col rounded-[20px] border border-hairline bg-control p-2 text-text shadow-lifted outline-none"
+          className="z-[60] flex max-h-[min(480px,var(--radix-popover-content-available-height))] w-[360px] flex-col rounded-lg border border-hairline bg-control p-2 text-text shadow-lifted outline-none"
         >
-          <label className="flex h-10 shrink-0 items-center gap-2 rounded-[12px] border border-control-line px-3 focus-within:border-transparent focus-within:shadow-focus">
+          <label className="flex h-10 shrink-0 items-center gap-2 rounded-sm border border-control-line px-3 focus-within:border-transparent focus-within:shadow-focus">
             <SearchIcon aria-hidden className="size-4 shrink-0 text-text-2" />
             <input
               role="combobox"
@@ -188,7 +188,7 @@ export function HymnPicker() {
                 onPointerMove={() => i !== active && setActive(i)}
                 onClick={() => pick(r)}
                 className={cn(
-                  "flex h-10 cursor-default items-center gap-3 rounded-[12px] px-3 text-[14px]",
+                  "flex h-10 cursor-default items-center gap-3 rounded-sm px-3 text-[14px]",
                   i === active && "bg-control-hover",
                 )}
               >
@@ -196,14 +196,14 @@ export function HymnPicker() {
                 <span className="min-w-0 flex-1 truncate" title={rowName(r)}>
                   {r.title}
                 </span>
-                <span className="max-w-[96px] shrink-0 truncate text-[12px] text-text-2">
+                <span className="max-w-[96px] shrink-0 truncate text-xs text-text-2">
                   {r.collection}
                 </span>
               </div>
             ))}
           </div>
           {list.kind !== "rows" || !rows.length ? (
-            <p role="status" className="px-3 py-3 text-[13px] text-text-2">
+            <p role="status" className="px-3 py-3 text-compact text-text-2">
               {list.kind === "loading"
                 ? "Loading hymns"
                 : list.kind === "error"

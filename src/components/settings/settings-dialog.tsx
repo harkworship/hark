@@ -108,7 +108,7 @@ export function SettingsDialog() {
           </section>
         </div>
 
-        <footer className="flex h-16 items-center justify-between gap-4 border-t border-hairline pr-3 pl-6 text-[13px] text-text-2">
+        <footer className="flex h-16 items-center justify-between gap-4 border-t border-hairline pr-3 pl-6 text-compact text-text-2">
           <p>
             {active === "api-keys"
               ? "Keys save once Hark has checked them. Everything else saves as you change it."

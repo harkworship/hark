@@ -44,7 +44,7 @@ export function BibleSection() {
         <CardHead
           id="installed-bibles"
           title="Installed Bibles"
-          aside={<span className="text-[13px] text-text-2">{count} on this computer</span>}
+          aside={<span className="text-compact text-text-2">{count} on this computer</span>}
         />
         <ul aria-labelledby="installed-bibles" className="flex flex-col gap-2">
           {translations.map((t) => {
@@ -63,12 +63,12 @@ export function BibleSection() {
                 />
                 <div className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate text-sm font-semibold">{t.title}</span>
-                  <span className={cn("text-[13px]", inUse ? "text-ink/70" : "text-text-2")}>
+                  <span className={cn("text-compact", inUse ? "text-ink/70" : "text-text-2")}>
                     {t.abbreviation} · {languageName(t.language)}
                   </span>
                 </div>
                 {inUse ? (
-                  <span className="flex items-center gap-1.5 text-[13px] font-semibold">
+                  <span className="flex items-center gap-1.5 text-compact font-semibold">
                     <CheckIcon className="size-4" aria-hidden />
                     In use
                   </span>

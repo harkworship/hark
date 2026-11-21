@@ -154,7 +154,7 @@ export function PresentationsTab() {
             value={sort}
             onChange={(e) => setSort(e.target.value as PresSort)}
             title="Sort"
-            className="h-7 rounded-md border border-control-line bg-control px-1.5 text-[0.6875rem] text-text hover:border-field-edge"
+            className="h-7 rounded-md border border-control-line bg-control px-1.5 text-2xs text-text hover:border-field-edge"
           >
             <option value="newest">Newest</option>
             <option value="name">Name</option>
@@ -430,7 +430,7 @@ function PresentationCard({
       <div className="relative aspect-video bg-black">
         <Thumb presentation={presentation} />
         {presentation.slides.length > 0 && (
-          <span className="absolute top-1.5 right-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[0.625rem] text-white">
+          <span className="absolute top-1.5 right-1.5 rounded bg-black/60 px-1.5 py-0.5 text-2xs text-white">
             {presentation.slides.length}
           </span>
         )}
@@ -498,7 +498,7 @@ function PresentationRow({
           onDone={() => setEditing(false)}
           className="truncate text-xs text-text"
         />
-        <span className="text-[0.625rem] text-text-3">
+        <span className="text-2xs text-text-3">
           {presentation.slides.length} {presentation.slides.length === 1 ? "slide" : "slides"}
         </span>
       </div>

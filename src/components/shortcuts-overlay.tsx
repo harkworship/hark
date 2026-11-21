@@ -23,7 +23,7 @@ export function ShortcutsOverlay() {
           {SHORTCUTS.map(({ label, keys, also }) => (
             <div key={label} className="flex items-center justify-between gap-4">
               <span className="text-xs text-text-2">{label}</span>
-              <kbd className="shrink-0 rounded border border-hairline bg-control px-1.5 py-0.5 text-[0.6875rem] font-medium">
+              <kbd className="shrink-0 rounded border border-hairline bg-control px-1.5 py-0.5 text-2xs font-medium">
                 {also ? `${keys} or ${also}` : keys}
               </kbd>
             </div>

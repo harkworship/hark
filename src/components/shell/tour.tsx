@@ -118,7 +118,7 @@ function TourStepView({ step, at, count }: { step: TourStep; at: number; count: 
           aria-hidden
           data-tour-ring
           style={ring}
-          className="pointer-events-none absolute rounded-[24px] ring-4 ring-chalk"
+          className="pointer-events-none absolute rounded-xl ring-4 ring-chalk"
         />
       )}
       <div
@@ -129,7 +129,7 @@ function TourStepView({ step, at, count }: { step: TourStep; at: number; count: 
         data-tour-card
         style={place ? { left: place.left, top: place.top } : undefined}
         className={cn(
-          "absolute flex w-[min(370px,calc(100vw-32px))] flex-col gap-3 rounded-[20px] border border-card-edge bg-ink p-6 text-text shadow-[0_12px_32px_#00000066]",
+          "absolute flex w-[min(370px,calc(100vw-32px))] flex-col gap-3 rounded-lg border border-card-edge bg-ink p-6 text-text shadow-[0_12px_32px_#00000066]",
           // Hidden until measured, but still focusable: a webview won't
           // focus Next under visibility: hidden.
           !place && "opacity-0",

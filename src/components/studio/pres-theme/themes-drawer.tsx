@@ -42,18 +42,18 @@ function Tile({
       >
         <span
           className={cn(
-            "relative block aspect-video overflow-hidden rounded-[12px] bg-ink",
+            "relative block aspect-video overflow-hidden rounded-sm bg-ink",
             open && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
           )}
         >
           <ScaledSlideView slide={slide} className="absolute inset-0" />
           {isDefault && (
-            <span className="absolute top-1.5 left-1.5 rounded-full bg-chalk px-2 py-0.5 text-[11px] font-semibold text-ink">
+            <span className="absolute top-1.5 left-1.5 rounded-full bg-chalk px-2 py-0.5 text-2xs font-semibold text-ink">
               Default
             </span>
           )}
         </span>
-        <span className="mt-1 block truncate pr-14 text-[13px] text-text-2">{theme.name}</span>
+        <span className="mt-1 block truncate pr-14 text-compact text-text-2">{theme.name}</span>
       </button>
       <div className="absolute right-0 bottom-0 flex gap-0.5">
         <button

@@ -59,7 +59,7 @@ function LevelMeter({
           className={cn(
             "w-0.75 rounded-sm transition-[background-color] duration-(--duration-instant)",
             tone === "hear"
-              ? "bg-white/20 data-lit:bg-hear"
+              ? "bg-meter-off data-lit:bg-hear"
               : ["bg-text-3/15", LIT[Math.min(i, LIT.length - 1)]],
           )}
           style={{ height: `${tone === "hear" ? WAVE[i % WAVE.length] : 6 + i * 2.5}px` }}

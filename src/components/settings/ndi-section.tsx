@@ -75,7 +75,7 @@ function OutputCard({ id, title, detail }: { id: NdiOutputId; title: string; det
                 : "Off"}
       </p>
       {error && (
-        <p className="flex items-start gap-2 text-[13px] font-medium text-warning">
+        <p className="flex items-start gap-2 text-compact font-medium text-warning">
           <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
           {failed === "stop" ? "Didn't stop" : on ? "Didn't restart" : "Didn't start"}: {error}
         </p>
@@ -130,7 +130,7 @@ function UnknownFeed({ id }: { id: NdiOutputId }) {
   const busy = useNdiFeeds((s) => s[id].busy)
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <p className="text-[13px] font-medium text-warning">Hark can't tell if this feed is off.</p>
+      <p className="text-compact font-medium text-warning">Hark can't tell if this feed is off.</p>
       <Button
         variant="outline"
         aria-disabled={busy}
@@ -171,7 +171,7 @@ export function NdiSection() {
         title="Stage display"
         detail="The confidence monitor: current, next, the clock and messages."
       />
-      <p className="text-[13px] text-text-2">Slides, motion backgrounds and video are not sent.</p>
+      <p className="text-compact text-text-2">Slides, motion backgrounds and video are not sent.</p>
     </div>
   )
 }

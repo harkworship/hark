@@ -143,7 +143,7 @@ export function NumberField({
         className,
       )}
     >
-      <span className="text-[13px] text-text-3">{label}</span>
+      <span className="text-compact text-text-3">{label}</span>
       <input
         inputMode="numeric"
         value={draft}
@@ -171,7 +171,7 @@ export function NumberField({
         }}
         className="h-full min-w-0 flex-1 bg-transparent text-[14px] text-text tabular-nums outline-none"
       />
-      {unit && <span className="text-[13px] text-text-3">{unit}</span>}
+      {unit && <span className="text-compact text-text-3">{unit}</span>}
     </label>
   )
 }
@@ -286,13 +286,13 @@ export function Tile({
     >
       <span
         className={cn(
-          "flex aspect-square w-full items-center justify-center overflow-hidden rounded-[18px] bg-control ring-offset-2 ring-offset-surface group-hover:bg-control-hover",
+          "flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg bg-control ring-offset-2 ring-offset-surface group-hover:bg-control-hover",
           on && "ring-2 ring-chalk",
         )}
       >
         {children}
       </span>
-      <span className={cn("text-[13px] text-text-2", on && "font-semibold text-text")}>
+      <span className={cn("text-compact text-text-2", on && "font-semibold text-text")}>
         {label}
       </span>
     </button>
@@ -319,7 +319,7 @@ export function SwitchRow({
         </label>
         <Switch id={id} checked={checked} onCheckedChange={onChange} />
       </div>
-      {helper && <p className="mt-1.5 text-[13px] text-text-3">{helper}</p>}
+      {helper && <p className="mt-1.5 text-compact text-text-3">{helper}</p>}
     </div>
   )
 }

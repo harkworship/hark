@@ -285,7 +285,7 @@ export function Stage() {
       {/* The label column never shrinks below its text, so the toolbar gives way
           instead. On a narrow stage the label takes its short form. */}
       <div className="grid h-[72px] shrink-0 grid-cols-[minmax(max-content,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4">
-        <span data-stage-label className="pl-2 text-[13px] whitespace-nowrap text-text-2">
+        <span data-stage-label className="pl-2 text-compact whitespace-nowrap text-text-2">
           <span className="@max-[800px]/stage:sr-only">
             {masterMode ? "Master · behind every slide" : `Slide ${index + 1} of ${count}`}
           </span>

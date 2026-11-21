@@ -243,7 +243,7 @@ function NewDeskForm({ onDone }: { onDone: () => void }) {
                 className="mb-1 h-16 w-full"
               />
               <span className="text-sm font-semibold">{s.title}</span>
-              <span className="truncate text-[13px] text-text-2 in-data-[state=checked]:text-sel-muted">
+              <span className="truncate text-compact text-text-2 in-data-[state=checked]:text-sel-muted">
                 {s.detail}
               </span>
             </RadioGroupPrimitive.Item>

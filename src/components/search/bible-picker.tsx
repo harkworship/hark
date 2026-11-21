@@ -431,7 +431,7 @@ function PickerBody() {
           />
           <ol
             aria-label="Step"
-            className="flex shrink-0 items-center gap-1 text-[13px] text-text-3"
+            className="flex shrink-0 items-center gap-1 text-compact text-text-3"
           >
             {["Book", "Chapter", "Verse"].map((name, i) => (
               <li key={name} className="flex items-center gap-1">
@@ -516,7 +516,7 @@ function PickerBody() {
           }
         />
         <span className="flex-1" />
-        {!pickName && <span className="text-[13px] text-text-2">Pick a verse to send</span>}
+        {!pickName && <span className="text-compact text-text-2">Pick a verse to send</span>}
         <Button variant="secondary" onClick={() => search.close()}>
           Cancel
         </Button>
@@ -535,7 +535,7 @@ function PickerBody() {
 }
 
 const tile =
-  "grid cursor-default place-items-center rounded-[10px] text-[15px] font-semibold tabular-nums outline-none select-none"
+  "grid cursor-default place-items-center rounded-sm text-[15px] font-semibold tabular-nums outline-none select-none"
 /** Keeps the preview in view under a long grid, such as Psalms. */
 const previewDock = "sticky -bottom-4 mt-4 bg-popup pb-4"
 const tileOn = "bg-sel text-sel-text ring-1 ring-sel-edge"
@@ -599,7 +599,7 @@ function BooksGrid({
   const section = (title: string, list: Book[], offset: number) =>
     list.length > 0 && (
       <div role="group" aria-label={title}>
-        <p aria-hidden className="pt-1 pb-2 text-[13px] font-semibold text-text-2">
+        <p aria-hidden className="pt-1 pb-2 text-compact font-semibold text-text-2">
           {title}
         </p>
         <div className="grid grid-cols-7 gap-1.5">
@@ -655,7 +655,7 @@ function StepHead({
         {back}
       </Button>
       <h3 className="font-display text-[24px] leading-tight font-semibold">{title}</h3>
-      <span className="text-[13px] text-text-2">{meta}</span>
+      <span className="text-compact text-text-2">{meta}</span>
       {children}
     </div>
   )
@@ -744,7 +744,7 @@ function ChapterPreview({
   }
   return (
     <article aria-label="Chapter preview" className="rounded-card bg-inset px-5 py-4">
-      <p className="pb-2 text-[13px] text-text-2">
+      <p className="pb-2 text-compact text-text-2">
         <span className="font-display text-[22px] font-semibold text-text">
           {bookLabel(book.name)} {chapter}
         </span>{" "}
@@ -808,7 +808,7 @@ function VersesGrid({
     <>
       <StepHead back="Chapters" onBack={onBack} title={name} meta={`${verses.length} verses`}>
         {lo != null && hi != null && (
-          <span className="rounded-full bg-sel px-3 py-1 text-[13px] font-semibold text-sel-text">
+          <span className="rounded-full bg-sel px-3 py-1 text-compact font-semibold text-sel-text">
             {rangeLabel(lo, hi)}
           </span>
         )}
@@ -839,7 +839,7 @@ function VersesGrid({
           aria-label="Verse preview"
           className="max-h-56 overflow-y-auto rounded-card bg-inset px-5 py-4"
         >
-          <p className="pb-2 text-[13px] text-text-2">
+          <p className="pb-2 text-compact text-text-2">
             <span className="font-display text-[22px] font-semibold text-text">
               {pickName ?? name}
             </span>{" "}

@@ -13,7 +13,7 @@ export function DeskThumb({ layout, className }: { layout: Layout; className?: s
         viewBox={`0 0 ${COLS} ${ROWS}`}
         preserveAspectRatio="none"
         // On a picked card the fill is light, so the pieces take the dark selection colors.
-        className="size-full rounded-[5px] bg-inset in-data-[state=checked]:bg-sel-text/10"
+        className="size-full rounded bg-inset in-data-[state=checked]:bg-sel-text/10"
       >
         {piecesOn(layout).map((id) => {
           const r = layout[id]!

@@ -223,7 +223,7 @@ export function SongsTab() {
                           key={mode}
                           variant={displayMode === mode ? "secondary" : "ghost"}
                           size="sm"
-                          className="h-6 px-2 text-[0.6875rem] font-medium"
+                          className="h-6 px-2 text-2xs font-medium"
                           onClick={() => {
                             useSongStore.getState().setDisplayMode(mode)
                             if (activeSectionIndex != null) present(activeSectionIndex)
@@ -283,16 +283,16 @@ export function SongsTab() {
                 )}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[0.625rem] font-medium tracking-wider text-text-3 uppercase">
+                  <span className="text-2xs font-medium tracking-wider text-text-3 uppercase">
                     {slide.label}
                   </span>
                   {idx === liveSectionIndex ? (
-                    <span className="text-[0.625rem] font-semibold tracking-wider text-live uppercase">
+                    <span className="text-2xs font-semibold tracking-wider text-live uppercase">
                       Live
                     </span>
                   ) : (
                     idx === previewSectionIndex && (
-                      <span className="text-[0.625rem] font-semibold tracking-wider text-text-2 uppercase">
+                      <span className="text-2xs font-semibold tracking-wider text-text-2 uppercase">
                         In preview
                       </span>
                     )
@@ -365,9 +365,7 @@ export function SongsTab() {
                     <span className="truncate text-sm text-text/90">{song.title}</span>
                     {/* With all hymnals selected, show which hymnal each result is from. */}
                     {selectedHymnal === null && song.collection && (
-                      <span className="truncate text-[0.625rem] text-text-3">
-                        {song.collection}
-                      </span>
+                      <span className="truncate text-2xs text-text-3">{song.collection}</span>
                     )}
                   </span>
                   <MusicIcon className="size-3.5 shrink-0 text-text-3" />

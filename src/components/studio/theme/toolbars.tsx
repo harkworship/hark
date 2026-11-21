@@ -293,7 +293,7 @@ function TextBar({ role }: { role: TextRole }) {
         max={240}
         onChange={(fontSize) => setRole(role, { fontSize })}
       />
-      <span className="hidden px-1 text-[13px] text-text-3 @min-[1200px]/stage:inline" aria-hidden>
+      <span className="hidden px-1 text-compact text-text-3 @min-[1200px]/stage:inline" aria-hidden>
         pt
       </span>
       <BarDivider />
@@ -652,7 +652,7 @@ function LabelBar() {
         max={160}
         onChange={(fontSize) => setLabel({ fontSize })}
       />
-      <span className="hidden px-1 text-[13px] text-text-3 @min-[1200px]/stage:inline" aria-hidden>
+      <span className="hidden px-1 text-compact text-text-3 @min-[1200px]/stage:inline" aria-hidden>
         pt
       </span>
       <BarDivider />
@@ -797,7 +797,7 @@ export function LookBar() {
               aria-pressed={onChorus === chorus}
               onClick={() => showPart(chorus)}
               className={cn(
-                "h-9 rounded-full px-3.5 text-[13px] font-medium text-text outline-none hover:bg-control-hover focus-visible:shadow-focus",
+                "h-9 rounded-full px-3.5 text-compact font-medium text-text outline-none hover:bg-control-hover focus-visible:shadow-focus",
                 onChorus === chorus && "bg-chalk text-ink hover:bg-chalk",
               )}
             >

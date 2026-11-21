@@ -244,8 +244,8 @@ function TargetPicker({ minutes }: { minutes: number }) {
               onClick={() => choose(m)}
               className={
                 m === minutes
-                  ? "h-8 rounded-full bg-sel px-3 text-[13px] font-semibold text-sel-text outline-none focus-visible:shadow-focus"
-                  : "h-8 rounded-full bg-control px-3 text-[13px] font-semibold text-text-2 outline-none hover:text-text focus-visible:shadow-focus"
+                  ? "h-8 rounded-full bg-sel px-3 text-compact font-semibold text-sel-text outline-none focus-visible:shadow-focus"
+                  : "h-8 rounded-full bg-control px-3 text-compact font-semibold text-text-2 outline-none hover:text-text focus-visible:shadow-focus"
               }
             >
               {m}

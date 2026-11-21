@@ -26,7 +26,7 @@ function PanelHeader({
       )}
       {...props}
     >
-      <span className="flex shrink-0 items-center gap-2 text-[0.6875rem] font-medium tracking-wider whitespace-nowrap text-text-3 uppercase">
+      <span className="flex shrink-0 items-center gap-2 text-2xs font-medium tracking-wider whitespace-nowrap text-text-3 uppercase">
         {icon}
         {title}
       </span>
