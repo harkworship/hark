@@ -7,7 +7,15 @@ import type { Slide, SlideElement } from "@/types/presentation"
 /** Where the deck stands against the disk. "failed" means the last write didn't land. */
 export type SaveState = "saved" | "saving" | "failed"
 
-export type LibraryTab = "templates" | "elements" | "text" | "uploads" | "background" | "layers"
+/** "themes" is only in the presentation theme Studio. */
+export type LibraryTab =
+  | "themes"
+  | "templates"
+  | "elements"
+  | "text"
+  | "uploads"
+  | "background"
+  | "layers"
 
 export type SidePanel =
   | "effects"
@@ -18,6 +26,8 @@ export type SidePanel =
   | "colour"
   | "animate"
   | "transition"
+  /** The theme's default text and shape styles. Only in the presentation theme Studio. */
+  | "defaults"
 
 /** What the colour panel is painting. */
 export type ColourTarget = "text" | "fill" | "stroke" | "background"

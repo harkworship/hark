@@ -1,18 +1,11 @@
-import { lazy, Suspense } from "react"
 import { useBroadcastStore } from "@/stores"
 import { ThemeStudio } from "@/components/studio/theme/theme-studio"
-
-const ClassicThemeDesigner = lazy(() =>
-  import("@/components/broadcast/classic-theme-designer").then((m) => ({
-    default: m.ClassicThemeDesigner,
-  })),
-)
+import { PresThemeStudio } from "@/components/studio/pres-theme/pres-theme-studio"
 
 /**
- * The theme designer. The store starts editing the tab's default theme as it
- * opens. Scripture and Song themes have the Studio, a new session for each.
- * Presentation keeps its older designer, which loads only when its tab is
- * picked.
+ * The theme designer. Each kind has its own Studio, a new session for each
+ * switch. Scripture and Song themes start editing the tab's default theme as
+ * the designer opens. A Presentation theme opens in its own scratch draft.
  */
 export function ThemeDesigner({
   onCloseAutoFocus,
@@ -21,12 +14,6 @@ export function ThemeDesigner({
   onCloseAutoFocus?: (e: Event) => void
 }) {
   const designerTab = useBroadcastStore((s) => s.designerTab)
-  if (designerTab !== "presentation") {
-    return <ThemeStudio key={designerTab} kind={designerTab} onCloseAutoFocus={onCloseAutoFocus} />
-  }
-  return (
-    <Suspense fallback={null}>
-      <ClassicThemeDesigner onCloseAutoFocus={onCloseAutoFocus} />
-    </Suspense>
-  )
+  if (designerTab === "presentation") return <PresThemeStudio onCloseAutoFocus={onCloseAutoFocus} />
+  return <ThemeStudio key={designerTab} kind={designerTab} onCloseAutoFocus={onCloseAutoFocus} />
 }

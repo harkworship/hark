@@ -38,7 +38,8 @@ import { Swatch } from "../colour-picker"
 import { DEFAULT_SWATCHES } from "../colour"
 import { act, select } from "./actions"
 import { elementLabel, moveLayer, toggleLockEls } from "./ops"
-import { useActiveSlide, useCurrentElements } from "./hooks"
+import { useActiveSlide, useCurrentElements, useThemeMode } from "./hooks"
+import { ThemesTab } from "../pres-theme/themes-drawer"
 import {
   ELEMENTS,
   TEMPLATES,
@@ -54,6 +55,7 @@ import { studioUi, useStudioUi, type LibraryTab } from "./studio-ui"
 const ps = () => usePresentationStore.getState()
 
 const TITLES: Record<LibraryTab, string> = {
+  themes: "Themes",
   templates: "Templates",
   elements: "Elements",
   text: "Text",
@@ -66,6 +68,7 @@ export function StudioLibrary() {
   const tab = useStudioUi((s) => s.tab)
   return (
     <StudioDrawer title={TITLES[tab]} onCollapse={() => studioUi.set({ drawerOpen: false })}>
+      {tab === "themes" && <ThemesTab />}
       {tab === "templates" && <TemplatesTab />}
       {tab === "elements" && <ElementsTab />}
       {tab === "text" && <TextTab />}
@@ -138,16 +141,19 @@ function TemplatesTab() {
 // Elements and text
 
 function ElementsTab() {
+  // Only the shape defaults, so an edit on the stage doesn't redraw the tiles.
+  const d = usePresentationStore((s) => s.draft?.master.shapeDefaults)
+  if (!d) return null
   return (
     <Section title="Shapes">
       <div className="grid grid-cols-3 gap-3">
         {ELEMENTS.map((e) => {
-          const shape = e.make()
+          const shape = e.make(d)
           return (
             <button
               key={e.id}
               type="button"
-              onClick={() => ps().addElements([e.make()])}
+              onClick={() => ps().addElements([e.make(d)])}
               aria-label={`Add ${e.label.toLowerCase()}`}
               className="flex flex-col items-center gap-1.5 rounded-tile outline-none focus-visible:shadow-focus"
             >
@@ -159,7 +165,10 @@ function ElementsTab() {
           )
         })}
       </div>
-      <Helper>Shapes pick up the colour you used last once you change them.</Helper>
+      <Helper>
+        New shapes start with the theme's default fill, stroke and corners. A shape that sets its
+        own keeps it.
+      </Helper>
     </Section>
   )
 }
@@ -197,7 +206,11 @@ function TextTab() {
           type="button"
           onClick={() => ps().addElements([textStyleEl(t, master)])}
           className="flex min-h-12 items-center rounded-[14px] bg-control px-4 py-2 text-left text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
-          style={{ fontFamily: font, fontSize: t.preview, fontWeight: t.make(font).fontWeight }}
+          style={{
+            fontFamily: font,
+            fontSize: t.preview,
+            fontWeight: t.make(master.textDefaults).fontWeight,
+          }}
         >
           {t.label}
         </button>
@@ -424,6 +437,7 @@ function BackgroundTab() {
   const slide = useActiveSlide()
   const master = usePresentationStore((s) => s.draft?.master)
   const masterMode = usePresentationStore((s) => s.masterMode)
+  const themeMode = useThemeMode()
   const bg = masterMode ? master?.background : slide?.background
   if (!bg) return null
   const set = (patch: Partial<SlideBackground>) => ps().setSlideBackground({ ...bg, ...patch })
@@ -515,7 +529,8 @@ function BackgroundTab() {
           Use this background on every slide
         </Button>
       )}
-      <ThemesSection />
+      {/* Deck themes apply a master to a deck. The theme Studio edits one. */}
+      {!themeMode && <ThemesSection />}
     </>
   )
 }

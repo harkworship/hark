@@ -1,4 +1,5 @@
 /** Store reads the Slides designer's panels and toolbars share. */
+import { useRef } from "react"
 import { useShallow } from "zustand/react/shallow"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { Slide, SlideElement } from "@/types/presentation"
@@ -34,6 +35,14 @@ export function useFirstSelectedType(): SlideElement["type"] | null {
   })
 }
 
+/**
+ * True while the presentation theme Studio has its scratch draft open. The
+ * Slides parts it shares read this to act on the theme instead of a deck.
+ */
+export function useThemeMode(): boolean {
+  return usePresentationStore((s) => s.themeEditingId !== null)
+}
+
 /** The slide being edited. Null in master mode. */
 export function useActiveSlide(): Slide | null {
   return usePresentationStore((s) =>
@@ -41,4 +50,24 @@ export function useActiveSlide(): Slide | null {
       ? null
       : (s.draft.slides.find((x) => x.id === s.activeSlideId) ?? null),
   )
+}
+
+/**
+ * Colour drags take one undo step: the first live change snapshots, the rest
+ * write without history, and a single click is one normal step.
+ */
+export function useOneStep() {
+  const started = useRef(false)
+  return (final: boolean): boolean => {
+    if (final) {
+      const history = !started.current
+      started.current = false
+      return history
+    }
+    if (!started.current) {
+      usePresentationStore.getState().snapshot()
+      started.current = true
+    }
+    return false
+  }
 }

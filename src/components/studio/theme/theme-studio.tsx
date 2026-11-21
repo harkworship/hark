@@ -4,12 +4,11 @@
  * and its toolbar, the side panels, the hint row and the readability line.
  * The Song designer adds a page strip of the hymn's slides.
  */
-import { useCallback, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
+import { useCallback, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import { DialogNotices, FLOATING_NOTICES } from "@/components/shell/notices"
 import {
-  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ImageIcon,
@@ -33,7 +32,7 @@ import { cn } from "@/lib/utils"
 import type { SongSummary } from "@/types"
 import { hydrateBrandKit } from "@/stores/brand-store"
 import { usePresentationStore } from "@/stores/presentation-store"
-import { Chip, HintRow, StudioMenu, StudioRail, StudioTopBar, Tip, type RailTab } from "../shell"
+import { Chip, HintRow, StudioRail, StudioTopBar, Tip, type RailTab } from "../shell"
 import { stepZoom } from "../slides/studio-ui"
 import { ThemeStage } from "./stage"
 import { ThemeToolbar } from "./toolbars"
@@ -51,6 +50,7 @@ import {
   type ThemeTab,
 } from "./studio-ui"
 import { HymnPicker } from "./hymn-picker"
+import { KindSwitch, StudioConfirm, type DesignerTab } from "../theme-kind"
 import {
   askToLeave,
   cancelMeasure,
@@ -724,14 +724,6 @@ function Stage({ kind }: { kind: ThemeMode }) {
   )
 }
 
-type DesignerTab = ThemeMode | "presentation"
-
-const KIND_NAMES: Record<DesignerTab, string> = {
-  scripture: "Scripture",
-  song: "Song",
-  presentation: "Presentation",
-}
-
 /**
  * Move to another kind of theme. Scripture and Song open their default theme
  * here; Presentation keeps its own designer. Unsaved changes are dropped, so
@@ -750,73 +742,6 @@ function switchKind(to: DesignerTab) {
   s.setDesignerTab(to)
   // An unsaved draft may have been on the output. Put the saved theme back.
   bs().syncProgramToOutput()
-}
-
-function KindSwitch({ kind, onSwitch }: { kind: ThemeMode; onSwitch: (to: DesignerTab) => void }) {
-  return (
-    <StudioMenu
-      title="Theme for"
-      onOpenChange={(o) => themeUi.set({ menuOpen: o })}
-      trigger={
-        <Button variant="secondary" size="sm" className="border-transparent">
-          {KIND_NAMES[kind]}
-          <ChevronDownIcon />
-        </Button>
-      }
-      spec={(["scripture", "song", "presentation"] as const).map((k) => ({
-        label: KIND_NAMES[k],
-        checked: k === kind,
-        onSelect: () => k !== kind && onSwitch(k),
-      }))}
-    />
-  )
-}
-
-/**
- * A question over the studio. It is modal: focus stays inside, the studio
- * behind it is hidden from assistive tech and takes no clicks, and Esc
- * answers no. The button marked `data-autofocus` takes focus when it opens.
- */
-function StudioConfirm({
-  open,
-  title,
-  body,
-  onCancel,
-  children,
-}: {
-  open: boolean
-  title: string
-  body: string
-  onCancel: () => void
-  children: ReactNode
-}) {
-  return (
-    <DialogPrimitive.Root open={open} onOpenChange={(o) => !o && onCancel()}>
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-[60] bg-ink/60" />
-        <DialogPrimitive.Content
-          role="alertdialog"
-          aria-modal="true"
-          onOpenAutoFocus={(e) => {
-            const first = e.currentTarget as HTMLElement | null
-            const pick = first?.querySelector<HTMLElement>("[data-autofocus]")
-            if (!pick) return
-            e.preventDefault()
-            pick.focus()
-          }}
-          className="fixed top-1/2 left-1/2 z-[60] w-[420px] max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-card bg-surface p-6 text-text shadow-lifted outline-none"
-        >
-          <DialogPrimitive.Title className="font-display text-[22px] font-semibold">
-            {title}
-          </DialogPrimitive.Title>
-          <DialogPrimitive.Description className="mt-2 text-[14px] text-text-2">
-            {body}
-          </DialogPrimitive.Description>
-          <div className="mt-6 flex justify-end gap-2">{children}</div>
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
-  )
 }
 
 /** Asks before leaving with unsaved changes, then does what was asked. */
@@ -1002,7 +927,11 @@ export function ThemeStudio({
             doneDisabledReason={doneWhy}
             warning={warning}
           >
-            <KindSwitch kind={kind} onSwitch={askSwitch} />
+            <KindSwitch
+              kind={kind}
+              onSwitch={askSwitch}
+              onMenuOpen={(o) => themeUi.set({ menuOpen: o })}
+            />
           </StudioTopBar>
           <div ref={bodyRef} className="flex min-h-0 flex-1 gap-2.5 px-4 pb-4">
             <StudioRail

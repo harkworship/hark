@@ -291,10 +291,15 @@ describe("TopBar", () => {
     },
   )
 
-  it.each([["Start a countdown"], ["Theme designer"]])(
-    "gives Enter back to More when the dialog %s opened from its menu closes",
-    async (item) => {
+  it.each([
+    ["Start a countdown", "scripture"],
+    ["Theme designer", "scripture"],
+    ["Theme designer", "presentation"],
+  ] as const)(
+    "gives Enter back to More when the dialog %s opened from its menu closes (%s tab)",
+    async (item, tab) => {
       vi.useRealTimers()
+      useBroadcastStore.getState().setDesignerTab(tab)
       // The designer's canvas watches its size, which jsdom cannot.
       vi.stubGlobal(
         "ResizeObserver",
@@ -326,10 +331,17 @@ describe("TopBar", () => {
           timeout: 10_000,
         })
         await vi.waitFor(() => expect(pick.isConnected).toBe(false))
+        if (item === "Theme designer")
+          expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+            tab === "presentation" ? "Presentation theme studio" : "Scripture theme studio",
+          )
 
         // The Theme Studio ignores Esc and closes from its Back button.
-        if (item === "Theme designer") await press(document.querySelector('[aria-label="Back"]')!)
-        else await act(async () => key("Escape"))
+        if (item === "Theme designer") {
+          // Focus is inside the Studio when it closes, as it is for a keyboard user.
+          document.querySelector<HTMLElement>('[aria-label="Back"]')!.focus()
+          await press(document.querySelector('[aria-label="Back"]')!)
+        } else await act(async () => key("Escape"))
         await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
         // Radix hands focus on a tick after the dialog goes.
         await vi.waitFor(() => expect(document.activeElement).toBe(more))
@@ -341,6 +353,7 @@ describe("TopBar", () => {
         take.mockRestore()
         stop()
         act(() => useBroadcastStore.getState().setDesignerOpen(false))
+        useBroadcastStore.getState().setDesignerTab("scripture")
         vi.unstubAllGlobals()
       }
     },
@@ -348,57 +361,64 @@ describe("TopBar", () => {
     15_000,
   )
 
-  it("gives Enter back to More when the Theme designer closes after a second open", async () => {
-    vi.useRealTimers()
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    )
-    const stop = startKeymap()
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
-    try {
-      const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
-      const key = (k: string) => {
-        const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })
-        document.activeElement!.dispatchEvent(e)
-        return e
-      }
-      const round = async () => {
-        // Tab away and back, so More is a keyboard home again.
-        more.blur()
-        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
-        more.focus()
+  it.each(["scripture", "presentation"] as const)(
+    "gives Enter back to More when the Theme designer closes after a second open (%s tab)",
+    async (tab) => {
+      vi.useRealTimers()
+      useBroadcastStore.getState().setDesignerTab(tab)
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
+      )
+      const stop = startKeymap()
+      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      try {
+        const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
+        const key = (k: string) => {
+          const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })
+          document.activeElement!.dispatchEvent(e)
+          return e
+        }
+        const round = async () => {
+          // Tab away and back, so More is a keyboard home again.
+          more.blur()
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+          more.focus()
+          await act(async () => key("Enter"))
+          const pick = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+            (el) => el.textContent === "Theme designer",
+          )!
+          pick.focus()
+          await act(async () => pick.click())
+          await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull(), {
+            timeout: 10_000,
+          })
+          await vi.waitFor(() => expect(pick.isConnected).toBe(false))
+          document.querySelector<HTMLElement>('[aria-label="Back"]')!.focus()
+          await press(document.querySelector('[aria-label="Back"]')!)
+          await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+          await vi.waitFor(() => expect(document.activeElement).toBe(more))
+        }
+        // The first open loads the chunk. The second mounts the Studio the moment the menu closes.
+        await round()
+        await round()
         await act(async () => key("Enter"))
-        const pick = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-          (el) => el.textContent === "Theme designer",
-        )!
-        pick.focus()
-        await act(async () => pick.click())
-        await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull(), {
-          timeout: 10_000,
-        })
-        await vi.waitFor(() => expect(pick.isConnected).toBe(false))
-        await press(document.querySelector('[aria-label="Back"]')!)
-        await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
-        await vi.waitFor(() => expect(document.activeElement).toBe(more))
+        expect(document.querySelector('[role="menu"]')).not.toBeNull()
+        expect(take).not.toHaveBeenCalled()
+      } finally {
+        take.mockRestore()
+        stop()
+        act(() => useBroadcastStore.getState().setDesignerOpen(false))
+        useBroadcastStore.getState().setDesignerTab("scripture")
+        vi.unstubAllGlobals()
       }
-      // The first open loads the chunk. The second mounts the Studio the moment the menu closes.
-      await round()
-      await round()
-      await act(async () => key("Enter"))
-      expect(document.querySelector('[role="menu"]')).not.toBeNull()
-      expect(take).not.toHaveBeenCalled()
-    } finally {
-      take.mockRestore()
-      stop()
-      act(() => useBroadcastStore.getState().setDesignerOpen(false))
-      vi.unstubAllGlobals()
-    }
-  }, 20_000)
+    },
+    20_000,
+  )
 
   /** A mouse press as the webview sends it, from pointerdown to click. */
   const press = async (el: Element) => {

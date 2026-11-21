@@ -20,6 +20,7 @@ import {
   FlipVertical2Icon,
   FrameIcon,
   GroupIcon,
+  ImageIcon,
   ItalicIcon,
   LockIcon,
   LockOpenIcon,
@@ -64,7 +65,7 @@ import { NumberField, SliderRow, Stepper } from "../fields"
 import { CROP_RATIOS, clampRect, fitRatio } from "../crop"
 import { act, liveText, patchSelected, refocusIfLost } from "./actions"
 import { alignItems, elementMenu } from "./menus"
-import { useSelected } from "./hooks"
+import { useSelected, useThemeMode } from "./hooks"
 import { studioUi, useStudioUi, type SidePanel } from "./studio-ui"
 
 const ps = () => usePresentationStore.getState()
@@ -420,7 +421,16 @@ function ParagraphPopover({ el }: { el: TextElement }) {
 const FONT_LIMIT = 120
 
 /** Fonts listed in their own face, with a search box for long system lists. */
-function FontPicker({ value, onPick }: { value: string; onPick: (f: string) => void }) {
+export function FontPicker({
+  value,
+  onPick,
+  block,
+}: {
+  value: string
+  onPick: (f: string) => void
+  /** A full-width row with the font name always showing, for a side panel. */
+  block?: boolean
+}) {
   const fonts = useFonts()
   const [query, setQuery] = useState("")
   const q = query.trim().toLowerCase()
@@ -441,14 +451,24 @@ function FontPicker({ value, onPick }: { value: string; onPick: (f: string) => v
         <ToolButton
           label={`Font: ${name(value)}`}
           tip="Font"
-          className="w-10 px-0 @min-[640px]/stage:w-28 @min-[640px]/stage:justify-between @min-[640px]/stage:px-3 @min-[1200px]/stage:w-40"
+          className={
+            block
+              ? "w-full justify-between bg-control px-3"
+              : "w-10 px-0 @min-[640px]/stage:w-28 @min-[640px]/stage:justify-between @min-[640px]/stage:px-3 @min-[1200px]/stage:w-40"
+          }
         >
-          <TypeIcon className="size-[18px] @min-[640px]/stage:hidden" aria-hidden />
-          <span className="hidden truncate @min-[640px]/stage:block" style={{ fontFamily: value }}>
+          {!block && <TypeIcon className="size-[18px] @min-[640px]/stage:hidden" aria-hidden />}
+          <span
+            className={cn("truncate", !block && "hidden @min-[640px]/stage:block")}
+            style={{ fontFamily: value }}
+          >
             {name(value)}
           </span>
           <ChevronDownIcon
-            className="hidden size-4 shrink-0 text-text-3 @min-[640px]/stage:block"
+            className={cn(
+              "size-4 shrink-0 text-text-3",
+              !block && "hidden @min-[640px]/stage:block",
+            )}
             aria-hidden
           />
         </ToolButton>
@@ -867,27 +887,49 @@ function LockedBar() {
 
 function SlideBar() {
   const masterMode = usePresentationStore((s) => s.masterMode)
+  const themeMode = useThemeMode()
   return (
     <FloatingBar label={masterMode ? "Master tools" : "Slide tools"}>
       <ToolButton
         label="Background colour"
         icon={PaintBucketIcon}
+        className={ICON_WHEN_NARROW}
         onClick={() => studioUi.openColour("background")}
       >
-        Background
+        <Words>Background</Words>
       </ToolButton>
       <ToolButton
         label="More backgrounds"
         tip="Colours, gradients, photos and video loops"
+        icon={ImageIcon}
+        className={ICON_WHEN_NARROW}
         onClick={() => studioUi.openTab("background")}
       >
-        More backgrounds
+        <Words>More backgrounds</Words>
       </ToolButton>
-      {!masterMode && (
+      {themeMode && (
         <>
           <BarDivider />
-          <PanelButton panel="transition" label="Transition" icon={BlendIcon}>
-            Transition
+          <PanelButton
+            panel="defaults"
+            label="Default styles"
+            icon={TypeIcon}
+            className={ICON_WHEN_NARROW}
+          >
+            <Words>Default styles</Words>
+          </PanelButton>
+        </>
+      )}
+      {(!masterMode || themeMode) && (
+        <>
+          <BarDivider />
+          <PanelButton
+            panel="transition"
+            label="Transition"
+            icon={BlendIcon}
+            className={ICON_WHEN_NARROW}
+          >
+            <Words>Transition</Words>
           </PanelButton>
         </>
       )}

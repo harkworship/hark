@@ -1,22 +1,6 @@
 import type { CSSProperties } from "react"
 import type { SlideBackground, SlideGradient } from "@/types/presentation"
 
-/** A sensible default gradient (reused when switching a fill/background to gradient). */
-export function defaultGradient(): SlideGradient {
-  return {
-    type: "linear",
-    angle: 135,
-    stops: [
-      { color: "#1e3a5f", position: 0 },
-      { color: "#0f172a", position: 100 },
-    ],
-    cx: 50,
-    cy: 50,
-    radius: 50,
-    shape: "ellipse",
-  }
-}
-
 export function gradientCss(g: SlideGradient): string {
   const stops = (g.stops ?? []).map((s) => `${s.color} ${s.position}%`).join(", ")
   if (g.type === "radial") {
