@@ -141,9 +141,9 @@ function TemplatesTab() {
 // Elements and text
 
 function ElementsTab() {
-  const master = usePresentationStore((s) => s.draft?.master)
-  if (!master) return null
-  const d = master.shapeDefaults
+  // Only the shape defaults, so an edit on the stage doesn't redraw the tiles.
+  const d = usePresentationStore((s) => s.draft?.master.shapeDefaults)
+  if (!d) return null
   return (
     <Section title="Shapes">
       <div className="grid grid-cols-3 gap-3">
