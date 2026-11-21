@@ -234,7 +234,7 @@ export function StageDisplayView() {
       </div>
 
       {message && (
-        <div className="mt-[2vmin] shrink-0 rounded-xl bg-amber-500 px-[3vmin] py-[1.5vmin] text-[4.5vmin] leading-tight font-bold text-black">
+        <div className="mt-[2vmin] shrink-0 rounded-xl bg-warning px-[3vmin] py-[1.5vmin] text-[4.5vmin] leading-tight font-bold text-black">
           {message}
         </div>
       )}
