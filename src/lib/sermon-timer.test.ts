@@ -103,10 +103,16 @@ describe("readout", () => {
   })
 
   it("announces only the phase changes that matter", () => {
-    expect(phaseAnnouncement("under", 35 * MIN)).toBe("")
-    expect(phaseAnnouncement("near", 35 * MIN)).toBe("Sermon timer: 5 minutes left")
-    expect(phaseAnnouncement("near", 5 * MIN)).toBe("Sermon timer: 1 minute left")
-    expect(phaseAnnouncement("near", 2 * MIN)).toBe("Sermon timer: under a minute left")
-    expect(phaseAnnouncement("over", 35 * MIN)).toBe("Sermon timer: past the target")
+    expect(phaseAnnouncement("under", 35 * MIN, 10 * MIN)).toBe("")
+    expect(phaseAnnouncement("near", 35 * MIN, 30 * MIN)).toBe("Sermon timer: 5 minutes left")
+    expect(phaseAnnouncement("near", 5 * MIN, 4 * MIN)).toBe("Sermon timer: 1 minute left")
+    expect(phaseAnnouncement("near", 2 * MIN, 2 * MIN - 24_000)).toBe(
+      "Sermon timer: 24 seconds left",
+    )
+    // The target moved from 45 to 35 at 33:10: say what the screen says.
+    expect(phaseAnnouncement("near", 35 * MIN, 33 * MIN + 10_000)).toBe(
+      "Sermon timer: 1 minute 50 seconds left",
+    )
+    expect(phaseAnnouncement("over", 35 * MIN, 36 * MIN)).toBe("Sermon timer: past the target")
   })
 })

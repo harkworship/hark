@@ -47,6 +47,12 @@ export interface Rect {
 
 export type Layout = Partial<Record<PieceId, Rect>>
 
+/** Same spot and size, or both off the desk. */
+export function sameRect(a: Rect | undefined, b: Rect | undefined): boolean {
+  if (!a || !b) return a === b
+  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
+}
+
 export interface Desk {
   id: string
   name: string
@@ -88,8 +94,8 @@ const TEMPLATES: Record<Template, Layout> = {
   // the summary sits under the screens and the schedule runs down the right.
   // Heard verses still come through the island and search through ⌘K.
   sermon: {
-    transcript: { x: 0, y: 0, w: 3, h: 8 },
-    timer: { x: 0, y: 8, w: 3, h: 4 },
+    transcript: { x: 0, y: 0, w: 3, h: 7 },
+    timer: { x: 0, y: 7, w: 3, h: 5 },
     preview: { x: 3, y: 0, w: 3, h: 5 },
     program: { x: 6, y: 0, w: 3, h: 5 },
     summary: { x: 3, y: 5, w: 6, h: 7 },
@@ -217,17 +223,32 @@ export function cleanLayout(raw: unknown): Layout {
   if (!raw || typeof raw !== "object") return out
   const src = raw as Record<string, unknown>
   for (const id of PIECES) {
-    const r = src[id] as Partial<Rect> | undefined
+    const r = src[id] as Record<keyof Rect, unknown> | undefined
     if (!r || typeof r !== "object") continue
-    const rect = { x: Number(r.x), y: Number(r.y), w: Number(r.w), h: Number(r.h) }
+    // Check the types before using them. Coercing a hand-made object can throw.
+    const { x, y, w, h } = r
+    if (typeof x !== "number" || typeof y !== "number") continue
+    if (typeof w !== "number" || typeof h !== "number") continue
+    const rect = { x, y, w, h }
     if (fits(out, id, rect)) out[id] = rect
   }
   return out
 }
 
-/** The ⌥ key for a desk at this position, or null past the ninth. */
+/** The desk key for a desk at this position, or null past the ninth. */
 export function shortcutFor(index: number): string | null {
-  return index >= 0 && index < 9 ? `⌥${index + 1}` : null
+  return index >= 0 && index < 9 ? altKey(`${index + 1}`) : null
+}
+
+/** A key held with Alt, written the way the keyboard labels it: ⌥1 on a Mac, Alt+1 elsewhere. */
+export function altKey(key: string): string {
+  return onMac() ? `⌥${key}` : `Alt+${key}`
+}
+
+function onMac(): boolean {
+  if (typeof navigator === "undefined") return false
+  const nav = navigator as Navigator & { userAgentData?: { platform?: string } }
+  return /mac/i.test(nav.userAgentData?.platform || nav.platform || "")
 }
 
 function clamp(n: number, lo: number, hi: number): number {

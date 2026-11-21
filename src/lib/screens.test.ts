@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { followState } from "./screens"
+import { followState, isOwnName } from "./screens"
 
 const order: string[] = []
 let fire: (payload: string) => void = () => {}
@@ -35,7 +35,7 @@ describe("followState", () => {
 
     answer("snapshot")
     await settle()
-    expect(apply).toHaveBeenCalledWith("snapshot")
+    expect(apply).toHaveBeenCalledWith("snapshot", false)
   })
 
   it("ignores a snapshot that lands after a newer change", async () => {
@@ -46,7 +46,7 @@ describe("followState", () => {
     fire("newer")
     answer("older")
     await settle()
-    expect(apply.mock.calls).toEqual([["newer"]])
+    expect(apply.mock.calls).toEqual([["newer", true]])
   })
 
   it("applies nothing once disposed", async () => {
@@ -58,5 +58,54 @@ describe("followState", () => {
     await settle()
     expect(apply).not.toHaveBeenCalled()
     expect(order).toContain("unlisten")
+  })
+})
+
+describe("isOwnName", () => {
+  // The same table as the backend's, in live_output.rs.
+  const SLOT_NAMES = [
+    "HDMI-1",
+    "HDMI-A-0",
+    "DP-2",
+    "DP-1-1",
+    "DP-1.2",
+    "eDP-1",
+    "eDP1",
+    "DVI-I-1",
+    "VGA-1",
+    "LVDS1",
+    "DisplayPort-0",
+    "Virtual-1",
+    "XWAYLAND0",
+    "USB-C-0",
+    "Composite-1",
+    "SVIDEO-1",
+    "HEADLESS-1",
+    "DUMMY0",
+    "Unknown-1",
+    "None-1",
+    "default",
+    "screen",
+  ]
+  const OWN_NAMES = [
+    "Epson Projector",
+    "DELL U2415",
+    "LG HDR 4K",
+    "Built-in Retina Display",
+    "Monitor #41001",
+    "S24F350",
+    "0x08e2",
+    "HDMI",
+    "DP-",
+    "DP-1.",
+    "TV One",
+  ]
+
+  it.each(SLOT_NAMES)("doesn't count the X11 output name %s as the display's own", (name) => {
+    expect(isOwnName(name)).toBe(false)
+  })
+
+  it.each(OWN_NAMES)("counts %s as the display's own name", (name) => {
+    expect(isOwnName(name)).toBe(true)
   })
 })

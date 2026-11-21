@@ -19,6 +19,8 @@ import {
   UploadIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
+import { DialogNotices, FLOATING_NOTICES } from "@/components/shell/notices"
 import { flushPresentations, usePresentationStore } from "@/stores/presentation-store"
 import { saveBeforeLeaving } from "@/lib/save-on-close"
 import { HintRow, StudioRail, StudioTopBar, type RailTab } from "../shell"
@@ -426,6 +428,8 @@ export function SlidesStudio() {
           onKeyDown={onStudioKey}
         >
           <DialogPrimitive.Title className="sr-only">Slides studio</DialogPrimitive.Title>
+          {/* The Studio's top bar is 72px, so the notices sit 8px below it. */}
+          <DialogNotices className={cn(FLOATING_NOTICES, "top-20 max-h-[calc(100%-88px)]")} />
           <StudioTopBar
             name={title}
             onRename={(name) => ps().setTitle(name)}

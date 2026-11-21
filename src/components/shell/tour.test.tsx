@@ -3,15 +3,21 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
+const { invoke } = vi.hoisted(() => ({
+  invoke: vi.fn<(cmd: string) => Promise<unknown>>(() => Promise.resolve(null)),
+}))
+vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
 }))
 
 import { island } from "@/engine/island"
+import { startKeymap } from "@/engine/keymap"
+import { startOutputEvents } from "@/engine/outputs"
 import { placeCard, tour, TOUR_STEPS, useTour } from "@/lib/tour"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useOutputStore } from "@/stores/output-store"
 import type { VerseRenderData } from "@/types"
 import { Tour } from "./tour"
 
@@ -52,7 +58,9 @@ const offAir = {
 
 beforeEach(() => {
   island.reset()
+  invoke.mockImplementation(() => Promise.resolve(null))
   useBroadcastStore.setState(offAir)
+  useOutputStore.setState({ outputOpen: false, retainedOnAir: false })
   desk = document.body.appendChild(document.createElement("div"))
   part('<header data-slot="top-bar"><button data-tour="settings">Settings</button></header>')
   part('<div data-slot="island"></div>')
@@ -213,6 +221,45 @@ describe("the tour", () => {
     expect(card()).toBeNull()
   })
 
+  it("won't start over a slide the room screen kept across a reload", async () => {
+    // This window reloaded, so Program here is empty, but the room screen is
+    // open and the backend still holds the slide it shows.
+    invoke.mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "live_output_is_open"
+          ? true
+          : cmd === "get_live_output"
+            ? { verse: null, slide: { id: "welcome" } }
+            : null,
+      ),
+    )
+    const stop = startOutputEvents()
+    try {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0))
+      })
+      expect(useOutputStore.getState()).toMatchObject({ outputOpen: true, retainedOnAir: true })
+      const { started } = startFrom("Settings")
+      expect(started).toBe(false)
+      expect(card()).toBeNull()
+    } finally {
+      stop()
+    }
+  })
+
+  it("starts once the room screen is closed, even if the backend kept a slide", () => {
+    useOutputStore.setState({ outputOpen: false, retainedOnAir: true })
+    expect(startFrom("Settings").started).toBe(true)
+  })
+
+  it("stops if the room screen turns out to show something midway", () => {
+    const { from } = startFrom("Settings")
+    key("ArrowRight")
+    act(() => useOutputStore.setState({ outputOpen: true, retainedOnAir: true }))
+    expect(card()).toBeNull()
+    expect(document.activeElement).toBe(from)
+  })
+
   it("stops if something goes on air midway", () => {
     const { from } = startFrom("Settings")
     key("ArrowRight")
@@ -222,13 +269,157 @@ describe("the tour", () => {
     expect(document.activeElement).toBe(from)
   })
 
-  it("steps aside while the island has something urgent, then carries on", () => {
-    startFrom("Settings")
+  it("ends when the island has a warning, and stays ended once it clears", () => {
+    // The operator goes to fix the mic or screen in a dialog. The tour must not
+    // come back over that dialog and pull focus from it.
+    const { from } = startFrom("Settings")
     key("ArrowRight")
-    act(() => island.setScreenLost({ screen: "live", name: "Projector", lastSent: null }))
+    act(() =>
+      island.setScreenLost([
+        { screen: "live", name: "Projector", onScreen: null, kept: false, why: "missing" },
+      ]),
+    )
     expect(card()).toBeNull()
+    expect(useTour.getState().steps).toBeNull()
+    expect(document.activeElement).toBe(from)
     act(() => island.setScreenLost(null))
+    expect(card()).toBeNull()
+
+    startFrom("Settings")
+    act(() => island.setProblem({ title: "Mic lost", detail: "Check the cable." }))
+    expect(useTour.getState().steps).toBeNull()
+  })
+
+  it("won't start while the island has a warning", () => {
+    act(() =>
+      island.setScreenLost([
+        { screen: "live", name: "Projector", onScreen: null, kept: false, why: "missing" },
+      ]),
+    )
+    const { started } = startFrom("Settings")
+    expect(started).toBe(false)
+    expect(card()).toBeNull()
+  })
+})
+
+describe("the tour and the operator keys", () => {
+  let stop: () => void
+  const next = verse("John 3:16")
+
+  beforeEach(() => {
+    useBroadcastStore.setState({ preview: next })
+    stop = startKeymap()
+  })
+
+  afterEach(() => stop())
+
+  it("keeps focus on the card when the veil is clicked", () => {
+    startFrom("Settings")
+    const veil = document.querySelector('[data-slot="tour"] > div')!
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true })
+    veil.dispatchEvent(down)
+    // The webview moves focus to the page on a mousedown it is let have.
+    expect(down.defaultPrevented).toBe(true)
+  })
+
+  it("runs the tour's keys and never Take, even with focus off the card", () => {
+    startFrom("Settings")
+    act(() => (document.activeElement as HTMLElement).blur())
+    expect(document.activeElement).toBe(document.body)
+    key("ArrowRight")
     expect(title()).toBe("The island")
+    key("Enter")
+    key(" ", { code: "Space" })
+    key("b", { code: "KeyB" })
+    expect(useBroadcastStore.getState().program).toBeNull()
+    key("Escape")
+    expect(useTour.getState().steps).toBeNull()
+  })
+
+  const settings = () => desk.querySelector<HTMLElement>('[data-tour="settings"]')!
+  const enterAndSpace = () => {
+    key("Enter")
+    key(" ", { code: "Space" })
+  }
+
+  it("never Takes on the next Enter or Space after Escape, started from Help", () => {
+    // Help closes Settings, then starts the tour with the Settings button to go back to.
+    act(() => void tour.start(settings()))
+    key("Escape")
+    expect(document.activeElement).toBe(settings())
+    enterAndSpace()
+    expect(useBroadcastStore.getState().program).toBeNull()
+  })
+
+  it("never Takes on the next Enter or Space after Escape, started from the setup card", () => {
+    // The setup card's button goes away once the tour is offered, so focus falls back to Settings.
+    part("<button>Take the tour</button>").focus()
+    act(() => void tour.start())
+    desk.lastElementChild!.remove()
+    key("Escape")
+    expect(document.activeElement).toBe(settings())
+    enterAndSpace()
+    expect(useBroadcastStore.getState().program).toBeNull()
+  })
+
+  it("never Takes after Done or Skip tour pressed from the keyboard", () => {
+    act(() => void tour.start(settings()))
+    // A button pressed with Enter or Space clicks with detail 0.
+    act(() =>
+      button("Skip tour")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })),
+    )
+    enterAndSpace()
+    expect(useBroadcastStore.getState().program).toBeNull()
+
+    act(() => void tour.start(settings()))
+    for (let i = 0; i < 6; i++) key("ArrowRight")
+    act(() => button("Done")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })))
+    expect(document.activeElement).toBe(settings())
+    enterAndSpace()
+    expect(useBroadcastStore.getState().program).toBeNull()
+  })
+
+  it("never Takes after an automatic end when the tour was driven by keyboard", () => {
+    // Started with a click, then stepped with the arrow keys.
+    act(() => void tour.start(settings()))
+    key("ArrowRight")
+    act(() => island.setProblem({ title: "Mic lost", detail: "Check the cable." }))
+    expect(useTour.getState().steps).toBeNull()
+    expect(document.activeElement).toBe(settings())
+    enterAndSpace()
+    expect(useBroadcastStore.getState().program).toBeNull()
+  })
+
+  it("never Takes after an automatic end when the tour was started by keyboard", () => {
+    act(() => void tour.start(settings(), true))
+    act(() =>
+      island.setScreenLost([
+        { screen: "live", name: "Projector", onScreen: null, kept: false, why: "missing" },
+      ]),
+    )
+    expect(useTour.getState().steps).toBeNull()
+    expect(document.activeElement).toBe(settings())
+    enterAndSpace()
+    expect(useBroadcastStore.getState().program).toBeNull()
+  })
+
+  it("follows the click rule after an automatic end of a tour run by mouse: Space Takes", () => {
+    act(() => void tour.start(settings()))
+    act(() => button("Next")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })))
+    act(() => island.setProblem({ title: "Mic lost", detail: "Check the cable." }))
+    expect(document.activeElement).toBe(settings())
+    key(" ", { code: "Space" })
+    expect(useBroadcastStore.getState().program).toEqual(next)
+  })
+
+  it("follows the click rule after Skip tour is clicked: Space Takes", () => {
+    act(() => void tour.start(settings()))
+    act(() =>
+      button("Skip tour")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })),
+    )
+    expect(document.activeElement).toBe(settings())
+    key(" ", { code: "Space" })
+    expect(useBroadcastStore.getState().program).toEqual(next)
   })
 })
 

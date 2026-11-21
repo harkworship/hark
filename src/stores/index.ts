@@ -7,6 +7,8 @@ export {
   scheduleActions,
   hydrateSchedule,
   programShows,
+  programHasSlide,
+  previewHasSlide,
   useLiveOnAir,
   gapStepsInItem,
 } from "./schedule-store"

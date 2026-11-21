@@ -5,6 +5,7 @@ import { usePresentationStore } from "@/stores/presentation-store"
 import { Button } from "@/components/ui/button"
 import { SaveIcon, TrashIcon, XIcon } from "lucide-react"
 import { Input } from "@/components/ui/input"
+import { DialogNotices, FLOATING_NOTICES } from "@/components/shell/notices"
 import { ThemeLibrary } from "@/components/broadcast/theme-library"
 import { DesignCanvas } from "@/components/broadcast/design-canvas"
 import { PropertiesPanel } from "@/components/broadcast/properties-panel"
@@ -18,7 +19,12 @@ const TABS = [
   { id: "presentation", label: "Presentation" },
 ] as const
 
-export function ThemeDesigner() {
+export function ThemeDesigner({
+  onCloseAutoFocus,
+}: {
+  /** Where focus goes when the designer closes, if not where it was when it opened. */
+  onCloseAutoFocus?: (e: Event) => void
+}) {
   const isDesignerOpen = useBroadcastStore((s) => s.isDesignerOpen)
   const draftTheme = useBroadcastStore((s) => s.draftTheme)
   const themes = useBroadcastStore((s) => s.themes)
@@ -58,8 +64,10 @@ export function ThemeDesigner() {
         <DialogPrimitive.Content
           className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-background text-foreground outline-none"
           aria-describedby={undefined}
+          onCloseAutoFocus={onCloseAutoFocus}
         >
           <DialogPrimitive.Title className="sr-only">Theme Designer</DialogPrimitive.Title>
+          <DialogNotices className={FLOATING_NOTICES} />
 
           <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-card px-4">
             <span className="text-xl font-semibold text-foreground">Theme Designer</span>
@@ -68,11 +76,12 @@ export function ThemeDesigner() {
               {TABS.map((t) => (
                 <button
                   key={t.id}
+                  aria-pressed={designerTab === t.id}
                   onClick={() => useBroadcastStore.getState().setDesignerTab(t.id)}
                   className={cn(
                     "rounded px-3 py-1 text-sm font-medium transition-colors",
                     designerTab === t.id
-                      ? "bg-primary text-primary-foreground"
+                      ? "bg-sel text-sel-text"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >

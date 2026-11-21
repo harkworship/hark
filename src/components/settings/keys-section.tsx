@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react"
+import { useId, useRef, useState, type ReactNode, type RefObject } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { CheckIcon, EyeIcon, EyeOffIcon, LoaderCircleIcon, TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/select"
 import { keyTail, serviceKeys, useServiceKeys, type KeyService } from "@/lib/service-keys"
 import { cn } from "@/lib/utils"
+import { keepFocus } from "@/engine/keymap"
 import { useSettingsStore } from "@/stores/settings-store"
 import { Card, CardHead, FieldLabel, SectionHead } from "./parts"
 
@@ -20,6 +21,9 @@ const MODELS: [string, string][] = [
   ["anthropic/claude-sonnet-4.5", "Careful · Claude Sonnet 4.5"],
   ["openai/gpt-5-mini", "Quick · GPT-5 mini"],
 ]
+
+/** Stable, so the button is focused once when it appears and not on every render. */
+const focus = (el: HTMLElement | null) => el?.focus()
 
 const NAME: Record<KeyService, string> = { deepgram: "Deepgram", openrouter: "OpenRouter" }
 
@@ -89,16 +93,22 @@ export function KeyField({ service, quiet = false }: { service: KeyService; quie
   const { status, draft } = useServiceKeys((s) => s[service])
   const entering = status !== "idle" || saved === null
   const checking = status === "checking"
-  const id = `${service}-key`
+  // Setup and Settings can both show a field for the same service, so the
+  // ids are made per field.
+  const id = useId()
+  const input = useRef<HTMLInputElement>(null)
   const label = saved && entering ? `New ${NAME[service]} key` : `${NAME[service]} key`
 
   const [shown, setShown] = useState(false)
   // Accepting, cancelling or removing a key hides it again.
   const mode = entering ? "new" : saved
   const [shownFor, setShownFor] = useState(mode)
+  // Remove key asks once more before the saved key goes.
+  const [removing, setRemoving] = useState(false)
   if (shownFor !== mode) {
     setShownFor(mode)
     setShown(false)
+    setRemoving(false)
   }
 
   // Each paste from the clipboard gets a number, so only the latest one counts.
@@ -111,11 +121,17 @@ export function KeyField({ service, quiet = false }: { service: KeyService; quie
     // Keep current key, typing or another paste while the clipboard was read wins.
     if (paste !== lastPaste.current || useServiceKeys.getState()[service] !== before) return
     serviceKeys.edit(service, text)
-    document.getElementById(id)?.focus()
+    input.current?.focus()
     if (text) void serviceKeys.check(service, text)
   }
 
   const check = () => void serviceKeys.check(service)
+  // Replace, Remove and Check key go away once pressed, so focus moves to the
+  // key field that stays. Without this it drops to the page, where the next
+  // Space is Take.
+  const toField = () => {
+    if (input.current) keepFocus(input.current)
+  }
   const value = entering ? draft : (saved ?? "")
 
   return (
@@ -123,6 +139,7 @@ export function KeyField({ service, quiet = false }: { service: KeyService; quie
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <div className="flex items-center gap-2">
         <Input
+          ref={input}
           id={id}
           data-key-service={service}
           // A new key is a password field. The saved key shows as dots and its
@@ -159,12 +176,36 @@ export function KeyField({ service, quiet = false }: { service: KeyService; quie
             {shown ? <EyeOffIcon /> : <EyeIcon />}
           </Button>
         )}
-        {!entering ? (
+        {!entering && removing ? (
           <>
-            <Button variant="outline" onClick={() => serviceKeys.edit(service)}>
+            <span className="text-[13px] font-medium text-text">Remove this key?</span>
+            <Button
+              variant="outline"
+              className="text-warning"
+              onClick={() => {
+                toField()
+                serviceKeys.remove(service)
+              }}
+            >
+              Remove
+            </Button>
+            {/* Where Remove key was, so a double click keeps the key. */}
+            <Button variant="outline" ref={focus} onClick={() => setRemoving(false)}>
+              Keep key
+            </Button>
+          </>
+        ) : !entering ? (
+          <>
+            <Button
+              variant="outline"
+              onClick={() => {
+                toField()
+                serviceKeys.edit(service)
+              }}
+            >
               Replace key
             </Button>
-            <Button variant="outline" onClick={() => serviceKeys.remove(service)}>
+            <Button variant="outline" onClick={() => setRemoving(true)}>
               Remove key
             </Button>
           </>
@@ -174,18 +215,29 @@ export function KeyField({ service, quiet = false }: { service: KeyService; quie
           <Button
             variant={quiet ? "secondary" : "default"}
             disabled={checking || !draft.trim()}
-            onClick={check}
+            onClick={() => {
+              toField()
+              check()
+            }}
           >
             Check key
           </Button>
         )}
       </div>
-      <KeyStatusLine service={service} id={`${id}-status`} />
+      <KeyStatusLine service={service} id={`${id}-status`} field={input} />
     </div>
   )
 }
 
-function KeyStatusLine({ service, id }: { service: KeyService; id: string }) {
+function KeyStatusLine({
+  service,
+  id,
+  field,
+}: {
+  service: KeyService
+  id: string
+  field: RefObject<HTMLInputElement | null>
+}) {
   const saved = useSaved(service)
   const status = useServiceKeys((s) => s[service].status)
   const current = saved ? `Current key ••••${keyTail(saved)}` : null
@@ -236,7 +288,15 @@ function KeyStatusLine({ service, id }: { service: KeyService; id: string }) {
         {line}
       </p>
       {saved && status !== "idle" && status !== "checking" && (
-        <Button variant="outline" size="sm" onClick={() => serviceKeys.cancel(service)}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            // This button goes too. Focus moves to the key field.
+            if (field.current) keepFocus(field.current)
+            serviceKeys.cancel(service)
+          }}
+        >
           Keep current key
         </Button>
       )}

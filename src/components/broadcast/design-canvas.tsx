@@ -540,7 +540,7 @@ export function DesignCanvas() {
           title="Toggle grid"
           className={cn(
             "gap-1.5 text-[0.625rem]",
-            showGrid ? "text-glacier-400" : "text-muted-foreground",
+            showGrid ? "text-action" : "text-muted-foreground",
           )}
         >
           <Grid3X3Icon className="size-3" />

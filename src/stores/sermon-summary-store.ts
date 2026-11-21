@@ -1,5 +1,21 @@
 import { create } from "zustand"
 
+/**
+ * The transcript segments that make up the current sermon: from its first,
+ * leaving out the ranges heard while Sermon was off.
+ */
+export function sermonPart<T>(
+  segments: readonly T[],
+  first: number,
+  skipped: readonly (readonly [number, number])[],
+): T[] {
+  const part: T[] = []
+  for (let i = first; i < segments.length; i++) {
+    if (!skipped.some(([from, to]) => i >= from && i < to)) part.push(segments[i])
+  }
+  return part
+}
+
 /** Lifecycle of the rolling sermon summary. */
 export type SummaryStatus = "idle" | "updating" | "error"
 
@@ -11,8 +27,10 @@ interface SermonSummaryState {
   summaryText: string
   /** The same summary split into paragraphs, the points. One slide each on Present. */
   paragraphs: string[]
-  /** Which points hold the operator's own wording. Lines up with `paragraphs`. */
-  mine: boolean[]
+  /** Which points hold the operator's own wording, null for Hark's. Lines up with `paragraphs`. */
+  mine: (Mine | null)[]
+  /** Points the operator dropped this session, so a rewrite leaves them out. */
+  dropped: string[]
   /**
    * Each point's id, lined up with `paragraphs`. It stays with the point
    * through edits, drops and rewrites, so its slide keeps its id when the
@@ -24,6 +42,8 @@ interface SermonSummaryState {
   /** Final-transcript word count at the last successful refresh. */
   wordCountAtLastRun: number
   errorMessage: string | null
+  /** Epoch ms of the last failed rewrite, null since a success or a new sermon. */
+  failedAt: number | null
   /**
    * Stable deck id for "Present". Generated once per app session, so
    * re-presenting updates the same schedule item instead of adding another.
@@ -33,12 +53,29 @@ interface SermonSummaryState {
   generation: number
   /** Bumped by every edit the operator makes, so a reply asked for before it does not undo it. */
   revision: number
+  /** The first transcript segment of this sermon. The ones before it belong to an earlier one. */
+  firstSegment: number
+  /**
+   * Segment ranges, from and to (not included), heard while Sermon was off
+   * between a stop and the same sermon carrying on. They are not part of it.
+   */
+  skipped: readonly (readonly [number, number])[]
+  /**
+   * Words heard by this sermon's stop, until it carries on or a new one
+   * starts. The piece counts these, not words heard since, such as late words
+   * from a mic stop or the announcements after Sermon off, as its rewrites
+   * take in only these. Null while the sermon is open.
+   */
+  wordsAtStop: number | null
 
   setEnabled: (enabled: boolean) => void
   setStatus: (status: SummaryStatus) => void
   applyResult: (text: string, paragraphs: string[], wordCount: number, now: number) => void
-  setError: (message: string) => void
-  reset: () => void
+  setError: (message: string, now?: number) => void
+  /** Start a new sermon, whose transcript begins at segment `firstSegment`. */
+  reset: (firstSegment?: number) => void
+  /** Leave segments `from` up to `to` out of this sermon. */
+  skip: (from: number, to: number) => void
   /**
    * Replace point `index`, if it still reads `was`. A rewrite that landed
    * while the operator was typing moves the points, so this refuses and
@@ -56,10 +93,17 @@ interface SermonSummaryState {
   restorePoints: (before: Points, after: string[]) => boolean
 }
 
-/** The points, which of them are the operator's, and their ids, as one snapshot. */
+/** A point in the operator's wording. */
+export interface Mine {
+  /** Hark's wording this point took the place of, or null for a point they added. */
+  replaced: string | null
+}
+
+/** The points, which of them are the operator's, what they dropped and their ids, as one snapshot. */
 export interface Points {
   paragraphs: string[]
-  mine: boolean[]
+  mine: (Mine | null)[]
+  dropped: string[]
   ids: string[]
 }
 
@@ -70,20 +114,112 @@ function joined(paragraphs: string[]): string {
   return paragraphs.join("\n\n")
 }
 
+/** The words of a point, lower case. */
+function wordsOf(text: string): string[] {
+  return (
+    text
+      .toLowerCase()
+      .replace(/\u2019/g, "'")
+      .match(/[\p{L}\p{N}']+/gu) ?? []
+  )
+}
+
+/** The words of a point that carry its meaning. */
+function words(text: string): Set<string> {
+  const all = wordsOf(text)
+  const long = all.filter((w) => w.length > 3)
+  return new Set(long.length > 0 ? long : all)
+}
+
+/** How much of two points' longer words they share, 0 to 1. */
+function likeness(a: string, b: string): number {
+  const x = words(a)
+  const y = words(b)
+  if (x.size === 0 || y.size === 0) return 0
+  let shared = 0
+  for (const w of x) if (y.has(w)) shared++
+  return (2 * shared) / (x.size + y.size)
+}
+
 /**
- * Lay a rewrite over the points, keeping the operator's wording. A point they
- * edited keeps its place and its id. If the rewrite came back shorter, their
- * points go on the end, so their words are never lost.
+ * The point that is `text`, or failing that the one most like it: most of
+ * their longer words shared. Its index, or -1 if none is. Two points about
+ * different people can share most of their words, so this only finds where
+ * a point went. Nothing is replaced or dropped on a likeness alone.
+ */
+export function closestPoint(text: string, paragraphs: string[]): number {
+  const exact = paragraphs.indexOf(text)
+  if (exact >= 0) return exact
+  let at = -1
+  let best = 0.6
+  paragraphs.forEach((p, i) => {
+    const l = likeness(text, p)
+    if (l >= best) {
+      at = i
+      best = l
+    }
+  })
+  return at
+}
+
+/** The same words in the same order. Case, punctuation and spacing do not count. */
+function sameWording(a: string, b: string): boolean {
+  const x = wordsOf(a).join(" ")
+  return x !== "" && x === wordsOf(b).join(" ")
+}
+
+/**
+ * Lay a rewrite over the points, keeping the operator's wording. The model is
+ * asked to keep their points word for word and leave out the ones they
+ * dropped, so a point in the rewrite with the wording of one of theirs, or
+ * the wording they replaced, takes their wording. Points they dropped stay
+ * out. A point only worded like one of theirs stays as the model wrote it,
+ * since it may be a different point. Their points the rewrite left out go
+ * back at their old place, in front of whatever is there now, so their words
+ * are never lost and no new point is overwritten.
  *
- * A rewritten point keeps the id of the old point with the same words, so a
- * point that only moved keeps its slide. Words that are new, or that more than
- * one point shares, take a new id. An id never passes to different words, so a
- * point on air never changes under the room.
+ * Their points keep their ids. A point of Hark's keeps the id of the old
+ * point of Hark's with the same words, so a point that only moved keeps its
+ * slide. Words that are new, or that more than one point shares, take a new
+ * id. An id never passes to different words, so a point on air never changes
+ * under the room.
  */
 export function keepMine(rewrite: string[], old: Points): Points {
-  const paragraphs = rewrite.map((p, i) => (old.mine[i] ? old.paragraphs[i]! : p))
-  const mine = rewrite.map((_, i) => old.mine[i] === true)
-  const tally = (texts: string[], skip: boolean[]) => {
+  const theirs = old.paragraphs.flatMap((text, at) => {
+    const mark = old.mine[at]
+    return mark ? [{ text, mark, at, id: old.ids[at]! }] : []
+  })
+  const isTheirs = (p: string, t: (typeof theirs)[number]) =>
+    sameWording(p, t.text) || (t.mark.replaced !== null && sameWording(p, t.mark.replaced))
+  const placed = new Set<(typeof theirs)[number]>()
+  const paragraphs: string[] = []
+  const mine: (Mine | null)[] = []
+  const ids: (string | null)[] = []
+  for (const p of rewrite) {
+    const own = theirs.find((t) => !placed.has(t) && isTheirs(p, t))
+    if (own) {
+      placed.add(own)
+      paragraphs.push(own.text)
+      mine.push(own.mark)
+      ids.push(own.id)
+    } else if (
+      // A second copy of their point, or of the wording it replaced, stays out.
+      !theirs.some((t) => isTheirs(p, t)) &&
+      !old.dropped.some((d) => sameWording(p, d))
+    ) {
+      paragraphs.push(p)
+      mine.push(null)
+      ids.push(null)
+    }
+  }
+  for (const t of theirs) {
+    if (placed.has(t)) continue
+    const at = Math.min(t.at, paragraphs.length)
+    paragraphs.splice(at, 0, t.text)
+    mine.splice(at, 0, t.mark)
+    ids.splice(at, 0, t.id)
+  }
+  const tally = (texts: string[], skip: (Mine | null)[]) => {
     const n = new Map<string, number>()
     texts.forEach((t, i) => skip[i] || n.set(t.trim(), (n.get(t.trim()) ?? 0) + 1))
     return n
@@ -92,18 +228,17 @@ export function keepMine(rewrite: string[], old: Points): Points {
   const after = tally(paragraphs, mine)
   const idOf = new Map<string, string>()
   old.paragraphs.forEach((t, i) => old.mine[i] || idOf.set(t.trim(), old.ids[i]!))
-  const ids = paragraphs.map((p, i) => {
-    if (mine[i]) return old.ids[i]!
-    const t = p.trim()
+  const placedIds = ids.map((id, i) => {
+    if (id !== null) return id
+    const t = paragraphs[i]!.trim()
     return before.get(t) === 1 && after.get(t) === 1 ? idOf.get(t)! : newId()
   })
-  for (let i = rewrite.length; i < old.paragraphs.length; i++) {
-    if (!old.mine[i]) continue
-    paragraphs.push(old.paragraphs[i]!)
-    mine.push(true)
-    ids.push(old.ids[i]!)
-  }
-  return { paragraphs, mine, ids }
+  return { paragraphs, mine, dropped: old.dropped, ids: placedIds }
+}
+
+/** What the model is told to keep word for word, and to leave out. */
+export function guidance(s: Points): { keep: string[]; leaveOut: string[] } {
+  return { keep: s.paragraphs.filter((_, i) => s.mine[i]), leaveOut: s.dropped }
 }
 
 const initialPresentationId = crypto.randomUUID()
@@ -114,72 +249,101 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
   summaryText: "",
   paragraphs: [],
   mine: [],
+  dropped: [],
   ids: [],
   lastUpdatedAt: null,
   wordCountAtLastRun: 0,
   errorMessage: null,
+  failedAt: null,
   presentationId: initialPresentationId,
   generation: 0,
   revision: 0,
+  firstSegment: 0,
+  skipped: [],
+  wordsAtStop: null,
 
   setEnabled: (enabled) => set({ enabled }),
   setStatus: (status) => set({ status }),
   applyResult: (text, rewrite, wordCountAtLastRun, lastUpdatedAt) => {
-    const points = keepMine(rewrite, get())
+    const old = get()
+    const points = keepMine(rewrite, old)
+    const asWritten =
+      points.paragraphs.length === rewrite.length &&
+      points.paragraphs.every((p, i) => p === rewrite[i])
+    // A rewrite that changes nothing keeps the points as they are, so an
+    // Undo waiting on them still works.
+    const same =
+      points.paragraphs.length === old.paragraphs.length &&
+      points.paragraphs.every((p, i) => p === old.paragraphs[i] && points.mine[i] === old.mine[i])
     set({
-      ...points,
-      summaryText: points.mine.includes(true) ? joined(points.paragraphs) : text,
+      ...(same ? {} : points),
+      summaryText: asWritten ? text : joined(points.paragraphs),
       wordCountAtLastRun,
       lastUpdatedAt,
       status: "idle",
       errorMessage: null,
+      failedAt: null,
     })
   },
-  setError: (errorMessage) => set({ status: "error", errorMessage }),
-  reset: () =>
+  setError: (errorMessage, failedAt = Date.now()) =>
+    set({ status: "error", errorMessage, failedAt }),
+  reset: (firstSegment = 0) =>
     set((state) => ({
+      firstSegment,
+      skipped: [],
+      wordsAtStop: null,
       status: "idle",
       summaryText: "",
       paragraphs: [],
       mine: [],
+      dropped: [],
       ids: [],
       lastUpdatedAt: null,
       wordCountAtLastRun: 0,
       errorMessage: null,
+      failedAt: null,
       // Preserve enabled and presentationId
       enabled: state.enabled,
       presentationId: state.presentationId,
       generation: state.generation + 1,
     })),
+  skip: (from, to) => {
+    if (to > from) set((state) => ({ skipped: [...state.skipped, [from, to] as const] }))
+  },
   editPoint: (index, was, text) => {
-    const { paragraphs, mine, ids } = get()
+    const { paragraphs, mine, dropped, ids } = get()
     const next = text.trim()
     if (paragraphs[index] !== was || !next) return false
     if (next === was) return true
     commit(set, {
       paragraphs: paragraphs.map((p, i) => (i === index ? next : p)),
-      mine: mine.map((m, i) => i === index || m),
+      mine: mine.map((m, i) => (i === index ? (m ?? { replaced: was }) : m)),
+      dropped,
       ids,
     })
     return true
   },
   addPoint: (text) => {
-    const { paragraphs, mine, ids } = get()
+    const { paragraphs, mine, dropped, ids } = get()
     const next = text.trim()
     if (!next) return false
     commit(set, {
       paragraphs: [...paragraphs, next],
-      mine: [...mine, true],
+      mine: [...mine, { replaced: null }],
+      dropped,
       ids: [...ids, newId()],
     })
     return true
   },
   dropPoint: (index, was) => {
-    const { paragraphs, mine, ids } = get()
+    const { paragraphs, mine, dropped, ids } = get()
     if (paragraphs[index] !== was) return false
+    // Hark's wording under an edited point stays out too.
+    const replaced = mine[index]?.replaced
     commit(set, {
       paragraphs: paragraphs.filter((_, i) => i !== index),
       mine: mine.filter((_, i) => i !== index),
+      dropped: replaced ? [...dropped, was, replaced] : [...dropped, was],
       ids: ids.filter((_, i) => i !== index),
     })
     return true
@@ -206,14 +370,17 @@ export const REFRESH_MIN_INTERVAL_MS = 60_000
  * Should the rolling loop call the summarizer now? It is pure so the cadence
  * rules can be unit tested. At most one call is in flight, there must be enough
  * new material, and enough time must have passed since the last run. The first
- * run skips the clock and only the word count decides.
+ * run skips the clock and only the word count decides. After a failure it
+ * waits as long again before it tries by itself, so a bad key or no network
+ * is not retried on every poll. Try again does not wait.
  */
 export function shouldRefresh(
-  s: Pick<SermonSummaryState, "status" | "lastUpdatedAt" | "wordCountAtLastRun">,
+  s: Pick<SermonSummaryState, "status" | "lastUpdatedAt" | "wordCountAtLastRun" | "failedAt">,
   now: number,
   finalWordCount: number,
 ): boolean {
   if (s.status === "updating") return false
+  if (s.failedAt !== null && now - s.failedAt < REFRESH_MIN_INTERVAL_MS) return false
   if (finalWordCount - s.wordCountAtLastRun < REFRESH_MIN_NEW_WORDS) return false
   if (s.lastUpdatedAt !== null && now - s.lastUpdatedAt < REFRESH_MIN_INTERVAL_MS) return false
   return true

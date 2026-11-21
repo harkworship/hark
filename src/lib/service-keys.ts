@@ -27,11 +27,16 @@ interface Entry {
   status: KeyStatus
   /** The new key being entered or checked. The saved key stays in use until it passes. */
   draft: string
+  /** The check in flight, so an answer to an older check of the same key is ignored. */
+  request: number
 }
 
 type KeysState = Record<KeyService, Entry>
 
-const IDLE: Entry = { status: "idle", draft: "" }
+const IDLE: Entry = { status: "idle", draft: "", request: 0 }
+
+/** Numbers each check. */
+let checks = 0
 
 export const useServiceKeys = create<KeysState>(() => ({ deepgram: IDLE, openrouter: IDLE }))
 
@@ -73,7 +78,8 @@ export const serviceKeys = {
   async check(service: KeyService, raw?: string): Promise<KeyStatus> {
     const key = (raw ?? useServiceKeys.getState()[service].draft).trim()
     if (!key) return useServiceKeys.getState()[service].status
-    put(service, { status: "checking", draft: key })
+    const request = ++checks
+    put(service, { status: "checking", draft: key, request })
     let verdict: KeyCheck
     try {
       verdict = await invoke<KeyCheck>("check_service_key", {
@@ -83,9 +89,9 @@ export const serviceKeys = {
     } catch {
       verdict = "unreachable"
     }
-    // Typing or cancelling during the check wins over its answer.
+    // Typing, cancelling or checking again during the check wins over its answer.
     const now = useServiceKeys.getState()[service]
-    if (now.status !== "checking" || now.draft !== key) return now.status
+    if (now.status !== "checking" || now.request !== request) return now.status
     if (verdict === "ok") {
       save(service, key)
       put(service, IDLE)
@@ -93,6 +99,16 @@ export const serviceKeys = {
     }
     put(service, { status: verdict })
     return verdict
+  },
+
+  /**
+   * Drop every new key that isn't being checked, as Settings closes. A key
+   * already out for checking is still saved if its service accepts it.
+   */
+  cancelDrafts(): void {
+    for (const service of ["deepgram", "openrouter"] as const) {
+      if (useServiceKeys.getState()[service].status !== "checking") put(service, IDLE)
+    }
   },
 
   /** Forget the saved key. */

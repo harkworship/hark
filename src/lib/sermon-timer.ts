@@ -6,13 +6,22 @@ import { elapsed as clockText } from "@/engine/island"
  */
 
 export interface SermonClock {
-  /** When the clock last started running, in ms since the epoch. Null while stopped. */
+  /**
+   * When the clock last started running, in ms on a clock that only moves
+   * forward (performance.now), not the time of day. Null while stopped.
+   */
   startedAt: number | null
   /** Time counted before the last pause. */
   banked: number
 }
 
 export const STOPPED: SermonClock = { startedAt: null, banked: 0 }
+
+/**
+ * Sermon back on, or listening again, within this long of stopping is the
+ * same sermon: the count resumes and the summary carries on.
+ */
+export const RESUME_WITHIN_MS = 10 * 60_000
 
 /** Where the sermon stands against its target. */
 export type Phase = "under" | "near" | "over"
@@ -81,14 +90,23 @@ export function standingText(elapsed: number, targetMs: number): string {
   return `${clockText(Math.ceil((targetMs - elapsed) / 1000) * 1000)} left`
 }
 
-/** What a screen reader hears when the phase changes. Silent while under. */
-export function phaseAnnouncement(phase: Phase, targetMs: number): string {
-  if (phase === "near") {
-    const minutes = Math.round(nearWindow(targetMs) / 60_000)
-    return minutes >= 1
-      ? `Sermon timer: ${minutes} ${minutes === 1 ? "minute" : "minutes"} left`
-      : "Sermon timer: under a minute left"
-  }
+/** "1 minute 50 seconds", as a screen reader should say a time. */
+function spoken(ms: number): string {
+  const total = Math.ceil(ms / 1000)
+  const m = Math.floor(total / 60)
+  const sec = total % 60
+  const part = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`
+  if (m === 0) return part(sec, "second")
+  return sec === 0 ? part(m, "minute") : `${part(m, "minute")} ${part(sec, "second")}`
+}
+
+/**
+ * What a screen reader hears when the phase changes. Silent while under. The
+ * time left comes from the clock, matching the line on screen, since a target
+ * change can move the phase part way through the warning.
+ */
+export function phaseAnnouncement(phase: Phase, targetMs: number, elapsed: number): string {
+  if (phase === "near") return `Sermon timer: ${spoken(targetMs - elapsed)} left`
   if (phase === "over") return "Sermon timer: past the target"
   return ""
 }

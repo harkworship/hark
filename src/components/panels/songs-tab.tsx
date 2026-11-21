@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback, useMemo } from "react"
+import { useState, useCallback, useMemo, useRef } from "react"
 import { ArrowLeftIcon, MusicIcon, SearchIcon, ListPlusIcon, FolderInputIcon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { Input } from "@/components/ui/input"
@@ -14,11 +14,19 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { visibleHymnals } from "@/lib/hymnal-visibility"
-import { useSongs } from "@/hooks/use-songs"
+import { songActions, useSongs } from "@/hooks/use-songs"
 import { useSongStore } from "@/stores/song-store"
-import { useScheduleStore, scheduleActions, useLiveOnAir } from "@/stores"
+import {
+  useBroadcastStore,
+  useScheduleStore,
+  scheduleActions,
+  useLiveOnAir,
+  previewHasSlide,
+} from "@/stores"
+import { slidesForItem } from "@/lib/schedule-slides"
 import { ManageHymnalsDialog } from "@/components/panels/manage-hymnals-dialog"
 import { pairSections } from "@/lib/hymn-pairing"
+import { keepFocus, pickFocus } from "@/engine/keymap"
 
 /** Select value for "All hymnals". Radix Select doesn't allow an empty string. */
 const ALL_HYMNALS = "__all"
@@ -26,31 +34,58 @@ const ALL_HYMNALS = "__all"
 /**
  * Hymn library tab. Search by number or title, open a hymn, then click a stanza
  * to send it to the live output. It owns its search input and list, so the
- * search panel only has to mount it.
+ * search panel only has to mount it. The engine loads the hymnals and the
+ * first list (src/engine/songs.ts), and opening the tab browses again, so
+ * coming back to the desk keeps what was typed and what it found.
  */
 export function SongsTab() {
-  const { results, selectedSong, activeSectionIndex, loadHymnals, search, loadSong, present } =
-    useSongs()
+  const { results, selectedSong, activeSectionIndex, search, loadSong, present } = useSongs()
   const hymnals = useSongStore((s) => s.hymnals)
   const selectedHymnal = useSongStore((s) => s.selectedHymnal)
   const familySibling = useSongStore((s) => s.familySibling)
   const displayMode = useSongStore((s) => s.displayMode)
   const [query, setQuery] = useState("")
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const searchField = useRef<HTMLInputElement>(null)
+  const [hymnalPick] = useState(pickFocus)
   const [manageOpen, setManageOpen] = useState(false)
+  // The list is empty until the first browse answers, which says nothing
+  // about the library yet.
+  const browsed = useSongStore((s) => s.listed)
   // Clicking a stanza only cues it. It turns red once Program shows it and
-  // stops being red when the screen is blacked or cleared.
+  // stops being red when the screen is blacked or cleared. Program keeps the
+  // language it was taken in, so switching language here without a Take
+  // leaves the stanza shown in another language off air.
   const liveItem = useScheduleStore((s) => s.liveItem)
   const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
   const onAir = useLiveOnAir()
+  const shownMode = familySibling ? displayMode : "primary"
   const liveSectionIndex =
     onAir &&
     liveItem?.kind === "song" &&
     selectedSong &&
     liveItem.songId === selectedSong.id &&
-    (liveItem.hymnalSlug ?? "sda") === selectedSong.hymnalSlug
+    (liveItem.hymnalSlug ?? "sda") === selectedSong.hymnalSlug &&
+    (liveItem.displayMode ?? "primary") === shownMode
       ? liveSlideIndex
       : -1
+
+  // "In preview" follows the Preview frame, so Clear preview takes it off.
+  const cuedItem = useScheduleStore((s) => s.cuedItem)
+  const cuedIndex = useScheduleStore((s) => s.cuedIndex)
+  const cuedSlide = useMemo(
+    () =>
+      cuedItem?.kind === "song" &&
+      selectedSong &&
+      cuedItem.songId === selectedSong.id &&
+      (cuedItem.hymnalSlug ?? "sda") === selectedSong.hymnalSlug &&
+      (cuedItem.displayMode ?? "primary") === shownMode
+        ? slidesForItem(cuedItem)[cuedIndex]
+        : undefined,
+    [cuedItem, cuedIndex, selectedSong, shownMode],
+  )
+  const previewSectionIndex = useBroadcastStore((s) => previewHasSlide(s, cuedSlide))
+    ? cuedIndex
+    : -1
 
   // Which sibling stanza goes with each primary stanza. It calls the same
   // function with the same inputs as the projection, so the two always agree.
@@ -62,33 +97,15 @@ export function SongsTab() {
     [selectedSong, familySibling],
   )
 
-  // On first open, load the hymnal list, which also fixes up the selection, then browse.
-  useEffect(() => {
-    void (async () => {
-      await loadHymnals()
-      await search("")
-    })()
-  }, [loadHymnals, search])
-
-  const onQueryChange = useCallback(
-    (value: string) => {
-      setQuery(value)
-      if (debounceRef.current) clearTimeout(debounceRef.current)
-      debounceRef.current = setTimeout(() => search(value), 200)
-    },
-    [search],
-  )
-
-  useEffect(
-    () => () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current)
-    },
-    [],
-  )
+  // The wait before searching lives in songActions, not here, so a search
+  // still lands if the desk hides this tab first. The list then matches the
+  // field when the tab shows again.
+  const onQueryChange = (value: string) => {
+    setQuery(value)
+    songActions.searchTyped(value)
+  }
 
   const clearSearch = () => {
-    if (debounceRef.current) clearTimeout(debounceRef.current)
-    debounceRef.current = null
     setQuery("")
     void search("")
   }
@@ -106,10 +123,11 @@ export function SongsTab() {
   const pickerHymnals = visibleHymnals(hymnals)
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-auto flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
         <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
         <Input
+          ref={searchField}
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
           placeholder="Search hymns by number or title..."
@@ -120,18 +138,20 @@ export function SongsTab() {
           onValueChange={(v) => {
             const next = v === ALL_HYMNALS ? null : v
             useSongStore.getState().setSelectedHymnal(next)
-            // A new scope closes any open song. Cancel the pending debounce and
-            // re-fetch now so a timer from a half-typed query can't race this one.
-            if (debounceRef.current) clearTimeout(debounceRef.current)
-            debounceRef.current = null
+            // A new scope closes any open song and searches now. That drops a
+            // typed search still waiting, so it can't race this one.
             useSongStore.getState().setSelectedSong(null)
             void search(query)
           }}
         >
-          <SelectTrigger size="sm" className="h-7 w-[130px] shrink-0 text-xs">
+          <SelectTrigger
+            {...hymnalPick.trigger}
+            size="sm"
+            className="h-7 w-[130px] shrink-0 text-xs"
+          >
             <SelectValue />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent {...hymnalPick.content}>
             {pickerHymnals.map((h) => (
               <SelectItem key={h.slug} value={h.slug} className="text-xs">
                 <span className="truncate">
@@ -165,7 +185,7 @@ export function SongsTab() {
       <ManageHymnalsDialog open={manageOpen} onOpenChange={setManageOpen} />
 
       {selectedSong ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-h-0 grow basis-12 overflow-y-auto">
           <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-border bg-card px-3 py-2">
             <Button
               variant="ghost"
@@ -179,8 +199,8 @@ export function SongsTab() {
               {selectedSong.title}
             </h3>
             {/* Language toggle, shown only when the hymn has a sibling in
-                another language. Switching re-presents the active stanza so
-                Preview and live update right away. */}
+                another language. Switching cues the active stanza again so
+                Preview updates right away. Program changes on the next Take. */}
             {familySibling && (
               <TooltipProvider>
                 <Tooltip>
@@ -254,9 +274,9 @@ export function SongsTab() {
                   "flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors",
                   idx === liveSectionIndex
                     ? "border-live bg-live/10"
-                    : idx === activeSectionIndex
+                    : idx === previewSectionIndex
                       ? "border-sel-edge/50 bg-sel/10"
-                      : "border-border hover:bg-muted/50",
+                      : "border-border hover:bg-control-hover",
                 )}
               >
                 <div className="flex items-center justify-between">
@@ -268,7 +288,7 @@ export function SongsTab() {
                       Live
                     </span>
                   ) : (
-                    idx === activeSectionIndex && (
+                    idx === previewSectionIndex && (
                       <span className="text-[0.625rem] font-semibold tracking-wider text-text-2 uppercase">
                         In preview
                       </span>
@@ -311,8 +331,8 @@ export function SongsTab() {
           </div>
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {results.length === 0 ? (
+        <div className="min-h-0 grow basis-12 overflow-y-auto">
+          {results.length === 0 && !browsed ? null : results.length === 0 ? (
             query.trim() ? (
               <EmptyState
                 icon={SearchIcon}
@@ -320,7 +340,16 @@ export function SongsTab() {
                 detail="Check the spelling or try another search."
                 className="h-full"
               >
-                <Button onClick={clearSearch}>Clear search</Button>
+                <Button
+                  onClick={() => {
+                    // The button goes with the empty state. Focus moves to the
+                    // search field, so the next Space is not Take.
+                    if (searchField.current) keepFocus(searchField.current)
+                    clearSearch()
+                  }}
+                >
+                  Clear search
+                </Button>
               </EmptyState>
             ) : (
               // Songs come from hymnals. Hark has no way to write a song by hand yet.
@@ -354,7 +383,7 @@ export function SongsTab() {
                     e.dataTransfer.effectAllowed = "copy"
                   }}
                   onClick={() => loadSong(song.hymnalSlug, song.id)}
-                  className="flex items-center gap-3 rounded-lg border border-transparent p-2.5 text-left transition-colors hover:bg-muted/50"
+                  className="flex items-center gap-3 rounded-lg border border-transparent p-2.5 text-left transition-colors hover:bg-control-hover"
                 >
                   <span className="w-8 shrink-0 text-right text-sm font-semibold text-primary tabular-nums">
                     {song.number ?? "-"}

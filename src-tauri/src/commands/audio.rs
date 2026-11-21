@@ -10,6 +10,9 @@ use crate::events::{AudioLevelPayload, EVENT_AUDIO_LEVEL};
 use crate::state::{lock_or_recover, AppState};
 use hark_audio::{AudioConfig, AudioFrame, DeviceInfo};
 
+const EVENT_MIC_CHECK_OPENED: &str = "mic_check_opened";
+const EVENT_MIC_CHECK_ENDED: &str = "mic_check_ended";
+
 /// The running mic check, if there is one.
 static MIC_CHECK: Mutex<MicCheck> = Mutex::new(MicCheck { stop: None });
 
@@ -37,12 +40,15 @@ impl MicCheck {
     }
 }
 
-/// List all available audio input devices.
+/// List all available audio input devices. Asking the OS can take a while,
+/// so it runs off the main thread and the window keeps drawing.
 #[tauri::command]
-pub fn get_audio_devices(
-    _state: State<'_, Mutex<AppState>>,
-) -> Result<Vec<DeviceInfo>, String> {
-    hark_audio::device::enumerate_devices().map_err(|e| e.to_string())
+pub async fn get_audio_devices() -> Result<Vec<DeviceInfo>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        hark_audio::device::enumerate_devices().map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Change the mic boost. A running transcription or mic check picks it up on
@@ -54,19 +60,25 @@ pub fn set_mic_gain(state: State<'_, Mutex<AppState>>, gain: f32) {
 
 /// Open the mic so the settings can show its level while Hark is not
 /// listening. It emits `audio_level` like transcription does and nothing else.
+/// Its levels have no session, so they are tagged with `null` (see
+/// [`check_level`]).
 /// While transcription runs this does nothing, because transcription already
 /// sends levels from the same device.
 ///
 /// Start and stop are both sync commands, so they run in the order the
 /// window sends them and a stop cannot overtake the start before it. The
-/// device opens on the check's own thread, and a mic that fails to open
-/// leaves the meter flat.
+/// device opens on the check's own thread. `check` is the window's id for
+/// this start: `mic_check_opened` carries it once the mic is open, and
+/// `mic_check_ended` when the mic can't open or goes away, but not when the
+/// check is stopped.
 #[tauri::command]
 pub fn start_mic_check(
     app: AppHandle,
     state: State<'_, Mutex<AppState>>,
     device_id: Option<String>,
+    check: Option<u64>,
 ) -> Result<(), String> {
+    let check = check.unwrap_or(0);
     let (gain, stop) = {
         let app_state = lock_or_recover(&state);
         if app_state.audio_active.load(Ordering::SeqCst) {
@@ -92,9 +104,11 @@ pub fn start_mic_check(
                 Ok(capture) => capture,
                 Err(e) => {
                     log::warn!("Mic check could not open the mic: {e}");
+                    let _ = app.emit(EVENT_MIC_CHECK_ENDED, check);
                     return;
                 }
             };
+            let _ = app.emit(EVENT_MIC_CHECK_OPENED, check);
             let mut count: u64 = 0;
             while !stop.load(Ordering::SeqCst) && !lost.load(Ordering::SeqCst) {
                 match frames_rx.recv_timeout(Duration::from_millis(100)) {
@@ -102,10 +116,7 @@ pub fn start_mic_check(
                         count += 1;
                         if count % 4 == 0 {
                             let level = hark_audio::meter::compute_level(&frame.samples);
-                            let _ = app.emit(
-                                EVENT_AUDIO_LEVEL,
-                                AudioLevelPayload { rms: level.rms, peak: level.peak },
-                            );
+                            let _ = app.emit(EVENT_AUDIO_LEVEL, check_level(level.rms, level.peak));
                         }
                     }
                     Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
@@ -113,10 +124,21 @@ pub fn start_mic_check(
                 }
             }
             capture.stop();
-            let _ = app.emit(EVENT_AUDIO_LEVEL, AudioLevelPayload { rms: 0.0, peak: 0.0 });
+            let _ = app.emit(EVENT_AUDIO_LEVEL, check_level(0.0, 0.0));
+            if !stop.load(Ordering::SeqCst) {
+                let _ = app.emit(EVENT_MIC_CHECK_ENDED, check);
+            }
         })
         .map(|_| ())
         .map_err(|e| format!("Could not start the mic check: {e}"))
+}
+
+/// A mic check's level as `audio_level` carries it. Transcription sends
+/// `{ session, data }` and the webview drops a level from any session but the
+/// one it meters. A check belongs to no session, so its session is `null`, and
+/// the webview shows it only while nothing listens.
+fn check_level(rms: f32, peak: f32) -> serde_json::Value {
+    serde_json::json!({ "session": null, "data": AudioLevelPayload { rms, peak } })
 }
 
 /// Close the mic the settings opened. Does nothing when no check is running.
@@ -132,8 +154,16 @@ pub fn end_mic_check() {
 
 #[cfg(test)]
 mod tests {
-    use super::MicCheck;
+    use super::{check_level, MicCheck};
     use std::sync::atomic::Ordering;
+
+    #[test]
+    fn a_check_level_has_a_null_session_and_the_meter_reading() {
+        let json = check_level(0.25, 0.5);
+        assert_eq!(json["session"], serde_json::Value::Null);
+        assert_eq!(json["data"]["rms"], 0.25);
+        assert_eq!(json["data"]["peak"], 0.5);
+    }
 
     #[test]
     fn a_new_check_stops_the_one_before() {

@@ -23,6 +23,8 @@ interface TransitionCompositorProps {
   transition: TransitionSpec
   /** Seconds to delay the enter animation so the background can lead. */
   enterDelaySeconds?: number
+  /** The layer this is, set on each frame with its key so the live output can see what is mounted. */
+  layer?: Layer
   children: ReactNode
 }
 
@@ -41,6 +43,7 @@ export function TransitionCompositor({
   contentKey,
   transition,
   enterDelaySeconds = 0,
+  layer,
   children,
 }: TransitionCompositorProps) {
   const reduce = useReducedMotion()
@@ -65,6 +68,8 @@ export function TransitionCompositor({
     <AnimatePresence mode={animatePresenceMode(spec)} initial={false}>
       <motion.div
         key={contentKey}
+        data-frame-layer={layer}
+        data-frame-key={contentKey}
         variants={variants}
         initial="enter"
         animate="center"
@@ -77,6 +82,9 @@ export function TransitionCompositor({
     </AnimatePresence>
   )
 }
+
+/** A layer of {@link LayeredTransition}. */
+export type Layer = "background" | "foreground"
 
 /**
  * Stacks a background layer and an optional foreground layer, following
@@ -100,7 +108,7 @@ export function LayeredTransition({
   const fgDelay = transitionDurationSeconds(transition) * FOREGROUND_DELAY_RATIO
   return (
     <>
-      <TransitionCompositor contentKey={backgroundKey} transition={transition}>
+      <TransitionCompositor contentKey={backgroundKey} transition={transition} layer="background">
         {background}
       </TransitionCompositor>
       {foreground != null && foregroundKey != null && (
@@ -108,6 +116,7 @@ export function LayeredTransition({
           contentKey={foregroundKey}
           transition={transition}
           enterDelaySeconds={fgDelay}
+          layer="foreground"
         >
           {foreground}
         </TransitionCompositor>

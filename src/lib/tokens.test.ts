@@ -63,10 +63,13 @@ function luminance([r, g, b]: RGB): number {
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
 }
 
-/** Contrast of a token on another, in one mode. A see-through back sits on the card. */
+/**
+ * Contrast of a token on another, in one mode. A see-through back sits on the
+ * card. "a+b" stacks wash b on wash a.
+ */
 function contrast(front: string, back: string, mode: Mode): number {
   const card = over(paint("mono-surface-card", mode), [0, 0, 0])
-  const bg = over(paint(back, mode), card)
+  const bg = back.split("+").reduce((under, layer) => over(paint(layer, mode), under), card)
   const a = luminance(over(paint(front, mode), bg))
   const b = luminance(bg)
   const [hi, lo] = a > b ? [a, b] : [b, a]
@@ -103,10 +106,25 @@ const TEXT: [string, string][] = [
   ["color-text", "color-live/10"],
   ["color-text-2", "color-sel/10"],
   ["color-sel-muted", "color-sel"],
+  // A search match is marked with an action wash.
+  ["color-text", "color-action/25"],
+  // A row Hark heard holds still. Its label and AI badge sit on the Glacier wash.
+  ["color-text", "color-hear/15"],
+  ["color-ai-direct", "color-hear/15+color-ai-direct/15"],
+  // The shadcn names the older screens still use.
+  ["foreground", "card"],
+  ["foreground", "popover"],
+  ["muted-foreground", "card"],
+  ["muted-foreground", "popover"],
+  ["muted-foreground", "muted"],
+  ["accent-foreground", "accent"],
+  ["primary-foreground", "primary"],
 ]
 
 /** Control edges that must reach 3:1, as [edge, background]. */
 const EDGES: [string, string][] = [
+  // Blank, Screens and Settings sit on the canvas.
+  ["color-canvas-edge", "mono-canvas"],
   ["color-control-line", "mono-surface-card"],
   ["color-control-line", "mono-control-dark"],
   ["color-control-line", "popover"],
@@ -116,9 +134,23 @@ const EDGES: [string, string][] = [
   // On-air rows and tiles, and the cued row beside them.
   ["color-live", "mono-surface-card"],
   ["color-sel-edge/50", "mono-surface-card"],
+  // The scrollbar thumb is often the only sign of where a long list is.
+  ["mono-scroll-thumb", "mono-surface-card"],
+  ["mono-scroll-thumb", "mono-canvas"],
+  ["color-scroll-thumb", "popover"],
 ]
 
+/**
+ * Row and tile hovers, as [hover fill, background]. A hover is not required to
+ * reach 3:1, but it has to show. The old muted/50 fill was about 1.07:1.
+ */
+const HOVERS: [string, string][] = [["color-control-hover", "mono-surface-card"]]
+
 describe.each(["light", "booth"] as const)("Mono tokens in %s", (mode) => {
+  it.each(HOVERS)("shows the %s hover on %s at 1.3:1 or more", (fill, back) => {
+    expect(contrast(fill, back, mode)).toBeGreaterThanOrEqual(1.3)
+  })
+
   it.each(TEXT)("puts %s on %s at 4.5:1 or more", (front, back) => {
     expect(contrast(front, back, mode)).toBeGreaterThanOrEqual(4.5)
   })
@@ -149,9 +181,67 @@ describe("Mono focus", () => {
   })
 })
 
+describe("Mono forced colors", () => {
+  it("outlines focus in a system colour, outside the layers so outline-none loses", () => {
+    const at = css.indexOf("@media (forced-colors: active) {")
+    expect(at).toBeGreaterThan(-1)
+    // Unlayered rules beat layered ones, so the rule must not sit in any block.
+    let depth = 0
+    for (const ch of css.slice(0, at)) depth += ch === "{" ? 1 : ch === "}" ? -1 : 0
+    expect(depth).toBe(0)
+    expect(css.slice(at, css.indexOf("\n}", at))).toMatch(
+      /:focus-visible \{\s*outline: 2px solid Highlight;/,
+    )
+  })
+})
+
 describe("Mono native chrome", () => {
   it("draws scrollbars, spinners and select popups dark", () => {
     expect(css).toMatch(/html \{[^}]*color-scheme: dark;/)
+    expect(css).toMatch(/html \{[^}]*scrollbar-color: var\(--mono-scroll-thumb\) transparent;/)
+  })
+
+  it("draws the ScrollArea thumb with the scroll thumb token", () => {
+    const src = readFileSync(join(here, "../components/ui/scroll-area.tsx"), "utf8")
+    expect(src).toMatch(/ScrollAreaThumb[\s\S]*bg-scroll-thumb/)
+    expect(src).not.toMatch(/ScrollAreaThumb[\s\S]*bg-border/)
+
+    // Every scroll area, the Theme Library's too, goes through that one thumb.
+    const dir = join(here, "../components")
+    for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+      if (!file.endsWith(".tsx") || file.endsWith("scroll-area.tsx")) continue
+      const src = readFileSync(join(dir, file), "utf8")
+      expect(src, file).not.toMatch(/ScrollArea as ScrollAreaPrimitive|ScrollAreaThumb|<ScrollBar/)
+      if (src.includes("<ScrollArea"))
+        expect(src, file).toContain('from "@/components/ui/scroll-area"')
+    }
+  })
+
+  it("keeps the bridge colours equal to the Mono action and warning", () => {
+    for (const mode of ["light", "booth"] as const) {
+      expect(token("primary", mode)).toBe(token("color-action", mode))
+      expect(token("destructive", mode)).toBe(token("color-warning", mode))
+    }
+  })
+
+  it("edges unselected segment buttons with control-line, not the hairline border", () => {
+    const dir = join(here, "../components")
+    for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+      if (!file.endsWith(".tsx")) continue
+      const src = readFileSync(join(dir, file), "utf8")
+      // A muted control whose only edge is the hairline (1.2:1) does not read as a button.
+      expect(src, file).not.toMatch(/border-border[^"]*text-muted-foreground hover:/)
+    }
+  })
+
+  it("paints Glacier through the semantic action and hear tokens, not the old scale", () => {
+    expect(blocks.theme).not.toMatch(/--color-glacier-/)
+    const dir = join(here, "..")
+    for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+      if (!/\.tsx?$/.test(file) || file.endsWith("tokens.test.ts")) continue
+      const src = readFileSync(join(dir, file), "utf8")
+      expect(src, file).not.toMatch(/\bglacier-\d|glacier-ink/)
+    }
   })
 
   it("never edges a control with the --input fill, which is under 3:1 on a card", () => {
@@ -161,6 +251,34 @@ describe("Mono native chrome", () => {
       if (!file.endsWith(".tsx")) continue
       const src = readFileSync(join(dir, file), "utf8")
       expect(src, file).not.toMatch(/\bborder-input\b/)
+    }
+  })
+})
+
+describe("Mono row hover", () => {
+  it("lights rows with the control hover, not the muted fill that barely shows", () => {
+    expect(contrast("muted/50", "mono-surface-card", "booth")).toBeLessThan(1.1)
+    const dir = join(here, "../components")
+    for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+      if (!file.endsWith(".tsx")) continue
+      const src = readFileSync(join(dir, file), "utf8")
+      expect(src, file).not.toMatch(/hover:bg-muted\b/)
+    }
+  })
+})
+
+describe("Mono row actions", () => {
+  it("shows hidden row actions on keyboard focus, not on hover alone", () => {
+    const utils = readFileSync(join(here, "utils.ts"), "utf8")
+    expect(utils).toMatch(/REVEAL_IN_ROW =\s*"[^"]*group-focus-within:opacity-100/)
+
+    const dir = join(here, "../components")
+    for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+      if (!file.endsWith(".tsx")) continue
+      const src = readFileSync(join(dir, file), "utf8")
+      for (const [cls] of src.matchAll(/"[^"]*group-hover:opacity-100[^"]*"/g)) {
+        expect(cls, file).toContain("group-focus-within:opacity-100")
+      }
     }
   })
 })

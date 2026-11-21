@@ -1,10 +1,16 @@
 import { create } from "zustand"
+import { island, useIsland } from "@/engine/island"
+import { keepFocus } from "@/engine/keymap"
+import { setup } from "@/lib/first-launch"
 import { MOD } from "@/lib/keys"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 
 /**
  * The tour: a short walk around the live screen, one card per part. It only
- * runs while nothing is on air, and it stops if something goes on air midway.
+ * runs while nothing is on air and the island has nothing urgent, such as a
+ * lost mic or screen. It ends if either changes midway, so it never sits over
+ * the dialog the operator opens to fix things.
  */
 export interface TourStep {
   id: string
@@ -100,51 +106,106 @@ interface TourState {
 
 export const useTour = create<TourState>(() => ({ steps: null, at: 0 }))
 
+/**
+ * Something is on the room screen. Program here may be empty after the control
+ * window reloads while the room screen still shows what the backend kept, so
+ * that counts too.
+ */
+function roomBusy(): boolean {
+  return isOnAir(useBroadcastStore.getState()) || roomShowsRetained(useOutputStore.getState())
+}
+
+/** The island shows a lost mic or screen, which the operator must see to. */
+function urgent(): boolean {
+  const s = island.get()
+  return s.problem !== null || s.screenLost !== null
+}
+
+/** Why the tour can't start now, or null when it can. */
+export function useTourBlocked(): string | null {
+  const onAir = useBroadcastStore(isOnAir)
+  const retained = useOutputStore(roomShowsRetained)
+  const busy = useIsland((s) => s.problem !== null || s.screenLost !== null)
+  if (onAir || retained) return "The tour can start once nothing is on air."
+  if (busy) return "The tour can start once the warning on the island is dealt with."
+  return null
+}
+
 let returnTo: HTMLElement | null = null
 let stopWatching: (() => void) | null = null
+/** The tour was started or stepped from the keyboard, so its end hands keys back too. */
+let byKeyboard = false
 
 export const tour = {
   /**
-   * Start from the first step. Refuses while something is on air, since the
-   * operator needs the whole screen then. Focus goes back to `from`, or to
-   * what had it, when the tour ends.
+   * Start from the first step. Refuses while something is on air or the
+   * island has a warning, since the operator needs the whole screen then.
+   * Focus goes back to `from`, or to what had it, when the tour ends. Setup's
+   * mic list closes, so its mic check doesn't keep capturing under the tour.
+   * `byKey`: started from the keyboard, see `end`.
    */
-  start(from?: HTMLElement | null): boolean {
-    if (isOnAir(useBroadcastStore.getState())) return false
+  start(from?: HTMLElement | null, byKey = false): boolean {
+    if (roomBusy() || urgent()) return false
     const steps = TOUR_STEPS.filter((s) => s.keep || shown(s.target))
     if (steps.length === 0) return false
     const active = document.activeElement
     returnTo = from ?? (active instanceof HTMLElement && active !== document.body ? active : null)
+    byKeyboard = byKey
     stopWatching?.()
-    stopWatching = useBroadcastStore.subscribe((s) => {
-      if (isOnAir(s)) tour.end()
+    // Ended from here, focus goes back the way the operator was working.
+    const offAir = useBroadcastStore.subscribe(() => {
+      if (roomBusy()) tour.end(byKeyboard)
     })
+    const offRoom = useOutputStore.subscribe(() => {
+      if (roomBusy()) tour.end(byKeyboard)
+    })
+    const offIsland = island.subscribe(() => {
+      if (urgent()) tour.end(byKeyboard)
+    })
+    stopWatching = () => {
+      offAir()
+      offRoom()
+      offIsland()
+    }
+    setup.leaveMic()
     useTour.setState({ steps, at: 0 })
     return true
   },
 
-  next() {
+  /** `byKey`: pressed from the keyboard, see `end`. */
+  next(byKey = false) {
     const { steps, at } = useTour.getState()
     if (!steps) return
-    if (at >= steps.length - 1) tour.end()
+    if (byKey) byKeyboard = true
+    if (at >= steps.length - 1) tour.end(byKey)
     else useTour.setState({ at: at + 1 })
   },
 
-  back() {
+  back(byKey = false) {
     const { steps, at } = useTour.getState()
+    if (steps && byKey) byKeyboard = true
     if (steps && at > 0) useTour.setState({ at: at - 1 })
   },
 
-  /** Finish or skip. Either way focus goes back where it was. */
-  end() {
+  /**
+   * Finish or skip. Either way focus goes back where it was. Ended from the
+   * keyboard, that control keeps Space and Enter, so the next key presses it
+   * rather than Take. Ended by a click, it follows the click rule in keymap.ts.
+   * Ended because something went on air or the island warned, it goes back
+   * as the keyboard does if the tour was started or stepped from the keyboard.
+   */
+  end(byKey = false) {
     if (!useTour.getState().steps) return
     stopWatching?.()
     stopWatching = null
     useTour.setState({ steps: null, at: 0 })
+    byKeyboard = false
     const el = returnTo
     returnTo = null
-    if (el?.isConnected) el.focus()
-    else document.querySelector<HTMLElement>('[data-tour="settings"]')?.focus()
+    const to = el?.isConnected ? el : document.querySelector<HTMLElement>('[data-tour="settings"]')
+    if (!to) return
+    if (byKey) keepFocus(to, true)
+    else to.focus()
   },
 }
 

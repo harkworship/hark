@@ -16,6 +16,16 @@ export function currentTranslationAbbrev(): string {
   return s.translations.find((t) => t.id === s.activeTranslationId)?.abbreviation ?? "KJV"
 }
 
+/**
+ * The abbreviation of the translation some verse text is in. The picker may
+ * have moved on since the text was loaded, so the label follows the text. An
+ * unknown id falls back to the active translation.
+ */
+export function translationAbbrev(id: number | undefined): string {
+  const found = useBibleStore.getState().translations.find((t) => t.id === id)
+  return found?.abbreviation ?? currentTranslationAbbrev()
+}
+
 export const broadcastActions = {
   /** Stage a verse into Preview. It goes live only on Take. */
   stageVerse: (verse: Verse, translation?: string) =>

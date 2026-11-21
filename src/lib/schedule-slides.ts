@@ -1,6 +1,6 @@
 import type { ScheduleItem, ScheduleSlide } from "@/types/schedule"
 import type { BroadcastTheme } from "@/types/broadcast"
-import { currentTranslationAbbrev } from "@/hooks/use-broadcast"
+import { translationAbbrev } from "@/hooks/use-broadcast"
 import { bilingualRenderData } from "@/lib/hymn-pairing"
 import { outputSlides } from "@/lib/flatten-slide"
 import { paginatePassage } from "@/lib/passage-reflow"
@@ -21,7 +21,8 @@ export function slidesForItem(
   scriptureTheme?: BroadcastTheme,
 ): ScheduleSlide[] {
   if (item.kind === "scripture") {
-    const tr = currentTranslationAbbrev()
+    // Label the words with the translation they are in.
+    const tr = translationAbbrev(item.verses[0]?.translation_id)
     const withTr = (ref: string) => (tr ? `${ref} (${tr})` : ref)
 
     // With no theme context or an empty passage, the whole passage is one slide.

@@ -5,6 +5,8 @@
 //! so the tests don't need to mock HTTP. The URL is a parameter so a test can
 //! point it at a local stub.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 // ── Public types ─────────────────────────────────────────────────────────────
@@ -30,6 +32,10 @@ pub enum SummaryError {
 /// Production endpoint for `OpenRouter` chat completions.
 pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
 
+/// How long a rewrite may take, reply included, before it fails. Without a
+/// limit a stalled network would leave the summary updating for good.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
 // ── Pure functions ────────────────────────────────────────────────────────────
 
 /// Return the system prompt that tells the model how to summarise sermons.
@@ -53,16 +59,54 @@ summary prose, with no headings, labels, or preamble."
 /// When `prior_summary` is `Some`, the prompt asks the model to keep the
 /// existing summary as it is and only extend it where the new transcript adds
 /// something. Otherwise the summary drifts and earlier points get rewritten.
-pub fn build_user_prompt(transcript: &str, prior_summary: Option<&str>) -> String {
-    match prior_summary {
-        Some(prior) => format!(
+///
+/// `keep` holds paragraphs the operator wrote or reworded. The model is told
+/// to keep each one word for word. `leave_out` holds points the operator
+/// dropped. The model is told not to write them back, even though the
+/// transcript still has them.
+pub fn build_user_prompt(
+    transcript: &str,
+    prior_summary: Option<&str>,
+    keep: &[String],
+    leave_out: &[String],
+) -> String {
+    let mut prompt = String::new();
+    if let Some(prior) = prior_summary {
+        prompt.push_str(
             "Here is the summary so far. Keep it stable: extend or refine it \
-only where the new transcript adds content.\n\n\
-{prior}\n\n\
-Transcript so far:\n{transcript}"
-        ),
-        None => format!("Transcript so far:\n{transcript}"),
+only where the new transcript adds content.\n\n",
+        );
+        prompt.push_str(prior);
+        prompt.push_str("\n\n");
     }
+    if !keep.is_empty() {
+        prompt.push_str(
+            "The operator wrote these paragraphs. Keep each one word for word, \
+as its own paragraph:\n",
+        );
+        push_list(&mut prompt, keep);
+    }
+    if !leave_out.is_empty() {
+        prompt.push_str(
+            "The operator removed these points. Leave them out of the summary, \
+even where the transcript still covers them:\n",
+        );
+        push_list(&mut prompt, leave_out);
+    }
+    prompt.push_str("Transcript so far:\n");
+    prompt.push_str(transcript);
+    prompt
+}
+
+/// One `- ` line per item, then a blank line. Line breaks inside an item are
+/// folded so each item stays on its line.
+fn push_list(prompt: &mut String, items: &[String]) {
+    for item in items {
+        prompt.push_str("- ");
+        prompt.push_str(&item.split_whitespace().collect::<Vec<_>>().join(" "));
+        prompt.push('\n');
+    }
+    prompt.push('\n');
 }
 
 /// Build the JSON request body for an `OpenRouter` chat completion call.
@@ -160,35 +204,56 @@ pub fn parse_response(body: &str) -> Result<SummaryResult, SummaryError> {
 /// POST a summarization request to `OpenRouter` or any other OpenAI-compatible URL.
 ///
 /// Tests can pass their own `url`. The app passes [`OPENROUTER_URL`]. The API
-/// key comes with each call and the crate never stores it.
+/// key comes with each call and the crate never stores it. `keep` and
+/// `leave_out` are as in [`build_user_prompt`].
 pub async fn summarize(
     url: &str,
     api_key: &str,
     model: &str,
     transcript: &str,
     prior_summary: Option<&str>,
+    keep: &[String],
+    leave_out: &[String],
 ) -> Result<SummaryResult, SummaryError> {
     let body = build_request_body(
         model,
         build_system_prompt(),
-        &build_user_prompt(transcript, prior_summary),
+        &build_user_prompt(transcript, prior_summary, keep, leave_out),
     );
-    let client = reqwest::Client::new();
+    post(url, api_key, &body, REQUEST_TIMEOUT).await
+}
+
+/// Send a request body and parse the reply. Fails with [`SummaryError::Http`]
+/// if the whole exchange takes longer than `timeout`.
+async fn post(
+    url: &str,
+    api_key: &str,
+    body: &serde_json::Value,
+    timeout: Duration,
+) -> Result<SummaryResult, SummaryError> {
+    let http = |e: reqwest::Error| {
+        SummaryError::Http(if e.is_timeout() {
+            format!("no reply within {} seconds", timeout.as_secs_f32())
+        } else {
+            e.to_string()
+        })
+    };
+    let client = reqwest::Client::builder()
+        .timeout(timeout)
+        .build()
+        .map_err(http)?;
     let resp = client
         .post(url)
         .bearer_auth(api_key)
         // OpenRouter attribution headers. Optional, but their docs recommend them.
         .header("HTTP-Referer", "https://github.com/hijacker-mills/hark")
         .header("X-Title", "Hark")
-        .json(&body)
+        .json(body)
         .send()
         .await
-        .map_err(|e| SummaryError::Http(e.to_string()))?;
+        .map_err(http)?;
     let status = resp.status();
-    let text = resp
-        .text()
-        .await
-        .map_err(|e| SummaryError::Http(e.to_string()))?;
+    let text = resp.text().await.map_err(http)?;
     if !status.is_success() {
         // Keep the body snippet short. Error bodies can be huge HTML pages.
         let snippet: String = text.chars().take(300).collect();
@@ -203,22 +268,74 @@ pub async fn summarize(
 mod tests {
     use super::*;
 
+    // ── post ─────────────────────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn post_fails_when_the_server_never_answers() {
+        // A server that takes the connection and never replies, as on a
+        // stalled network.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let held = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            drop(socket);
+        });
+        let body = build_request_body("model", "sys", "usr");
+        let result = tokio::time::timeout(
+            Duration::from_secs(10),
+            post(&url, "key", &body, Duration::from_millis(200)),
+        )
+        .await
+        .expect("the request gives up on its own");
+        held.abort();
+        let err = result.expect_err("no reply is an error");
+        assert!(matches!(err, SummaryError::Http(_)), "{err:?}");
+        assert_eq!(
+            err.to_string(),
+            "OpenRouter request failed: no reply within 0.2 seconds"
+        );
+    }
+
     // ── build_user_prompt ────────────────────────────────────────────────────
 
     #[test]
     fn user_prompt_without_prior_contains_transcript_only() {
-        let prompt = build_user_prompt("The sermon text.", None);
-        assert!(prompt.contains("The sermon text."));
-        assert!(!prompt.contains("summary so far"));
-        assert!(!prompt.contains("stable"));
+        let prompt = build_user_prompt("The sermon text.", None, &[], &[]);
+        assert_eq!(prompt, "Transcript so far:\nThe sermon text.");
     }
 
     #[test]
     fn user_prompt_with_prior_includes_stability_instruction_and_both_texts() {
-        let prompt = build_user_prompt("New transcript material.", Some("Existing summary text."));
+        let prompt = build_user_prompt(
+            "New transcript material.",
+            Some("Existing summary text."),
+            &[],
+            &[],
+        );
         assert!(prompt.contains("Keep it stable"), "should include stability instruction");
         assert!(prompt.contains("Existing summary text."), "should include prior summary");
         assert!(prompt.contains("New transcript material."), "should include transcript");
+        assert!(!prompt.contains("operator"), "no operator lists when there are none");
+    }
+
+    #[test]
+    fn user_prompt_asks_to_keep_the_operator_points_and_leave_out_the_dropped_ones() {
+        let keep = vec!["Grace comes first,\nalways.".to_owned()];
+        let leave_out = vec!["The offering supports the building fund.".to_owned()];
+        let prompt = build_user_prompt("Transcript.", Some("Prior."), &keep, &leave_out);
+        assert!(prompt.contains(
+            "Keep each one word for word, as its own paragraph:\n- Grace comes first, always.\n"
+        ));
+        assert!(prompt.contains(
+            "Leave them out of the summary, even where the transcript still covers them:\n\
+- The offering supports the building fund.\n"
+        ));
+        // The lists sit between the prior summary and the transcript.
+        let prior = prompt.find("Prior.").unwrap();
+        let kept = prompt.find("Grace comes first").unwrap();
+        let transcript = prompt.find("Transcript so far:").unwrap();
+        assert!(prior < kept && kept < transcript);
     }
 
     // ── build_request_body ───────────────────────────────────────────────────

@@ -1,5 +1,6 @@
 import { create } from "zustand"
-import { load, type Store } from "@tauri-apps/plugin-store"
+import type { Store } from "@tauri-apps/plugin-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
 import { invoke } from "@tauri-apps/api/core"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
@@ -46,9 +47,12 @@ interface SettingsState {
   /** Opt-in: write each session's final transcript fragments to disk
    *  (App Data/transcripts) as raw material for detection tuning. */
   saveTranscripts: boolean
-  /** Phones and control pads on the network may run Hark (HTTP and OSC).
+  /** Phones on the network with the key may run Hark (HTTP).
    *  Not saved: it starts off each time Hark opens. */
   remoteControl: boolean
+  /** Control pads on the network may run Hark (OSC), with no key.
+   *  Not saved: it starts off each time Hark opens. */
+  oscControl: boolean
   /** App-wide fallback transition for content with no theme/slide of its own (e.g. media). */
   defaultTransition: TransitionSpec
   /** Hymnal slug that spoken hymn NUMBERS resolve against ("hymn 250").
@@ -80,6 +84,7 @@ interface SettingsState {
   setSttProvider: (provider: SttProvider) => void
   setSaveTranscripts: (save: boolean) => void
   setRemoteControl: (on: boolean) => void
+  setOscControl: (on: boolean) => void
   setDefaultTransition: (transition: TransitionSpec) => void
   setNumberHymnal: (slug: string) => void
   setAiAcceleration: (mode: "auto" | "cpu") => void
@@ -103,6 +108,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   sttProvider: "whisper",
   saveTranscripts: false,
   remoteControl: false,
+  oscControl: false,
   defaultTransition: DEFAULT_TRANSITION,
   numberHymnal: "sda",
   aiAcceleration: "auto",
@@ -126,6 +132,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setSttProvider: (sttProvider) => set({ sttProvider }),
   setSaveTranscripts: (saveTranscripts) => set({ saveTranscripts }),
   setRemoteControl: (remoteControl) => set({ remoteControl }),
+  setOscControl: (oscControl) => set({ oscControl }),
   setDefaultTransition: (defaultTransition) => set({ defaultTransition }),
   setNumberHymnal: (numberHymnal) => {
     set({ numberHymnal })
@@ -171,7 +178,7 @@ let hydrationPromise: Promise<void> | null = null
 
 async function getStore(): Promise<Store> {
   if (!tauriStore) {
-    tauriStore = await load("settings.json", { autoSave: false, defaults: {} })
+    tauriStore = await openStore("settings.json")
   }
   return tauriStore
 }
@@ -182,56 +189,53 @@ async function getStore(): Promise<Store> {
 export function hydrateSettings(): Promise<void> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
-    try {
-      const store = await getStore()
-      const patch: Partial<SettingsState> = {}
-      for (const key of PERSISTED_KEYS) {
-        const value = await store.get(key)
-        if (value !== undefined && value !== null) {
-          ;(patch as Record<string, unknown>)[key] = value
-        }
+    const store = await getStore()
+    const patch: Partial<SettingsState> = {}
+    for (const key of PERSISTED_KEYS) {
+      const value = await store.get(key)
+      if (value !== undefined && value !== null) {
+        ;(patch as Record<string, unknown>)[key] = value
       }
-      // A threshold saved by an older version can sit below the floor.
-      if (patch.confidenceThreshold !== undefined) {
-        patch.confidenceThreshold = clampThreshold(patch.confidenceThreshold)
-      }
-      if (patch.sermonTargetMinutes !== undefined) {
-        patch.sermonTargetMinutes = clampSermonMinutes(patch.sermonTargetMinutes)
-      }
-      // First launch setup is for a fresh install: no mic chosen and no
-      // Deepgram key. A copy of Hark that already has either skips it, even
-      // if an earlier save stored setup as not done.
-      if (!patch.setupDone && (patch.audioDeviceId || patch.deepgramApiKey)) {
-        patch.setupDone = true
-      }
-      if (Object.keys(patch).length > 0) {
-        useSettingsStore.setState(patch)
-      }
-
-      // Sync number_hymnal to the Rust backend after hydration.
-      void invoke("set_number_hymnal", {
-        slug: useSettingsStore.getState().numberHymnal,
-      })
-
-      // Sync the AI-acceleration preference to the Rust backend after hydration.
-      void invoke("set_ai_acceleration", {
-        mode: useSettingsStore.getState().aiAcceleration,
-      })
-
-      // Attach only after successful hydration so as not to overwrite disk with defaults.
-      // Debounce writes, so a dragged slider (e.g. gain) coalesces into a single disk write.
-      useSettingsStore.subscribe((state, prevState) => {
-        const changed = PERSISTED_KEYS.some((k) => state[k] !== prevState[k])
-        if (!changed) return
-        if (saveTimer) clearTimeout(saveTimer)
-        saveTimer = setTimeout(() => {
-          saveTimer = null
-          pendingSave = pendingSave.then(() => persistAll(useSettingsStore.getState()))
-        }, SAVE_DEBOUNCE_MS)
-      })
-    } catch {
-      console.warn("[settings] Failed to load persisted state, using defaults")
     }
+    // A threshold saved by an older version can sit below the floor.
+    if (patch.confidenceThreshold !== undefined) {
+      patch.confidenceThreshold = clampThreshold(patch.confidenceThreshold)
+    }
+    if (patch.sermonTargetMinutes !== undefined) {
+      patch.sermonTargetMinutes = clampSermonMinutes(patch.sermonTargetMinutes)
+    }
+    // First launch setup is for a fresh install: no mic chosen and no
+    // Deepgram key. A copy of Hark from before setup existed never stored
+    // setupDone, so one with either skips it. A stored "not done" means
+    // setup was started and not finished, so it shows again.
+    if (patch.setupDone === undefined && (patch.audioDeviceId || patch.deepgramApiKey)) {
+      patch.setupDone = true
+    }
+    if (Object.keys(patch).length > 0) {
+      useSettingsStore.setState(patch)
+    }
+
+    // Sync number_hymnal to the Rust backend after hydration.
+    void invoke("set_number_hymnal", {
+      slug: useSettingsStore.getState().numberHymnal,
+    })
+
+    // Sync the AI-acceleration preference to the Rust backend after hydration.
+    void invoke("set_ai_acceleration", {
+      mode: useSettingsStore.getState().aiAcceleration,
+    })
+
+    // Attach only after successful hydration so as not to overwrite disk with defaults.
+    // Debounce writes, so a dragged slider (e.g. gain) coalesces into a single disk write.
+    useSettingsStore.subscribe((state, prevState) => {
+      const changed = PERSISTED_KEYS.some((k) => state[k] !== prevState[k])
+      if (!changed) return
+      if (saveTimer) clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => {
+        saveTimer = null
+        pendingSave = pendingSave.then(() => persistAll(useSettingsStore.getState()))
+      }, SAVE_DEBOUNCE_MS)
+    })
   })()
   return hydrationPromise
 }
@@ -240,14 +244,12 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null
 let pendingSave: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 250
 
-async function persistAll(state: SettingsState): Promise<void> {
-  try {
+function persistAll(state: SettingsState): Promise<void> {
+  return saveOrReport("settings.json", "settings", async () => {
     const store = await getStore()
     for (const key of PERSISTED_KEYS) {
       await store.set(key, state[key] as unknown)
     }
     await store.save()
-  } catch {
-    console.warn("[settings] Failed to persist settings")
-  }
+  })
 }

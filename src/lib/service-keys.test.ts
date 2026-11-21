@@ -8,14 +8,17 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => mockInvoke(...args),
 }))
 
-const entry = () => useServiceKeys.getState().deepgram
+const entry = () => {
+  const { status, draft } = useServiceKeys.getState().deepgram
+  return { status, draft }
+}
 
 beforeEach(() => {
   mockInvoke.mockReset()
   useSettingsStore.setState({ deepgramApiKey: "old-key", openrouterApiKey: null })
   useServiceKeys.setState({
-    deepgram: { status: "idle", draft: "" },
-    openrouter: { status: "idle", draft: "" },
+    deepgram: { status: "idle", draft: "", request: 0 },
+    openrouter: { status: "idle", draft: "", request: 0 },
   })
 })
 
@@ -66,6 +69,21 @@ describe("serviceKeys.check", () => {
     expect(await pending).toBe("editing")
     expect(useSettingsStore.getState().deepgramApiKey).toBe("old-key")
     expect(entry()).toEqual({ status: "editing", draft: "second-key" })
+  })
+
+  it("ignores the answer to a cancelled check of the same key", async () => {
+    const replies: Array<(v: string) => void> = []
+    mockInvoke.mockImplementation(() => new Promise((r) => replies.push(r)))
+    const first = serviceKeys.check("deepgram", "same-key")
+    serviceKeys.cancel("deepgram")
+    const second = serviceKeys.check("deepgram", "same-key")
+
+    replies[0]("ok")
+    expect(await first).toBe("checking")
+    replies[1]("rejected")
+    expect(await second).toBe("rejected")
+    expect(useSettingsStore.getState().deepgramApiKey).toBe("old-key")
+    expect(entry()).toEqual({ status: "rejected", draft: "same-key" })
   })
 
   it("does nothing for an empty key", async () => {

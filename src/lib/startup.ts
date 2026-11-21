@@ -1,0 +1,65 @@
+import { hydrateSettings } from "@/stores/settings-store"
+import { hydrateBibleStore, initBiblePersistence } from "@/stores/bible-store"
+import { hydrateBroadcastThemes } from "@/stores/broadcast-store"
+import { hydrateSchedule, savedScheduleItems } from "@/stores/schedule-store"
+import { hydrateMedia } from "@/stores/media-store"
+import {
+  cleanupRenderedDecks,
+  hydratePresentations,
+  hydratePresentationThemes,
+} from "@/stores/presentation-store"
+import { hydrateNdi } from "@/stores/ndi-store"
+import { readNdiFeeds } from "@/lib/ndi-lifecycle"
+import { hydrateOutput } from "@/stores/output-store"
+import { hydrateSongPrefs } from "@/stores/song-store"
+import { hydrateDesks } from "@/desks/store"
+import { initStageSync } from "@/lib/stage-sync"
+
+const BIBLE = "Bible translation"
+const SCHEDULE = "schedule"
+const PRESENTATIONS = "presentations"
+
+/** Each part of the saved data, named as the operator would know it. */
+const PARTS: ReadonlyArray<readonly [string, () => Promise<void>]> = [
+  ["settings", hydrateSettings],
+  [BIBLE, hydrateBibleStore],
+  ["scripture and song themes", hydrateBroadcastThemes],
+  [SCHEDULE, hydrateSchedule],
+  ["media library", hydrateMedia],
+  [PRESENTATIONS, hydratePresentations],
+  ["presentation themes", hydratePresentationThemes],
+  // A reload keeps the backend's NDI feeds, so ask which still run.
+  ["NDI outputs", () => hydrateNdi().then(readNdiFeeds)],
+  ["output screens", hydrateOutput],
+  ["song display", hydrateSongPrefs],
+  // Reports its own failures, so it never lands in the list of parts that failed.
+  ["desks", hydrateDesks],
+]
+
+/**
+ * Load every part of the saved data, then start the services that depend on
+ * it. A part that fails does not stop the others and keeps its defaults.
+ * Each part starts saving only after it loads, so one that failed leaves its
+ * file alone this session. A file that does not parse fails here too: the
+ * backend keeps a copy of it and refuses to open it (see `openStore`).
+ * Returns the names of the parts that did not load.
+ */
+export async function loadSavedData(): Promise<string[]> {
+  const results = await Promise.allSettled(PARTS.map(([, load]) => load()))
+  const failed: string[] = []
+  results.forEach((result, i) => {
+    if (result.status === "fulfilled") return
+    const name = PARTS[i][0]
+    console.error(`[startup] ${name} did not load`, result.reason)
+    failed.push(name)
+  })
+  // Saving the translation would overwrite the one that failed to load.
+  if (!failed.includes(BIBLE)) await initBiblePersistence()
+  // A deck folder is safe to delete only when both saved files are known.
+  // The call still runs without them, so a reload cannot decide in their place.
+  // A PowerPoint import waits for it, so it never removes a new deck's folder.
+  const known = !failed.includes(SCHEDULE) && !failed.includes(PRESENTATIONS)
+  void cleanupRenderedDecks(known ? savedScheduleItems() : null)
+  initStageSync()
+  return failed
+}

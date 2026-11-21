@@ -9,6 +9,7 @@
   ],
   "permissions": [
     "core:default",
+    "core:window:allow-destroy",
     "store:default",
     "dialog:default",
     "fs:default",

@@ -1957,6 +1957,7 @@ dependencies = [
  "hark-detection",
  "hark-notes",
  "hark-stt",
+ "libc",
  "log",
  "open",
  "qrcode",

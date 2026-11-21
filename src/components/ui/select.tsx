@@ -3,12 +3,23 @@
 import * as React from "react"
 import { Select as SelectPrimitive } from "radix-ui"
 
+import {
+  OpenedFromKeyboard,
+  useCloseAutoFocus,
+  useContentKeys,
+  useTriggerInput,
+} from "@/lib/close-focus"
 import { cn } from "@/lib/utils"
 import { fieldClass } from "@/components/ui/input"
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from "lucide-react"
 
 function Select({ ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
-  return <SelectPrimitive.Root data-slot="select" {...props} />
+  const openedRef = React.useRef(false)
+  return (
+    <OpenedFromKeyboard value={openedRef}>
+      <SelectPrimitive.Root data-slot="select" {...props} />
+    </OpenedFromKeyboard>
+  )
 }
 
 function SelectGroup({ className, ...props }: React.ComponentProps<typeof SelectPrimitive.Group>) {
@@ -29,10 +40,13 @@ function SelectTrigger({
   className,
   size = "default",
   children,
+  onPointerDown,
+  onKeyDown,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Trigger> & {
   size?: "sm" | "default"
 }) {
+  const input = useTriggerInput({ onPointerDown, onKeyDown })
   return (
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
@@ -45,6 +59,7 @@ function SelectTrigger({
         className,
       )}
       {...props}
+      {...input}
     >
       {children}
       <SelectPrimitive.Icon asChild>
@@ -59,8 +74,12 @@ function SelectContent({
   children,
   position = "item-aligned",
   align = "center",
+  onCloseAutoFocus,
+  onKeyDown,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
+  const closeAutoFocus = useCloseAutoFocus(onCloseAutoFocus)
+  const contentKeys = useContentKeys(onKeyDown)
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content
@@ -74,6 +93,8 @@ function SelectContent({
         )}
         position={position}
         align={align}
+        onCloseAutoFocus={closeAutoFocus}
+        onKeyDown={contentKeys}
         {...props}
       >
         <SelectScrollUpButton />

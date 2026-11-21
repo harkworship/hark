@@ -31,7 +31,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn((file: string) =>
     Promise.resolve({
       get: vi.fn(),
-      set: vi.fn((key: string, value: unknown) => {
+      set: vi.fn(async (key: string, value: unknown) => {
         if (key === "items") disk.staged[file] = structuredClone(value)
       }),
       save: vi.fn(async () => {

@@ -5,16 +5,124 @@ import { listen } from "@tauri-apps/api/event"
 export type Screen = "live" | "stage"
 
 export const commands = {
-  live: { show: "show_live_output", hide: "hide_live_output", isOpen: "live_output_is_open" },
+  live: {
+    show: "show_live_output",
+    hide: "hide_live_output",
+    isOpen: "live_output_is_open",
+    shownOn: "live_output_shown_on",
+    follow: "live_output_follow",
+  },
   stage: {
     show: "show_stage_display",
     hide: "hide_stage_display",
     isOpen: "stage_display_is_open",
+    shownOn: "stage_display_shown_on",
+    follow: "stage_display_follow",
   },
 } as const
 
+/** A display, in the parts Hark reads from `availableMonitors`. */
+export interface Display {
+  name: string | null
+  position: { x: number; y: number }
+  size: { width: number; height: number }
+  /**
+   * Set on a saved pick: no other display had its name when it was picked,
+   * and the name is the display's own. Only then may the name find it after
+   * it moves. Cleared once the screen watch sees a second display with that
+   * name. Missing in settings saved before this was kept.
+   */
+  nameUnique?: boolean
+}
+
+/** How Windows names a display output. Any monitor on that output gets it. */
+const SLOT_PREFIX = "\\\\.\\display"
+
+/**
+ * How X11 names a display output, such as `HDMI-1`, `eDP1`, `HDMI-A-0`,
+ * `USB-C-0`, `DP-1.2` or `DUMMY0`: words of letters joined by `-`, maybe a
+ * `-`, then numbers joined by `.` or `-`. Or `default`. GDK gives it as the
+ * model. A model name such as `DELL U2415` has a space, so it is not one.
+ * The backend's `is_connector` uses the same rule.
+ */
+const CONNECTOR = /^(?:[a-z]+(?:-[a-z]+)*-?\d+(?:[.-]\d+)*|default)$/i
+
+/**
+ * Whether a display's name belongs to it rather than to the output it is
+ * plugged into. On Windows, tao names a display by its output, such as
+ * `\\.\DISPLAY2`. On X11, GDK gives the XRandR output name, such as `HDMI-1`,
+ * or `screen` without XRandR. Whatever display is plugged in there gets that
+ * name, so neither is the display's own. On macOS and Wayland the name comes
+ * from the display's model, which two of a kind share. The backend's
+ * `is_own_name` uses the same rule.
+ */
+export function isOwnName(name: string | null): name is string {
+  return (
+    name !== null &&
+    !name.toLowerCase().startsWith(SLOT_PREFIX) &&
+    name.toLowerCase() !== "screen" &&
+    !CONNECTOR.test(name)
+  )
+}
+
+/** Whether `m` has a name of its own that no other display in `list` has. */
+export function nameIsOwn(list: Display[], m: Display): boolean {
+  return isOwnName(m.name) && list.filter((o) => o.name === m.name).length === 1
+}
+
+/** Where the backend put a screen window it showed. */
+export interface Placement {
+  /** The chosen display existed. When false, the window went to another one. */
+  chosen: boolean
+  /** The display the window was put on. */
+  display: Display | null
+  /** Where that display is in the list now. */
+  index: number | null
+  /** The display the window reports it is on, read back after the move. Null when not asked for. */
+  on: Display | null
+  /** A hide came in while it showed, so the window stays hidden. */
+  hidden?: boolean
+}
+
 /** Sent by the backend after a screen window has really been hidden. */
 export const HIDDEN = "screen-hidden"
+
+/**
+ * Sent by the room window once it has put up a frame pushed with a `cut`,
+ * with that cut. The old frame is gone from the window by then.
+ */
+export const FRAME_APPLIED = "live-output-applied"
+
+/**
+ * Sent by the output window when its player for a clip starts playing. `take`
+ * is the number the main window sent with that clip's frame, so the main
+ * window can ignore a late event from an earlier take. `rev` is the playback
+ * revision the player had applied (see `currentMediaRev`), so the main window
+ * can ignore an event sent before a seek or restart it has since made.
+ */
+export const MEDIA_STARTED = "output-media-started"
+
+export interface MediaStarted {
+  id: string
+  take: number
+  /** Where the output's player started, in seconds. */
+  at: number
+  rev: number
+}
+
+/**
+ * Sent by the output window when its player plays a clip to the end (or its
+ * out point) without looping. The main window runs the clip's end behavior
+ * then, since that is when the room has seen the end.
+ */
+export const MEDIA_ENDED = "output-media-ended"
+
+export interface MediaEnded {
+  id: string
+  take: number
+  /** The playback revision the player had applied, as for {@link MediaStarted}. */
+  rev: number
+}
 
 /**
  * Called from inside a fullscreen window. The backend hides it and then tells
@@ -32,18 +140,18 @@ export function hideSelf(screen: Screen) {
 export function followState<T>(
   event: string,
   command: string,
-  apply: (value: T | null) => void,
+  apply: (value: T | null, changed: boolean) => void,
 ): () => void {
   let heard = false
   let disposed = false
   const unlisten = listen<T>(event, (e) => {
     heard = true
-    apply(e.payload ?? null)
+    apply(e.payload ?? null, true)
   })
   unlisten
     .then(() => invoke<T | null>(command))
     .then((value) => {
-      if (!heard && !disposed) apply(value ?? null)
+      if (!heard && !disposed) apply(value ?? null, false)
     })
     .catch(() => {})
   return () => {

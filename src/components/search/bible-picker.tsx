@@ -10,7 +10,6 @@ import {
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { island } from "@/engine/island"
-import { chooseTranslation } from "@/engine/translation"
 import { MOD } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 import { addVerses, sendVerses } from "@/search/actions"
@@ -22,10 +21,11 @@ import {
   pickerStep,
   rangeLabel,
   referenceText,
+  versesBetween,
   type PickerStep,
 } from "@/search/reference"
 import { search, useSearch } from "@/search/store"
-import { useBibleStore } from "@/stores/bible-store"
+import { askForBible, useBibleStore } from "@/stores/bible-store"
 import type { Book, Verse } from "@/types"
 import { Choice, Hints } from "./parts"
 
@@ -40,6 +40,7 @@ export function BiblePicker() {
       <DialogContent
         showCloseButton={false}
         aria-describedby={undefined}
+        onCloseAutoFocus={search.returnFocus}
         className="top-[7vh] flex max-h-[86vh] translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-[1040px]"
       >
         {/* The title stays up while the books load, so the dialog is always named. */}
@@ -69,18 +70,61 @@ function PickerHead() {
           value={live}
           options={choices}
           onChange={(id) => void chooseTranslation(id)}
+          keepFocus
         />
       )}
     </div>
   )
 }
 
-/** The verses a step has picked, clipped to the chapter. */
+/**
+ * Switch the Bible. Rust numbers each switch as it arrives, a spoken one as
+ * it is heard, so the switch is asked for at once, not after an earlier one
+ * finishes. The newest switch then wins whichever one finishes last. The
+ * search store keeps the place, writing the field again in the new book
+ * names, as it does for a switch from anywhere.
+ */
+async function chooseTranslation(id: number) {
+  const was = useBibleStore.getState().activeTranslationId
+  try {
+    // Rust answers with the Bible in force, which a newer switch may have set.
+    const won = await askForBible(id)
+    // The books load first, so the new Bible and its names show together.
+    await Promise.all([booksOf(was), booksOf(won.translation_id)])
+    // A newer switch that is shown already, from here or a voice command, stays.
+    useBibleStore.getState().followTranslation(won)
+  } catch (err) {
+    console.error(err)
+    island.notify({ tone: "error", title: "Couldn't switch the Bible", detail: String(err) })
+  }
+}
+
+/** Where verse n sits among the tiles, or -1. A translation can leave verses out. */
+function tileOf(verses: Verse[], n: number): number {
+  return verses.findIndex((v) => v.verse === n)
+}
+
+/** Which grid a step shows. The grid cursor belongs to one. */
+function stepKeyOf(step: PickerStep, text: string): string {
+  return step.kind === "books"
+    ? `b|${text.trim().toLowerCase()}`
+    : step.kind === "chapters"
+      ? `c|${step.book.book_number}`
+      : `v|${step.book.book_number}:${step.chapter}`
+}
+
+/** The book tiles in grid order, Old Testament first. */
+function bookTiles(books: Book[]): Book[] {
+  return [
+    ...books.filter((b) => b.testament === "OT"),
+    ...books.filter((b) => b.testament === "NT"),
+  ]
+}
+
+/** The verses a step has picked. A range that runs past the chapter picks none. */
 function pickedIn(step: PickerStep, verses: Verse[]): Verse[] {
   if (step.kind !== "verses" || step.from == null) return []
-  const lo = Math.min(step.from, step.to ?? step.from)
-  const hi = Math.max(step.from, step.to ?? step.from)
-  return verses.filter((v) => v.verse >= lo && v.verse <= hi)
+  return versesBetween(verses, step.from, step.to ?? step.from)
 }
 
 function PickerBody() {
@@ -105,19 +149,26 @@ function PickerBody() {
   // In the verses grid, the end of the pick that Shift moves.
   const [end, setEnd] = useState({ key: "", n: 0 })
 
-  const stepKey =
-    step.kind === "books"
-      ? `b|${shown.trim().toLowerCase()}`
-      : step.kind === "chapters"
-        ? `c|${step.book.book_number}`
-        : `v|${step.book.book_number}:${step.chapter}`
+  const stepKey = stepKeyOf(step, shown)
   const at = cursor.key === stepKey ? cursor.i : 0
+  // In the verses grid, the end of the pick the arrows move: the one moved
+  // last, while it is still an end of the pick in the field.
+  const pickTo = step.kind === "verses" ? (step.to ?? step.from) : undefined
+  const moving =
+    step.kind !== "verses" || step.from == null
+      ? undefined
+      : end.key === stepKey && (end.n === step.from || end.n === pickTo)
+        ? end.n
+        : pickTo
 
-  const ot = step.kind === "books" ? step.books.filter((b) => b.testament === "OT") : []
-  const nt = step.kind === "books" ? step.books.filter((b) => b.testament === "NT") : []
-  const tiles = [...ot, ...nt]
+  const tiles = step.kind === "books" ? bookTiles(step.books) : []
+  const ot = tiles.filter((b) => b.testament === "OT")
+  const nt = tiles.filter((b) => b.testament === "NT")
 
+  // The grid and its buttons show the field as it was a beat ago. Acting on
+  // them now would act on that, not on what the field says.
   function goTo(text: string, next?: { key: string; i: number }) {
+    if (pending) return
     search.setReference(text)
     if (next) setCursor(next)
   }
@@ -133,16 +184,17 @@ function PickerBody() {
     goTo("", { key: "b|", i: Math.max(i, 0) })
   }
   function backToChapters(book: Book, chapter: number) {
-    goTo(referenceText(book), { key: `c|${book.book_number}`, i: chapter - 1 })
+    // A typed chapter may be past the end of the book.
+    const i = Math.max(Math.min(chapter, book.chapters) - 1, 0)
+    goTo(referenceText(book), { key: `c|${book.book_number}`, i })
   }
 
   /** Pick verse n alone, or stretch the pick to it with Shift. */
   function pickVerse(n: number, extend: boolean) {
-    if (step.kind !== "verses") return
+    if (step.kind !== "verses" || pending) return
     const key = stepKey
-    if (extend && step.from != null) {
+    if (extend && step.from != null && moving != null) {
       const to = step.to ?? step.from
-      const moving = end.key === key && (end.n === step.from || end.n === to) ? end.n : to
       const anchor = moving === to ? step.from : to
       search.setReference(
         referenceText(step.book, step.chapter, Math.min(anchor, n), Math.max(anchor, n)),
@@ -151,49 +203,94 @@ function PickerBody() {
       search.setReference(referenceText(step.book, step.chapter, n))
     }
     setEnd({ key, n })
-    document.getElementById(`pick-${n - 1}`)?.scrollIntoView({ block: "nearest" })
+    document.getElementById(`pick-${tileOf(verses, n)}`)?.scrollIntoView({ block: "nearest" })
   }
 
   /**
    * Enter and the buttons read the live field, not the grid a beat behind, so
-   * "John 3:16" then a quick Enter sends verse 16 and not verse 1.
+   * "John 3:16" then a quick Enter sends verse 16 and not verse 1. The chapter
+   * may still be loading, so the pick returns nothing once `live` says the
+   * window closed, the field changed or a newer action began. `names` are the
+   * book names `text` is read in.
    */
-  async function livePick(): Promise<Verse[]> {
-    const live = pickerStep(reference, books)
-    if (live.kind !== "verses" || live.from == null) return []
-    const all = await chapterOf(liveTranslation, live.book.book_number, live.chapter)
-    const got = pickedIn(live, all)
+  async function livePick(live: () => boolean, names: Book[], text: string): Promise<Verse[]> {
+    const at = pickerStep(text, names)
+    if (at.kind !== "verses" || at.from == null) return []
+    const all = await chapterOf(liveTranslation, at.book.book_number, at.chapter)
+    if (!live()) return []
+    const got = pickedIn(at, all)
     if (got.length === 0) {
+      const to = at.to ?? at.from
+      // The chapter came from the live Bible, so the warning names it, not the grid's.
+      const bible = translations.find((t) => t.id === liveTranslation)?.abbreviation
       island.notify({
         tone: "warn",
-        title: `${bookLabel(live.book.name)} ${live.chapter}:${live.from} isn't in ${abbreviation || "this Bible"}`,
+        title: `${pickLabel(at.book, at.chapter, Math.min(at.from, to), Math.max(at.from, to))} isn't in ${bible || "this Bible"}`,
       })
     }
     return got
   }
 
-  async function send() {
-    const got = await livePick()
+  async function send(live = search.begin(), names = books, text = reference) {
+    const got = await livePick(live, names, text)
     if (got.length === 0) return
     sendVerses(got)
     search.close()
   }
 
-  async function add() {
-    addVerses(await livePick())
+  async function add(live = search.begin(), names = books, text = reference) {
+    addVerses(await livePick(live, names, text))
+  }
+
+  /**
+   * After a Bible switch, the field may be written in either Bible's book
+   * names while the new ones load. Enter waits for the field to be written in
+   * the new names and then reads it, unless it changed, the window closed or a
+   * newer action began meanwhile. In a grid it opens the tile under the
+   * cursor, as the grid shows it in the new names. A book is found by its
+   * number, since the new Bible may lack books before it. If it lacks the
+   * book itself, nothing opens. The grid may still show the field from before
+   * the switch. Its cursor then points at another grid, so Enter opens the
+   * first tile of the grid the field asks for.
+   */
+  async function enterOnceNamed(adding: boolean) {
+    const under = step.kind === "books" ? tiles[at] : undefined
+    const live = search.begin()
+    await search.named()
+    const names = await booksOf(liveTranslation)
+    if (!live()) return
+    const text = search.get().reference
+    // The new Bible lacks the book, so the field was emptied. There is nothing to open.
+    if (!text.trim() && reference.trim()) return
+    const now = pickerStep(text, names)
+    const sameGrid = stepKeyOf(now, text) === stepKey
+    if (now.kind === "verses" && now.from != null)
+      void (adding ? add(live, names, text) : send(live, names, text))
+    else if (adding) return
+    else if (now.kind === "chapters") {
+      const i = sameGrid ? at : 0
+      if (i < now.book.chapters) search.setReference(referenceText(now.book, i + 1))
+    } else if (now.kind === "books") {
+      const book = sameGrid
+        ? under && names.find((b) => b.book_number === under.book_number)
+        : bookTiles(now.books)[0]
+      if (book) search.setReference(referenceText(book))
+    }
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     const live = pickerStep(reference, books)
     if (e.key === "Enter") {
       e.preventDefault()
-      if (live.kind === "verses" && live.from != null) {
-        if (e.metaKey || e.ctrlKey) void add()
-        else void send()
-      } else if (pending) {
+      const hasPick = live.kind === "verses" && live.from != null
+      const adding = e.metaKey || e.ctrlKey
+      // The add key only adds. With no verse picked it does nothing.
+      if (hasPick) void (adding ? add() : send())
+      else if (translationId !== liveTranslation) void enterOnceNamed(adding)
+      else if (adding || pending) {
         return
       } else if (step.kind === "books" && tiles[at]) openBook(tiles[at])
-      else if (step.kind === "chapters") openChapter(step.book, at + 1)
+      else if (step.kind === "chapters" && at < step.book.chapters) openChapter(step.book, at + 1)
       return
     }
     const isMove = e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End"
@@ -212,21 +309,64 @@ function PickerBody() {
       setCursor({ key: stepKey, i: next })
       document.getElementById(`pick-${next}`)?.scrollIntoView({ block: "nearest" })
     } else if (verses.length > 0) {
-      if (step.from == null) return pickVerse(1, false)
-      const to = step.to ?? step.from
-      const moving = end.key === stepKey && (end.n === step.from || end.n === to) ? end.n : to
-      const next = gridMove(moving - 1, [verses.length], NUMBER_COLS, e.key)
-      if (next != null) pickVerse(next + 1, e.shiftKey)
+      if (moving == null) return pickVerse(verses[0]!.verse, false)
+      const i = tileOf(verses, moving)
+      // A verse the chapter lacks sits in a gap. An arrow lands on the tile beside it.
+      const after = verses.findIndex((v) => v.verse > moving)
+      const ahead = after < 0 ? verses.length - 1 : after
+      const behind = Math.max((after < 0 ? verses.length : after) - 1, 0)
+      const forward = e.key === "ArrowRight" || e.key === "ArrowDown"
+      const back = e.key === "ArrowLeft" || e.key === "ArrowUp"
+      const next =
+        i >= 0 || !(forward || back)
+          ? gridMove(i, [verses.length], NUMBER_COLS, e.key)
+          : forward
+            ? ahead
+            : behind
+      if (next != null) pickVerse(verses[next]!.verse, e.shiftKey)
     }
   }
 
   const lastStep = step.kind === "books" ? 0 : step.kind === "chapters" ? 1 : 2
-  const activeTile =
+  // Only a tile that is on screen can be the active one.
+  const activeIndex =
     step.kind === "verses"
-      ? step.from != null
-        ? `pick-${(end.key === stepKey ? end.n : (step.to ?? step.from)) - 1}`
-        : undefined
-      : `pick-${at}`
+      ? moving != null
+        ? tileOf(verses, moving)
+        : -1
+      : at < (step.kind === "books" ? tiles.length : step.book.chapters)
+        ? at
+        : -1
+  const activeTile = activeIndex >= 0 ? `pick-${activeIndex}` : undefined
+  // When no grid is up, say why once in the status line, and don't point the
+  // field at a grid. The text stays the same while the typing goes on, so it
+  // is read out once. The visible copy is hidden from screen readers.
+  const empty =
+    step.kind === "books"
+      ? books.length === 0
+        ? "No Bible is installed yet. Add one in Settings."
+        : tiles.length === 0
+          ? "No book matches. Type a book, like John, or a reference, like John 3:16."
+          : null
+      : step.kind === "verses" && verses.length === 0
+        ? `${bookLabel(step.book.name)} has ${step.book.chapters} ${step.book.chapters === 1 ? "chapter" : "chapters"} in ${abbreviation || "this Bible"}.`
+        : null
+  // A grid is open whenever one is on screen, so the field's expanded state
+  // changes only when the grid shows or goes. While it lags behind the field
+  // it is inert, so the field does not point into it, and the status line
+  // says which chapter is on its way.
+  const listOpen = empty == null
+  const gridUp = listOpen && !pending
+  const ahead = pending ? pickerStep(reference, books) : step
+  const loadingChapter =
+    pending &&
+    ahead.kind === "verses" &&
+    (step.kind !== "verses" ||
+      step.book.book_number !== ahead.book.book_number ||
+      step.chapter !== ahead.chapter ||
+      translationId !== liveTranslation)
+      ? `Loading ${bookLabel(ahead.book.name)} ${ahead.chapter}`
+      : null
   const pickName =
     step.kind === "verses" && picked.length > 0
       ? pickLabel(step.book, step.chapter, picked[0]!.verse, picked.at(-1)!.verse)
@@ -241,15 +381,19 @@ function PickerBody() {
             autoFocus
             role="combobox"
             aria-label="Reference"
-            aria-expanded
-            aria-controls="picker-grid"
-            aria-activedescendant={activeTile}
+            aria-expanded={listOpen}
+            aria-controls={listOpen ? "picker-grid" : undefined}
+            aria-activedescendant={gridUp ? activeTile : undefined}
             aria-autocomplete="list"
             value={reference}
             placeholder="Type a reference, like John 3:16"
             spellCheck={false}
             onFocus={(e) => e.currentTarget.select()}
-            onChange={(e) => search.setReference(e.target.value)}
+            onChange={(e) => {
+              search.setReference(e.target.value)
+              // Typed text sets both ends of the pick. Shift moves the last one again.
+              setEnd({ key: "", n: 0 })
+            }}
             onKeyDown={onKeyDown}
             className="min-w-0 flex-1 bg-transparent font-display text-[30px] leading-tight font-semibold text-text outline-none placeholder:text-text-3"
           />
@@ -272,6 +416,9 @@ function PickerBody() {
             ))}
           </ol>
         </div>
+        <p role="status" className="sr-only">
+          {pending ? loadingChapter : empty}
+        </p>
       </div>
 
       <div
@@ -281,6 +428,7 @@ function PickerBody() {
           step.kind !== "books" && "scroll-pb-64",
           pending && "opacity-70 delay-150",
         )}
+        inert={pending}
       >
         {step.kind === "books" && (
           <BooksGrid
@@ -336,11 +484,11 @@ function PickerBody() {
         <Button variant="secondary" onClick={() => search.close()}>
           Cancel
         </Button>
-        <Button variant="secondary" disabled={!pickName} onClick={() => void add()}>
+        <Button variant="secondary" disabled={!pickName || pending} onClick={() => void add()}>
           <PlusIcon />
           Add to schedule
         </Button>
-        <Button disabled={!pickName} onClick={() => void send()}>
+        <Button disabled={!pickName || pending} onClick={() => void send()}>
           <ArrowUpRightIcon />
           {pickName ? `Send ${pickName} to Preview` : "Send to Preview"}
           <CornerDownLeftIcon aria-hidden className="size-4" />
@@ -357,10 +505,6 @@ const previewDock = "sticky -bottom-4 mt-4 bg-popover pb-4"
 const tileOn = "bg-sel text-sel-text ring-1 ring-sel-edge"
 const tileOff = "bg-control text-text hover:bg-control-hover"
 
-function Heading({ children }: { children: React.ReactNode }) {
-  return <h3 className="pt-1 pb-2 text-[13px] font-semibold text-text-2">{children}</h3>
-}
-
 function BooksGrid({
   ot,
   nt,
@@ -376,20 +520,24 @@ function BooksGrid({
 }) {
   if (empty === "none") {
     return (
-      <p className="m-auto text-sm text-text-2">No Bible is installed yet. Add one in Settings.</p>
+      <p aria-hidden className="m-auto text-sm text-text-2">
+        No Bible is installed yet. Add one in Settings.
+      </p>
     )
   }
   if (empty != null) {
     return (
-      <p className="m-auto text-sm text-text-2">
+      <p aria-hidden className="m-auto text-sm text-text-2">
         No book starts with “{empty}”. Type a book, like John, or a reference, like John 3:16.
       </p>
     )
   }
   const section = (title: string, list: Book[], offset: number) =>
     list.length > 0 && (
-      <section aria-label={title}>
-        <Heading>{title}</Heading>
+      <div role="group" aria-label={title}>
+        <p aria-hidden className="pt-1 pb-2 text-[13px] font-semibold text-text-2">
+          {title}
+        </p>
         <div className="grid grid-cols-7 gap-1.5">
           {list.map((b, k) => {
             const i = offset + k
@@ -408,7 +556,7 @@ function BooksGrid({
             )
           })}
         </div>
-      </section>
+      </div>
     )
   return (
     <div id="picker-grid" role="listbox" aria-label="Books" className="flex flex-col gap-4">
@@ -563,7 +711,7 @@ function VersesGrid({
     return (
       <>
         <StepHead back="Chapters" onBack={onBack} title={name} meta="" />
-        <p className="m-auto text-sm text-text-2">
+        <p aria-hidden className="m-auto text-sm text-text-2">
           {bookLabel(step.book.name)} has {step.book.chapters}{" "}
           {step.book.chapters === 1 ? "chapter" : "chapters"} in {abbreviation || "this Bible"}.
         </p>

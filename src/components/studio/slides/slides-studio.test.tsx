@@ -25,7 +25,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() =>
     Promise.resolve({
       get: vi.fn(),
-      set: vi.fn((key: string, value: unknown) => {
+      set: vi.fn(async (key: string, value: unknown) => {
         if (key === "items") disk.staged = structuredClone(value)
       }),
       save: vi.fn(async () => {
@@ -38,6 +38,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   ),
 }))
 
+import { island } from "@/engine/island"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import {
   flushPresentations,
@@ -3143,5 +3144,17 @@ describe("SlidesStudio", () => {
       key(document.activeElement!, "ArrowUp", { altKey: true })
       expect(list()[0]).toMatch(/^Shape/)
     })
+  })
+
+  it("shows a notice inside the Studio, which covers the island, and Dismiss works there", () => {
+    act(() => island.reset())
+    act(() => island.notify({ tone: "success", title: "Theme saved" }))
+    const studio = document.querySelector("[data-studio-root]")!
+    const slot = studio.querySelector<HTMLElement>('[data-slot="dialog-notices"]')
+    expect(slot?.textContent).toContain("Theme saved")
+    const dismiss = slot?.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]')
+    expect(dismiss?.className).not.toContain("hidden")
+    act(() => dismiss?.click())
+    expect(studio.querySelector('[data-slot="dialog-notices"]')).toBeNull()
   })
 })

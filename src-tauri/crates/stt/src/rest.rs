@@ -3,19 +3,39 @@
 //! Buffers audio and periodically POSTs to the Deepgram REST endpoint.
 //! Produces the same `TranscriptEvent` types as the WebSocket client.
 
+use std::time::Duration;
+
 use crate::error::SttError;
 use crate::types::{SttConfig, TranscriptEvent, Word};
+
+const ENDPOINT: &str = "https://api.deepgram.com/v1/listen";
+
+/// The longest one request may take, answer included. A request that never
+/// finishes would leave the transcript marked connected with no words coming.
+/// Five seconds of audio is well under this on a slow link.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub struct DeepgramRestClient {
     config: SttConfig,
     client: reqwest::Client,
+    endpoint: String,
 }
 
 impl DeepgramRestClient {
     pub fn new(config: SttConfig) -> Self {
+        Self::with(config, ENDPOINT, REQUEST_TIMEOUT)
+    }
+
+    /// A client for `endpoint`, whose requests fail once `timeout` passes.
+    pub(crate) fn with(config: SttConfig, endpoint: &str, timeout: Duration) -> Self {
         Self {
             config,
-            client: reqwest::Client::new(),
+            // `Client::new` panics in the same case, when TLS cannot start.
+            client: reqwest::Client::builder()
+                .timeout(timeout)
+                .build()
+                .expect("the HTTP client should build"),
+            endpoint: endpoint.to_string(),
         }
     }
 
@@ -34,10 +54,8 @@ impl DeepgramRestClient {
         }
 
         let url = format!(
-            "https://api.deepgram.com/v1/listen?model={}&encoding={}&sample_rate={}&channels=1&punctuate=true&smart_format=true",
-            self.config.model,
-            self.config.encoding,
-            self.config.sample_rate,
+            "{}?model={}&encoding={}&sample_rate={}&channels=1&punctuate=true&smart_format=true",
+            self.endpoint, self.config.model, self.config.encoding, self.config.sample_rate,
         );
 
         let response = self

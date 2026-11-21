@@ -1,5 +1,5 @@
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use axum::{
     extract::{Request, State as AxumState},
@@ -40,14 +40,44 @@ impl Default for HttpConfig {
     }
 }
 
+/// Whether the server may still act on requests. Graceful shutdown lets
+/// requests already in flight finish, so a stop closes this first. A request
+/// that got past the key check before the stop is then refused, not run.
+#[derive(Clone)]
+struct Gate(Arc<RwLock<bool>>);
+
+impl Gate {
+    fn new() -> Self {
+        Self(Arc::new(RwLock::new(true)))
+    }
+
+    /// Refuse every request from now on. Waits for a command being
+    /// dispatched right now, so none runs after this returns.
+    fn close(&self) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = false;
+    }
+
+    /// Run `act` only while the gate is open. Holds the gate while it runs.
+    fn run<T>(&self, act: impl FnOnce() -> T) -> Option<T> {
+        let open = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        open.then(act)
+    }
+}
+
 /// Handle to a running HTTP server. Call `stop()` to shut it down.
 pub struct HttpHandle {
     shutdown_tx: Option<watch::Sender<bool>>,
+    gate: Gate,
+    /// Tests wait on it for a request to get past the key check.
+    #[cfg(test)]
+    admitted: Arc<tokio::sync::Notify>,
 }
 
 impl HttpHandle {
-    /// Signal the HTTP server to stop gracefully.
+    /// Refuse requests from now on, including ones already in flight, and
+    /// signal the HTTP server to stop gracefully.
     pub fn stop(&mut self) {
+        self.gate.close();
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(true);
         }
@@ -75,6 +105,7 @@ pub struct HttpStartResult {
 struct AppState<S: CommandSink> {
     sink: Arc<S>,
     status: Arc<tokio::sync::RwLock<StatusSnapshot>>,
+    gate: Gate,
 }
 
 /// Snapshot of the current application state, served by `GET /api/v1/status`.
@@ -118,12 +149,21 @@ where
         .parse()
         .map_err(|e| CommandError::DispatchFailed(format!("Invalid bind address: {e}")))?;
 
+    let gate = Gate::new();
     let state = Arc::new(AppState {
         sink,
         status,
+        gate: gate.clone(),
     });
 
-    let key: Arc<str> = config.key.into();
+    #[cfg(test)]
+    let admitted = Arc::new(tokio::sync::Notify::new());
+    let key = Key {
+        secret: config.key.into(),
+        gate: gate.clone(),
+        #[cfg(test)]
+        admitted: admitted.clone(),
+    };
     let guarded = Router::new()
         .route("/api/v1/status", get(status_handler::<S>))
         .route("/api/v1/control", post(control_handler::<S>))
@@ -164,6 +204,9 @@ where
     Ok(HttpStartResult {
         handle: HttpHandle {
             shutdown_tx: Some(shutdown_tx),
+            gate,
+            #[cfg(test)]
+            admitted,
         },
         bound_port,
     })
@@ -171,13 +214,24 @@ where
 
 // --- Route handlers ---
 
-/// Let a request through only when it carries the server's key.
-async fn require_key(
-    AxumState(key): AxumState<Arc<str>>,
-    request: Request,
-    next: Next,
-) -> Response {
-    if key_matches(request.headers(), &key) {
+/// The key check's state: the secret, and the gate a stop closes.
+#[derive(Clone)]
+struct Key {
+    secret: Arc<str>,
+    gate: Gate,
+    #[cfg(test)]
+    admitted: Arc<tokio::sync::Notify>,
+}
+
+/// Let a request through only when it carries the server's key, and only
+/// while the server has not been stopped.
+async fn require_key(AxumState(key): AxumState<Key>, request: Request, next: Next) -> Response {
+    if key.gate.run(|| ()).is_none() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    if key_matches(request.headers(), &key.secret) {
+        #[cfg(test)]
+        key.admitted.notify_one();
         next.run(request).await
     } else {
         StatusCode::UNAUTHORIZED.into_response()
@@ -226,9 +280,14 @@ async fn health_handler() -> impl IntoResponse {
 
 async fn status_handler<S: CommandSink + 'static>(
     AxumState(state): AxumState<Arc<AppState<S>>>,
-) -> impl IntoResponse {
-    let snapshot = state.status.read().await;
-    Json(snapshot.clone())
+) -> Response {
+    let snapshot = state.status.read().await.clone();
+    // The snapshot lock can be held for a while. Remote may have been turned
+    // off since the key check, and then nothing may go back to the phone.
+    match state.gate.run(|| snapshot) {
+        Some(snapshot) => Json(snapshot).into_response(),
+        None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -248,7 +307,21 @@ async fn control_handler<S: CommandSink + 'static>(
     AxumState(state): AxumState<Arc<AppState<S>>>,
     Json(request): Json<ControlRequest>,
 ) -> impl IntoResponse {
-    match CommandDispatcher::dispatch(&request.command, &*state.sink) {
+    // The body can take a while to arrive. Remote may have been turned off
+    // since the key check, and then the command must not run.
+    let Some(result) = state
+        .gate
+        .run(|| CommandDispatcher::dispatch(&request.command, &*state.sink))
+    else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(ControlResponse {
+                success: false,
+                error: Some("Remote is off".into()),
+            }),
+        );
+    };
+    match result {
         Ok(()) => (
             StatusCode::OK,
             Json(ControlResponse {
@@ -321,9 +394,8 @@ mod tests {
         assert!(result.bound_port > 0);
         assert!(result.handle.is_active());
 
+        // `stop` takes the shutdown sender before it returns.
         result.handle.stop();
-        // Give the server a moment to shut down
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert!(!result.handle.is_active());
     }
 
@@ -533,6 +605,68 @@ mod tests {
 
         let mut handle = result.handle;
         handle.stop();
+    }
+
+    #[tokio::test]
+    async fn a_command_in_flight_when_remote_turns_off_does_not_run() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let sink = Arc::new(MockSink::new());
+        let mut result = start_http_server(local_config(0), sink.clone(), new_shared_status())
+            .await
+            .expect("should bind");
+        let port = result.bound_port;
+
+        // A phone with the right key sends Show, but the body is still on its way.
+        let body = r#"{"command":"show"}"#;
+        let (head, tail) = body.split_at(5);
+        let mut stream = tokio::net::TcpStream::connect(format!("127.0.0.1:{port}"))
+            .await
+            .expect("connect");
+        let request = format!(
+            "POST /api/v1/control HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Hark-Key: {KEY}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{head}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).await.expect("write");
+        // The request is past the key check. The test runtime has one thread,
+        // so this runs once the handler is waiting for the body.
+        result.handle.admitted.notified().await;
+
+        // Remote turns off. Then the rest of the body arrives.
+        result.handle.stop();
+        stream.write_all(tail.as_bytes()).await.expect("write");
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.expect("read");
+
+        assert!(response.contains("503"), "Expected 503, got: {response}");
+        assert_eq!(sink.command_count(), 0, "Show must not run after Remote is off");
+    }
+
+    #[tokio::test]
+    async fn a_status_request_waiting_when_remote_turns_off_gets_nothing() {
+        let status = new_shared_status();
+        status.write().await.live_verse = Some("John 3:16".into());
+        let mut result =
+            start_http_server(local_config(0), Arc::new(MockSink::new()), status.clone())
+                .await
+                .expect("should bind");
+        let port = result.bound_port;
+
+        // The frontend is writing the snapshot, so the request passes the key
+        // check and waits for the lock. The test runtime has one thread, so
+        // this goes on once the handler is waiting for the lock.
+        let writing = status.write().await;
+        let request =
+            tokio::spawn(async move { raw_http_request(port, "GET", "/api/v1/status", None).await });
+        result.handle.admitted.notified().await;
+
+        // Remote turns off. Then the write finishes.
+        result.handle.stop();
+        drop(writing);
+        let response = request.await.expect("request");
+
+        assert!(response.contains("503"), "Expected 503, got: {response}");
+        assert!(!response.contains("John 3:16"), "No status after Remote is off: {response}");
     }
 
     #[test]

@@ -8,16 +8,19 @@ import { usePresentationStore } from "@/stores/presentation-store"
  * browser never downloads or parses its code: the Studio, and the theme
  * designer with fabric and moveable.
  */
-function onFirstOpen(useOpen: () => boolean, load: () => Promise<ComponentType>) {
+function onFirstOpen<P extends object = object>(
+  useOpen: () => boolean,
+  load: () => Promise<ComponentType<P>>,
+) {
   const Component = lazy(() => load().then((c) => ({ default: c })))
-  return function Gate() {
+  return function Gate(props: P) {
     const open = useOpen()
     const [wanted, setWanted] = useState(open)
     if (open && !wanted) setWanted(true)
     if (!wanted) return null
     return (
       <Suspense fallback={null}>
-        <Component />
+        <Component {...props} />
       </Suspense>
     )
   }

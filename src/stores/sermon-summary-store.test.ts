@@ -1,5 +1,7 @@
 import { describe, expect, it, beforeEach } from "vitest"
 import {
+  guidance,
+  closestPoint,
   shouldRefresh,
   REFRESH_MIN_NEW_WORDS,
   REFRESH_MIN_INTERVAL_MS,
@@ -12,7 +14,7 @@ describe("shouldRefresh", () => {
   it("returns false while a refresh is already in flight, even when both gates pass", () => {
     expect(
       shouldRefresh(
-        { status: "updating", lastUpdatedAt: null, wordCountAtLastRun: 0 },
+        { status: "updating", lastUpdatedAt: null, wordCountAtLastRun: 0, failedAt: null },
         now,
         REFRESH_MIN_NEW_WORDS,
       ),
@@ -22,7 +24,7 @@ describe("shouldRefresh", () => {
   it("returns false at 149 new words (one below the minimum)", () => {
     expect(
       shouldRefresh(
-        { status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 0 },
+        { status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 0, failedAt: null },
         now,
         REFRESH_MIN_NEW_WORDS - 1,
       ),
@@ -32,7 +34,7 @@ describe("shouldRefresh", () => {
   it("returns true at exactly 150 new words on the first run (lastUpdatedAt null)", () => {
     expect(
       shouldRefresh(
-        { status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 0 },
+        { status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 0, failedAt: null },
         now,
         REFRESH_MIN_NEW_WORDS,
       ),
@@ -43,7 +45,7 @@ describe("shouldRefresh", () => {
     const lastUpdatedAt = now - (REFRESH_MIN_INTERVAL_MS - 1_000)
     expect(
       shouldRefresh(
-        { status: "idle", lastUpdatedAt, wordCountAtLastRun: 0 },
+        { status: "idle", lastUpdatedAt, wordCountAtLastRun: 0, failedAt: null },
         now,
         REFRESH_MIN_NEW_WORDS,
       ),
@@ -54,7 +56,7 @@ describe("shouldRefresh", () => {
     const lastUpdatedAt = now - REFRESH_MIN_INTERVAL_MS
     expect(
       shouldRefresh(
-        { status: "idle", lastUpdatedAt, wordCountAtLastRun: 0 },
+        { status: "idle", lastUpdatedAt, wordCountAtLastRun: 0, failedAt: null },
         now,
         REFRESH_MIN_NEW_WORDS,
       ),
@@ -63,13 +65,30 @@ describe("shouldRefresh", () => {
 
   it("counts new words relative to wordCountAtLastRun (449 - 300 = 149 → false)", () => {
     expect(
-      shouldRefresh({ status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 300 }, now, 449),
+      shouldRefresh(
+        { status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 300, failedAt: null },
+        now,
+        449,
+      ),
     ).toBe(false)
+  })
+
+  it("waits a minute after a failed rewrite before it tries by itself", () => {
+    const s = { status: "error", lastUpdatedAt: null, wordCountAtLastRun: 0 } as const
+    const words = REFRESH_MIN_NEW_WORDS
+    expect(shouldRefresh({ ...s, failedAt: now - REFRESH_MIN_INTERVAL_MS + 1 }, now, words)).toBe(
+      false,
+    )
+    expect(shouldRefresh({ ...s, failedAt: now - REFRESH_MIN_INTERVAL_MS }, now, words)).toBe(true)
   })
 
   it("counts new words relative to wordCountAtLastRun (450 - 300 = 150 → true)", () => {
     expect(
-      shouldRefresh({ status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 300 }, now, 450),
+      shouldRefresh(
+        { status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 300, failedAt: null },
+        now,
+        450,
+      ),
     ).toBe(true)
   })
 })
@@ -139,6 +158,13 @@ describe("useSermonSummaryStore", () => {
 
 describe("the operator's points", () => {
   const store = () => useSermonSummaryStore.getState()
+  const theirs = () => store().mine.map((m) => m !== null)
+  const snapshot = () => ({
+    paragraphs: store().paragraphs,
+    mine: store().mine,
+    dropped: store().dropped,
+    ids: store().ids,
+  })
 
   beforeEach(() => {
     store().reset()
@@ -149,7 +175,7 @@ describe("the operator's points", () => {
     const before = store().revision
     expect(store().editPoint(1, "two", "  Two, in my words  ")).toBe(true)
     expect(store().paragraphs).toEqual(["one", "Two, in my words", "three"])
-    expect(store().mine).toEqual([false, true, false])
+    expect(store().mine).toEqual([null, { replaced: "two" }, null])
     expect(store().summaryText).toBe("one\n\nTwo, in my words\n\nthree")
     expect(store().revision).toBe(before + 1)
   })
@@ -164,7 +190,7 @@ describe("the operator's points", () => {
     store().editPoint(0, "one", "First, mine")
     store().applyResult("x", ["ONE", "TWO", "THREE", "FOUR"], 500, 2)
     expect(store().paragraphs).toEqual(["First, mine", "TWO", "THREE", "FOUR"])
-    expect(store().mine).toEqual([true, false, false, false])
+    expect(theirs()).toEqual([true, false, false, false])
     expect(store().summaryText).toBe("First, mine\n\nTWO\n\nTHREE\n\nFOUR")
   })
 
@@ -172,26 +198,131 @@ describe("the operator's points", () => {
     store().editPoint(2, "three", "Third, mine")
     store().applyResult("x", ["ONE"], 500, 2)
     expect(store().paragraphs).toEqual(["ONE", "Third, mine"])
-    expect(store().mine).toEqual([false, true])
+    expect(theirs()).toEqual([false, true])
+  })
+
+  it("keeps an edit with its own point when a rewrite adds one in front of it", () => {
+    store().applyResult(
+      "x",
+      ["Grace comes first", "Faith answers grace", "Love follows faith"],
+      300,
+      1,
+    )
+    store().editPoint(1, "Faith answers grace", "Faith is our answer to grace")
+    store().applyResult(
+      "x",
+      [
+        "Grace comes first",
+        "Prayer keeps us close to God",
+        "Faith answers grace",
+        "Love follows faith",
+      ],
+      500,
+      2,
+    )
+    expect(store().paragraphs).toEqual([
+      "Grace comes first",
+      "Prayer keeps us close to God",
+      "Faith is our answer to grace",
+      "Love follows faith",
+    ])
+    expect(theirs()).toEqual([false, false, true, false])
+  })
+
+  it("puts back an edited point the rewrite left out without overwriting a new one", () => {
+    store().editPoint(1, "two", "Second, mine")
+    store().applyResult("x", ["ONE", "NEW", "THREE"], 500, 2)
+    expect(store().paragraphs).toEqual(["ONE", "Second, mine", "NEW", "THREE"])
+    expect(theirs()).toEqual([false, true, false, false])
+  })
+
+  it("keeps a dropped point out when a rewrite writes it back", () => {
+    store().applyResult(
+      "x",
+      ["Grace comes first", "The offering supports the building fund this month", "Love wins"],
+      300,
+      1,
+    )
+    store().dropPoint(1, "The offering supports the building fund this month")
+    store().applyResult(
+      "x",
+      ["Grace comes first", "The offering supports the building fund, this month.", "Love wins"],
+      500,
+      2,
+    )
+    expect(store().paragraphs).toEqual(["Grace comes first", "Love wins"])
+    // The prior summary sent next time leaves it out too.
+    expect(store().summaryText).toBe("Grace comes first\n\nLove wins")
+  })
+
+  it("does not take an unrelated point for one the operator edited", () => {
+    store().applyResult("x", ["Jesus heals Susan's daughter", "Faith answers grace"], 300, 1)
+    store().editPoint(
+      0,
+      "Jesus heals Susan's daughter",
+      "Jesus heals Susan\u2019s daughter at home",
+    )
+    store().applyResult(
+      "x",
+      [
+        "Jesus heals James's daughter",
+        "Jesus heals Susan's daughter at home",
+        "Faith answers grace",
+      ],
+      500,
+      2,
+    )
+    expect(store().paragraphs).toEqual([
+      "Jesus heals James's daughter",
+      "Jesus heals Susan\u2019s daughter at home",
+      "Faith answers grace",
+    ])
+    expect(theirs()).toEqual([false, true, false])
+  })
+
+  it("does not hide an unrelated point like one the operator dropped", () => {
+    store().applyResult("x", ["Jesus heals Susan's daughter", "Faith answers grace"], 300, 1)
+    store().dropPoint(0, "Jesus heals Susan's daughter")
+    store().applyResult("x", ["Jesus heals James's daughter", "Faith answers grace"], 500, 2)
+    expect(store().paragraphs).toEqual(["Jesus heals James's daughter", "Faith answers grace"])
+  })
+
+  it("leaves out a second copy of the wording the operator replaced", () => {
+    store().editPoint(0, "one", "First, mine")
+    store().applyResult("x", ["First, mine", "One.", "TWO"], 500, 2)
+    expect(store().paragraphs).toEqual(["First, mine", "TWO"])
+    expect(theirs()).toEqual([true, false])
+  })
+
+  it("tells the model which points to keep and which to leave out", () => {
+    store().editPoint(0, "one", "First, mine")
+    store().dropPoint(1, "two")
+    store().addPoint("A closing word")
+    expect(guidance(store())).toEqual({
+      keep: ["First, mine", "A closing word"],
+      leaveOut: ["two"],
+    })
   })
 
   it("takes the rewrite as is when nothing was edited", () => {
     store().applyResult("ONE\n\nTWO", ["ONE", "TWO"], 500, 2)
     expect(store().summaryText).toBe("ONE\n\nTWO")
-    expect(store().mine).toEqual([false, false])
+    expect(store().mine).toEqual([null, null])
   })
 
   it("drops a point and puts it back on Undo", () => {
     store().editPoint(2, "three", "Third, mine")
-    const before = { paragraphs: store().paragraphs, mine: store().mine, ids: store().ids }
+    const before = snapshot()
     expect(store().dropPoint(0, "one")).toBe(true)
     expect(store().paragraphs).toEqual(["two", "Third, mine"])
-    expect(store().mine).toEqual([false, true])
+    expect(theirs()).toEqual([false, true])
+    expect(store().dropped).toEqual(["one"])
 
     expect(store().restorePoints(before, store().paragraphs)).toBe(true)
     expect(store().paragraphs).toEqual(["one", "two", "Third, mine"])
-    expect(store().mine).toEqual([false, false, true])
     expect(store().ids).toEqual(before.ids)
+    expect(theirs()).toEqual([false, false, true])
+    expect(store().dropped).toEqual([])
   })
 
   it("keeps each point's id through edits, drops, adds and rewrites", () => {
@@ -232,7 +363,7 @@ describe("the operator's points", () => {
   })
 
   it("will not undo over a rewrite that landed since", () => {
-    const before = { paragraphs: store().paragraphs, mine: store().mine, ids: store().ids }
+    const before = snapshot()
     store().dropPoint(0, "one")
     const after = store().paragraphs
     store().applyResult("x", ["NEW"], 500, 2)
@@ -244,12 +375,43 @@ describe("the operator's points", () => {
     expect(store().addPoint("  A closing word ")).toBe(true)
     expect(store().addPoint(" ")).toBe(false)
     expect(store().paragraphs.at(-1)).toBe("A closing word")
-    expect(store().mine.at(-1)).toBe(true)
+    expect(store().mine.at(-1)).toEqual({ replaced: null })
   })
 
-  it("forgets whose points were whose on reset", () => {
+  it("forgets whose points were whose, and what was dropped, on reset", () => {
     store().editPoint(0, "one", "mine")
+    store().dropPoint(1, "two")
     store().reset()
     expect(store().mine).toEqual([])
+    expect(store().dropped).toEqual([])
+  })
+})
+
+describe("closestPoint", () => {
+  const sermon = [
+    "God's grace comes before anything we do, and it is free.",
+    "Faith is how we answer God's grace, and it shows in what we do.",
+    "This month the offering supports our building fund",
+  ]
+
+  it("finds a point written back in other words", () => {
+    expect(closestPoint("The offering supports the building fund this month", sermon)).toBe(2)
+    expect(
+      closestPoint("Faith is how we answer God's grace, and it shows in what we do.", sermon),
+    ).toBe(1)
+  })
+
+  it("finds nothing for a point that is not there", () => {
+    expect(closestPoint("Prayer keeps us close", sermon)).toBe(-1)
+  })
+
+  it("takes the closest of two alike points, not the first", () => {
+    expect(
+      closestPoint("Jesus heals Susan's daughter", [
+        "Jesus heals James's daughter",
+        "Jesus heals Susan's daughter at home",
+        "Jesus heals Susan's son",
+      ]),
+    ).toBe(1)
   })
 })
