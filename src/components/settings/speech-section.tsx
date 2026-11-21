@@ -42,7 +42,7 @@ export function SpeechSection() {
             hasKey ? (
               <span className="flex items-center gap-1.5">
                 <CheckIcon className="size-4" aria-hidden />
-                Key connected
+                Key saved
               </span>
             ) : (
               <Button variant="link" size="xs" onClick={() => openSettings("api-keys")}>
