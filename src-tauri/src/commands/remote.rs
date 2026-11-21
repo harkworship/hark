@@ -159,10 +159,9 @@ pub async fn start_osc(
 pub async fn stop_osc(state: State<'_, Mutex<OscRuntime>>) -> Result<(), String> {
     let mut handle = {
         let mut runtime = state.lock().map_err(|e| e.to_string())?;
-        let handle = runtime
-            .handle
-            .take()
-            .ok_or_else(|| "OSC listener is not running".to_string())?;
+        let Some(handle) = runtime.handle.take() else {
+            return Err("OSC listener is not running".into());
+        };
         runtime.bound_port = None;
         handle
     };
