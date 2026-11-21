@@ -418,12 +418,20 @@ export function templateSlide(t: SlideTemplate, master: SlideMaster): Slide {
   return { id: id(), ...buildTemplate(t, master) }
 }
 
+/** The fields of `d` that are set, for the listed keys only. */
+function only<T extends object, K extends keyof T>(d: Partial<T>, keys: K[]): Partial<T> {
+  const out: Partial<T> = {}
+  for (const k of keys) if (d[k] !== undefined) out[k] = d[k]
+  return out
+}
+
 export interface TextStyle {
   id: string
   label: string
   /** Size the library list shows it at. */
   preview: number
-  make: (font: string) => TextElement
+  /** Builds the box. `d` is the master's text defaults. */
+  make: (d: Partial<TextElement>) => TextElement
 }
 
 const centred = (w: number, h: number) => ({
@@ -433,52 +441,56 @@ const centred = (w: number, h: number) => ({
   h,
 })
 
+/** What every text preset takes from the theme when it is set. */
+const LOOK: (keyof TextElement)[] = ["fontFamily", "color", "align"]
+
 export const TEXT_STYLES: TextStyle[] = [
   {
     id: "heading",
     label: "Add a heading",
     preview: 26,
-    make: (f) =>
+    make: (d) =>
       textEl({
         text: "Heading",
         ...centred(1400, 180),
         fontSize: 120,
         fontWeight: 700,
-        fontFamily: f,
+        ...only(d, LOOK),
       }),
   },
   {
     id: "subheading",
     label: "Add a subheading",
     preview: 19,
-    make: (f) =>
+    make: (d) =>
       textEl({
         text: "Subheading",
         ...centred(1200, 120),
         fontSize: 72,
         fontWeight: 600,
-        fontFamily: f,
+        ...only(d, LOOK),
       }),
   },
   {
     id: "body",
     label: "Add body text",
     preview: 15,
-    make: (f) =>
+    // The only preset that also takes the theme's size and weight.
+    make: (d) =>
       textEl({
         text: "Body text",
         ...centred(1200, 200),
         fontSize: 48,
         fontWeight: 400,
         lineHeight: 1.4,
-        fontFamily: f,
+        ...only(d, [...LOOK, "fontSize", "fontWeight"]),
       }),
   },
   {
     id: "reference",
     label: "Scripture reference",
     preview: 14,
-    make: (f) =>
+    make: (d) =>
       textEl({
         text: "John 3:16",
         ...centred(800, 90),
@@ -486,14 +498,14 @@ export const TEXT_STYLES: TextStyle[] = [
         fontWeight: 600,
         color: SOFT,
         letterSpacing: 2,
-        fontFamily: f,
+        ...only(d, LOOK),
       }),
   },
   {
     id: "caption",
     label: "Small caption",
     preview: 12,
-    make: (f) =>
+    make: (d) =>
       textEl({
         text: "CAPTION",
         ...centred(800, 70),
@@ -501,61 +513,94 @@ export const TEXT_STYLES: TextStyle[] = [
         fontWeight: 600,
         letterSpacing: 6,
         color: SOFT,
-        fontFamily: f,
+        ...only(d, LOOK),
       }),
   },
   {
     id: "number",
     label: "Big number",
     preview: 28,
-    make: (f) =>
-      textEl({ text: "3", ...centred(500, 360), fontSize: 300, fontWeight: 800, fontFamily: f }),
+    make: (d) =>
+      textEl({
+        text: "3",
+        ...centred(500, 360),
+        fontSize: 300,
+        fontWeight: 800,
+        ...only(d, LOOK),
+      }),
   },
 ]
 
 export function textStyleEl(s: TextStyle, master: SlideMaster): TextElement {
-  return s.make(fontOf(master))
+  return s.make(master.textDefaults)
 }
+
+/** What a new body text box gets with no theme defaults set. */
+export const BODY_START = TEXT_STYLES.find((t) => t.id === "body")!.make({})
 
 export interface ElementPreset {
   id: string
   label: string
-  make: () => ShapeElement
+  /** Builds the shape. `d` is the master's shape defaults, which sit under the preset's own choices. */
+  make: (d: Partial<ShapeElement>) => ShapeElement
 }
 
+const SHAPE_LOOK: (keyof ShapeElement)[] = ["fill", "stroke", "strokeWidth", "radius"]
+
+/** A shape: the base look, then the theme's defaults, then the preset's own props. */
+function themed(
+  d: Partial<ShapeElement>,
+  p: Partial<ShapeElement> & Pick<ShapeElement, "shape" | "x" | "y" | "w" | "h">,
+): ShapeElement {
+  return shapeEl({ ...only(d, SHAPE_LOOK), ...p })
+}
+
+/** What a new square gets with no theme defaults set. */
+export const SHAPE_START = shapeEl({ shape: "rect", x: 0, y: 0, w: 0, h: 0 })
+
 export const ELEMENTS: ElementPreset[] = [
-  { id: "square", label: "Square", make: () => shapeEl({ shape: "rect", ...centred(400, 400) }) },
+  {
+    id: "square",
+    label: "Square",
+    make: (d) => themed(d, { shape: "rect", ...centred(400, 400) }),
+  },
   {
     id: "rounded",
     label: "Rounded square",
-    make: () => shapeEl({ shape: "rect", ...centred(400, 400), radius: 60 }),
+    make: (d) => themed(d, { shape: "rect", ...centred(400, 400), radius: 60 }),
   },
   {
     id: "circle",
     label: "Circle",
-    make: () => shapeEl({ shape: "ellipse", ...centred(400, 400) }),
+    make: (d) => themed(d, { shape: "ellipse", ...centred(400, 400) }),
   },
   {
     id: "line",
     label: "Line",
-    make: () => shapeEl({ shape: "line", ...centred(600, 40), strokeWidth: 8 }),
+    make: (d) => themed(d, { shape: "line", ...centred(600, 40), strokeWidth: 8 }),
   },
   {
     id: "bar",
     label: "Bar",
-    make: () => shapeEl({ shape: "rect", ...centred(1200, 24), radius: 12 }),
+    make: (d) => themed(d, { shape: "rect", ...centred(1200, 24), radius: 12 }),
   },
   {
     id: "card",
     label: "Card",
-    make: () =>
-      shapeEl({ shape: "rect", ...centred(1200, 600), radius: 40, fill: "#000000", opacity: 0.6 }),
+    make: (d) =>
+      themed(d, {
+        shape: "rect",
+        ...centred(1200, 600),
+        radius: 40,
+        fill: "#000000",
+        opacity: 0.6,
+      }),
   },
   {
     id: "outline",
     label: "Outline box",
-    make: () =>
-      shapeEl({
+    make: (d) =>
+      themed(d, {
         shape: "rect",
         ...centred(800, 500),
         radius: 24,
@@ -566,7 +611,12 @@ export const ELEMENTS: ElementPreset[] = [
   {
     id: "ring",
     label: "Ring",
-    make: () =>
-      shapeEl({ shape: "ellipse", ...centred(400, 400), fill: "transparent", strokeWidth: 10 }),
+    make: (d) =>
+      themed(d, {
+        shape: "ellipse",
+        ...centred(400, 400),
+        fill: "transparent",
+        strokeWidth: 10,
+      }),
   },
 ]

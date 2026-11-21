@@ -14,6 +14,7 @@ import { ColourPicker } from "../colour-picker"
 import { documentColours } from "../colour"
 import { FontPicker } from "../slides/toolbars"
 import { useOneStep } from "../slides/hooks"
+import { BODY_START, SHAPE_START } from "../slides/templates"
 
 const ps = () => usePresentationStore.getState()
 
@@ -80,9 +81,9 @@ export function DefaultsPanel() {
   const sd = master.shapeDefaults
   const setText = (patch: Partial<TextElement>) => ps().updateMasterTextDefaults(patch)
   const setShape = (patch: Partial<ShapeElement>) => ps().updateMasterShapeDefaults(patch)
-  const font = td.fontFamily ?? "Inter, sans-serif"
-  const align = td.align ?? "center"
-  const weight = td.fontWeight ?? 600
+  const font = td.fontFamily ?? BODY_START.fontFamily
+  const align = td.align ?? BODY_START.align
+  const weight = td.fontWeight ?? BODY_START.fontWeight
 
   return (
     <>
@@ -91,7 +92,7 @@ export function DefaultsPanel() {
         <NumberField
           className="mt-3"
           label="Size"
-          value={td.fontSize ?? 72}
+          value={td.fontSize ?? BODY_START.fontSize}
           min={8}
           max={400}
           onCommit={(fontSize) => setText({ fontSize })}
@@ -106,7 +107,7 @@ export function DefaultsPanel() {
         </div>
         <ColourRow
           label="Text colour"
-          value={td.color ?? "#ffffff"}
+          value={td.color ?? BODY_START.color}
           onChange={(color, history) => ps().updateMasterTextDefaults({ color }, history)}
         />
         <p className="mt-3 mb-2 text-[13px] text-text-3">Align</p>
@@ -123,23 +124,26 @@ export function DefaultsPanel() {
             </Chip>
           ))}
         </div>
-        <Helper>New text boxes in a deck that uses this theme start with these.</Helper>
+        <Helper>
+          New text boxes start with the font, colour and alignment. Body text also starts with the
+          size and weight. Headings and the other text styles keep their own size and weight.
+        </Helper>
       </Section>
       <Section title="Shapes">
         <ColourRow
           label="Fill"
-          value={sd.fill ?? "#38d6ff"}
+          value={sd.fill ?? SHAPE_START.fill}
           onChange={(fill, history) => ps().updateMasterShapeDefaults({ fill }, history)}
         />
         <ColourRow
           label="Stroke"
-          value={sd.stroke ?? "#38d6ff"}
+          value={sd.stroke ?? SHAPE_START.stroke}
           onChange={(stroke, history) => ps().updateMasterShapeDefaults({ stroke }, history)}
         />
         <NumberField
           className="mt-3"
           label="Stroke width"
-          value={sd.strokeWidth ?? 0}
+          value={sd.strokeWidth ?? SHAPE_START.strokeWidth}
           min={0}
           max={100}
           onCommit={(strokeWidth) => setShape({ strokeWidth })}
@@ -147,12 +151,15 @@ export function DefaultsPanel() {
         <NumberField
           className="mt-3"
           label="Corner radius"
-          value={sd.radius ?? 12}
+          value={sd.radius ?? SHAPE_START.radius}
           min={0}
           max={500}
           onCommit={(radius) => setShape({ radius })}
         />
-        <Helper>New shapes start with these.</Helper>
+        <Helper>
+          New shapes start with these. A shape that sets its own, like the rounded square's corners,
+          keeps it.
+        </Helper>
       </Section>
     </>
   )

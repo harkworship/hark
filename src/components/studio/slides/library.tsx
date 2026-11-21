@@ -141,16 +141,19 @@ function TemplatesTab() {
 // Elements and text
 
 function ElementsTab() {
+  const master = usePresentationStore((s) => s.draft?.master)
+  if (!master) return null
+  const d = master.shapeDefaults
   return (
     <Section title="Shapes">
       <div className="grid grid-cols-3 gap-3">
         {ELEMENTS.map((e) => {
-          const shape = e.make()
+          const shape = e.make(d)
           return (
             <button
               key={e.id}
               type="button"
-              onClick={() => ps().addElements([e.make()])}
+              onClick={() => ps().addElements([e.make(d)])}
               aria-label={`Add ${e.label.toLowerCase()}`}
               className="flex flex-col items-center gap-1.5 rounded-tile outline-none focus-visible:shadow-focus"
             >
@@ -162,7 +165,10 @@ function ElementsTab() {
           )
         })}
       </div>
-      <Helper>Shapes pick up the colour you used last once you change them.</Helper>
+      <Helper>
+        New shapes start with the theme's default fill, stroke and corners. A shape that sets its
+        own keeps it.
+      </Helper>
     </Section>
   )
 }
@@ -200,7 +206,11 @@ function TextTab() {
           type="button"
           onClick={() => ps().addElements([textStyleEl(t, master)])}
           className="flex min-h-12 items-center rounded-[14px] bg-control px-4 py-2 text-left text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
-          style={{ fontFamily: font, fontSize: t.preview, fontWeight: t.make(font).fontWeight }}
+          style={{
+            fontFamily: font,
+            fontSize: t.preview,
+            fontWeight: t.make(master.textDefaults).fontWeight,
+          }}
         >
           {t.label}
         </button>

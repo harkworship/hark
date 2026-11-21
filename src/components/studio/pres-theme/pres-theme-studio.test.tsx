@@ -52,7 +52,12 @@ import {
 } from "@/stores/presentation-store"
 import { BUILTIN_PRESENTATION_THEMES } from "@/lib/builtin-presentation-themes"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
-import type { PresentationTheme, SlideElement, TextElement } from "@/types/presentation"
+import type {
+  PresentationTheme,
+  ShapeElement,
+  SlideElement,
+  TextElement,
+} from "@/types/presentation"
 import { SlidesStudio } from "../slides/slides-studio"
 import { studioUi } from "../slides/studio-ui"
 import { presThemeUi } from "./actions"
@@ -574,41 +579,69 @@ describe("Presentation theme Studio", () => {
   })
 
   describe("default styles", () => {
-    const heading = (): TextElement => {
-      act(() => ps().addText())
-      return texts().at(-1)!
-    }
-
-    it("reach a new text box", () => {
-      act(() => studioUi.set({ panel: "defaults" }))
-      const size = get("textbox", "Size") as HTMLInputElement
+    function typeInto(field: HTMLInputElement, value: string) {
       act(() => {
         const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
-        set.call(size, "133")
-        size.dispatchEvent(new Event("input", { bubbles: true }))
+        set.call(field, value)
+        field.dispatchEvent(new Event("input", { bubbles: true }))
       })
-      key(size, "Enter")
+      key(field, "Enter")
+    }
+    const last = <T extends SlideElement>(type: T["type"]) =>
+      master()
+        .elements.filter((e) => e.type === type)
+        .at(-1) as T
+
+    it("reach a new body text box from the Text drawer, and leave a heading's size alone", () => {
+      act(() => studioUi.set({ panel: "defaults" }))
+      typeInto(get("textbox", "Size") as HTMLInputElement, "133")
       click(get("button", "700"))
-      expect(master().textDefaults.fontSize).toBe(133)
-      expect(master().textDefaults.fontWeight).toBe(700)
-      const el = heading()
-      expect(el.fontSize).toBe(133)
-      expect(el.fontWeight).toBe(700)
+      click(get("button", "Align right"))
+      expect(master().textDefaults).toMatchObject({
+        fontSize: 133,
+        fontWeight: 700,
+        align: "right",
+      })
+      click(get("button", "Text"))
+      click(get("button", "Add body text"))
+      expect(last<TextElement>("text")).toMatchObject({
+        fontSize: 133,
+        fontWeight: 700,
+        align: "right",
+      })
+      click(get("button", "Add a heading"))
+      expect(last<TextElement>("text")).toMatchObject({
+        fontSize: 120,
+        fontWeight: 700,
+        align: "right",
+      })
+      click(get("button", "Add a subheading"))
+      expect(last<TextElement>("text")).toMatchObject({ fontSize: 72, fontWeight: 600 })
     })
 
-    it("set the shape fill and radius for a new shape", () => {
+    it("set the shape fill and radius for a new shape from the Elements drawer", () => {
       act(() => studioUi.set({ panel: "defaults" }))
-      const radius = get("textbox", "Corner radius") as HTMLInputElement
-      act(() => {
-        const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
-        set.call(radius, "40")
-        radius.dispatchEvent(new Event("input", { bubbles: true }))
-      })
-      key(radius, "Enter")
-      expect(master().shapeDefaults.radius).toBe(40)
-      act(() => ps().addShape("rect"))
-      const shape = master().elements.find((e: SlideElement) => e.type === "shape")!
-      expect((shape as { radius?: number }).radius).toBe(40)
+      typeInto(get("textbox", "Corner radius") as HTMLInputElement, "40")
+      act(() => ps().updateMasterShapeDefaults({ fill: "#ff7a00" }))
+      expect(master().shapeDefaults).toMatchObject({ radius: 40, fill: "#ff7a00" })
+      click(get("button", "Elements"))
+      click(get("button", "Add square"))
+      expect(last<ShapeElement>("shape")).toMatchObject({ radius: 40, fill: "#ff7a00" })
+      click(get("button", "Add circle"))
+      expect(last<ShapeElement>("shape").fill).toBe("#ff7a00")
+      // The rounded square keeps its own corners, and the card keeps its own look.
+      click(get("button", "Add rounded square"))
+      expect(last<ShapeElement>("shape")).toMatchObject({ radius: 60, fill: "#ff7a00" })
+      click(get("button", "Add card"))
+      expect(last<ShapeElement>("shape")).toMatchObject({ radius: 40, fill: "#000000" })
+    })
+
+    it("show what a new box gets when nothing is set", () => {
+      act(() => studioUi.set({ panel: "defaults" }))
+      expect((get("textbox", "Size") as HTMLInputElement).value).toBe("48")
+      expect(get("button", "400").getAttribute("aria-pressed")).toBe("true")
+      expect(get("button", "Fill: #ffffff")).toBeTruthy()
+      expect((get("textbox", "Corner radius") as HTMLInputElement).value).toBe("0")
     })
 
     it("open from the toolbar when nothing is selected", () => {
@@ -649,6 +682,26 @@ describe("Presentation theme Studio", () => {
       expect(ps().selectedIds).toEqual([])
       expect(ps().themeEditingId).toBeNull()
       expect(ps().draft!.master.elements).toHaveLength(1)
+    })
+
+    it("gives a deck made from a theme with defaults its shape and body text styles", async () => {
+      act(() => studioUi.set({ panel: "defaults" }))
+      act(() => {
+        ps().updateMasterShapeDefaults({ fill: "#ff7a00" })
+        ps().updateMasterTextDefaults({ fontSize: 133, color: "#112233" })
+      })
+      click(doneButton())
+      await written()
+      act(() => ps().setDefaultPresentationTheme(userThemes()[0].id))
+      click(get("button", "Back"))
+      act(() => ps().openNew())
+      click(get("button", "Elements"))
+      click(get("button", "Add square"))
+      click(get("button", "Text"))
+      click(get("button", "Add body text"))
+      const [square, body] = ps().draft!.slides[0].elements as [ShapeElement, TextElement]
+      expect(square.fill).toBe("#ff7a00")
+      expect(body).toMatchObject({ fontSize: 133, color: "#112233" })
     })
 
     it("draws a saved default theme's elements on a new deck", async () => {
