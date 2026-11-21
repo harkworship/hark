@@ -23,7 +23,6 @@
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-@custom-variant dark (&:is(.dark *));
 @custom-variant booth (&:is([data-mode="booth"] *));
 /* A dialog or alert dialog is open. Radix puts its content straight on the body. */
 @custom-variant modal-open (&:is(body:has(> [role$="dialog"][data-state="open"]) *));
@@ -88,7 +87,6 @@
   --color-action-pressed: #12b4e0;
   --color-on-action: #0b0b0b;
   --color-hear: #38d6ff;
-  --color-hear-glow: #38d6ff73;
   --color-warning: #ffb020;
   --color-meter-off: #3a3a3a;
   /* Dialogs, menus, popovers and select lists, a step above the card. */
@@ -96,19 +94,9 @@
   /* The focus ring's chalk, as drawn by shadow-focus. */
   --color-focus: #f5f5f5;
   --color-ai-direct: var(--mono-text-secondary);
-  --color-ai-semantic: var(--mono-text-secondary);
-  --color-ai-cloud: var(--mono-text-secondary);
   --color-confidence-high: #38d6ff;
   --color-confidence-mid: #8c8c8c;
   --color-confidence-low: #ffb020;
-  --color-live-pulse: #ff3b30;
-  --color-surface-elevated: var(--mono-surface-raised);
-  --color-surface-sunken: var(--mono-surface-inset);
-  --color-chart-1: #38d6ff;
-  --color-chart-2: #8c8c8c;
-  --color-chart-3: #5a5a5a;
-  --color-chart-4: #3a3a3a;
-  --color-chart-5: #1c1c1c;
 
   --radius-sm: 10px;
   --radius-md: 14px;
@@ -132,7 +120,6 @@
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-enter: cubic-bezier(0, 0, 0, 1);
   --ease-exit: cubic-bezier(0.3, 0, 1, 1);
-  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
   --default-transition-duration: 140ms;
   --default-transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }

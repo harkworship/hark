@@ -248,7 +248,7 @@ describe("Mono native chrome", () => {
   })
 })
 
-describe("Mono dim text and chart colours", () => {
+describe("Mono dim text", () => {
   const sources = () => {
     const dir = join(here, "..")
     return readdirSync(dir, { recursive: true, encoding: "utf8" })
@@ -259,16 +259,13 @@ describe("Mono dim text and chart colours", () => {
   it("keeps text-dim off the control hover fill, where it is under 4.5:1", () => {
     expect(contrast("color-text-dim", "mono-control-dark-hover", "booth")).toBeLessThan(4.5)
     for (const [file, src] of sources()) {
-      // One class string holding both, as a row or button would.
-      for (const classes of src.match(/"[^"\n]*text-text-dim[^"\n]*"/g) ?? []) {
-        expect(classes, file).not.toMatch(/(?:hover|focus-visible):bg-control-hover/)
+      // A plain text-text-dim, not placeholder: or data-placeholder:. The classes
+      // can sit in one string or be split over cn() arguments, so read the lines
+      // around it and not just its own string.
+      for (const m of src.matchAll(/(?<![\w-]:)text-text-dim/g)) {
+        const near = src.slice(Math.max(0, m.index - 400), m.index + 400)
+        expect(near, file).not.toMatch(/(?:hover|focus-visible):bg-control-hover/)
       }
-    }
-  })
-
-  it("does not use the chart colours as text, since chart-3 to chart-5 are under 4.5:1", () => {
-    for (const [file, src] of sources()) {
-      expect(src, file).not.toMatch(/\btext-chart-\d/)
     }
   })
 })
