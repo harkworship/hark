@@ -233,7 +233,7 @@ function Scrubber({
 
   return (
     <div className="flex items-center gap-2">
-      <span className="w-9 text-right text-2xs text-text-3 tabular-nums">
+      <span className="w-10 text-right text-2xs text-text-3 tabular-nums">
         {fmtTime(currentTime)}
       </span>
       <div
@@ -246,7 +246,7 @@ function Scrubber({
           style={{ width: `${fraction * 100}%` }}
         />
       </div>
-      <span className="w-9 text-2xs text-text-3 tabular-nums">{fmtTime(duration)}</span>
+      <span className="w-10 text-2xs text-text-3 tabular-nums">{fmtTime(duration)}</span>
     </div>
   )
 }
