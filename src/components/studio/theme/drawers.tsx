@@ -559,8 +559,9 @@ function BackgroundDrawer() {
       <Section title="Colours">
         <div className="grid grid-cols-6 gap-2">
           {colours.map((c) => (
-            <Button
+            <button
               key={c}
+              type="button"
               aria-label={`Colour ${c}`}
               aria-pressed={bg.type === "solid" && bg.color.toLowerCase() === c}
               onClick={() => setBackground({ type: "solid", color: c })}
