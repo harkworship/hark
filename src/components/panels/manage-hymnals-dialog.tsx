@@ -318,9 +318,7 @@ function ImportActionsBar({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-2xs font-medium tracking-wider text-text-3 uppercase">
-          Import
-        </span>
+        <span className="text-2xs font-medium tracking-wider text-text-3 uppercase">Import</span>
         <Button
           variant="outline"
           size="sm"

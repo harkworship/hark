@@ -239,10 +239,7 @@ function StripThumb({
         )}
       />
       <div
-        className={cn(
-          "mt-1 truncate text-xs",
-          active ? "font-semibold text-text" : "text-text-2",
-        )}
+        className={cn("mt-1 truncate text-xs", active ? "font-semibold text-text" : "text-text-2")}
       >
         {index + 1} · {title}
         {slide.hidden && " · Hidden"}

@@ -365,9 +365,7 @@ export function SongsTab() {
                     <span className="truncate text-sm text-text/90">{song.title}</span>
                     {/* With all hymnals selected, show which hymnal each result is from. */}
                     {selectedHymnal === null && song.collection && (
-                      <span className="truncate text-2xs text-text-3">
-                        {song.collection}
-                      </span>
+                      <span className="truncate text-2xs text-text-3">{song.collection}</span>
                     )}
                   </span>
                   <MusicIcon className="size-3.5 shrink-0 text-text-3" />

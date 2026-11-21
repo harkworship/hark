@@ -127,9 +127,7 @@ export function CountdownDialog({
               </Button>
               {bgName && (
                 <>
-                  <span className="min-w-0 flex-1 truncate text-2xs text-text-3">
-                    {bgName}
-                  </span>
+                  <span className="min-w-0 flex-1 truncate text-2xs text-text-3">{bgName}</span>
                   <button
                     onClick={() => setBgPath(undefined)}
                     className="text-2xs text-text-3 hover:text-text"

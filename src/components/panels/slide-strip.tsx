@@ -179,9 +179,7 @@ export function SlideStrip() {
                   <ScaledSlideView slide={slide.slide} />
                 </div>
               ) : (
-                <p className="line-clamp-2 text-2xs leading-snug text-text/70">
-                  {firstLine}
-                </p>
+                <p className="line-clamp-2 text-2xs leading-snug text-text/70">{firstLine}</p>
               )}
             </button>
           )
