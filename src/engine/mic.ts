@@ -215,6 +215,15 @@ export function serviceRestart(): Promise<StartResult> | null {
 }
 
 /**
+ * Whether the stop that is happening right now is a mic change's own stop for
+ * the service. The stop reports itself before `serviceRestart` can see the
+ * change, so this is true from the first moment of it.
+ */
+export function restartingService(): boolean {
+  return restarting !== null && !restarting.test
+}
+
+/**
  * Listen again so the new mic choice takes effect, for the service or for the
  * test, whichever was listening. Listening that ends while the old session
  * stops stays ended: a stop or a start in that time changes the session, and

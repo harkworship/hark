@@ -2554,3 +2554,94 @@ describe("sermon.present", () => {
     expect(words(useBroadcastStore.getState().programSlide)).toBe("second one")
   })
 })
+
+describe("a mic change during a sermon", () => {
+  const summaries = () => calls.filter((c) => c === "summarize_transcript").length
+  const offers = () =>
+    [...vi.mocked(notify.info).mock.calls, ...vi.mocked(notify.warn).mock.calls].filter(([title]) =>
+      String(title).startsWith("Sermon summary"),
+    ).length
+
+  /** Sermon on and listening, with points that miss the last words heard. */
+  async function preaching() {
+    useSettingsStore.setState({ audioDeviceId: "usb-1", openrouterApiKey: "key" })
+    sermon.toggle()
+    finishStart()
+    await tick()
+    useTranscriptStore.getState().addSegment({ text: "grace alone" } as never)
+    const first = sermon.refresh()
+    finishSummary({ text: "grace", paragraphs: ["grace"] })
+    await first
+    useTranscriptStore.getState().addSegment({ text: "and faith alone" } as never)
+    calls.length = 0
+    vi.mocked(notify.info).mockClear()
+    vi.mocked(notify.warn).mockClear()
+  }
+
+  it("is not the end of the sermon: no summary call, no offer, same generation", async () => {
+    const stopEvents = startEvents()
+    const stopLoop = startSermonLoop()
+    try {
+      await preaching()
+      const generation = useSermonSummaryStore.getState().generation
+
+      await switchMic("usb-2")
+
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+      expect(summaries()).toBe(0)
+      expect(offers()).toBe(0)
+      expect(useSermonSummaryStore.getState().generation).toBe(generation)
+      expect(useSermonSummaryStore.getState().paragraphs).toEqual(["grace"])
+    } finally {
+      stopLoop()
+      stopEvents()
+    }
+  })
+
+  it("ends the sermon once when the restart is held by a failed stop", async () => {
+    const stopEvents = startEvents()
+    const stopLoop = startSermonLoop()
+    try {
+      await preaching()
+      stopFails = "IPC bridge closed"
+      useSettingsStore.getState().setAudioDeviceId("usb-2")
+      await tick()
+      await tick()
+      stopFails = null
+
+      expect(summaries()).toBe(1)
+      finishSummary({ text: "grace and faith", paragraphs: ["grace and faith"] })
+      await tick()
+      expect(summaries()).toBe(1)
+      expect(offers()).toBe(1)
+    } finally {
+      stopLoop()
+      stopEvents()
+      await transcription.stop()
+    }
+  })
+
+  it("ends the sermon once when the restart's start is refused", async () => {
+    const stopEvents = startEvents()
+    const stopLoop = startSermonLoop()
+    try {
+      await preaching()
+      useSettingsStore.getState().setAudioDeviceId("usb-2")
+      await tick()
+      expect(summaries()).toBe(0)
+      refuseStart()
+      await tick()
+      await tick()
+
+      expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+      expect(summaries()).toBe(1)
+      finishSummary({ text: "grace and faith", paragraphs: ["grace and faith"] })
+      await tick()
+      expect(summaries()).toBe(1)
+      expect(offers()).toBe(1)
+    } finally {
+      stopLoop()
+      stopEvents()
+    }
+  })
+})

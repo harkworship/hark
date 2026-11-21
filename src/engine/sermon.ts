@@ -19,7 +19,7 @@ import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
-import { serviceRestart } from "./mic"
+import { restartingService, serviceRestart } from "./mic"
 import { notify } from "./notify"
 import { followSermon, type Hearing } from "./sermon-timer"
 import { transcription } from "./transcription"
@@ -476,7 +476,7 @@ function endSermon(bySermon: boolean) {
     at: new Date(),
     stoppedAt: performance.now(),
     offFrom: bySermon ? useTranscriptStore.getState().segments.length : null,
-    heardOff: !bySermon && !s.enabled,
+    heardOff: !bySermon && !s.enabled && !refusedOff,
     points: null,
     final: false,
   }
@@ -685,6 +685,26 @@ export function startSermonLoop(): () => void {
     endedBySermon = bySermon
     endSermon(bySermon)
   }
+  let alive = true
+  // A mic change stops the service to start it again, which is not the end of
+  // the sermon. It ends only if that start leaves nothing listening: held,
+  // refused or replaced by a stop. `service` stays set meanwhile, so Sermon
+  // off in that time still ends it.
+  const endAfterRestart = () => {
+    queueMicrotask(() => {
+      const restart = serviceRestart()
+      if (!restart) {
+        service = false
+        end(false)
+        return
+      }
+      void restart.then(() => {
+        if (!alive || !service || transcription.listening()) return
+        service = false
+        end(false)
+      })
+    })
+  }
   const offTranscript = useTranscriptStore.subscribe((s, prev) => {
     // A start the backend turned down before it began, or a stop that failed,
     // leaves nothing listening for the service, for example when a mic change
@@ -722,15 +742,20 @@ export function startSermonLoop(): () => void {
       service = !transcription.testOnly()
       if (service && (useSermonSummaryStore.getState().enabled || !endedBySermon)) begin()
     } else if (service) {
-      service = false
-      end(false)
+      if (restartingService()) endAfterRestart()
+      else {
+        service = false
+        end(false)
+      }
     }
     sync()
   })
   const offSermon = useSermonSummaryStore.subscribe((s, prev) => {
     if (s.enabled === prev.enabled) return
     if (service) {
-      if (!s.enabled) end(true)
+      // A refused restart turns Sermon off, but the stop of the mic change is
+      // what ended it, as a stop that failed or was held would have.
+      if (!s.enabled) end(!refusedOff)
       else if (open) sermonOnWhileListening()
       else begin()
     } else if (!s.enabled && !open && !refusedOff && sermonOffAfterStop()) {
@@ -745,6 +770,7 @@ export function startSermonLoop(): () => void {
   sync()
 
   return () => {
+    alive = false
     offTranscript()
     offSermon()
     offAudio()
