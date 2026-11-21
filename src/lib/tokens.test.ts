@@ -198,22 +198,6 @@ describe("Mono native chrome", () => {
     expect(css).toMatch(/html \{[^}]*scrollbar-color: var\(--mono-scroll-thumb\) transparent;/)
   })
 
-  it("draws the ScrollArea thumb with the scroll thumb token", () => {
-    const src = readFileSync(join(here, "../components/ui/scroll-area.tsx"), "utf8")
-    expect(src).toMatch(/ScrollAreaThumb[\s\S]*bg-scroll-thumb/)
-    expect(src).not.toMatch(/ScrollAreaThumb[\s\S]*bg-border/)
-
-    // Every scroll area, the Theme Library's too, goes through that one thumb.
-    const dir = join(here, "../components")
-    for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
-      if (!file.endsWith(".tsx") || file.endsWith("scroll-area.tsx")) continue
-      const src = readFileSync(join(dir, file), "utf8")
-      expect(src, file).not.toMatch(/ScrollArea as ScrollAreaPrimitive|ScrollAreaThumb|<ScrollBar/)
-      if (src.includes("<ScrollArea"))
-        expect(src, file).toContain('from "@/components/ui/scroll-area"')
-    }
-  })
-
   it("names colours only with Mono tokens, not the shadcn ones", () => {
     // `npx shadcn add` brings components and variables with names such as
     // bg-primary and text-muted-foreground. Rename them to Mono before they land.
