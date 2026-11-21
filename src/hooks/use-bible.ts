@@ -22,25 +22,40 @@ async function loadBooks(translationId?: number) {
 
 const chapterRequests = new Map<string, Promise<Verse[]>>()
 
+/** The chapter asked for last. Only its lookup may replace the one shown. */
+let wantedChapter = ""
+
 /**
  * Load a chapter into the store. A chapter already showing is not fetched
- * again, and concurrent calls for the same chapter share one request.
+ * again, and concurrent calls for the same chapter share one request. A
+ * lookup that finishes after a later request still resolves, but leaves the
+ * chapter on screen alone, so callers can compare against currentChapter.
  */
-function loadChapter(bookNumber: number, chapter: number, translationId?: number): Promise<Verse[]> {
+function loadChapter(
+  bookNumber: number,
+  chapter: number,
+  translationId?: number,
+): Promise<Verse[]> {
   const id = translationId ?? useBibleStore.getState().activeTranslationId
+  const key = `${id}:${bookNumber}:${chapter}`
+  wantedChapter = key
   const shown = useBibleStore.getState().currentChapter
   const head = shown[0]
-  if (head && head.translation_id === id && head.book_number === bookNumber && head.chapter === chapter) {
+  if (
+    head &&
+    head.translation_id === id &&
+    head.book_number === bookNumber &&
+    head.chapter === chapter
+  ) {
     return Promise.resolve(shown)
   }
 
-  const key = `${id}:${bookNumber}:${chapter}`
   const pending = chapterRequests.get(key)
   if (pending) return pending
 
   const request = invoke<Verse[]>("get_chapter", { translationId: id, bookNumber, chapter })
     .then((verses) => {
-      useBibleStore.getState().setCurrentChapter(verses)
+      if (wantedChapter === key) useBibleStore.getState().setCurrentChapter(verses)
       return verses
     })
     .finally(() => chapterRequests.delete(key))
@@ -52,7 +67,7 @@ async function fetchVerse(
   bookNumber: number,
   chapter: number,
   verse: number,
-  translationId?: number
+  translationId?: number,
 ) {
   const id = translationId ?? useBibleStore.getState().activeTranslationId
   return invoke<Verse | null>("get_verse", {
@@ -63,11 +78,7 @@ async function fetchVerse(
   })
 }
 
-async function searchVerses(
-  query: string,
-  limit = 20,
-  translationId?: number
-) {
+async function searchVerses(query: string, limit = 20, translationId?: number) {
   const id = translationId ?? useBibleStore.getState().activeTranslationId
   const results = await invoke<Verse[]>("search_verses", {
     query,
@@ -87,11 +98,7 @@ async function semanticSearch(query: string, limit = 10) {
   return results
 }
 
-async function loadCrossReferences(
-  bookNumber: number,
-  chapter: number,
-  verse: number
-) {
+async function loadCrossReferences(bookNumber: number, chapter: number, verse: number) {
   const refs = await invoke<CrossReference[]>("get_cross_references", {
     bookNumber,
     chapter,
@@ -111,18 +118,13 @@ export const bibleActions = {
   semanticSearch,
   loadCrossReferences,
   navigateToVerse: (bookNumber: number, chapter: number, verse: number) =>
-    useBibleStore
-      .getState()
-      .setPendingNavigation({ bookNumber, chapter, verse }),
+    useBibleStore.getState().setPendingNavigation({ bookNumber, chapter, verse, focus: true }),
   selectVerse: (verse: Verse | null) => {
     useBibleStore.getState().selectVerse(verse)
     // Selecting a verse by click, arrow keys, detection or queue cues it into
     // Preview. It only goes live when the operator hits Take.
     if (verse) {
-      scheduleActions.cueVerse(
-        verse,
-        `${verse.book_name} ${verse.chapter}:${verse.verse}`,
-      )
+      scheduleActions.cueVerse(verse, `${verse.book_name} ${verse.chapter}:${verse.verse}`)
     }
   },
 }

@@ -17,7 +17,8 @@ export function LayoutProperties() {
 
   const layout = draftTheme.layout
   const resolution = draftTheme.resolution
-  const referenceGap = layout.referenceGap ?? Math.max(16, Math.round(draftTheme.reference.fontSize * 0.5))
+  const referenceGap =
+    layout.referenceGap ?? Math.max(16, Math.round(draftTheme.reference.fontSize * 0.5))
 
   const bgWidthPx = Math.round((layout.backgroundWidth / 100) * resolution.width)
   const bgHeightPx = Math.round((layout.backgroundHeight / 100) * resolution.height)
@@ -26,7 +27,7 @@ export function LayoutProperties() {
 
   const verseNumbers = draftTheme.verseNumbers
   const superscriptSizePct = Math.round(
-    (verseNumbers.fontSize / draftTheme.verseText.fontSize) * 100
+    (verseNumbers.fontSize / draftTheme.verseText.fontSize) * 100,
   )
 
   return (
@@ -38,7 +39,7 @@ export function LayoutProperties() {
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between">
           <label className="text-xs font-medium text-muted-foreground">Width</label>
-          <span className="text-xs tabular-nums text-muted-foreground">
+          <span className="text-xs text-muted-foreground tabular-nums">
             {layout.backgroundWidth}% ({bgWidthPx}px)
           </span>
         </div>
@@ -54,7 +55,7 @@ export function LayoutProperties() {
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between">
           <label className="text-xs font-medium text-muted-foreground">Height</label>
-          <span className="text-xs tabular-nums text-muted-foreground">
+          <span className="text-xs text-muted-foreground tabular-nums">
             {layout.backgroundHeight}% ({bgHeightPx}px)
           </span>
         </div>
@@ -74,7 +75,7 @@ export function LayoutProperties() {
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between">
           <label className="text-xs font-medium text-muted-foreground">Text Width</label>
-          <span className="text-xs tabular-nums text-muted-foreground">
+          <span className="text-xs text-muted-foreground tabular-nums">
             {layout.textAreaWidth}% ({textWidthPx}px)
           </span>
         </div>
@@ -90,7 +91,7 @@ export function LayoutProperties() {
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between">
           <label className="text-xs font-medium text-muted-foreground">Text Height</label>
-          <span className="text-xs tabular-nums text-muted-foreground">
+          <span className="text-xs text-muted-foreground tabular-nums">
             {layout.textAreaHeight}% ({textHeightPx}px)
           </span>
         </div>
@@ -153,7 +154,7 @@ export function LayoutProperties() {
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between">
           <label className="text-xs font-medium text-muted-foreground">Verse / Reference</label>
-          <span className="text-xs tabular-nums text-muted-foreground">{referenceGap}px</span>
+          <span className="text-xs text-muted-foreground tabular-nums">{referenceGap}px</span>
         </div>
         <Slider
           min={0}
@@ -186,7 +187,9 @@ export function LayoutProperties() {
       </div>
 
       <div className="flex items-center justify-between">
-        <label className="text-xs font-medium text-muted-foreground">Verse Number Superscript</label>
+        <label className="text-xs font-medium text-muted-foreground">
+          Verse Number Superscript
+        </label>
         <input
           type="checkbox"
           checked={verseNumbers.superscript}
@@ -199,7 +202,9 @@ export function LayoutProperties() {
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
             <label className="text-xs font-medium text-muted-foreground">Superscript Size</label>
-            <span className="text-xs tabular-nums text-muted-foreground">{superscriptSizePct}%</span>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {superscriptSizePct}%
+            </span>
           </div>
           <Slider
             min={20}

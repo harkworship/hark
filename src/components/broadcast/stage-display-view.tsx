@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
-import { hideSelf } from "@/lib/screens"
+import { followState, hideSelf } from "@/lib/screens"
 import type { BroadcastTheme, CountdownState, VerseRenderData } from "@/types/broadcast"
 import type { MediaItem, Slide, TextElement } from "@/types"
+import { formatRemaining } from "@/lib/countdown"
 import { wrapText } from "@/lib/verse-renderer"
 import { NdiCanvasCapturer } from "@/lib/ndi-capture"
-import { getNdiStatus, NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "@/lib/ndi-lifecycle"
+import { getNdiStatus, NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "@/lib/ndi-status"
 import type { StageData } from "@/lib/stage-sync"
 
 interface LivePayload {
@@ -20,13 +20,6 @@ interface LivePayload {
 interface StageCurrent {
   label: string
   text: string
-}
-
-function formatRemaining(ms: number): string {
-  const total = Math.max(0, Math.round(ms / 1000))
-  const m = Math.floor(total / 60)
-  const s = total % 60
-  return `${m}:${String(s).padStart(2, "0")}`
 }
 
 /** Reduce the live payload to what the presenter needs to read. */
@@ -151,29 +144,14 @@ export function StageDisplayView() {
 
   // The live payload gives the current item. Stage data gives the next item and message.
   useEffect(() => {
-    void invoke<LivePayload | null>("get_live_output")
-      .then((p) => {
-        payloadRef.current = p ?? null
-        setPayload(p ?? null)
-        drawStage()
-      })
-      .catch(() => {})
-    void invoke<StageData | null>("get_stage_data")
-      .then((d) => {
-        stageDataRef.current = d ?? null
-        setStageData(d ?? null)
-        drawStage()
-      })
-      .catch(() => {})
-
-    const un1 = listen<LivePayload>("live-output-changed", (e) => {
-      payloadRef.current = e.payload ?? null
-      setPayload(e.payload ?? null)
+    const unfollowLive = followState<LivePayload>("live-output-changed", "get_live_output", (p) => {
+      payloadRef.current = p
+      setPayload(p)
       drawStage()
     })
-    const un2 = listen<StageData>("stage-data-changed", (e) => {
-      stageDataRef.current = e.payload ?? null
-      setStageData(e.payload ?? null)
+    const unfollowStage = followState<StageData>("stage-data-changed", "get_stage_data", (d) => {
+      stageDataRef.current = d
+      setStageData(d)
       drawStage()
     })
 
@@ -184,8 +162,8 @@ export function StageDisplayView() {
     window.addEventListener("keydown", onKey)
 
     return () => {
-      void un1.then((fn) => fn())
-      void un2.then((fn) => fn())
+      unfollowLive()
+      unfollowStage()
       window.removeEventListener("keydown", onKey)
     }
   }, [drawStage])
@@ -247,23 +225,23 @@ export function StageDisplayView() {
       />
 
       <div className="flex items-start justify-between gap-[3vmin]">
-        <div className="min-w-0 truncate pt-[1.5vmin] text-[3vmin] font-semibold uppercase tracking-widest text-white/50">
+        <div className="min-w-0 truncate pt-[1.5vmin] text-[3vmin] font-semibold tracking-widest text-white/50 uppercase">
           {current.label}
         </div>
-        <div className="shrink-0 text-[7vmin] font-bold leading-none tabular-nums">
+        <div className="shrink-0 text-[7vmin] leading-none font-bold tabular-nums">
           {clockText(now)}
         </div>
       </div>
 
       {message && (
-        <div className="mt-[2vmin] shrink-0 rounded-xl bg-amber-500 px-[3vmin] py-[1.5vmin] text-[4.5vmin] font-bold leading-tight text-black">
+        <div className="mt-[2vmin] shrink-0 rounded-xl bg-amber-500 px-[3vmin] py-[1.5vmin] text-[4.5vmin] leading-tight font-bold text-black">
           {message}
         </div>
       )}
 
       <div className="flex min-h-0 flex-1 items-center overflow-hidden">
         <p
-          className={`whitespace-pre-wrap font-semibold leading-tight ${
+          className={`leading-tight font-semibold whitespace-pre-wrap ${
             current.text.length > 200 ? "text-[5vmin]" : "text-[7vmin]"
           }`}
         >
@@ -272,7 +250,7 @@ export function StageDisplayView() {
       </div>
 
       <div className="shrink-0 border-t-2 border-white/20 pt-[2vmin]">
-        <div className="text-[2.5vmin] font-semibold uppercase tracking-widest text-white/40">
+        <div className="text-[2.5vmin] font-semibold tracking-widest text-white/40 uppercase">
           {next ? `Next: ${next.label}` : "End of plan"}
         </div>
         <p className="mt-[1vmin] overflow-hidden text-[4vmin] leading-snug text-white/70">

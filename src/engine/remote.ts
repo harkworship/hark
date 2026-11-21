@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
-import { pickThemeForKind, useBroadcastStore } from "@/stores/broadcast-store"
+import { isOnAir, pickThemeForKind, useBroadcastStore } from "@/stores/broadcast-store"
 import { useRemoteStore } from "@/stores/remote-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -46,7 +46,7 @@ function snapshot() {
   const b = broadcast()
   const theme = pickThemeForKind(b.themes, b.scriptureThemeId, b.songThemeId, b.programKind)
   return {
-    onAir: b.program !== null,
+    onAir: isOnAir(b),
     activeTheme: theme?.name ?? null,
     liveVerse: b.program?.reference ?? null,
     queueLength: useScheduleStore.getState().items.length,
@@ -62,6 +62,20 @@ function snapshot() {
 export function startRemote(): () => void {
   let last = ""
   let queued = false
+  // One write at a time, so an older status can never land after a newer one.
+  // Only the newest status waits while a write is out.
+  let waiting: ReturnType<typeof snapshot> | null = null
+  let sending = false
+  const send = async () => {
+    sending = true
+    while (waiting) {
+      const next = waiting
+      waiting = null
+      // The HTTP server may not be running.
+      await invoke("update_remote_status", next).catch(() => {})
+    }
+    sending = false
+  }
   const push = () => {
     if (queued) return
     queued = true
@@ -71,8 +85,8 @@ export function startRemote(): () => void {
       const key = JSON.stringify(next)
       if (key === last) return
       last = key
-      // The HTTP server may not be running.
-      invoke("update_remote_status", next).catch(() => {})
+      waiting = next
+      if (!sending) void send()
     })
   }
 

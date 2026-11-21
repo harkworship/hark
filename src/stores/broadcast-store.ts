@@ -1,6 +1,8 @@
 import { create } from "zustand"
 import { invoke } from "@tauri-apps/api/core"
-import { load, type Store } from "@tauri-apps/plugin-store"
+import type { Store } from "@tauri-apps/plugin-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
+import { firstBad, isBroadcastTheme } from "@/lib/saved-shape"
 import type {
   BroadcastTheme,
   VerseRenderData,
@@ -71,8 +73,6 @@ interface BroadcastState {
   preBlackProgram: VerseRenderData | null
   preBlackMedia: MediaItem | null
   preBlackSlide: Slide | null
-  /** Live playback position of the program video, reported by the Program monitor. */
-  mediaProgress: { currentTime: number; duration: number }
   /** Content kind staged / live / blacked, so the output picks the right per-type theme. */
   previewKind: ThemeKind | null
   programKind: ThemeKind | null
@@ -120,12 +120,15 @@ interface BroadcastState {
     slide?: Slide | null,
     kind?: ThemeKind | null,
   ) => void
-  /** Patch the live media layer's settings (fit/loop/mute/paused/…) and re-push. */
+  /**
+   * Patch the live media layer's settings (fit/loop/mute/paused/…) and re-push.
+   * Any `seekToken` or `restartToken` asks for a seek or restart, and the store
+   * gives it the next token.
+   */
   setProgramMedia: (patch: Partial<MediaItem>) => void
   /** Patch the staged media layer's settings (no effect on the live output). */
   setPreviewMedia: (patch: Partial<MediaItem>) => void
   /** Report the live program video's playback position (from the monitor). */
-  setMediaProgress: (p: { currentTime: number; duration: number }) => void
   clearProgram: () => void
   /** Black the live screen; press again to restore the previous program. */
   toggleBlack: () => void
@@ -149,7 +152,10 @@ interface BroadcastState {
   updateDraftNested: (path: string, value: unknown) => void
   // Overlay (shape/image) ops on the draft theme.
   addOverlay: (kind: "rect" | "ellipse" | "line" | "image", src?: string) => void
-  updateOverlay: (id: string, patch: Partial<ThemeShapeOverlay> | Partial<ThemeImageOverlay>) => void
+  updateOverlay: (
+    id: string,
+    patch: Partial<ThemeShapeOverlay> | Partial<ThemeImageOverlay>,
+  ) => void
   deleteOverlay: (id: string) => void
   reorderOverlay: (id: string, dir: "front" | "back" | "forward" | "backward") => void
   saveDraft: () => void
@@ -158,6 +164,48 @@ interface BroadcastState {
   setRenamingTheme: (id: string | null) => void
 }
 
+/** The media last sent to the output, as `id|src`, or null. */
+let takenMedia: string | null = null
+/** Counts each new clip or image sent to the output. Sent with the frame. */
+let mediaTake = 0
+
+/**
+ * The seek token the output's player must not apply when it mounts: one that
+ * came with the media from an earlier take, or one a restart has replaced.
+ */
+let staleSeek: number | undefined
+/** The restart and seek tokens last sent, to spot a restart or a seek. */
+let sentRestart: number | undefined
+let sentSeek: number | undefined
+/**
+ * Counts each new take, seek and restart of the live clip. It never goes back
+ * down, so the main window can tell an output event sent before the latest
+ * one from an event sent after it. A fresh copy of the clip taken in place
+ * drops its tokens, which moves neither player, so it does not count.
+ */
+let mediaRev = 0
+/**
+ * Numbers every seek and restart of the live clip. It never goes back down,
+ * so a fresh copy of a clip never reuses a token the output has applied: the
+ * output would take the new seek for one it already made and skip it.
+ */
+let playbackToken = 0
+
+/** The take number of the media now on the output. */
+export function currentMediaTake(): number {
+  return mediaTake
+}
+
+/** The playback revision of the media now on the output. */
+export function currentMediaRev(): number {
+  return mediaRev
+}
+
+/** The media as the output gets it, without a seek that is not this take's. */
+function outputMedia(media: MediaItem | null): MediaItem | null {
+  if (!media || media.seekToken === undefined || media.seekToken !== staleSeek) return media
+  return { ...media, seekToken: undefined, seekTime: undefined }
+}
 
 /** Push the live frame (content, transition keys, build cursor) to Rust, which owns it and forwards it to the live-output window. */
 function pushToOutput(
@@ -171,11 +219,28 @@ function pushToOutput(
   transition: TransitionSpec,
   buildStep: number,
 ): void {
+  const key = media ? `${media.id}|${media.src}` : null
+  const newTake = key !== takenMedia
+  const seeked = media?.seekToken !== undefined && media.seekToken !== sentSeek
+  const restarted = media?.restartToken !== undefined && media.restartToken !== sentRestart
+  if (newTake) {
+    takenMedia = key
+    if (key) mediaTake++
+    staleSeek = media?.seekToken
+  } else if (media && media.restartToken !== sentRestart) {
+    staleSeek = media.seekToken
+  }
+  sentRestart = media?.restartToken
+  sentSeek = media?.seekToken
+  if (media?.seekToken !== staleSeek) staleSeek = undefined
+  if (media && (newTake || seeked || restarted)) mediaRev++
   void invoke("set_live_output", {
     payload: {
       theme,
       verse,
-      media,
+      media: outputMedia(media),
+      mediaTake,
+      mediaRev,
       slide,
       countdown,
       backgroundKey,
@@ -200,6 +265,13 @@ function slideBackgroundSig(bg: SlideBackground): string {
     default:
       return bg.type
   }
+}
+
+/** The transition a media frame enters with. Media always uses the global default. */
+export function mediaTransition(
+  globalDefault: TransitionSpec = useSettingsStore.getState().defaultTransition,
+): TransitionSpec {
+  return resolveTransition({ global: globalDefault })
 }
 
 /**
@@ -235,7 +307,7 @@ function deriveProgramFrame(
     return {
       backgroundKey: `media:${s.programMedia.id}`,
       foregroundKey: null,
-      transition: resolveTransition({ global: globalDefault }),
+      transition: mediaTransition(globalDefault),
     }
   }
   if (hasVerseText && s.program) {
@@ -277,6 +349,26 @@ function emitDraftToBroadcast(state: BroadcastState): void {
   }
 }
 
+/** True while anything is on the output: a verse, media, a slide or a countdown. */
+export function isOnAir(
+  s: Pick<BroadcastState, "program" | "programMedia" | "programSlide" | "programCountdown">,
+): boolean {
+  return (
+    s.program !== null ||
+    s.programMedia !== null ||
+    s.programSlide !== null ||
+    s.programCountdown !== null
+  )
+}
+
+/**
+ * Bumped by every change to Preview, from any panel. Work that cues after a
+ * wait, like a chapter load, reads it first and cues only if it has not moved,
+ * so a late reply never replaces what the operator cued meanwhile.
+ */
+let previewRevision = 0
+export const currentPreviewRevision = (): number => previewRevision
+
 export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   themes: [...BUILTIN_THEMES],
   scriptureThemeId: BUILTIN_THEMES[0].id,
@@ -292,7 +384,6 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   preBlackProgram: null,
   preBlackMedia: null,
   preBlackSlide: null,
-  mediaProgress: { currentTime: 0, duration: 0 },
   previewKind: null,
   programKind: null,
   preBlackKind: null,
@@ -316,8 +407,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
         ? s.themes.map((t) => (t.id === theme.id ? theme : t))
         : [...s.themes, theme],
     })),
-  deleteTheme: (id) =>
-    set((s) => ({ themes: s.themes.filter((t) => t.id !== id || t.builtin) })),
+  deleteTheme: (id) => set((s) => ({ themes: s.themes.filter((t) => t.id !== id || t.builtin) })),
   duplicateTheme: (id) => {
     const s = get()
     const source = s.themes.find((t) => t.id === id)
@@ -356,7 +446,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   renameTheme: (id, name) =>
     set((s) => ({
       themes: s.themes.map((t) =>
-        t.id === id && !t.builtin ? { ...t, name, updatedAt: Date.now() } : t
+        t.id === id && !t.builtin ? { ...t, name, updatedAt: Date.now() } : t,
       ),
       draftTheme:
         s.draftTheme?.id === id ? { ...s.draftTheme, name, updatedAt: Date.now() } : s.draftTheme,
@@ -364,7 +454,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   togglePinTheme: (id) =>
     set((s) => ({
       themes: s.themes.map((t) =>
-        t.id === id ? { ...t, pinned: !t.pinned, updatedAt: Date.now() } : t
+        t.id === id ? { ...t, pinned: !t.pinned, updatedAt: Date.now() } : t,
       ),
     })),
 
@@ -375,8 +465,10 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   },
   setDesignerTab: (designerTab) => set({ designerTab }),
 
-  setPreview: (preview, media = null, slide = null, kind = null) =>
-    set({ preview, previewMedia: media, previewSlide: slide, previewKind: kind }),
+  setPreview: (preview, media = null, slide = null, kind = null) => {
+    previewRevision++
+    set({ preview, previewMedia: media, previewSlide: slide, previewKind: kind })
+  },
   take: () => {
     set((s) => ({
       program: s.preview,
@@ -385,7 +477,6 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programKind: s.previewKind,
       programCountdown: null,
       programBuildStep: 0,
-      mediaProgress: { currentTime: 0, duration: 0 },
     }))
     get().syncProgramToOutput()
   },
@@ -397,14 +488,16 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programKind: kind,
       programCountdown: null,
       programBuildStep: 0,
-      mediaProgress: { currentTime: 0, duration: 0 },
     })
     get().syncProgramToOutput()
   },
   setProgramMedia: (patch) => {
     const current = get().programMedia
     if (!current) return
-    set({ programMedia: { ...current, ...patch } })
+    const next = { ...current, ...patch }
+    if (patch.seekToken !== undefined) next.seekToken = ++playbackToken
+    if (patch.restartToken !== undefined) next.restartToken = ++playbackToken
+    set({ programMedia: next })
     get().syncProgramToOutput()
   },
   setPreviewMedia: (patch) => {
@@ -412,7 +505,6 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
     if (!current) return
     set({ previewMedia: { ...current, ...patch } })
   },
-  setMediaProgress: (mediaProgress) => set({ mediaProgress }),
   clearProgram: () => {
     set({
       program: null,
@@ -426,7 +518,6 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       preBlackSlide: null,
       preBlackKind: null,
       preBlackBuildStep: 0,
-      mediaProgress: { currentTime: 0, duration: 0 },
     })
     get().syncProgramToOutput()
   },
@@ -438,7 +529,6 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programKind: null,
       programCountdown: countdown,
       programBuildStep: 0,
-      mediaProgress: { currentTime: 0, duration: 0 },
     })
     get().syncProgramToOutput()
   },
@@ -467,11 +557,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
         programCountdown: null,
         programBuildStep: 0,
       })
-    } else if (
-      s.preBlackProgram !== null ||
-      s.preBlackMedia !== null ||
-      s.preBlackSlide !== null
-    ) {
+    } else if (s.preBlackProgram !== null || s.preBlackMedia !== null || s.preBlackSlide !== null) {
       set({
         program: s.preBlackProgram,
         programMedia: s.preBlackMedia,
@@ -555,7 +641,11 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   updateDraftNested: (path, value) => {
     set((s) => ({
       draftTheme: s.draftTheme
-        ? (setNestedValue(s.draftTheme as unknown as Record<string, unknown>, path, value) as unknown as BroadcastTheme)
+        ? (setNestedValue(
+            s.draftTheme as unknown as Record<string, unknown>,
+            path,
+            value,
+          ) as unknown as BroadcastTheme)
         : null,
     }))
     emitDraftToBroadcast(get())
@@ -608,7 +698,9 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
     set({
       draftTheme: {
         ...draftTheme,
-        overlays: draftTheme.overlays.map((o) => (o.id === id ? ({ ...o, ...patch } as ThemeOverlay) : o)),
+        overlays: draftTheme.overlays.map((o) =>
+          o.id === id ? ({ ...o, ...patch } as ThemeOverlay) : o,
+        ),
         updatedAt: Date.now(),
       },
     })
@@ -650,7 +742,9 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
     set({
       draftTheme: {
         ...draftTheme,
-        overlays: draftTheme.overlays.map((o) => (zById.has(o.id) ? { ...o, zIndex: zById.get(o.id)! } : o)),
+        overlays: draftTheme.overlays.map((o) =>
+          zById.has(o.id) ? { ...o, zIndex: zById.get(o.id)! } : o,
+        ),
         updatedAt: Date.now(),
       },
     })
@@ -698,7 +792,7 @@ let hydrationPromise: Promise<void> | null = null
 
 async function getThemeStore(): Promise<Store> {
   if (!tauriStore) {
-    tauriStore = await load("broadcast-themes.json", { autoSave: false, defaults: {} })
+    tauriStore = await openStore("broadcast-themes.json")
   }
   return tauriStore
 }
@@ -706,49 +800,50 @@ async function getThemeStore(): Promise<Store> {
 export function hydrateBroadcastThemes(): Promise<void> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
-    try {
-      const store = await getThemeStore()
-      const customThemes = (await store.get("customThemes")) as BroadcastTheme[] | undefined
-      const scriptureId = (await store.get("scriptureThemeId")) as string | undefined
-      const songId = (await store.get("songThemeId")) as string | undefined
-      // Older saves had one active theme. It seeds both per-type defaults.
-      const legacyId = (await store.get("activeThemeId")) as string | undefined
-
-      const patch: Partial<BroadcastState> = {}
-      if (customThemes && Array.isArray(customThemes) && customThemes.length > 0) {
-        // Older saves stored the transition as `{type:"scale", duration}`.
-        // Coerce it into the current TransitionSpec shape.
-        const migrated = customThemes.map((t) => ({
-          ...t,
-          transition: normalizeLegacyTransition(t.transition),
-        }))
-        patch.themes = [...BUILTIN_THEMES, ...migrated]
-      }
-      if (scriptureId ?? legacyId) patch.scriptureThemeId = (scriptureId ?? legacyId)!
-      if (songId ?? legacyId) patch.songThemeId = (songId ?? legacyId)!
-
-      if (Object.keys(patch).length > 0) {
-        useBroadcastStore.setState(patch)
-      }
-
-      // Save on change, debounced.
-      useBroadcastStore.subscribe((state, prevState) => {
-        const changed =
-          state.themes !== prevState.themes ||
-          state.scriptureThemeId !== prevState.scriptureThemeId ||
-          state.songThemeId !== prevState.songThemeId
-        if (!changed) return
-        if (saveTimer) clearTimeout(saveTimer)
-        saveTimer = setTimeout(() => {
-          saveTimer = null
-          pendingSave = pendingSave.then(() =>
-            persistBroadcastThemes(useBroadcastStore.getState())
-          )
-        }, SAVE_DEBOUNCE_MS)
-      })
-    } catch {
-      console.warn("[broadcast] Failed to load persisted themes, using defaults")
+    const store = await getThemeStore()
+    const rawThemes = await store.get("customThemes")
+    if (rawThemes !== undefined && rawThemes !== null) {
+      // A bad theme rejects before anything is published or saved, so startup
+      // reports the themes and their file stays as it was.
+      const bad = firstBad(rawThemes, "themes", isBroadcastTheme)
+      if (bad !== -1) throw new Error(`Theme ${bad + 1} is not a valid theme`)
     }
+    const customThemes = rawThemes as BroadcastTheme[] | undefined
+    const scriptureId = (await store.get("scriptureThemeId")) as string | undefined
+    const songId = (await store.get("songThemeId")) as string | undefined
+    // Older saves had one active theme. It seeds both per-type defaults.
+    const legacyId = (await store.get("activeThemeId")) as string | undefined
+
+    const patch: Partial<BroadcastState> = {}
+    if (customThemes && Array.isArray(customThemes) && customThemes.length > 0) {
+      // Older saves stored the transition as `{type:"scale", duration}`.
+      // Coerce it into the current TransitionSpec shape.
+      const migrated = customThemes.map((t) => ({
+        ...t,
+        transition: normalizeLegacyTransition(t.transition),
+      }))
+      patch.themes = [...BUILTIN_THEMES, ...migrated]
+    }
+    if (scriptureId ?? legacyId) patch.scriptureThemeId = (scriptureId ?? legacyId)!
+    if (songId ?? legacyId) patch.songThemeId = (songId ?? legacyId)!
+
+    if (Object.keys(patch).length > 0) {
+      useBroadcastStore.setState(patch)
+    }
+
+    // Save on change, debounced.
+    useBroadcastStore.subscribe((state, prevState) => {
+      const changed =
+        state.themes !== prevState.themes ||
+        state.scriptureThemeId !== prevState.scriptureThemeId ||
+        state.songThemeId !== prevState.songThemeId
+      if (!changed) return
+      if (saveTimer) clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => {
+        saveTimer = null
+        pendingSave = pendingSave.then(() => persistBroadcastThemes(useBroadcastStore.getState()))
+      }, SAVE_DEBOUNCE_MS)
+    })
   })()
   return hydrationPromise
 }
@@ -757,15 +852,13 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null
 let pendingSave: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 500
 
-async function persistBroadcastThemes(state: BroadcastState): Promise<void> {
-  try {
+function persistBroadcastThemes(state: BroadcastState): Promise<void> {
+  return saveOrReport("broadcast-themes.json", "scripture and song themes", async () => {
     const store = await getThemeStore()
     const customThemes = state.themes.filter((t) => !t.builtin)
     await store.set("customThemes", customThemes)
     await store.set("scriptureThemeId", state.scriptureThemeId)
     await store.set("songThemeId", state.songThemeId)
     await store.save()
-  } catch {
-    console.warn("[broadcast] Failed to persist themes")
-  }
+  })
 }

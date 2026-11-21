@@ -1,6 +1,8 @@
 import { create } from "zustand"
 import { invoke, convertFileSrc } from "@tauri-apps/api/core"
-import { load, type Store } from "@tauri-apps/plugin-store"
+import type { Store } from "@tauri-apps/plugin-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
+import { firstBad, isSavedMedia, withSavedVolume } from "@/lib/saved-shape"
 import type { MediaItem } from "@/types"
 
 interface MediaState {
@@ -67,7 +69,7 @@ const SAVE_DEBOUNCE_MS = 500
 
 async function getMediaStore(): Promise<Store> {
   if (!tauriStore) {
-    tauriStore = await load("media-library.json", { autoSave: false, defaults: {} })
+    tauriStore = await openStore("media-library.json")
   }
   return tauriStore
 }
@@ -75,35 +77,36 @@ async function getMediaStore(): Promise<Store> {
 export function hydrateMedia(): Promise<void> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
-    try {
-      const store = await getMediaStore()
-      const saved = (await store.get("items")) as PersistedMedia[] | undefined
-      if (saved && Array.isArray(saved) && saved.length > 0) {
-        const items: MediaItem[] = saved.map((m) => ({
-          ...m,
-          src: convertFileSrc(m.path),
-        }))
-        useMediaStore.setState({ items })
-      }
-      useMediaStore.subscribe((state, prev) => {
-        if (state.items === prev.items) return
-        if (saveTimer) clearTimeout(saveTimer)
-        saveTimer = setTimeout(() => {
-          saveTimer = null
-          pendingSave = pendingSave.then(() =>
-            persistMedia(useMediaStore.getState().items),
-          )
-        }, SAVE_DEBOUNCE_MS)
-      })
-    } catch {
-      console.warn("[media] Failed to load persisted media library, using empty")
+    const store = await getMediaStore()
+    const raw = await store.get("items")
+    if (raw !== undefined && raw !== null) {
+      // A bad entry rejects before anything is published or saved, so startup
+      // reports the library and its file stays as it was.
+      const bad = firstBad(raw, "media items", isSavedMedia)
+      if (bad !== -1) throw new Error(`Media item ${bad + 1} is not a valid item`)
     }
+    const saved = raw as PersistedMedia[] | undefined
+    if (saved && saved.length > 0) {
+      const items: MediaItem[] = saved.map((m) => ({
+        ...withSavedVolume(m),
+        src: convertFileSrc(m.path),
+      }))
+      useMediaStore.setState({ items })
+    }
+    useMediaStore.subscribe((state, prev) => {
+      if (state.items === prev.items) return
+      if (saveTimer) clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => {
+        saveTimer = null
+        pendingSave = pendingSave.then(() => persistMedia(useMediaStore.getState().items))
+      }, SAVE_DEBOUNCE_MS)
+    })
   })()
   return hydrationPromise
 }
 
-async function persistMedia(items: MediaItem[]): Promise<void> {
-  try {
+function persistMedia(items: MediaItem[]): Promise<void> {
+  return saveOrReport("media-library.json", "media library", async () => {
     const store = await getMediaStore()
     // Persist everything except the derived `src` (recomputed on load).
     const persisted: PersistedMedia[] = items.map((m) => ({
@@ -122,7 +125,5 @@ async function persistMedia(items: MediaItem[]): Promise<void> {
     }))
     await store.set("items", persisted)
     await store.save()
-  } catch {
-    console.warn("[media] Failed to persist media library")
-  }
+  })
 }

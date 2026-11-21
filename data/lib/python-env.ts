@@ -19,13 +19,7 @@ export function getVenvBin(name: string): string {
 }
 
 export async function findPython(): Promise<string> {
-  for (const candidate of [
-    "python3.12",
-    "python3.11",
-    "python3.10",
-    "python3",
-    "python",
-  ]) {
+  for (const candidate of ["python3.12", "python3.11", "python3.10", "python3", "python"]) {
     try {
       const proc = Bun.spawn([candidate, "--version"], {
         stdout: "pipe",
@@ -42,15 +36,11 @@ export async function findPython(): Promise<string> {
   }
 
   console.error("\n❌ Python not found.")
-  console.error(
-    "   Please install Python >= 3.9.0 and ensure it is in your PATH."
-  )
+  console.error("   Please install Python >= 3.9.0 and ensure it is in your PATH.")
   process.exit(1)
 }
 
-export function parsePythonVersion(
-  output: string
-): [number, number, number] {
+export function parsePythonVersion(output: string): [number, number, number] {
   const match = output.trim().match(/Python\s+(\d+)\.(\d+)\.(\d+)/)
   if (!match) {
     throw new Error(`Could not parse Python version from: ${output.trim()}`)
@@ -58,9 +48,7 @@ export function parsePythonVersion(
   return [Number(match[1]), Number(match[2]), Number(match[3])]
 }
 
-export function isVersionSufficient(
-  version: [number, number, number]
-): boolean {
+export function isVersionSufficient(version: [number, number, number]): boolean {
   for (let i = 0; i < 3; i++) {
     if (version[i] > MIN_PYTHON_VERSION[i]) return true
     if (version[i] < MIN_PYTHON_VERSION[i]) return false
@@ -69,10 +57,7 @@ export function isVersionSufficient(
 }
 
 export async function ensureVenv(pythonCmd: string): Promise<void> {
-  const venvPython =
-    process.platform === "win32"
-      ? getVenvBin("python")
-      : getVenvBin("python3")
+  const venvPython = process.platform === "win32" ? getVenvBin("python") : getVenvBin("python3")
 
   if (existsSync(venvPython)) {
     console.log(`  ⏭ Virtual environment already exists at ${VENV_DIR}`)
@@ -111,9 +96,7 @@ export async function installPipDeps(packages: string[]): Promise<void> {
  * Full Python environment setup: find Python, verify version, create venv,
  * install packages. Returns the path to the venv Python binary.
  */
-export async function ensurePythonEnv(
-  packages: string[]
-): Promise<string> {
+export async function ensurePythonEnv(packages: string[]): Promise<string> {
   console.log("\n🐍 Setting up Python environment...\n")
 
   const pythonCmd = await findPython()
@@ -129,7 +112,7 @@ export async function ensurePythonEnv(
 
   if (!isVersionSufficient(version)) {
     console.error(
-      `\n❌ Python >= ${MIN_PYTHON_VERSION.join(".")} is required, found ${version.join(".")}`
+      `\n❌ Python >= ${MIN_PYTHON_VERSION.join(".")} is required, found ${version.join(".")}`,
     )
     process.exit(1)
   }

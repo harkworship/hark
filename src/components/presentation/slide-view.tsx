@@ -1,4 +1,12 @@
-import { memo, useMemo, useRef, useState, useEffect, type CSSProperties, type ReactNode } from "react"
+import {
+  memo,
+  useMemo,
+  useRef,
+  useState,
+  useEffect,
+  type CSSProperties,
+  type ReactNode,
+} from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import { motion, useReducedMotion } from "motion/react"
 import type { TargetAndTransition } from "motion/react"
@@ -103,8 +111,17 @@ function Para({
             : build.instant
               ? { duration: 0 }
               : a.type === "pop"
-                ? { type: "spring", bounce: 0.4, duration: a.durationMs / 1000, delay: build.delaySeconds }
-                : { duration: a.durationMs / 1000, ease: easingToCubic("ease-out"), delay: build.delaySeconds }
+                ? {
+                    type: "spring",
+                    bounce: 0.4,
+                    duration: a.durationMs / 1000,
+                    delay: build.delaySeconds,
+                  }
+                : {
+                    duration: a.durationMs / 1000,
+                    ease: easingToCubic("ease-out"),
+                    delay: build.delaySeconds,
+                  }
         }
         style={style}
       >
@@ -361,7 +378,7 @@ function ShapeView({ el }: { el: ShapeElement }) {
   // Ellipse. Draws a pie sector when the angle span is under 360.
   const start = el.startAngle ?? 0
   const end = el.endAngle ?? 360
-  const span = ((end - start) % 360 + 360) % 360
+  const span = (((end - start) % 360) + 360) % 360
   const isFull = end - start === 0 || Math.abs(end - start) >= 360 || span === 0
   const cx = w / 2
   const cy = h / 2
@@ -372,7 +389,15 @@ function ShapeView({ el }: { el: ShapeElement }) {
     return (
       <svg {...svgProps}>
         {defs}
-        <ellipse cx={cx} cy={cy} rx={rx} ry={ry} fill={fillValue} stroke={strokeColor} strokeWidth={sw} />
+        <ellipse
+          cx={cx}
+          cy={cy}
+          rx={rx}
+          ry={ry}
+          fill={fillValue}
+          stroke={strokeColor}
+          strokeWidth={sw}
+        />
       </svg>
     )
   }
@@ -424,7 +449,12 @@ function SvgGradient({ id, g, w, h }: { id: string; g: SlideGradient; w: number;
 
 const ElementView = memo(function ElementView({ el }: { el: SlideElement }) {
   return (
-    <div style={{ ...boxStyle(el), overflow: el.type === "image" || el.type === "video" ? "hidden" : undefined }}>
+    <div
+      style={{
+        ...boxStyle(el),
+        overflow: el.type === "image" || el.type === "video" ? "hidden" : undefined,
+      }}
+    >
       <ElementContent el={el} />
     </div>
   )
@@ -546,8 +576,17 @@ function ClickBuildElementView({
     : instant
       ? { duration: 0 }
       : a.type === "pop"
-        ? { type: "spring" as const, bounce: 0.4, duration: a.durationMs / 1000, delay: a.delayMs / 1000 }
-        : { duration: a.durationMs / 1000, ease: easingToCubic("ease-out"), delay: a.delayMs / 1000 }
+        ? {
+            type: "spring" as const,
+            bounce: 0.4,
+            duration: a.durationMs / 1000,
+            delay: a.delayMs / 1000,
+          }
+        : {
+            duration: a.durationMs / 1000,
+            ease: easingToCubic("ease-out"),
+            delay: a.delayMs / 1000,
+          }
   return (
     <motion.div
       initial={initial}
@@ -633,9 +672,7 @@ export const SlideView = memo(function SlideView({
     const seq = ordered
       .filter(
         (e) =>
-          e.animation &&
-          e.animation.type !== "none" &&
-          (e.animation.trigger ?? "auto") !== "click",
+          e.animation && e.animation.type !== "none" && (e.animation.trigger ?? "auto") !== "click",
       )
       .sort((a, b) => (a.animation?.order ?? 0) - (b.animation?.order ?? 0))
     return new Map(seq.map((e, i) => [e.id, i]))

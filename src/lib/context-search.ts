@@ -18,10 +18,7 @@ const MIN_SIMILARITY = 0.55
 const fuseByTranslation = new Map<number, Fuse<ContextSearchDoc>>()
 
 function normalizeQuery(query: string) {
-  return query
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .trim()
+  return query.toLowerCase().replace(/\s+/g, " ").trim()
 }
 
 function rowToDoc(row: VerseSearchRow): ContextSearchDoc {
@@ -78,7 +75,7 @@ export function clearContextSearchCache(translationId?: number) {
 export async function searchContextWithFuse(
   query: string,
   translationId: number,
-  limit = DEFAULT_LIMIT
+  limit = DEFAULT_LIMIT,
 ): Promise<SemanticSearchResult[]> {
   const normalized = normalizeQuery(query)
   if (normalized.length < 2) return []

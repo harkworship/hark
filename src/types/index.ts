@@ -1,11 +1,14 @@
 export type { DeviceInfo, AudioLevel, AudioConfig } from "./audio"
-export type {
-  Word,
-  TranscriptSegment,
-  TranscriptEventPayload,
-} from "./transcript"
+export type { Word, TranscriptSegment, TranscriptEventPayload } from "./transcript"
 export type { Translation, Book, Verse, CrossReference } from "./bible"
-export type { Song, SongSection, SongSectionKind, SongSummary, SongDetectionResult, HymnalInfo } from "./song"
+export type {
+  Song,
+  SongSection,
+  SongSectionKind,
+  SongSummary,
+  SongDetectionResult,
+  HymnalInfo,
+} from "./song"
 export type { MediaItem, ImportedMediaFile } from "./media"
 export type {
   Presentation,
@@ -30,7 +33,12 @@ export type {
   ScheduleSlide,
   ScheduleSource,
 } from "./schedule"
-export type { DetectionResult, DetectionStatus, ReadingAdvance, SemanticSearchResult } from "./detection"
+export type {
+  DetectionResult,
+  DetectionStatus,
+  ReadingAdvance,
+  SemanticSearchResult,
+} from "./detection"
 export type {
   BroadcastTheme,
   VerseRenderData,

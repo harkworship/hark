@@ -2,12 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
 import { notify } from "@/engine/notify"
-import {
-  CheckIcon,
-  PencilIcon,
-  Trash2Icon,
-  XIcon,
-} from "lucide-react"
+import { CheckIcon, PencilIcon, Trash2Icon, XIcon } from "lucide-react"
 import {
   Dialog,
   DialogContent,
@@ -202,9 +197,7 @@ function HymnalRow({
         />
       ) : (
         <div className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-sm font-medium text-foreground">
-            {hymnal.name}
-          </span>
+          <span className="truncate text-sm font-medium text-foreground">{hymnal.name}</span>
           <span className="text-[0.625rem] text-muted-foreground">
             {hymnal.songCount} {hymnal.songCount === 1 ? "song" : "songs"}
             {hymnal.language !== "en" && ` · ${hymnal.language.toUpperCase()}`}
@@ -320,7 +313,7 @@ function ImportActionsBar({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[0.6875rem] font-medium uppercase tracking-wider text-muted-foreground">
+        <span className="text-[0.6875rem] font-medium tracking-wider text-muted-foreground uppercase">
           Import
         </span>
         <Button
@@ -525,16 +518,14 @@ export function ManageHymnalsDialog({
         <DialogHeader>
           <DialogTitle>Manage hymnals</DialogTitle>
           <DialogDescription>
-            Import new collections, rename, or delete user-imported hymnals.
-            Built-in hymnals cannot be modified.
+            Import new collections, rename, or delete user-imported hymnals. Built-in hymnals cannot
+            be modified.
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
           {hymnals.length === 0 ? (
-            <p className="p-4 text-center text-xs text-muted-foreground">
-              No hymnals loaded
-            </p>
+            <p className="p-4 text-center text-xs text-muted-foreground">No hymnals loaded</p>
           ) : (
             hymnals.map((hymnal) => (
               <HymnalRow

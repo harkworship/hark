@@ -61,7 +61,7 @@ function ThemeCard({
       }}
       className={cn(
         "group relative flex w-full flex-col gap-1.5 rounded-lg p-1.5 text-left transition-colors hover:bg-muted/50",
-        isSelected && "ring-2 ring-primary"
+        isSelected && "ring-2 ring-primary",
       )}
     >
       <div className="relative aspect-video w-full overflow-hidden rounded-lg">
@@ -109,14 +109,10 @@ function ThemeCard({
               }}
             />
           ) : (
-            <p className="truncate text-xs font-medium text-foreground">
-              {theme.name}
-            </p>
+            <p className="truncate text-xs font-medium text-foreground">{theme.name}</p>
           )}
 
-          {isActive && (
-            <p className="text-[0.5rem] text-muted-foreground">Default</p>
-          )}
+          {isActive && <p className="text-[0.5rem] text-muted-foreground">Default</p>}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -296,9 +292,7 @@ export function ThemeLibrary() {
           onClick={() => {
             void (async () => {
               const id = useBroadcastStore.getState().editingThemeId
-              const theme = id
-                ? useBroadcastStore.getState().themes.find((t) => t.id === id)
-                : null
+              const theme = id ? useBroadcastStore.getState().themes.find((t) => t.id === id) : null
               if (theme) {
                 try {
                   await exportTheme(theme)
@@ -328,9 +322,7 @@ export function ThemeLibrary() {
                   isActive={theme.id === currentDefaultId}
                   isRenaming={theme.id === renamingThemeId}
                   isSelected={theme.id === editingThemeId}
-                  onSelect={() =>
-                    useBroadcastStore.getState().startEditing(theme.id)
-                  }
+                  onSelect={() => useBroadcastStore.getState().startEditing(theme.id)}
                 />
               ))}
             </>
@@ -348,18 +340,14 @@ export function ThemeLibrary() {
                   isActive={theme.id === currentDefaultId}
                   isRenaming={theme.id === renamingThemeId}
                   isSelected={theme.id === editingThemeId}
-                  onSelect={() =>
-                    useBroadcastStore.getState().startEditing(theme.id)
-                  }
+                  onSelect={() => useBroadcastStore.getState().startEditing(theme.id)}
                 />
               ))}
             </>
           )}
 
           {filteredThemes.length === 0 && (
-            <p className="p-4 text-center text-xs text-muted-foreground">
-              No themes found
-            </p>
+            <p className="p-4 text-center text-xs text-muted-foreground">No themes found</p>
           )}
         </div>
       </ScrollArea>

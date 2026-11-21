@@ -1,6 +1,9 @@
 import type { BroadcastTheme } from "@/types/broadcast"
 
-const baseTheme: Omit<BroadcastTheme, "id" | "name" | "background" | "verseText" | "reference" | "layout" | "transition" | "textBox"> = {
+const baseTheme: Omit<
+  BroadcastTheme,
+  "id" | "name" | "background" | "verseText" | "reference" | "layout" | "transition" | "textBox"
+> = {
   builtin: true,
   pinned: false,
   createdAt: 0,
@@ -231,8 +234,4 @@ const BROADCAST_OVERLAY: BroadcastTheme = {
   },
 }
 
-export const BUILTIN_THEMES: BroadcastTheme[] = [
-  CLASSIC_DARK,
-  MODERN_LIGHT,
-  BROADCAST_OVERLAY,
-]
+export const BUILTIN_THEMES: BroadcastTheme[] = [CLASSIC_DARK, MODERN_LIGHT, BROADCAST_OVERLAY]

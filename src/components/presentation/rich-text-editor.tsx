@@ -88,7 +88,7 @@ function blockAlign(block: HTMLElement, el: TextElement): TextParagraph["align"]
 }
 
 function serialize(root: HTMLElement, el: TextElement): TextParagraph[] {
-  const blocks = (Array.from(root.children).filter((c) => c instanceof HTMLElement) as HTMLElement[])
+  const blocks = Array.from(root.children).filter((c) => c instanceof HTMLElement) as HTMLElement[]
   const list = blocks.length ? blocks : [root]
   return list.map((block) => {
     const runs: TextRun[] = []

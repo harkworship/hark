@@ -29,9 +29,29 @@ export function seekToStart(v: HTMLVideoElement, media: MediaItem): void {
   }
 }
 
+/**
+ * Handle `ended` for a looping clip that native `loop` does not cover (an
+ * in-point with no out-point). Returns true when it wrapped the clip.
+ */
+export function loopFromStart(v: HTMLVideoElement, media: MediaItem): boolean {
+  if (!media.loop) return false
+  v.currentTime = trimStart(media)
+  void v.play().catch(() => {})
+  return true
+}
+
 /** True once playback has reached the out-point. */
 export function reachedOut(v: HTMLVideoElement, media: MediaItem): boolean {
   return media.outPoint != null && v.currentTime >= media.outPoint
+}
+
+/**
+ * True when the player has nothing left to play: at its real end or its
+ * out-point. Chrome and WebKitGTK report `ended` false once `loop` is set, even
+ * at the end, so the real end also counts as currentTime reaching duration.
+ */
+export function atEnd(v: HTMLVideoElement, media: MediaItem): boolean {
+  return v.ended || reachedOut(v, media) || (v.duration > 0 && v.currentTime >= v.duration)
 }
 
 /** What a video element last applied, so only real changes touch it. */
@@ -46,23 +66,42 @@ interface Applied {
  * Bring a mounted video in line with its media settings. Only fields that
  * changed since the last call act, so a volume change never re-seeks and a
  * pause never rewinds. Tokens present at mount were already handled by
- * whoever sent them, so they do not fire again.
+ * whoever sent them, so they do not fire again. The exception is
+ * `seekAtMount`: the output's player passes it because it can mount after a
+ * seek in the same take, and the main window never sends it a seek from an
+ * earlier take.
  */
-export function syncVideo(v: HTMLVideoElement, media: MediaItem, applied: Applied | null, withVolume: boolean): Applied {
+export function syncVideo(
+  v: HTMLVideoElement,
+  media: MediaItem,
+  applied: Applied | null,
+  withVolume: boolean,
+  seekAtMount = false,
+): Applied {
   const first = applied === null
-  const prev = applied ?? { restartToken: media.restartToken, seekToken: media.seekToken }
+  const prev = applied ?? {
+    restartToken: media.restartToken,
+    seekToken: seekAtMount ? undefined : media.seekToken,
+  }
 
+  const restart = media.restartToken !== prev.restartToken && media.restartToken !== undefined
+  const seek = media.seekToken !== prev.seekToken && media.seekToken !== undefined
   if (first || media.paused !== prev.paused) {
     if (media.paused) v.pause()
-    else void v.play().catch(() => {})
+    // A player at its end or out-point stays on its last frame unless a seek
+    // or restart moves it. `play()` there would start it again from 0 or play
+    // trimmed footage. A looping clip goes back to its trim start.
+    else if (!atEnd(v, media) || restart || seek) void v.play().catch(() => {})
+    else if (media.loop) {
+      v.currentTime = trimStart(media)
+      void v.play().catch(() => {})
+    }
   }
-  if (media.restartToken !== prev.restartToken && media.restartToken !== undefined) {
+  if (restart) {
     v.currentTime = trimStart(media)
     if (!media.paused) void v.play().catch(() => {})
   }
-  if (media.seekToken !== prev.seekToken && media.seekToken !== undefined) {
-    v.currentTime = media.seekTime ?? 0
-  }
+  if (seek) v.currentTime = media.seekTime ?? 0
   if (withVolume && (first || media.volume !== prev.volume)) {
     v.volume = media.volume ?? 1
   }

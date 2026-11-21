@@ -1,34 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { emit } from "@tauri-apps/api/event"
 import { useNdiStore, type NdiOutputId } from "@/stores/ndi-store"
-
-/** Stable NDI source ids per surface (the Rust session keys). */
-export const NDI_OUTPUT_IDS: Record<NdiOutputId, string> = {
-  audience: "hark-audience",
-  stage: "hark-stage",
-}
-
-/**
- * Sent to every window when an NDI session starts or stops, so the capturing
- * windows re-check `get_ndi_status` and start or stop their capture loop. The
- * Rust `NdiRuntime` owns the state, so the event carries no payload.
- */
-export const NDI_CONFIG_EVENT = "ndi-config-changed"
-
-export interface NdiStatus {
-  active: boolean
-  width: number
-  height: number
-  fps: number
-}
-
-export async function getNdiStatus(outputId: string): Promise<NdiStatus | null> {
-  try {
-    return await invoke<NdiStatus | null>("get_ndi_status", { outputId })
-  } catch {
-    return null
-  }
-}
+import { NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "./ndi-status"
 
 /**
  * Start or stop an output's NDI session to match its `enabled` flag, then ping

@@ -18,19 +18,11 @@
 
 import { join } from "node:path"
 import { existsSync } from "node:fs"
-import {
-  ensurePythonEnv,
-  getVenvBin,
-  PROJECT_ROOT,
-} from "./lib/python-env"
+import { ensurePythonEnv, getVenvBin, PROJECT_ROOT } from "./lib/python-env"
 
 const DATA_DIR = join(PROJECT_ROOT, "data")
 const MODELS_DIR = join(PROJECT_ROOT, "models", "qwen3-embedding-0.6b")
-const MODELS_DIR_INT8 = join(
-  PROJECT_ROOT,
-  "models",
-  "qwen3-embedding-0.6b-int8"
-)
+const MODELS_DIR_INT8 = join(PROJECT_ROOT, "models", "qwen3-embedding-0.6b-int8")
 
 const KJV_SOURCE = join(DATA_DIR, "sources", "KJV.json")
 const NIV_SOURCE = join(DATA_DIR, "sources", "NIV.json")
@@ -59,11 +51,7 @@ function shouldSkip(label: string, ...artifacts: string[]): boolean {
   return allExist
 }
 
-async function run(
-  cmd: string[],
-  cwd?: string,
-  extraEnv?: Record<string, string>
-): Promise<void> {
+async function run(cmd: string[], cwd?: string, extraEnv?: Record<string, string>): Promise<void> {
   const proc = Bun.spawn(cmd, {
     stdout: "inherit",
     stderr: "inherit",
@@ -96,15 +84,7 @@ async function main() {
 
   // Phase 2: Bible source data (pre-built zip + cross-refs)
   console.log("\n━━━ Phase 2/7: Download Bible source data ━━━")
-  if (
-    !shouldSkip(
-      "Bible source data",
-      KJV_SOURCE,
-      NIV_SOURCE,
-      ESV_SOURCE,
-      CROSS_REFS
-    )
-  ) {
+  if (!shouldSkip("Bible source data", KJV_SOURCE, NIV_SOURCE, ESV_SOURCE, CROSS_REFS)) {
     await run(["bun", "run", join(DATA_DIR, "download-sources.ts")])
   }
 
@@ -139,9 +119,7 @@ async function main() {
 
     // Export FP32
     if (force || !existsSync(MODEL_ONNX)) {
-      console.log(
-        "\n  🧠 Exporting Qwen3-Embedding-0.6B to ONNX (feature-extraction)..."
-      )
+      console.log("\n  🧠 Exporting Qwen3-Embedding-0.6B to ONNX (feature-extraction)...")
       console.log("     This may take a few minutes on first run.\n")
       await run([
         optimumCli,
@@ -172,9 +150,7 @@ async function main() {
         ])
         console.log(`  ✓ INT8 model saved to ${MODELS_DIR_INT8}`)
       } catch {
-        console.error(
-          "  ⚠️  Quantization failed. The FP32 model is still usable."
-        )
+        console.error("  ⚠️  Quantization failed. The FP32 model is still usable.")
       }
     }
   }
@@ -183,9 +159,7 @@ async function main() {
   console.log("\n━━━ Phase 5/7: Export verses to JSON ━━━")
   if (!shouldSkip("verses JSON", VERSES_JSON)) {
     if (!existsSync(DB_PATH)) {
-      console.error(
-        "  ❌ hark.db not found. Run phases 2-3 first (or remove --force skip)."
-      )
+      console.error("  ❌ hark.db not found. Run phases 2-3 first (or remove --force skip).")
       process.exit(1)
     }
     await run(["bun", "run", join(DATA_DIR, "compute-embeddings.ts")])
@@ -194,15 +168,11 @@ async function main() {
   // Phase 6: Pre-compute embeddings
   console.log("\n━━━ Phase 6/7: Pre-compute verse embeddings ━━━")
   if (!shouldSkip("precomputed embeddings", EMB_BIN, IDS_BIN)) {
-    const venvPython = getVenvBin(
-      process.platform === "win32" ? "python" : "python3"
-    )
+    const venvPython = getVenvBin(process.platform === "win32" ? "python" : "python3")
     // Use sentence-transformers + MPS GPU (much faster than ONNX CPU)
-    await run(
-      [venvPython, join(DATA_DIR, "precompute-embeddings.py")],
-      undefined,
-      { PYTHONUTF8: "1" }
-    )
+    await run([venvPython, join(DATA_DIR, "precompute-embeddings.py")], undefined, {
+      PYTHONUTF8: "1",
+    })
   }
 
   // Phase 7: Whisper model

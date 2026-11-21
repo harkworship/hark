@@ -5,12 +5,7 @@ import { Button } from "@/components/ui/button"
 import { MusicIcon, PlayIcon, PlusIcon } from "lucide-react"
 import { useDetection, detectionActions } from "@/hooks/use-detection"
 import { bibleActions } from "@/hooks/use-bible"
-import {
-  useScheduleStore,
-  useBibleStore,
-  useSongDetectionStore,
-  scheduleActions,
-} from "@/stores"
+import { useScheduleStore, useBibleStore, useSongDetectionStore, scheduleActions } from "@/stores"
 import type { DetectionResult, Song, SongDetectionResult, Verse } from "@/types"
 
 const SOURCE_COLORS: Record<string, { bg: string; text: string; label: string }> = {
@@ -22,9 +17,15 @@ const SOURCE_COLORS: Record<string, { bg: string; text: string; label: string }>
 }
 
 function SourceBadge({ source }: { source: string }) {
-  const style = SOURCE_COLORS[source] ?? { bg: "bg-muted", text: "text-muted-foreground", label: source }
+  const style = SOURCE_COLORS[source] ?? {
+    bg: "bg-muted",
+    text: "text-muted-foreground",
+    label: source,
+  }
   return (
-    <span className={`rounded px-1.5 py-0.5 text-[0.5625rem] font-medium uppercase tracking-wider ${style.bg} ${style.text}`}>
+    <span
+      className={`rounded px-1.5 py-0.5 text-[0.5625rem] font-medium tracking-wider uppercase ${style.bg} ${style.text}`}
+    >
       {style.label}
     </span>
   )
@@ -60,26 +61,17 @@ function DetectionCard({ detection }: { detection: DetectionResult }) {
 
     bibleActions.selectVerse(verse)
     if (detection.book_number > 0) {
-      bibleActions.navigateToVerse(
-        detection.book_number,
-        detection.chapter,
-        detection.verse
-      )
+      bibleActions.navigateToVerse(detection.book_number, detection.chapter, detection.verse)
     }
     scheduleActions.commitLive()
   }
 
   return (
-    <div
-      className="border-b border-border p-3 last:border-0"
-      onDoubleClick={handlePresent}
-    >
+    <div className="border-b border-border p-3 last:border-0" onDoubleClick={handlePresent}>
       <div className="flex items-center gap-2">
         <ConfidenceDot confidence={detection.confidence} />
         <SourceBadge source={detection.source} />
-        <span className="text-sm font-semibold text-foreground">
-          {detection.verse_ref}
-        </span>
+        <span className="text-sm font-semibold text-foreground">{detection.verse_ref}</span>
       </div>
 
       {detection.verse_text && (
@@ -99,16 +91,18 @@ function DetectionCard({ detection }: { detection: DetectionResult }) {
           className="gap-1"
           onClick={() => {
             useScheduleStore.getState().addScripture(
-              [{
-                id: 0,
-                translation_id: useBibleStore.getState().activeTranslationId,
-                book_number: detection.book_number,
-                book_name: detection.book_name,
-                book_abbreviation: "",
-                chapter: detection.chapter,
-                verse: detection.verse,
-                text: detection.verse_text,
-              }],
+              [
+                {
+                  id: 0,
+                  translation_id: useBibleStore.getState().activeTranslationId,
+                  book_number: detection.book_number,
+                  book_name: detection.book_name,
+                  book_abbreviation: "",
+                  chapter: detection.chapter,
+                  verse: detection.verse,
+                  text: detection.verse_text,
+                },
+              ],
               detection.verse_ref,
               {
                 source: detection.source === "direct" ? "ai-direct" : "ai-semantic",
@@ -160,10 +154,7 @@ function SongDetectionCard({ detection }: { detection: SongDetectionResult }) {
     detection.number != null ? `#${detection.number} · ${detection.title}` : detection.title
 
   return (
-    <div
-      className="border-b border-border p-3 last:border-0"
-      onDoubleClick={handlePresent}
-    >
+    <div className="border-b border-border p-3 last:border-0" onDoubleClick={handlePresent}>
       <div className="flex items-center gap-2">
         <ConfidenceDot confidence={detection.confidence} />
         <MusicIcon className="size-3 text-muted-foreground" />
@@ -180,12 +171,7 @@ function SongDetectionCard({ detection }: { detection: SongDetectionResult }) {
           <PlayIcon className="size-3" />
           Present
         </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="gap-1"
-          onClick={handleSchedule}
-        >
+        <Button variant="outline" size="sm" className="gap-1" onClick={handleSchedule}>
           <PlusIcon className="size-3" />
           Schedule
         </Button>

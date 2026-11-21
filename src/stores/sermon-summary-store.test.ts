@@ -5,7 +5,6 @@ import {
   REFRESH_MIN_INTERVAL_MS,
 } from "./sermon-summary-store"
 
-
 describe("shouldRefresh", () => {
   const now = 1_000_000
 
@@ -63,25 +62,16 @@ describe("shouldRefresh", () => {
 
   it("counts new words relative to wordCountAtLastRun (449 - 300 = 149 → false)", () => {
     expect(
-      shouldRefresh(
-        { status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 300 },
-        now,
-        449,
-      ),
+      shouldRefresh({ status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 300 }, now, 449),
     ).toBe(false)
   })
 
   it("counts new words relative to wordCountAtLastRun (450 - 300 = 150 → true)", () => {
     expect(
-      shouldRefresh(
-        { status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 300 },
-        now,
-        450,
-      ),
+      shouldRefresh({ status: "idle", lastUpdatedAt: null, wordCountAtLastRun: 300 }, now, 450),
     ).toBe(true)
   })
 })
-
 
 describe("useSermonSummaryStore", () => {
   beforeEach(async () => {

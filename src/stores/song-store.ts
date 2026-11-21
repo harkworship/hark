@@ -1,5 +1,6 @@
 import { create } from "zustand"
-import { load, type Store } from "@tauri-apps/plugin-store"
+import type { Store } from "@tauri-apps/plugin-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
 import type { HymnalInfo, Song, SongSummary } from "@/types"
 import type { HymnDisplayMode } from "@/lib/hymn-pairing"
 
@@ -64,19 +65,16 @@ let hydrated = false
 export async function hydrateSongPrefs(): Promise<void> {
   if (hydrated) return
   hydrated = true
-  try {
-    songStore = await load("songs.json", { autoSave: false, defaults: {} })
-    const saved = await songStore.get<HymnDisplayMode>("displayMode")
-    if (saved === "primary" || saved === "secondary" || saved === "both") {
-      useSongStore.setState({ displayMode: saved })
-    }
-    useSongStore.subscribe((state, prev) => {
-      if (state.displayMode === prev.displayMode) return
-      void Promise.resolve(songStore?.set("displayMode", state.displayMode)).then(
-        () => songStore?.save(),
-      )
-    })
-  } catch {
-    console.warn("[songs] Failed to hydrate song preferences")
+  songStore = await openStore("songs.json")
+  const saved = await songStore.get<HymnDisplayMode>("displayMode")
+  if (saved === "primary" || saved === "secondary" || saved === "both") {
+    useSongStore.setState({ displayMode: saved })
   }
+  useSongStore.subscribe((state, prev) => {
+    if (state.displayMode === prev.displayMode) return
+    void saveOrReport("songs.json", "song display", async () => {
+      await songStore?.set("displayMode", state.displayMode)
+      await songStore?.save()
+    })
+  })
 }

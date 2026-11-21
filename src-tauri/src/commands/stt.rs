@@ -1,9 +1,10 @@
 #![expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
+use hark_detection::{ChapterChange, ReadingAdvance, ReadingMode};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::events::{
@@ -86,6 +87,118 @@ fn create_transcript_log(
 use hark_audio::{AudioConfig, AudioFrame};
 use hark_stt::{DeepgramClient, SttConfig, SttProvider, TranscriptEvent};
 
+/// A session reserved by `start_transcription` but not yet running. Dropping
+/// it without [`Reservation::keep`] clears the session's flags, so a failed
+/// setup does not leave Hark looking busy.
+struct Reservation {
+    stt: Arc<AtomicBool>,
+    audio: Arc<AtomicBool>,
+    kept: bool,
+}
+
+impl Reservation {
+    fn new(stt: &Arc<AtomicBool>, audio: &Arc<AtomicBool>) -> Self {
+        Self { stt: stt.clone(), audio: audio.clone(), kept: false }
+    }
+
+    fn keep(mut self) {
+        self.kept = true;
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if !self.kept {
+            self.stt.store(false, Ordering::SeqCst);
+            self.audio.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
+/// The session a detection worker runs for: its running flag, and the id the
+/// frontend gave it at start. Every detection event carries that id.
+#[derive(Clone)]
+struct Live {
+    active: Arc<AtomicBool>,
+    session: u64,
+}
+
+/// An event's payload with the session it came from. An event can still be on
+/// its way to the webview when that session stops, even after the next one
+/// starts, so the frontend checks the id before it acts. Lifecycle,
+/// transcript and detection events all carry it.
+#[derive(Clone, serde::Serialize)]
+struct Tagged<T> {
+    session: u64,
+    data: T,
+}
+
+const STOPPED_WHILE_STARTING: &str = "Transcription was stopped while starting";
+
+/// Reserve the backend for `session`, under the `AppState` lock.
+///
+/// Each session gets its own flags, so tasks still winding down from the last
+/// session cannot stop this one. They start out true, which reserves the
+/// session: a second start sees it running, and a stop during setup reaches
+/// it. A session the frontend already stopped is refused here, because its
+/// stop can arrive before this start runs and would then find nothing to stop.
+fn reserve_session(
+    app_state: &mut AppState,
+    session: u64,
+) -> Result<(Arc<AtomicBool>, Arc<AtomicBool>), String> {
+    if session <= app_state.stopped_session {
+        return Err(STOPPED_WHILE_STARTING.into());
+    }
+    if app_state.stt_active.load(Ordering::Relaxed) {
+        return Err("Transcription is already running".into());
+    }
+    app_state.stt_active = Arc::new(AtomicBool::new(true));
+    app_state.audio_active = Arc::new(AtomicBool::new(true));
+    app_state.active_session = session;
+    Ok((app_state.stt_active.clone(), app_state.audio_active.clone()))
+}
+
+const STALE_STOP: &str = "This stop is older than the running session";
+
+/// Stop whatever is running and refuse any start for `session` or earlier,
+/// under the `AppState` lock. Returns the translation the backend ends with,
+/// which may be one a spoken command set just before the stop.
+///
+/// A stop for a session older than the running one arrived late, so it is
+/// ignored, and the stopped id only ever moves forward. The webview's boot
+/// stop (`boot`) is the exception: a reloaded webview counts from a new base,
+/// so its id replaces the last webview's and it stops whatever is running.
+///
+/// The provider can end on its own just before the stop lands. That stop is
+/// still the first for the last session, so it gets the translation too: a
+/// spoken switch from that session may be in an event the stop dropped.
+fn stop_session(app_state: &mut AppState, session: u64, boot: bool) -> Result<i64, String> {
+    let running = app_state.stt_active.load(Ordering::SeqCst);
+    let last_stopped = app_state.stopped_session;
+    if boot {
+        app_state.stopped_session = session;
+    } else {
+        if running && session < app_state.active_session {
+            return Err(STALE_STOP.into());
+        }
+        app_state.stopped_session = app_state.stopped_session.max(session);
+    }
+    if !running {
+        let ended_unstopped = !boot
+            && app_state.active_session > 0
+            && session > app_state.active_session
+            && last_stopped < app_state.active_session;
+        if ended_unstopped {
+            return Ok(app_state.active_translation_id);
+        }
+        return Err("Transcription is not running".into());
+    }
+    // Clearing these flags makes the background threads and tasks exit.
+    app_state.stt_active.store(false, Ordering::SeqCst);
+    app_state.audio_active.store(false, Ordering::SeqCst);
+    Ok(app_state.active_translation_id)
+}
+
 /// Start the audio capture to transcription pipeline.
 ///
 /// 1. Opens the microphone with cpal on its own thread, because
@@ -94,7 +207,14 @@ use hark_stt::{DeepgramClient, SttConfig, SttProvider, TranscriptEvent};
 /// 3. Sends audio to the level meter, which emits `audio_level`, and to STT.
 /// 4. Emits `transcript_partial` and `transcript_final` for incoming transcripts.
 /// 5. Runs detection on final transcripts and emits `verse_detections`.
+///
+/// `session` is the frontend's id for this start. Every event from this
+/// session carries it, so one that arrives after a stop is dropped there.
 #[expect(clippy::too_many_lines, reason = "pipeline setup is inherently complex")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is a field the frontend sends with the command"
+)]
 #[tauri::command]
 pub async fn start_transcription(
     app: AppHandle,
@@ -104,22 +224,25 @@ pub async fn start_transcription(
     gain: Option<f32>,
     provider: Option<String>,
     log_transcripts: Option<bool>,
+    session: u64,
 ) -> Result<(), String> {
-    // ── 1. Refuse to start twice ────────────────────────────────────────
+    // ── 1. Refuse to start twice, or after this session was stopped ────
     let (stt_active, audio_active, use_gpu_pref) = {
-        let app_state = lock_or_recover(&state);
-        if app_state.stt_active.load(Ordering::Relaxed) {
-            return Err("Transcription is already running".into());
-        }
-        (
-            app_state.stt_active.clone(),
-            app_state.audio_active.clone(),
-            // "auto" means try the GPU. WhisperProvider also checks
-            // cfg!(feature = "vulkan"), so this preference alone doesn't decide the
-            // inference device.
-            app_state.ai_acceleration == "auto",
-        )
+        let mut app_state = lock_or_recover(&state);
+        let (stt_active, audio_active) = reserve_session(&mut app_state, session)?;
+        // "auto" means try the GPU. WhisperProvider also checks
+        // cfg!(feature = "vulkan"), so this preference alone doesn't decide the
+        // inference device.
+        (stt_active, audio_active, app_state.ai_acceleration == "auto")
     };
+
+    // Releases the reservation if setup returns early with an error.
+    let reservation = Reservation::new(&stt_active, &audio_active);
+
+    // Each session starts with no reading cursor. The last session's flag is
+    // already clear, so its workers can no longer move the cursor (see
+    // `reading_if_live`), and whatever they moved before is dropped here.
+    reset_reading(app.state::<Mutex<ReadingMode>>().inner());
 
     let provider_name = provider.as_deref().unwrap_or("deepgram");
 
@@ -226,8 +349,12 @@ pub async fn start_transcription(
         }
     };
 
-    stt_active.store(true, Ordering::SeqCst);
-    audio_active.store(true, Ordering::SeqCst);
+    reservation.keep();
+    // A stop that came in while the provider was being built wins.
+    if !stt_active.load(Ordering::SeqCst) {
+        audio_active.store(false, Ordering::SeqCst);
+        return Err(STOPPED_WHILE_STARTING.into());
+    }
 
     // ── 3. Channels ─────────────────────────────────────────────────────
     let (audio_send_tx, audio_send_rx) = crossbeam_channel::bounded::<Vec<i16>>(64);
@@ -275,7 +402,7 @@ pub async fn start_transcription(
                     Ok(c) => {
                         if announced_lost {
                             log::info!("[AUDIO] Source recovered, capture rebuilt");
-                            let _ = fan_app.emit(EVENT_AUDIO_SOURCE_RECOVERED, ());
+                            emit_tagged(&fan_app, EVENT_AUDIO_SOURCE_RECOVERED, session, ());
                             announced_lost = false;
                         }
                         c
@@ -285,11 +412,13 @@ pub async fn start_transcription(
                             log::warn!(
                                 "[AUDIO] Source unavailable: {e}. Waiting for reconnect"
                             );
-                            let _ = fan_app.emit(EVENT_AUDIO_SOURCE_LOST, ());
+                            emit_tagged(&fan_app, EVENT_AUDIO_SOURCE_LOST, session, ());
                             announced_lost = true;
                             // Zero the level meter so the UI shows the gap.
-                            let _ = fan_app.emit(
+                            emit_tagged(
+                                &fan_app,
                                 EVENT_AUDIO_LEVEL,
+                                session,
                                 AudioLevelPayload { rms: 0.0, peak: 0.0 },
                             );
                         }
@@ -320,9 +449,11 @@ pub async fn start_transcription(
                             last_frame_at.elapsed()
                         );
                         if !announced_lost {
-                            let _ = fan_app.emit(EVENT_AUDIO_SOURCE_LOST, ());
-                            let _ = fan_app.emit(
+                            emit_tagged(&fan_app, EVENT_AUDIO_SOURCE_LOST, session, ());
+                            emit_tagged(
+                                &fan_app,
                                 EVENT_AUDIO_LEVEL,
+                                session,
                                 AudioLevelPayload { rms: 0.0, peak: 0.0 },
                             );
                             announced_lost = true;
@@ -338,8 +469,10 @@ pub async fn start_transcription(
                             // Emit a level on every 4th frame to throttle audio_level events.
                             if frame_count % 4 == 0 {
                                 let level = hark_audio::meter::compute_level(&frame.samples);
-                                let _ = fan_app.emit(
+                                emit_tagged(
+                                    &fan_app,
                                     EVENT_AUDIO_LEVEL,
+                                    session,
                                     AudioLevelPayload {
                                         rms: level.rms,
                                         peak: level.peak,
@@ -373,20 +506,31 @@ pub async fn start_transcription(
     let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<TranscriptEvent>(64);
 
     let conn_active = stt_active.clone();
+    let conn_audio = audio_active.clone();
+    let ended_app = app.clone();
     let provider_log_name = stt_provider.name().to_string();
 
     // Task A runs the STT provider (Deepgram WS+REST or local Whisper).
     tauri::async_runtime::spawn(async move {
-        let result = stt_provider.start(audio_send_rx, event_tx).await;
-        if let Err(e) = result {
+        let error = stt_provider.start(audio_send_rx, event_tx).await.err().map(|e| {
             log::error!("[STT-{provider_log_name}] Provider failed: {e}");
+            e.to_string()
+        });
+        // The flag is still set only when the provider ended on its own. A stop
+        // from the frontend clears it first and the frontend already knows.
+        if conn_active.swap(false, Ordering::SeqCst) {
+            conn_audio.store(false, Ordering::SeqCst);
+            emit_tagged(&ended_app, "stt_ended", session, error);
         }
-        conn_active.store(false, Ordering::SeqCst);
         log::info!("[STT-{provider_log_name}] Provider task exited");
     });
 
     // Task B reads TranscriptEvents, emits them to the frontend and runs detection.
-    let evt_active = stt_active.clone();
+    let evt_live = Live {
+        active: stt_active.clone(),
+        session,
+    };
+    let evt_active = evt_live.active.clone();
     let event_app = app.clone();
 
     // Semantic detection queue. Sends never block and drop when it's full.
@@ -405,12 +549,23 @@ pub async fn start_transcription(
     // Semantic detection worker. ONNX inference runs in spawn_blocking so it
     // doesn't starve the tokio runtime, which also runs the WebSocket readers
     // and event emitters.
+    // Both workers stop at the first queued item after their session ends, and
+    // a lookup still running at the stop drops its result (`emit_if_live`), so
+    // detections heard before a stop never publish into the next session.
     let sem_app = app.clone();
+    let sem_live = Live {
+        active: stt_active.clone(),
+        session,
+    };
     tauri::async_runtime::spawn(async move {
         while let Some(text) = semantic_rx.recv().await {
+            if !sem_live.active.load(Ordering::SeqCst) {
+                break;
+            }
             let app_clone = sem_app.clone();
+            let live = sem_live.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                run_semantic_detection(&app_clone, &text);
+                run_semantic_detection(&app_clone, &live, &text);
             })
             .await;
         }
@@ -420,13 +575,21 @@ pub async fn start_transcription(
     // It uses spawn_blocking so mutex locks and DB I/O don't starve the tokio
     // runtime.
     let det_app = app.clone();
+    let det_live = Live {
+        active: stt_active.clone(),
+        session,
+    };
     tauri::async_runtime::spawn(async move {
         while let Some(transcript) = detect_rx.recv().await {
+            if !det_live.active.load(Ordering::SeqCst) {
+                break;
+            }
             let app_clone = det_app.clone();
+            let live = det_live.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                let direct_found = run_direct_detection(&app_clone, &transcript);
-                run_song_detection(&app_clone, &transcript);
-                check_reading_mode(&app_clone, &transcript, direct_found);
+                let direct_found = run_direct_detection(&app_clone, &live, &transcript);
+                run_song_detection(&app_clone, &live, &transcript);
+                check_reading_mode(&app_clone, &live, &transcript, direct_found);
             })
             .await;
         }
@@ -472,8 +635,10 @@ pub async fn start_transcription(
                         TranscriptEvent::Partial { transcript, .. } => {
                             if !transcript.is_empty() {
                                 let t0 = std::time::Instant::now();
-                                let _ = event_app.emit(
+                                emit_tagged(
+                                    &event_app,
                                     EVENT_TRANSCRIPT_PARTIAL,
+                                    session,
                                     TranscriptPayload {
                                         text: transcript.clone(),
                                         is_final: false,
@@ -483,7 +648,7 @@ pub async fn start_transcription(
 
                                 // Check translation commands on partials too. It's cheap string matching,
                                 // and switching feels instant instead of waiting for speech_final.
-                                check_translation_command(&event_app, &transcript);
+                                check_translation_command(&event_app, &evt_live, &transcript);
                                 log::debug!("[EVT] Partial processed in {:?}", t0.elapsed());
                             }
                         }
@@ -513,8 +678,10 @@ pub async fn start_transcription(
                                     let _ = writer.flush();
                                 }
                                 // Emit the final transcript segment right away, before any detection work.
-                                let _ = event_app.emit(
+                                emit_tagged(
+                                    &event_app,
                                     EVENT_TRANSCRIPT_FINAL,
+                                    session,
                                     TranscriptPayload {
                                         text: transcript.clone(),
                                         is_final: true,
@@ -523,7 +690,7 @@ pub async fn start_transcription(
                                 );
 
                                 // Translation commands are cheap (<1ms), so check them inline.
-                                check_translation_command(&event_app, &transcript);
+                                check_translation_command(&event_app, &evt_live, &transcript);
 
                                 // Detection runs on the worker pool. The consumer moves straight on to the
                                 // next transcript.
@@ -578,19 +745,19 @@ pub async fn start_transcription(
                         // speech, and flushing here too would send the same sentence twice.
                         TranscriptEvent::UtteranceEnd => {}
                         TranscriptEvent::SpeechStarted => {
-                            let _ = event_app.emit("stt_speech_started", ());
+                            emit_tagged(&event_app, "stt_speech_started", session, ());
                         }
                         TranscriptEvent::Error(msg) => {
                             log::error!("[STT] Error: {msg}");
-                            let _ = event_app.emit("stt_error", msg);
+                            emit_tagged(&event_app, "stt_error", session, msg);
                         }
                         TranscriptEvent::Connected => {
                             log::info!("[STT] Connected");
-                            let _ = event_app.emit("stt_connected", ());
+                            emit_tagged(&event_app, "stt_connected", session, ());
                         }
                         TranscriptEvent::Disconnected => {
                             log::warn!("[STT] Disconnected");
-                            let _ = event_app.emit("stt_disconnected", ());
+                            emit_tagged(&event_app, "stt_disconnected", session, ());
                         }
                     }
                 }
@@ -617,12 +784,26 @@ pub async fn start_transcription(
     Ok(())
 }
 
+/// Emit an event tagged with the session it came from.
+fn emit_tagged<S: serde::Serialize + Clone>(app: &AppHandle, event: &str, session: u64, data: S) {
+    let _ = app.emit(event, Tagged { session, data });
+}
+
+/// Emit a detection result, tagged with its session, only while that session
+/// is still running. Each session has its own flag, so a lookup that finishes
+/// after a stop stays quiet even when a new session has already started.
+fn emit_if_live<S: serde::Serialize + Clone>(app: &AppHandle, live: &Live, event: &str, data: S) {
+    if live.active.load(Ordering::SeqCst) {
+        emit_tagged(app, event, live.session, data);
+    }
+}
+
 /// Run direct (regex and pattern) detection only. It's fast and skips ONNX.
 /// `DirectDetector` and `DetectionMerger` have their own mutexes, so this never
 /// waits on the semantic worker, and cooldown state carries across calls.
 /// Returns true if any result had confidence of 0.90 or more.
 #[expect(clippy::similar_names, reason = "merger and merged are naturally named")]
-fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
+fn run_direct_detection(app: &AppHandle, live: &Live, transcript: &str) -> bool {
     use hark_detection::{DirectDetector, DetectionMerger};
 
     let t0 = std::time::Instant::now();
@@ -685,7 +866,7 @@ fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
         for r in &results {
             log::info!("[DET-DIRECT] Found: {} ({:.0}%) (no DB)", r.verse_ref, r.confidence * 100.0);
         }
-        let _ = app.emit("verse_detections", &results);
+        emit_if_live(app, live, "verse_detections", &results);
         return has_high_confidence;
     };
     let ok = DIRECT_LOCK_OK.fetch_add(1, Ordering::Relaxed) + 1;
@@ -702,7 +883,7 @@ fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
         log::info!("[DET-DIRECT] Found: {} ({:.0}%)", r.verse_ref, r.confidence * 100.0);
     }
     drop(app_state);
-    let _ = app.emit("verse_detections", &results);
+    emit_if_live(app, live, "verse_detections", &results);
     log::info!("[DET-DIRECT] Detection took {:?} for {:?}", t0.elapsed(), truncate_safe(transcript, 50));
     has_high_confidence
 }
@@ -719,16 +900,19 @@ fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
 /// live. The worst case is a wait of a few ms. Only this function takes
 /// `AppState` and then `SongCooldown`, so the blocking lock can't deadlock.
 /// The cooldown guard is taken only while `AppState` is held, and both drop
-/// before the emit.
-fn run_song_detection(app: &AppHandle, transcript: &str) {
-    use hark_detection::SongSpotter;
+/// before the emit. The cooldown belongs to one session: a lookup from a
+/// session that has stopped and been replaced returns without touching it.
+fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
+    use super::song_detection::SessionSpotter;
 
     let t0 = std::time::Instant::now();
 
-    // 1. Spotting is pure and cheap, with its own mutex.
-    let spotter_state: State<'_, Mutex<SongSpotter>> = app.state();
+    // 1. Spotting is pure and cheap, with its own mutex. Like the cooldown, the
+    //    spotter belongs to one session, so a hymn word heard before Stop does
+    //    not pair with a number heard after the next start.
+    let spotter_state: State<'_, Mutex<SessionSpotter>> = app.state();
     let mut spotter = lock_or_recover(&spotter_state);
-    let queries = spotter.spot(transcript);
+    let queries = spotter.spot(live.session, transcript);
     drop(spotter);
     if queries.is_empty() {
         return;
@@ -746,6 +930,9 @@ fn run_song_detection(app: &AppHandle, transcript: &str) {
         };
         let cooldown_state: State<'_, Mutex<super::song_detection::SongCooldown>> = app.state();
         let mut cooldown = lock_or_recover(&cooldown_state);
+        if !cooldown.enter_session(live.session) {
+            return;
+        }
         super::song_detection::resolve_queries(db, &app_state.number_hymnal, &queries, &mut cooldown)
     }; // app_state and cooldown guards drop here
 
@@ -764,7 +951,7 @@ fn run_song_detection(app: &AppHandle, transcript: &str) {
             ),
         }
     }
-    let _ = app.emit(crate::events::EVENT_SONG_DETECTIONS, &results);
+    emit_if_live(app, live, crate::events::EVENT_SONG_DETECTIONS, &results);
     log::info!("[DET-SONG] took {:?} for {:?}", t0.elapsed(), truncate_safe(transcript, 50));
 }
 
@@ -783,7 +970,7 @@ fn run_song_detection(app: &AppHandle, transcript: &str) {
 /// Locks are taken one at a time and each is dropped before the next
 /// (`AppState`, pipeline, `AppState`, `DirectDetector`, `DetectionMerger`,
 /// `AppState`). They are never nested.
-fn run_semantic_detection(app: &AppHandle, transcript: &str) {
+fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
     use hark_detection::{hybrid, DetectionMerger, DetectionPipeline, DirectDetector};
 
     let t0 = std::time::Instant::now();
@@ -907,8 +1094,59 @@ fn run_semantic_detection(app: &AppHandle, transcript: &str) {
             r.verse_ref, r.confidence * 100.0, r.source, r.auto_queued
         );
     }
-    let _ = app.emit("verse_detections", &results);
+    emit_if_live(app, live, "verse_detections", &results);
     log::info!("[DET-SEMANTIC] Total: {:?}", t0.elapsed());
+}
+
+/// Clear the reading cursor for a new session.
+fn reset_reading(rm: &Mutex<ReadingMode>) {
+    *lock_or_recover(rm) = ReadingMode::new();
+}
+
+/// Lock the reading cursor to change it, but only while `live` is running.
+/// A worker can still be in a chapter lookup when its session stops. Checking
+/// under the lock means it either changes the cursor before the next session
+/// resets it, or sees the stop and leaves the cursor alone.
+fn reading_if_live<'a>(rm: &'a Mutex<ReadingMode>, live: &Live) -> Option<MutexGuard<'a, ReadingMode>> {
+    let guard = lock_or_recover(rm);
+    live.active.load(Ordering::SeqCst).then_some(guard)
+}
+
+/// Move the reading cursor to the chapter a spoken command asked for and
+/// return the verse to show. `verses` is the whole chapter as
+/// `(verse_number, text)`. Returns `None`, with the cursor unchanged, when the
+/// chapter is empty or `live` has stopped.
+fn enter_chapter(
+    rm: &Mutex<ReadingMode>,
+    live: &Live,
+    change: &ChapterChange,
+    verses: Vec<(i32, String)>,
+) -> Option<ReadingAdvance> {
+    let first = verses.first()?;
+    let start_verse = change.start_verse.unwrap_or(1);
+    let verse_text = verses
+        .iter()
+        .find(|(n, _)| *n == start_verse)
+        .unwrap_or(first)
+        .1
+        .clone();
+    let mut cursor = reading_if_live(rm, live)?;
+    cursor.start(
+        change.book_number,
+        &change.book_name,
+        change.new_chapter,
+        start_verse,
+        verses,
+    );
+    Some(ReadingAdvance {
+        book_number: change.book_number,
+        book_name: change.book_name.clone(),
+        chapter: change.new_chapter,
+        verse: start_verse,
+        verse_text,
+        reference: format!("{} {}:{start_verse}", change.book_name, change.new_chapter),
+        confidence: 1.0,
+    })
 }
 
 /// Handle reading mode. If it's active, test the transcript against the
@@ -916,9 +1154,7 @@ fn run_semantic_detection(app: &AppHandle, transcript: &str) {
 /// restart reading mode. Returns `true` when reading mode handled the
 /// transcript, which skips semantic handling.
 #[expect(clippy::too_many_lines, reason = "sequential state-machine logic is clearer in one flow")]
-fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> bool {
-    use hark_detection::ReadingMode;
-
+fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_found: bool) -> bool {
     // When direct detection finds a verse, maybe start or restart reading mode.
     // If reading mode is already on a book and chapter, don't jump to a
     // different book on a weak match. Bare numbers cause false positives, like
@@ -985,7 +1221,9 @@ fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> 
                         .collect();
 
                     let rm_managed: &Mutex<ReadingMode> = app.state::<Mutex<ReadingMode>>().inner();
-                    let mut rm = lock_or_recover(rm_managed);
+                    let Some(mut rm) = reading_if_live(rm_managed, live) else {
+                        return false;
+                    };
                     rm.start(
                         recent.book_number,
                         &recent.book_name,
@@ -1010,7 +1248,9 @@ fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> 
     // Chapter navigation commands, like "let's go to chapter seven".
     {
         let chapter_change = {
-            let mut rm = lock_or_recover(rm_managed);
+            let Some(mut rm) = reading_if_live(rm_managed, live) else {
+                return false;
+            };
             if !rm.is_active() && !rm.has_verses() {
                 None
             } else {
@@ -1038,42 +1278,10 @@ fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> 
             };
 
             if let Some(chapter_verses) = chapter_data {
-                if !chapter_verses.is_empty() {
-                    let start_verse = change.start_verse.unwrap_or(1);
-
-                    // Text of the starting verse.
-                    let start_verse_text = chapter_verses
-                        .iter()
-                        .find(|v| v.verse == start_verse)
-                        .map(|v| v.text.clone())
-                        .unwrap_or_else(|| chapter_verses[0].text.clone());
-
-                    let verses: Vec<(i32, String)> = chapter_verses
-                        .into_iter()
-                        .map(|v| (v.verse, v.text))
-                        .collect();
-
-                    lock_or_recover(rm_managed).start(
-                        change.book_number,
-                        &change.book_name,
-                        change.new_chapter,
-                        start_verse,
-                        verses,
-                    );
-
+                let verses = chapter_verses.into_iter().map(|v| (v.verse, v.text)).collect();
+                if let Some(advance) = enter_chapter(rm_managed, live, &change, verses) {
                     // Emit the first verse of the new chapter.
-                    let reference = format!("{} {}:{}", change.book_name, change.new_chapter, start_verse);
-                    let advance = hark_detection::ReadingAdvance {
-                        book_number: change.book_number,
-                        book_name: change.book_name.clone(),
-                        chapter: change.new_chapter,
-                        verse: start_verse,
-                        verse_text: start_verse_text.clone(),
-                        reference: reference.clone(),
-                        confidence: 1.0,
-                    };
-                    let _ = app.emit("reading_mode_verse", &advance);
-
+                    emit_if_live(app, live, "reading_mode_verse", &advance);
                     return true;
                 }
             }
@@ -1083,7 +1291,9 @@ fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> 
     // Check for verse advancement. This also runs while paused (has_verses but
     // not active) so a "verse N" command can resume reading mode after a timeout.
     let advance = {
-        let mut rm = lock_or_recover(rm_managed);
+        let Some(mut rm) = reading_if_live(rm_managed, live) else {
+            return false;
+        };
         if !rm.is_active() && !rm.has_verses() {
             return false;
         }
@@ -1091,7 +1301,7 @@ fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> 
     };
 
     if let Some(advance) = advance {
-        let _ = app.emit("reading_mode_verse", &advance);
+        emit_if_live(app, live, "reading_mode_verse", &advance);
         return true;
     }
 
@@ -1099,7 +1309,7 @@ fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> 
 }
 
 /// Handle voice translation commands like "read in NIV" or "switch to ESV".
-fn check_translation_command(app: &AppHandle, transcript: &str) {
+fn check_translation_command(app: &AppHandle, live: &Live, transcript: &str) {
     #[derive(serde::Serialize, Clone)]
     struct TranslationSwitch {
         abbreviation: String,
@@ -1120,39 +1330,258 @@ fn check_translation_command(app: &AppHandle, transcript: &str) {
             Err(TryLockError::WouldBlock) => return,
         };
 
-        if let Some(ref db) = app_state.bible_db {
-            if let Ok(translations) = db.list_translations() {
-                if let Some(t) = translations.iter().find(|t| t.abbreviation == abbrev) {
-                    app_state.active_translation_id = t.id;
-                    log::info!("[STT] Voice command: switched to {abbrev} (id={})", t.id);
-                    drop(app_state);
-
-                    let _ = app.emit("translation_command", TranslationSwitch {
-                        abbreviation: abbrev,
-                        translation_id: t.id,
-                    });
-                }
-            }
+        let Some(id) = app_state.bible_db.as_ref().and_then(|db| {
+            let translations = db.list_translations().ok()?;
+            translations.iter().find(|t| t.abbreviation == abbrev).map(|t| t.id)
+        }) else {
+            return;
+        };
+        if !switch_translation_if_live(&mut app_state, live, id) {
+            return;
         }
+        log::info!("[STT] Voice command: switched to {abbrev} (id={id})");
+        drop(app_state);
+
+        // Tagged, so the frontend drops it if the session stopped meanwhile.
+        emit_tagged(app, "translation_command", live.session, TranslationSwitch {
+            abbreviation: abbrev,
+            translation_id: id,
+        });
     }
+}
+
+/// Set the backend's translation for a spoken command, but only while `live`
+/// is the running session. A stop clears the flag under the same `AppState`
+/// lock, so a command heard before the stop but handled after it changes
+/// nothing. One handled before the stop is reported in the stop's reply.
+fn switch_translation_if_live(app_state: &mut AppState, live: &Live, id: i64) -> bool {
+    if !live.active.load(Ordering::SeqCst) || live.session != app_state.active_session {
+        return false;
+    }
+    app_state.active_translation_id = id;
+    true
 }
 
 /// Stop the transcription pipeline, both audio capture and the STT provider.
+///
+/// `session` is the frontend's current id. A start for it or any earlier id
+/// that has not reserved the backend yet is refused when it gets there.
+/// `boot` marks the stop a newly loaded webview sends. Returns the active
+/// translation, so the frontend picks up a spoken switch whose event it
+/// dropped because the stop came first.
 #[tauri::command]
 pub fn stop_transcription(
     state: State<'_, Mutex<AppState>>,
-) -> Result<(), String> {
-    let app_state = lock_or_recover(&state);
-
-    if !app_state.stt_active.load(Ordering::Relaxed) {
-        return Err("Transcription is not running".into());
-    }
-
-    // Clearing these flags makes the background threads and tasks exit.
-    app_state.stt_active.store(false, Ordering::SeqCst);
-    app_state.audio_active.store(false, Ordering::SeqCst);
-
+    session: u64,
+    boot: Option<bool>,
+) -> Result<i64, String> {
+    let translation = stop_session(&mut lock_or_recover(&state), session, boot.unwrap_or(false))?;
     log::info!("Transcription stop requested");
-    Ok(())
+    Ok(translation)
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flags() -> (Arc<AtomicBool>, Arc<AtomicBool>) {
+        (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(true)))
+    }
+
+    #[test]
+    fn failed_setup_releases_the_session() {
+        let (stt, audio) = flags();
+        drop(Reservation::new(&stt, &audio));
+        assert!(!stt.load(Ordering::SeqCst));
+        assert!(!audio.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn detection_events_carry_their_session() {
+        let json = serde_json::to_value(Tagged {
+            session: 7,
+            data: vec![1, 2],
+        })
+        .unwrap();
+        assert_eq!(json, serde_json::json!({ "session": 7, "data": [1, 2] }));
+    }
+
+    fn reading_john_3() -> Mutex<ReadingMode> {
+        let mut rm = ReadingMode::new();
+        rm.start(43, "John", 3, 1, vec![(1, "a".into()), (2, "b".into())]);
+        Mutex::new(rm)
+    }
+
+    fn to_john_4() -> ChapterChange {
+        ChapterChange {
+            book_number: 43,
+            book_name: "John".into(),
+            new_chapter: 4,
+            start_verse: Some(2),
+        }
+    }
+
+    fn john_4() -> Vec<(i32, String)> {
+        vec![(1, "first".into()), (2, "second".into())]
+    }
+
+    #[test]
+    fn a_chapter_command_moves_the_cursor_while_live() {
+        let rm = reading_john_3();
+        let live = Live { active: Arc::new(AtomicBool::new(true)), session: 1 };
+
+        let advance = enter_chapter(&rm, &live, &to_john_4(), john_4()).unwrap();
+
+        assert_eq!(advance.reference, "John 4:2");
+        assert_eq!(advance.verse_text, "second");
+        assert_eq!(lock_or_recover(&rm).current_chapter(), 4);
+    }
+
+    #[test]
+    fn a_stopped_worker_leaves_the_cursor_alone() {
+        let rm = reading_john_3();
+        // The stop landed while this worker was looking up the chapter.
+        let live = Live { active: Arc::new(AtomicBool::new(false)), session: 1 };
+
+        assert!(enter_chapter(&rm, &live, &to_john_4(), john_4()).is_none());
+        assert_eq!(lock_or_recover(&rm).current_chapter(), 3);
+        assert!(reading_if_live(&rm, &live).is_none());
+    }
+
+    #[test]
+    fn a_new_session_starts_without_the_last_cursor() {
+        let rm = reading_john_3();
+        reset_reading(&rm);
+        let cursor = lock_or_recover(&rm);
+        assert!(!cursor.is_active());
+        assert!(!cursor.has_verses());
+    }
+
+    #[test]
+    fn a_stop_that_lands_before_its_start_keeps_the_mic_closed() {
+        let mut app_state = AppState::new();
+        // The stop for session 5 arrives while its start is still queued.
+        assert!(stop_session(&mut app_state, 5, false).is_err());
+
+        assert_eq!(reserve_session(&mut app_state, 5).err().as_deref(), Some(STOPPED_WHILE_STARTING));
+        assert!(!app_state.stt_active.load(Ordering::SeqCst));
+        assert!(!app_state.audio_active.load(Ordering::SeqCst));
+
+        // The next session starts as normal, and its own stop reaches it.
+        let (stt, audio) = reserve_session(&mut app_state, 6).unwrap();
+        assert!(stt.load(Ordering::SeqCst));
+        assert!(stop_session(&mut app_state, 7, false).is_ok());
+        assert!(!stt.load(Ordering::SeqCst));
+        assert!(!audio.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_reloaded_webview_can_start_with_lower_ids() {
+        let mut app_state = AppState::new();
+        stop_session(&mut app_state, 900, false).unwrap_err();
+        // The boot stop of the new webview replaces the old id.
+        stop_session(&mut app_state, 10, true).unwrap_err();
+        assert!(reserve_session(&mut app_state, 11).is_ok());
+    }
+
+    #[test]
+    fn a_boot_stop_stops_a_session_from_the_last_webview() {
+        let mut app_state = AppState::new();
+        let (stt, _) = reserve_session(&mut app_state, 900).unwrap();
+        assert!(stop_session(&mut app_state, 10, true).is_ok());
+        assert!(!stt.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_late_stop_from_an_older_session_leaves_the_running_one_alone() {
+        let mut app_state = AppState::new();
+        // Session 6 was stopped by id 7, and session 8 is running when a
+        // duplicate stop for id 7 finally arrives.
+        reserve_session(&mut app_state, 6).unwrap();
+        stop_session(&mut app_state, 7, false).unwrap();
+        let (stt, audio) = reserve_session(&mut app_state, 8).unwrap();
+
+        assert_eq!(stop_session(&mut app_state, 7, false).err().as_deref(), Some(STALE_STOP));
+        assert!(stt.load(Ordering::SeqCst));
+        assert!(audio.load(Ordering::SeqCst));
+        assert_eq!(app_state.stopped_session, 7);
+
+        // Its own stop still works.
+        assert!(stop_session(&mut app_state, 9, false).is_ok());
+        assert!(!stt.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_late_stop_never_moves_the_stopped_id_back() {
+        let mut app_state = AppState::new();
+        stop_session(&mut app_state, 9, false).unwrap_err();
+        // A duplicate stop for 7 lands after the stop for 9, with nothing running.
+        stop_session(&mut app_state, 7, false).unwrap_err();
+        assert_eq!(app_state.stopped_session, 9);
+        // A start for 8, sent before the stop for 9, stays refused.
+        assert_eq!(reserve_session(&mut app_state, 8).err().as_deref(), Some(STOPPED_WHILE_STARTING));
+    }
+
+    #[test]
+    fn a_stopped_session_does_not_switch_the_translation() {
+        let mut app_state = AppState::new();
+        let stopped = Live { active: Arc::new(AtomicBool::new(false)), session: 1 };
+        assert!(!switch_translation_if_live(&mut app_state, &stopped, 3));
+        assert_eq!(app_state.active_translation_id, 1);
+
+        let (stt, _) = reserve_session(&mut app_state, 2).unwrap();
+        let live = Live { active: stt, session: 2 };
+        assert!(switch_translation_if_live(&mut app_state, &live, 3));
+        assert_eq!(app_state.active_translation_id, 3);
+    }
+
+    #[test]
+    fn a_worker_from_an_older_session_does_not_switch_the_translation() {
+        let mut app_state = AppState::new();
+        reserve_session(&mut app_state, 2).unwrap();
+        // A flag that still reads true but belongs to session 1.
+        let old = Live { active: Arc::new(AtomicBool::new(true)), session: 1 };
+        assert!(!switch_translation_if_live(&mut app_state, &old, 3));
+        assert_eq!(app_state.active_translation_id, 1);
+    }
+
+    #[test]
+    fn the_stop_reply_carries_a_switch_made_just_before_it() {
+        let mut app_state = AppState::new();
+        let (stt, _) = reserve_session(&mut app_state, 2).unwrap();
+        let live = Live { active: stt, session: 2 };
+        // "read in ESV" is committed, then the stop lands before its event
+        // reaches the webview.
+        assert!(switch_translation_if_live(&mut app_state, &live, 3));
+        assert_eq!(stop_session(&mut app_state, 3, false), Ok(3));
+        // After the stop, nothing from that session switches it again.
+        assert!(!switch_translation_if_live(&mut app_state, &live, 4));
+        assert_eq!(app_state.active_translation_id, 3);
+    }
+
+    #[test]
+    fn a_stop_after_the_provider_ended_still_carries_the_translation() {
+        let mut app_state = AppState::new();
+        let (stt, _) = reserve_session(&mut app_state, 2).unwrap();
+        let live = Live { active: stt.clone(), session: 2 };
+        assert!(switch_translation_if_live(&mut app_state, &live, 3));
+        // The provider exits on its own, then the operator's stop lands
+        // before the switch event or stt_ended reached the webview.
+        stt.store(false, Ordering::SeqCst);
+        assert_eq!(stop_session(&mut app_state, 3, false), Ok(3));
+
+        // A second stop, or one for a session that never started, is not
+        // that session's stop.
+        assert!(stop_session(&mut app_state, 4, false).is_err());
+        assert!(stop_session(&mut AppState::new(), 1, false).is_err());
+    }
+
+    #[test]
+    fn kept_reservation_leaves_the_session_running() {
+        let (stt, audio) = flags();
+        Reservation::new(&stt, &audio).keep();
+        assert!(stt.load(Ordering::SeqCst));
+        assert!(audio.load(Ordering::SeqCst));
+    }
+}

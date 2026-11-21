@@ -14,6 +14,9 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => mockInvoke(...args),
 }))
 
+const mockToastError = vi.fn()
+vi.mock("sonner", () => ({ toast: { error: (...args: unknown[]) => mockToastError(...args) } }))
+
 async function flushSave(): Promise<void> {
   // Advance past the debounce window, then let the chained
   // pendingSave promise resolve.
@@ -121,36 +124,38 @@ describe("settings store", () => {
     expect(mockSave).toHaveBeenCalledTimes(1)
   })
 
-  it("hydrate handles load rejection gracefully", async () => {
+  it("hydrate rejects on a load failure and keeps the defaults", async () => {
     mockLoad.mockRejectedValue(new Error("store not available"))
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
 
     const { hydrateSettings, useSettingsStore } = await import("./settings-store")
-    await expect(hydrateSettings()).resolves.toBeUndefined()
+    await expect(hydrateSettings()).rejects.toThrow("store not available")
 
-    // Defaults preserved
     expect(useSettingsStore.getState().gain).toBe(1.0)
-    expect(warnSpy).toHaveBeenCalledWith(
-      "[settings] Failed to load persisted state, using defaults"
-    )
-    warnSpy.mockRestore()
   })
 
-  it("persist handles save rejection gracefully", async () => {
+  it("tells the operator once when a save fails after a good load", async () => {
     mockGet.mockResolvedValue(null)
-    mockSave.mockRejectedValue(new Error("disk error"))
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    mockSave.mockRejectedValue(new Error("disk full"))
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    mockToastError.mockReset()
 
     const { hydrateSettings, useSettingsStore } = await import("./settings-store")
     await hydrateSettings()
 
     useSettingsStore.getState().setAutoMode(true)
     await flushSave()
+    useSettingsStore.getState().setAutoMode(false)
+    await flushSave()
 
-    expect(warnSpy).toHaveBeenCalledWith("[settings] Failed to persist settings")
-    warnSpy.mockRestore()
+    // Every failure uses the same id, so the second replaces the first.
+    expect(mockToastError).toHaveBeenCalledTimes(2)
+    for (const [title, options] of mockToastError.mock.calls) {
+      expect(title).toBe("Could not save the settings")
+      expect(options).toMatchObject({ id: "save-failed:settings.json" })
+      expect((options as { description: string }).description).toContain("disk full")
+    }
+    errorSpy.mockRestore()
   })
-
 
   it("aiAcceleration defaults to 'auto'", async () => {
     mockGet.mockResolvedValue(null)
@@ -186,7 +191,6 @@ describe("settings store", () => {
     await hydrateSettings()
     expect(mockInvoke).toHaveBeenCalledWith("set_ai_acceleration", { mode: "cpu" })
   })
-
 
   it("numberHymnal defaults to 'sda'", async () => {
     mockGet.mockResolvedValue(null)

@@ -3,9 +3,10 @@ import { startCountdownWatch } from "./countdown"
 import { startDetectionEvents } from "./detection"
 import { startKeymap } from "./keymap"
 import { startOutputEvents } from "./outputs"
+import { startProgramVideo } from "./program-video"
 import { startRemote } from "./remote"
 import { startSermonLoop } from "./sermon"
-import { all, on } from "./tauri"
+import { all, on, reportListenFailures } from "./tauri"
 import { startTranscriptionEvents } from "./transcription"
 
 export { notify } from "./notify"
@@ -15,26 +16,41 @@ export { transcription } from "./transcription"
 
 let stop: (() => void) | null = null
 
+/** Each engine part, by the name used when it fails to start. */
+const parts: Record<string, () => () => void> = {
+  transcription: startTranscriptionEvents,
+  detection: startDetectionEvents,
+  sermon: startSermonLoop,
+  keys: startKeymap,
+  remote: startRemote,
+  outputs: startOutputEvents,
+  countdown: startCountdownWatch,
+  "program video": startProgramVideo,
+  // PowerPoint saved an edited deck: re-render it.
+  decks: () => on<string>("pptx-changed", (id) => void refreshRenderedDeck(id)),
+}
+
 /**
  * Everything the main window does outside of rendering: backend events,
- * detection policy, the sermon loop, operator keys, remote control and
- * countdown expiry.
+ * detection policy, the sermon loop, operator keys, remote control,
+ * countdown expiry and the live video's end behavior.
  * Called once from main.tsx after the stores hydrate. React components only
  * read stores and call actions.
+ *
+ * Parts start one by one, so one that throws, or whose backend listener
+ * fails to register, is reported through `failed` and the rest still run.
  */
-export function startEngine(): () => void {
+export function startEngine(failed: (part: string, error: unknown) => void): () => void {
   if (stop) return stop
-  const off = all([
-    startTranscriptionEvents(),
-    startDetectionEvents(),
-    startSermonLoop(),
-    startKeymap(),
-    startRemote(),
-    startOutputEvents(),
-    startCountdownWatch(),
-    // PowerPoint saved an edited deck: re-render it.
-    on<string>("pptx-changed", (id) => void refreshRenderedDeck(id)),
-  ])
+  const started: (() => void)[] = []
+  for (const [name, start] of Object.entries(parts)) {
+    try {
+      started.push(reportListenFailures((e) => failed(name, e), start))
+    } catch (e) {
+      failed(name, e)
+    }
+  }
+  const off = all(started)
   stop = () => {
     off()
     stop = null

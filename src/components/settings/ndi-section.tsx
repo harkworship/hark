@@ -9,7 +9,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useNdiStore, type NdiOutputId } from "@/stores/ndi-store"
-import { applyNdiOutput, getNdiStatus, NDI_OUTPUT_IDS, type NdiStatus } from "@/lib/ndi-lifecycle"
+import { applyNdiOutput } from "@/lib/ndi-lifecycle"
+import { getNdiStatus, NDI_OUTPUT_IDS, type NdiStatus } from "@/lib/ndi-status"
 import type { NdiAlphaMode, NdiFrameRate, NdiResolution } from "@/types/ndi"
 
 const RES_OPTS: { value: NdiResolution; label: string }[] = [
@@ -43,7 +44,9 @@ function ConfigSelect<T extends string>({
 }) {
   return (
     <label className="flex flex-col gap-1">
-      <span className="text-[0.625rem] uppercase tracking-wider text-muted-foreground">{label}</span>
+      <span className="text-[0.625rem] tracking-wider text-muted-foreground uppercase">
+        {label}
+      </span>
       <Select value={value} onValueChange={(v) => onChange(v as T)} disabled={disabled}>
         <SelectTrigger className="h-7 text-xs">
           <SelectValue />
@@ -92,7 +95,7 @@ function OutputCard({ id, title, subtitle }: { id: NdiOutputId; title: string; s
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <div
-            className={`size-2 rounded-full ${status?.active ? "bg-emerald-500 animate-pulse" : "bg-muted-foreground/30"}`}
+            className={`size-2 rounded-full ${status?.active ? "animate-pulse bg-emerald-500" : "bg-muted-foreground/30"}`}
           />
           <div>
             <p className="text-sm font-medium">{title}</p>
@@ -103,7 +106,9 @@ function OutputCard({ id, title, subtitle }: { id: NdiOutputId; title: string; s
       </div>
 
       <label className="flex flex-col gap-1">
-        <span className="text-[0.625rem] uppercase tracking-wider text-muted-foreground">Source name</span>
+        <span className="text-[0.625rem] tracking-wider text-muted-foreground uppercase">
+          Source name
+        </span>
         <Input
           value={cfg.sourceName}
           disabled={locked}
@@ -149,9 +154,10 @@ export function NdiSection() {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-xs text-muted-foreground">
-        Send Hark onto the network as NDI sources for OBS, vMix, Resolume, and other switchers.
-        The Audience output streams the verse and lyrics graphics. For a clean key and fill over a
-        camera, use a <strong>transparent</strong> theme background and <strong>straight-alpha</strong> mode.
+        Send Hark onto the network as NDI sources for OBS, vMix, Resolume, and other switchers. The
+        Audience output streams the verse and lyrics graphics. For a clean key and fill over a
+        camera, use a <strong>transparent</strong> theme background and{" "}
+        <strong>straight-alpha</strong> mode.
       </p>
 
       <OutputCard
@@ -167,7 +173,7 @@ export function NdiSection() {
       />
 
       <div className="rounded-lg border border-dashed border-border p-3">
-        <p className="text-[0.625rem] text-muted-foreground leading-relaxed">
+        <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
           Full-program capture (slides, motion backgrounds, video) arrives in a later phase. The
           Audience source carries the verse/lyrics canvas while a verse is live; the Stage source
           mirrors the stage display text.

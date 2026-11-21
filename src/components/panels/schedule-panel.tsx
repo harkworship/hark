@@ -82,12 +82,8 @@ function ScheduleRow({
     >
       <GripVerticalIcon className="size-3 shrink-0 cursor-grab text-muted-foreground/30 opacity-0 transition-opacity group-hover:opacity-100" />
       <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="flex-1 truncate text-sm text-foreground">
-        {itemLabel(item)}
-      </span>
-      {isLive && (
-        <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-glacier-400" />
-      )}
+      <span className="flex-1 truncate text-sm text-foreground">{itemLabel(item)}</span>
+      {isLive && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-glacier-400" />}
       {slideCount > 1 && (
         <Badge variant="outline" className="shrink-0 text-[0.5rem]">
           {slideCount}
@@ -142,8 +138,7 @@ export function SchedulePanel() {
           .getState()
           .addScripture(
             [p.verse],
-            p.reference ??
-              `${p.verse.book_name} ${p.verse.chapter}:${p.verse.verse}`,
+            p.reference ?? `${p.verse.book_name} ${p.verse.chapter}:${p.verse.verse}`,
             { source: "manual" },
           )
       } else if (p.kind === "media" && p.media) {
@@ -157,9 +152,7 @@ export function SchedulePanel() {
           })
           .catch(() => {})
       } else if (p.kind === "presentation" && p.presentationId) {
-        const pres = usePresentationStore
-          .getState()
-          .items.find((i) => i.id === p.presentationId)
+        const pres = usePresentationStore.getState().items.find((i) => i.id === p.presentationId)
         if (pres) useScheduleStore.getState().addPresentation(pres)
       }
     } catch {

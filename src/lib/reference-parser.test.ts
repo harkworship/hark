@@ -18,9 +18,30 @@ function v(verse: number, over: Partial<Verse> = {}): Verse {
 
 const BOOKS: Book[] = [
   { id: 43, translation_id: 1, book_number: 43, name: "John", abbreviation: "Jn", testament: "NT" },
-  { id: 1, translation_id: 1, book_number: 1, name: "Genesis", abbreviation: "Gen", testament: "OT" },
-  { id: 62, translation_id: 1, book_number: 62, name: "1 John", abbreviation: "1Jn", testament: "NT" },
-  { id: 19, translation_id: 1, book_number: 19, name: "Psalms", abbreviation: "Ps", testament: "OT" },
+  {
+    id: 1,
+    translation_id: 1,
+    book_number: 1,
+    name: "Genesis",
+    abbreviation: "Gen",
+    testament: "OT",
+  },
+  {
+    id: 62,
+    translation_id: 1,
+    book_number: 62,
+    name: "1 John",
+    abbreviation: "1Jn",
+    testament: "NT",
+  },
+  {
+    id: 19,
+    translation_id: 1,
+    book_number: 19,
+    name: "Psalms",
+    abbreviation: "Ps",
+    testament: "OT",
+  },
 ]
 
 describe("formatPassageReference", () => {

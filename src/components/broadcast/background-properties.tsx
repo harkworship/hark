@@ -76,10 +76,7 @@ function GradientSection() {
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Gradient Type</label>
-        <Select
-          value={gradient.type}
-          onValueChange={(v) => update("background.gradient.type", v)}
-        >
+        <Select value={gradient.type} onValueChange={(v) => update("background.gradient.type", v)}>
           <SelectTrigger className="w-full">
             <SelectValue />
           </SelectTrigger>
@@ -94,7 +91,9 @@ function GradientSection() {
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
             <label className="text-xs font-medium text-muted-foreground">Angle</label>
-            <span className="text-xs tabular-nums text-muted-foreground">{gradient.angle}&deg;</span>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {gradient.angle}&deg;
+            </span>
           </div>
           <Slider
             min={0}
@@ -128,7 +127,7 @@ function GradientSection() {
         </div>
         <div className="flex items-center justify-between">
           <label className="text-xs font-medium text-muted-foreground">Position</label>
-          <span className="text-xs tabular-nums text-muted-foreground">{stop0.position}%</span>
+          <span className="text-xs text-muted-foreground tabular-nums">{stop0.position}%</span>
         </div>
         <Slider
           min={0}
@@ -161,7 +160,7 @@ function GradientSection() {
         </div>
         <div className="flex items-center justify-between">
           <label className="text-xs font-medium text-muted-foreground">Position</label>
-          <span className="text-xs tabular-nums text-muted-foreground">{stop1.position}%</span>
+          <span className="text-xs text-muted-foreground tabular-nums">{stop1.position}%</span>
         </div>
         <Slider
           min={0}
@@ -205,10 +204,7 @@ function ImageSection() {
 
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground">Fit Mode</label>
-        <Select
-          value={image.fit}
-          onValueChange={(v) => update("background.image.fit", v)}
-        >
+        <Select value={image.fit} onValueChange={(v) => update("background.image.fit", v)}>
           <SelectTrigger className="w-full">
             <SelectValue />
           </SelectTrigger>
@@ -226,7 +222,7 @@ function ImageSection() {
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
             <label className="text-xs font-medium text-muted-foreground">Blur</label>
-            <span className="text-xs tabular-nums text-muted-foreground">{image.blur}px</span>
+            <span className="text-xs text-muted-foreground tabular-nums">{image.blur}px</span>
           </div>
           <Slider
             min={0}
@@ -240,7 +236,7 @@ function ImageSection() {
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
             <label className="text-xs font-medium text-muted-foreground">Brightness</label>
-            <span className="text-xs tabular-nums text-muted-foreground">{image.brightness}%</span>
+            <span className="text-xs text-muted-foreground tabular-nums">{image.brightness}%</span>
           </div>
           <Slider
             min={0}
@@ -276,7 +272,10 @@ function ImageSection() {
                 type="color"
                 value={tint.hex}
                 onChange={(e) =>
-                  update("background.image.tint", buildColorWithOpacity(e.target.value, tint.opacity))
+                  update(
+                    "background.image.tint",
+                    buildColorWithOpacity(e.target.value, tint.opacity),
+                  )
                 }
                 className="h-7 w-8 cursor-pointer rounded border border-input bg-transparent p-0.5"
               />
@@ -293,7 +292,7 @@ function ImageSection() {
             </div>
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-muted-foreground">Opacity</label>
-              <span className="text-xs tabular-nums text-muted-foreground">{tint.opacity}%</span>
+              <span className="text-xs text-muted-foreground tabular-nums">{tint.opacity}%</span>
             </div>
             <Slider
               min={0}
@@ -442,7 +441,9 @@ function TextBoxSection() {
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-muted-foreground">Opacity</label>
-              <span className="text-xs tabular-nums text-muted-foreground">{Math.round(textBox.opacity * 100)}%</span>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {Math.round(textBox.opacity * 100)}%
+              </span>
             </div>
             <Slider
               min={0}
@@ -456,7 +457,9 @@ function TextBoxSection() {
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-muted-foreground">Border Radius</label>
-              <span className="text-xs tabular-nums text-muted-foreground">{textBox.borderRadius}px</span>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {textBox.borderRadius}px
+              </span>
             </div>
             <Slider
               min={0}
@@ -470,7 +473,9 @@ function TextBoxSection() {
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-muted-foreground">Padding</label>
-              <span className="text-xs tabular-nums text-muted-foreground">{textBox.padding}px</span>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {textBox.padding}px
+              </span>
             </div>
             <Slider
               min={0}
@@ -596,7 +601,7 @@ function MotionSection() {
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-muted-foreground">Cycle</label>
-              <span className="text-xs tabular-nums text-muted-foreground">
+              <span className="text-xs text-muted-foreground tabular-nums">
                 {Math.round(m.durationMs / 1000)}s
               </span>
             </div>
@@ -611,7 +616,7 @@ function MotionSection() {
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-muted-foreground">Strength</label>
-              <span className="text-xs tabular-nums text-muted-foreground">{m.intensity}</span>
+              <span className="text-xs text-muted-foreground tabular-nums">{m.intensity}</span>
             </div>
             <Slider
               min={1}

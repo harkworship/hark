@@ -17,7 +17,6 @@ pub fn run() {
                 .level(tauri_plugin_log::log::LevelFilter::Info)
                 .build(),
         )
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -27,13 +26,14 @@ pub fn run() {
         .manage(Mutex::new(hark_detection::DirectDetector::new()))
         .manage(Mutex::new(hark_detection::DetectionMerger::new()))
         .manage(Mutex::new(hark_detection::ReadingMode::new()))
-        .manage(Mutex::new(hark_detection::SongSpotter::new()))
+        .manage(Mutex::new(commands::song_detection::SessionSpotter::new()))
         .manage(Mutex::new(commands::song_detection::SongCooldown::new()))
         .manage(Mutex::new(commands::remote::OscRuntime::new()))
         .manage(Mutex::new(commands::remote::HttpRuntime::new()))
         .manage(Mutex::new(commands::live_output::LiveOutputState::default()))
         .manage(Mutex::new(commands::live_output::StageDataState::default()))
         .invoke_handler(tauri::generate_handler![
+            commands::saved_data::check_saved_file,
             commands::bible::list_translations,
             commands::bible::list_books,
             commands::bible::get_chapter,
@@ -103,7 +103,6 @@ pub fn run() {
         ])
         .setup(|app| {
             use tauri::Manager;
-            use tauri_plugin_store::StoreExt;
 
             memstats::spawn();
 
@@ -178,16 +177,12 @@ pub fn run() {
             }
 
             // AI acceleration preference. The frontend hydrates settings after
-            // setup runs, so read the persisted store here. Drop the store Arc
-            // right after this read. Dropping it removes the registry entry,
-            // so the frontend's later load("settings.json", { autoSave: false })
-            // creates its own handle. If the backend kept its handle, which
-            // autosaves every 100ms, it would shadow the frontend's settings
-            // and drift from them.
-            let accel_pref = app
-                .store("settings.json")
-                .ok()
-                .and_then(|s| s.get("aiAcceleration"))
+            // setup runs, so read the saved file here. It is read straight
+            // from disk, not through the store plugin: the plugin would open
+            // an unreadable file as an empty store, keep it registered, and
+            // write it over the file at exit. The frontend's check_saved_file
+            // then reports the file and keeps a copy.
+            let accel_pref = commands::saved_data::read_saved_value(app.handle(), "settings.json", "aiAcceleration")
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .unwrap_or_else(|| "auto".to_string());
             let accel = if accel_pref == "cpu" {
@@ -281,6 +276,7 @@ pub fn run() {
 
             Ok(())
         })
+        .on_window_event(commands::live_output::on_window_event)
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

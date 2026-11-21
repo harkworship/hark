@@ -26,7 +26,5 @@ export function visibleHymnals(hymnals: HymnalInfo[]): HymnalInfo[] {
 export function primaryOfFamily(hymnals: HymnalInfo[], slug: string): string {
   const own = hymnals.find((x) => x.slug === slug)
   if (own?.family == null) return slug
-  return (
-    visibleHymnals(hymnals).find((v) => v.family === own.family)?.slug ?? slug
-  )
+  return visibleHymnals(hymnals).find((v) => v.family === own.family)?.slug ?? slug
 }

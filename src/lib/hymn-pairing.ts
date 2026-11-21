@@ -9,10 +9,7 @@ import type { VerseRenderData } from "@/types/broadcast"
  * This lives in a pure lib instead of `use-songs` so lib code like
  * `schedule-slides` never imports a hook.
  */
-export function sectionToRenderData(
-  song: SongSummary,
-  section: SongSection,
-): VerseRenderData {
+export function sectionToRenderData(song: SongSummary, section: SongSection): VerseRenderData {
   const numberPart = song.number != null ? ` · #${song.number}` : ""
   return {
     reference: `${song.title}${numberPart} · ${section.label}`,

@@ -3,7 +3,7 @@ import { PanelHeader } from "@/components/ui/panel-header"
 import { Button } from "@/components/ui/button"
 import { StagePreview } from "@/components/ui/stage-preview"
 import { useBroadcastStore, useScheduleStore, scheduleActions } from "@/stores"
-import { pickThemeForKind } from "@/stores/broadcast-store"
+import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { totalClickSteps } from "@/lib/element-builds"
 import {
@@ -34,8 +34,7 @@ export function ProgramPanel() {
   const programBuildStep = useBroadcastStore((s) => s.programBuildStep)
 
   const activeTheme = pickThemeForKind(themes, scriptureThemeId, songThemeId, programKind)
-  const onAir =
-    program !== null || programMedia !== null || programSlide !== null || programCountdown !== null
+  const onAir = isOnAir({ program, programMedia, programSlide, programCountdown })
 
   // Lets ◀ ▶ step through a multi-slide item such as a song.
   const liveItem = useScheduleStore((s) => s.liveItem)
@@ -73,7 +72,7 @@ export function ProgramPanel() {
               >
                 <ChevronLeftIcon className="size-3.5" />
               </Button>
-              <span className="px-0.5 text-[0.625rem] tabular-nums text-muted-foreground">
+              <span className="px-0.5 text-[0.625rem] text-muted-foreground tabular-nums">
                 {liveSlideIndex + 1}/{liveSlideCount}
                 {totalBuilds > 0 ? ` · ${programBuildStep}/${totalBuilds}` : ""}
               </span>
@@ -126,7 +125,7 @@ export function ProgramPanel() {
           media={programMedia}
           slide={programSlide}
           countdown={programCountdown}
-          reportProgress
+          program
           transition={programTransition}
           backgroundKey={programBackgroundKey}
           foregroundKey={programForegroundKey}

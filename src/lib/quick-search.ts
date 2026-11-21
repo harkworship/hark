@@ -50,19 +50,16 @@ export function normalizeInput(input: string): string {
 export function findMatchingBook(bookInput: string, books: Book[]): Book | undefined {
   const normalized = bookInput.toLowerCase()
   return books.find(
-    b =>
+    (b) =>
       b.name.toLowerCase().startsWith(normalized) ||
-      b.abbreviation.toLowerCase().startsWith(normalized)
+      b.abbreviation.toLowerCase().startsWith(normalized),
   )
 }
 
 /**
  * Parse Bible reference input and return autocomplete suggestion
  */
-export function getAutocompleteSuggestion(
-  input: string,
-  books: Book[]
-): AutocompleteResult {
+export function getAutocompleteSuggestion(input: string, books: Book[]): AutocompleteResult {
   const trimmed = input.trim()
 
   if (!trimmed) {
@@ -73,7 +70,7 @@ export function getAutocompleteSuggestion(
 
   // Check if it's just a number (for numbered books like "1", "2", "3")
   if (/^\d+$/.test(trimmed)) {
-    const matchingBook = books.find(b => b.name.startsWith(normalizedInput + " "))
+    const matchingBook = books.find((b) => b.name.startsWith(normalizedInput + " "))
 
     if (matchingBook) {
       const remainder = matchingBook.name.slice(normalizedInput.length)
@@ -82,14 +79,16 @@ export function getAutocompleteSuggestion(
         matchedBook: matchingBook,
         chapter: 1,
         verse: 1,
-        stage: "book"
+        stage: "book",
       }
     }
   }
 
   // Parse: "NumberedBook Chapter:Verse" or "BookName Chapter:Verse"
   // Match patterns like: "I J", "I John", "John", "John 3", "John 3:16"
-  const match = normalizedInput.match(/^([IVX]+\s+[a-zA-Z]+|[IVX]+\s+[a-zA-Z\s]+|[a-zA-Z\s]+?)\s*(\d+)?:?(\d+)?$/)
+  const match = normalizedInput.match(
+    /^([IVX]+\s+[a-zA-Z]+|[IVX]+\s+[a-zA-Z\s]+|[a-zA-Z\s]+?)\s*(\d+)?:?(\d+)?$/,
+  )
 
   if (!match) {
     return { suggestion: "", stage: "none" }
@@ -112,30 +111,30 @@ export function getAutocompleteSuggestion(
       matchedBook: matchingBook,
       chapter: 1,
       verse: 1,
-      stage: "book"
+      stage: "book",
     }
   }
 
   const chapter = parseInt(chapterNum)
 
   // "chapter": suggest a colon after the chapter
-  if (!verseNum && !trimmed.includes(':')) {
+  if (!verseNum && !trimmed.includes(":")) {
     return {
       suggestion: trimmed + ":1",
       matchedBook: matchingBook,
       chapter,
       verse: 1,
-      stage: "chapter"
+      stage: "chapter",
     }
   }
 
   // "verse": has a colon but no verse number yet
-  if (!verseNum && trimmed.includes(':')) {
+  if (!verseNum && trimmed.includes(":")) {
     return {
       suggestion: "",
       matchedBook: matchingBook,
       chapter,
-      stage: "verse"
+      stage: "verse",
     }
   }
 
@@ -147,7 +146,7 @@ export function getAutocompleteSuggestion(
       matchedBook: matchingBook,
       chapter,
       verse,
-      stage: "complete"
+      stage: "complete",
     }
   }
 
@@ -157,10 +156,7 @@ export function getAutocompleteSuggestion(
 /**
  * Determine what should happen when Tab/Arrow-Right is pressed
  */
-export function getTabNavigationResult(
-  currentInput: string,
-  currentSuggestion: string
-): string {
+export function getTabNavigationResult(currentInput: string, currentSuggestion: string): string {
   if (!currentSuggestion || currentSuggestion === currentInput) {
     return currentInput
   }
@@ -175,13 +171,13 @@ export function getTabNavigationResult(
     const fullBookName = bookNameMatch[1]
 
     // Check if current input matches the complete book name
-    const currentIsCompleteBookName =
-      trimmed === fullBookName + " " || trimmed === fullBookName
+    const currentIsCompleteBookName = trimmed === fullBookName + " " || trimmed === fullBookName
 
     // Check if current input has a chapter number
     const hasChapter =
-      new RegExp(`^${fullBookName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+\\d+`, 'i').test(trimmed) &&
-      !trimmed.includes(':')
+      new RegExp(`^${fullBookName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+\\d+`, "i").test(
+        trimmed,
+      ) && !trimmed.includes(":")
 
     // Still typing the book name, so complete it
     if (!currentIsCompleteBookName && !hasChapter) {

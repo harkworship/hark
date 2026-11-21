@@ -32,7 +32,7 @@ async function main() {
   // Get all KJV verses (translation_id = 1)
   const verses = db
     .query(
-      "SELECT id, book_name, chapter, verse, text FROM verses WHERE translation_id = 1 ORDER BY id"
+      "SELECT id, book_name, chapter, verse, text FROM verses WHERE translation_id = 1 ORDER BY id",
     )
     .all() as Array<{
     id: number
@@ -53,11 +53,9 @@ async function main() {
 
   await Bun.write(OUTPUT_PATH, JSON.stringify(output))
   console.log(`  ✓ Exported to ${OUTPUT_PATH}`)
+  console.log(`\n  Next: Run the Rust precompute binary to generate embeddings.`)
   console.log(
-    `\n  Next: Run the Rust precompute binary to generate embeddings.`
-  )
-  console.log(
-    `  This requires the ONNX model to be downloaded first (bun run data/download-model.ts)\n`
+    `  This requires the ONNX model to be downloaded first (bun run data/download-model.ts)\n`,
   )
 
   db.close()

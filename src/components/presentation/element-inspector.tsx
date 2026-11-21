@@ -37,13 +37,7 @@ import { useFonts } from "@/hooks/use-fonts"
 import { defaultGradient } from "@/lib/slide-style"
 import { pickThemeBackgroundVideo } from "@/lib/theme-designer-files"
 import { cn } from "@/lib/utils"
-import type {
-  SlideElement,
-  TextElement,
-  ImageElement,
-  VideoElement,
-  ShapeElement,
-} from "@/types"
+import type { SlideElement, TextElement, ImageElement, VideoElement, ShapeElement } from "@/types"
 import { TransitionFields } from "@/components/broadcast/transition-fields"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { ElementAnimation } from "@/types/presentation"
@@ -257,10 +251,18 @@ function ElementAnimationProps({ el }: { el: SlideElement }) {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="up" className="text-xs">Up</SelectItem>
-                  <SelectItem value="down" className="text-xs">Down</SelectItem>
-                  <SelectItem value="left" className="text-xs">Left</SelectItem>
-                  <SelectItem value="right" className="text-xs">Right</SelectItem>
+                  <SelectItem value="up" className="text-xs">
+                    Up
+                  </SelectItem>
+                  <SelectItem value="down" className="text-xs">
+                    Down
+                  </SelectItem>
+                  <SelectItem value="left" className="text-xs">
+                    Left
+                  </SelectItem>
+                  <SelectItem value="right" className="text-xs">
+                    Right
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </Field>
@@ -322,35 +324,59 @@ function MasterDefaultsProps() {
       <Section title="Default text style">
         <p className="-mt-1 text-[11px] text-muted-foreground">New text boxes inherit these.</p>
         <Field label="Font">
-          <Select value={td.fontFamily ?? "Inter, sans-serif"} onValueChange={(v) => setText({ fontFamily: v })}>
-            <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
+          <Select
+            value={td.fontFamily ?? "Inter, sans-serif"}
+            onValueChange={(v) => setText({ fontFamily: v })}
+          >
+            <SelectTrigger className="h-7 text-xs">
+              <SelectValue />
+            </SelectTrigger>
             <SelectContent className="max-h-72">
               {td.fontFamily && !fonts.includes(td.fontFamily) && (
-                <SelectItem value={td.fontFamily} className="text-xs">{td.fontFamily.split(",")[0]}</SelectItem>
+                <SelectItem value={td.fontFamily} className="text-xs">
+                  {td.fontFamily.split(",")[0]}
+                </SelectItem>
               )}
               {fonts.map((f) => (
-                <SelectItem key={f} value={f} className="text-xs" style={{ fontFamily: f }}>{f.split(",")[0]}</SelectItem>
+                <SelectItem key={f} value={f} className="text-xs" style={{ fontFamily: f }}>
+                  {f.split(",")[0]}
+                </SelectItem>
               ))}
             </SelectContent>
           </Select>
         </Field>
         <div className="grid grid-cols-2 gap-2">
           <Field label="Size">
-            <Input type="number" className="h-7 text-xs" value={td.fontSize ?? 72} onChange={(e) => setText({ fontSize: num(e.target.value, td.fontSize ?? 72) })} />
+            <Input
+              type="number"
+              className="h-7 text-xs"
+              value={td.fontSize ?? 72}
+              onChange={(e) => setText({ fontSize: num(e.target.value, td.fontSize ?? 72) })}
+            />
           </Field>
           <Field label="Weight">
-            <Select value={String(td.fontWeight ?? 600)} onValueChange={(v) => setText({ fontWeight: Number(v) })}>
-              <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
+            <Select
+              value={String(td.fontWeight ?? 600)}
+              onValueChange={(v) => setText({ fontWeight: Number(v) })}
+            >
+              <SelectTrigger className="h-7 text-xs">
+                <SelectValue />
+              </SelectTrigger>
               <SelectContent>
                 {FONT_WEIGHTS.map((w) => (
-                  <SelectItem key={w} value={String(w)} className="text-xs">{w}</SelectItem>
+                  <SelectItem key={w} value={String(w)} className="text-xs">
+                    {w}
+                  </SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </Field>
         </div>
         <Field label="Color">
-          <ColorPickerWithOpacity value={td.color ?? "#ffffff"} onChange={(v) => setText({ color: v })} />
+          <ColorPickerWithOpacity
+            value={td.color ?? "#ffffff"}
+            onChange={(v) => setText({ color: v })}
+          />
         </Field>
         <Field label="Align">
           <div className="flex gap-1">
@@ -371,17 +397,33 @@ function MasterDefaultsProps() {
       <Section title="Default shape style">
         <p className="-mt-1 text-[11px] text-muted-foreground">New shapes inherit these.</p>
         <Field label="Fill">
-          <ColorPickerWithOpacity value={sd.fill ?? "#38d6ff"} onChange={(v) => setShape({ fill: v })} />
+          <ColorPickerWithOpacity
+            value={sd.fill ?? "#38d6ff"}
+            onChange={(v) => setShape({ fill: v })}
+          />
         </Field>
         <Field label="Stroke">
-          <ColorPickerWithOpacity value={sd.stroke ?? "#38d6ff"} onChange={(v) => setShape({ stroke: v })} />
+          <ColorPickerWithOpacity
+            value={sd.stroke ?? "#38d6ff"}
+            onChange={(v) => setShape({ stroke: v })}
+          />
         </Field>
         <div className="grid grid-cols-2 gap-2">
           <Field label="Stroke width">
-            <Input type="number" className="h-7 text-xs" value={sd.strokeWidth ?? 0} onChange={(e) => setShape({ strokeWidth: num(e.target.value, sd.strokeWidth ?? 0) })} />
+            <Input
+              type="number"
+              className="h-7 text-xs"
+              value={sd.strokeWidth ?? 0}
+              onChange={(e) => setShape({ strokeWidth: num(e.target.value, sd.strokeWidth ?? 0) })}
+            />
           </Field>
           <Field label="Corner radius">
-            <Input type="number" className="h-7 text-xs" value={sd.radius ?? 12} onChange={(e) => setShape({ radius: num(e.target.value, sd.radius ?? 12) })} />
+            <Input
+              type="number"
+              className="h-7 text-xs"
+              value={sd.radius ?? 12}
+              onChange={(e) => setShape({ radius: num(e.target.value, sd.radius ?? 12) })}
+            />
           </Field>
         </div>
       </Section>
@@ -397,34 +439,99 @@ function ElementProps({ el }: { el: SlideElement }) {
     <>
       <Section title="Arrange">
         <div className="flex items-center gap-1">
-          <Button variant="outline" size="icon-xs" title="To front" onClick={() => store.reorderElement(el.id, "front")}>
+          <Button
+            variant="outline"
+            size="icon-xs"
+            title="To front"
+            onClick={() => store.reorderElement(el.id, "front")}
+          >
             <ChevronsUpIcon className="size-3.5" />
           </Button>
-          <Button variant="outline" size="icon-xs" title="Forward" onClick={() => store.reorderElement(el.id, "forward")}>
+          <Button
+            variant="outline"
+            size="icon-xs"
+            title="Forward"
+            onClick={() => store.reorderElement(el.id, "forward")}
+          >
             <ChevronUpIcon className="size-3.5" />
           </Button>
-          <Button variant="outline" size="icon-xs" title="Backward" onClick={() => store.reorderElement(el.id, "backward")}>
+          <Button
+            variant="outline"
+            size="icon-xs"
+            title="Backward"
+            onClick={() => store.reorderElement(el.id, "backward")}
+          >
             <ChevronDownIcon className="size-3.5" />
           </Button>
-          <Button variant="outline" size="icon-xs" title="To back" onClick={() => store.reorderElement(el.id, "back")}>
+          <Button
+            variant="outline"
+            size="icon-xs"
+            title="To back"
+            onClick={() => store.reorderElement(el.id, "back")}
+          >
             <ChevronsDownIcon className="size-3.5" />
           </Button>
           <div className="flex-1" />
-          <Button variant="outline" size="icon-xs" title="Delete" onClick={() => store.deleteSelected()}>
+          <Button
+            variant="outline"
+            size="icon-xs"
+            title="Delete"
+            onClick={() => store.deleteSelected()}
+          >
             <Trash2Icon className="size-3.5" />
           </Button>
         </div>
         <div className="grid grid-cols-2 gap-2">
-          <Field label="X"><Input type="number" className="h-7 text-xs" value={Math.round(el.x)} onChange={(e) => set({ x: num(e.target.value, el.x) })} /></Field>
-          <Field label="Y"><Input type="number" className="h-7 text-xs" value={Math.round(el.y)} onChange={(e) => set({ y: num(e.target.value, el.y) })} /></Field>
-          <Field label="W"><Input type="number" className="h-7 text-xs" value={Math.round(el.w)} onChange={(e) => set({ w: num(e.target.value, el.w) })} /></Field>
-          <Field label="H"><Input type="number" className="h-7 text-xs" value={Math.round(el.h)} onChange={(e) => set({ h: num(e.target.value, el.h) })} /></Field>
+          <Field label="X">
+            <Input
+              type="number"
+              className="h-7 text-xs"
+              value={Math.round(el.x)}
+              onChange={(e) => set({ x: num(e.target.value, el.x) })}
+            />
+          </Field>
+          <Field label="Y">
+            <Input
+              type="number"
+              className="h-7 text-xs"
+              value={Math.round(el.y)}
+              onChange={(e) => set({ y: num(e.target.value, el.y) })}
+            />
+          </Field>
+          <Field label="W">
+            <Input
+              type="number"
+              className="h-7 text-xs"
+              value={Math.round(el.w)}
+              onChange={(e) => set({ w: num(e.target.value, el.w) })}
+            />
+          </Field>
+          <Field label="H">
+            <Input
+              type="number"
+              className="h-7 text-xs"
+              value={Math.round(el.h)}
+              onChange={(e) => set({ h: num(e.target.value, el.h) })}
+            />
+          </Field>
         </div>
         <Field label={`Rotation ${Math.round(el.rotation)}°`}>
-          <Slider min={0} max={360} step={1} value={[el.rotation]} onValueChange={([v]) => set({ rotation: v })} />
+          <Slider
+            min={0}
+            max={360}
+            step={1}
+            value={[el.rotation]}
+            onValueChange={([v]) => set({ rotation: v })}
+          />
         </Field>
         <Field label={`Opacity ${Math.round(el.opacity * 100)}%`}>
-          <Slider min={0} max={100} step={1} value={[el.opacity * 100]} onValueChange={([v]) => set({ opacity: v / 100 })} />
+          <Slider
+            min={0}
+            max={100}
+            step={1}
+            value={[el.opacity * 100]}
+            onValueChange={([v]) => set({ opacity: v / 100 })}
+          />
         </Field>
       </Section>
 
@@ -451,8 +558,8 @@ function TextProps({ el }: { el: TextElement }) {
     <Section title="Text">
       {hasRichText(el) ? (
         <p className="rounded-md border border-border bg-muted/40 p-2 text-[11px] text-muted-foreground">
-          Styled text. Double-click it on the slide to edit. The controls below
-          restyle the whole box. Editing inline keeps per-word styling.
+          Styled text. Double-click it on the slide to edit. The controls below restyle the whole
+          box. Editing inline keeps per-word styling.
         </p>
       ) : (
         <textarea
@@ -464,7 +571,9 @@ function TextProps({ el }: { el: TextElement }) {
       )}
       <Field label="Font">
         <Select value={el.fontFamily} onValueChange={(v) => set({ fontFamily: v })}>
-          <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
+          <SelectTrigger className="h-7 text-xs">
+            <SelectValue />
+          </SelectTrigger>
           <SelectContent className="max-h-72">
             {/* The current font may be a system font not in the list yet. */}
             {!fonts.includes(el.fontFamily) && (
@@ -482,56 +591,133 @@ function TextProps({ el }: { el: TextElement }) {
       </Field>
       <div className="grid grid-cols-2 gap-2">
         <Field label={`Size ${el.fontSize}`}>
-          <Input type="number" className="h-7 text-xs" value={el.fontSize} onChange={(e) => set({ fontSize: num(e.target.value, el.fontSize) })} />
+          <Input
+            type="number"
+            className="h-7 text-xs"
+            value={el.fontSize}
+            onChange={(e) => set({ fontSize: num(e.target.value, el.fontSize) })}
+          />
         </Field>
         <Field label="Weight">
-          <Select value={String(el.fontWeight)} onValueChange={(v) => set({ fontWeight: Number(v) })}>
-            <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
+          <Select
+            value={String(el.fontWeight)}
+            onValueChange={(v) => set({ fontWeight: Number(v) })}
+          >
+            <SelectTrigger className="h-7 text-xs">
+              <SelectValue />
+            </SelectTrigger>
             <SelectContent>
               {FONT_WEIGHTS.map((w) => (
-                <SelectItem key={w} value={String(w)} className="text-xs">{w}</SelectItem>
+                <SelectItem key={w} value={String(w)} className="text-xs">
+                  {w}
+                </SelectItem>
               ))}
             </SelectContent>
           </Select>
         </Field>
       </div>
       <div className="flex items-center gap-1">
-        <Button variant={el.fontWeight >= 700 ? "secondary" : "outline"} size="icon-xs" title="Bold" onClick={() => set({ fontWeight: el.fontWeight >= 700 ? 400 : 700 })}><BoldIcon className="size-3.5" /></Button>
-        <Button variant={el.italic ? "secondary" : "outline"} size="icon-xs" title="Italic" onClick={() => set({ italic: !el.italic })}><ItalicIcon className="size-3.5" /></Button>
-        <Button variant={el.underline ? "secondary" : "outline"} size="icon-xs" title="Underline" onClick={() => set({ underline: !el.underline })}><UnderlineIcon className="size-3.5" /></Button>
+        <Button
+          variant={el.fontWeight >= 700 ? "secondary" : "outline"}
+          size="icon-xs"
+          title="Bold"
+          onClick={() => set({ fontWeight: el.fontWeight >= 700 ? 400 : 700 })}
+        >
+          <BoldIcon className="size-3.5" />
+        </Button>
+        <Button
+          variant={el.italic ? "secondary" : "outline"}
+          size="icon-xs"
+          title="Italic"
+          onClick={() => set({ italic: !el.italic })}
+        >
+          <ItalicIcon className="size-3.5" />
+        </Button>
+        <Button
+          variant={el.underline ? "secondary" : "outline"}
+          size="icon-xs"
+          title="Underline"
+          onClick={() => set({ underline: !el.underline })}
+        >
+          <UnderlineIcon className="size-3.5" />
+        </Button>
         <div className="mx-1 h-4 w-px bg-border" />
         {aligns.map(({ v, Icon }) => (
-          <Button key={v} variant={el.align === v ? "secondary" : "outline"} size="icon-xs" title={v} onClick={() => set({ align: v })}><Icon className="size-3.5" /></Button>
+          <Button
+            key={v}
+            variant={el.align === v ? "secondary" : "outline"}
+            size="icon-xs"
+            title={v}
+            onClick={() => set({ align: v })}
+          >
+            <Icon className="size-3.5" />
+          </Button>
         ))}
       </div>
       <div className="grid grid-cols-2 gap-2">
         <Field label="Vertical align">
-          <Select value={el.vAlign} onValueChange={(v) => set({ vAlign: v as TextElement["vAlign"] })}>
-            <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
+          <Select
+            value={el.vAlign}
+            onValueChange={(v) => set({ vAlign: v as TextElement["vAlign"] })}
+          >
+            <SelectTrigger className="h-7 text-xs">
+              <SelectValue />
+            </SelectTrigger>
             <SelectContent>
-              <SelectItem value="top" className="text-xs">Top</SelectItem>
-              <SelectItem value="middle" className="text-xs">Middle</SelectItem>
-              <SelectItem value="bottom" className="text-xs">Bottom</SelectItem>
+              <SelectItem value="top" className="text-xs">
+                Top
+              </SelectItem>
+              <SelectItem value="middle" className="text-xs">
+                Middle
+              </SelectItem>
+              <SelectItem value="bottom" className="text-xs">
+                Bottom
+              </SelectItem>
             </SelectContent>
           </Select>
         </Field>
         <Field label="List">
-          <Select value={el.list ?? "none"} onValueChange={(v) => set({ list: v as TextElement["list"] })}>
-            <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
+          <Select
+            value={el.list ?? "none"}
+            onValueChange={(v) => set({ list: v as TextElement["list"] })}
+          >
+            <SelectTrigger className="h-7 text-xs">
+              <SelectValue />
+            </SelectTrigger>
             <SelectContent>
-              <SelectItem value="none" className="text-xs">None</SelectItem>
-              <SelectItem value="bullet" className="text-xs">Bullets</SelectItem>
-              <SelectItem value="number" className="text-xs">Numbered</SelectItem>
+              <SelectItem value="none" className="text-xs">
+                None
+              </SelectItem>
+              <SelectItem value="bullet" className="text-xs">
+                Bullets
+              </SelectItem>
+              <SelectItem value="number" className="text-xs">
+                Numbered
+              </SelectItem>
             </SelectContent>
           </Select>
         </Field>
       </div>
-      <Field label="Color"><ColorPickerWithOpacity value={el.color} onChange={(v) => set({ color: v })} /></Field>
+      <Field label="Color">
+        <ColorPickerWithOpacity value={el.color} onChange={(v) => set({ color: v })} />
+      </Field>
       <Field label={`Line height ${el.lineHeight.toFixed(2)}`}>
-        <Slider min={0.5} max={3} step={0.05} value={[el.lineHeight]} onValueChange={([v]) => set({ lineHeight: v })} />
+        <Slider
+          min={0.5}
+          max={3}
+          step={0.05}
+          value={[el.lineHeight]}
+          onValueChange={([v]) => set({ lineHeight: v })}
+        />
       </Field>
       <Field label={`Letter spacing ${el.letterSpacing}`}>
-        <Slider min={-5} max={40} step={0.5} value={[el.letterSpacing]} onValueChange={([v]) => set({ letterSpacing: v })} />
+        <Slider
+          min={-5}
+          max={40}
+          step={0.5}
+          value={[el.letterSpacing]}
+          onValueChange={([v]) => set({ letterSpacing: v })}
+        />
       </Field>
       <ShadowControls shadow={el.shadow ?? null} onChange={(s) => set({ shadow: s })} />
 
@@ -539,7 +725,9 @@ function TextProps({ el }: { el: TextElement }) {
         <input
           type="checkbox"
           checked={!!el.outline}
-          onChange={(e) => set({ outline: e.target.checked ? { color: "#000000", width: 4 } : null })}
+          onChange={(e) =>
+            set({ outline: e.target.checked ? { color: "#000000", width: 4 } : null })
+          }
         />
         Outline
       </label>
@@ -555,7 +743,9 @@ function TextProps({ el }: { el: TextElement }) {
               max={20}
               step={0.5}
               value={[el.outline.width]}
-              onValueChange={([v]) => set({ outline: { color: el.outline?.color ?? "#000000", width: v } })}
+              onValueChange={([v]) =>
+                set({ outline: { color: el.outline?.color ?? "#000000", width: v } })
+              }
             />
           </Field>
         </>
@@ -570,16 +760,32 @@ function ImageProps({ el }: { el: ImageElement }) {
   return (
     <Section title="Image">
       <Field label="Fit">
-        <Select value={el.fit} onValueChange={(v) => store.updateElement(el.id, { fit: v as ImageElement["fit"] })}>
-          <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
+        <Select
+          value={el.fit}
+          onValueChange={(v) => store.updateElement(el.id, { fit: v as ImageElement["fit"] })}
+        >
+          <SelectTrigger className="h-7 text-xs">
+            <SelectValue />
+          </SelectTrigger>
           <SelectContent>
-            <SelectItem value="contain" className="text-xs">Contain</SelectItem>
-            <SelectItem value="cover" className="text-xs">Cover</SelectItem>
-            <SelectItem value="stretch" className="text-xs">Stretch</SelectItem>
+            <SelectItem value="contain" className="text-xs">
+              Contain
+            </SelectItem>
+            <SelectItem value="cover" className="text-xs">
+              Cover
+            </SelectItem>
+            <SelectItem value="stretch" className="text-xs">
+              Stretch
+            </SelectItem>
           </SelectContent>
         </Select>
       </Field>
-      <Button variant="outline" size="sm" className="h-7 gap-1.5 text-xs" onClick={() => fileRef.current?.click()}>
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-7 gap-1.5 text-xs"
+        onClick={() => fileRef.current?.click()}
+      >
         <ImageIcon className="size-3.5" /> Replace image
       </Button>
       <input
@@ -604,12 +810,23 @@ function VideoProps({ el }: { el: VideoElement }) {
   return (
     <Section title="Video">
       <Field label="Fit">
-        <Select value={el.fit} onValueChange={(v) => store.updateElement(el.id, { fit: v as VideoElement["fit"] })}>
-          <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
+        <Select
+          value={el.fit}
+          onValueChange={(v) => store.updateElement(el.id, { fit: v as VideoElement["fit"] })}
+        >
+          <SelectTrigger className="h-7 text-xs">
+            <SelectValue />
+          </SelectTrigger>
           <SelectContent>
-            <SelectItem value="contain" className="text-xs">Contain</SelectItem>
-            <SelectItem value="cover" className="text-xs">Cover</SelectItem>
-            <SelectItem value="stretch" className="text-xs">Stretch</SelectItem>
+            <SelectItem value="contain" className="text-xs">
+              Contain
+            </SelectItem>
+            <SelectItem value="cover" className="text-xs">
+              Cover
+            </SelectItem>
+            <SelectItem value="stretch" className="text-xs">
+              Stretch
+            </SelectItem>
           </SelectContent>
         </Select>
       </Field>
@@ -656,11 +873,19 @@ function ShapeProps({ el }: { el: ShapeElement }) {
     <Section title="Shape">
       <Field label="Type">
         <Select value={el.shape} onValueChange={(v) => set({ shape: v as ShapeElement["shape"] })}>
-          <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
+          <SelectTrigger className="h-7 text-xs">
+            <SelectValue />
+          </SelectTrigger>
           <SelectContent>
-            <SelectItem value="rect" className="text-xs">Rectangle</SelectItem>
-            <SelectItem value="ellipse" className="text-xs">Ellipse / Pie</SelectItem>
-            <SelectItem value="line" className="text-xs">Line</SelectItem>
+            <SelectItem value="rect" className="text-xs">
+              Rectangle
+            </SelectItem>
+            <SelectItem value="ellipse" className="text-xs">
+              Ellipse / Pie
+            </SelectItem>
+            <SelectItem value="line" className="text-xs">
+              Line
+            </SelectItem>
           </SelectContent>
         </Select>
       </Field>
@@ -672,14 +897,23 @@ function ShapeProps({ el }: { el: ShapeElement }) {
               value={el.fillType ?? "solid"}
               onValueChange={(v) =>
                 v === "gradient"
-                  ? set({ fillType: "gradient", fillGradient: el.fillGradient ?? defaultGradient() })
+                  ? set({
+                      fillType: "gradient",
+                      fillGradient: el.fillGradient ?? defaultGradient(),
+                    })
                   : set({ fillType: "solid" })
               }
             >
-              <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="h-7 text-xs">
+                <SelectValue />
+              </SelectTrigger>
               <SelectContent>
-                <SelectItem value="solid" className="text-xs">Solid</SelectItem>
-                <SelectItem value="gradient" className="text-xs">Gradient</SelectItem>
+                <SelectItem value="solid" className="text-xs">
+                  Solid
+                </SelectItem>
+                <SelectItem value="gradient" className="text-xs">
+                  Gradient
+                </SelectItem>
               </SelectContent>
             </Select>
           </Field>
@@ -697,23 +931,46 @@ function ShapeProps({ el }: { el: ShapeElement }) {
         <ColorPickerWithOpacity value={el.stroke} onChange={(v) => set({ stroke: v })} />
       </Field>
       <Field label={`${isLine ? "Thickness" : "Stroke width"} ${el.strokeWidth}`}>
-        <Slider min={0} max={80} step={1} value={[el.strokeWidth]} onValueChange={([v]) => set({ strokeWidth: v })} />
+        <Slider
+          min={0}
+          max={80}
+          step={1}
+          value={[el.strokeWidth]}
+          onValueChange={([v]) => set({ strokeWidth: v })}
+        />
       </Field>
 
       {el.shape === "rect" && (
         <Field label={`Corner radius ${el.radius}`}>
-          <Slider min={0} max={400} step={1} value={[el.radius]} onValueChange={([v]) => set({ radius: v })} />
+          <Slider
+            min={0}
+            max={400}
+            step={1}
+            value={[el.radius]}
+            onValueChange={([v]) => set({ radius: v })}
+          />
         </Field>
       )}
 
       {isLine && (
         <Field label="Line cap">
-          <Select value={el.lineCap ?? "round"} onValueChange={(v) => set({ lineCap: v as ShapeElement["lineCap"] })}>
-            <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
+          <Select
+            value={el.lineCap ?? "round"}
+            onValueChange={(v) => set({ lineCap: v as ShapeElement["lineCap"] })}
+          >
+            <SelectTrigger className="h-7 text-xs">
+              <SelectValue />
+            </SelectTrigger>
             <SelectContent>
-              <SelectItem value="round" className="text-xs">Round</SelectItem>
-              <SelectItem value="butt" className="text-xs">Flat</SelectItem>
-              <SelectItem value="square" className="text-xs">Square</SelectItem>
+              <SelectItem value="round" className="text-xs">
+                Round
+              </SelectItem>
+              <SelectItem value="butt" className="text-xs">
+                Flat
+              </SelectItem>
+              <SelectItem value="square" className="text-xs">
+                Square
+              </SelectItem>
             </SelectContent>
           </Select>
         </Field>
@@ -722,15 +979,48 @@ function ShapeProps({ el }: { el: ShapeElement }) {
       {el.shape === "ellipse" && (
         <>
           <Field label={`Start angle ${start}°`}>
-            <Slider min={0} max={360} step={1} value={[start]} onValueChange={([v]) => set({ startAngle: v })} />
+            <Slider
+              min={0}
+              max={360}
+              step={1}
+              value={[start]}
+              onValueChange={([v]) => set({ startAngle: v })}
+            />
           </Field>
           <Field label={`End angle ${end}°`}>
-            <Slider min={0} max={360} step={1} value={[end]} onValueChange={([v]) => set({ endAngle: v })} />
+            <Slider
+              min={0}
+              max={360}
+              step={1}
+              value={[end]}
+              onValueChange={([v]) => set({ endAngle: v })}
+            />
           </Field>
           <div className="flex gap-1">
-            <Button variant="outline" size="sm" className="h-6 flex-1 text-[0.625rem]" onClick={() => set({ startAngle: 0, endAngle: 360 })}>Full</Button>
-            <Button variant="outline" size="sm" className="h-6 flex-1 text-[0.625rem]" onClick={() => set({ startAngle: 180, endAngle: 360 })}>Top ½</Button>
-            <Button variant="outline" size="sm" className="h-6 flex-1 text-[0.625rem]" onClick={() => set({ startAngle: 0, endAngle: 180 })}>Bottom ½</Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-6 flex-1 text-[0.625rem]"
+              onClick={() => set({ startAngle: 0, endAngle: 360 })}
+            >
+              Full
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-6 flex-1 text-[0.625rem]"
+              onClick={() => set({ startAngle: 180, endAngle: 360 })}
+            >
+              Top ½
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-6 flex-1 text-[0.625rem]"
+              onClick={() => set({ startAngle: 0, endAngle: 180 })}
+            >
+              Bottom ½
+            </Button>
           </div>
         </>
       )}
@@ -762,19 +1052,33 @@ function BackgroundProps() {
     <Section title={masterMode ? "Master background" : "Slide background"}>
       <Field label="Type">
         <Select value={bg.type} onValueChange={changeType}>
-          <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
+          <SelectTrigger className="h-7 text-xs">
+            <SelectValue />
+          </SelectTrigger>
           <SelectContent>
-            <SelectItem value="solid" className="text-xs">Solid</SelectItem>
-            <SelectItem value="gradient" className="text-xs">Gradient</SelectItem>
-            <SelectItem value="image" className="text-xs">Image</SelectItem>
-            <SelectItem value="video" className="text-xs">Video</SelectItem>
-            <SelectItem value="none" className="text-xs">None</SelectItem>
+            <SelectItem value="solid" className="text-xs">
+              Solid
+            </SelectItem>
+            <SelectItem value="gradient" className="text-xs">
+              Gradient
+            </SelectItem>
+            <SelectItem value="image" className="text-xs">
+              Image
+            </SelectItem>
+            <SelectItem value="video" className="text-xs">
+              Video
+            </SelectItem>
+            <SelectItem value="none" className="text-xs">
+              None
+            </SelectItem>
           </SelectContent>
         </Select>
       </Field>
 
       {bg.type === "solid" && (
-        <Field label="Color"><ColorPickerWithOpacity value={bg.color} onChange={(v) => setBg("color", v)} /></Field>
+        <Field label="Color">
+          <ColorPickerWithOpacity value={bg.color} onChange={(v) => setBg("color", v)} />
+        </Field>
       )}
 
       {bg.type === "gradient" && (
@@ -786,7 +1090,12 @@ function BackgroundProps() {
 
       {bg.type === "image" && (
         <>
-          <Button variant="outline" size="sm" className="h-7 gap-1.5 text-xs" onClick={() => fileRef.current?.click()}>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1.5 text-xs"
+            onClick={() => fileRef.current?.click()}
+          >
             <ImageIcon className="size-3.5" /> Choose image
           </Button>
           <input
@@ -807,11 +1116,19 @@ function BackgroundProps() {
           {bg.image && (
             <Field label="Fit">
               <Select value={bg.image.fit} onValueChange={(v) => setBg("image.fit", v)}>
-                <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
+                <SelectTrigger className="h-7 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="cover" className={cn("text-xs")}>Cover</SelectItem>
-                  <SelectItem value="contain" className="text-xs">Contain</SelectItem>
-                  <SelectItem value="stretch" className="text-xs">Stretch</SelectItem>
+                  <SelectItem value="cover" className={cn("text-xs")}>
+                    Cover
+                  </SelectItem>
+                  <SelectItem value="contain" className="text-xs">
+                    Contain
+                  </SelectItem>
+                  <SelectItem value="stretch" className="text-xs">
+                    Stretch
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </Field>
@@ -841,11 +1158,19 @@ function BackgroundProps() {
             <>
               <Field label="Fit">
                 <Select value={bg.video.fit} onValueChange={(v) => setBg("video.fit", v)}>
-                  <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="h-7 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="cover" className="text-xs">Cover</SelectItem>
-                    <SelectItem value="contain" className="text-xs">Contain</SelectItem>
-                    <SelectItem value="stretch" className="text-xs">Stretch</SelectItem>
+                    <SelectItem value="cover" className="text-xs">
+                      Cover
+                    </SelectItem>
+                    <SelectItem value="contain" className="text-xs">
+                      Contain
+                    </SelectItem>
+                    <SelectItem value="stretch" className="text-xs">
+                      Stretch
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </Field>
@@ -888,9 +1213,15 @@ function BackgroundProps() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="none" className="text-xs">None</SelectItem>
-                <SelectItem value="kenburns" className="text-xs">Ken Burns (zoom &amp; pan)</SelectItem>
-                <SelectItem value="drift" className="text-xs">Drift (sway)</SelectItem>
+                <SelectItem value="none" className="text-xs">
+                  None
+                </SelectItem>
+                <SelectItem value="kenburns" className="text-xs">
+                  Ken Burns (zoom &amp; pan)
+                </SelectItem>
+                <SelectItem value="drift" className="text-xs">
+                  Drift (sway)
+                </SelectItem>
               </SelectContent>
             </Select>
           </Field>

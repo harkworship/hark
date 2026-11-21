@@ -90,6 +90,21 @@ describe("schedule live flow", () => {
     expect(useBroadcastStore.getState().program?.reference).toContain("Verse 1")
   })
 
+  it("Clear preview drops the cue along with what Preview shows", () => {
+    scheduleActions.cueSong(SONG, 0)
+    scheduleActions.clearPreview()
+    expect(useScheduleStore.getState().cuedItem).toBeNull()
+    expect(useBroadcastStore.getState().preview).toBeNull()
+  })
+
+  it("Take airs nothing while Preview is empty, even with a cue left over", () => {
+    scheduleActions.cueSong(SONG, 0)
+    useBroadcastStore.getState().setPreview(null)
+    scheduleActions.commitLive()
+    expect(useBroadcastStore.getState().program).toBeNull()
+    expect(useScheduleStore.getState().liveItem).toBeNull()
+  })
+
   it("liveAdvance steps the live song's stanzas", () => {
     scheduleActions.cueSong(SONG, 0)
     scheduleActions.commitLive()
@@ -144,7 +159,7 @@ describe("addSong hymnal-aware dedup", () => {
   }
 
   it("adding the same songId from a different hymnal creates two schedule items", () => {
-    useScheduleStore.getState().addSong(SONG)   // sda / 7
+    useScheduleStore.getState().addSong(SONG) // sda / 7
     useScheduleStore.getState().addSong(SONG_B) // popular / 7
     expect(useScheduleStore.getState().items).toHaveLength(2)
   })
@@ -220,7 +235,12 @@ describe("bilingual display snapshot", () => {
 })
 
 describe("scripture passages", () => {
-  const v = (verse: number, text = `verse ${verse}`): Verse => ({ ...VERSE, id: verse, verse, text })
+  const v = (verse: number, text = `verse ${verse}`): Verse => ({
+    ...VERSE,
+    id: verse,
+    verse,
+    text,
+  })
 
   it("addScripture stages a multi-verse passage as one item", () => {
     useScheduleStore.getState().addScripture([v(16), v(17), v(18)], "John 3:16–18")
@@ -281,7 +301,12 @@ describe("updatePresentationItem", () => {
     id,
     title,
     size: { w: 1920, h: 1080 },
-    master: { background: { type: "solid", color: "#000", gradient: null, image: null }, elements: [], textDefaults: {}, shapeDefaults: {} },
+    master: {
+      background: { type: "solid", color: "#000", gradient: null, image: null },
+      elements: [],
+      textDefaults: {},
+      shapeDefaults: {},
+    },
     slides,
     createdAt: 0,
     updatedAt: 0,

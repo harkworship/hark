@@ -23,7 +23,8 @@ interface RenderedDeck {
   slideCount: number
 }
 
-const RENDER_NOTE = "Rendered with PowerPoint, exactly as authored. Use Edit in PowerPoint to change it."
+const RENDER_NOTE =
+  "Rendered with PowerPoint, exactly as authored. Use Edit in PowerPoint to change it."
 const PARSER_NOTE = "PowerPoint not found. Imported as an editable approximation."
 const HARKPRES_NOTE = "Loaded from a shared .harkpres file."
 
@@ -160,7 +161,10 @@ export function usePresentations() {
   const importViaParser = useCallback(async (paths: string[]) => {
     try {
       const jsons = await invoke<string[]>("import_pptx", { paths })
-      announce(jsons.map((j, i) => adoptParsed(j, fileStem(paths[i]))), PARSER_NOTE)
+      announce(
+        jsons.map((j, i) => adoptParsed(j, fileStem(paths[i]))),
+        PARSER_NOTE,
+      )
     } catch (err) {
       console.error("[pptx] parser import failed", err)
       notify.error("Couldn't import PowerPoint file", { detail: String(err) })
@@ -266,7 +270,10 @@ export function usePresentations() {
       if (isUnavailable(err)) {
         try {
           const jsons = await invoke<string[]>("import_pptx_bytes", { files: uploads })
-          announce(jsons.map((j, i) => adoptParsed(j, fileStem(pptx[i].name))), PARSER_NOTE)
+          announce(
+            jsons.map((j, i) => adoptParsed(j, fileStem(pptx[i].name))),
+            PARSER_NOTE,
+          )
         } catch (e2) {
           console.error("[pptx] parser drop import failed", e2)
           notify.error("Couldn't import PowerPoint file", { detail: String(e2) })

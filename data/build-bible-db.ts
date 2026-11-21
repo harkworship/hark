@@ -33,37 +33,141 @@ interface Hymn {
 
 // OSIS book abbreviation → book number mapping
 const OSIS_TO_NUM: Record<string, number> = {
-  Gen: 1, Exod: 2, Lev: 3, Num: 4, Deut: 5, Josh: 6, Judg: 7, Ruth: 8,
-  "1Sam": 9, "2Sam": 10, "1Kgs": 11, "2Kgs": 12, "1Chr": 13, "2Chr": 14,
-  Ezra: 15, Neh: 16, Esth: 17, Job: 18, Ps: 19, Prov: 20, Eccl: 21,
-  Song: 22, Isa: 23, Jer: 24, Lam: 25, Ezek: 26, Dan: 27, Hos: 28,
-  Joel: 29, Amos: 30, Obad: 31, Jonah: 32, Mic: 33, Nah: 34, Hab: 35,
-  Zeph: 36, Hag: 37, Zech: 38, Mal: 39, Matt: 40, Mark: 41, Luke: 42,
-  John: 43, Acts: 44, Rom: 45, "1Cor": 46, "2Cor": 47, Gal: 48, Eph: 49,
-  Phil: 50, Col: 51, "1Thess": 52, "2Thess": 53, "1Tim": 54, "2Tim": 55,
-  Titus: 56, Phlm: 57, Heb: 58, Jas: 59, "1Pet": 60, "2Pet": 61,
-  "1John": 62, "2John": 63, "3John": 64, Jude: 65, Rev: 66,
+  Gen: 1,
+  Exod: 2,
+  Lev: 3,
+  Num: 4,
+  Deut: 5,
+  Josh: 6,
+  Judg: 7,
+  Ruth: 8,
+  "1Sam": 9,
+  "2Sam": 10,
+  "1Kgs": 11,
+  "2Kgs": 12,
+  "1Chr": 13,
+  "2Chr": 14,
+  Ezra: 15,
+  Neh: 16,
+  Esth: 17,
+  Job: 18,
+  Ps: 19,
+  Prov: 20,
+  Eccl: 21,
+  Song: 22,
+  Isa: 23,
+  Jer: 24,
+  Lam: 25,
+  Ezek: 26,
+  Dan: 27,
+  Hos: 28,
+  Joel: 29,
+  Amos: 30,
+  Obad: 31,
+  Jonah: 32,
+  Mic: 33,
+  Nah: 34,
+  Hab: 35,
+  Zeph: 36,
+  Hag: 37,
+  Zech: 38,
+  Mal: 39,
+  Matt: 40,
+  Mark: 41,
+  Luke: 42,
+  John: 43,
+  Acts: 44,
+  Rom: 45,
+  "1Cor": 46,
+  "2Cor": 47,
+  Gal: 48,
+  Eph: 49,
+  Phil: 50,
+  Col: 51,
+  "1Thess": 52,
+  "2Thess": 53,
+  "1Tim": 54,
+  "2Tim": 55,
+  Titus: 56,
+  Phlm: 57,
+  Heb: 58,
+  Jas: 59,
+  "1Pet": 60,
+  "2Pet": 61,
+  "1John": 62,
+  "2John": 63,
+  "3John": 64,
+  Jude: 65,
+  Rev: 66,
 }
 
 // Standard book abbreviations for our DB
 const BOOK_ABBREVS: Record<string, string> = {
-  Genesis: "Gen", Exodus: "Exod", Leviticus: "Lev", Numbers: "Num",
-  Deuteronomy: "Deut", Joshua: "Josh", Judges: "Judg", Ruth: "Ruth",
-  "1 Samuel": "1Sam", "2 Samuel": "2Sam", "1 Kings": "1Kgs", "2 Kings": "2Kgs",
-  "1 Chronicles": "1Chr", "2 Chronicles": "2Chr", Ezra: "Ezra", Nehemiah: "Neh",
-  Esther: "Esth", Job: "Job", Psalms: "Ps", Proverbs: "Prov",
-  Ecclesiastes: "Eccl", "Song of Solomon": "Song", Isaiah: "Isa", Jeremiah: "Jer",
-  Lamentations: "Lam", Ezekiel: "Ezek", Daniel: "Dan", Hosea: "Hos",
-  Joel: "Joel", Amos: "Amos", Obadiah: "Obad", Jonah: "Jonah",
-  Micah: "Mic", Nahum: "Nah", Habakkuk: "Hab", Zephaniah: "Zeph",
-  Haggai: "Hag", Zechariah: "Zech", Malachi: "Mal", Matthew: "Matt",
-  Mark: "Mark", Luke: "Luke", John: "John", Acts: "Acts", Romans: "Rom",
-  "1 Corinthians": "1Cor", "2 Corinthians": "2Cor", Galatians: "Gal",
-  Ephesians: "Eph", Philippians: "Phil", Colossians: "Col",
-  "1 Thessalonians": "1Thess", "2 Thessalonians": "2Thess",
-  "1 Timothy": "1Tim", "2 Timothy": "2Tim", Titus: "Titus", Philemon: "Phlm",
-  Hebrews: "Heb", James: "Jas", "1 Peter": "1Pet", "2 Peter": "2Pet",
-  "1 John": "1John", "2 John": "2John", "3 John": "3John", Jude: "Jude",
+  Genesis: "Gen",
+  Exodus: "Exod",
+  Leviticus: "Lev",
+  Numbers: "Num",
+  Deuteronomy: "Deut",
+  Joshua: "Josh",
+  Judges: "Judg",
+  Ruth: "Ruth",
+  "1 Samuel": "1Sam",
+  "2 Samuel": "2Sam",
+  "1 Kings": "1Kgs",
+  "2 Kings": "2Kgs",
+  "1 Chronicles": "1Chr",
+  "2 Chronicles": "2Chr",
+  Ezra: "Ezra",
+  Nehemiah: "Neh",
+  Esther: "Esth",
+  Job: "Job",
+  Psalms: "Ps",
+  Proverbs: "Prov",
+  Ecclesiastes: "Eccl",
+  "Song of Solomon": "Song",
+  Isaiah: "Isa",
+  Jeremiah: "Jer",
+  Lamentations: "Lam",
+  Ezekiel: "Ezek",
+  Daniel: "Dan",
+  Hosea: "Hos",
+  Joel: "Joel",
+  Amos: "Amos",
+  Obadiah: "Obad",
+  Jonah: "Jonah",
+  Micah: "Mic",
+  Nahum: "Nah",
+  Habakkuk: "Hab",
+  Zephaniah: "Zeph",
+  Haggai: "Hag",
+  Zechariah: "Zech",
+  Malachi: "Mal",
+  Matthew: "Matt",
+  Mark: "Mark",
+  Luke: "Luke",
+  John: "John",
+  Acts: "Acts",
+  Romans: "Rom",
+  "1 Corinthians": "1Cor",
+  "2 Corinthians": "2Cor",
+  Galatians: "Gal",
+  Ephesians: "Eph",
+  Philippians: "Phil",
+  Colossians: "Col",
+  "1 Thessalonians": "1Thess",
+  "2 Thessalonians": "2Thess",
+  "1 Timothy": "1Tim",
+  "2 Timothy": "2Tim",
+  Titus: "Titus",
+  Philemon: "Phlm",
+  Hebrews: "Heb",
+  James: "Jas",
+  "1 Peter": "1Pet",
+  "2 Peter": "2Pet",
+  "1 John": "1John",
+  "2 John": "2John",
+  "3 John": "3John",
+  Jude: "Jude",
   Revelation: "Rev",
 }
 
@@ -86,17 +190,77 @@ const TRANSLATIONS_META: Array<{
   license: string
 }> = [
   // English
-  { file: "KJV.json", abbreviation: "KJV", title: "King James Version", language: "en", license: "Public Domain" },
-  { file: "NIV.json", abbreviation: "NIV", title: "New International Version", language: "en", license: "Biblica" },
-  { file: "ESV.json", abbreviation: "ESV", title: "English Standard Version", language: "en", license: "Crossway" },
-  { file: "NASB.json", abbreviation: "NASB", title: "New American Standard Bible", language: "en", license: "Lockman Foundation" },
-  { file: "NKJV.json", abbreviation: "NKJV", title: "New King James Version", language: "en", license: "Thomas Nelson" },
-  { file: "NLT.json", abbreviation: "NLT", title: "New Living Translation", language: "en", license: "Tyndale House" },
-  { file: "AMP.json", abbreviation: "AMP", title: "Amplified Bible", language: "en", license: "Lockman Foundation" },
+  {
+    file: "KJV.json",
+    abbreviation: "KJV",
+    title: "King James Version",
+    language: "en",
+    license: "Public Domain",
+  },
+  {
+    file: "NIV.json",
+    abbreviation: "NIV",
+    title: "New International Version",
+    language: "en",
+    license: "Biblica",
+  },
+  {
+    file: "ESV.json",
+    abbreviation: "ESV",
+    title: "English Standard Version",
+    language: "en",
+    license: "Crossway",
+  },
+  {
+    file: "NASB.json",
+    abbreviation: "NASB",
+    title: "New American Standard Bible",
+    language: "en",
+    license: "Lockman Foundation",
+  },
+  {
+    file: "NKJV.json",
+    abbreviation: "NKJV",
+    title: "New King James Version",
+    language: "en",
+    license: "Thomas Nelson",
+  },
+  {
+    file: "NLT.json",
+    abbreviation: "NLT",
+    title: "New Living Translation",
+    language: "en",
+    license: "Tyndale House",
+  },
+  {
+    file: "AMP.json",
+    abbreviation: "AMP",
+    title: "Amplified Bible",
+    language: "en",
+    license: "Lockman Foundation",
+  },
   // Non-English
-  { file: "SpaRV.json", abbreviation: "SpaRV", title: "Reina-Valera 1909", language: "es", license: "Public Domain" },
-  { file: "FreJND.json", abbreviation: "FreJND", title: "J.N. Darby French 1885", language: "fr", license: "Public Domain" },
-  { file: "PorBLivre.json", abbreviation: "PorBLivre", title: "Biblia Livre", language: "pt", license: "Public Domain" },
+  {
+    file: "SpaRV.json",
+    abbreviation: "SpaRV",
+    title: "Reina-Valera 1909",
+    language: "es",
+    license: "Public Domain",
+  },
+  {
+    file: "FreJND.json",
+    abbreviation: "FreJND",
+    title: "J.N. Darby French 1885",
+    language: "fr",
+    license: "Public Domain",
+  },
+  {
+    file: "PorBLivre.json",
+    abbreviation: "PorBLivre",
+    title: "Biblia Livre",
+    language: "pt",
+    license: "Public Domain",
+  },
 ]
 
 function main() {
@@ -124,13 +288,13 @@ function main() {
 
   // Prepare insert statements
   const insertTranslation = db.prepare(
-    "INSERT INTO translations (abbreviation, title, language, license) VALUES (?, ?, ?, ?)"
+    "INSERT INTO translations (abbreviation, title, language, license) VALUES (?, ?, ?, ?)",
   )
   const insertBook = db.prepare(
-    "INSERT INTO books (translation_id, book_number, name, abbreviation, testament) VALUES (?, ?, ?, ?, ?)"
+    "INSERT INTO books (translation_id, book_number, name, abbreviation, testament) VALUES (?, ?, ?, ?, ?)",
   )
   const insertVerse = db.prepare(
-    "INSERT INTO verses (translation_id, book_id, book_number, book_name, book_abbreviation, chapter, verse, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO verses (translation_id, book_id, book_number, book_name, book_abbreviation, chapter, verse, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
   )
 
   // Process each translation
@@ -170,7 +334,16 @@ function main() {
 
       for (const chapter of book.chapters) {
         for (const verse of chapter.verses) {
-          insertVerse.run(tId, bookId, bookNumber, book.name, abbrev, chapter.chapter, verse.verse, verse.text)
+          insertVerse.run(
+            tId,
+            bookId,
+            bookNumber,
+            book.name,
+            abbrev,
+            chapter.chapter,
+            verse.verse,
+            verse.text,
+          )
           verseCount++
         }
       }
@@ -182,7 +355,9 @@ function main() {
 
   // Build FTS5 index
   console.log("\n  🔍 Building FTS5 search index...")
-  db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS verses_fts USING fts5(text, content='verses', content_rowid='id', tokenize='unicode61');")
+  db.exec(
+    "CREATE VIRTUAL TABLE IF NOT EXISTS verses_fts USING fts5(text, content='verses', content_rowid='id', tokenize='unicode61');",
+  )
   db.exec("INSERT INTO verses_fts(rowid, text) SELECT id, text FROM verses;")
   console.log("  ✓ FTS5 index built")
 
@@ -198,7 +373,7 @@ function main() {
 
   if (crossRefRaw) {
     const insertCrossRef = db.prepare(
-      "INSERT INTO cross_references (from_book, from_chapter, from_verse, to_book, to_chapter, to_verse_start, to_verse_end, votes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+      "INSERT INTO cross_references (from_book, from_chapter, from_verse, to_book, to_chapter, to_verse_start, to_verse_end, votes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
 
     function parseOsis(ref: string): { book: number; chapter: number; verse: number } | null {
@@ -226,9 +401,14 @@ function main() {
 
       const votes = parseInt(votesStr) || 0
       insertCrossRef.run(
-        from.book, from.chapter, from.verse,
-        to.book, to.chapter, to.verse, to.verse,
-        votes
+        from.book,
+        from.chapter,
+        from.verse,
+        to.book,
+        to.chapter,
+        to.verse,
+        to.verse,
+        votes,
       )
       crossRefCount++
     }
@@ -241,44 +421,34 @@ function main() {
   console.log("\n  🎵 Importing songs...")
 
   const insertHymnal = db.prepare(
-    "INSERT INTO hymnals (slug, name, language, family, license, builtin, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO hymnals (slug, name, language, family, license, builtin, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)",
   )
   const insertSong = db.prepare(
-    "INSERT INTO songs (hymnal_slug, number, title, collection) VALUES (?, ?, ?, ?)"
+    "INSERT INTO songs (hymnal_slug, number, title, collection) VALUES (?, ?, ?, ?)",
   )
   const insertSection = db.prepare(
-    "INSERT INTO song_sections (song_id, position, label, kind, text) VALUES (?, ?, ?, ?, ?)"
+    "INSERT INTO song_sections (song_id, position, label, kind, text) VALUES (?, ?, ?, ?, ?)",
   )
   // Standalone FTS over title + full lyrics; rowid maps to songs.id.
   db.exec(
-    "CREATE VIRTUAL TABLE IF NOT EXISTS songs_fts USING fts5(title, body, tokenize='unicode61');"
+    "CREATE VIRTUAL TABLE IF NOT EXISTS songs_fts USING fts5(title, body, tokenize='unicode61');",
   )
-  const insertFts = db.prepare(
-    "INSERT INTO songs_fts (rowid, title, body) VALUES (?, ?, ?)"
-  )
+  const insertFts = db.prepare("INSERT INTO songs_fts (rowid, title, body) VALUES (?, ?, ?)")
 
   function importHymns(
     hymns: Hymn[],
     hymnalSlug: string,
-    collectionName: string
+    collectionName: string,
   ): { songs: number; sections: number } {
     let songs = 0
     let sections = 0
     db.exec("BEGIN TRANSACTION")
     for (const hymn of hymns) {
       insertSong.run(hymnalSlug, hymn.number, hymn.title, collectionName)
-      const songId = (
-        db.query("SELECT last_insert_rowid() as id").get() as { id: number }
-      ).id
+      const songId = (db.query("SELECT last_insert_rowid() as id").get() as { id: number }).id
 
       hymn.sections.forEach((section, idx) => {
-        insertSection.run(
-          songId,
-          idx,
-          section.label,
-          section.kind,
-          section.lines.join("\n")
-        )
+        insertSection.run(songId, idx, section.label, section.kind, section.lines.join("\n"))
         sections++
       })
 
@@ -303,7 +473,7 @@ function main() {
       "sda",
       "Source: ariseforgod/adventist_hymnal (public domain typesetting)",
       1,
-      0
+      0,
     )
     const { songs, sections } = importHymns(hymns, "sda", "SDA Hymnal")
     totalSongs += songs
@@ -313,7 +483,7 @@ function main() {
     console.log(
       `  ⏭ adventist-hymnal.json not found or invalid, skipping SDA Hymnal (${
         (e as Error).message
-      })`
+      })`,
     )
   }
 
@@ -328,7 +498,7 @@ function main() {
         null,
         "Public domain; reconstructed from the Open Hymnal Project (openhymnal.org) ABC corpus, with canonical lineation from Project Gutenberg hymnals via soulxone/psc-hymnal",
         1,
-        1
+        1,
       )
       const { songs, sections } = importHymns(hymns, "popular", "Popular Hymns")
       totalSongs += songs
@@ -336,13 +506,13 @@ function main() {
       console.log(`  ✓ Popular Hymns: ${songs} songs, ${sections} sections imported`)
     } catch (e) {
       console.log(
-        `  ⏭ popular-hymnal.json invalid, skipping Popular Hymns (${
-          (e as Error).message
-        })`
+        `  ⏭ popular-hymnal.json invalid, skipping Popular Hymns (${(e as Error).message})`,
       )
     }
   } else {
-    console.log("  ⏭ popular-hymnal.json not found, skipping Popular Hymns (run download:popular-hymnal when ready)")
+    console.log(
+      "  ⏭ popular-hymnal.json not found, skipping Popular Hymns (run download:popular-hymnal when ready)",
+    )
   }
 
   // SDA Hymnal (Twi). Same numbering as the English SDA and in the 'sda' family,
@@ -357,7 +527,7 @@ function main() {
         "sda",
         "Twi translation of the SDA Hymnal; bundled for church use (source: twisdahymnal.com, public site)",
         1,
-        2
+        2,
       )
       const { songs, sections } = importHymns(hymns, "sda-twi", "SDA Hymnal (Twi)")
       totalSongs += songs
@@ -365,13 +535,13 @@ function main() {
       console.log(`  ✓ SDA Hymnal (Twi): ${songs} songs, ${sections} sections imported`)
     } catch (e) {
       console.log(
-        `  ⏭ twi-hymnal.json invalid, skipping SDA Hymnal (Twi) (${
-          (e as Error).message
-        })`
+        `  ⏭ twi-hymnal.json invalid, skipping SDA Hymnal (Twi) (${(e as Error).message})`,
       )
     }
   } else {
-    console.log("  ⏭ twi-hymnal.json not found, skipping SDA Hymnal (Twi) (run download:twi-hymnal when ready)")
+    console.log(
+      "  ⏭ twi-hymnal.json not found, skipping SDA Hymnal (Twi) (run download:twi-hymnal when ready)",
+    )
   }
 
   // Nkekaho, the Twi-only supplement (N/NG codes), shipped as its own hymnal.
@@ -387,21 +557,19 @@ function main() {
         null,
         "Twi-only SDA hymnal supplements (Nkekaho, N/NG codes); bundled for church use (source: twisdahymnal.com, public site)",
         1,
-        3
+        3,
       )
       const { songs, sections } = importHymns(hymns, "nkekaho", "Nkekaho")
       totalSongs += songs
       totalSections += sections
       console.log(`  ✓ Nkekaho: ${songs} songs, ${sections} sections imported`)
     } catch (e) {
-      console.log(
-        `  ⏭ nkekaho-hymnal.json invalid, skipping Nkekaho (${
-          (e as Error).message
-        })`
-      )
+      console.log(`  ⏭ nkekaho-hymnal.json invalid, skipping Nkekaho (${(e as Error).message})`)
     }
   } else {
-    console.log("  ⏭ nkekaho-hymnal.json not found, skipping Nkekaho (run download:twi-hymnal when ready)")
+    console.log(
+      "  ⏭ nkekaho-hymnal.json not found, skipping Nkekaho (run download:twi-hymnal when ready)",
+    )
   }
 
   console.log(`  ✓ ${totalSongs} total songs, ${totalSections} total sections`)

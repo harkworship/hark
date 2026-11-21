@@ -6,7 +6,12 @@ import {
   paragraphCount,
   totalClickSteps,
 } from "@/lib/element-builds"
-import type { ElementAnimation, ShapeElement, SlideElement, TextElement } from "@/types/presentation"
+import type {
+  ElementAnimation,
+  ShapeElement,
+  SlideElement,
+  TextElement,
+} from "@/types/presentation"
 
 const NL = String.fromCharCode(10)
 

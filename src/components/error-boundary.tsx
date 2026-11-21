@@ -48,13 +48,9 @@ export class ErrorBoundary extends Component<Props, State> {
         <h1 style={{ color: "#f87171", fontSize: 16, marginBottom: 8 }}>
           Something crashed while rendering
         </h1>
-        <pre style={{ whiteSpace: "pre-wrap", color: "#fca5a5" }}>
-          {error.message}
-        </pre>
+        <pre style={{ whiteSpace: "pre-wrap", color: "#fca5a5" }}>{error.message}</pre>
         {error.stack && (
-          <pre style={{ whiteSpace: "pre-wrap", opacity: 0.8, marginTop: 12 }}>
-            {error.stack}
-          </pre>
+          <pre style={{ whiteSpace: "pre-wrap", opacity: 0.8, marginTop: 12 }}>{error.stack}</pre>
         )}
         {info?.componentStack && (
           <pre style={{ whiteSpace: "pre-wrap", opacity: 0.65, marginTop: 12 }}>

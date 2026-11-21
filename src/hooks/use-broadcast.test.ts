@@ -25,8 +25,6 @@ describe("toVerseRenderData", () => {
 
   it("carries the verse number and text in a single segment", () => {
     const result = toVerseRenderData(sampleVerse, "NKJV")
-    expect(result.segments).toEqual([
-      { verseNumber: 2, text: sampleVerse.text },
-    ])
+    expect(result.segments).toEqual([{ verseNumber: 2, text: sampleVerse.text }])
   })
 })

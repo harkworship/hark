@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it } from "vitest"
 import type { DetectionResult } from "@/types"
 import { useDetectionStore } from "./detection-store"
 
-
 const det = (
   ref: string,
   confidence: number,
@@ -22,11 +21,9 @@ const det = (
   ...over,
 })
 
-
 beforeEach(() => {
   useDetectionStore.setState({ detections: [] })
 })
-
 
 describe("useDetectionStore.addDetections", () => {
   it("adds a batch to an empty store", () => {
@@ -98,7 +95,6 @@ describe("useDetectionStore.addDetections", () => {
   })
 })
 
-
 describe("useDetectionStore.addDetection", () => {
   it("adds a single detection to the front", () => {
     const store = useDetectionStore.getState()
@@ -117,7 +113,6 @@ describe("useDetectionStore.addDetection", () => {
     expect(refs).toHaveLength(2)
   })
 })
-
 
 describe("useDetectionStore other actions", () => {
   it("removeDetection drops the entry by verse_ref", () => {

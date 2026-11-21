@@ -1,5 +1,12 @@
 import { create } from "zustand"
-import { load, type Store } from "@tauri-apps/plugin-store"
+import type { Store } from "@tauri-apps/plugin-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
+import {
+  firstBad,
+  isPresentation,
+  isPresentationTheme,
+  withMasterDefaults,
+} from "@/lib/saved-shape"
 import { convertFileSrc, invoke } from "@tauri-apps/api/core"
 import type {
   Presentation,
@@ -19,7 +26,6 @@ import { SAMPLE_PRESENTATION } from "@/lib/sample-presentation"
 import { BUILTIN_PRESENTATION_THEMES } from "@/lib/builtin-presentation-themes"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
-
 
 function uid(): string {
   return crypto.randomUUID()
@@ -176,7 +182,6 @@ function makeVideo(elements: SlideElement[], src: string, path?: string): VideoE
   }
 }
 
-
 const HISTORY_LIMIT = 50
 
 interface PresentationState {
@@ -279,7 +284,9 @@ function withEditableElements(
   }
   return {
     ...draft,
-    slides: draft.slides.map((s) => (s.id === activeSlideId ? { ...s, elements: fn(s.elements) } : s)),
+    slides: draft.slides.map((s) =>
+      s.id === activeSlideId ? { ...s, elements: fn(s.elements) } : s,
+    ),
   }
 }
 
@@ -345,9 +352,7 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     set((state) => {
       const exists = state.items.some((i) => i.id === p.id)
       return {
-        items: exists
-          ? state.items.map((i) => (i.id === p.id ? p : i))
-          : [p, ...state.items],
+        items: exists ? state.items.map((i) => (i.id === p.id ? p : i)) : [p, ...state.items],
       }
     }),
   removeItem: (id) => set((state) => ({ items: state.items.filter((i) => i.id !== id) })),
@@ -370,7 +375,10 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     if (!theme || !draft) return
     get().snapshot()
     const master = structuredClone(theme.master)
-    const slides = draft.slides.map((s) => ({ ...s, background: structuredClone(master.background) }))
+    const slides = draft.slides.map((s) => ({
+      ...s,
+      background: structuredClone(master.background),
+    }))
     set({ draft: { ...draft, master, slides }, activeThemeId: id })
   },
   saveMasterAsTheme: (name) => {
@@ -504,7 +512,10 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
       : null
     if (theme) {
       p.master = structuredClone(theme.master)
-      p.slides = p.slides.map((s) => ({ ...s, background: structuredClone(theme.master.background) }))
+      p.slides = p.slides.map((s) => ({
+        ...s,
+        background: structuredClone(theme.master.background),
+      }))
     }
     set({
       isEditorOpen: true,
@@ -667,7 +678,11 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
       draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, (els) =>
         els.map((e) =>
           e.id === id
-            ? (setNestedValue(e as unknown as Record<string, unknown>, path, value) as unknown as SlideElement)
+            ? (setNestedValue(
+                e as unknown as Record<string, unknown>,
+                path,
+                value,
+              ) as unknown as SlideElement)
             : e,
         ),
       ),
@@ -714,7 +729,10 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
         `background.${path}`,
         value,
       ) as unknown as SlideMaster
-      const slides = draft.slides.map((s) => ({ ...s, background: structuredClone(master.background) }))
+      const slides = draft.slides.map((s) => ({
+        ...s,
+        background: structuredClone(master.background),
+      }))
       set({ draft: { ...draft, master, slides } })
       return
     }
@@ -723,7 +741,11 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
         ...draft,
         slides: draft.slides.map((s) =>
           s.id === activeSlideId
-            ? (setNestedValue(s as unknown as Record<string, unknown>, `background.${path}`, value) as unknown as Slide)
+            ? (setNestedValue(
+                s as unknown as Record<string, unknown>,
+                `background.${path}`,
+                value,
+              ) as unknown as Slide)
             : s,
         ),
       },
@@ -737,7 +759,9 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
       draft: {
         ...draft,
         slides: draft.slides.map((s) =>
-          s.id === activeSlideId ? { ...s, background: structuredClone(draft.master.background) } : s,
+          s.id === activeSlideId
+            ? { ...s, background: structuredClone(draft.master.background) }
+            : s,
         ),
       },
     })
@@ -869,45 +893,48 @@ let themePending: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 500
 
 async function getLibStore(): Promise<Store> {
-  if (!libStore) libStore = await load("presentations-library.json", { autoSave: false, defaults: {} })
+  if (!libStore) libStore = await openStore("presentations-library.json")
   return libStore
 }
 async function getThemeStore(): Promise<Store> {
-  if (!themeStore) themeStore = await load("presentation-themes.json", { autoSave: false, defaults: {} })
+  if (!themeStore) themeStore = await openStore("presentation-themes.json")
   return themeStore
 }
 
 export function hydratePresentations(): Promise<void> {
   if (libHydration) return libHydration
   libHydration = (async () => {
-    try {
-      const store = await getLibStore()
-      const saved = (await store.get("items")) as Presentation[] | undefined
-      if (saved && Array.isArray(saved)) {
-        const ids = new Set(saved.map((p) => p.id))
-        const withSample = ids.has(SAMPLE_PRESENTATION.id) ? saved : [...saved, SAMPLE_PRESENTATION]
-        const migrated = withSample
-          // Migrate decks saved before masters existed.
-          .map((p) => (p.master ? p : { ...p, master: defaultMaster() }))
-          // Rendered-PowerPoint decks store slide PNG paths; recompute their
-          // display URLs from disk (asset URLs aren't persisted, like media).
-          .map(rehydratePptxDeck)
-        usePresentationStore.setState({ items: migrated })
-        // Drop render folders for decks that are no longer in the library.
-        const pptxIds = migrated.filter((p) => p.source?.kind === "pptx").map((p) => p.id)
-        void invoke("cleanup_pptx", { keepIds: pptxIds }).catch(() => {})
-      }
-      usePresentationStore.subscribe((state: ItemsTrigger, prev: ItemsTrigger) => {
-        if (state.items === prev.items) return
-        if (libTimer) clearTimeout(libTimer)
-        libTimer = setTimeout(() => {
-          libTimer = null
-          libPending = libPending.then(() => persistItems(usePresentationStore.getState().items))
-        }, SAVE_DEBOUNCE_MS)
-      })
-    } catch {
-      console.warn("[presentations] Failed to load library, using sample only")
+    const store = await getLibStore()
+    const raw = await store.get("items")
+    if (raw !== undefined && raw !== null) {
+      // A bad deck rejects before anything is published or saved, so startup
+      // reports the library and its file stays as it was.
+      const bad = firstBad(raw, "presentations", isPresentation)
+      if (bad !== -1) throw new Error(`Presentation ${bad + 1} is not a valid deck`)
     }
+    const saved = raw as Presentation[] | undefined
+    if (saved && Array.isArray(saved)) {
+      const ids = new Set(saved.map((p) => p.id))
+      const withSample = ids.has(SAMPLE_PRESENTATION.id) ? saved : [...saved, SAMPLE_PRESENTATION]
+      const migrated = withSample
+        // Migrate decks saved before masters existed, or before their defaults.
+        .map((p) => ({ ...p, master: p.master ? withMasterDefaults(p.master) : defaultMaster() }))
+        // Rendered-PowerPoint decks store slide PNG paths; recompute their
+        // display URLs from disk (asset URLs aren't persisted, like media).
+        .map(rehydratePptxDeck)
+      usePresentationStore.setState({ items: migrated })
+      // Drop render folders for decks that are no longer in the library.
+      const pptxIds = migrated.filter((p) => p.source?.kind === "pptx").map((p) => p.id)
+      void invoke("cleanup_pptx", { keepIds: pptxIds }).catch(() => {})
+    }
+    usePresentationStore.subscribe((state: ItemsTrigger, prev: ItemsTrigger) => {
+      if (state.items === prev.items) return
+      if (libTimer) clearTimeout(libTimer)
+      libTimer = setTimeout(() => {
+        libTimer = null
+        libPending = libPending.then(() => persistItems(usePresentationStore.getState().items))
+      }, SAVE_DEBOUNCE_MS)
+    })
   })()
   return libHydration
 }
@@ -915,57 +942,61 @@ export function hydratePresentations(): Promise<void> {
 export function hydratePresentationThemes(): Promise<void> {
   if (themeHydration) return themeHydration
   themeHydration = (async () => {
-    try {
-      const store = await getThemeStore()
-      const custom = (await store.get("customThemes")) as PresentationTheme[] | undefined
-      const activeId = (await store.get("activeThemeId")) as string | undefined
-      const defaultId = (await store.get("defaultPresentationThemeId")) as string | undefined
-      const patch: Partial<PresentationState> = {}
-      if (custom && Array.isArray(custom) && custom.length > 0) {
-        patch.themes = [...BUILTIN_PRESENTATION_THEMES, ...custom]
-      }
-      if (activeId) patch.activeThemeId = activeId
-      if (defaultId) patch.defaultPresentationThemeId = defaultId
-      if (Object.keys(patch).length > 0) usePresentationStore.setState(patch)
-
-      usePresentationStore.subscribe((state: ThemesTrigger, prev: ThemesTrigger) => {
-        if (
-          state.themes === prev.themes &&
-          state.activeThemeId === prev.activeThemeId &&
-          state.defaultPresentationThemeId === prev.defaultPresentationThemeId
-        )
-          return
-        if (themeTimer) clearTimeout(themeTimer)
-        themeTimer = setTimeout(() => {
-          themeTimer = null
-          themePending = themePending.then(() => persistThemes(usePresentationStore.getState()))
-        }, SAVE_DEBOUNCE_MS)
-      })
-    } catch {
-      console.warn("[presentations] Failed to load themes, using built-ins")
+    const store = await getThemeStore()
+    const raw = await store.get("customThemes")
+    if (raw !== undefined && raw !== null) {
+      // A bad theme rejects before anything is published or saved, as decks do.
+      const bad = firstBad(raw, "presentation themes", isPresentationTheme)
+      if (bad !== -1) throw new Error(`Presentation theme ${bad + 1} is not a valid theme`)
     }
+    const custom = (raw as PresentationTheme[] | undefined)?.map((t) => ({
+      ...t,
+      master: withMasterDefaults(t.master),
+    }))
+    const activeId = (await store.get("activeThemeId")) as string | undefined
+    const defaultId = (await store.get("defaultPresentationThemeId")) as string | undefined
+    const patch: Partial<PresentationState> = {}
+    if (custom && custom.length > 0) {
+      patch.themes = [...BUILTIN_PRESENTATION_THEMES, ...custom]
+    }
+    if (activeId) patch.activeThemeId = activeId
+    if (defaultId) patch.defaultPresentationThemeId = defaultId
+    if (Object.keys(patch).length > 0) usePresentationStore.setState(patch)
+
+    usePresentationStore.subscribe((state: ThemesTrigger, prev: ThemesTrigger) => {
+      if (
+        state.themes === prev.themes &&
+        state.activeThemeId === prev.activeThemeId &&
+        state.defaultPresentationThemeId === prev.defaultPresentationThemeId
+      )
+        return
+      if (themeTimer) clearTimeout(themeTimer)
+      themeTimer = setTimeout(() => {
+        themeTimer = null
+        themePending = themePending.then(() => persistThemes(usePresentationStore.getState()))
+      }, SAVE_DEBOUNCE_MS)
+    })
   })()
   return themeHydration
 }
 
-async function persistItems(items: Presentation[]): Promise<void> {
-  try {
+function persistItems(items: Presentation[]): Promise<void> {
+  return saveOrReport("presentations-library.json", "presentations", async () => {
     const store = await getLibStore()
     await store.set("items", items)
     await store.save()
-  } catch {
-    console.warn("[presentations] Failed to persist library")
-  }
+  })
 }
 
-async function persistThemes(state: ThemesTrigger): Promise<void> {
-  try {
+function persistThemes(state: ThemesTrigger): Promise<void> {
+  return saveOrReport("presentation-themes.json", "presentation themes", async () => {
     const store = await getThemeStore()
-    await store.set("customThemes", state.themes.filter((t) => !t.builtin))
+    await store.set(
+      "customThemes",
+      state.themes.filter((t) => !t.builtin),
+    )
     await store.set("activeThemeId", state.activeThemeId)
     await store.set("defaultPresentationThemeId", state.defaultPresentationThemeId)
     await store.save()
-  } catch {
-    console.warn("[presentations] Failed to persist themes")
-  }
+  })
 }

@@ -52,6 +52,5 @@ export const useDetectionStore = create<DetectionState>((set) => ({
     })),
   clearDetections: () => set({ detections: [] }),
   setAutoMode: (autoMode) => set({ autoMode }),
-  setConfidenceThreshold: (confidenceThreshold) =>
-    set({ confidenceThreshold }),
+  setConfidenceThreshold: (confidenceThreshold) => set({ confidenceThreshold }),
 }))

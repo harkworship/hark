@@ -37,14 +37,13 @@ fn main() {
     }
 
     log::info!("Loading ONNX model...");
-    let mut embedder = hark_detection::OnnxEmbedder::load(
+    // No prefix. The runtime embeds queries with none and the setup script
+    // embeds verses with none, so this binary must match them.
+    let embedder = hark_detection::OnnxEmbedder::load(
         &PathBuf::from(&model_path),
         &PathBuf::from(&tokenizer_path),
     )
     .expect("Failed to load ONNX model");
-
-    // Qwen3 uses different prefixes for documents and queries.
-    embedder.set_prompt_prefix("passage: ".to_string());
 
     log::info!(
         "Model loaded. Embedding dimension: {}",

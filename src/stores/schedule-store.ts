@@ -1,5 +1,14 @@
 import { create } from "zustand"
-import { load, type Store } from "@tauri-apps/plugin-store"
+import type { Store } from "@tauri-apps/plugin-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
+import {
+  arrayOf,
+  isMaster,
+  isObject,
+  isSlide,
+  withMasterDefaults,
+  withSavedVolume,
+} from "@/lib/saved-shape"
 import type {
   ScheduleItem,
   ScheduleSource,
@@ -47,10 +56,7 @@ interface ScheduleState {
     opts?: { source?: ScheduleSource; confidence?: number } & SongDisplayOpts,
   ) => void
   addMedia: (media: MediaItem, opts?: { source?: ScheduleSource }) => void
-  addPresentation: (
-    presentation: Presentation,
-    opts?: { source?: ScheduleSource },
-  ) => void
+  addPresentation: (presentation: Presentation, opts?: { source?: ScheduleSource }) => void
   removeItem: (id: string) => void
   reorderItems: (fromIndex: number, toIndex: number) => void
   clearSchedule: () => void
@@ -128,9 +134,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
     set((state) => {
       const dup = state.items.some(
         (i) =>
-          i.kind === "song" &&
-          i.songId === song.id &&
-          (i.hymnalSlug ?? "sda") === song.hymnalSlug,
+          i.kind === "song" && i.songId === song.id && (i.hymnalSlug ?? "sda") === song.hymnalSlug,
       )
       if (dup) return state
       const item: ScheduleItem = {
@@ -151,9 +155,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
 
   addMedia: (media, opts) =>
     set((state) => {
-      const dup = state.items.some(
-        (i) => i.kind === "media" && i.media.id === media.id,
-      )
+      const dup = state.items.some((i) => i.kind === "media" && i.media.id === media.id)
       if (dup) return state
       const item: ScheduleItem = {
         kind: "media",
@@ -202,8 +204,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
       return { items }
     }),
 
-  clearSchedule: () =>
-    set({ items: [], activeItemId: null, cuedItem: null, cuedIndex: 0 }),
+  clearSchedule: () => set({ items: [], activeItemId: null, cuedItem: null, cuedIndex: 0 }),
 
   flashItem: (id) => {
     if (flashTimer) clearTimeout(flashTimer)
@@ -371,8 +372,7 @@ function presentationItem(p: Presentation): PresentationScheduleItem {
   }
 }
 
-const clamp = (n: number, lo: number, hi: number) =>
-  Math.max(lo, Math.min(n, hi))
+const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(n, hi))
 
 // Action helpers that drive both the schedule and broadcast stores.
 
@@ -394,7 +394,12 @@ function cueItem(item: ScheduleItem, index: number): void {
   useScheduleStore.getState().setCued(item, index)
   useBroadcastStore
     .getState()
-    .setPreview(slide?.render ?? null, slide?.media ?? null, slide?.slide ?? null, themeKindOf(item))
+    .setPreview(
+      slide?.render ?? null,
+      slide?.media ?? null,
+      slide?.slide ?? null,
+      themeKindOf(item),
+    )
 }
 
 /** Move the live program to a slide of the live item. The strip and ↑/↓ keys use this. */
@@ -412,8 +417,7 @@ export const scheduleActions = {
   /** Cue a Bible verse into Preview. */
   cueVerse: (verse: Verse, reference: string) => cueItem(verseItem(verse, reference), 0),
   /** Cue a multi-verse passage into Preview (slide 0 of its reflow). */
-  cuePassage: (verses: Verse[], reference: string) =>
-    cueItem(passageItem(verses, reference), 0),
+  cuePassage: (verses: Verse[], reference: string) => cueItem(passageItem(verses, reference), 0),
   /**
    * Cue a song's stanza into Preview. `opts` carries the bilingual display mode
    * and sibling, so the cued snapshot drives Preview and, on Take, Program
@@ -472,8 +476,17 @@ export const scheduleActions = {
     if (prev) scheduleActions.selectItem(prev.id)
   },
 
+  /** Empty Preview and drop its cue, so Take has nothing left to air. */
+  clearPreview: () => {
+    useScheduleStore.getState().setCued(null, 0)
+    useBroadcastStore.getState().setPreview(null)
+  },
+
   /** Send the cued item to the live program. It becomes the live item. */
   commitLive: () => {
+    const b = useBroadcastStore.getState()
+    // Take airs what Preview shows. With Preview empty there is nothing to air.
+    if (b.preview === null && b.previewMedia === null && b.previewSlide === null) return
     const s = useScheduleStore.getState()
     if (s.cuedItem) {
       liveGoto(s.cuedItem, s.cuedIndex)
@@ -522,7 +535,7 @@ const SAVE_DEBOUNCE_MS = 500
 
 async function getScheduleStore(): Promise<Store> {
   if (!tauriStore) {
-    tauriStore = await load("schedule.json", { autoSave: false, defaults: {} })
+    tauriStore = await openStore("schedule.json")
   }
   return tauriStore
 }
@@ -553,38 +566,73 @@ export function migrateScheduleItems(items: readonly unknown[]): ScheduleItem[] 
   })
 }
 
+const isVerse = (v: unknown) =>
+  isObject(v) &&
+  typeof v.book_number === "number" &&
+  typeof v.chapter === "number" &&
+  typeof v.verse === "number" &&
+  typeof v.text === "string"
+const isSection = (s: unknown) => isObject(s) && typeof s.text === "string"
+
+/**
+ * Check a migrated item has the fields the schedule panel and the slide
+ * builder read. Anything else would crash the panel on its first render.
+ */
+export function isScheduleItem(x: unknown): x is ScheduleItem {
+  if (!isObject(x) || typeof x.id !== "string") return false
+  switch (x.kind) {
+    case "scripture":
+      return arrayOf(x.verses, isVerse)
+    case "song":
+      return typeof x.title === "string" && arrayOf(x.sections, isSection)
+    case "media":
+      return isObject(x.media) && typeof x.media.name === "string"
+    case "presentation":
+      return typeof x.title === "string" && arrayOf(x.slides, isSlide) && isMaster(x.master)
+    default:
+      return false
+  }
+}
+
 export function hydrateSchedule(): Promise<void> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
-    try {
-      const store = await getScheduleStore()
-      const items = (await store.get("items")) as unknown[] | undefined
-      if (items && Array.isArray(items) && items.length > 0) {
-        useScheduleStore.setState({ items: migrateScheduleItems(items) })
-      }
-      useScheduleStore.subscribe((state, prev) => {
-        if (state.items === prev.items) return
-        if (saveTimer) clearTimeout(saveTimer)
-        saveTimer = setTimeout(() => {
-          saveTimer = null
-          pendingSave = pendingSave.then(() =>
-            persistSchedule(useScheduleStore.getState().items),
-          )
-        }, SAVE_DEBOUNCE_MS)
-      })
-    } catch {
-      console.warn("[schedule] Failed to load persisted schedule, using empty")
+    const store = await getScheduleStore()
+    const saved = await store.get("items")
+    if (saved !== undefined && saved !== null) {
+      // Invalid data rejects before anything is published or saved, so the
+      // schedule is reported at startup and its file stays as it was.
+      if (!Array.isArray(saved)) throw new Error("The saved schedule is not a list")
+      const items = migrateScheduleItems(saved)
+      const bad = items.findIndex((item) => !isScheduleItem(item))
+      if (bad !== -1) throw new Error(`Schedule item ${bad + 1} is not a valid item`)
+      if (items.length > 0)
+        useScheduleStore.setState({
+          items: items.map((item) =>
+            item.kind === "presentation"
+              ? { ...item, master: withMasterDefaults(item.master) }
+              : item.kind === "media"
+                ? { ...item, media: withSavedVolume(item.media) }
+                : item,
+          ),
+        })
     }
+    useScheduleStore.subscribe((state, prev) => {
+      if (state.items === prev.items) return
+      if (saveTimer) clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => {
+        saveTimer = null
+        pendingSave = pendingSave.then(() => persistSchedule(useScheduleStore.getState().items))
+      }, SAVE_DEBOUNCE_MS)
+    })
   })()
   return hydrationPromise
 }
 
-async function persistSchedule(items: ScheduleItem[]): Promise<void> {
-  try {
+function persistSchedule(items: ScheduleItem[]): Promise<void> {
+  return saveOrReport("schedule.json", "service plan", async () => {
     const store = await getScheduleStore()
     await store.set("items", items)
     await store.save()
-  } catch {
-    console.warn("[schedule] Failed to persist schedule")
-  }
+  })
 }

@@ -21,7 +21,10 @@ export const useRemoteStore = create<RemoteState>((set) => ({
   log: [],
   record: (command) =>
     set((s) => ({
-      log: [{ id: nextId++, time: new Date().toLocaleTimeString(), command }, ...s.log].slice(0, LOG_LIMIT),
+      log: [{ id: nextId++, time: new Date().toLocaleTimeString(), command }, ...s.log].slice(
+        0,
+        LOG_LIMIT,
+      ),
     })),
   clear: () => set({ log: [] }),
 }))

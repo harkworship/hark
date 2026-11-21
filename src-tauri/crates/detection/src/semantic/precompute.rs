@@ -15,8 +15,8 @@ use super::onnx_embedder::OnnxEmbedder;
 
 /// Embeds `(verse_id, verse_text)` pairs and writes two files.
 ///
-/// Set the embedder's document prefix before calling this. The precompute
-/// binary uses `"passage: "`.
+/// Leave the embedder's prefix empty. Queries are embedded with none, and
+/// the vectors only compare well when both sides match.
 ///
 /// Both files use native byte order. `output_embeddings_path` gets a flat
 /// `f32` array of `dim * num_verses` values. `output_ids_path` gets one `i64`

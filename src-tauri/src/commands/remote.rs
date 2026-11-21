@@ -4,7 +4,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use hark_api::{
     CommandError, CommandSink, HttpConfig, HttpHandle, OscConfig, OscHandle, SharedStatus,
-    new_shared_status, start_http_server, start_osc_listener,
+    StatusSnapshot, new_shared_status, start_http_server, start_osc_listener,
 };
 
 /// Tauri-aware implementation of `CommandSink`.
@@ -231,37 +231,30 @@ pub async fn get_http_status(
     })
 }
 
-/// Update the status snapshot from the frontend.
+/// Replace the status snapshot with the one the frontend sends. Every field is
+/// sent each time, so a cleared verse reads as `null` instead of keeping the
+/// last one.
 #[tauri::command]
 pub async fn update_remote_status(
     state: State<'_, Mutex<HttpRuntime>>,
-    on_air: Option<bool>,
+    on_air: bool,
     active_theme: Option<String>,
     live_verse: Option<String>,
-    queue_length: Option<usize>,
-    confidence_threshold: Option<f32>,
+    queue_length: usize,
+    confidence_threshold: f32,
 ) -> Result<(), String> {
     let status = {
         let runtime = state.lock().map_err(|e| e.to_string())?;
         runtime.shared_status()
     };
 
-    let mut snapshot = status.write().await;
-    if let Some(v) = on_air {
-        snapshot.on_air = v;
-    }
-    if let Some(v) = active_theme {
-        snapshot.active_theme = Some(v);
-    }
-    if let Some(v) = live_verse {
-        snapshot.live_verse = Some(v);
-    }
-    if let Some(v) = queue_length {
-        snapshot.queue_length = v;
-    }
-    if let Some(v) = confidence_threshold {
-        snapshot.confidence_threshold = v;
-    }
+    *status.write().await = StatusSnapshot {
+        on_air,
+        active_theme,
+        live_verse,
+        queue_length,
+        confidence_threshold,
+    };
 
     Ok(())
 }

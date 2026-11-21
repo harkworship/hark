@@ -1,9 +1,4 @@
-export type SongSectionKind =
-  | "verse"
-  | "refrain"
-  | "chorus"
-  | "bridge"
-  | "other"
+export type SongSectionKind = "verse" | "refrain" | "chorus" | "bridge" | "other"
 
 export interface SongSection {
   position: number

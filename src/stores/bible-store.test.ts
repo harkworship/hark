@@ -14,6 +14,9 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => mockInvoke(...args),
 }))
 
+const mockToastError = vi.fn()
+vi.mock("sonner", () => ({ toast: { error: (...args: unknown[]) => mockToastError(...args) } }))
+
 describe("bible store persistence", () => {
   beforeEach(async () => {
     mockGet.mockReset()
@@ -77,26 +80,19 @@ describe("bible store persistence", () => {
       })
     })
 
-    it("handles load rejection gracefully without throwing", async () => {
+    it("rejects when the saved translation cannot load, so startup can report it", async () => {
       mockLoad.mockRejectedValue(new Error("store not available"))
-      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
-      const { hydrateBibleStore } = await import("./bible-store")
+      const { hydrateBibleStore, useBibleStore } = await import("./bible-store")
 
-      await hydrateBibleStore()
-
-      expect(warnSpy).toHaveBeenCalledWith(
-        "[bible] Failed to hydrate bible store, using defaults"
-      )
-      warnSpy.mockRestore()
+      await expect(hydrateBibleStore()).rejects.toThrow("store not available")
+      expect(useBibleStore.getState().activeTranslationId).toBe(1)
     })
   })
 
   describe("initBiblePersistence", () => {
     it("writes to bible.json when activeTranslationId changes", async () => {
       vi.useFakeTimers()
-      const { initBiblePersistence, useBibleStore } = await import(
-        "./bible-store"
-      )
+      const { initBiblePersistence, useBibleStore } = await import("./bible-store")
 
       await initBiblePersistence()
       useBibleStore.getState().setActiveTranslation(3)
@@ -110,9 +106,7 @@ describe("bible store persistence", () => {
 
     it("debounces rapid changes and only persists the last value", async () => {
       vi.useFakeTimers()
-      const { initBiblePersistence, useBibleStore } = await import(
-        "./bible-store"
-      )
+      const { initBiblePersistence, useBibleStore } = await import("./bible-store")
 
       await initBiblePersistence()
       useBibleStore.getState().setActiveTranslation(2)
@@ -127,6 +121,30 @@ describe("bible store persistence", () => {
       vi.useRealTimers()
     })
 
+    // Vitest fails the run on an unhandled rejection, so this also covers that.
+    it("reports a failed save instead of leaving the rejection unhandled", async () => {
+      vi.useFakeTimers()
+      mockSave.mockRejectedValue(new Error("disk full"))
+      mockToastError.mockReset()
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+      try {
+        const { initBiblePersistence, useBibleStore } = await import("./bible-store")
+        await initBiblePersistence()
+        useBibleStore.getState().setActiveTranslation(3)
+        await vi.advanceTimersByTimeAsync(500)
+        vi.useRealTimers()
+        await new Promise((r) => setTimeout(r, 0))
+
+        expect(mockToastError).toHaveBeenCalledWith(
+          "Could not save the Bible translation",
+          expect.objectContaining({ id: "save-failed:bible.json" }),
+        )
+      } finally {
+        errorSpy.mockRestore()
+        vi.useRealTimers()
+      }
+    })
+
     it("handles store load failure gracefully without throwing", async () => {
       mockLoad.mockRejectedValue(new Error("disk error"))
       const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
@@ -134,9 +152,7 @@ describe("bible store persistence", () => {
 
       await initBiblePersistence()
 
-      expect(warnSpy).toHaveBeenCalledWith(
-        "[bible] Failed to init persistence subscription"
-      )
+      expect(warnSpy).toHaveBeenCalledWith("[bible] Failed to init persistence subscription")
       warnSpy.mockRestore()
     })
   })

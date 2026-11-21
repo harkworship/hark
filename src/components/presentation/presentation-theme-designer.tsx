@@ -103,25 +103,57 @@ export function PresentationThemeDesigner() {
         <Button variant="outline" size="icon-sm" title="Add text" onClick={() => store.addText()}>
           <TypeIcon className="size-4" />
         </Button>
-        <Button variant="outline" size="icon-sm" title="Add rectangle" onClick={() => store.addShape("rect")}>
+        <Button
+          variant="outline"
+          size="icon-sm"
+          title="Add rectangle"
+          onClick={() => store.addShape("rect")}
+        >
           <SquareIcon className="size-4" />
         </Button>
-        <Button variant="outline" size="icon-sm" title="Add ellipse" onClick={() => store.addShape("ellipse")}>
+        <Button
+          variant="outline"
+          size="icon-sm"
+          title="Add ellipse"
+          onClick={() => store.addShape("ellipse")}
+        >
           <CircleIcon className="size-4" />
         </Button>
-        <Button variant="outline" size="icon-sm" title="Add line / bar" onClick={() => store.addShape("line")}>
+        <Button
+          variant="outline"
+          size="icon-sm"
+          title="Add line / bar"
+          onClick={() => store.addShape("line")}
+        >
           <MinusIcon className="size-4" />
         </Button>
-        <Button variant="outline" size="icon-sm" title="Add image" onClick={() => imageRef.current?.click()}>
+        <Button
+          variant="outline"
+          size="icon-sm"
+          title="Add image"
+          onClick={() => imageRef.current?.click()}
+        >
           <ImageIcon className="size-4" />
         </Button>
 
         <div className="mx-1 h-6 w-px bg-border" />
 
-        <Button variant="outline" size="icon-sm" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={() => store.undo()}>
+        <Button
+          variant="outline"
+          size="icon-sm"
+          title="Undo (Ctrl+Z)"
+          disabled={!canUndo}
+          onClick={() => store.undo()}
+        >
           <Undo2Icon className="size-4" />
         </Button>
-        <Button variant="outline" size="icon-sm" title="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={() => store.redo()}>
+        <Button
+          variant="outline"
+          size="icon-sm"
+          title="Redo (Ctrl+Shift+Z)"
+          disabled={!canRedo}
+          onClick={() => store.redo()}
+        >
           <Redo2Icon className="size-4" />
         </Button>
 
@@ -133,7 +165,11 @@ export function PresentationThemeDesigner() {
             store.saveThemeDesigner()
             notify.success(willOverwrite ? "Theme updated" : "Theme saved")
           }}
-          title={willOverwrite ? "Overwrite this theme" : "Save as a new theme (built-ins can't be overwritten)"}
+          title={
+            willOverwrite
+              ? "Overwrite this theme"
+              : "Save as a new theme (built-ins can't be overwritten)"
+          }
         >
           <SaveIcon className="size-4" />
           {willOverwrite ? "Save theme" : "Save as new"}
@@ -141,11 +177,19 @@ export function PresentationThemeDesigner() {
       </div>
 
       {/* Theme library, master canvas, inspector */}
-      <div className="min-h-0 flex-1" style={{ display: "grid", gridTemplateColumns: "200px 1fr 300px" }}>
+      <div
+        className="min-h-0 flex-1"
+        style={{ display: "grid", gridTemplateColumns: "200px 1fr 300px" }}
+      >
         <div className="flex min-h-0 flex-col border-r border-border bg-card">
           <div className="flex items-center justify-between px-2 py-2">
             <span className="text-xs font-semibold">Themes</span>
-            <Button variant="outline" size="icon-xs" title="New theme" onClick={() => store.openThemeDesigner()}>
+            <Button
+              variant="outline"
+              size="icon-xs"
+              title="New theme"
+              onClick={() => store.openThemeDesigner()}
+            >
               <PlusIcon className="size-3.5" />
             </Button>
           </div>
@@ -206,7 +250,7 @@ function ThemeRow({
       <div className="relative aspect-video bg-black">
         <ScaledSlideView slide={preview} />
         {isDefault && (
-          <span className="absolute left-1 top-1 rounded bg-primary px-1 py-px text-[0.5rem] font-medium text-primary-foreground">
+          <span className="absolute top-1 left-1 rounded bg-primary px-1 py-px text-[0.5rem] font-medium text-primary-foreground">
             Default
           </span>
         )}
@@ -221,7 +265,12 @@ function ThemeRow({
           }}
           className="shrink-0"
         >
-          <StarIcon className={cn("size-3", isDefault ? "fill-primary text-primary" : "text-muted-foreground")} />
+          <StarIcon
+            className={cn(
+              "size-3",
+              isDefault ? "fill-primary text-primary" : "text-muted-foreground",
+            )}
+          />
         </button>
         {!theme.builtin && (
           <button

@@ -16,7 +16,12 @@ import {
 describe("normalizeLegacyTransition", () => {
   it("maps the legacy 'scale' type to 'zoom' and 'duration' to 'durationMs'", () => {
     expect(
-      normalizeLegacyTransition({ type: "scale", duration: 500, easing: "ease-out", direction: "left" }),
+      normalizeLegacyTransition({
+        type: "scale",
+        duration: 500,
+        easing: "ease-out",
+        direction: "left",
+      }),
     ).toEqual({ type: "zoom", durationMs: 500, easing: "ease-out", direction: "left" })
   })
 
@@ -26,7 +31,9 @@ describe("normalizeLegacyTransition", () => {
   })
 
   it("prefers durationMs over the legacy duration when both are present", () => {
-    expect(normalizeLegacyTransition({ type: "fade", durationMs: 200, duration: 999 }).durationMs).toBe(200)
+    expect(
+      normalizeLegacyTransition({ type: "fade", durationMs: 200, duration: 999 }).durationMs,
+    ).toBe(200)
   })
 
   it("fills defaults for missing or invalid fields", () => {
@@ -37,7 +44,9 @@ describe("normalizeLegacyTransition", () => {
   it("clamps out-of-range and non-finite durations", () => {
     expect(normalizeLegacyTransition({ duration: -50 }).durationMs).toBe(0)
     expect(normalizeLegacyTransition({ duration: 99999 }).durationMs).toBe(5000)
-    expect(normalizeLegacyTransition({ duration: Number.NaN }).durationMs).toBe(DEFAULT_TRANSITION.durationMs)
+    expect(normalizeLegacyTransition({ duration: Number.NaN }).durationMs).toBe(
+      DEFAULT_TRANSITION.durationMs,
+    )
   })
 
   it("returns the default on null or garbage input", () => {
@@ -92,10 +101,18 @@ describe("buildVariants", () => {
   })
 
   it("offsets along the correct axis for slide, by direction", () => {
-    expect(buildVariants({ ...DEFAULT_TRANSITION, type: "slide", direction: "up" }).enter).toMatchObject({ y: "100%" })
-    expect(buildVariants({ ...DEFAULT_TRANSITION, type: "slide", direction: "down" }).exit).toMatchObject({ y: "100%" })
-    expect(buildVariants({ ...DEFAULT_TRANSITION, type: "slide", direction: "left" }).enter).toMatchObject({ x: "100%" })
-    expect(buildVariants({ ...DEFAULT_TRANSITION, type: "slide", direction: "right" }).enter).toMatchObject({ x: "-100%" })
+    expect(
+      buildVariants({ ...DEFAULT_TRANSITION, type: "slide", direction: "up" }).enter,
+    ).toMatchObject({ y: "100%" })
+    expect(
+      buildVariants({ ...DEFAULT_TRANSITION, type: "slide", direction: "down" }).exit,
+    ).toMatchObject({ y: "100%" })
+    expect(
+      buildVariants({ ...DEFAULT_TRANSITION, type: "slide", direction: "left" }).enter,
+    ).toMatchObject({ x: "100%" })
+    expect(
+      buildVariants({ ...DEFAULT_TRANSITION, type: "slide", direction: "right" }).enter,
+    ).toMatchObject({ x: "-100%" })
   })
 })
 
@@ -112,7 +129,9 @@ describe("animatePresenceMode", () => {
 describe("transitionDurationSeconds", () => {
   it("converts ms to seconds, and is 0 for none", () => {
     expect(transitionDurationSeconds({ ...DEFAULT_TRANSITION, durationMs: 400 })).toBeCloseTo(0.4)
-    expect(transitionDurationSeconds({ ...DEFAULT_TRANSITION, type: "none", durationMs: 400 })).toBe(0)
+    expect(
+      transitionDurationSeconds({ ...DEFAULT_TRANSITION, type: "none", durationMs: 400 }),
+    ).toBe(0)
   })
 })
 
@@ -128,7 +147,9 @@ describe("reduceMotionSpec", () => {
   })
 
   it("does not lengthen an already-short transition", () => {
-    expect(reduceMotionSpec({ ...DEFAULT_TRANSITION, type: "fade", durationMs: 80 }).durationMs).toBe(80)
+    expect(
+      reduceMotionSpec({ ...DEFAULT_TRANSITION, type: "fade", durationMs: 80 }).durationMs,
+    ).toBe(80)
   })
 })
 

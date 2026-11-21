@@ -27,9 +27,7 @@ export function ShortcutsOverlay() {
       <DialogContent className="sm:max-w-[440px]">
         <DialogHeader>
           <DialogTitle>Keyboard shortcuts</DialogTitle>
-          <DialogDescription>
-            Operator controls for running the live output.
-          </DialogDescription>
+          <DialogDescription>Operator controls for running the live output.</DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-2">
           {SHORTCUTS.map(([k, d]) => (
@@ -37,9 +35,7 @@ export function ShortcutsOverlay() {
               <kbd className="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 text-[0.6875rem] font-medium">
                 {k}
               </kbd>
-              <span className="flex-1 text-right text-xs text-muted-foreground">
-                {d}
-              </span>
+              <span className="flex-1 text-right text-xs text-muted-foreground">{d}</span>
             </div>
           ))}
         </div>

@@ -47,8 +47,7 @@ export interface Hymn {
 /** Word markers that introduce a non-stanza section, optionally numbered
  *  ("Refrain", "Chorus 2"). Kept to a known set so a short lyric line like
  *  "Alleluia!" is never mistaken for a section header. */
-const WORD_MARKER =
-  /^(refrain|chorus|bridge|coda|ending|interlude|vamp|tag|antiphon)(\s+\d+)?:?$/i
+const WORD_MARKER = /^(refrain|chorus|bridge|coda|ending|interlude|vamp|tag|antiphon)(\s+\d+)?:?$/i
 
 /** First line of a file: `001 – Praise to the Lord` (en-dash, em-dash, or hyphen). */
 const TITLE_LINE = /^(\d+)\s*[–\u2014-]\s*(.+)$/
@@ -139,9 +138,7 @@ async function downloadAndExtract(tmpDir: string): Promise<string> {
   await rm(tarPath, { force: true })
 
   // The tarball extracts to `adventist_hymnal-master/raw_text/`.
-  const top = (await readdir(tmpDir)).find((d) =>
-    d.startsWith("adventist_hymnal")
-  )
+  const top = (await readdir(tmpDir)).find((d) => d.startsWith("adventist_hymnal"))
   if (!top) throw new Error("Extracted tarball missing expected top-level dir")
   return join(tmpDir, top, "raw_text")
 }
@@ -160,9 +157,7 @@ async function main() {
   try {
     rawTextDir = await downloadAndExtract(tmpDir)
 
-    const files = (await readdir(rawTextDir))
-      .filter((f) => f.endsWith(".txt"))
-      .sort()
+    const files = (await readdir(rawTextDir)).filter((f) => f.endsWith(".txt")).sort()
     console.log(`  📖 Parsing ${files.length} hymns...`)
 
     const hymns: Hymn[] = []
@@ -177,9 +172,7 @@ async function main() {
     await Bun.write(OUTPUT_JSON, JSON.stringify(hymns, null, 2))
 
     const sectionTotal = hymns.reduce((n, h) => n + h.sections.length, 0)
-    console.log(
-      `  ✓ Parsed ${hymns.length} hymns, ${sectionTotal} sections → ${OUTPUT_JSON}\n`
-    )
+    console.log(`  ✓ Parsed ${hymns.length} hymns, ${sectionTotal} sections → ${OUTPUT_JSON}\n`)
   } finally {
     await rm(tmpDir, { recursive: true, force: true })
   }

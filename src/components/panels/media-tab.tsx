@@ -156,9 +156,7 @@ export function MediaTab() {
               )}
             >
               {f.label}
-              <span className="ml-1 tabular-nums text-muted-foreground">
-                {counts[f.value]}
-              </span>
+              <span className="ml-1 text-muted-foreground tabular-nums">{counts[f.value]}</span>
             </button>
           ))}
         </div>
@@ -216,12 +214,7 @@ export function MediaTab() {
         </p>
       ) : view === "list" || view === "tiles" ? (
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
-          <div
-            className={cn(
-              "grid gap-1.5",
-              view === "tiles" ? GRID_COLS.tiles : "grid-cols-1",
-            )}
-          >
+          <div className={cn("grid gap-1.5", view === "tiles" ? GRID_COLS.tiles : "grid-cols-1")}>
             {shown.map((media) => (
               <MediaRow key={media.id} big={view === "tiles"} {...itemProps(media)} />
             ))}
@@ -318,10 +311,7 @@ function NameField({
 /** Sets the dataTransfer payload so a tile can be dropped on the schedule. */
 function mediaDragStart(media: MediaItem) {
   return (e: React.DragEvent) => {
-    e.dataTransfer.setData(
-      "application/json",
-      JSON.stringify({ kind: "media", media }),
-    )
+    e.dataTransfer.setData("application/json", JSON.stringify({ kind: "media", media }))
     e.dataTransfer.effectAllowed = "copy"
   }
 }
@@ -342,9 +332,7 @@ function MediaThumb({
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-muted/40 text-center">
         <AlertTriangleIcon className="size-4 text-amber-500" />
-        <span className="px-1 text-[0.5625rem] text-muted-foreground">
-          File missing
-        </span>
+        <span className="px-1 text-[0.5625rem] text-muted-foreground">File missing</span>
       </div>
     )
   }
@@ -378,7 +366,7 @@ function MediaThumb({
         />
       )}
       {media.kind === "video" && (
-        <FilmIcon className="absolute left-1.5 top-1.5 size-3.5 text-white/80 drop-shadow" />
+        <FilmIcon className="absolute top-1.5 left-1.5 size-3.5 text-white/80 drop-shadow" />
       )}
     </>
   )
@@ -468,7 +456,7 @@ function MediaTile({
     >
       <MediaThumb media={media} missing={missing} onMissing={onMissing} />
       {isLive && (
-        <span className="absolute right-1.5 top-1.5 size-2 animate-pulse rounded-full bg-glacier-400" />
+        <span className="absolute top-1.5 right-1.5 size-2 animate-pulse rounded-full bg-glacier-400" />
       )}
 
       {dense ? (
@@ -492,7 +480,7 @@ function MediaTile({
             onAdd={onAdd}
             onRename={() => setEditing(true)}
             onRemove={onRemove}
-            className="text-white/80 opacity-0 hover:bg-white/20 hover:text-white group-hover:opacity-100"
+            className="text-white/80 opacity-0 group-hover:opacity-100 hover:bg-white/20 hover:text-white"
           />
         </div>
       )}
@@ -522,9 +510,7 @@ function MediaRow({
       onDoubleClick={onTake}
       className={cn(
         "group flex cursor-pointer items-center gap-2.5 rounded-md border p-1.5 transition-colors",
-        isLive
-          ? "border-glacier-500/60 bg-glacier-500/10"
-          : "border-border hover:bg-muted/50",
+        isLive ? "border-glacier-500/60 bg-glacier-500/10" : "border-border hover:bg-muted/50",
       )}
     >
       <div
@@ -543,13 +529,11 @@ function MediaRow({
           onDone={() => setEditing(false)}
           className="truncate text-xs text-foreground"
         />
-        <span className="text-[0.625rem] uppercase tracking-wider text-muted-foreground">
+        <span className="text-[0.625rem] tracking-wider text-muted-foreground uppercase">
           {media.kind}
         </span>
       </div>
-      {isLive && (
-        <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-glacier-400" />
-      )}
+      {isLive && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-glacier-400" />}
       <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100">
         <ActionButtons
           onAdd={onAdd}
