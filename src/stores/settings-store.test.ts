@@ -80,7 +80,7 @@ describe("settings store", () => {
 
     useSettingsStore.getState().setGain(1.75)
 
-    // Debounced — nothing written yet.
+    // Debounced, so nothing is written yet.
     expect(mockSet).not.toHaveBeenCalled()
     expect(mockSave).not.toHaveBeenCalled()
 
@@ -111,8 +111,8 @@ describe("settings store", () => {
     mockGet.mockResolvedValue(null)
 
     const { hydrateSettings, useSettingsStore } = await import("./settings-store")
-    // Kick off two concurrent hydrations — a second caller must not
-    // attach a duplicate subscription that would double every write.
+    // Start two hydrations at once. The second caller must not attach a
+    // duplicate subscription that would double every write.
     await Promise.all([hydrateSettings(), hydrateSettings()])
 
     useSettingsStore.getState().setGain(1.5)
@@ -151,7 +151,6 @@ describe("settings store", () => {
     warnSpy.mockRestore()
   })
 
-  // ── aiAcceleration ──────────────────────────────────────────────────────────
 
   it("aiAcceleration defaults to 'auto'", async () => {
     mockGet.mockResolvedValue(null)
@@ -188,7 +187,6 @@ describe("settings store", () => {
     expect(mockInvoke).toHaveBeenCalledWith("set_ai_acceleration", { mode: "cpu" })
   })
 
-  // ── numberHymnal ────────────────────────────────────────────────────────────
 
   it("numberHymnal defaults to 'sda'", async () => {
     mockGet.mockResolvedValue(null)
@@ -212,8 +210,8 @@ describe("settings store", () => {
     mockGet.mockResolvedValue(null)
     const { hydrateSettings } = await import("./settings-store")
     await hydrateSettings()
-    // If "numberHymnal" were absent from PERSISTED_KEYS the store.get call
-    // would not be made for it — verify it was requested during hydration.
+    // If "numberHymnal" were missing from PERSISTED_KEYS, hydration would never
+    // call store.get for it. Check that it did.
     expect(mockGet).toHaveBeenCalledWith("numberHymnal")
   })
 

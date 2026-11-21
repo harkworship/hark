@@ -5,9 +5,9 @@ function master(background: SlideMaster["background"]): SlideMaster {
 }
 
 /**
- * Built-in presentation themes (just backgrounds for now; users add overlay
- * elements/logos by editing the master and re-saving). Always present in the
- * theme selector; not persisted.
+ * Built-in presentation themes. They only set backgrounds. Users add overlay
+ * elements and logos by editing the master and saving it again. They always
+ * show in the theme selector and are never persisted.
  */
 export const BUILTIN_PRESENTATION_THEMES: PresentationTheme[] = [
   {

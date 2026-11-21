@@ -24,7 +24,7 @@ export function ThemeDesigner() {
   const themes = useBroadcastStore((s) => s.themes)
   const designerTab = useBroadcastStore((s) => s.designerTab)
 
-  // Auto-start editing the first theme when opened if nothing is being edited
+  // On open, start editing the first theme if nothing is being edited.
   useEffect(() => {
     if (isDesignerOpen && !draftTheme && themes.length > 0) {
       useBroadcastStore.getState().startEditing(themes[0].id)
@@ -39,8 +39,8 @@ export function ThemeDesigner() {
     useBroadcastStore.getState().saveDraft()
   }
 
-  // Closing the whole modal also discards the presentation theme draft (the
-  // Scripture/Song draft lives in the broadcast store and is handled separately).
+  // Closing the modal also discards the presentation theme draft. The broadcast
+  // store handles the Scripture and Song draft on its own.
   const handleOpenChange = (open: boolean) => {
     useBroadcastStore.getState().setDesignerOpen(open)
     if (!open) usePresentationStore.getState().closeThemeDesigner()
@@ -66,13 +66,11 @@ export function ThemeDesigner() {
             Theme Designer
           </DialogPrimitive.Title>
 
-          {/* Top bar */}
           <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4 bg-card">
             <span className="text-xl font-semibold text-foreground">
               Theme Designer
             </span>
 
-            {/* Per-type tabs */}
             <div className="ml-2 flex items-center gap-1 rounded-md border border-border p-0.5">
               {TABS.map((t) => (
                 <button
@@ -90,7 +88,6 @@ export function ThemeDesigner() {
               ))}
             </div>
 
-            {/* Editable theme name (Scripture/Song drafts) */}
             {designerTab !== "presentation" && draftTheme && (
               <div className="ml-3 flex items-center gap-2">
                 <span className="text-xs text-muted-foreground">Name</span>
@@ -107,7 +104,7 @@ export function ThemeDesigner() {
 
             <div className="flex-1" />
 
-            {/* Scripture/Song use the broadcast draft Save/Discard; Presentation has its own. */}
+            {/* Scripture and Song save through the broadcast draft. Presentation has its own buttons. */}
             {designerTab !== "presentation" && (
               <>
                 <Button variant="outline" onClick={handleDiscard}>
@@ -129,7 +126,7 @@ export function ThemeDesigner() {
             </Button>
           </div>
 
-          {/* Body: Scripture/Song share the canvas designer; Presentation has its own. */}
+          {/* Scripture and Song share the canvas designer. Presentation has its own. */}
           {designerTab === "presentation" ? (
             <PresentationThemeDesigner />
           ) : (
@@ -137,13 +134,10 @@ export function ThemeDesigner() {
               className="min-h-0 flex-1"
               style={{ display: "grid", gridTemplateColumns: "260px 1fr 320px" }}
             >
-              {/* Left: Theme Library */}
               <ThemeLibrary />
 
-              {/* Center: Design Canvas */}
               <DesignCanvas />
 
-              {/* Right: Layers + Properties */}
               <div className="flex min-h-0 flex-col border-l border-border">
                 <LayersPanel />
                 <div className="min-h-0 flex-1">

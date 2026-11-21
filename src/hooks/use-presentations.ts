@@ -1,8 +1,7 @@
-import { useCallback, useEffect } from "react"
+import { useCallback } from "react"
 import { invoke, convertFileSrc } from "@tauri-apps/api/core"
-import { listen } from "@tauri-apps/api/event"
 import { open } from "@tauri-apps/plugin-dialog"
-import { toast } from "sonner"
+import { notify } from "@/engine/notify"
 import { usePresentationStore, defaultMaster } from "@/stores/presentation-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions } from "@/stores/schedule-store"
@@ -24,11 +23,11 @@ interface RenderedDeck {
   slideCount: number
 }
 
-const RENDER_NOTE = "Rendered with PowerPoint — exactly as authored. Use Edit in PowerPoint to change it."
-const PARSER_NOTE = "PowerPoint not found — imported as an editable approximation."
+const RENDER_NOTE = "Rendered with PowerPoint, exactly as authored. Use Edit in PowerPoint to change it."
+const PARSER_NOTE = "PowerPoint not found. Imported as an editable approximation."
 const HARKPRES_NOTE = "Loaded from a shared .harkpres file."
 
-/** Strip the directory and extension from a path/file name → a deck title. */
+/** Strip the directory and extension from a path or file name to get a deck title. */
 function fileStem(name: string): string {
   return name.replace(/.*[\\/]/, "").replace(/\.[^.]+$/, "") || "Presentation"
 }
@@ -49,10 +48,10 @@ async function fileToBase64(file: File): Promise<string> {
 }
 
 /**
- * Slides for a rendered deck: each is a full-bleed image of the real slide.
+ * Slides for a rendered deck. Each is a full-bleed image of the real slide.
  * Re-rendering overwrites the same PNG paths, so we tag the URL with the render
- * version (`?v=`) to bust the webview's image cache — otherwise a refreshed deck
- * would keep showing the stale cached frame.
+ * version (`?v=`) to bust the webview's image cache. Without it a refreshed
+ * deck keeps showing the old cached frame.
  */
 export function renderedSlides(paths: string[], deckId: string, version: number): Slide[] {
   return paths.map((p, i) => ({
@@ -92,15 +91,15 @@ function adoptParsed(json: string, title: string): Presentation {
 function announce(decks: Presentation[], note: string) {
   if (decks.length === 0) return
   usePresentationStore.getState().addItems(decks)
-  toast.success(`Imported ${decks.length} presentation${decks.length > 1 ? "s" : ""}`, {
-    description: note,
+  notify.success(`Imported ${decks.length} presentation${decks.length > 1 ? "s" : ""}`, {
+    detail: note,
   })
 }
 
 /**
- * Re-render a rendered-PowerPoint deck from its (just-saved) source and swap in
- * the fresh slides. Shared by the manual refresh and the automatic file-watch
- * trigger; quiet on failure (a transient save lock resolves on the next change).
+ * Re-render a PowerPoint deck from its just-saved source and swap in the new
+ * slides. Both the manual refresh and the file watcher call this. It fails
+ * quietly because a save lock clears by the next change.
  */
 export async function refreshRenderedDeck(id: string): Promise<void> {
   const deck = usePresentationStore.getState().items.find((p) => p.id === id)
@@ -116,34 +115,19 @@ export async function refreshRenderedDeck(id: string): Promise<void> {
     }
     usePresentationStore.getState().upsert(updated)
 
-    // If a slide from this deck is staged or live, re-push the fresh frame so the
-    // Preview/Program monitors and the projector update too (not just the library).
-    // Slide ids are stable across re-renders, so we match by id.
+    // If a slide from this deck is staged or live, re-push the new frame so the
+    // Preview and Program monitors and the projector update along with the
+    // library. Slide ids survive re-renders, so we match by id.
     const bs = useBroadcastStore.getState()
     const live = bs.programSlide && updated.slides.find((s) => s.id === bs.programSlide!.id)
     if (live) bs.setProgram(bs.program, bs.programMedia, live)
     const staged = bs.previewSlide && updated.slides.find((s) => s.id === bs.previewSlide!.id)
     if (staged) bs.setPreview(bs.preview, bs.previewMedia, staged)
 
-    toast.success("Slides updated from PowerPoint")
+    notify.success("Slides updated from PowerPoint")
   } catch (err) {
     console.error("[pptx] re-render failed", err)
   }
-}
-
-/**
- * App-level listener: when PowerPoint saves an edited deck, the backend emits
- * `pptx-changed` and we re-render it automatically (no manual refresh).
- */
-export function usePptxAutoRefresh(): void {
-  useEffect(() => {
-    const unlisten = listen<string>("pptx-changed", (e) => {
-      void refreshRenderedDeck(e.payload)
-    })
-    return () => {
-      void unlisten.then((off) => off())
-    }
-  }, [])
 }
 
 export function usePresentations() {
@@ -179,7 +163,7 @@ export function usePresentations() {
       announce(jsons.map((j, i) => adoptParsed(j, fileStem(paths[i]))), PARSER_NOTE)
     } catch (err) {
       console.error("[pptx] parser import failed", err)
-      toast.error("Couldn't import PowerPoint file", { description: String(err) })
+      notify.error("Couldn't import PowerPoint file", { detail: String(err) })
     }
   }, [])
 
@@ -188,7 +172,7 @@ export function usePresentations() {
     async (paths: string[]) => {
       const pptx = paths.filter((p) => p.toLowerCase().endsWith(".pptx"))
       if (pptx.length === 0) return
-      const tid = toast.loading("Rendering slides with PowerPoint…")
+      const busy = notify.busy("Rendering slides with PowerPoint…")
       const decks: Presentation[] = []
       for (const p of pptx) {
         try {
@@ -196,15 +180,15 @@ export function usePresentations() {
           decks.push(deckFromRender(r, fileStem(p)))
         } catch (err) {
           if (isUnavailable(err)) {
-            toast.dismiss(tid)
+            busy.done()
             await importViaParser(pptx)
             return
           }
           console.error("[pptx] render failed", err)
-          toast.error(`Couldn't render ${fileStem(p)}`, { description: String(err) })
+          notify.error(`Couldn't render ${fileStem(p)}`, { detail: String(err) })
         }
       }
-      toast.dismiss(tid)
+      busy.done()
       announce(decks, RENDER_NOTE)
     },
     [importViaParser],
@@ -216,7 +200,7 @@ export function usePresentations() {
       announce(await importHarkpresPaths(paths), HARKPRES_NOTE)
     } catch (err) {
       console.error("[harkpres] import failed", err)
-      toast.error("Couldn't open presentation file", { description: String(err) })
+      notify.error("Couldn't open presentation file", { detail: String(err) })
     }
   }, [])
 
@@ -241,19 +225,19 @@ export function usePresentations() {
   /** Export an authored deck to a `.harkpres` file (PowerPoint decks aren't portable). */
   const exportDeck = useCallback((deck: Presentation) => {
     if (deck.source?.kind === "pptx") {
-      toast.error("PowerPoint decks can't be shared as .harkpres", {
-        description: "Share the original .pptx file instead.",
+      notify.error("PowerPoint decks can't be shared as .harkpres", {
+        detail: "Share the original .pptx file instead.",
       })
       return
     }
     void exportPresentation(deck)
       .then((saved) => {
-        if (saved) toast.success(`Exported “${deck.title}”`)
+        if (saved) notify.success(`Exported “${deck.title}”`)
       })
-      .catch((err) => toast.error("Couldn't export presentation", { description: String(err) }))
+      .catch((err) => notify.error("Couldn't export presentation", { detail: String(err) }))
   }, [])
 
-  /** Import `.pptx`/`.harkpres` files dropped from the OS (no path → read bytes). */
+  /** Import `.pptx` and `.harkpres` files dropped from the OS. They have no path, so read the bytes. */
   const importDroppedPptx = useCallback(async (files: File[]) => {
     const harkpres = files.filter((f) => f.name.toLowerCase().endsWith(".harkpres"))
     if (harkpres.length) {
@@ -264,7 +248,7 @@ export function usePresentations() {
         announce(decks, HARKPRES_NOTE)
       } catch (err) {
         console.error("[harkpres] drop import failed", err)
-        toast.error("Couldn't open presentation file", { description: String(err) })
+        notify.error("Couldn't open presentation file", { detail: String(err) })
       }
     }
     const pptx = files.filter((f) => f.name.toLowerCase().endsWith(".pptx"))
@@ -285,12 +269,12 @@ export function usePresentations() {
           announce(jsons.map((j, i) => adoptParsed(j, fileStem(pptx[i].name))), PARSER_NOTE)
         } catch (e2) {
           console.error("[pptx] parser drop import failed", e2)
-          toast.error("Couldn't import PowerPoint file", { description: String(e2) })
+          notify.error("Couldn't import PowerPoint file", { detail: String(e2) })
         }
         return
       }
       console.error("[pptx] render drop failed", err)
-      toast.error("Couldn't import PowerPoint file", { description: String(err) })
+      notify.error("Couldn't import PowerPoint file", { detail: String(err) })
     }
   }, [])
 
@@ -298,11 +282,11 @@ export function usePresentations() {
   const editInPowerPoint = useCallback((deck: Presentation) => {
     void invoke("open_in_powerpoint", { id: deck.id })
       .then(() =>
-        toast.info("Opening in PowerPoint", {
-          description: "When you save and close, click the deck's refresh button to update the slides.",
+        notify.info("Opening in PowerPoint", {
+          detail: "When you save and close, click the deck's refresh button to update the slides.",
         }),
       )
-      .catch((err) => toast.error("Couldn't open PowerPoint", { description: String(err) }))
+      .catch((err) => notify.error("Couldn't open PowerPoint", { detail: String(err) }))
   }, [])
 
   /** Manually re-render a deck (the file-watch auto-refresh uses the same path). */

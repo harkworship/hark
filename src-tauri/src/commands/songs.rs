@@ -3,11 +3,11 @@
     reason = "Tauri command extractors require pass-by-value"
 )]
 
-//! Songs / hymns commands.
+//! Song and hymn commands.
 //!
-//! Hymns are bundled, read-only content. They happen to share the SQLite file
-//! with the Bible (so they reuse `AppState.bible_db`), but they are a distinct
-//! feature and live in their own command + query (`hark_bible::songs`) modules.
+//! Hymns share the SQLite file with the Bible, so they reuse
+//! `AppState.bible_db`. They are still a separate feature, with this command
+//! module and their own query module in `hark_bible::songs`.
 
 use std::sync::Mutex;
 
@@ -29,10 +29,10 @@ pub fn list_hymnals(
     db.list_hymnals().map_err(|e| e.to_string())
 }
 
-/// List songs (hymns), ordered by number.
+/// List hymns ordered by number.
 ///
-/// With `hymnal = Some(slug)` the result is scoped to that hymnal; with
-/// `hymnal = None` it spans every hymnal, ordered by hymnal then number.
+/// `hymnal = Some(slug)` limits the list to that hymnal. `hymnal = None`
+/// covers every hymnal, ordered by hymnal and then number.
 #[tauri::command]
 pub fn list_songs(
     state: State<'_, Mutex<AppState>>,
@@ -49,8 +49,8 @@ pub fn list_songs(
 
 /// Fetch one song with all of its sections.
 ///
-/// The hymnal slug is required alongside the id because song ids are
-/// autoincrement per-database and collide across the bundled and user DBs.
+/// The hymnal slug is required with the id because each database has its own
+/// autoincrement ids, so the bundled and user DBs reuse the same numbers.
 #[tauri::command]
 pub fn get_song(
     state: State<'_, Mutex<AppState>>,
@@ -65,10 +65,10 @@ pub fn get_song(
     db.get_song(&hymnal, id).map_err(|e| e.to_string())
 }
 
-/// Fetch the family sibling of a hymn: the song with the same number in a
-/// different hymnal that shares the same `family` (e.g. the Twi version of an
-/// English SDA hymn). Returns `None` when the hymnal has no family or no
-/// sibling holds that number.
+/// Fetch the family sibling of a hymn. That is the song with the same number
+/// in another hymnal of the same `family`, such as the Twi version of an
+/// English SDA hymn. Returns `None` when the hymnal has no family or no
+/// sibling has that number.
 #[tauri::command]
 pub fn get_family_sibling(
     state: State<'_, Mutex<AppState>>,
@@ -83,10 +83,11 @@ pub fn get_family_sibling(
     db.get_family_sibling(&hymnal, number).map_err(|e| e.to_string())
 }
 
-/// Search songs by number (numeric query) or title/lyrics (FTS5).
+/// Search songs by number when the query is numeric, otherwise by title and
+/// lyrics with FTS5.
 ///
-/// With `hymnal = Some(slug)` the search is scoped to that hymnal; with
-/// `hymnal = None` it spans every hymnal.
+/// `hymnal = Some(slug)` limits the search to that hymnal. `hymnal = None`
+/// searches every hymnal.
 #[tauri::command]
 pub fn search_songs(
     state: State<'_, Mutex<AppState>>,

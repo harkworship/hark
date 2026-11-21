@@ -1,14 +1,14 @@
-//! Manual embedder benchmark — pick the shipping model/device config.
+//! Manual benchmark for choosing the embedding model and device. It needs
+//! local model files.
 //!
-//! Run (needs local model files):
 //! ```powershell
 //! $env:HARK_BENCH_MODEL = "C:\path\to\model_quantized.onnx"
 //! $env:HARK_BENCH_TOKENIZER = "C:\path\to\tokenizer.json"
 //! cargo test --manifest-path src-tauri/Cargo.toml -p hark-detection `
 //!   --features directml --test embed_bench -- --ignored --nocapture
 //! ```
-//! Run once with the INT8 model path, once with FP32; compare the per-device
-//! latencies it prints and record the winner in the Phase 3 plan.
+//! Run it once with the INT8 model and once with FP32, then compare the
+//! latency it prints for each device.
 
 #![cfg(feature = "onnx")]
 
@@ -26,11 +26,11 @@ fn bench(label: &str, accel: Acceleration, model: &PathBuf, tokenizer: &PathBuf)
     let embedder = match OnnxEmbedder::load_with_acceleration(model, tokenizer, accel) {
         Ok(e) => e,
         Err(e) => {
-            println!("{label}: load failed ({e}) — skipped");
+            println!("{label}: load failed ({e}), skipped");
             return;
         }
     };
-    // Warmup (session initialization, GPU shader compilation).
+    // Warm up so session setup and GPU shader compilation aren't timed.
     for _ in 0..3 {
         let _ = embedder.embed(SAMPLE);
     }
@@ -47,7 +47,7 @@ fn bench(label: &str, accel: Acceleration, model: &PathBuf, tokenizer: &PathBuf)
 }
 
 #[test]
-#[ignore = "manual benchmark — needs local model files via HARK_BENCH_* env vars"]
+#[ignore = "manual benchmark, needs local model files via HARK_BENCH_* env vars"]
 fn embed_bench() {
     let model = PathBuf::from(
         std::env::var("HARK_BENCH_MODEL").expect("set HARK_BENCH_MODEL"),

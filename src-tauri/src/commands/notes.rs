@@ -1,13 +1,13 @@
-//! Sermon-summary commands: bridge the `OpenRouter` client in `hark-notes`.
+//! Sermon summary commands that call the `OpenRouter` client in `hark-notes`.
 
 use hark_notes::{summarize, SummaryResult, OPENROUTER_URL};
 
-/// Summarize a sermon transcript via `OpenRouter`. The API key travels with the
-/// call (mirroring `start_transcription`'s Deepgram key) so it never persists
-/// in backend state.
+/// Summarize a sermon transcript with `OpenRouter`. The frontend sends the API
+/// key with each call, like the Deepgram key in `start_transcription`, so the
+/// backend never stores it.
 ///
-/// Tauri 2 automatically maps the frontend's camelCase arguments (`priorSummary`,
-/// `apiKey`) to these snake_case parameters.
+/// Tauri 2 maps the frontend's camelCase `priorSummary` and `apiKey` to these
+/// snake_case parameters.
 #[tauri::command]
 pub async fn summarize_transcript(
     transcript: String,
@@ -16,8 +16,7 @@ pub async fn summarize_transcript(
     api_key: String,
 ) -> Result<SummaryResult, String> {
     if api_key.trim().is_empty() {
-        // Marker string the frontend matches on (same pattern as Deepgram's
-        // "No Deepgram API key" in use-transcription).
+        // The frontend checks for a key first, so this only guards direct calls.
         return Err("No OpenRouter API key".into());
     }
     summarize(

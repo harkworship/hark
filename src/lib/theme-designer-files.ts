@@ -6,10 +6,9 @@ import type { BroadcastTheme, ImportedMediaFile } from "@/types"
 const VIDEO_EXTS = ["mp4", "webm", "mov", "mkv", "m4v"]
 
 /**
- * Pick a video for a theme/master background. The file is copied into the app
- * media folder via `import_media`; we return its stored `path` (the playable
- * `src` is derived at render time with `convertFileSrc`). Returns null if
- * cancelled.
+ * Pick a video for a theme or master background. `import_media` copies the
+ * file into the app media folder and we return its stored `path`. The playable
+ * `src` comes from `convertFileSrc` at render time. Returns null if cancelled.
  */
 export async function pickThemeBackgroundVideo(): Promise<string | null> {
   const selected = await open({
@@ -23,8 +22,8 @@ export async function pickThemeBackgroundVideo(): Promise<string | null> {
 }
 
 /**
- * Opens a native file dialog to pick an image, reads it,
- * and returns a base64 data URL that persists across restarts.
+ * Pick an image in a native file dialog and return it as a base64 data URL,
+ * which survives restarts.
  */
 export async function pickThemeBackgroundImage(): Promise<string | null> {
   const selected = await open({
@@ -60,9 +59,7 @@ export async function pickThemeBackgroundImage(): Promise<string | null> {
   return `data:${mime};base64,${base64}`
 }
 
-/**
- * Exports a theme as JSON via native save dialog.
- */
+/** Export a theme as JSON through the native save dialog. */
 export async function exportTheme(theme: BroadcastTheme): Promise<void> {
   const path = await save({
     defaultPath: `${theme.name.replace(/[^a-zA-Z0-9-_ ]/g, "")}.json`,
@@ -75,8 +72,8 @@ export async function exportTheme(theme: BroadcastTheme): Promise<void> {
 }
 
 /**
- * Imports a theme from a JSON file via native open dialog.
- * Returns the parsed theme or null if cancelled/invalid.
+ * Import a theme from a JSON file through the native open dialog. Returns the
+ * parsed theme, or null if cancelled or invalid.
  */
 export async function importTheme(): Promise<BroadcastTheme | null> {
   const selected = await open({

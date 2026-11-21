@@ -73,9 +73,9 @@ pub fn get_ndi_status(
     }
 }
 
-/// Push one RGBA frame to an NDI output. The pixel buffer is sent as a **raw**
-/// IPC body (a `Uint8Array` from JS) — not base64/JSON — so 1080p frames don't
-/// choke the bridge. `outputId`/`width`/`height` ride in request headers.
+/// Push one RGBA frame to an NDI output. The pixels arrive as a raw IPC body,
+/// a `Uint8Array` from JS, instead of base64 JSON so 1080p frames don't choke
+/// the bridge. `outputId`, `width` and `height` come in request headers.
 #[tauri::command]
 pub fn push_ndi_frame(
     request: tauri::ipc::Request<'_>,

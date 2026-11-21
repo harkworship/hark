@@ -1,19 +1,19 @@
 #![expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
-//! Song detection resolver: turns [`hark_detection::SongQuery`] values into
+//! Song detection resolver. Turns [`hark_detection::SongQuery`] values into
 //! [`SongDetectionResult`] emissions.
 //!
-//! Confidence bands and the anti-flood cooldown live exclusively here; the
-//! spotter (`hark_detection`) and the DB layer (`hark_bible`) are intentionally
-//! kept free of these policy decisions.
+//! Confidence bands and the cooldown that stops auto-queue floods live only
+//! here. The spotter (`hark_detection`) and the DB layer (`hark_bible`) stay
+//! out of policy.
 
-// ── confidence constants ─────────────────────────────────────────────────────
+// ── Confidence constants ─────────────────────────────────────────────────────
 
-/// Auto-queue bar shared with the verse path.
+/// Auto-queue threshold, the same one the verse path uses.
 const AUTO_QUEUE_THRESHOLD: f64 = 0.80;
 
-// ── result type ──────────────────────────────────────────────────────────────
+// ── Result type ──────────────────────────────────────────────────────────────
 
-/// One resolved hymn/song detection, emitted to the frontend.
+/// One resolved hymn or song detection, sent to the frontend.
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SongDetectionResult {
@@ -23,29 +23,28 @@ pub struct SongDetectionResult {
     pub title: String,
     pub collection: String,
     pub confidence: f64,
-    /// `"hymn-number"` | `"title"`
+    /// Either `"hymn-number"` or `"title"`.
     pub source: String,
     pub auto_queued: bool,
     pub transcript_snippet: String,
 }
 
-// ── confidence policy (pure, unit-tested) ────────────────────────────────────
+// ── Confidence policy (pure, unit-tested) ────────────────────────────────────
 
-/// Spotted hymn numbers always carry an explicit hymn/hymnal word (the
-/// spotter guarantees it), so a successful lookup is near-certain.
+/// The spotter only reports a hymn number next to a word like "hymn" or
+/// "hymnal", so a successful lookup is near-certain.
 ///
-/// v1 NOTE: the plan's 0.95/0.90 split distinguished phrasing strength, but
-/// `SongQuery` does not carry that signal — collapsed to one band; revisit if
-/// the spotter ever grades its matches.
+/// This is one band for now. Splitting it by how strongly the number was
+/// phrased would need `SongQuery` to grade its matches, which it doesn't yet.
 pub(crate) fn number_confidence() -> f64 {
     0.95
 }
 
-/// `overlap` = |spoken ∩ candidate| / |candidate| over significant words.
-/// `exact` = normalized spoken text equals the candidate exactly.
-/// `cued` = candidate captured after a singing-cue phrase.
+/// `overlap` is |spoken ∩ candidate| / |candidate|, counting significant words.
+/// `exact` means the normalized spoken text equals the candidate.
+/// `cued` means the candidate followed a singing cue like "let's sing".
 ///
-/// Returns `None` when the match is too weak to surface as a suggestion.
+/// Returns `None` when the match is too weak to show as a suggestion.
 pub(crate) fn title_confidence(overlap: f64, exact: bool, cued: bool) -> Option<f64> {
     if exact && cued {
         return Some(0.92); // only auto-queueable title path
@@ -62,18 +61,18 @@ pub(crate) fn title_confidence(overlap: f64, exact: bool, cued: bool) -> Option<
     None
 }
 
-// ── overlap helpers (pure) ───────────────────────────────────────────────────
+// ── Overlap helpers (pure) ───────────────────────────────────────────────────
 
 /// Stopwords dropped from both sides when computing overlap.
-/// Exactness (`normalized_eq`) intentionally KEEPS these — titles like
-/// "It Is Well With My Soul" are predominantly stopwords.
+/// `normalized_eq` keeps them, because titles like "It Is Well With My Soul"
+/// are mostly stopwords.
 const STOPWORDS: &[&str] = &[
     "a", "an", "the", "and", "or", "of", "in", "on", "to", "for", "with", "is", "it", "my",
     "your", "our", "his", "her",
 ];
 
-/// Tokenize `s` into lowercase alphanumeric runs (apostrophes kept, everything
-/// else treated as a separator). Empty tokens are discarded.
+/// Split `s` into lowercase alphanumeric runs. Apostrophes stay in a word and
+/// everything else separates words. Empty tokens are dropped.
 fn tokenize(s: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut cur = String::new();
@@ -90,17 +89,16 @@ fn tokenize(s: &str) -> Vec<String> {
     tokens
 }
 
-/// Stopword-tolerant word overlap of `spoken` against `candidate`
-/// (a title or first lyric line), normalized by the candidate's significant
-/// word count. Case/punctuation-insensitive.
+/// Word overlap of `spoken` against `candidate` (a title or first lyric line),
+/// divided by the candidate's significant word count. Ignores case,
+/// punctuation and stopwords.
 ///
-/// - Empty candidate after filtering → 0.0.
-/// - overlap = (candidate words present in spoken set) / candidate-word-count.
+/// - A candidate with no significant words gives 0.0.
+/// - overlap = (candidate words present in spoken set) / candidate word count.
 pub(crate) fn title_overlap(spoken: &str, candidate: &str) -> f64 {
     let spoken_tokens = tokenize(spoken);
     let cand_tokens = tokenize(candidate);
 
-    // Significant words only (filter stopwords).
     let cand_sig: Vec<&str> = cand_tokens
         .iter()
         .map(String::as_str)
@@ -111,10 +109,8 @@ pub(crate) fn title_overlap(spoken: &str, candidate: &str) -> f64 {
         return 0.0;
     }
 
-    // Build spoken set (all tokens, not just significant — spoken may supply
-    // filler that covers stopwords the candidate also has; we match on
-    // significant words only so including spoken stopwords in the lookup set
-    // is harmless and avoids an asymmetry bug).
+    // The spoken set keeps every token, stopwords included. Only the candidate's
+    // significant words are counted, so extra stopwords here are harmless.
     let spoken_set: std::collections::HashSet<&str> =
         spoken_tokens.iter().map(String::as_str).collect();
 
@@ -131,19 +127,20 @@ pub(crate) fn title_overlap(spoken: &str, candidate: &str) -> f64 {
     result
 }
 
-/// Normalized equality: are the full lowercased alphanumeric token sequences
-/// of `spoken` and `candidate` equal? Stopwords are KEPT so "It Is Well With
-/// My Soul" round-trips correctly.
+/// True when `spoken` and `candidate` have the same lowercase alphanumeric
+/// tokens in the same order. Stopwords count here, so "It Is Well With My
+/// Soul" matches itself.
 pub(crate) fn normalized_eq(spoken: &str, candidate: &str) -> bool {
     tokenize(spoken) == tokenize(candidate)
 }
 
-// ── cooldown ─────────────────────────────────────────────────────────────────
+// ── Cooldown ─────────────────────────────────────────────────────────────────
 
 const COOLDOWN_GLOBAL_MS: u128 = 2_500;
 const COOLDOWN_SONG_MS: u128 = 30_000;
 
-/// Anti-flood for song auto-queues (the verse `DetectionMerger` is verse-typed).
+/// Stops song auto-queues from flooding. The verse `DetectionMerger` only
+/// handles verses, so songs need their own.
 pub struct SongCooldown {
     last_auto: Option<std::time::Instant>,
     recent: std::collections::VecDeque<(String, i64, std::time::Instant)>,
@@ -157,49 +154,47 @@ impl SongCooldown {
         }
     }
 
-    /// True when an auto-queue is allowed for this song **now**.
+    /// True when an auto-queue is allowed for this song right now. That needs at
+    /// least 2500 ms since the last auto-queue of any song, and no auto-queue of
+    /// this `(slug, id)` in the last 30 s.
     ///
-    /// Conditions (both must hold):
-    /// - ≥ 2500 ms since the last auto-queue for **any** song.
-    /// - This `(slug, id)` not auto-queued within the last 30 s.
-    ///
-    /// Does NOT record — call [`Self::note`] after actually emitting.
+    /// This doesn't record anything. Call [`Self::note`] after you emit.
     pub fn allow_auto(&mut self, slug: &str, id: i64) -> bool {
         self.allow_auto_at(std::time::Instant::now(), slug, id)
     }
 
-    /// Clock-injectable version used by tests (avoids `thread::sleep`).
+    /// Version with an injected clock, so tests don't need `thread::sleep`.
     pub(crate) fn allow_auto_at(
         &mut self,
         now: std::time::Instant,
         slug: &str,
         id: i64,
     ) -> bool {
-        // Prune expired per-song entries.
+        // Forget per-song entries older than the 30 s window.
         self.recent
             .retain(|(_, _, t)| now.duration_since(*t).as_millis() < COOLDOWN_SONG_MS);
 
-        // Global gate: must be ≥ 2500 ms since the last any-song auto-queue.
+        // Global gate: at least 2500 ms since any song was auto-queued.
         if let Some(last) = self.last_auto {
             if now.duration_since(last).as_millis() < COOLDOWN_GLOBAL_MS {
                 return false;
             }
         }
 
-        // Per-song gate: same (slug, id) not within the 30 s window.
+        // Per-song gate: this (slug, id) wasn't auto-queued in the last 30 s.
         !self
             .recent
             .iter()
             .any(|(s, i, _)| s.as_str() == slug && *i == id)
     }
 
-    /// Record an auto-queue that was actually emitted.
+    /// Record an auto-queue that was emitted.
     pub fn note(&mut self, slug: &str, id: i64) {
         let now = std::time::Instant::now();
         self.note_at(now, slug, id);
     }
 
-    /// Clock-injectable note used by tests.
+    /// [`Self::note`] with an injected clock, for tests.
     pub(crate) fn note_at(&mut self, now: std::time::Instant, slug: &str, id: i64) {
         self.last_auto = Some(now);
         self.recent.push_back((slug.to_string(), id, now));
@@ -212,10 +207,10 @@ impl Default for SongCooldown {
     }
 }
 
-// ── resolver ─────────────────────────────────────────────────────────────────
+// ── Resolver ─────────────────────────────────────────────────────────────────
 
-/// Resolve spotted queries against the hymnal DB. Suggestions are always
-/// returned; `auto_queued` is set per the confidence bands + cooldown.
+/// Resolve spotted queries against the hymnal DB. Every match comes back as a
+/// suggestion, and `auto_queued` follows the confidence bands and cooldown.
 pub fn resolve_queries(
     db: &hark_bible::BibleDb,
     number_hymnal: &str,
@@ -253,7 +248,7 @@ pub fn resolve_queries(
                 let text = &cand.text;
                 let cued = cand.cued;
 
-                // FTS search — limit 5, no hymnal scope.
+                // FTS search, at most 5 hits, across all hymnals.
                 let Ok(hits) = db.search_songs(text, None, 5) else {
                     continue;
                 };
@@ -261,21 +256,21 @@ pub fn resolve_queries(
                     continue;
                 }
 
-                // Fetch first lines for all hits in one batch call.
+                // Fetch first lines for all hits in one call.
                 let pairs: Vec<(String, i64)> = hits
                     .iter()
                     .map(|s| (s.hymnal_slug.clone(), s.id))
                     .collect();
                 let first_lines = db.first_lines(&pairs).unwrap_or_default();
-                // Key by the full (hymnal_slug, song_id) pair: ids collide
-                // across the bundled and user DBs, so a bare-id map could score
-                // one hymnal's song against another hymnal's first line.
+                // Key by (hymnal_slug, song_id). Ids collide between the bundled and user
+                // DBs, so a map keyed by id alone could score one hymnal's song against
+                // another hymnal's first line.
                 let first_line_map: std::collections::HashMap<(&str, i64), &str> = first_lines
                     .iter()
                     .map(|((slug, id), line)| ((slug.as_str(), *id), line.as_str()))
                     .collect();
 
-                // Score each hit; take the best.
+                // Score each hit and keep the best.
                 let best = hits.iter().filter_map(|song| {
                     let first = first_line_map
                         .get(&(song.hymnal_slug.as_str(), song.id))
@@ -314,7 +309,7 @@ pub fn resolve_queries(
         }
     }
 
-    // Dedup by (slug, id): keep the entry with higher confidence.
+    // Dedup by (slug, id), keeping the higher confidence.
     let mut seen: std::collections::HashMap<(String, i64), usize> = std::collections::HashMap::new();
     let mut deduped: Vec<SongDetectionResult> = Vec::new();
     for result in raw {
@@ -345,7 +340,7 @@ pub fn set_number_hymnal(
     Ok(())
 }
 
-// ── tests ────────────────────────────────────────────────────────────────────
+// ── Tests ────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
@@ -355,9 +350,8 @@ mod tests {
 
     #[test]
     fn overlap_perfect_match_is_one() {
-        // "amazing grace" spoken, "Amazing Grace" candidate.
-        // Significant words: ["amazing", "grace"] (neither is a stopword).
-        // Both are in the spoken set → 2/2 = 1.0.
+        // Spoken "amazing grace", candidate "Amazing Grace". Neither word is a
+        // stopword and both are in the spoken set, so 2/2 = 1.0.
         let ov = title_overlap("amazing grace", "Amazing Grace");
         assert!(
             (ov - 1.0).abs() < f64::EPSILON,
@@ -367,10 +361,8 @@ mod tests {
 
     #[test]
     fn overlap_partial_match_is_half() {
-        // spoken = "grace", candidate = "Amazing Grace".
-        // Significant words in candidate: ["amazing", "grace"] (2 words).
-        // Spoken set contains: ["grace"].
-        // Hits: "grace" present → 1. overlap = 1/2 = 0.5.
+        // Spoken "grace", candidate "Amazing Grace". The candidate has 2
+        // significant words and only "grace" was spoken, so 1/2 = 0.5.
         let ov = title_overlap("grace", "Amazing Grace");
         assert!(
             (ov - 0.5).abs() < f64::EPSILON,
@@ -380,18 +372,16 @@ mod tests {
 
     #[test]
     fn overlap_high_for_partial_spoken() {
-        // "sing how great thou art with me" spoken,
-        // candidate "How Great Thou Art".
-        // Significant words in candidate: ["how", "great", "thou", "art"] —
-        // none of ["how","great","thou","art"] is in STOPWORDS.
-        // Spoken set includes "how", "great", "thou", "art" → 4/4 = 1.0 ≥ 0.75.
+        // Spoken "sing how great thou art with me", candidate "How Great Thou
+        // Art". None of "how", "great", "thou", "art" is a stopword, and all four
+        // were spoken, so 4/4 = 1.0, above 0.75.
         let ov = title_overlap("sing how great thou art with me", "How Great Thou Art");
         assert!(ov >= 0.75, "expected ≥ 0.75, got {ov}");
     }
 
     #[test]
     fn overlap_empty_candidate_after_stopword_filter_is_zero() {
-        // Candidate "it is" → tokens ["it","is"]; both are stopwords → sig empty → 0.0.
+        // Candidate "it is" is all stopwords, so no significant words and 0.0.
         let ov = title_overlap("it is well", "it is");
         assert!((ov - 0.0).abs() < f64::EPSILON, "expected 0.0, got {ov}");
     }
@@ -422,7 +412,7 @@ mod tests {
 
     #[test]
     fn normalized_eq_punctuation_stripped() {
-        // Punctuation between words is stripped; apostrophes are kept.
+        // Punctuation between words is stripped. Apostrophes stay.
         assert!(normalized_eq("amazing, grace!", "Amazing Grace"));
         assert!(normalized_eq("it's", "it's"));
     }
@@ -484,7 +474,7 @@ mod tests {
 
     // ── SongCooldown ─────────────────────────────────────────────────────────
 
-    /// A fake clock that starts at an arbitrary epoch and advances by explicit offsets.
+    /// A fake clock that starts at an arbitrary instant and moves by set offsets.
     struct FakeClock {
         base: std::time::Instant,
     }
@@ -496,7 +486,7 @@ mod tests {
             }
         }
 
-        /// Instant that is `ms` milliseconds after the base.
+        /// The instant `ms` milliseconds after the base.
         fn at(&self, ms: u64) -> std::time::Instant {
             self.base + std::time::Duration::from_millis(ms)
         }
@@ -517,7 +507,7 @@ mod tests {
         let mut cd = SongCooldown::new();
         let clock = FakeClock::new();
         cd.note_at(clock.at(0), "sda", 1);
-        // 1 ms later — same song, within 30 s window AND within global 2500 ms.
+        // 1 ms later, same song. Blocked by both the 30 s and 2500 ms windows.
         assert!(
             !cd.allow_auto_at(clock.at(1), "sda", 1),
             "same song within 30 s must be denied"
@@ -529,7 +519,7 @@ mod tests {
         let mut cd = SongCooldown::new();
         let clock = FakeClock::new();
         cd.note_at(clock.at(0), "sda", 1);
-        // 500 ms later — different song, but global 2500 ms has not passed.
+        // 500 ms later, different song. The global 2500 ms hasn't passed.
         assert!(
             !cd.allow_auto_at(clock.at(500), "sda", 2),
             "any song within global 2500 ms window must be denied"
@@ -541,7 +531,7 @@ mod tests {
         let mut cd = SongCooldown::new();
         let clock = FakeClock::new();
         cd.note_at(clock.at(0), "sda", 1);
-        // 2600 ms later — past the global 2500 ms gate; different song.
+        // 2600 ms later, different song. Past the global 2500 ms gate.
         assert!(
             cd.allow_auto_at(clock.at(2_600), "sda", 2),
             "different song after global window must be allowed"
@@ -553,7 +543,7 @@ mod tests {
         let mut cd = SongCooldown::new();
         let clock = FakeClock::new();
         cd.note_at(clock.at(0), "sda", 1);
-        // 31 s later — both global and per-song windows expired.
+        // 31 s later. Both the global and per-song windows have expired.
         assert!(
             cd.allow_auto_at(clock.at(31_000), "sda", 1),
             "same song after 30 s must be allowed again"
@@ -565,7 +555,7 @@ mod tests {
         let mut cd = SongCooldown::new();
         let clock = FakeClock::new();
         cd.note_at(clock.at(0), "sda", 1);
-        // 3 s later — past global 2500 ms gate, but same song within 30 s.
+        // 3 s later. Past the global gate, but the same song is inside 30 s.
         assert!(
             !cd.allow_auto_at(clock.at(3_000), "sda", 1),
             "same song within 30 s must still be denied even after global window clears"
@@ -577,10 +567,10 @@ mod tests {
         let mut cd = SongCooldown::new();
         let clock = FakeClock::new();
         cd.note_at(clock.at(0), "sda", 1);
-        // 31 s later — entry pruned; allow_auto_at must return true.
+        // 31 s later. The entry is pruned, so allow_auto_at returns true.
         let allowed = cd.allow_auto_at(clock.at(31_000), "sda", 1);
         assert!(allowed, "expired entry must be pruned and song re-allowed");
-        // The deque should now be empty after pruning (no new note since).
+        // No new note since, so pruning leaves the deque empty.
         assert!(
             cd.recent.is_empty(),
             "pruned entries must be removed from the deque"
@@ -626,21 +616,19 @@ mod tests {
             assert!(results.is_empty(), "unknown hymn number must produce no results");
         }
 
-        /// RED-before-fix: when two hymnals own a song with the SAME id and a
-        /// title query returns both, each candidate must be scored against ITS
-        /// OWN first line — not whichever line last won a bare-id map slot.
+        /// Two hymnals own a song with the same id and a title query returns both.
+        /// Each candidate must be scored against its own first line.
         ///
-        /// Spoken text exactly equals the BUNDLED song's first line, so the
-        /// exact-first-line band (≥ 0.70) must resolve `sda` id=1 as the top
-        /// hit. With the pre-fix `HashMap<i64, &str>`, the userdb song's first
-        /// line could overwrite id=1 in the map, stripping the bundled hit of
-        /// its exact match (and/or handing the exact score to the wrong
-        /// hymnal).
+        /// The spoken text equals the bundled song's first line, so `sda` id=1 must
+        /// be the top hit in the exact first-line band (>= 0.70). A
+        /// `HashMap<i64, &str>` keyed by id alone let the user DB's first line
+        /// overwrite id=1, which cost the bundled song its exact match or gave the
+        /// exact score to the wrong hymnal.
         #[test]
         fn title_hit_scores_against_its_own_hymnal_first_line() {
             let (db, _b, _u) = hark_bible::testing::colliding_first_line_fixture();
 
-            // Sanity: the FTS query returns BOTH colliding-id songs.
+            // Sanity check that the FTS query returns both songs with the shared id.
             let hits = db.search_songs("praise the eternal shepherd king", None, 5).unwrap();
             assert!(
                 hits.iter().any(|s| s.hymnal_slug == "sda" && s.id == 1)
@@ -658,7 +646,7 @@ mod tests {
             let mut cd = SongCooldown::new();
             let results = resolve_queries(&db, "sda", &queries, &mut cd);
 
-            // The bundled song (sda id=1) exact-matches its OWN first line, so it
+            // The bundled song (sda id=1) exactly matches its own first line, so it
             // must be the top result with at least exact-band confidence.
             let top = results
                 .iter()

@@ -19,7 +19,8 @@ pub trait SttProvider: Send + Sync {
     /// Start the provider, consuming raw 16 kHz mono i16 audio from `audio_rx`
     /// and emitting [`TranscriptEvent`]s to `event_tx`.
     ///
-    /// Runs until cancelled, audio source disconnects, or an unrecoverable error.
+    /// Runs until it is cancelled, the audio source disconnects or an
+    /// unrecoverable error occurs.
     async fn start(
         &self,
         audio_rx: Receiver<Vec<i16>>,

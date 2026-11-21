@@ -28,7 +28,7 @@ type MediaSort = "name" | "newest" | "type"
 const VIEW_STORAGE_KEY = "hark.mediaView"
 const SORT_STORAGE_KEY = "hark.mediaSort"
 
-// Grid column counts per icon-grid view; "tiles"/"list" use a row layout.
+// Grid columns for each icon view. "tiles" and "list" render as rows.
 const GRID_COLS: Record<"large" | "medium" | "small" | "tiles", string> = {
   large: "grid-cols-1 sm:grid-cols-2",
   medium: "grid-cols-2 sm:grid-cols-3",
@@ -51,10 +51,9 @@ const FILTERS: { value: MediaFilter; label: string }[] = [
 ]
 
 /**
- * Media library tab. Import images/videos, then click a tile to stage it into
- * Preview (Take to go live), double-click to take it live, or add it to the
- * schedule. The view switcher (large/medium/small/tiles/list) changes how items
- * are laid out and is remembered across sessions.
+ * Media library tab. Import images and videos. Click a tile to stage it in
+ * Preview, double-click to take it live, or add it to the schedule. The app
+ * remembers the chosen view across sessions.
  */
 export function MediaTab() {
   const { items, importFiles, importDroppedFiles, present, remove } = useMedia()
@@ -78,9 +77,9 @@ export function MediaTab() {
     localStorage.setItem(SORT_STORAGE_KEY, sort)
   }, [sort])
 
-  // Accept image/video files dragged in from the OS file explorer. Native HTML5
-  // drop is used (Tauri's own drag-drop interception is disabled on this window),
-  // so we read the File bytes and hand them to the backend.
+  // Accept images and videos dragged in from the OS file manager. Tauri's
+  // drag-drop handling is off for this window, so we take the native HTML5 drop,
+  // read the file bytes and pass them to the backend.
   const onDragOver = (e: React.DragEvent) => {
     if (!e.dataTransfer.types.includes("Files")) return
     e.preventDefault()
@@ -175,7 +174,6 @@ export function MediaTab() {
             <option value="name">Name</option>
             <option value="type">Type</option>
           </select>
-          {/* View switcher */}
           <div className="flex items-center gap-0.5 rounded-md border border-border p-0.5">
             {VIEWS.map(({ value, label, Icon }) => (
               <button
@@ -209,7 +207,7 @@ export function MediaTab() {
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
           <ImageIcon className="size-6 text-muted-foreground/50" />
           <p className="text-xs text-muted-foreground">
-            No media yet — import images or videos to present them live.
+            No media yet. Import images or videos to show them live.
           </p>
         </div>
       ) : shown.length === 0 ? (
@@ -264,9 +262,9 @@ interface ItemProps {
 }
 
 /**
- * The item name, switching to an inline text field while `editing`. Commits on
- * Enter/blur, cancels on Escape. The parent owns `editing` (toggled from the
- * rename action button) and closes it via `onDone`.
+ * The item name. While `editing` it becomes a text field that commits on Enter
+ * or blur and cancels on Escape. The parent's rename button sets `editing`, and
+ * `onDone` clears it.
  */
 function NameField({
   name,
@@ -317,7 +315,7 @@ function NameField({
   )
 }
 
-/** dataTransfer payload so a tile can be dragged onto the schedule. */
+/** Sets the dataTransfer payload so a tile can be dropped on the schedule. */
 function mediaDragStart(media: MediaItem) {
   return (e: React.DragEvent) => {
     e.dataTransfer.setData(
@@ -328,7 +326,7 @@ function mediaDragStart(media: MediaItem) {
   }
 }
 
-/** Thumbnail (image frame or muted video) with a film badge for video. */
+/** Image or muted video thumbnail. Videos get a film badge. */
 function MediaThumb({
   media,
   missing,
@@ -367,7 +365,7 @@ function MediaThumb({
           muted
           playsInline
           preload="metadata"
-          // Seek slightly past 0 so a real frame paints as the poster.
+          // Seek just past 0 so a real frame shows as the poster.
           onLoadedMetadata={(e) => {
             try {
               e.currentTarget.currentTime = 0.1
@@ -441,7 +439,7 @@ function ActionButtons({
   )
 }
 
-/** Icon-grid tile (large/medium/small). `dense` hides the name for small icons. */
+/** Tile for the large, medium and small icon views. `dense` hides the name for small icons. */
 function MediaTile({
   media,
   isLive,
@@ -502,7 +500,7 @@ function MediaTile({
   )
 }
 
-/** Row layout for list (small thumb) and tiles (larger thumb beside the name). */
+/** Row for the list and tiles views. Tiles use a larger thumbnail beside the name. */
 function MediaRow({
   media,
   isLive,

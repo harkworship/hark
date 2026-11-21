@@ -9,9 +9,9 @@ export const NDI_OUTPUT_IDS: Record<NdiOutputId, string> = {
 }
 
 /**
- * Fired (cross-window) whenever an NDI session starts/stops, so the capturing
- * windows re-check `get_ndi_status` and start/stop their capture loop. The Rust
- * `NdiRuntime` is the source of truth, so the event carries no payload.
+ * Sent to every window when an NDI session starts or stops, so the capturing
+ * windows re-check `get_ndi_status` and start or stop their capture loop. The
+ * Rust `NdiRuntime` owns the state, so the event carries no payload.
  */
 export const NDI_CONFIG_EVENT = "ndi-config-changed"
 

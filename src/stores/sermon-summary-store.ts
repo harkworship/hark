@@ -17,8 +17,8 @@ interface SermonSummaryState {
   wordCountAtLastRun: number
   errorMessage: string | null
   /**
-   * Stable deck id for "Present" — generated once per app session so
-   * re-presenting updates the SAME schedule item instead of duplicating.
+   * Stable deck id for "Present". Generated once per app session, so
+   * re-presenting updates the same schedule item instead of adding another.
    */
   presentationId: string
 
@@ -61,18 +61,15 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set) => ({
     })),
 }))
 
-/* -------------------------------------------------------------------------- */
-/*  Pure rolling-refresh gate                                                  */
-/* -------------------------------------------------------------------------- */
 
 export const REFRESH_MIN_NEW_WORDS = 150
 export const REFRESH_MIN_INTERVAL_MS = 60_000
 
 /**
- * Should the rolling loop call the summarizer now? Pure so the cadence rules
- * are unit-testable: one in-flight call max (status gate), enough new
- * material, and not too soon after the last run (first run skips the clock —
- * the word gate alone decides).
+ * Should the rolling loop call the summarizer now? It is pure so the cadence
+ * rules can be unit tested. At most one call is in flight, there must be enough
+ * new material, and enough time must have passed since the last run. The first
+ * run skips the clock and only the word count decides.
  */
 export function shouldRefresh(
   s: Pick<SermonSummaryState, "status" | "lastUpdatedAt" | "wordCountAtLastRun">,

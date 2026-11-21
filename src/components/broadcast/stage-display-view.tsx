@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
+import { hideSelf } from "@/lib/screens"
 import type { BroadcastTheme, CountdownState, VerseRenderData } from "@/types/broadcast"
 import type { MediaItem, Slide, TextElement } from "@/types"
 import { wrapText } from "@/lib/verse-renderer"
@@ -58,13 +59,13 @@ const clockText = (now: number) =>
   new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
 
 /**
- * Stage display (confidence monitor): the current content BIG, the next slide
- * preview, a live clock, and an operator message. Loads as `?view=stage` in its
- * own pre-declared window; pulls current state from the Rust backend
- * (`get_live_output` + `get_stage_data`), then follows the change events.
+ * Stage display, the confidence monitor. Shows the current content large, the
+ * next slide, a clock and an operator message. Loads from `stage.html` in its
+ * own pre-declared window, pulls state with `get_live_output` and
+ * `get_stage_data`, then follows the change events.
  *
- * A hidden canvas mirrors the same text so the existing NDI capturer can stream
- * it as the "stage" NDI source (the DOM itself isn't capturable).
+ * The NDI capturer can't read the DOM, so a hidden canvas draws the same text
+ * for the "stage" NDI source.
  */
 export function StageDisplayView() {
   const [payload, setPayload] = useState<LivePayload | null>(null)
@@ -74,7 +75,7 @@ export function StageDisplayView() {
   const stageDataRef = useRef<StageData | null>(null)
   const ndiCanvasRef = useRef<HTMLCanvasElement>(null)
 
-  // ── Hidden 1920×1080 canvas mirror for the stage NDI source. ──
+  // Draws the hidden 1920×1080 canvas for the stage NDI source.
   const drawStage = useCallback(() => {
     const canvas = ndiCanvasRef.current
     if (!canvas) return
@@ -91,14 +92,14 @@ export function StageDisplayView() {
     ctx.fillStyle = "#000"
     ctx.fillRect(0, 0, W, H)
 
-    // Clock — top right.
+    // Clock, top right.
     ctx.fillStyle = "#fff"
     ctx.font = "700 104px system-ui, sans-serif"
     ctx.textAlign = "right"
     ctx.textBaseline = "top"
     ctx.fillText(clockText(t), W - 80, 56)
 
-    // Current label — top left.
+    // Current label, top left.
     ctx.textAlign = "left"
     ctx.fillStyle = "rgba(255,255,255,0.55)"
     ctx.font = "600 44px system-ui, sans-serif"
@@ -114,7 +115,6 @@ export function StageDisplayView() {
       y += 152
     }
 
-    // Current text, wrapped.
     ctx.fillStyle = "#fff"
     const size = current.text.length > 200 ? 64 : 88
     ctx.font = `600 ${size}px system-ui, sans-serif`
@@ -123,7 +123,7 @@ export function StageDisplayView() {
       y += Math.round(size * 1.22)
     }
 
-    // Next — bottom block.
+    // Next item, along the bottom.
     const nextY = H - 250
     ctx.strokeStyle = "rgba(255,255,255,0.2)"
     ctx.lineWidth = 2
@@ -134,7 +134,7 @@ export function StageDisplayView() {
     ctx.fillStyle = "rgba(255,255,255,0.45)"
     ctx.font = "600 36px system-ui, sans-serif"
     ctx.fillText(
-      (data?.next ? `Next — ${data.next.label}` : "Next — end of plan").toUpperCase(),
+      (data?.next ? `Next: ${data.next.label}` : "End of plan").toUpperCase(),
       80,
       nextY + 26,
     )
@@ -149,7 +149,7 @@ export function StageDisplayView() {
     }
   }, [])
 
-  // ── Data feeds: live payload (current) + stage data (next/message). ──
+  // The live payload gives the current item. Stage data gives the next item and message.
   useEffect(() => {
     void invoke<LivePayload | null>("get_live_output")
       .then((p) => {
@@ -177,9 +177,9 @@ export function StageDisplayView() {
       drawStage()
     })
 
-    // Esc hides the stage display (handy when it covers the operator's screen).
+    // Esc hides the stage display, for when it covers the operator's screen.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") void invoke("hide_stage_display").catch(() => {})
+      if (e.key === "Escape") hideSelf("stage")
     }
     window.addEventListener("keydown", onKey)
 
@@ -190,7 +190,7 @@ export function StageDisplayView() {
     }
   }, [drawStage])
 
-  // Clock tick — refresh the DOM clock and the NDI mirror every second.
+  // Refresh the clock and the NDI canvas every second.
   useEffect(() => {
     const t = setInterval(() => {
       setNow(Date.now())
@@ -199,7 +199,7 @@ export function StageDisplayView() {
     return () => clearInterval(t)
   }, [drawStage])
 
-  // Stage NDI: capture the hidden canvas while the "stage" session is live.
+  // Capture the hidden canvas while the "stage" NDI session is live.
   useEffect(() => {
     const capturer = new NdiCanvasCapturer()
     let cancelled = false
@@ -232,7 +232,7 @@ export function StageDisplayView() {
 
   return (
     <div className="fixed inset-0 flex flex-col bg-black p-[4vmin] font-sans text-white">
-      {/* Hidden canvas mirrored to the stage NDI source. */}
+      {/* Hidden canvas for the stage NDI source. */}
       <canvas
         ref={ndiCanvasRef}
         aria-hidden
@@ -273,10 +273,10 @@ export function StageDisplayView() {
 
       <div className="shrink-0 border-t-2 border-white/20 pt-[2vmin]">
         <div className="text-[2.5vmin] font-semibold uppercase tracking-widest text-white/40">
-          {next ? `Next — ${next.label}` : "Next — end of plan"}
+          {next ? `Next: ${next.label}` : "End of plan"}
         </div>
         <p className="mt-[1vmin] overflow-hidden text-[4vmin] leading-snug text-white/70">
-          {next?.text || "—"}
+          {next?.text}
         </p>
       </div>
     </div>

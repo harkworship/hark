@@ -1,24 +1,23 @@
-//! Labeled-corpus integration test for the [`SongSpotter`] (hymn numbers and
-//! cued song titles).
+//! Runs the labeled song corpus through [`SongSpotter`], covering hymn
+//! numbers and cued song titles. It works the same way as `corpus.rs`.
 //!
-//! Mirrors the verse `corpus.rs` runner exactly: each case is a stream of
-//! transcript fragments (matching real STT delivery) replayed through a fresh
-//! [`SongSpotter`], with the exact emissions it must produce. Two hard gates:
-//! - a negative case that emits anything fails the build (zero false positives —
-//!   false positives reach a congregation's screen)
-//! - a positive case that misses or mislabels its query fails the build
+//! Each case is a list of transcript fragments, split the way STT delivers
+//! them, plus the exact emissions expected. The test fails if a negative
+//! case emits anything at all, because a false positive ends up on the
+//! congregation's screen. It also fails if a positive case misses or
+//! mislabels its query.
 //!
-//! Run with `-- --nocapture` to see the per-category results table.
+//! Run with `-- --nocapture` to print results per category.
 //!
-//! JSON schema per case: `name`, `category` ("positive/..." or "negative/..."),
-//! `fragments` (the transcript stream, one string per STT fragment), and
-//! `expect` — a list of `{ "after_fragment": <0-based fragment index that
-//! produces the emission>, "query": "hymn-number:250" | "title:How Great Thou
-//! Art" }`. Negative cases use `"expect": []`.
+//! Each case in the JSON has `name`, a `category` starting with `positive/`
+//! or `negative/`, `fragments` with one string per STT fragment, and
+//! `expect`. `expect` is a list of `{ "after_fragment": N, "query": Q }`
+//! where N is the 0-based index of the fragment that should emit. Negative
+//! cases use `"expect": []`.
 //!
-//! Query string encoding (see [`format_query`]):
-//! - `SongQuery::HymnNumber { number, .. }` → `"hymn-number:{number}"`
-//! - `SongQuery::Title(t)` → `"title:{t.text}"`
+//! [`format_query`] writes Q as `"hymn-number:250"` for
+//! `SongQuery::HymnNumber` and `"title:How Great Thou Art"` for
+//! `SongQuery::Title`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -52,7 +51,7 @@ fn format_query(q: &SongQuery) -> String {
     }
 }
 
-/// Replay a case through a fresh spotter; collect (`fragment_index`, query).
+/// Feeds a case to a new spotter. Returns `(fragment_index, query)` pairs.
 fn run_case(case: &Case) -> Vec<(usize, String)> {
     let mut spotter = SongSpotter::new();
     let mut emissions = Vec::new();

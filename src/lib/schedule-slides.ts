@@ -8,8 +8,8 @@ import { verseReflowConfig, makeVerseMeasurer } from "@/lib/measure-canvas"
 import { formatPassageReference } from "@/lib/reference-parser"
 
 /**
- * Expand a schedule item into its ordered presentable slides. This is the only
- * place that knows how each item kind maps to slides:
+ * Expand a schedule item into its ordered slides. This is the only place that
+ * knows how each item kind maps to slides:
  *   - scripture → one slide (the verse)
  *   - song      → one slide per section (Verse 1, Chorus, …)
  *   - media     → one slide (image/video; empty text layer + media)
@@ -21,7 +21,7 @@ export function slidesForItem(item: ScheduleItem, scriptureTheme?: BroadcastThem
     const tr = currentTranslationAbbrev()
     const withTr = (ref: string) => (tr ? `${ref} (${tr})` : ref)
 
-    // No theme context (or empty passage) → one slide for the whole passage.
+    // With no theme context or an empty passage, the whole passage is one slide.
     if (!scriptureTheme || item.verses.length === 0) {
       return [
         {
@@ -35,7 +35,7 @@ export function slidesForItem(item: ScheduleItem, scriptureTheme?: BroadcastThem
       ]
     }
 
-    // Paginate the passage against the scripture theme: fill, break on verse.
+    // Paginate the passage against the scripture theme, breaking on verses.
     const cfg = verseReflowConfig(scriptureTheme)
     const measure = makeVerseMeasurer(scriptureTheme, cfg.boxWidth)
     const pages = paginatePassage(item.verses, cfg, measure)
@@ -69,8 +69,8 @@ export function slidesForItem(item: ScheduleItem, scriptureTheme?: BroadcastThem
       id: `${item.id}:${idx}`,
       label: `Slide ${idx + 1}`,
       render: { reference: item.title, segments: [] },
-      // Fold the master's transition in as the slide's fallback so the live
-      // output animates presentation slides per their (slide-or-master) spec.
+      // Use the master's transition as the slide's fallback, so the live output
+      // animates each slide with its own spec or the master's.
       slide: {
         ...flattenForDisplay(slide, item.master),
         transition: slide.transition ?? item.master.transition,
@@ -85,8 +85,8 @@ export function slidesForItem(item: ScheduleItem, scriptureTheme?: BroadcastThem
     collection: "",
     hymnalSlug: item.hymnalSlug ?? "sda",
   }
-  // Mode + pairing come from the item SNAPSHOT (captured at add/cue), so the
-  // bilingual output is deletion-safe — no live sibling fetch here.
+  // Mode and pairing come from the item snapshot taken at add or cue time.
+  // Nothing fetches the sibling here, so deleting it can't break the output.
   const mode = item.displayMode ?? "primary"
   return item.sections.map((section, idx) => ({
     id: `${item.id}:${idx}`,

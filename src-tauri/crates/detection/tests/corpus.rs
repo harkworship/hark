@@ -1,17 +1,17 @@
-//! Labeled-corpus integration test for the direct detection path.
+//! Runs the labeled corpus through the direct detector.
 //!
-//! Cases are streams of transcript fragments (matching real STT delivery)
-//! with the exact emissions they must produce. Two hard gates:
-//! - a negative case that emits anything fails the build (zero false positives)
-//! - a positive case that misses or mislabels its reference fails the build
+//! Each case is a list of transcript fragments, split the way STT delivers
+//! them, plus the exact emissions expected. The test fails if a negative
+//! case emits anything at all, or if a positive case misses or mislabels
+//! its reference.
 //!
-//! Run with `-- --nocapture` to see the per-category results table.
+//! Run with `-- --nocapture` to print results per category.
 //!
-//! JSON schema per case: `name`, `category` ("positive/..." or "negative/..."),
-//! `fragments` (the transcript stream, one string per STT fragment), and
-//! `expect` — a list of `{ "after_fragment": <0-based fragment index that
-//! produces the emission>, "ref": "Book C:V" or "Book C:V-V" }`. Negative
-//! cases use `"expect": []`.
+//! Each case in the JSON has `name`, a `category` starting with `positive/`
+//! or `negative/`, `fragments` with one string per STT fragment, and
+//! `expect`. `expect` is a list of `{ "after_fragment": N, "ref": "Book C:V" }`
+//! where N is the 0-based index of the fragment that should emit, and a range
+//! is written `Book C:V-V`. Negative cases use `"expect": []`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -47,11 +47,12 @@ fn format_ref(d: &Detection) -> String {
     }
 }
 
-/// Replay a case through a fresh detector+merger; collect (`fragment_index`, ref).
+/// Feeds a case to a new detector and merger. Returns `(fragment_index, ref)`
+/// pairs.
 fn run_case(case: &Case) -> Vec<(usize, String)> {
     let mut detector = DirectDetector::new();
-    // Cooldown only affects `auto_queued`; emission presence is unaffected.
-    // A shared merger across fragments within one case is intentional.
+    // One merger per case on purpose. Its cooldown only changes
+    // `auto_queued`, never whether something is emitted.
     let mut merger = DetectionMerger::new();
     let mut emissions = Vec::new();
     for (i, fragment) in case.fragments.iter().enumerate() {

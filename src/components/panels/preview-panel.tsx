@@ -6,9 +6,9 @@ import { useBroadcastStore, scheduleActions } from "@/stores"
 import { pickThemeForKind } from "@/stores/broadcast-store"
 
 /**
- * Preview — what the operator is lining up. Selecting any content (verse,
- * hymn stanza, schedule item, detection) stages it here. Nothing reaches the
- * live output until Take (header button or Spacebar) copies Preview → Program.
+ * Preview shows what the operator is lining up. Selecting a verse, stanza,
+ * schedule item or detection stages it here. Nothing reaches the live output
+ * until Take copies Preview to Program, from the header button or Spacebar.
  * The Spacebar binding lives in the global `useScheduleKeys` hook.
  */
 export function PreviewPanel() {

@@ -24,7 +24,7 @@ const DEFAULT_AUDIENCE: NdiOutputConfig = {
   sourceName: "Hark (Audience)",
   resolution: "r720p",
   frameRate: "fps30",
-  // Audience graphics are a key/fill source — straight alpha by default.
+  // Audience graphics are a key/fill source, so straight alpha by default.
   alphaMode: "straightAlpha",
 }
 
@@ -44,8 +44,8 @@ export const useNdiStore = create<NdiState>((set) => ({
     set((s) => ({ [id]: { ...s[id], ...patch } }) as Partial<NdiState>),
 }))
 
-// ── Persistence (ndi.json) — only the profile (name/res/fps/alpha) survives a
-// restart; `enabled` always starts false so the app never auto-broadcasts on boot.
+// Only the profile (name, resolution, fps, alpha) persists to ndi.json.
+// `enabled` always starts false so the app never broadcasts on boot.
 
 type NdiProfile = Pick<NdiOutputConfig, "sourceName" | "resolution" | "frameRate" | "alphaMode">
 

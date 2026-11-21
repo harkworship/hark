@@ -54,7 +54,7 @@ describe("migrateScheduleItems", () => {
   })
 })
 
-describe("migrateScheduleItems — hymnal back-fill", () => {
+describe("migrateScheduleItems hymnal back-fill", () => {
   it("back-fills hymnalSlug with 'sda' on a legacy song item that lacks the field", () => {
     const legacy = {
       id: "s1",
@@ -105,14 +105,14 @@ describe("migrateScheduleItems — hymnal back-fill", () => {
       sections: [],
     }
     const [out] = migrateScheduleItems([modern])
-    // Existing sda item passes through unchanged (same reference — no re-wrap needed)
+    // An existing sda item passes through as the same reference
     expect((out as SongScheduleItem).hymnalSlug).toBe("sda")
   })
 
   it("leaves a song item without the bilingual fields untouched (no migration branch for them)", () => {
     // A modern monolingual song item: has hymnalSlug, lacks displayMode/
     // pairedSections/pairedLabel. Those fields are optional (absent ⇒ "primary"),
-    // so migration must not add or alter them — the item passes through as-is.
+    // so migration must not add or alter them. The item passes through as-is.
     const monolingual = {
       id: "s4",
       kind: "song",
@@ -126,7 +126,7 @@ describe("migrateScheduleItems — hymnal back-fill", () => {
       sections: [{ position: 0, label: "Verse 1", kind: "verse", text: "x" }],
     }
     const [out] = migrateScheduleItems([monolingual]) as SongScheduleItem[]
-    expect(out).toBe(monolingual) // same reference — no re-wrap
+    expect(out).toBe(monolingual) // same reference, no re-wrap
     const rec = out as unknown as Record<string, unknown>
     expect(rec.displayMode).toBeUndefined()
     expect(rec.pairedSections).toBeUndefined()

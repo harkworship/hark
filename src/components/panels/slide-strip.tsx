@@ -9,10 +9,10 @@ import { objectFitOf } from "@/types/media"
 import { cn } from "@/lib/utils"
 
 /**
- * Live controller strip. For a song/presentation it shows the live item's slides
- * (click or ↑/↓ to move the live output to one). For a live image/video it shows
- * media controls — playback, loop/mute, and how it fills the screen — that drive
- * the live output in real time. Independent of Preview: the strip drives Live.
+ * Live controller strip. For a song or presentation it shows the live item's
+ * slides, and clicking one or pressing the arrow keys moves the output there.
+ * For a live image or video it shows media controls instead. It drives the live
+ * output and never touches Preview.
  */
 export function SlideStrip() {
   const liveItem = useScheduleStore((s) => s.liveItem)
@@ -32,7 +32,7 @@ export function SlideStrip() {
     liveRef.current?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" })
   }, [liveSlideIndex, liveItem])
 
-  // A live image/video → show its media controls instead of slide tiles.
+  // A live image or video gets media controls instead of slide tiles.
   if (liveItem?.kind === "media" && programMedia) {
     return (
       <div
@@ -89,7 +89,7 @@ export function SlideStrip() {
     >
       {slides.length === 0 ? (
         <p className="w-full text-center text-xs text-muted-foreground">
-          Nothing live — Take a song, verse, or media item to control it here
+          Nothing is live. Take a song, verse or media item to control it here.
         </p>
       ) : (
         slides.map((slide, idx) => {

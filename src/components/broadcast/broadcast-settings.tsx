@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import { outputs } from "@/engine"
 import { availableMonitors, type Monitor } from "@tauri-apps/api/window"
 import {
   Dialog,
@@ -36,13 +36,8 @@ import { NdiSection } from "@/components/settings/ndi-section"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 /**
- * Broadcast / live-output configuration.
- *
- * Single clean output path: pick a theme + target monitor and open the
- * fullscreen live-output window (the `live-output` config window driven by the
- * Rust source of truth). NDI / alternate outputs were removed here — they were
- * built on the old `broadcast-output.html` window that this flow replaced, and
- * will return wired to the new architecture.
+ * Live output settings. Pick themes and a target monitor, then open the
+ * fullscreen `live-output` window, which the Rust backend drives.
  */
 export function BroadcastSettings({
   open,
@@ -58,15 +53,13 @@ export function BroadcastSettings({
 
   const [monitors, setMonitors] = useState<Monitor[]>([])
   const [refreshing, setRefreshing] = useState(false)
-  // Shared with the Program panel so the chosen monitor + open state stay in sync.
+  // The Program panel shares this, so both agree on the monitor and open state.
   const monitorIndex = useOutputStore((s) => s.monitorIndex)
   const setMonitorIndex = useOutputStore((s) => s.setMonitorIndex)
   const outputOpen = useOutputStore((s) => s.outputOpen)
-  const setOutputOpen = useOutputStore((s) => s.setOutputOpen)
   const stageMonitorIndex = useOutputStore((s) => s.stageMonitorIndex)
   const setStageMonitorIndex = useOutputStore((s) => s.setStageMonitorIndex)
   const stageOpen = useOutputStore((s) => s.stageOpen)
-  const setStageOpen = useOutputStore((s) => s.setStageOpen)
   const stageMessage = useStageStore((s) => s.message)
 
   const fetchMonitors = useCallback(async () => {
@@ -82,45 +75,12 @@ export function BroadcastSettings({
 
   useEffect(() => {
     if (!open) return
-    fetchMonitors()
-    void invoke<boolean>("live_output_is_open")
-      .then(setOutputOpen)
-      .catch(() => {})
-    void invoke<boolean>("stage_display_is_open")
-      .then(setStageOpen)
-      .catch(() => {})
-  }, [open, fetchMonitors, setOutputOpen, setStageOpen])
+    void fetchMonitors()
+    outputs.refresh()
+  }, [open, fetchMonitors])
 
-  const toggleOutput = useCallback(async () => {
-    try {
-      if (outputOpen) {
-        await invoke("hide_live_output")
-        setOutputOpen(false)
-      } else {
-        await invoke("show_live_output", { monitorIndex })
-        // The output pulls current state on load, but push once more so it's
-        // guaranteed in sync the instant it appears.
-        useBroadcastStore.getState().syncProgramToOutput()
-        setOutputOpen(true)
-      }
-    } catch {
-      // command unavailable
-    }
-  }, [outputOpen, monitorIndex, setOutputOpen])
-
-  const toggleStage = useCallback(async () => {
-    try {
-      if (stageOpen) {
-        await invoke("hide_stage_display")
-        setStageOpen(false)
-      } else {
-        await invoke("show_stage_display", { monitorIndex: stageMonitorIndex })
-        setStageOpen(true)
-      }
-    } catch {
-      // command unavailable
-    }
-  }, [stageOpen, stageMonitorIndex, setStageOpen])
+  const toggleOutput = () => void outputs.toggle("live")
+  const toggleStage = () => void outputs.toggle("stage")
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -149,7 +109,7 @@ export function BroadcastSettings({
           </TabsList>
 
           <TabsContent value="themes" className="mt-4 space-y-4">
-          {/* Default themes per content type (live output picks by what's playing) */}
+          {/* One default theme per content type. The live output picks by what's playing. */}
           <div className="space-y-1.5">
             <label className="text-xs text-muted-foreground">Scripture theme</label>
             <Select
@@ -189,7 +149,6 @@ export function BroadcastSettings({
           </TabsContent>
 
           <TabsContent value="motion" className="mt-4 space-y-4">
-          {/* Default transition for content without its own (media, presentations) */}
           <div className="space-y-1.5">
             <label className="text-xs text-muted-foreground">Default transition</label>
             <TransitionFields
@@ -208,7 +167,6 @@ export function BroadcastSettings({
           </TabsContent>
 
           <TabsContent value="output" className="mt-4 space-y-4">
-          {/* Target monitor */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <label className="text-xs text-muted-foreground">
@@ -274,10 +232,10 @@ export function BroadcastSettings({
 
           <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
             Opens a fullscreen window on the selected screen. On a single screen
-            it covers this one — press <kbd>Esc</kbd> on it to return.
+            it covers this one. Press <kbd>Esc</kbd> on it to return.
           </p>
 
-          {/* Stage display (confidence monitor) */}
+          {/* Stage display, the confidence monitor */}
           <div className="space-y-3 border-t border-border pt-4">
             <p className="text-xs font-medium text-foreground">Stage display</p>
             <div className="space-y-1.5">

@@ -10,9 +10,9 @@ interface State {
 }
 
 /**
- * Top-level error boundary. Without it, any render-time exception unmounts the
- * whole tree and leaves a blank white window with the error only in the console.
- * This renders the message + stack on screen so failures are diagnosable.
+ * Top-level error boundary. Without it, a render exception unmounts the whole
+ * tree and leaves a blank white window with the error only in the console.
+ * This shows the message and stack on screen instead.
  */
 export class ErrorBoundary extends Component<Props, State> {
   state: State = { error: null, info: null }
@@ -22,7 +22,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    // Also log so it shows up in the devtools console / any log capture.
+    // Log it too, for the devtools console and any log capture.
     console.error("[hark] Uncaught render error:", error, info.componentStack)
     this.setState({ info })
   }

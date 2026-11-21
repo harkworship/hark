@@ -45,7 +45,7 @@ impl HttpHandle {
         }
     }
 
-    /// Check if the handle still has a shutdown sender (server not yet stopped).
+    /// Whether the handle still holds a shutdown sender, meaning the server hasn't stopped.
     pub fn is_active(&self) -> bool {
         self.shutdown_tx.is_some()
     }
@@ -90,7 +90,8 @@ pub fn new_shared_status() -> SharedStatus {
 /// Start the HTTP API server.
 ///
 /// Binds to `config.host:config.port` and serves the `/api/v1/` endpoints.
-/// Uses `tauri::async_runtime::spawn` compatible futures (runs on the Tauri-managed Tokio runtime).
+/// Run it on the Tokio runtime that Tauri manages, for example with
+/// `tauri::async_runtime::spawn`.
 ///
 /// # Errors
 ///
@@ -266,7 +267,7 @@ mod tests {
         assert!(!result.handle.is_active());
     }
 
-    /// Helper: send a raw HTTP request and return the response as a string.
+    /// Send a raw HTTP request and return the response as a string.
     async fn raw_http_request(port: u16, method: &str, path: &str, body: Option<&str>) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

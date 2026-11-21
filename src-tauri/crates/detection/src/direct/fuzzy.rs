@@ -22,7 +22,7 @@ fn levenshtein(a: &str, b: &str) -> usize {
         return a_len;
     }
 
-    // Use a single-row DP approach for efficiency
+    // Two rolling rows instead of the full DP matrix.
     let mut prev_row: Vec<usize> = (0..=b_len).collect();
     let mut curr_row: Vec<usize> = vec![0; b_len + 1];
 
@@ -40,39 +40,36 @@ fn levenshtein(a: &str, b: &str) -> usize {
     prev_row[b_len]
 }
 
-/// Determine the maximum allowed edit distance for a book name.
-/// Short names (≤4 chars like "Mark", "Ruth", "Joel") only allow 1 edit
-/// to prevent false positives like "Mara" → "Mark".
+/// Maximum edit distance allowed for a book name. Names of 4 chars or fewer
+/// allow only 1 edit, so "Mara" doesn't turn into "Mark".
 fn max_distance_for(name: &str) -> usize {
     if name.len() <= 4 {
-        1  // "Mark", "Ruth", "Joel" — only 1 edit allowed
+        1  // "Mark", "Ruth", "Joel"
     } else if name.len() <= 8 {
         2
     } else {
-        3  // "Philippians", "Deuteronomy" — allow 3 for very long names
+        3  // "Philippians", "Deuteronomy"
     }
 }
 
 /// Find Bible book names in text using fuzzy (Levenshtein) matching.
 ///
-/// `context_book` is the most recently confirmed book (if any). When several
-/// books tie at the minimum distance for one span ("Jon" → Job/John), the
-/// context book wins; with no context the span is dropped — a wrong guess on
-/// a live screen is worse than no suggestion.
+/// `context_book` is the most recently confirmed book, if any. When several
+/// books tie at the minimum distance for one span, like Job and John for
+/// "Jon", the context book wins. With no context the span is dropped. A wrong
+/// guess on a live screen is worse than no suggestion.
 pub fn fuzzy_find_books(text: &str, context_book: Option<i32>) -> Vec<FuzzyMatch> {
     let mut matches: Vec<FuzzyMatch> = Vec::new();
 
-    // Collect word spans (start_byte, end_byte) from the ORIGINAL text so
-    // the returned spans stay valid for slicing it. Splitting on ASCII
-    // whitespace bytes is UTF-8 safe: those bytes never occur inside a
-    // multibyte sequence. (Spans into a lowercased copy can be invalid for
-    // the original — some chars change byte length when lowercased.)
+    // Word spans are byte ranges into the original text so callers can slice
+    // it. Spans into a lowercased copy can be wrong, because some chars change
+    // byte length when lowercased. Splitting on ASCII whitespace is UTF-8 safe
+    // since those bytes never appear inside a multibyte sequence.
     let words: Vec<(usize, usize)> = {
         let mut v = Vec::new();
         let mut i = 0;
         let bytes = text.as_bytes();
         while i < bytes.len() {
-            // Skip whitespace
             if bytes[i].is_ascii_whitespace() {
                 i += 1;
                 continue;
@@ -86,8 +83,7 @@ pub fn fuzzy_find_books(text: &str, context_book: Option<i32>) -> Vec<FuzzyMatch
         v
     };
 
-    // Try single-word matches and multi-word windows (up to 4 tokens for
-    // names like "Song of Solomon").
+    // Windows of 1 to 4 words, so names like "Song of Solomon" can match.
     for window_size in 1..=4 {
         for wi in 0..words.len() {
             if wi + window_size > words.len() {
@@ -97,8 +93,8 @@ pub fn fuzzy_find_books(text: &str, context_book: Option<i32>) -> Vec<FuzzyMatch
             let span_end = words[wi + window_size - 1].1;
             let candidate = text[span_start..span_end].to_lowercase();
 
-            // Bare family names ("corinthians") must not fuzzy-resolve to
-            // whichever numbered book sorts first — the detector handles them.
+            // The detector resolves bare family names like "corinthians".
+            // Here they would match whichever numbered book sorts first.
             if FAMILY_NAMES.iter().any(|(family, _)| *family == candidate) {
                 continue;
             }
@@ -107,7 +103,7 @@ pub fn fuzzy_find_books(text: &str, context_book: Option<i32>) -> Vec<FuzzyMatch
                 let book_lower = book.name.to_lowercase();
                 let max_dist = max_distance_for(&book_lower);
 
-                // Quick length filter: if lengths differ by more than max_dist, skip
+                // The edit distance can't be smaller than the length difference.
                 let len_diff = if candidate.len() > book_lower.len() {
                     candidate.len() - book_lower.len()
                 } else {
@@ -119,10 +115,9 @@ pub fn fuzzy_find_books(text: &str, context_book: Option<i32>) -> Vec<FuzzyMatch
 
                 let dist = levenshtein(&candidate, &book_lower);
                 if dist > 0 && dist <= max_dist {
-                    // Drop only matches at the same span that a STRICTLY closer
-                    // book already covers. Books tied at the same distance are
-                    // all kept so the resolver below can see the tie ("Jon" →
-                    // Job/John both at distance 1) and refuse to guess.
+                    // Drop a match only if a strictly closer book already
+                    // covers the same span. Keep ties, like Job and John for
+                    // "Jon", so the resolver below sees them and refuses to guess.
                     let dominated = matches.iter().any(|m| {
                         m.start == span_start && m.end == span_end && m.distance < dist
                     });
@@ -140,7 +135,7 @@ pub fn fuzzy_find_books(text: &str, context_book: Option<i32>) -> Vec<FuzzyMatch
         }
     }
 
-    // Resolve overlapping spans: keep the lowest distance; on a tie between
+    // For overlapping spans keep the lowest distance. On a tie between
     // different books, prefer the context book, otherwise drop the span.
     matches.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.distance.cmp(&b.distance)));
     let mut result: Vec<FuzzyMatch> = Vec::new();
@@ -166,10 +161,9 @@ pub fn fuzzy_find_books(text: &str, context_book: Option<i32>) -> Vec<FuzzyMatch
                 context_book
                     .and_then(|cb| tied.iter().find(|m| m.book_number == cb).copied())
             };
-            // Consume this span's width whether or not it is emitted. A tie we
-            // refuse to resolve ("Jon" → Job/John) must still block a weaker
-            // overlapping guess (e.g. the wider "Jon 3" → Jonah at distance 2),
-            // exactly as the previous greedy-by-start dedup did.
+            // Consume this span's width even when nothing is emitted. An
+            // unresolved tie like "Jon" must still block a weaker overlapping
+            // guess, such as the wider "Jon 3" matching Jonah at distance 2.
             last_end = span.1;
             if let Some(chosen_match) = chosen {
                 result.push(chosen_match.clone());
@@ -197,8 +191,6 @@ mod tests {
 
     #[test]
     fn test_levenshtein_substitution() {
-        // filipians vs philippians: f→ph (1 sub), i→i ok, l→l ok, i→i ok, p→p ok, i→i ok, a→a ok, n→n ok, s→s ok
-        // Actually: "filipians" (9 chars) vs "philippians" (11 chars)
         let d = levenshtein("filipians", "philippians");
         assert!(d <= 3, "distance was {d}");
     }
@@ -212,7 +204,7 @@ mod tests {
 
     #[test]
     fn test_fuzzy_revelations() {
-        // Common misspelling: "Revelations" (extra 's' but that's just 1 edit from "Revelation")
+        // "Revelations" is a common misspelling, one edit from "Revelation".
         let matches = fuzzy_find_books("Revelations 21:1", None);
         assert!(!matches.is_empty());
         assert_eq!(matches[0].book_name, "Revelation");
@@ -220,7 +212,7 @@ mod tests {
 
     #[test]
     fn test_fuzzy_no_false_positive() {
-        // A totally unrelated word should not match any book
+        // Unrelated words match no book.
         let matches = fuzzy_find_books("programming is fun", None);
         assert!(matches.is_empty());
     }
@@ -234,8 +226,8 @@ mod tests {
 
     #[test]
     fn test_fuzzy_offsets_valid_for_original_text() {
-        // 'ẞ' shrinks when lowercased; match spans must refer to the
-        // ORIGINAL text so callers can slice it safely.
+        // 'ẞ' shrinks when lowercased. Spans must index the original text so
+        // callers can slice it.
         let text = "ẞẞẞ Filipians 4:13";
         let matches = fuzzy_find_books(text, None);
         assert!(!matches.is_empty());
@@ -245,7 +237,7 @@ mod tests {
 
     #[test]
     fn test_fuzzy_tie_dropped_without_context() {
-        // "jon" is distance 1 from both Job and John — never guess
+        // "jon" is distance 1 from both Job and John, so don't guess.
         assert!(fuzzy_find_books("Jon 3 16", None).is_empty());
     }
 

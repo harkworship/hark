@@ -1,4 +1,4 @@
-//! Deepgram REST API fallback for when WebSocket connection is unreliable.
+//! Deepgram REST fallback for when the WebSocket connection is unreliable.
 //!
 //! Buffers audio and periodically POSTs to the Deepgram REST endpoint.
 //! Produces the same `TranscriptEvent` types as the WebSocket client.
@@ -22,13 +22,12 @@ impl DeepgramRestClient {
     /// Transcribe a chunk of raw PCM audio (i16 LE samples, mono, 16kHz).
     ///
     /// Sends the audio to Deepgram's REST endpoint and returns transcript events.
-    /// Unlike the WebSocket client, this is request/response — no streaming.
+    /// This is a single request and response, with no streaming.
     pub async fn transcribe(&self, samples: &[i16]) -> Result<Vec<TranscriptEvent>, SttError> {
         if samples.is_empty() {
             return Ok(vec![]);
         }
 
-        // Convert i16 samples to raw bytes (little-endian)
         let mut audio_bytes: Vec<u8> = Vec::with_capacity(samples.len() * 2);
         for sample in samples {
             audio_bytes.extend_from_slice(&sample.to_le_bytes());
@@ -64,8 +63,8 @@ impl DeepgramRestClient {
             .await
             .map_err(|e| SttError::ParseError(format!("Failed to parse REST response: {e}")))?;
 
-        // Parse the REST response into TranscriptEvents.
-        // REST response wraps everything in "results.channels[0].alternatives[0]"
+        // The REST response nests the transcript under
+        // `results.channels[0].alternatives[0]`.
         let mut events = Vec::new();
 
         let channels = json

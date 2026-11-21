@@ -169,7 +169,7 @@ impl NdiRuntime {
         let session = ActiveNdiSession::create(request)?;
         let info = session.info.clone();
         log::info!(
-            "NDI[{session_id}]: session active — {}x{} @ {}fps",
+            "NDI[{session_id}]: session active at {}x{} @ {}fps",
             info.width, info.height, info.fps
         );
         self.sessions.insert(session_id, session);

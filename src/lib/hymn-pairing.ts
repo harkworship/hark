@@ -3,11 +3,11 @@ import type { VerseRenderData } from "@/types/broadcast"
 
 /**
  * Build the renderer payload for one song section. The whole stanza is one
- * segment whose `text` keeps its original `\n` line breaks — the verse renderer
- * honors those as hard breaks (see `wrapText`). No verse numbers for hymns.
+ * segment whose `text` keeps its original `\n` line breaks, which the verse
+ * renderer treats as hard breaks (see `wrapText`). Hymns get no verse numbers.
  *
- * Lives here (a pure lib) rather than in `use-songs` so lib code
- * (`schedule-slides`, this module) never has to import a hook.
+ * This lives in a pure lib instead of `use-songs` so lib code like
+ * `schedule-slides` never imports a hook.
  */
 export function sectionToRenderData(
   song: SongSummary,
@@ -22,9 +22,9 @@ export function sectionToRenderData(
 
 /**
  * Collapse a section kind into the bucket it pairs within. Choruses and
- * refrains are the same musical role across the two hymnals (one may label the
- * repeated stanza "Chorus", the other "Refrain"), so they share a bucket;
- * verses share a bucket; everything else pairs only within its own raw kind.
+ * refrains play the same role across the two hymnals (one may label the
+ * repeated stanza "Chorus", the other "Refrain"), so they share a bucket.
+ * Verses share a bucket. Everything else pairs only within its own raw kind.
  */
 function bucket(kind: SongSection["kind"]): string {
   if (kind === "chorus" || kind === "refrain") return "chorus"
@@ -33,13 +33,13 @@ function bucket(kind: SongSection["kind"]): string {
 }
 
 /**
- * Kind-aware ordinal pairing of a primary song's sections with a sibling's
- * (the same hymn in the other language of the family). Within each bucket the
- * nth primary section pairs with the nth sibling section of that bucket; a
- * primary section with no sibling counterpart gets `paired: null`.
+ * Pair a primary song's sections with a sibling's, the same hymn in the other
+ * language of the family. Within each bucket the nth primary section pairs
+ * with the nth sibling section of that bucket. A primary section with no
+ * sibling counterpart gets `paired: null`.
  *
- * Invariants: the result has exactly one entry per primary section, in the
- * primary's original order. Each sibling section is consumed at most once.
+ * The result has exactly one entry per primary section, in the primary's
+ * original order. Each sibling section is used at most once.
  */
 export function pairSections(
   primary: SongSection[],
@@ -74,15 +74,15 @@ export type HymnDisplayMode = "primary" | "secondary" | "both"
  * Build the renderer payload for one section honoring the bilingual display
  * mode and the pre-computed sibling pairing for that section.
  *
- * - "primary": the open song's text/reference only (identical to
- *   `sectionToRenderData`).
- * - "secondary": show the SIBLING stanza as the main text but keep the ORIGINAL
- *   song's reference line. Hymn numbers match across a family, so "Title · #N ·
- *   Verse 1" stays accurate while the words switch language — least surprising
- *   for the operator who picked the song. Falls back to the primary text when
- *   the section has no sibling counterpart.
- * - "both": primary text plus a muted `secondary` block carrying the sibling
- *   stanza (and its label). With no counterpart this degrades to primary only.
+ * - "primary" shows the open song's text and reference only, the same as
+ *   `sectionToRenderData`.
+ * - "secondary" shows the sibling stanza as the main text but keeps the
+ *   original song's reference line. Hymn numbers match across a family, so
+ *   "Title · #N · Verse 1" stays accurate while the words switch language.
+ *   That surprises the operator least. Falls back to the primary text when the
+ *   section has no sibling counterpart.
+ * - "both" shows the primary text plus a muted `secondary` block with the
+ *   sibling stanza and its label. With no counterpart it shows primary only.
  */
 export function bilingualRenderData(
   song: SongSummary,
@@ -107,6 +107,6 @@ export function bilingualRenderData(
     }
   }
 
-  // "primary", or any mode with no sibling counterpart → primary only.
+  // "primary", or any mode with no sibling counterpart, shows primary only.
   return base
 }

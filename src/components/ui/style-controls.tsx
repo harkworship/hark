@@ -10,7 +10,7 @@ import {
 import { ColorPickerWithOpacity } from "@/components/ui/color-picker"
 import type { SlideShadow, SlideGradient } from "@/types"
 
-/** Labelled control wrapper used across the editor/designer inspectors. */
+/** Labelled control wrapper for the editor and designer inspectors. */
 export function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="flex flex-col gap-1">
@@ -20,7 +20,7 @@ export function Field({ label, children }: { label: string; children: React.Reac
   )
 }
 
-/** Shadow on/off + color/offset/blur. Prop-driven so any model can reuse it. */
+/** Shadow toggle, color, offset and blur. Driven by props so any model can use it. */
 export function ShadowControls({
   shadow,
   onChange,
@@ -56,7 +56,7 @@ export function ShadowControls({
   )
 }
 
-/** Linear/radial gradient editor (type, angle/center/size, stops). Prop-driven. */
+/** Linear or radial gradient editor for type, angle, center, size and stops. Driven by props. */
 export function GradientEditor({
   value,
   onChange,

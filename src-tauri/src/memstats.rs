@@ -1,9 +1,8 @@
 //! Periodic process memory sampler for diagnostics.
 //!
-//! Spawns a tokio task that logs RSS, virtual size, and thread count every
-//! `INTERVAL`. Output is tagged `[MEM]` so it's easy to grep out of the
-//! Tauri dev log alongside the queue/buffer counters added in the
-//! transcription pipeline.
+//! Spawns a tokio task that logs RSS, virtual size and thread count every
+//! `INTERVAL`. Lines are tagged `[MEM]` so you can grep them out of the Tauri
+//! dev log next to the transcription queue and buffer counters.
 
 use std::time::Duration;
 

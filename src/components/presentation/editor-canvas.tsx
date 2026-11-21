@@ -27,10 +27,10 @@ function eidOf(el: EventTarget | null): string | undefined {
 }
 
 /**
- * Interactive slide-editing surface. Renders the actual element visuals
- * (`ElementContent`, shared with `SlideView` → WYSIWYG) inside a CSS-scaled
- * 1920×1080 stage, and lets `react-moveable` transform the real nodes during a
- * gesture (smooth/natural). Geometry is committed to the model on gesture end.
+ * The slide editing surface. It renders the same `ElementContent` as
+ * `SlideView` inside a CSS-scaled 1920×1080 stage, so the editor matches the
+ * output. `react-moveable` transforms the real nodes during a gesture, and the
+ * geometry goes to the model when the gesture ends.
  */
 export function EditorCanvas() {
   const draft = usePresentationStore((s) => s.draft)
@@ -38,14 +38,14 @@ export function EditorCanvas() {
   const selectedIds = usePresentationStore((s) => s.selectedIds)
   const masterMode = usePresentationStore((s) => s.masterMode)
   const slide = draft?.slides.find((s) => s.id === activeSlideId) ?? null
-  // What the canvas edits: the master (master mode) or the active slide.
+  // In master mode the canvas edits the master. Otherwise it edits the active slide.
   const editing =
     masterMode && draft
       ? { background: draft.master.background, elements: draft.master.elements }
       : slide
 
-  // Transient build preview: what AIRS (master flattened in) plays its element
-  // builds over the editing surface, then auto-dismisses.
+  // The build preview plays the on-air version of the slide, master included,
+  // over the editing surface and then closes itself.
   const buildPreviewing = usePresentationStore((s) => s.buildPreviewing)
   const buildPreviewToken = usePresentationStore((s) => s.buildPreviewToken)
   const previewSlide: Slide | null = useMemo(() => {
@@ -70,12 +70,12 @@ export function EditorCanvas() {
   const [shiftKey, setShiftKey] = useState(false)
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
-  // Latest view params for the (once-attached) native wheel listener.
+  // The native wheel listener is attached once, so it reads view params from this ref.
   const viewRef = useRef({ fitK: 0, zoom: 1, pan: { x: 0, y: 0 }, box: { w: 0, h: 0 } })
   const panDragRef = useRef<{ x: number; y: number } | null>(null)
   const elementsLen = editing?.elements.length ?? 0
 
-  // Hold Shift → uniform (aspect-locked) resize + rotation snapped to 15°.
+  // Holding Shift locks the aspect ratio on resize and snaps rotation to 15°.
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.key === "Shift") setShiftKey(true)
@@ -102,7 +102,7 @@ export function EditorCanvas() {
     return () => ro.disconnect()
   }, [])
 
-  // Auto-fit scale, then the user's zoom on top of it.
+  // The user's zoom applies on top of the fit scale.
   const fitK =
     box.w > 0 && box.h > 0
       ? Math.min((box.w - PAD * 2) / SLIDE_W, (box.h - PAD * 2) / SLIDE_H)
@@ -117,10 +117,9 @@ export function EditorCanvas() {
     setPan({ x: 0, y: 0 })
   }, [])
 
-  // Position the stage by absolute left/top (centered + panned). Using left/top
-  // rather than a CSS transform keeps react-moveable's coordinate math correct —
-  // the only transform in the target's ancestor chain stays the `scale(k)` it
-  // already accounts for.
+  // Center and pan the stage with left/top instead of a transform. That keeps
+  // `scale(k)` as the only transform above the target, which react-moveable
+  // already accounts for in its coordinate math.
   const stageLeft = box.w / 2 - screenW / 2 + pan.x
   const stageTop = box.h / 2 - screenH / 2 + pan.y
 
@@ -138,13 +137,13 @@ export function EditorCanvas() {
     setTick((t) => t + 1)
   }, [selectedIds, elementsLen, activeSlideId, masterMode])
 
-  // Reposition moveable's control box after layout/selection/zoom/pan changes.
+  // Move the control box after layout, selection, zoom or pan changes.
   useEffect(() => {
     moveableRef.current?.updateRect()
   }, [tick, k, pan])
 
-  // Native wheel (non-passive so we can preventDefault): Ctrl/pinch → zoom to
-  // cursor; plain scroll → pan. Reads the latest view params from a ref.
+  // A native, non-passive wheel listener so it can call preventDefault.
+  // Ctrl-wheel or pinch zooms to the cursor and a plain scroll pans.
   useEffect(() => {
     const node = containerRef.current
     if (!node) return
@@ -176,7 +175,7 @@ export function EditorCanvas() {
     return () => node.removeEventListener("wheel", onWheel)
   }, [])
 
-  // Middle-mouse drag pans (no conflict with left-button marquee select).
+  // Middle-mouse drag pans, which leaves the left button free for marquee select.
   const onPanMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 1) return
     e.preventDefault()
@@ -268,13 +267,13 @@ export function EditorCanvas() {
               if (e.target === e.currentTarget) usePresentationStore.getState().setSelection([])
             }}
           >
-            {/* Motion background: a CSS background can't play video, so render the
-                same <video> SlideView uses (behind elements, non-interactive). */}
+            {/* A CSS background can't play video, so render the same <video>
+                SlideView uses behind the elements. */}
             {editing.background.type === "video" && editing.background.video && (
               <SlideBackgroundVideo video={editing.background.video} />
             )}
 
-            {/* Master overlay (non-interactive) shown behind a regular slide's content. */}
+            {/* The master's elements show behind a regular slide's content and ignore input. */}
             {!masterMode && draft && draft.master.elements.length > 0 && (
               <div style={{ position: "absolute", inset: 0, pointerEvents: "none", zIndex: 0 }}>
                 {[...draft.master.elements]
@@ -342,8 +341,8 @@ export function EditorCanvas() {
                   <RichTextEditor
                     el={el}
                     scale={k}
-                    // Live: each input serializes runs back to the model (one undo
-                    // entry was taken on entering edit), preserving mixed styling.
+                    // Each input writes the runs back to the model and keeps mixed
+                    // styling. Entering edit mode already took the undo entry.
                     onChange={(paragraphs) =>
                       usePresentationStore
                         .getState()
@@ -354,8 +353,8 @@ export function EditorCanvas() {
                 )
               })()}
 
-            {/* Transient build preview: the on-air render (with master) playing
-                its builds over a black backdrop; non-interactive, auto-dismissed. */}
+            {/* Build preview. Plays the on-air render over black, ignores input
+                and closes itself. */}
             {buildPreviewing && previewSlide && (
               <div
                 style={{
@@ -488,7 +487,6 @@ export function EditorCanvas() {
         </div>
       )}
 
-      {/* Zoom / fit controls */}
       {fitK > 0 && (
         <div className="absolute bottom-3 right-3 z-10 flex items-center gap-0.5 rounded-md border border-border/50 bg-neutral-800/90 p-0.5 text-neutral-200 shadow-lg">
           <button

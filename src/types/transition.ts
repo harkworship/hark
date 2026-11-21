@@ -1,13 +1,14 @@
 /**
- * A content transition — how the live output animates from one frame (verse,
- * slide, media, countdown, or black) to the next. Shared by Scripture/Song
- * broadcast themes, presentation slides/masters, and the global default.
+ * How the live output animates from one frame (verse, slide, media, countdown
+ * or black) to the next. Scripture and song broadcast themes, presentation
+ * slides and masters, and the global default all use it.
  *
  * `"none"` is an instant cut. The others animate over `durationMs` with
- * `easing`; `direction` matters for `"slide"`, `"wipe"`, `"cover"`, `"uncover"`.
- * Cover-style types (`wipe`/`cover`/`iris`) reveal the new frame OVER the old
- * one, which holds beneath until covered; `uncover` slides the old frame away
- * to reveal the new one already in place; `flip` is a 3D card flip.
+ * `easing`. `direction` matters for `"slide"`, `"wipe"`, `"cover"` and
+ * `"uncover"`. Cover-style types (`wipe`, `cover`, `iris`) bring the new frame
+ * in over the old one, which holds still until covered. `uncover` slides the
+ * old frame away to show the new one already in place. `flip` is a 3D card
+ * flip.
  */
 export type TransitionType =
   | "none"

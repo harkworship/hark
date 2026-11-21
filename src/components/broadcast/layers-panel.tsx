@@ -137,7 +137,7 @@ function GroupLabel({ children }: { children: React.ReactNode }) {
   )
 }
 
-/** Z-ordered element list (front → text → behind) for the Scripture/Song designer. */
+/** Elements in draw order for the Scripture and Song designer. Front overlays, then text, then behind. */
 export function LayersPanel() {
   const draftTheme = useBroadcastStore((s) => s.draftTheme)
   const selectedElement = useBroadcastStore((s) => s.selectedElement)
@@ -145,7 +145,7 @@ export function LayersPanel() {
 
   const selId = selectedOverlayId(selectedElement)
   const overlays = draftTheme.overlays ?? []
-  // Top of the list = drawn last = frontmost, so sort each group by zIndex descending.
+  // The top of the list is drawn last and sits in front, so sort each group by zIndex descending.
   const front = overlays.filter((o) => o.layer === "front").sort((a, b) => b.zIndex - a.zIndex)
   const behind = overlays.filter((o) => o.layer === "behind").sort((a, b) => b.zIndex - a.zIndex)
 
@@ -171,7 +171,7 @@ export function LayersPanel() {
           {front.length > 0 ? (
             renderRows(front)
           ) : (
-            <p className="px-2 py-0.5 text-[0.625rem] text-muted-foreground/60">— nothing in front —</p>
+            <p className="px-2 py-0.5 text-[0.625rem] text-muted-foreground/60">Nothing in front</p>
           )}
 
           <GroupLabel>Text</GroupLabel>
@@ -192,7 +192,7 @@ export function LayersPanel() {
           {behind.length > 0 ? (
             renderRows(behind)
           ) : (
-            <p className="px-2 py-0.5 text-[0.625rem] text-muted-foreground/60">— nothing behind —</p>
+            <p className="px-2 py-0.5 text-[0.625rem] text-muted-foreground/60">Nothing behind</p>
           )}
         </div>
       </ScrollArea>

@@ -1,0 +1,105 @@
+import { invoke } from "@tauri-apps/api/core"
+import { useAudioStore } from "@/stores/audio-store"
+import { useBibleStore } from "@/stores/bible-store"
+import { useSettingsStore } from "@/stores/settings-store"
+import { useTranscriptStore } from "@/stores/transcript-store"
+import { useUiStore } from "@/stores/ui-store"
+import type { AudioLevel } from "@/types"
+import { notify } from "./notify"
+import { all, on } from "./tauri"
+
+interface TranscriptPayload {
+  text: string
+  is_final: boolean
+  confidence: number
+}
+
+const MISSING_DEEPGRAM_KEY_MARKER = "No Deepgram API key"
+const NOT_RUNNING_ERROR = "Transcription is not running"
+
+export const transcription = {
+  async start(): Promise<void> {
+    const transcript = useTranscriptStore.getState()
+    transcript.setConnectionStatus("connecting")
+
+    const settings = useSettingsStore.getState()
+    try {
+      await invoke("start_transcription", {
+        apiKey: settings.sttProvider === "deepgram" ? (settings.deepgramApiKey ?? "") : "",
+        deviceId: settings.audioDeviceId,
+        gain: settings.gain,
+        provider: settings.sttProvider,
+        logTranscripts: settings.saveTranscripts,
+      })
+      transcript.setTranscribing(true)
+    } catch (e) {
+      const msg = String(e)
+      transcript.setConnectionStatus("error")
+      if (msg.includes(MISSING_DEEPGRAM_KEY_MARKER)) {
+        useUiStore.getState().setKeyPrompt("deepgram")
+      } else {
+        notify.error("Could not start transcription", { detail: msg })
+      }
+    }
+  },
+
+  async stop(): Promise<void> {
+    const transcript = useTranscriptStore.getState()
+    try {
+      await invoke("stop_transcription")
+    } catch (e) {
+      if (String(e) !== NOT_RUNNING_ERROR) {
+        notify.error("Could not stop transcription", { detail: String(e) })
+      }
+    }
+    transcript.setTranscribing(false)
+    transcript.setPartial("")
+    transcript.setConnectionStatus("disconnected")
+  },
+}
+
+/** Speech, audio and voice-command events from the backend. */
+export function startTranscriptionEvents(): () => void {
+  const transcript = () => useTranscriptStore.getState()
+  return all([
+    on("stt_connected", () => transcript().setConnectionStatus("connected")),
+    on("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),
+    on<string>("stt_error", (msg) => {
+      transcript().setConnectionStatus("error")
+      notify.error("Transcription error", { detail: msg })
+    }),
+
+    // The Rust fanout watchdog reports when the OS device disappears and comes
+    // back. The STT provider stays alive across the gap.
+    on("audio_source_lost", () => {
+      useAudioStore.getState().setSourceLost(true)
+      notify.warn("Audio source disconnected", {
+        detail: "Waiting for the device to come back…",
+        id: "audio-source-status",
+      })
+    }),
+    on("audio_source_recovered", () => {
+      useAudioStore.getState().setSourceLost(false)
+      notify.success("Audio source reconnected", { id: "audio-source-status" })
+    }),
+
+    on<AudioLevel>("audio_level", (level) => useAudioStore.getState().setLevel(level)),
+
+    on<TranscriptPayload>("transcript_partial", (p) => transcript().setPartial(p.text)),
+    on<TranscriptPayload>("transcript_final", (p) =>
+      transcript().addSegment({
+        id: crypto.randomUUID(),
+        text: p.text,
+        is_final: true,
+        confidence: p.confidence,
+        words: [],
+        timestamp: Date.now(),
+      }),
+    ),
+
+    // "read in NIV", "switch to ESV"
+    on<{ abbreviation: string; translation_id: number }>("translation_command", (data) =>
+      useBibleStore.getState().setActiveTranslation(data.translation_id),
+    ),
+  ])
+}

@@ -8,9 +8,9 @@ use crate::error::BibleError;
 use crate::models::{Book, Verse};
 
 /// A verse with its BM25 relevance rank from FTS5 full-text search.
-/// Deduplicated across translations — one entry per unique verse reference.
+/// There is one entry per verse reference, deduplicated across translations.
 pub struct Bm25Result {
-    /// BM25 rank (negative; more negative = more relevant).
+    /// BM25 rank. It is negative, and lower means more relevant.
     pub rank: f64,
     pub book_number: i32,
     pub book_name: String,
@@ -21,18 +21,18 @@ pub struct Bm25Result {
 /// Which FTS5 tier produced a live-path result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FtsTier {
-    /// Exact phrase match — the sentence contains the verse text verbatim.
+    /// Exact phrase match. The sentence contains the verse text word for word.
     Phrase,
-    /// All significant words present (stop words removed).
+    /// Every significant word is present, ignoring stop words.
     And,
 }
 
-/// A live-detection FTS5 result: tier-tagged and carrying the raw BM25 rank
-/// so the caller can derive honest confidences (instead of rank-position
-/// pseudo-confidence).
+/// An FTS5 result for live detection. It carries its tier and the raw BM25
+/// rank so the caller can compute a real confidence instead of guessing one
+/// from the result's position.
 pub struct TieredBm25Result {
     pub tier: FtsTier,
-    /// Raw BM25 rank (negative; more negative = more relevant).
+    /// Raw BM25 rank. It is negative, and lower means more relevant.
     pub rank: f64,
     pub book_number: i32,
     pub book_name: String,
@@ -43,7 +43,7 @@ pub struct TieredBm25Result {
 // ── Stop words ──────────────────────────────────────────────────────
 
 /// Common English stop words that match nearly every Bible verse.
-/// Filtering these keeps AND queries fast (~5-20ms instead of 200-1300ms).
+/// Leaving them out keeps AND queries at about 5-20ms instead of 200-1300ms.
 const STOP_WORDS: &[&str] = &[
     "a", "an", "the", "and", "or", "but", "in", "on", "at", "to", "for",
     "of", "with", "by", "from", "is", "it", "not", "be", "are", "was",
@@ -64,9 +64,9 @@ fn is_stop_word(word: &str) -> bool {
     STOP_WORD_SET.contains(word.to_lowercase().as_str())
 }
 
-/// Count significant (non-stop-word, ≥2 chars after cleaning) words.
-/// Used by live detection to decide whether a phrase match is long enough
-/// to count as a verbatim quote.
+/// Count the significant words. A significant word isn't a stop word and has
+/// at least 2 chars after cleaning. Live detection uses the count to decide
+/// whether a phrase match is long enough to be a real quote.
 pub fn significant_word_count(text: &str) -> usize {
     text.split_whitespace()
         .map(clean_word)
@@ -76,14 +76,14 @@ pub fn significant_word_count(text: &str) -> usize {
 
 // ── FTS5 query builders ─────────────────────────────────────────────
 
-/// Clean input: strip non-alphanumeric chars (except apostrophes).
+/// Clean the input by stripping chars that aren't alphanumeric or apostrophes.
 fn clean_word(w: &str) -> String {
     w.chars()
         .filter(|c| c.is_alphanumeric() || *c == '\'')
         .collect()
 }
 
-/// Exact phrase match — wraps entire input in double quotes.
+/// Exact phrase match. Wraps the whole input in double quotes.
 /// `"Follow peace with all men"` matches only verses containing that exact sequence.
 fn build_phrase_query(input: &str) -> String {
     let cleaned: String = input
@@ -97,9 +97,9 @@ fn build_phrase_query(input: &str) -> String {
     format!("\"{trimmed}\"")
 }
 
-/// AND query with stop words removed — all significant words must be present.
-/// `"be doers of the word"` → `doers word` (finds James 1:22).
-/// Capped at 12 terms to prevent expensive queries on long text.
+/// AND query without stop words, so every significant word must be present.
+/// `"be doers of the word"` becomes `doers word`, which finds James 1:22.
+/// Capped at 12 terms so long text doesn't produce slow queries.
 fn build_and_query(input: &str) -> String {
     let tokens: Vec<String> = input
         .split_whitespace()
@@ -113,9 +113,10 @@ fn build_and_query(input: &str) -> String {
     tokens.join(" ")
 }
 
-/// OR query with stop words removed — any significant word matches.
-/// `"It's a new creature Old things passed away"` → `"creature" OR "things" OR "passed" OR "away"`.
-/// Capped at 10 terms to prevent expensive queries.
+/// OR query without stop words, so any significant word matches.
+/// `"It's a new creature Old things passed away"` becomes
+/// `"creature" OR "things" OR "passed" OR "away"`.
+/// Capped at 10 terms so the queries stay cheap.
 fn build_or_query(input: &str) -> String {
     let tokens: Vec<String> = input
         .split_whitespace()
@@ -132,7 +133,7 @@ fn build_or_query(input: &str) -> String {
 
 // ── SQL runner ──────────────────────────────────────────────────────
 
-/// Execute a BM25-ranked FTS5 query across all English translations.
+/// Run a BM25-ranked FTS5 query across all English translations.
 #[expect(
     clippy::cast_possible_wrap,
     reason = "limit is a small page-size value that fits in i64"
@@ -169,7 +170,7 @@ fn run_fts_query(
     rows.collect::<Result<Vec<_>, _>>().map_err(BibleError::from)
 }
 
-/// Deduplicate results by (`book_number`, chapter, verse), keeping first occurrence.
+/// Deduplicate results by (`book_number`, chapter, verse) and keep the first one.
 fn dedup_results(results: Vec<Bm25Result>, limit: usize) -> Vec<Bm25Result> {
     let mut seen = HashSet::new();
     results
@@ -192,8 +193,8 @@ fn dedup_count(results: &[Bm25Result]) -> usize {
 impl BibleDb {
     /// # Panics
     ///
-    /// Panics if the internal mutex is poisoned (i.e., a thread panicked
-    /// while holding the database lock).
+    /// Panics if the internal mutex is poisoned, which happens when a thread
+    /// panicked while holding the database lock.
     pub fn search_verses(
         &self,
         query: &str,
@@ -233,10 +234,10 @@ impl BibleDb {
 
     /// Search verses using FTS5 with BM25 ranking across all English translations.
     ///
-    /// Three-tier strategy with stop-word filtering for speed:
-    /// 1. **Phrase** — exact substring match (~5ms)
-    /// 2. **AND** — all significant words present, stop words removed (~5-20ms)
-    /// 3. **OR** — any significant word matches, capped at 10 terms (~10-30ms)
+    /// It tries three tiers in order and drops stop words for speed:
+    /// 1. Phrase finds the exact substring, in about 5ms.
+    /// 2. AND needs every significant word, in about 5-20ms.
+    /// 3. OR takes any significant word, capped at 10 terms, in about 10-30ms.
     ///
     /// Results are deduplicated by verse reference across translations.
     pub fn search_verses_bm25(
@@ -247,12 +248,12 @@ impl BibleDb {
         let conn = self.conn.lock().map_err(|e| BibleError::Internal(e.to_string()))?;
         let fetch_limit = limit * 4;
 
-        // Tier 1: Exact phrase match
+        // Tier 1, exact phrase match.
         let phrase = build_phrase_query(query);
         log::info!("[FTS5-BM25] Phrase: {phrase:?}");
         let mut all_results = run_fts_query(&conn, &phrase, fetch_limit)?;
 
-        // Tier 2: AND with stop words filtered (~5-20ms)
+        // Tier 2, AND without stop words.
         if dedup_count(&all_results) < limit {
             let and_q = build_and_query(query);
             if !and_q.is_empty() {
@@ -261,7 +262,7 @@ impl BibleDb {
             }
         }
 
-        // Tier 3: OR with stop words filtered, capped at 10 terms (~10-30ms)
+        // Tier 3, OR without stop words, capped at 10 terms.
         if dedup_count(&all_results) < limit {
             let or_q = build_or_query(query);
             if !or_q.is_empty() {
@@ -275,13 +276,13 @@ impl BibleDb {
         Ok(results)
     }
 
-    /// Live-detection FTS5 search: **phrase + AND tiers only**.
+    /// FTS5 search for live detection. It only uses the phrase and AND tiers.
     ///
-    /// The OR tier matches nearly any sentence and is excluded from the live
-    /// path by design (manual search keeps all three tiers via
-    /// [`Self::search_verses_bm25`]). Results are tier-tagged and carry the
-    /// raw BM25 rank; a verse found by the phrase tier is not re-reported by
-    /// the AND tier.
+    /// The OR tier matches nearly any sentence, so live detection leaves it
+    /// out. Manual search still uses all three tiers through
+    /// [`Self::search_verses_bm25`]. Each result carries its tier and the raw
+    /// BM25 rank. A verse the phrase tier found is not reported again by the
+    /// AND tier.
     pub fn search_verses_bm25_live(
         &self,
         query: &str,
@@ -357,7 +358,7 @@ mod tests {
 
     #[test]
     fn significant_word_count_filters_stop_words() {
-        // "for", "so", "the" are stop words → God, loved, world
+        // "for", "so" and "the" are stop words, leaving God, loved, world.
         assert_eq!(significant_word_count("for God so loved the world"), 3);
     }
 
@@ -438,7 +439,7 @@ mod tests {
         assert_eq!(build_or_query("I am a the is"), String::new());
     }
 
-    // ── Live-search integration tests (need a real FTS5 verse fixture) ──
+    // ── Live search integration tests. These need a real FTS5 verse fixture. ──
 
     mod live_search {
         use super::super::*;
@@ -447,8 +448,8 @@ mod tests {
         use std::path::{Path, PathBuf};
         use std::sync::atomic::{AtomicU64, Ordering};
 
-        /// Deletes a temp DB file (and its WAL/SHM sidecars) on drop. Best
-        /// effort: the `BibleDb` holding the connection must be dropped first.
+        /// Tries to delete a temp DB file and its WAL and SHM sidecars on drop.
+        /// Drop the `BibleDb` that holds the connection first.
         struct TempDb {
             path: PathBuf,
         }
@@ -483,10 +484,10 @@ mod tests {
             }
         }
 
-        /// Minimal verse-side schema matching what `run_fts_query` touches:
-        /// verses joined to `verses_fts` by rowid, translations for the
-        /// language filter. (The production DB is built by
-        /// data/build-bible-db.ts; this fixture only needs query shape.)
+        /// The smallest verse schema that `run_fts_query` needs. Verses join
+        /// `verses_fts` by rowid, and translations supply the language filter.
+        /// data/build-bible-db.ts builds the real DB. This fixture only has to
+        /// match the query.
         const VERSE_DDL: &str = "
             CREATE TABLE translations (
                 id INTEGER PRIMARY KEY,
@@ -568,7 +569,7 @@ mod tests {
         #[test]
         fn and_tier_for_out_of_order_words() {
             let (db, _tmp) = fixture();
-            // Word order broken → phrase tier misses, AND tier hits.
+            // With the word order broken, the phrase tier misses and the AND tier hits.
             let results = db.search_verses_bm25_live("the word doers be", 10).unwrap();
             assert!(!results.is_empty());
             assert_eq!(results[0].tier, FtsTier::And);
@@ -578,11 +579,12 @@ mod tests {
         #[test]
         fn live_search_excludes_or_tier() {
             let (db, _tmp) = fixture();
-            // "shepherd" and "doers" never co-occur in one verse: phrase and
-            // AND both miss; only OR would match. Live must return nothing...
+            // "shepherd" and "doers" never appear in the same verse, so phrase
+            // and AND both miss and only OR would match. Live search must
+            // return nothing.
             let live = db.search_verses_bm25_live("shepherd doers", 10).unwrap();
             assert!(live.is_empty(), "OR tier must not run in the live path");
-            // ...while the 3-tier manual search still finds both verses.
+            // Manual search, with all 3 tiers, still finds both verses.
             let manual = db.search_verses_bm25("shepherd doers", 10).unwrap();
             assert!(!manual.is_empty(), "manual search keeps the OR tier");
         }

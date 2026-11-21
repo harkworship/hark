@@ -4,8 +4,8 @@ import { scheduleActions } from "@/stores/schedule-store"
 import type { Translation, Book, Verse, CrossReference } from "@/types"
 import type { SemanticSearchResult } from "@/types/detection"
 
-// Stable action functions that use getState() instead of closing over the store.
-// This prevents the infinite re-render loop caused by useCallback deps changing every render.
+// Plain functions over getState(), so components can call them without
+// listing them as effect dependencies.
 
 async function loadTranslations() {
   const translations = await invoke<Translation[]>("list_translations")
@@ -20,19 +20,32 @@ async function loadBooks(translationId?: number) {
   return books
 }
 
-async function loadChapter(
-  bookNumber: number,
-  chapter: number,
-  translationId?: number
-) {
+const chapterRequests = new Map<string, Promise<Verse[]>>()
+
+/**
+ * Load a chapter into the store. A chapter already showing is not fetched
+ * again, and concurrent calls for the same chapter share one request.
+ */
+function loadChapter(bookNumber: number, chapter: number, translationId?: number): Promise<Verse[]> {
   const id = translationId ?? useBibleStore.getState().activeTranslationId
-  const verses = await invoke<Verse[]>("get_chapter", {
-    translationId: id,
-    bookNumber,
-    chapter,
-  })
-  useBibleStore.getState().setCurrentChapter(verses)
-  return verses
+  const shown = useBibleStore.getState().currentChapter
+  const head = shown[0]
+  if (head && head.translation_id === id && head.book_number === bookNumber && head.chapter === chapter) {
+    return Promise.resolve(shown)
+  }
+
+  const key = `${id}:${bookNumber}:${chapter}`
+  const pending = chapterRequests.get(key)
+  if (pending) return pending
+
+  const request = invoke<Verse[]>("get_chapter", { translationId: id, bookNumber, chapter })
+    .then((verses) => {
+      useBibleStore.getState().setCurrentChapter(verses)
+      return verses
+    })
+    .finally(() => chapterRequests.delete(key))
+  chapterRequests.set(key, request)
+  return request
 }
 
 async function fetchVerse(
@@ -88,7 +101,7 @@ async function loadCrossReferences(
   return refs
 }
 
-// Exported stable references — these never change between renders
+// Stable references that never change between renders
 export const bibleActions = {
   loadTranslations,
   loadBooks,
@@ -103,9 +116,8 @@ export const bibleActions = {
       .setPendingNavigation({ bookNumber, chapter, verse }),
   selectVerse: (verse: Verse | null) => {
     useBibleStore.getState().selectVerse(verse)
-    // Selecting a verse (click, arrow-nav, detection, queue) cues it into
-    // Preview — the universal "line this up" entry point. It does NOT go live
-    // until the operator hits Take.
+    // Selecting a verse by click, arrow keys, detection or queue cues it into
+    // Preview. It only goes live when the operator hits Take.
     if (verse) {
       scheduleActions.cueVerse(
         verse,
@@ -115,7 +127,7 @@ export const bibleActions = {
   },
 }
 
-// Hook for components that need reactive store data
+// For components that need reactive store data
 export function useBible() {
   const translations = useBibleStore((s) => s.translations)
   const activeTranslationId = useBibleStore((s) => s.activeTranslationId)

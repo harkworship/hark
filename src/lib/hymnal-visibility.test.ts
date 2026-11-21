@@ -17,7 +17,7 @@ const h = (
   songCount: 1,
 })
 
-// Backend order: builtin DESC, sortOrder, name — tests pass lists in that order.
+// The backend sorts by builtin DESC, sortOrder, name. Tests pass lists in that order.
 const HYMNALS = [
   h("sda", "sda", 0),
   h("popular", null, 1),

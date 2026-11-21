@@ -29,31 +29,30 @@ export interface SongScheduleItem extends ScheduleItemBase {
   kind: "song"
   songId: number
   /**
-   * Owning hymnal slug (e.g. "sda", "popular"). Optional so that legacy
-   * persisted items (which lack this field) can still be loaded; migration in
-   * `migrateScheduleItems` back-fills "sda" for any item that lacks it, so at
-   * runtime all in-memory items always have a slug.
+   * Owning hymnal slug, like "sda" or "popular". Optional so older persisted
+   * items without it still load. `migrateScheduleItems` fills in "sda" for
+   * those, so every item in memory has a slug.
    */
   hymnalSlug?: string
   number: number | null
   title: string
   sections: SongSection[]
   /**
-   * Bilingual display mode captured at add/cue time. Optional — absent means
-   * "primary" (the open song's language only), so legacy persisted items need
-   * no migration. Read via `item.displayMode ?? "primary"`.
+   * Bilingual display mode captured at add or cue time. Absent means
+   * "primary", the open song's language only, so older persisted items need
+   * no migration. Read it as `item.displayMode ?? "primary"`.
    */
   displayMode?: HymnDisplayMode
   /**
-   * The sibling-language sections ordinally paired to `sections` (same length;
-   * a primary section with no counterpart is `null`). Snapshotted at add/cue so
-   * the live output is deletion-safe (no re-fetch of the sibling at render
-   * time). Only present for "secondary"/"both" modes.
+   * The sibling-language sections paired by position with `sections`. Same
+   * length, with `null` where a primary section has no counterpart. Captured
+   * at add or cue time so the live output never re-fetches the sibling and
+   * survives its deletion. Only set for "secondary" and "both".
    */
   pairedSections?: (SongSection | null)[]
   /**
    * Display name of the sibling hymnal (its `collection`), e.g. "Twi Hymnal".
-   * Only present for "secondary"/"both" modes.
+   * Only set for "secondary" and "both".
    */
   pairedLabel?: string
 }
@@ -80,9 +79,9 @@ export type ScheduleItem =
   | PresentationScheduleItem
 
 /**
- * A presentable frame derived from a schedule item — what Preview/Program
- * render. `render` is the text layer (empty segments for pure media); `media`
- * is an optional image/video layer drawn behind the text.
+ * A frame built from a schedule item, which Preview and Program render.
+ * `render` is the text layer, with empty segments for plain media. `media` is
+ * an optional image or video layer drawn behind the text.
  */
 export interface ScheduleSlide {
   id: string

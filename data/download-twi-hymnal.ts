@@ -1,77 +1,75 @@
 /**
- * Downloads and curates the **Twi SDA Hymnal** (and its Nkekaho supplements)
- * from twisdahymnal.com into projection-ready Hark hymn-source JSON.
+ * Downloads and curates the Twi SDA Hymnal and its Nkekaho supplements from
+ * twisdahymnal.com into Hark hymn-source JSON ready for projection.
  *
- * ── SOURCE ──────────────────────────────────────────────────────────────
+ * Source
  *
- *   https://twisdahymnal.com — a public Next.js site publishing the Twi
- *   translation of the Seventh-day Adventist Hymnal.  Its sitemap
- *   (https://twisdahymnal.com/sitemap-0.xml) lists 770 hymn-detail pages at
- *   `/hymns/<code-slug>/`.  Each page embeds the page data as
- *   `<script id="__NEXT_DATA__" type="application/json">` whose
- *   `props.pageProps.hymn` object carries the lyrics.  We trust ONLY these
- *   fields: `hymn` (the hymn code, e.g. "1" | "613" | "N1" | "NG3"),
- *   `twi_title`, `english_title`, `twi`, `english`.  All other fields
- *   (midi/score_url/video/…) are ignored.
+ *   https://twisdahymnal.com is a public Next.js site with the Twi
+ *   translation of the Seventh-day Adventist Hymnal. Its sitemap
+ *   (https://twisdahymnal.com/sitemap-0.xml) lists 770 hymn pages at
+ *   `/hymns/<code-slug>/`. Each page embeds its data in
+ *   `<script id="__NEXT_DATA__" type="application/json">`, and the
+ *   `props.pageProps.hymn` object holds the lyrics. We read only `hymn` (the
+ *   hymn code, e.g. "1" | "613" | "N1" | "NG3"), `twi_title`, `english_title`,
+ *   `twi` and `english`. Everything else (midi, score_url, video and so on) is
+ *   ignored.
  *
- *   ACCESS BASIS: public website, no authentication; robots.txt permits
- *   crawling.  We fetch politely (concurrency ≤ 4, a short delay between
- *   batches) and cache every page on disk so re-runs are incremental.
+ *   The site is public with no login, and robots.txt allows crawling. We fetch
+ *   politely (at most 4 at once, a short delay between batches) and cache
+ *   every page on disk so re-runs are incremental.
  *
- *   LICENSING POSTURE: this is a Twi translation of the copyrighted SDA
- *   Hymnal.  It is bundled here for church/worship use on the same posture
- *   as the bundled English SDA Hymnal source (community typesetting, not sold).
- *   The Nkekaho codes (N/NG) are a Twi-only supplement collection shipped as a
- *   separate bundled hymnal.
+ *   This is a Twi translation of the copyrighted SDA Hymnal. We bundle it for
+ *   church use on the same basis as the bundled English SDA Hymnal source,
+ *   which is community typesetting and not sold. The Nkekaho codes (N/NG) are
+ *   a Twi-only supplement shipped as a separate bundled hymnal.
  *
- * ── CODE CLASSES ────────────────────────────────────────────────────────
+ * Code classes
  *
- *   Numeric  1..695  → MAIN hymns  → data/sources/twi-hymnal.json
+ *   Numeric  1..695  → main hymns  → data/sources/twi-hymnal.json
  *                      number = int(code), title = twi_title
- *   N#  / NG#  (75)  → SUPPLEMENTS → data/sources/nkekaho-hymnal.json
+ *   N#  / NG#  (75)  → supplements → data/sources/nkekaho-hymnal.json
  *                      number = null, title = "<CODE> · <twi_title>"
  *
- * ── PARSING RULES (derived by inspecting real pages) ────────────────────
+ * Parsing rules, worked out from real pages
  *
- *   • Stanzas are separated by a blank line ("\n\n").  A stanza is a single
- *     continuous run of text — the source does NOT encode individual poetic
- *     line breaks inside a stanza.
- *   • Each verse stanza begins with a verse-number prefix `N.` (spacing is
- *     irregular: "1. ", "4.Word", "1.  Word").  We strip it.
- *   • The Twi chorus/refrain marker is the word `Nnyeso:` (trailing colon),
- *     appearing as its own stanza.  Such a stanza becomes a section with
- *     kind="chorus", label="Chorus" (the canonical English label, matching the
- *     repo's other hymnals); the `Nnyeso:` prefix is stripped from the text.
- *     No other markers occur ("Chorus"/"Refrain"/etc. are absent from Twi).
- *   • LINE SPLITTING: because the source gives no in-stanza line breaks, each
- *     stanza is split into projection lines at TERMINAL punctuation only
- *     (`. ! ? ; :` followed by whitespace) — real clause/sentence boundaries
- *     the author encoded, which align with metrical line ends in the parallel
- *     English text.  Commas are NOT split on (ambiguous: "O, me kra…" is
- *     intra-line).  Twi elisions use an apostrophe ("N'", "w'", "'nuonyam"),
- *     never a period, so the period split never fires on them.  Any line still
- *     over the cap is broken as a last resort at a comma/semicolon nearest the
- *     middle, then at a word boundary (mirrors download-popular-hymnal's
- *     breakLong) — taming genuine run-ons without shattering short phrases.
- *   • English lyrics are NOT emitted (the app pairs Twi against the bundled
- *     English SDA Hymnal).  English is read only for a coverage cross-check.
+ *   • A blank line ("\n\n") separates stanzas. Each stanza is one run of text.
+ *     The source has no line breaks inside a stanza.
+ *   • Each verse stanza starts with a verse number `N.` with uneven spacing
+ *     ("1. ", "4.Word", "1.  Word"). We strip it.
+ *   • The Twi chorus marker is the word `Nnyeso:` on its own stanza. That
+ *     stanza becomes a section with kind="chorus" and label="Chorus", the
+ *     English label the other hymnals use, and the `Nnyeso:` prefix is
+ *     stripped. No other markers occur. "Chorus" and "Refrain" never appear
+ *     in the Twi text.
+ *   • Since the source has no in-stanza line breaks, each stanza is split
+ *     into projection lines at terminal punctuation only (`. ! ? ; :` followed
+ *     by whitespace). Those are real clause and sentence ends, and they line
+ *     up with metrical line ends in the parallel English text. Commas are not
+ *     split on because they're ambiguous ("O, me kra…" sits inside a line).
+ *     Twi elisions use an apostrophe ("N'", "w'", "'nuonyam"), never a period,
+ *     so the period split never hits them. A line still over the cap is broken
+ *     at the comma or semicolon nearest the middle, then at a word boundary,
+ *     the same as breakLong in download-popular-hymnal. That fixes real
+ *     run-ons without breaking up short phrases.
+ *   • English lyrics are not written out, because the app pairs Twi with the
+ *     bundled English SDA Hymnal. English is only read for a coverage check.
  *
- * ── QUALITY GATE (enforced here; throws on violation) ───────────────────
+ * Quality gate
  *
- *   The build FAILS LOUDLY if any output hymn:
+ *   The script throws if any output hymn:
  *     • has no non-empty section, or a section with no lines,
- *     • has a line longer than GATE_MAX_LINE chars (cap chosen from real Twi
- *       data — Twi run-on lines are longer than English; observed corpus max
- *       is reported, the cap sits safely above it),
- *     • has a line that still carries a leaked verse-number prefix ("^\d+\."),
- *     • has a line containing an HTML tag or entity.
- *   The gate also REPORTS (non-fatal): main-hymn coverage gaps within 1..695
- *   (expect ~0), supplement count (≈75; alerts if < 60), and how many main
- *   hymns have non-empty English.
+ *     • has a line longer than GATE_MAX_LINE chars. Twi run-on lines are
+ *       longer than English ones, so the cap comes from real Twi data. The
+ *       script reports the observed max and the cap sits above it,
+ *     • has a line that still starts with a verse number ("^\d+\."),
+ *     • has a line with an HTML tag or entity.
+ *   It also reports, without failing, gaps in main-hymn coverage within
+ *   1..695 (expect about 0), the supplement count (about 75, warns below 60),
+ *   and how many main hymns have English text.
  *
- * Idempotent: if both output JSONs already exist the script exits immediately.
- * Page fetches are cached under data/sources/twi-hymnal-cache/ (one .json per
- * hymn code) so re-runs are incremental/resumable; > 5 % fetch failures abort.
+ * If both output JSONs already exist the script exits right away. Pages are
+ * cached under data/sources/twi-hymnal-cache/, one .json per hymn code, so
+ * re-runs pick up where they left off. More than 5 % fetch failures abort.
  *
  * Run: bun run download:twi-hymnal
  */
@@ -87,7 +85,6 @@ const MAIN_JSON = join(SOURCES_DIR, "twi-hymnal.json")
 const SUPP_JSON = join(SOURCES_DIR, "nkekaho-hymnal.json")
 
 const SITEMAP_URL = "https://twisdahymnal.com/sitemap-0.xml"
-const SITE_ORIGIN = "https://twisdahymnal.com"
 
 // Politeness / robustness tunables.
 const CONCURRENCY = 4
@@ -97,20 +94,17 @@ const FETCH_RETRIES = 3 // per-page retries (with backoff) before counting a fai
 const RETRY_BACKOFF_MS = 600 // base backoff between retries
 
 // Line / quality-gate thresholds.
-//   Twi lines run longer than English hymn lines: the source gives no in-stanza
-//   line breaks, so terminal-punctuation splitting leaves a few faithful run-on
-//   lines.  We break over-target run-ons down to LINE_BREAK_TARGET; the gate cap
-//   sits a margin above so it still catches genuine anomalies (e.g. an
-//   un-splittable mega-token) rather than being tautological.  Observed
-//   full-corpus max after breaking: ~159 chars.
+// Twi lines run longer than English hymn lines. The source has no in-stanza
+// line breaks, so splitting at terminal punctuation leaves a few real run-on
+// lines. We break run-ons down to LINE_BREAK_TARGET. The gate cap sits a margin
+// above that so it still catches real anomalies, like a token that can't be
+// split. The longest line across the corpus after breaking is about 159 chars.
 const LINE_BREAK_TARGET = 150 // breakLong's target length
 const GATE_MAX_LINE = 175 // hard cap; 25-char margin over the break target
 const MAIN_MIN = 1
 const MAIN_MAX = 695
 const SUPP_EXPECTED = 75
 const SUPP_ALERT_BELOW = 60
-
-// ── Types ────────────────────────────────────────────────────────────
 
 type SectionKind = "verse" | "refrain" | "chorus" | "bridge" | "other"
 
@@ -135,12 +129,10 @@ interface RawHymn {
   english?: string
 }
 
-// ── Sitemap → hymn URL list ────────────────────────────────────────────
-
 /**
  * Decode the XML entities the sitemap uses inside <loc> text.  Titles with an
- * apostrophe are escaped as `&apos;` (and `&amp;` etc.); the LIVE URL needs the
- * literal character, so the entity-encoded slug 404s if used verbatim.
+ * apostrophe are escaped as `&apos;` (and `&amp;` etc.). The live URL needs the
+ * literal character, so the encoded slug 404s if used as is.
  */
 function decodeXmlEntities(s: string): string {
   return s
@@ -198,15 +190,13 @@ async function fetchHymnTargets(): Promise<HymnTarget[]> {
   return targets
 }
 
-// ── Page fetch + cache ──────────────────────────────────────────────────
-
 /** Pull props.pageProps.hymn out of a hymn detail page's __NEXT_DATA__ blob. */
 function extractRawHymn(html: string): RawHymn | null {
   const m = html.match(
     /<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/
   )
   if (!m) return null
-  let data: any
+  let data: { props?: { pageProps?: { hymn?: Record<string, unknown> } } }
   try {
     data = JSON.parse(m[1])
   } catch {
@@ -245,10 +235,10 @@ async function loadRawHymn(target: HymnTarget): Promise<RawHymn | null> {
           await Bun.write(cachePath, JSON.stringify(raw))
           return raw
         }
-        // Parsed nothing usable — a transient/empty render; allow a retry.
+        // Nothing usable, probably a transient or empty render. Retry.
       }
     } catch {
-      // network error — retry
+      // network error, retry
     }
     if (attempt < FETCH_RETRIES) await new Promise((r) => setTimeout(r, RETRY_BACKOFF_MS * attempt))
   }
@@ -284,8 +274,6 @@ async function fetchAll(targets: HymnTarget[]): Promise<{
   return { hymns, failures }
 }
 
-// ── Text cleaning & parsing ─────────────────────────────────────────────
-
 /**
  * Repair mis-encoded Akan letters the source emits.  Some ~21 hymns (mostly the
  * Nkekaho supplements) carry the Akan open vowels typeset with look-alike
@@ -293,8 +281,8 @@ async function fetchAll(targets: HymnTarget[]): Promise<{
  *   • Greek ε (U+03B5)  → ɛ Latin small open e   (U+025B)
  *   • Hebrew כ (U+05DB) → ɔ Latin small open o   (U+0254)
  * and a stray box-drawing glyph ╏ (U+254F) that leaks in as visual noise is
- * dropped.  Applied to every lyric/title string before any other cleaning, so
- * downstream length/marker logic sees the canonical Akan orthography.
+ * dropped. This runs on every lyric and title string before any other
+ * cleaning, so the length and marker logic sees correct Akan spelling.
  */
 function normalizeAkan(s: string): string {
   return (s ?? "")
@@ -314,14 +302,15 @@ function cleanTitle(s: string): string {
 /**
  * Normalise the rare stray HTML the source occasionally embeds in lyric text.
  * Across the whole corpus only two tags occur, and they need different handling:
- *   • `<br>` / `<br/>` / `<br />`  → a soft break: replace with a SPACE.  (In the
- *     wild it joins a chorus marker to its first word — "Nnyeso<br />Aw'radè"
- *     must stay one token so the marker is still detected.)
- *   • any block tag (`</h2>`, `</p>`, `</div>`, `<h2>`, …) → a STANZA break
- *     ("\n\n").  (It appears glued between a verse end and the next "Nnyeso:"
- *     chorus where a blank line belongs — "dwoo.</h2>Nnyeso:".)
- * Any other tag is stripped (replaced with a space).  There are no HTML entities
- * in the Twi text (verified), but we decode defensively all the same.
+ *   • `<br>`, `<br/>` and `<br />` are soft breaks and become a space. In the
+ *     data one joins a chorus marker to its first word, as in
+ *     "Nnyeso<br />Aw'radè", and that must stay one token so the marker is
+ *     still detected.
+ *   • Any block tag (`</h2>`, `</p>`, `</div>`, `<h2>`, …) becomes a stanza
+ *     break ("\n\n"). One sits between a verse end and the next "Nnyeso:"
+ *     chorus where a blank line belongs, as in "dwoo.</h2>Nnyeso:".
+ * Any other tag becomes a space. The Twi text has no HTML entities, but we
+ * decode them anyway.
  */
 function stripHtml(text: string): string {
   let t = normalizeAkan(text) // repair mis-encoded Akan letters before any other cleaning
@@ -397,7 +386,7 @@ function stanzaToLines(body: string): string[] {
   return lines
 }
 
-/** Parse a raw hymn's TWI text into output sections. */
+/** Parse a raw hymn's Twi text into output sections. */
 function parseSections(twi: string): OutputSection[] {
   const stanzas = stripHtml(twi ?? "")
     .split(/\n[ \t]*\n/)
@@ -442,8 +431,6 @@ function buildHymn(raw: RawHymn): OutputHymn | null {
   return { number: null, title, sections }
 }
 
-// ── Quality gate ──────────────────────────────────────────────────────
-
 interface GateOffender {
   hymn: string
   issue: string
@@ -460,10 +447,10 @@ const LEAKED_VERSE_NUM_RE = /^\s*\d+\./
 const SUSPICIOUS_SCRIPT_RE = /[Ͱ-Ͽ֐-׿─-╿]/gu
 
 /**
- * Throws (failing the build) if any hymn violates a hard rule. Reports max line
- * length and a NON-FATAL warn list of any remaining suspicious-script
- * characters (mis-encoding canaries). Returns the max line length and the count
- * of suspicious characters still present after normalization (expected 0).
+ * Throws, failing the build, if any hymn breaks a hard rule. Also warns,
+ * without failing, about any leftover characters from other scripts, which
+ * point to mis-encoding. Returns the max line length and the count of those
+ * characters left after normalization, which should be 0.
  */
 function runQualityGate(label: string, hymns: OutputHymn[]): { maxLine: number; suspicious: number } {
   const offenders: GateOffender[] = []
@@ -502,7 +489,7 @@ function runQualityGate(label: string, hymns: OutputHymn[]): { maxLine: number; 
       `(cap ${GATE_MAX_LINE}), ${offenders.length} hard offenders, ` +
       `${suspicious} suspicious-script chars`
   )
-  // NON-FATAL: surface any look-alike characters that survived normalization.
+  // Warn, without failing, about look-alike characters that survived normalization.
   if (suspicious > 0) {
     const summary = [...suspiciousChars.entries()]
       .sort((a, b) => b[1] - a[1])
@@ -519,8 +506,6 @@ function runQualityGate(label: string, hymns: OutputHymn[]): { maxLine: number; 
   return { maxLine, suspicious }
 }
 
-// ── Main ─────────────────────────────────────────────────────────────
-
 async function main() {
   await mkdir(CACHE_DIR, { recursive: true })
 
@@ -533,7 +518,7 @@ async function main() {
 
   const targets = await fetchHymnTargets()
   if (targets.length < 700) {
-    throw new Error(`Sitemap yielded only ${targets.length} hymn pages (expected ~770) — source may have changed.`)
+    throw new Error(`Sitemap yielded only ${targets.length} hymn pages (expected ~770). The source may have changed.`)
   }
 
   console.log(`  ⬇ Fetching ${targets.length} hymn pages (concurrency ${CONCURRENCY}, cache ${CACHE_DIR}) ...`)
@@ -544,7 +529,7 @@ async function main() {
   if (failRate > MAX_FAIL_RATE) {
     console.error(`  ❌ Failed codes: ${failures.join(", ")}`)
     throw new Error(
-      `Fetch failure rate ${(failRate * 100).toFixed(1)}% exceeds ${MAX_FAIL_RATE * 100}% — aborting (${failures.length} failures).`
+      `Fetch failure rate ${(failRate * 100).toFixed(1)}% exceeds ${MAX_FAIL_RATE * 100}%. Aborting (${failures.length} failures).`
     )
   }
   if (failures.length) console.log(`     (failed codes, under threshold: ${failures.join(", ")})`)
@@ -573,20 +558,20 @@ async function main() {
   main.sort((a, b) => (a.number ?? 0) - (b.number ?? 0))
   supp.sort((a, b) => a.title.localeCompare(b.title, "en"))
 
-  // ── Coverage cross-check (informational) ──────────────────────────────
+  // Coverage cross-check (informational)
   const haveMain = new Set(main.map((h) => h.number))
   const gaps: number[] = []
   for (let n = MAIN_MIN; n <= MAIN_MAX; n++) if (!haveMain.has(n)) gaps.push(n)
 
-  // ── Quality gate (throws on violation) ────────────────────────────────
+  // Quality gate (throws on violation)
   const { maxLine: mainMax, suspicious: mainSus } = runQualityGate("main", main)
   const { maxLine: suppMax, suspicious: suppSus } = runQualityGate("supplements", supp)
 
-  // ── Write outputs ─────────────────────────────────────────────────────
+  // Write outputs
   await Bun.write(MAIN_JSON, JSON.stringify(main, null, 2))
   await Bun.write(SUPP_JSON, JSON.stringify(supp, null, 2))
 
-  // ── Report ─────────────────────────────────────────────────────────────
+  // Report
   const mainSections = main.reduce((n, h) => n + h.sections.length, 0)
   const suppSections = supp.reduce((n, h) => n + h.sections.length, 0)
   console.log(`\n  ✓ Main hymns:   ${main.length} (${mainSections} sections) → ${MAIN_JSON}`)
@@ -600,12 +585,12 @@ async function main() {
     console.warn(`     ⚠️  supplement count ${supp.length} is below expected ~${SUPP_EXPECTED} (alert threshold ${SUPP_ALERT_BELOW})`)
   else
     console.log(`     supplement count ${supp.length} (expected ~${SUPP_EXPECTED})`)
-  if (dropped.length) console.log(`     dropped (no usable Twi text): ${dropped.length} — ${dropped.join(", ")}`)
+  if (dropped.length) console.log(`     dropped (no usable Twi text): ${dropped.length}: ${dropped.join(", ")}`)
 
   // Sample stanza of hymn 1 (≤ 6 lines) for eyeballing.
   const h1 = main.find((h) => h.number === 1)
   if (h1) {
-    console.log(`\n  Sample — Twi hymn #1 "${h1.title}", ${h1.sections[0].label}:`)
+    console.log(`\n  Sample: Twi hymn #1 "${h1.title}", ${h1.sections[0].label}:`)
     h1.sections[0].lines.slice(0, 6).forEach((l) => console.log(`     | ${l}`))
   }
   console.log()

@@ -2,9 +2,8 @@ import type { Presentation } from "@/types"
 import { SLIDE_W, SLIDE_H } from "@/types/presentation"
 
 /**
- * A built-in sample deck so the Presentations library isn't empty before the
- * editor/import exist. Demonstrates text, a shape, and gradient/solid
- * backgrounds across multiple slides.
+ * A built-in sample deck so the Presentations library isn't empty on first run.
+ * It has text, a shape, and gradient and solid backgrounds across a few slides.
  */
 export const SAMPLE_PRESENTATION: Presentation = {
   id: "sample-welcome",

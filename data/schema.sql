@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS embedding_status (
     UNIQUE(translation_id, model_name)
 );
 
--- Hymnal collections — builtin (SDA, Popular) and future user-created entries.
+-- Hymnal collections: the builtin ones (SDA, Popular) and user-created ones.
 -- slug is the stable identifier. collection on songs mirrors the display name
 -- so existing UI display code keeps working without a join.
 CREATE TABLE IF NOT EXISTS hymnals (
@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS hymnals (
 );
 
 -- Songs / hymns across one or more bundled hymnals. A song has ordered
--- sections (stanzas, refrains, choruses) — each section is one presentable slide.
+-- sections (stanzas, refrains, choruses), and each section is one slide.
 -- hymnal_slug is the stable FK into hymnals. collection mirrors the hymnal's
 -- display name so UI code can show it without a join.
 CREATE TABLE IF NOT EXISTS songs (

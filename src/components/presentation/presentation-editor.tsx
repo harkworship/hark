@@ -13,7 +13,7 @@ import {
   XIcon,
 } from "lucide-react"
 import { convertFileSrc } from "@tauri-apps/api/core"
-import { toast } from "sonner"
+import { notify } from "@/engine/notify"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { usePresentationStore } from "@/stores/presentation-store"
@@ -24,7 +24,7 @@ import { ElementInspector } from "@/components/presentation/element-inspector"
 import { PresentationThemePicker } from "@/components/presentation/presentation-theme-picker"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 
-/** Full-screen slide editor (mirrors the theme designer's overlay pattern). */
+/** Full-screen slide editor. Uses the same overlay layout as the theme designer. */
 export function PresentationEditor() {
   const isOpen = usePresentationStore((s) => s.isEditorOpen)
   const draft = usePresentationStore((s) => s.draft)
@@ -36,7 +36,7 @@ export function PresentationEditor() {
   const [namingOpen, setNamingOpen] = useState(false)
   const [themeName, setThemeName] = useState("")
 
-  // Editor-local keyboard: delete selection, undo/redo. Ignore while typing.
+  // Delete, undo and redo for this editor. Ignored while typing.
   useEffect(() => {
     if (!isOpen) return
     const onKey = (e: KeyboardEvent) => {
@@ -61,16 +61,15 @@ export function PresentationEditor() {
 
   const store = usePresentationStore.getState()
 
-  // If a custom theme is applied to this deck, "Save" overwrites it; otherwise
-  // (built-in or none applied) we prompt for a name and save a new theme —
-  // always via in-app UI, never a browser dialog.
+  // Save overwrites the deck's custom theme. With a built-in theme or none, ask
+  // for a name in our own dialog and save a new theme.
   const appliedTheme = activeThemeId ? themes.find((t) => t.id === activeThemeId) : undefined
   const canOverwrite = !!appliedTheme && !appliedTheme.builtin
 
   const saveTheme = () => {
     if (canOverwrite && appliedTheme) {
       store.overwriteTheme(appliedTheme.id)
-      toast.success(`Updated “${appliedTheme.name}”`)
+      notify.success(`Updated “${appliedTheme.name}”`)
     } else {
       setThemeName(draft?.title ?? "Theme")
       setNamingOpen(true)
@@ -79,7 +78,7 @@ export function PresentationEditor() {
   const confirmSaveAsNew = () => {
     store.saveMasterAsTheme(themeName.trim() || draft?.title || "Theme")
     setNamingOpen(false)
-    toast.success("Theme saved")
+    notify.success("Theme saved")
   }
 
   const onPickVideo = () => {
@@ -118,7 +117,6 @@ export function PresentationEditor() {
         >
           <DialogPrimitive.Title className="sr-only">Presentation Editor</DialogPrimitive.Title>
 
-          {/* Top bar */}
           <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-card px-4">
             <Input
               value={draft?.title ?? ""}
@@ -189,7 +187,6 @@ export function PresentationEditor() {
             </Button>
           </div>
 
-          {/* 3-panel layout */}
           <div
             className="min-h-0 flex-1"
             style={{ display: "grid", gridTemplateColumns: "200px 1fr 300px" }}
@@ -214,7 +211,7 @@ export function PresentationEditor() {
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
 
-      {/* In-app "save as new theme" naming dialog (never a browser prompt). */}
+      {/* Name dialog for "save as new theme". Browser prompts don't work here. */}
       <Dialog open={namingOpen} onOpenChange={setNamingOpen}>
         <DialogContent className="sm:max-w-[360px] gap-3" showCloseButton={false}>
           <DialogHeader>

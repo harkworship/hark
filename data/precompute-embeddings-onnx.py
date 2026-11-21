@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Pre-compute verse embeddings using the SAME ONNX model the Rust app uses.
+Pre-compute verse embeddings with the same ONNX model the Rust app uses.
 
 This ensures the precomputed verse embeddings are in the exact same vector space
 as runtime query embeddings. Uses the `sentence_embedding` output from the ONNX
@@ -22,7 +22,6 @@ import numpy as np
 import onnxruntime as ort
 from tokenizers import Tokenizer
 
-# ── Paths ───────────────────────────────────────────────────────────
 ROOT = Path(__file__).resolve().parent.parent
 VERSES_PATH = ROOT / "data" / "verses-for-embedding.json"
 EMB_OUT = ROOT / "embeddings" / "kjv-qwen3-0.6b.bin"
@@ -85,7 +84,7 @@ def main():
     print(f"  {len(entries)} verses loaded")
 
     ids = [e["id"] for e in entries]
-    texts = [e["text"] for e in entries]  # NO prefix — documents get no prefix
+    texts = [e["text"] for e in entries]  # documents get no prefix
 
     # Process in batches
     print(f"\nEncoding {len(texts)} verses in batches of {BATCH_SIZE}...")

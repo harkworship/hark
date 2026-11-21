@@ -1,30 +1,30 @@
 import { describe, expect, it } from "vitest"
 import { combineColumnHeights } from "./verse-renderer"
 
-// `combineColumnHeights` is the pure (canvas-free) seam of the verse-height
-// measurement: given the already-measured primary block and an optional
-// bilingual secondary block (each measured at ITS column's half-width, equal
-// font size), it returns the combined geometry the auto-fit / centering math
-// consumes. In bilingual "Both" mode the two stanzas render as side-by-side
-// COLUMNS, so the combined height is the TALLER column (no vertical gap — the
-// gap between columns is horizontal) and the combined extent is the full text
-// width. The vitest env is `node` (no DOM/canvas), so we exercise the
-// arithmetic directly rather than driving a real CanvasRenderingContext2D.
+// `combineColumnHeights` is the canvas-free part of verse-height measurement.
+// It takes the measured primary block and an optional bilingual secondary
+// block, each measured at its column's half-width with equal font size, and
+// returns the combined geometry the auto-fit and centering math use. In
+// bilingual "Both" mode the stanzas render as side-by-side columns, so the
+// combined height is the taller column and the combined extent is the full
+// text width. The gap between columns is horizontal, so no vertical gap is
+// added. Vitest runs in `node` with no DOM or canvas, so we test the
+// arithmetic directly instead of a real CanvasRenderingContext2D.
 
 describe("combineColumnHeights", () => {
   const primary = { height: 200, maxLineWidth: 800 }
   const fullTextWidth = 1000
 
   it("returns the primary unchanged when there is no secondary block", () => {
-    // Regression guard: single-language rendering must measure exactly as before.
+    // Single-language rendering must measure the same as the primary block alone.
     const result = combineColumnHeights(primary, null, fullTextWidth)
     expect(result).toEqual(primary)
-    // Same object contents, byte-identical fields (full width is NOT imposed).
+    // Same object contents and identical fields. Full width is not imposed.
     expect(result.height).toBe(primary.height)
     expect(result.maxLineWidth).toBe(primary.maxLineWidth)
   })
 
-  it("uses the TALLER column's height — no vertical gap is added", () => {
+  it("uses the taller column's height and adds no vertical gap", () => {
     const secondary = { height: 120, maxLineWidth: 600 }
     const result = combineColumnHeights(primary, secondary, fullTextWidth)
     // Columns are top-aligned: combined height is just the max of the two, with

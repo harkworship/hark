@@ -12,13 +12,14 @@ use crate::events::{
 };
 use crate::state::{lock_or_recover, AppState};
 
-/// [DIAG] Running totals for AppState mutex contention on the direct-detection
-/// hot path. Direct-mode detection runs on every Final transcript fragment
-/// inside spawn_blocking, so high contention here means workers are stalling.
+/// [DIAG] Running counts of `AppState` lock contention on the direct-detection
+/// path. Direct detection runs inside `spawn_blocking` on every Final
+/// fragment, so a high contended count means workers are stalling.
 static DIRECT_LOCK_OK: AtomicU64 = AtomicU64::new(0);
 static DIRECT_LOCK_CONTENDED: AtomicU64 = AtomicU64::new(0);
 
-/// Send a completed sentence to the semantic worker (drop-if-busy).
+/// Send a completed sentence to the semantic worker, or drop it if the worker
+/// is busy.
 fn send_sentence(
     tx: &tokio::sync::mpsc::Sender<String>,
     sentence: String,
@@ -47,7 +48,7 @@ fn send_sentence(
     }
 }
 
-/// Truncate a string to at most `max_bytes`, snapping to a valid UTF-8 char boundary.
+/// Truncate `s` to at most `max_bytes` without splitting a UTF-8 character.
 fn truncate_safe(s: &str, max_bytes: usize) -> &str {
     if s.len() <= max_bytes {
         return s;
@@ -59,8 +60,8 @@ fn truncate_safe(s: &str, max_bytes: usize) -> &str {
     &s[..end]
 }
 
-/// Create the JSONL transcript log for this session (opt-in setting).
-/// Lives in $APPLOCALDATA/transcripts/session-<unix-secs>.jsonl.
+/// Create this session's JSONL transcript log. Logging is an opt-in setting.
+/// The file goes in `$APPLOCALDATA/transcripts/`.
 fn create_transcript_log(
     app: &AppHandle,
 ) -> Result<std::io::BufWriter<std::fs::File>, String> {
@@ -70,8 +71,8 @@ fn create_transcript_log(
         .map_err(|e| e.to_string())?
         .join("transcripts");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    // Millisecond granularity: File::create truncates, and two sessions can
-    // start within the same second (error → immediate restart).
+    // Use milliseconds in the name. File::create truncates, and an error followed
+    // by an instant restart can start two sessions in the same second.
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -85,14 +86,14 @@ fn create_transcript_log(
 use hark_audio::{AudioConfig, AudioFrame};
 use hark_stt::{DeepgramClient, SttConfig, SttProvider, TranscriptEvent};
 
-/// Start the full audio-capture-to-transcription pipeline.
+/// Start the audio capture to transcription pipeline.
 ///
-/// 1. Opens the microphone via cpal (on a dedicated thread so the non-Send
-///    `AudioCapture` never crosses thread boundaries).
-/// 2. Connects to the selected STT provider (Deepgram cloud or Whisper local).
-/// 3. Fans audio out to both the level meter (emits `audio_level` events) and STT.
-/// 4. Receives transcripts and emits `transcript_partial` / `transcript_final` events.
-/// 5. On final transcripts, runs the detection pipeline and emits `verse_detected` events.
+/// 1. Opens the microphone with cpal on its own thread, because
+///    `AudioCapture` is not `Send` and must stay on one thread.
+/// 2. Connects to the selected STT provider, Deepgram (cloud) or Whisper (local).
+/// 3. Sends audio to the level meter, which emits `audio_level`, and to STT.
+/// 4. Emits `transcript_partial` and `transcript_final` for incoming transcripts.
+/// 5. Runs detection on final transcripts and emits `verse_detections`.
 #[expect(clippy::too_many_lines, reason = "pipeline setup is inherently complex")]
 #[tauri::command]
 pub async fn start_transcription(
@@ -104,7 +105,7 @@ pub async fn start_transcription(
     provider: Option<String>,
     log_transcripts: Option<bool>,
 ) -> Result<(), String> {
-    // ── 1. Guard: already running? ──────────────────────────────────────
+    // ── 1. Refuse to start twice ────────────────────────────────────────
     let (stt_active, audio_active, use_gpu_pref) = {
         let app_state = lock_or_recover(&state);
         if app_state.stt_active.load(Ordering::Relaxed) {
@@ -113,10 +114,9 @@ pub async fn start_transcription(
         (
             app_state.stt_active.clone(),
             app_state.audio_active.clone(),
-            // Stores the user's GPU preference ("auto" = try GPU). Note that
-            // WhisperProvider additionally masks this with cfg!(feature =
-            // "vulkan"), so the stored preference alone does not determine the
-            // actual inference device.
+            // "auto" means try the GPU. WhisperProvider also checks
+            // cfg!(feature = "vulkan"), so this preference alone doesn't decide the
+            // inference device.
             app_state.ai_acceleration == "auto",
         )
     };
@@ -127,7 +127,7 @@ pub async fn start_transcription(
     let stt_provider: Box<dyn SttProvider> = match provider_name {
         #[cfg(feature = "whisper")]
         "whisper" => {
-            // Resolve bundled Whisper model path.
+            // Bundled Whisper model path.
             // Dev: {CARGO_MANIFEST_DIR}/../models/whisper/ggml-large-v3-turbo-q8_0.bin
             // Prod: resource_dir()/models/whisper/ggml-large-v3-turbo-q8_0.bin
             let model_filename = "ggml-large-v3-turbo-q8_0.bin";
@@ -174,11 +174,9 @@ pub async fn start_transcription(
             );
             {
                 let mut app_state = lock_or_recover(&state);
-                // NOTE: device_label() reflects the REQUESTED device, not the
-                // actual runtime device. whisper.cpp silently falls back to CPU
-                // if Vulkan initialisation fails at model load; that fallback is
-                // not surfaced here and the stored label is not updated on that
-                // failure — this is a known, accepted limitation.
+                // device_label() is the device we asked for, which may not be the one in
+                // use. whisper.cpp falls back to CPU without telling us if Vulkan fails at
+                // model load, and the stored label isn't updated. We accept that.
                 app_state.whisper_device = provider.device_label().to_string();
             }
             log::info!("Whisper device: {}", provider.device_label());
@@ -192,7 +190,7 @@ pub async fn start_transcription(
             );
         }
         _ => {
-            // Deepgram (default)
+            // Deepgram is the default.
             let resolved_api_key = if api_key.is_empty() {
                 std::env::var("DEEPGRAM_API_KEY").unwrap_or_default()
             } else {
@@ -231,16 +229,14 @@ pub async fn start_transcription(
     stt_active.store(true, Ordering::SeqCst);
     audio_active.store(true, Ordering::SeqCst);
 
-    // ── 3. Prepare channels ─────────────────────────────────────────────
+    // ── 3. Channels ─────────────────────────────────────────────────────
     let (audio_send_tx, audio_send_rx) = crossbeam_channel::bounded::<Vec<i16>>(64);
 
-    // ── 4. Spawn the audio-capture + fan-out thread ─────────────────────
-    // cpal's `Stream` (inside `AudioCapture`) is !Send, so we must create
-    // and drop it on the same thread. This thread:
-    //   a) starts the cpal capture
-    //   b) reads AudioFrames
-    //   c) computes levels → emits audio_level events
-    //   d) forwards samples to STT provider via crossbeam
+    // ── 4. Audio capture and fan-out thread ─────────────────────────────
+    // cpal's `Stream` inside `AudioCapture` is !Send, so it has to be created
+    // and dropped on the same thread. This thread starts capture, reads
+    // AudioFrames, emits audio_level events, and forwards samples to the STT
+    // provider over crossbeam.
     let gain_val = gain.unwrap_or(1.0).clamp(0.0, 2.0);
     let fan_active = stt_active.clone();
     let fan_app = app.clone();
@@ -248,16 +244,15 @@ pub async fn start_transcription(
     std::thread::Builder::new()
         .name("audio-fanout".into())
         .spawn(move || {
-            // Watchdog flag — set by cpal's stream-error callback when the OS
-            // device vanishes. The outer loop polls this (and frame silence)
-            // to detect loss and rebuild the capture once the device returns.
+            // cpal's stream-error callback sets this when the OS device disappears.
+            // The outer loop checks it, along with frame silence, to notice the loss
+            // and rebuild capture once the device is back.
             let device_lost = Arc::new(AtomicBool::new(false));
             let mut frame_count: u64 = 0;
             let mut announced_lost = false;
 
-            // Outer loop: rebuild `AudioCapture` whenever the device is lost
-            // and reappears. Exits only when `fan_active` is cleared by
-            // `stop_transcription`.
+            // Outer loop: rebuild `AudioCapture` each time the device is lost and comes
+            // back. It exits only when `stop_transcription` clears `fan_active`.
             'outer: loop {
                 if !fan_active.load(Ordering::SeqCst) {
                     break 'outer;
@@ -279,7 +274,7 @@ pub async fn start_transcription(
                 ) {
                     Ok(c) => {
                         if announced_lost {
-                            log::info!("[AUDIO] Source recovered — capture rebuilt");
+                            log::info!("[AUDIO] Source recovered, capture rebuilt");
                             let _ = fan_app.emit(EVENT_AUDIO_SOURCE_RECOVERED, ());
                             announced_lost = false;
                         }
@@ -288,11 +283,11 @@ pub async fn start_transcription(
                     Err(e) => {
                         if !announced_lost {
                             log::warn!(
-                                "[AUDIO] Source unavailable: {e} — waiting for reconnect"
+                                "[AUDIO] Source unavailable: {e}. Waiting for reconnect"
                             );
                             let _ = fan_app.emit(EVENT_AUDIO_SOURCE_LOST, ());
                             announced_lost = true;
-                            // Drop level meter to zero so UI reflects the gap.
+                            // Zero the level meter so the UI shows the gap.
                             let _ = fan_app.emit(
                                 EVENT_AUDIO_LEVEL,
                                 AudioLevelPayload { rms: 0.0, peak: 0.0 },
@@ -307,21 +302,20 @@ pub async fn start_transcription(
 
                 let mut last_frame_at = Instant::now();
 
-                // Inner loop: pump frames until loss is detected or stop is requested.
+                // Inner loop: pump frames until the device is lost or stop is requested.
                 loop {
                     if !fan_active.load(Ordering::SeqCst) {
                         capture.stop();
                         break 'outer;
                     }
 
-                    // Loss signal #1: cpal's err_fn fired.
-                    // Loss signal #2: no frames for >2s (some platforms silently
-                    // stop delivering rather than calling err_fn).
+                    // Two loss signals: cpal's err_fn fired, or no frames for over 2s. Some
+                    // platforms stop delivering frames without calling err_fn.
                     if device_lost.load(Ordering::SeqCst)
                         || last_frame_at.elapsed() > Duration::from_secs(2)
                     {
                         log::warn!(
-                            "[AUDIO] Source lost (err_flag={}, silent_for={:?}) — dropping capture",
+                            "[AUDIO] Source lost (err_flag={}, silent_for={:?}), dropping capture",
                             device_lost.load(Ordering::SeqCst),
                             last_frame_at.elapsed()
                         );
@@ -341,8 +335,7 @@ pub async fn start_transcription(
                             last_frame_at = Instant::now();
                             frame_count += 1;
 
-                            // (a) Compute audio levels at ~15 Hz
-                            //     At 16 kHz with ~1024-sample frames, every 4th frame is ~15 Hz.
+                            // Emit a level on every 4th frame to throttle audio_level events.
                             if frame_count % 4 == 0 {
                                 let level = hark_audio::meter::compute_level(&frame.samples);
                                 let _ = fan_app.emit(
@@ -354,12 +347,11 @@ pub async fn start_transcription(
                                 );
                             }
 
-                            // (b) Forward all audio to STT provider
                             let _ = audio_send_tx.try_send(frame.samples);
                         }
                         Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
                         Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
-                            // Capture's sender was dropped — fall through to rebuild.
+                            // The capture's sender was dropped. Fall through and rebuild.
                             break;
                         }
                     }
@@ -377,13 +369,13 @@ pub async fn start_transcription(
             format!("Failed to spawn audio fanout thread: {e}")
         })?;
 
-    // ── 5. Spawn the STT provider on the tokio runtime ──────────────────
+    // ── 5. Run the STT provider on the tokio runtime ────────────────────
     let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<TranscriptEvent>(64);
 
     let conn_active = stt_active.clone();
     let provider_log_name = stt_provider.name().to_string();
 
-    // Task A: run the STT provider (Deepgram WS+REST or Whisper local).
+    // Task A runs the STT provider (Deepgram WS+REST or local Whisper).
     tauri::async_runtime::spawn(async move {
         let result = stt_provider.start(audio_send_rx, event_tx).await;
         if let Err(e) = result {
@@ -393,27 +385,26 @@ pub async fn start_transcription(
         log::info!("[STT-{provider_log_name}] Provider task exited");
     });
 
-    // Task B: consume TranscriptEvents, emit to frontend, run detection
+    // Task B reads TranscriptEvents, emits them to the frontend and runs detection.
     let evt_active = stt_active.clone();
     let event_app = app.clone();
 
-    // Background semantic detection channel — non-blocking, drops if busy
+    // Semantic detection queue. Sends never block and drop when it's full.
     let (semantic_tx, mut semantic_rx) = tokio::sync::mpsc::channel::<String>(4);
 
-    // Background detection channel — direct + reading mode, non-blocking
+    // Direct detection and reading mode queue. Also non-blocking.
     let (detect_tx, mut detect_rx) = tokio::sync::mpsc::channel::<String>(16);
 
-    // [DIAG] Counters so we can see whether transcripts are being dropped
-    // because the detection workers can't keep up. Logged every 25 sends
-    // alongside current queue depth.
+    // [DIAG] Counts sends and drops so we can tell when the detection workers
+    // fall behind. Logged every 25 sends with the current queue depth.
     let detect_sent = Arc::new(AtomicU64::new(0));
     let detect_dropped = Arc::new(AtomicU64::new(0));
     let semantic_sent = Arc::new(AtomicU64::new(0));
     let semantic_dropped = Arc::new(AtomicU64::new(0));
 
-    // Spawn semantic detection worker (runs ONNX inference without blocking transcript).
-    // Uses spawn_blocking so ONNX doesn't starve the tokio async runtime
-    // (WebSocket readers, event emitters, etc.).
+    // Semantic detection worker. ONNX inference runs in spawn_blocking so it
+    // doesn't starve the tokio runtime, which also runs the WebSocket readers
+    // and event emitters.
     let sem_app = app.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(text) = semantic_rx.recv().await {
@@ -425,9 +416,9 @@ pub async fn start_transcription(
         }
     });
 
-    // Spawn detection worker (runs direct detection + reading mode without blocking
-    // transcript delivery). Uses spawn_blocking so mutex locks and DB I/O don't
-    // starve the tokio runtime.
+    // Direct detection and reading mode worker, kept off the transcript path.
+    // It uses spawn_blocking so mutex locks and DB I/O don't starve the tokio
+    // runtime.
     let det_app = app.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(transcript) = detect_rx.recv().await {
@@ -446,7 +437,7 @@ pub async fn start_transcription(
     let semantic_sent_evt = semantic_sent.clone();
     let semantic_dropped_evt = semantic_dropped.clone();
 
-    // Opt-in transcript capture for detection tuning (corpus growth loop).
+    // Opt-in transcript log, used to collect real sermons for detection tuning.
     let mut transcript_log = if log_transcripts.unwrap_or(false) {
         match create_transcript_log(&app) {
             Ok(writer) => Some(writer),
@@ -460,10 +451,9 @@ pub async fn start_transcription(
     };
 
     tauri::async_runtime::spawn(async move {
-        // Sentence-cadence buffer for the semantic path. Owned exclusively
-        // by this task — no new locks (spec §2.1). Direct detection keeps
-        // running on raw fragments; only the semantic path waits for
-        // complete sentences.
+        // Sentence buffer for the semantic path. Only this task touches it, so it
+        // needs no lock. Direct detection still runs on raw fragments. Only the
+        // semantic path waits for full sentences.
         let mut sentence_buffer = hark_detection::SentenceBuffer::new();
         let mut flush_interval =
             tokio::time::interval(std::time::Duration::from_secs(1));
@@ -491,8 +481,8 @@ pub async fn start_transcription(
                                     },
                                 );
 
-                                // Check for translation commands on partials too (cheap string matching)
-                                // This makes translation switching feel instant without waiting for speech_final
+                                // Check translation commands on partials too. It's cheap string matching,
+                                // and switching feels instant instead of waiting for speech_final.
                                 check_translation_command(&event_app, &transcript);
                                 log::debug!("[EVT] Partial processed in {:?}", t0.elapsed());
                             }
@@ -505,9 +495,8 @@ pub async fn start_transcription(
                         } => {
                             if !transcript.is_empty() {
                                 let t0 = std::time::Instant::now();
-                                // Synchronous std-fs write is intentional: final
-                                // fragments arrive at ~1 Hz and the flush is tiny —
-                                // do not move this into a hot path.
+                                // A synchronous std::fs write is fine here. Finals arrive about once a
+                                // second and the flush is tiny. Keep it out of any hot path.
                                 if let Some(writer) = transcript_log.as_mut() {
                                     use std::io::Write;
                                     #[expect(clippy::cast_possible_truncation, reason = "millis fit u64 for centuries")]
@@ -523,8 +512,7 @@ pub async fn start_transcription(
                                     let _ = writeln!(writer, "{line}");
                                     let _ = writer.flush();
                                 }
-                                // Emit as permanent transcript segment IMMEDIATELY
-                                // (never blocked by detection work)
+                                // Emit the final transcript segment right away, before any detection work.
                                 let _ = event_app.emit(
                                     EVENT_TRANSCRIPT_FINAL,
                                     TranscriptPayload {
@@ -534,11 +522,11 @@ pub async fn start_transcription(
                                     },
                                 );
 
-                                // Check for translation commands (cheap, <1ms, stays inline)
+                                // Translation commands are cheap (<1ms), so check them inline.
                                 check_translation_command(&event_app, &transcript);
 
-                                // Fire-and-forget: detection runs in background thread pool.
-                                // Event consumer proceeds immediately to next transcript.
+                                // Detection runs on the worker pool. The consumer moves straight on to the
+                                // next transcript.
                                 match detect_tx.try_send(transcript.clone()) {
                                     Ok(()) => {
                                         let n = detect_sent_evt.fetch_add(1, Ordering::Relaxed) + 1;
@@ -560,12 +548,10 @@ pub async fn start_transcription(
                                     }
                                 }
 
-                                // Sentence-cadence semantic path: accumulate
-                                // fragments into complete sentences; flush on
-                                // sentence punctuation, on the provider's
-                                // speech_final signal, or via the 1s interval
-                                // fallback. Whisper sets speech_final on every
-                                // Final, so each utterance flushes immediately.
+                                // Semantic path: collect fragments into full sentences. A sentence flushes
+                                // on end punctuation, on the provider's speech_final, or on the 1s interval
+                                // tick below. Whisper sets speech_final on every Final, so each of its
+                                // utterances flushes at once.
                                 if let Some(sentence) = sentence_buffer.append(&transcript) {
                                     send_sentence(
                                         &semantic_tx,
@@ -588,9 +574,8 @@ pub async fn start_transcription(
                                 log::debug!("[EVT] Final processed in {:?} ({:?})", t0.elapsed(), truncate_safe(&transcript, 40));
                             }
                         }
-                        // Intentional no-op: speech_final already flushes the
-                        // sentence buffer at end-of-speech; flushing here too
-                        // would double-send the same sentence.
+                        // Do nothing. speech_final already flushes the sentence buffer at the end of
+                        // speech, and flushing here too would send the same sentence twice.
                         TranscriptEvent::UtteranceEnd => {}
                         TranscriptEvent::SpeechStarted => {
                             let _ = event_app.emit("stt_speech_started", ());
@@ -613,7 +598,7 @@ pub async fn start_transcription(
                     if !evt_active.load(Ordering::SeqCst) {
                         break;
                     }
-                    // 3s-silence fallback flush (buffer-internal timeout).
+                    // The buffer flushes on its own 3s silence timeout.
                     if let Some(sentence) = sentence_buffer.check_timeout() {
                         send_sentence(
                             &semantic_tx,
@@ -632,17 +617,17 @@ pub async fn start_transcription(
     Ok(())
 }
 
-/// Run direct (regex/pattern) detection only. Instant, no ONNX.
-/// Uses SEPARATE Mutex<DirectDetector> and Mutex<DetectionMerger> so it
-/// never blocks on the semantic worker, and cooldown state persists across calls.
-/// Returns true if high-confidence results were found (>= 0.90).
+/// Run direct (regex and pattern) detection only. It's fast and skips ONNX.
+/// `DirectDetector` and `DetectionMerger` have their own mutexes, so this never
+/// waits on the semantic worker, and cooldown state carries across calls.
+/// Returns true if any result had confidence of 0.90 or more.
 #[expect(clippy::similar_names, reason = "merger and merged are naturally named")]
 fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
     use hark_detection::{DirectDetector, DetectionMerger};
 
     let t0 = std::time::Instant::now();
     let detector_state: State<'_, Mutex<DirectDetector>> = app.state();
-    // lock_or_recover: a panicked worker must never permanently disable detection.
+    // lock_or_recover, so one panicked worker can't disable detection for good.
     let mut detector = lock_or_recover(&detector_state);
     let direct_results = detector.detect(transcript);
     drop(detector); // Release immediately
@@ -651,11 +636,10 @@ fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
         return false;
     }
 
-    // Check if any result has high confidence before merging
     let has_high_confidence = direct_results.iter().any(|d| d.confidence >= 0.90);
 
-    // Merge using the managed merger (persists cooldown state across calls,
-    // preventing duplicate emissions when running on both partials and finals)
+    // The managed merger keeps cooldown state across calls. That stops duplicate
+    // emissions when detection runs on both partials and finals.
     let merger_state: State<'_, Mutex<DetectionMerger>> = app.state();
     let mut merger = lock_or_recover(&merger_state);
     let merged = merger.merge(direct_results, vec![]);
@@ -664,11 +648,11 @@ fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
         return false;
     }
 
-    // Resolve verse info from DB (needs AppState, but only briefly for DB lookup)
+    // Look up verse text. AppState is held only for the DB lookup.
     let app_managed: State<'_, Mutex<AppState>> = app.state();
     let app_state = match app_managed.try_lock() {
         Ok(guard) => Some(guard),
-        // Poisoned just means some worker panicked while holding it — recover.
+        // Poisoned only means a worker panicked while holding it. Recover.
         Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
         Err(TryLockError::WouldBlock) => None,
     };
@@ -676,9 +660,9 @@ fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
         let bad = DIRECT_LOCK_CONTENDED.fetch_add(1, Ordering::Relaxed) + 1;
         let good = DIRECT_LOCK_OK.load(Ordering::Relaxed);
         log::warn!(
-            "[DET-DIRECT] AppState try_lock FAILED (contention) ok={good} contended={bad} — emitting without verse text"
+            "[DET-DIRECT] AppState try_lock FAILED (contention) ok={good} contended={bad}, emitting without verse text"
         );
-        // AppState locked — emit results without verse text
+        // AppState is busy, so emit the results without verse text.
         let results: Vec<super::detection::DetectionResult> = merged
             .iter()
             .map(|m| {
@@ -723,25 +707,25 @@ fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
     has_high_confidence
 }
 
-/// Spot and resolve spoken hymn/song references ("hymn 250",
-/// "let's sing Amazing Grace") and emit `song_detections`.
+/// Find and resolve spoken hymn or song references ("hymn 250", "let's sing
+/// Amazing Grace") and emit `song_detections`.
 ///
-/// Mirrors [`run_direct_detection`]'s lock discipline: spotting is pure and
-/// fast (own mutex, never blocks on `AppState`); the `AppState` lock is held
-/// only for the DB resolution. Unlike the verse path, which can still emit
-/// a result without verse text under contention, the song path can do nothing
-/// without the DB — so we use a blocking lock rather than try-and-skip; a
-/// spoken hymn reference would otherwise be permanently lost if the semantic
-/// worker happens to hold `AppState` at the same moment (observed live).
-/// Worst case we wait a few ms. Lock order AppState → SongCooldown is unique
-/// to this function, so blocking cannot deadlock. The cooldown guard is taken
-/// only WHILE `AppState` is held; all guards drop before the emit.
+/// Spotting is pure and has its own mutex, as in [`run_direct_detection`]. The
+/// `AppState` lock is held only to query the DB. The verse path can emit a
+/// result without verse text when `AppState` is busy, but the song path can't
+/// do anything without the DB. So this takes a blocking lock instead of
+/// try-and-skip. With try-and-skip, a spoken hymn number was lost whenever
+/// the semantic worker held `AppState` at that moment, and we saw that happen
+/// live. The worst case is a wait of a few ms. Only this function takes
+/// `AppState` and then `SongCooldown`, so the blocking lock can't deadlock.
+/// The cooldown guard is taken only while `AppState` is held, and both drop
+/// before the emit.
 fn run_song_detection(app: &AppHandle, transcript: &str) {
     use hark_detection::SongSpotter;
 
     let t0 = std::time::Instant::now();
 
-    // 1. Pure spotting (cheap; own mutex, never blocks on AppState).
+    // 1. Spotting is pure and cheap, with its own mutex.
     let spotter_state: State<'_, Mutex<SongSpotter>> = app.state();
     let mut spotter = lock_or_recover(&spotter_state);
     let queries = spotter.spot(transcript);
@@ -750,15 +734,10 @@ fn run_song_detection(app: &AppHandle, transcript: &str) {
         return;
     }
 
-    // 2. Resolve against the hymnal DB. AppState is held only briefly, and
-    //    only here. Blocking lock (we're inside spawn_blocking): unlike the
-    //    verse path, which can still emit a result without verse text under
-    //    contention, the song path can do nothing without the DB — a
-    //    try-and-skip here permanently drops a spoken hymn reference (observed
-    //    live when the semantic worker held AppState for its FTS query). Worst
-    //    case we wait a few ms. Lock order AppState → SongCooldown is unique
-    //    to this function, so blocking cannot deadlock. Both guards drop at the
-    //    end of this block.
+    // 2. Resolve against the hymnal DB. This is the only place AppState is held.
+    //    It's a blocking lock, which is fine inside spawn_blocking. See the doc
+    //    comment above for why try-and-skip isn't used here. Both guards drop
+    //    at the end of this block.
     let results = {
         let app_managed: State<'_, Mutex<AppState>> = app.state();
         let app_state = lock_or_recover(&app_managed);
@@ -768,7 +747,7 @@ fn run_song_detection(app: &AppHandle, transcript: &str) {
         let cooldown_state: State<'_, Mutex<super::song_detection::SongCooldown>> = app.state();
         let mut cooldown = lock_or_recover(&cooldown_state);
         super::song_detection::resolve_queries(db, &app_state.number_hymnal, &queries, &mut cooldown)
-    }; // app_state + cooldown guards dropped here
+    }; // app_state and cooldown guards drop here
 
     if results.is_empty() {
         return;
@@ -789,36 +768,36 @@ fn run_song_detection(app: &AppHandle, transcript: &str) {
     log::info!("[DET-SONG] took {:?} for {:?}", t0.elapsed(), truncate_safe(transcript, 50));
 }
 
-/// Hybrid semantic detection on COMPLETE SENTENCES (sentence cadence).
+/// Hybrid semantic detection, run once per complete sentence.
 ///
-/// 1. FTS5 phrase+AND tiers only — the OR tier matches nearly any sentence
-///    and is excluded from the live path (manual search keeps it).
-/// 2. Vector search when the ONNX model is loaded; model absent → one log
-///    line, FTS5-only continues.
-/// 3. `hybrid::combine_semantic` (pure): dedup, agreement boost, honest
-///    tier/BM25-derived confidences.
-/// 4. Verses the direct path recently emitted are dropped (direct wins),
-///    then everything flows through the SAME managed `DetectionMerger` as
-///    the direct path — shared cooldown, one auto-queue policy.
+/// 1. FTS5 phrase and AND tiers only. The OR tier matches almost any sentence,
+///    so it's left out of the live path. Manual search still uses it.
+/// 2. Vector search when the ONNX model is loaded. Without the model it logs
+///    one line and continues with FTS5 alone.
+/// 3. `hybrid::combine_semantic` is pure. It dedups, boosts candidates both
+///    sources agree on, and derives confidence from the tier or BM25 score.
+/// 4. Verses the direct path emitted recently are dropped, since direct wins.
+///    The rest go through the same managed `DetectionMerger` the direct path
+///    uses, so both share one cooldown and one auto-queue policy.
 ///
-/// Lock discipline: locks are taken strictly one at a time and dropped
-/// before the next (`AppState` → pipeline → `AppState` → `DirectDetector` →
-/// `DetectionMerger` → `AppState`); never nested.
+/// Locks are taken one at a time and each is dropped before the next
+/// (`AppState`, pipeline, `AppState`, `DirectDetector`, `DetectionMerger`,
+/// `AppState`). They are never nested.
 fn run_semantic_detection(app: &AppHandle, transcript: &str) {
     use hark_detection::{hybrid, DetectionMerger, DetectionPipeline, DirectDetector};
 
     let t0 = std::time::Instant::now();
     log::info!("[DET-SEMANTIC] Running on: {:?}", truncate_safe(transcript, 80));
 
-    // A quote needs at least two significant words: a lone numeral or filler
-    // fragment ("43.", "In 21", "Him 54" — all observed live) matches FTS5
-    // tiers spuriously and floods junk suggestion cards.
+    // A quote needs at least two significant words. A lone number or filler
+    // fragment like "43.", "In 21" or "Him 54" (all seen live) matches the FTS5
+    // tiers by accident and floods the UI with junk suggestion cards.
     if hark_bible::significant_word_count(transcript) < 2 {
-        log::debug!("[DET-SEMANTIC] Skipping — fewer than 2 significant words");
+        log::debug!("[DET-SEMANTIC] Skipping, fewer than 2 significant words");
         return;
     }
 
-    // 1. FTS5 live tiers (~5-20ms). AppState held only for the query.
+    // 1. FTS5 live tiers, about 5-20ms. AppState is held only for the query.
     let fts = {
         let managed: State<'_, Mutex<AppState>> = app.state();
         let app_state = lock_or_recover(&managed);
@@ -829,14 +808,14 @@ fn run_semantic_detection(app: &AppHandle, transcript: &str) {
             .unwrap_or_default()
     };
 
-    // 2. Vector search (50-400ms when the ONNX model is loaded).
+    // 2. Vector search, 50-400ms when the ONNX model is loaded.
     let vector_raw = {
         let pipeline_state: State<'_, Mutex<DetectionPipeline>> = app.state();
         let mut pipeline = lock_or_recover(&pipeline_state);
         if pipeline.has_semantic() {
             pipeline.detect_semantic_raw(transcript)
         } else {
-            log::info!("[DET-SEMANTIC] No vector model loaded — FTS5-only");
+            log::info!("[DET-SEMANTIC] No vector model loaded, using FTS5 only");
             vec![]
         }
     };
@@ -846,8 +825,8 @@ fn run_semantic_detection(app: &AppHandle, transcript: &str) {
         return;
     }
 
-    // 3. Resolve vector verse_ids → refs so the pure combiner can dedup by
-    //    verse. Unresolvable ids are dropped (cannot be displayed anyway).
+    // 3. Map vector verse_ids to refs so the combiner can dedup by verse. Ids
+    //    that don't resolve are dropped, since they can't be shown anyway.
     let vector: Vec<hark_detection::Detection> = if vector_raw.is_empty() {
         vec![]
     } else {
@@ -885,7 +864,7 @@ fn run_semantic_detection(app: &AppHandle, transcript: &str) {
         return;
     }
 
-    // 4a. Direct wins: drop verses the direct detector recently emitted.
+    // 4a. Direct wins. Drop verses the direct detector emitted recently.
     {
         let detector_state: State<'_, Mutex<DirectDetector>> = app.state();
         let detector = lock_or_recover(&detector_state);
@@ -902,8 +881,8 @@ fn run_semantic_detection(app: &AppHandle, transcript: &str) {
         return;
     }
 
-    // 4b. Shared managed merger: same cooldown and auto-queue policy as the
-    //     direct path (closes the dual-brain emission gap).
+    // 4b. Same managed merger as the direct path, so both share one cooldown and
+    //     auto-queue policy and can't both emit the same verse.
     let merged = {
         let merger_state: State<'_, Mutex<DetectionMerger>> = app.state();
         let mut merger = lock_or_recover(&merger_state);
@@ -913,7 +892,7 @@ fn run_semantic_detection(app: &AppHandle, transcript: &str) {
         return;
     }
 
-    // 5. Resolve verse text and emit. Guards drop before the emit.
+    // 5. Look up verse text and emit. The guards drop before the emit.
     let results: Vec<super::detection::DetectionResult> = {
         let managed: State<'_, Mutex<AppState>> = app.state();
         let app_state = lock_or_recover(&managed);
@@ -932,17 +911,18 @@ fn run_semantic_detection(app: &AppHandle, transcript: &str) {
     log::info!("[DET-SEMANTIC] Total: {:?}", t0.elapsed());
 }
 
-/// Check reading mode: if active, test transcript against expected verse.
-/// If direct detection just found a new verse, start/restart reading mode.
-/// Returns `true` when reading mode handled the transcript (suppresses semantic).
+/// Handle reading mode. If it's active, test the transcript against the
+/// expected verse. If direct detection just found a new verse, start or
+/// restart reading mode. Returns `true` when reading mode handled the
+/// transcript, which skips semantic handling.
 #[expect(clippy::too_many_lines, reason = "sequential state-machine logic is clearer in one flow")]
 fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> bool {
     use hark_detection::ReadingMode;
 
-    // If direct detection found a verse, consider starting/restarting reading mode.
-    // BUT: if reading mode is already active on a book/chapter, do NOT restart
-    // on a different book — false positives from bare numbers (e.g., "verse 5"
-    // getting matched as "Job 3:5") would hijack the reading session.
+    // When direct detection finds a verse, maybe start or restart reading mode.
+    // If reading mode is already on a book and chapter, don't jump to a
+    // different book on a weak match. Bare numbers cause false positives, like
+    // "verse 5" read as "Job 3:5", and those would hijack the reading session.
     if direct_found {
         let verse_info = {
             let detector_state: State<'_, Mutex<hark_detection::DirectDetector>> = app.state();
@@ -951,11 +931,11 @@ fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> 
         };
 
         if let Some(recent) = verse_info {
-            // Get the confidence of the detection to distinguish explicit refs from false positives
+            // Confidence tells an explicit reference apart from a false positive.
             let detection_confidence = {
                 let detector_state: State<'_, Mutex<hark_detection::DirectDetector>> = app.state();
                 let detector = lock_or_recover(&detector_state);
-                // Direct detections are always high confidence
+                // Direct detections are always high confidence.
                 detector.recent_detections().front().map_or(0.0, |_| 0.95)
             };
 
@@ -963,23 +943,23 @@ fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> 
                 let rm_managed: &Mutex<ReadingMode> = app.state::<Mutex<ReadingMode>>().inner();
                 let rm = lock_or_recover(rm_managed);
                 if !rm.is_active() && !rm.has_verses() {
-                    true // Not active, no verses loaded — start fresh
+                    true // Not active and nothing loaded, so start fresh
                 } else if !rm.is_active() && rm.has_verses() {
-                    // Paused — restart on any new explicit reference
+                    // Paused. Restart on any new explicit reference.
                     true
                 } else if rm.current_book() == recent.book_number
                     && rm.current_chapter() == recent.chapter {
-                    false // Same book+chapter — already tracking this
+                    false // Already tracking this book and chapter
                 } else if rm.current_book() != recent.book_number
                     && detection_confidence >= 0.90 {
-                    // Different book with high confidence — explicit new reference
-                    // (e.g., "John 1:1" after reading Exodus). Restart.
+                    // A different book with high confidence is an explicit new
+                    // reference, like "John 1:1" while reading Exodus. Restart.
                     true
                 } else if rm.current_book() == recent.book_number {
-                    // Same book, different chapter — natural progression
+                    // Same book, new chapter. The reader moved on.
                     true
                 } else {
-                    // Different book, low confidence — likely false positive
+                    // A different book with low confidence is likely a false positive.
                     false
                 }
             };
@@ -988,7 +968,7 @@ fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> 
                 let chapter_data = {
                     let t_db = std::time::Instant::now();
                     let app_managed: State<'_, Mutex<crate::state::AppState>> = app.state();
-                    // Blocking lock is OK — we're inside spawn_blocking, not on the async runtime.
+                    // A blocking lock is fine inside spawn_blocking.
                     let app_state = lock_or_recover(&app_managed);
                     let result = match &app_state.bible_db {
                         Some(db) => db.get_chapter(app_state.active_translation_id, recent.book_number, recent.chapter).ok(),
@@ -1014,8 +994,8 @@ fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> 
                         verses,
                     );
 
-                    // Check if transcript contains "chapter" keyword - if so, expect chapter number next
-                    // This handles "Genesis chapter" → pause → "5" → go to chapter 5
+                    // If the transcript says "chapter", expect a chapter number next. This
+                    // handles "Genesis chapter", a pause, then "5".
                     let lower = transcript.to_lowercase();
                     if lower.contains("chapter") && !lower.contains("next") && !lower.contains("previous") {
                         rm.set_expecting_chapter();
@@ -1027,7 +1007,7 @@ fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> 
 
     let rm_managed: &Mutex<ReadingMode> = app.state::<Mutex<ReadingMode>>().inner();
 
-    // Check for chapter navigation commands (e.g., "let's go to chapter seven").
+    // Chapter navigation commands, like "let's go to chapter seven".
     {
         let chapter_change = {
             let mut rm = lock_or_recover(rm_managed);
@@ -1043,7 +1023,7 @@ fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> 
             let chapter_data = {
                 let t_db = std::time::Instant::now();
                 let app_managed: State<'_, Mutex<crate::state::AppState>> = app.state();
-                // Blocking lock is OK — we're inside spawn_blocking, not on the async runtime.
+                // A blocking lock is fine inside spawn_blocking.
                 let app_state = lock_or_recover(&app_managed);
                 let result = match &app_state.bible_db {
                     Some(db) => db.get_chapter(
@@ -1061,7 +1041,7 @@ fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> 
                 if !chapter_verses.is_empty() {
                     let start_verse = change.start_verse.unwrap_or(1);
 
-                    // Find the text for the starting verse
+                    // Text of the starting verse.
                     let start_verse_text = chapter_verses
                         .iter()
                         .find(|v| v.verse == start_verse)
@@ -1081,7 +1061,7 @@ fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> 
                         verses,
                     );
 
-                    // Emit the starting verse of the new chapter
+                    // Emit the first verse of the new chapter.
                     let reference = format!("{} {}:{}", change.book_name, change.new_chapter, start_verse);
                     let advance = hark_detection::ReadingAdvance {
                         book_number: change.book_number,
@@ -1100,9 +1080,8 @@ fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> 
         }
     }
 
-    // Check reading mode for verse advancement.
-    // Allow check even when paused (has_verses but !active) so "verse N"
-    // commands can re-activate reading mode after timeout.
+    // Check for verse advancement. This also runs while paused (has_verses but
+    // not active) so a "verse N" command can resume reading mode after a timeout.
     let advance = {
         let mut rm = lock_or_recover(rm_managed);
         if !rm.is_active() && !rm.has_verses() {
@@ -1119,7 +1098,7 @@ fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> 
     false
 }
 
-/// Check for voice translation commands like "read in NIV", "switch to ESV".
+/// Handle voice translation commands like "read in NIV" or "switch to ESV".
 fn check_translation_command(app: &AppHandle, transcript: &str) {
     #[derive(serde::Serialize, Clone)]
     struct TranslationSwitch {
@@ -1133,7 +1112,7 @@ fn check_translation_command(app: &AppHandle, transcript: &str) {
     if let Some(abbrev) = detector.detect_translation_command(transcript) {
         drop(detector);
 
-        // Find the translation ID for this abbreviation
+        // Look up the translation ID for this abbreviation.
         let managed: State<'_, Mutex<AppState>> = app.state();
         let mut app_state = match managed.try_lock() {
             Ok(guard) => guard,
@@ -1158,7 +1137,7 @@ fn check_translation_command(app: &AppHandle, transcript: &str) {
     }
 }
 
-/// Stop the transcription pipeline (audio capture + STT provider).
+/// Stop the transcription pipeline, both audio capture and the STT provider.
 #[tauri::command]
 pub fn stop_transcription(
     state: State<'_, Mutex<AppState>>,
@@ -1169,7 +1148,7 @@ pub fn stop_transcription(
         return Err("Transcription is not running".into());
     }
 
-    // Setting these flags causes the background threads/tasks to exit.
+    // Clearing these flags makes the background threads and tasks exit.
     app_state.stt_active.store(false, Ordering::SeqCst);
     app_state.audio_active.store(false, Ordering::SeqCst);
 

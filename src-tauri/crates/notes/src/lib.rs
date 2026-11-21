@@ -1,14 +1,15 @@
-//! Sermon notes + summaries: `OpenRouter` (OpenAI-compatible) summarization client.
+//! Sermon notes and summaries, through an `OpenRouter` client. `OpenRouter`
+//! speaks the OpenAI-compatible API.
 //!
-//! Design: the network layer (`summarize`) is thin; all logic lives in pure
-//! functions that are straightforward to unit-test without HTTP mocking.
-//! The URL is injectable so a future integration test can point at a local stub.
+//! `summarize` only does the HTTP call. Everything else is in pure functions
+//! so the tests don't need to mock HTTP. The URL is a parameter so a test can
+//! point it at a local stub.
 
 use serde::{Deserialize, Serialize};
 
 // ── Public types ─────────────────────────────────────────────────────────────
 
-/// A generated sermon summary: the full prose plus its paragraphs.
+/// A generated sermon summary, as full prose and as paragraphs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SummaryResult {
@@ -31,27 +32,27 @@ pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1/chat/completions"
 
 // ── Pure functions ────────────────────────────────────────────────────────────
 
-/// Return the system prompt that instructs the model how to summarise sermons.
+/// Return the system prompt that tells the model how to summarise sermons.
 ///
-/// Pinned as a `&'static str` so callers can compare or log it without
-/// allocating; the wording encodes the non-negotiable constraints (faithfulness,
-/// no invented doctrine, tolerance for ASR errors).
+/// It is a `&'static str` so callers can compare or log it without
+/// allocating. The wording holds the rules the model must follow. Stay
+/// faithful to the sermon, don't invent doctrine and allow for ASR errors.
 pub fn build_system_prompt() -> &'static str {
     "You are a careful assistant that writes faithful summaries of Christian \
 sermons from live transcripts. Write flowing prose in 2 to 5 paragraphs. \
-Summarize only what the transcript actually says — never invent scripture \
-references, quotes, doctrine, or conclusions not present in the text. The \
-transcript is auto-generated speech recognition and may contain recognition \
-errors; smooth obvious mis-hearings only when the intent is unambiguous. \
-Separate paragraphs with a blank line. Output only the summary prose — no \
-headings, labels, or preamble."
+Summarize only what the transcript actually says. Never invent scripture \
+references, quotes, doctrine, or conclusions that are not in the text. The \
+transcript comes from live speech recognition and may contain errors. Fix \
+obvious mis-hearings only when the intent is clear. Use plain words and do \
+not use em dashes. Separate paragraphs with a blank line. Output only the \
+summary prose, with no headings, labels, or preamble."
 }
 
 /// Build the user turn of the prompt.
 ///
-/// When `prior_summary` is `Some`, the model is asked to keep the existing
-/// summary stable and extend it only where the new transcript adds content,
-/// preventing the summary from drifting or silently re-writing earlier points.
+/// When `prior_summary` is `Some`, the prompt asks the model to keep the
+/// existing summary as it is and only extend it where the new transcript adds
+/// something. Otherwise the summary drifts and earlier points get rewritten.
 pub fn build_user_prompt(transcript: &str, prior_summary: Option<&str>) -> String {
     match prior_summary {
         Some(prior) => format!(
@@ -66,9 +67,9 @@ Transcript so far:\n{transcript}"
 
 /// Build the JSON request body for an `OpenRouter` chat completion call.
 ///
-/// `temperature` is fixed at 0.3 — low enough for consistency, high enough
-/// that the model doesn't collapse identical-looking transcripts into identical
-/// text when the sermon content differs.
+/// `temperature` is fixed at 0.3. That is low enough to keep output
+/// consistent, but high enough that two similar-looking transcripts of
+/// different sermons don't come back as the same text.
 pub fn build_request_body(model: &str, system: &str, user: &str) -> serde_json::Value {
     serde_json::json!({
         "model": model,
@@ -82,19 +83,19 @@ pub fn build_request_body(model: &str, system: &str, user: &str) -> serde_json::
 
 /// Split prose into paragraphs.
 ///
-/// Paragraphs are delimited by one or more blank lines (lines that are empty
-/// or contain only whitespace).  Each resulting block is trimmed; empty blocks
-/// are discarded.  Single newlines *within* a block are preserved, matching
-/// the model's natural line-break behaviour inside a paragraph.
+/// One or more blank lines separate paragraphs. A blank line is empty or
+/// holds only whitespace. Each block is trimmed and empty blocks are dropped.
+/// Single newlines inside a block stay, since the model uses them for line
+/// breaks within a paragraph.
 pub fn split_paragraphs(text: &str) -> Vec<String> {
-    // A "blank line" is any line whose content is entirely whitespace.
-    // We accumulate non-blank lines into a current block and flush on blank.
+    // Collect non-blank lines into the current block and flush it at each
+    // blank line.
     let mut paragraphs: Vec<String> = Vec::new();
     let mut current: Vec<&str> = Vec::new();
 
     for line in text.lines() {
         if line.trim().is_empty() {
-            // Blank line — flush current block if non-empty.
+            // Blank line. Flush the current block if it has anything.
             if !current.is_empty() {
                 let block = current.join("\n").trim().to_owned();
                 if !block.is_empty() {
@@ -107,7 +108,7 @@ pub fn split_paragraphs(text: &str) -> Vec<String> {
         }
     }
 
-    // Flush any trailing block that wasn't followed by a blank line.
+    // Flush the last block if no blank line followed it.
     if !current.is_empty() {
         let block = current.join("\n").trim().to_owned();
         if !block.is_empty() {
@@ -118,13 +119,12 @@ pub fn split_paragraphs(text: &str) -> Vec<String> {
     paragraphs
 }
 
-/// Parse an `OpenRouter` (OpenAI-compatible) chat-completion JSON response body.
+/// Parse the JSON body of an `OpenRouter` chat completion response.
 ///
-/// Extracts `choices[0].message.content`, trims whitespace, splits into
-/// paragraphs, and returns a [`SummaryResult`].  Any deviation from the
-/// expected shape — missing field, empty content, malformed JSON — is a
-/// [`SummaryError::Parse`] with a message that names the missing piece so the
-/// caller can surface a useful error to the user.
+/// Takes `choices[0].message.content`, trims it, splits it into paragraphs
+/// and returns a [`SummaryResult`]. A missing field, empty content or bad
+/// JSON gives a [`SummaryError::Parse`] whose message names the missing
+/// piece, so the caller can show the user a useful error.
 pub fn parse_response(body: &str) -> Result<SummaryResult, SummaryError> {
     let v: serde_json::Value =
         serde_json::from_str(body).map_err(|e| SummaryError::Parse(e.to_string()))?;
@@ -157,11 +157,10 @@ pub fn parse_response(body: &str) -> Result<SummaryResult, SummaryError> {
 
 // ── Network layer ─────────────────────────────────────────────────────────────
 
-/// POST a summarization request to `OpenRouter` (or any OpenAI-compatible URL).
+/// POST a summarization request to `OpenRouter` or any other OpenAI-compatible URL.
 ///
-/// `url` is injectable for testability; production callers pass
-/// [`OPENROUTER_URL`].  The API key travels with each call and is never stored
-/// in any crate-level state.
+/// Tests can pass their own `url`. The app passes [`OPENROUTER_URL`]. The API
+/// key comes with each call and the crate never stores it.
 pub async fn summarize(
     url: &str,
     api_key: &str,
@@ -178,7 +177,7 @@ pub async fn summarize(
     let resp = client
         .post(url)
         .bearer_auth(api_key)
-        // OpenRouter attribution headers (optional but recommended by their docs).
+        // OpenRouter attribution headers. Optional, but their docs recommend them.
         .header("HTTP-Referer", "https://github.com/hijacker-mills/hark")
         .header("X-Title", "Hark")
         .json(&body)
@@ -191,7 +190,7 @@ pub async fn summarize(
         .await
         .map_err(|e| SummaryError::Http(e.to_string()))?;
     if !status.is_success() {
-        // Keep the body snippet short — error bodies can be huge HTML pages.
+        // Keep the body snippet short. Error bodies can be huge HTML pages.
         let snippet: String = text.chars().take(300).collect();
         return Err(SummaryError::Status(status.as_u16(), snippet));
     }

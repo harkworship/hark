@@ -1,0 +1,170 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+const mockInvoke = vi.fn()
+const mockError = vi.fn()
+const handlers = new Map<string, (e: { payload: unknown }) => void>()
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => mockInvoke(...args),
+}))
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (event: string, handler: (e: { payload: unknown }) => void) => {
+    handlers.set(event, handler)
+    return Promise.resolve(() => handlers.delete(event))
+  },
+}))
+
+vi.mock("./notify", () => ({
+  notify: { error: (...args: unknown[]) => mockError(...args), warn: vi.fn(), success: vi.fn() },
+}))
+
+async function load() {
+  vi.resetModules()
+  const [transcript, settings, ui, mod] = await Promise.all([
+    import("@/stores/transcript-store"),
+    import("@/stores/settings-store"),
+    import("@/stores/ui-store"),
+    import("./transcription"),
+  ])
+  return {
+    transcript: transcript.useTranscriptStore,
+    settings: settings.useSettingsStore,
+    ui: ui.useUiStore,
+    transcription: mod.transcription,
+    startEvents: mod.startTranscriptionEvents,
+  }
+}
+
+beforeEach(() => {
+  mockInvoke.mockReset()
+  mockError.mockReset()
+  handlers.clear()
+})
+
+describe("transcription.start", () => {
+  it("sends settings to start_transcription and never forwards the key for Whisper", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { settings, transcription } = await load()
+    settings.setState({ sttProvider: "whisper", deepgramApiKey: "ignored", audioDeviceId: "dev-42", gain: 1.5 })
+
+    await transcription.start()
+
+    expect(mockInvoke).toHaveBeenCalledWith("start_transcription", {
+      apiKey: "",
+      deviceId: "dev-42",
+      gain: 1.5,
+      provider: "whisper",
+      logTranscripts: false,
+    })
+  })
+
+  it("forwards the Deepgram key when Deepgram is the provider", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { settings, transcription } = await load()
+    settings.setState({ sttProvider: "deepgram", deepgramApiKey: "dg-live-123", audioDeviceId: null, gain: 1 })
+
+    await transcription.start()
+
+    expect(mockInvoke).toHaveBeenCalledWith(
+      "start_transcription",
+      expect.objectContaining({ apiKey: "dg-live-123", provider: "deepgram", deviceId: null }),
+    )
+  })
+
+  it("shows connecting until the backend answers, then transcribing", async () => {
+    let resolve: () => void = () => {}
+    mockInvoke.mockReturnValue(new Promise<void>((r) => (resolve = r)))
+    const { transcript, transcription } = await load()
+
+    const pending = transcription.start()
+    expect(transcript.getState().connectionStatus).toBe("connecting")
+    expect(transcript.getState().isTranscribing).toBe(false)
+
+    resolve()
+    await pending
+    expect(transcript.getState().isTranscribing).toBe(true)
+  })
+
+  it("asks for the Deepgram key instead of showing an error when it is missing", async () => {
+    mockInvoke.mockRejectedValue("No Deepgram API key provided. Set it in Settings or via DEEPGRAM_API_KEY env var.")
+    const { transcript, ui, transcription } = await load()
+
+    await transcription.start()
+
+    expect(ui.getState().keyPrompt).toBe("deepgram")
+    expect(mockError).not.toHaveBeenCalled()
+    expect(transcript.getState().connectionStatus).toBe("error")
+  })
+
+  it("reports any other start error", async () => {
+    mockInvoke.mockRejectedValue("Whisper model not found")
+    const { ui, transcription } = await load()
+
+    await transcription.start()
+
+    expect(ui.getState().keyPrompt).toBeNull()
+    expect(mockError).toHaveBeenCalledWith("Could not start transcription", { detail: "Whisper model not found" })
+  })
+})
+
+describe("transcription.stop", () => {
+  it("resets transcript state", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcript, transcription } = await load()
+    transcript.setState({ isTranscribing: true, currentPartial: "partial", connectionStatus: "connected" })
+
+    await transcription.stop()
+
+    expect(transcript.getState()).toMatchObject({ isTranscribing: false, currentPartial: "", connectionStatus: "disconnected" })
+    expect(mockError).not.toHaveBeenCalled()
+  })
+
+  it("stays quiet when the backend says it was not running", async () => {
+    mockInvoke.mockRejectedValue("Transcription is not running")
+    const { transcription } = await load()
+    await transcription.stop()
+    expect(mockError).not.toHaveBeenCalled()
+  })
+
+  it("reports other stop errors and still resets", async () => {
+    mockInvoke.mockRejectedValue("Audio device disappeared")
+    const { transcript, transcription } = await load()
+    transcript.setState({ isTranscribing: true, currentPartial: "mid-sentence", connectionStatus: "connected" })
+
+    await transcription.stop()
+
+    expect(mockError).toHaveBeenCalledWith("Could not stop transcription", { detail: "Audio device disappeared" })
+    expect(transcript.getState().isTranscribing).toBe(false)
+  })
+})
+
+describe("backend events", () => {
+  it("stt_error sets the error state and reports it", async () => {
+    const { transcript, startEvents } = await load()
+    startEvents()
+    handlers.get("stt_error")!({ payload: "WebSocket closed unexpectedly" })
+
+    expect(transcript.getState().connectionStatus).toBe("error")
+    expect(mockError).toHaveBeenCalledWith("Transcription error", { detail: "WebSocket closed unexpectedly" })
+  })
+
+  it("transcript_final appends a segment and clears the partial", async () => {
+    const { transcript, startEvents } = await load()
+    startEvents()
+    handlers.get("transcript_partial")!({ payload: { text: "in the beg", is_final: false, confidence: 0.5 } })
+    handlers.get("transcript_final")!({ payload: { text: "in the beginning", is_final: true, confidence: 0.9 } })
+
+    expect(transcript.getState().segments.map((s) => s.text)).toEqual(["in the beginning"])
+    expect(transcript.getState().currentPartial).toBe("")
+  })
+
+  it("stops delivering once disposed, even before listen resolves", async () => {
+    const { transcript, startEvents } = await load()
+    const stop = startEvents()
+    const handler = handlers.get("stt_connected")!
+    stop()
+    handler({ payload: null })
+    expect(transcript.getState().connectionStatus).toBe("disconnected")
+  })
+})

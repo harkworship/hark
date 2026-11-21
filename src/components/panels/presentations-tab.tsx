@@ -47,10 +47,10 @@ const VIEWS: { value: PresView; label: string; Icon: typeof LayersIcon }[] = [
 ]
 
 /**
- * Presentation library tab. Create a new deck, click to stage its first slide
- * into Preview (Take to go live), double-click to take it live, add it to the
- * schedule, or remove it. View switcher + sort mirror the Media tab. Import a
- * PowerPoint (`.pptx`) via the button or by dropping files onto the panel.
+ * Presentation library tab. Click a deck to stage its first slide in Preview,
+ * double-click to take it live, or add it to the schedule. The view switcher
+ * and sort work like the Media tab. PowerPoint files import from the button or
+ * by dropping them on the panel.
  */
 export function PresentationsTab() {
   const { items, present, remove, createAndEdit, edit, importPptx, importDroppedPptx, editInPowerPoint, rerender, exportDeck } =
@@ -79,9 +79,9 @@ export function PresentationsTab() {
     return list
   }, [items, sort])
 
-  // Accept .pptx files dragged in from the OS file explorer. Native HTML5 drop
-  // is used (Tauri's own drag-drop interception is disabled on this window), so
-  // we read the File bytes and hand them to the backend parser.
+  // Accept .pptx files dragged in from the OS file manager. Tauri's drag-drop
+  // handling is off for this window, so we take the native HTML5 drop, read the
+  // file bytes and pass them to the backend parser.
   const onDragOver = (e: React.DragEvent) => {
     if (!e.dataTransfer.types.includes("Files")) return
     e.preventDefault()
@@ -188,7 +188,7 @@ export function PresentationsTab() {
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
           <LayersIcon className="size-6 text-muted-foreground/50" />
           <p className="text-xs text-muted-foreground">
-            No presentations yet — click <span className="text-foreground">New</span> to create
+            No presentations yet. Click <span className="text-foreground">New</span> to create
             one, or <span className="text-foreground">Import</span> a PowerPoint file.
           </p>
         </div>
@@ -228,8 +228,8 @@ interface ItemProps {
 }
 
 /**
- * Deck title that switches to an inline text field while `editing`. Commits on
- * Enter/blur, cancels on Escape; the parent owns `editing`.
+ * Deck title. While `editing` it becomes a text field that commits on Enter or
+ * blur and cancels on Escape. The parent owns `editing`.
  */
 function DeckName({
   title,
@@ -292,7 +292,7 @@ function dragStart(p: Presentation) {
 
 const Thumb = memo(function Thumb({ presentation }: { presentation: Presentation }) {
   const first = presentation.slides[0]
-  // Memoize the flatten so the memoized ScaledSlideView only repaints on change.
+  // ScaledSlideView is memoized, so a stable flattened slide keeps it from repainting.
   const slide = useMemo(
     () => (first ? flattenForDisplay(first, presentation.master) : null),
     [first, presentation.master],
@@ -424,7 +424,7 @@ function Actions({
   )
 }
 
-/** Grid card (large/medium/small). `dense` hides the title bar for small. */
+/** Card for the large, medium and small views. `dense` hides the title bar. */
 function PresentationCard({
   presentation,
   onPresent,
@@ -482,7 +482,7 @@ function PresentationCard({
   )
 }
 
-/** Row layout for list (small thumb) and tiles (larger thumb beside the title). */
+/** Row for the list and tiles views. Tiles use a larger thumbnail beside the title. */
 function PresentationRow({
   presentation,
   onPresent,

@@ -11,13 +11,13 @@ export interface NdiCaptureOptions {
 /**
  * Streams a source `<canvas>` to an NDI output. A `requestAnimationFrame` loop
  * throttled to `fps` downscales the canvas into an `OffscreenCanvas` at the NDI
- * resolution, then pushes the RGBA bytes to Rust as a **raw** IPC body (not
- * base64/JSON). Alpha is preserved, so a transparent verse canvas streams as a
- * proper key/fill source.
+ * resolution, then pushes the RGBA bytes to Rust as a raw IPC body, not base64
+ * or JSON. Alpha survives, so a transparent verse canvas streams as a proper
+ * key/fill source.
  *
- * Backpressure: at most one push is in flight; frames are dropped while the
- * previous push is unresolved, so a slow bridge degrades fps instead of
- * blocking the UI thread (mirrors the backend's drop-on-busy discipline).
+ * At most one push is in flight. Frames are dropped while the previous push is
+ * pending, so a slow bridge lowers fps instead of blocking the UI thread. The
+ * backend drops frames the same way when busy.
  */
 export class NdiCanvasCapturer {
   private rafId: number | null = null

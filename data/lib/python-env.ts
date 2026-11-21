@@ -1,9 +1,7 @@
 /**
- * Shared Python environment management utilities.
- *
- * Provides functions to find Python, create/manage a .venv, and install pip
- * packages. Used by download-model.ts and prepare-embeddings.ts so every
- * Python-dependent script shares a single virtual-environment setup path.
+ * Find Python, create and manage a .venv, and install pip packages.
+ * download-model.ts and prepare-embeddings.ts both use this, so every Python
+ * script sets up the same virtual environment.
  */
 
 import { join } from "node:path"

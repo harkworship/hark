@@ -31,10 +31,9 @@ function SourceBadge({ source }: { source: string }) {
 }
 
 function DetectionCard({ detection }: { detection: DetectionResult }) {
-  // "Present" sends the detected verse straight to Live (cue + Take in one step).
-  // Detections can carry empty/partial `verse_text` (especially direct hits), so
-  // fetch the full verse from the DB first — otherwise the output renders just
-  // the verse number with no words.
+  // Present cues the detected verse and takes it live in one step. A detection's
+  // `verse_text` can be empty or partial, often on direct hits, so fetch the full
+  // verse first. Otherwise the output shows a verse number with no words.
   const handlePresent = async () => {
     const translationId = useBibleStore.getState().activeTranslationId
     let verse: Verse = {
@@ -127,8 +126,8 @@ function DetectionCard({ detection }: { detection: DetectionResult }) {
 }
 
 function SongDetectionCard({ detection }: { detection: SongDetectionResult }) {
-  // Detections carry only metadata (no stanzas), so fetch the full song before
-  // staging/queuing — otherwise the output has nothing to render.
+  // Detections only carry metadata, so fetch the full song with its stanzas
+  // before staging or queuing it.
   const resolveSong = async (): Promise<Song | null> => {
     try {
       return await invoke<Song | null>("get_song", {
@@ -140,7 +139,7 @@ function SongDetectionCard({ detection }: { detection: SongDetectionResult }) {
     }
   }
 
-  // "Present" cues the song's first stanza and Takes it live in one step.
+  // Present cues the song's first stanza and takes it live in one step.
   const handlePresent = async () => {
     const song = await resolveSong()
     if (!song) return

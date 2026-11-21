@@ -3,9 +3,9 @@
 Pre-compute verse embeddings for Hark.
 
 Automatically picks the fastest available backend:
-  1. sentence-transformers + GPU (MPS/CUDA) — fastest
-  2. sentence-transformers + CPU — medium
-  3. ONNX Runtime (local model) — fallback if torch not installed
+  1. sentence-transformers + GPU (MPS/CUDA), fastest
+  2. sentence-transformers + CPU, slower
+  3. ONNX Runtime (local model), used when torch isn't installed
 
 Outputs match the Rust binary format expected by HnswVectorIndex::load():
   - embeddings file: flat f32 array, little-endian, dim floats per verse
@@ -26,7 +26,6 @@ from pathlib import Path
 
 import numpy as np
 
-# ── Paths ───────────────────────────────────────────────────────────
 ROOT = Path(__file__).resolve().parent.parent
 VERSES_PATH = ROOT / "data" / "verses-for-embedding.json"
 EMB_OUT = ROOT / "embeddings" / "kjv-qwen3-0.6b.bin"

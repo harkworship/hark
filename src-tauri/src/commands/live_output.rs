@@ -3,48 +3,43 @@
     reason = "Tauri command extractors require pass-by-value"
 )]
 
-//! Live output (projector) — reimagined flow.
+//! Live output and stage display windows.
 //!
-//! Design goals (replaces the old separate `broadcast-output.html` window +
-//! frontend→frontend event push, which 404'd and raced):
+//! Rust holds the current content. The control window pushes it with
+//! [`set_live_output`], and every window gets `live-output-changed`. A window
+//! that opens later pulls the current value with [`get_live_output`], so it
+//! renders at once without a handshake.
 //!
-//! * **Single source of truth in Rust.** The control UI pushes the current
-//!   `{ theme, verse }` JSON via [`set_live_output`]; we store it and broadcast
-//!   `live-output-changed` to every window. A freshly-opened output window pulls
-//!   the current value via [`get_live_output`] so it renders immediately with no
-//!   handshake/timing race.
-//! * **Output is a route in the main app.** The window loads `index.html?view=output`
-//!   — the same proven entry the main window uses — so there is no separate HTML
-//!   file whose URL can fail to resolve.
-//! * **Fullscreen toggle.** [`show_live_output`] opens a borderless fullscreen
-//!   window on the chosen monitor (primary by default); [`hide_live_output`] hides
-//!   it (kept alive for instant re-show).
+//! Both windows are declared in `tauri.conf.json` and load their own small
+//! entries, `output.html` and `stage.html`. [`show_live_output`] covers the
+//! chosen monitor with a borderless window, and [`hide_live_output`] hides it
+//! but keeps it alive so showing it again is instant.
 
 use std::sync::Mutex;
 
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 
-/// Tauri window label for the main live-output window.
+/// Tauri window label for the main live output window.
 const LIVE_LABEL: &str = "live-output";
 
 /// Event broadcast to all windows whenever the live content changes.
 const LIVE_CHANGED_EVENT: &str = "live-output-changed";
 
-/// Tauri window label for the stage-display (confidence monitor) window.
+/// Tauri window label for the stage display, the confidence monitor.
 const STAGE_LABEL: &str = "stage-display";
 
-/// Event broadcast to all windows whenever the stage data (next slide + operator
-/// message) changes.
+/// Event broadcast to all windows whenever the stage data changes. That data is
+/// the next slide and the operator message.
 const STAGE_CHANGED_EVENT: &str = "stage-data-changed";
 
-/// Backend-held source of truth for what the live output should render.
+/// What the live output should render. The backend holds the source of truth.
 #[derive(Default)]
 pub struct LiveOutputState {
     payload: Option<Value>,
 }
 
-/// Store the current live payload (`{ theme, verse }`) and broadcast it to all
+/// Store the current live payload, `{ theme, verse }`, and broadcast it to all
 /// windows so the output window updates.
 #[tauri::command]
 pub fn set_live_output(
@@ -60,8 +55,8 @@ pub fn set_live_output(
         .map_err(|e| e.to_string())
 }
 
-/// Return the current live payload (or null) so a newly-opened output window can
-/// render immediately without waiting for the next change.
+/// Return the current live payload, or null, so a newly opened output window can
+/// render right away instead of waiting for the next change.
 #[tauri::command]
 pub fn get_live_output(
     state: tauri::State<'_, Mutex<LiveOutputState>>,
@@ -70,15 +65,15 @@ pub fn get_live_output(
     Ok(s.payload.clone())
 }
 
-/// Backend-held source of truth for the stage display's extras — the next slide
-/// preview and the operator message. Same store-and-broadcast pattern as the live
-/// payload, so a freshly-opened stage window pulls current data with no race.
+/// The stage display's extras, the next slide preview and the operator message.
+/// It works like the live payload. The backend stores and broadcasts it, so a
+/// newly opened stage window pulls the current data with no race.
 #[derive(Default)]
 pub struct StageDataState {
     payload: Option<Value>,
 }
 
-/// Store the current stage data (`{ next, message }`) and broadcast it.
+/// Store the current stage data, `{ next, message }`, and broadcast it.
 #[tauri::command]
 pub fn set_stage_data(
     app: AppHandle,
@@ -93,7 +88,7 @@ pub fn set_stage_data(
         .map_err(|e| e.to_string())
 }
 
-/// Return the current stage data (or null) for a newly-opened stage window.
+/// Return the current stage data, or null, for a newly opened stage window.
 #[tauri::command]
 pub fn get_stage_data(
     state: tauri::State<'_, Mutex<StageDataState>>,
@@ -102,15 +97,18 @@ pub fn get_stage_data(
     Ok(s.payload.clone())
 }
 
-/// Open (or reveal) a pre-declared fullscreen window on the chosen monitor.
+/// Show a fullscreen window from `tauri.conf.json` on the chosen monitor.
 ///
-/// Windows are declared in tauri.conf.json (hidden, borderless) so Tauri creates
-/// them exactly like the main window — loaded from the dev server in dev / asset
-/// protocol in prod, with the IPC bridge injected. Runtime-created secondary
-/// windows render white under `tauri dev`, so we never create them here — we just
-/// position + reveal the pre-declared one. Covers the chosen monitor (requested
-/// index, else primary, else first) using physical geometry — borderless, NOT
-/// exclusive fullscreen (which Windows auto-minimizes on focus loss).
+/// The windows are declared hidden and borderless in tauri.conf.json, so Tauri
+/// creates them the same way as the main window. They load from the dev server
+/// in dev and the asset protocol in prod, and get the IPC bridge. Secondary
+/// windows created at runtime render white under `tauri dev`, so this only
+/// positions and shows the declared one.
+///
+/// The window covers the requested monitor, or the primary one, or the first
+/// one, using physical geometry. It stays a borderless window instead of
+/// exclusive fullscreen because Windows minimizes exclusive fullscreen windows
+/// when they lose focus.
 fn show_fullscreen_window(
     app: &AppHandle,
     label: &str,
@@ -141,14 +139,14 @@ fn show_fullscreen_window(
     Ok(())
 }
 
-/// Open (or reveal) the fullscreen live-output window. Defaults to the primary
-/// monitor; pass `monitor_index` to target a specific display.
+/// Show the fullscreen live output window. It goes on the primary monitor
+/// unless `monitor_index` picks another display.
 #[tauri::command]
 pub fn show_live_output(app: AppHandle, monitor_index: Option<usize>) -> Result<(), String> {
     show_fullscreen_window(&app, LIVE_LABEL, monitor_index)
 }
 
-/// Hide the live-output window (kept alive so re-showing is instant).
+/// Hide the live output window. It stays alive so showing it again is instant.
 #[tauri::command]
 pub fn hide_live_output(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window(LIVE_LABEL) {
@@ -157,7 +155,7 @@ pub fn hide_live_output(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether the live-output window currently exists and is visible.
+/// Whether the live output window exists and is visible.
 #[tauri::command]
 pub fn live_output_is_open(app: AppHandle) -> bool {
     app.get_webview_window(LIVE_LABEL)
@@ -165,13 +163,13 @@ pub fn live_output_is_open(app: AppHandle) -> bool {
         .unwrap_or(false)
 }
 
-/// Open (or reveal) the stage-display (confidence monitor) window.
+/// Show the stage display window, the confidence monitor.
 #[tauri::command]
 pub fn show_stage_display(app: AppHandle, monitor_index: Option<usize>) -> Result<(), String> {
     show_fullscreen_window(&app, STAGE_LABEL, monitor_index)
 }
 
-/// Hide the stage-display window (kept alive so re-showing is instant).
+/// Hide the stage display window. It stays alive so showing it again is instant.
 #[tauri::command]
 pub fn hide_stage_display(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window(STAGE_LABEL) {
@@ -180,7 +178,7 @@ pub fn hide_stage_display(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether the stage-display window currently exists and is visible.
+/// Whether the stage display window exists and is visible.
 #[tauri::command]
 pub fn stage_display_is_open(app: AppHandle) -> bool {
     app.get_webview_window(STAGE_LABEL)

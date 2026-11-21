@@ -5,9 +5,6 @@ import {
   REFRESH_MIN_INTERVAL_MS,
 } from "./sermon-summary-store"
 
-/* -------------------------------------------------------------------------- */
-/*  shouldRefresh — pure gate                                                  */
-/* -------------------------------------------------------------------------- */
 
 describe("shouldRefresh", () => {
   const now = 1_000_000
@@ -85,9 +82,6 @@ describe("shouldRefresh", () => {
   })
 })
 
-/* -------------------------------------------------------------------------- */
-/*  store actions                                                              */
-/* -------------------------------------------------------------------------- */
 
 describe("useSermonSummaryStore", () => {
   beforeEach(async () => {
@@ -124,7 +118,7 @@ describe("useSermonSummaryStore", () => {
     const s = useSermonSummaryStore.getState()
     expect(s.status).toBe("error")
     expect(s.errorMessage).toBe("No OpenRouter API key")
-    // Previous summary must NOT be wiped
+    // The previous summary must survive
     expect(s.summaryText).toBe("Prior summary.")
     expect(s.paragraphs).toEqual(["Prior summary."])
   })

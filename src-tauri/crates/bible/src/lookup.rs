@@ -3,12 +3,13 @@ use crate::error::BibleError;
 use crate::models::{Book, SearchVerse, Translation, Verse};
 
 impl BibleDb {
-    /// Look up a verse by its database primary key (verses.id).
+    /// Look up a verse by its primary key, `verses.id`.
     ///
     /// # Panics
     ///
-    /// Panics if the internal mutex is poisoned (i.e., a thread panicked
-    /// while holding the database lock). This applies to all `BibleDb` methods.
+    /// Panics if the internal mutex is poisoned, which happens when a thread
+    /// panicked while holding the database lock. Every `BibleDb` method has
+    /// the same rule.
     pub fn get_verse_by_id(&self, id: i64) -> Result<Option<Verse>, BibleError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
@@ -132,7 +133,7 @@ impl BibleDb {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// Load all verses for one translation for client-side context search indexing.
+    /// Load every verse in one translation so the client can build its context search index.
     pub fn load_translation_verses_for_search(
         &self,
         translation_id: i64,

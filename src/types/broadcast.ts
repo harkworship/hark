@@ -7,10 +7,11 @@ export interface VerseSegment {
 }
 
 /**
- * A layered overlay element on a verse/song theme — a decorative shape or an
- * image/logo. Coordinates are in the 1920×1080 design space (scaled with the
- * rest of the theme at render time). `layer` controls whether it draws behind or
- * in front of the verse/reference text; `zIndex` orders elements within a layer.
+ * An overlay element on a verse or song theme, either a decorative shape or an
+ * image or logo. Coordinates are in the 1920×1080 design space and scale with
+ * the rest of the theme at render time. `layer` sets whether it draws behind or
+ * in front of the verse and reference text. `zIndex` orders elements within a
+ * layer.
  */
 export interface ThemeOverlayBase {
   id: string
@@ -50,12 +51,12 @@ export interface VerseRenderData {
   reference: string
   segments: VerseSegment[]
   /**
-   * Optional bilingual companion block (e.g. the English stanza under the Twi
-   * one). Rendered beneath the primary text at a reduced size, slightly muted.
-   * Absent = single-language rendering, unchanged.
+   * Optional bilingual companion block, such as the English stanza beside the
+   * Twi one. The renderer draws it as a second, slightly muted column. Absent
+   * means single-language rendering.
    *
-   * `label` is reserved for a future "English"/"Twi" caption and is currently
-   * unused by the renderer — kept in the type so callers can populate it now.
+   * `label` is meant for an "English" or "Twi" caption. The renderer ignores
+   * it, but callers can already fill it in.
    */
   secondary?: { segments: VerseSegment[]; label?: string }
 }
@@ -67,15 +68,16 @@ export interface RenderOptions {
   scale?: number               // Scale factor for rendering at display size (e.g., 0.42 for 400px panel)
   imageCache?: Map<string, HTMLImageElement>
   /**
-   * Which layer(s) to draw. `"background"` = bg fill/image/textbox + behind
-   * overlays; `"foreground"` = verse text + reference + front overlays (on a
-   * transparent canvas). Lets a transition animate the background ahead of the
-   * text. Default `"all"` draws everything.
+   * Which layers to draw. `"background"` is the fill, image, text box and
+   * behind overlays. `"foreground"` is the verse text, reference and front
+   * overlays on a transparent canvas. This lets a transition animate the
+   * background ahead of the text. The default `"all"` draws everything.
    */
   layer?: "all" | "background" | "foreground"
   /**
-   * Progressive text reveal: `progress` 0→1 fades the verse lines in
-   * sequentially (the reference arrives in the second half). Omitted = full draw.
+   * Progressive text reveal. As `progress` goes from 0 to 1 the verse lines
+   * fade in one after another, and the reference arrives in the second half.
+   * Omit it to draw everything.
    */
   reveal?: { progress: number }
 }
@@ -86,9 +88,10 @@ export type TextTransform = "none" | "uppercase" | "lowercase" | "capitalize"
 export type TextDecoration = "none" | "underline" | "line-through"
 
 /**
- * A pre-service countdown shown on the live output. The output window ticks it
- * down locally from `endsAtEpochMs` (no per-second IPC). `onZero` decides what
- * happens at 0; an optional looping `backgroundVideoPath` plays behind it.
+ * A pre-service countdown shown on the live output. The output window counts
+ * down locally from `endsAtEpochMs`, so there is no IPC every second. `onZero`
+ * decides what happens at 0. An optional looping `backgroundVideoPath` plays
+ * behind it.
  */
 export interface CountdownState {
   endsAtEpochMs: number
@@ -122,10 +125,10 @@ export interface BroadcastTheme {
       tint: string | null
     } | null
     /**
-     * Looping motion background. `path` is the file in the app media folder; the
-     * playable `src` is derived at render time via `convertFileSrc` (kept out of
-     * the persisted theme so it stays small — the video file doesn't travel with
-     * a shared theme).
+     * Looping motion background. `path` is the file in the app media folder.
+     * The playable `src` comes from `convertFileSrc` at render time and stays
+     * out of the persisted theme. The video file doesn't travel with a shared
+     * theme.
      */
     video?: {
       path: string
@@ -199,14 +202,14 @@ export interface BroadcastTheme {
   }
   transition: TransitionSpec
   /**
-   * Progressive text reveal: the verse text builds in line-by-line over
-   * `durationMs` after the content comes on air (foreground layer only).
-   * Absent / `"none"` = the text appears with the frame.
+   * Progressive text reveal. The verse text builds in line by line over
+   * `durationMs` after the content comes on air, on the foreground layer only.
+   * When absent or `"none"` the text appears with the frame.
    */
   textReveal?: {
     unit: "none" | "line"
     durationMs: number
   }
-  /** Layered shapes/images drawn behind/in-front of the verse text. */
+  /** Shapes and images drawn behind or in front of the verse text. */
   overlays?: ThemeOverlay[]
 }

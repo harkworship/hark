@@ -113,7 +113,6 @@ pub fn set_active_translation(
     translation_id: i64,
 ) -> Result<i64, String> {
     let mut app_state = state.lock().map_err(|e| e.to_string())?;
-    // Verify the translation exists
     if let Some(ref db) = app_state.bible_db {
         let translations = db.list_translations().map_err(|e| e.to_string())?;
         if !translations.iter().any(|t| t.id == translation_id) {

@@ -3,14 +3,12 @@ use crate::merger::{DetectionMerger, MergedDetection};
 use crate::semantic::detector::SemanticDetector;
 use crate::types::Detection;
 
-/// Minimum word count for vector embedding search (short text lacks semantic signal).
+/// Shorter text carries too little meaning to embed usefully.
 const MIN_WORDS_FOR_VECTOR: usize = 5;
 
-/// The main detection pipeline that runs on each transcript segment.
-///
-/// Orchestrates direct reference detection, semantic search, and merging
-/// into a single call. Consumers should create one pipeline and reuse it
-/// across transcript segments so that the merger's cooldown state is preserved.
+/// Runs direct detection, semantic search and the merger on a transcript
+/// segment. Reuse one pipeline across segments so the merger keeps its
+/// cooldown state.
 pub struct DetectionPipeline {
     direct: DirectDetector,
     semantic: SemanticDetector,
@@ -41,7 +39,8 @@ impl DetectionPipeline {
         &mut self.merger
     }
 
-    /// Run the full pipeline (direct + semantic + merge). Used by `detect_verses` command.
+    /// Runs direct detection, semantic search and the merge. The
+    /// `detect_verses` command calls this.
     pub fn process(&mut self, text: &str) -> Vec<MergedDetection> {
         let direct_results = self.direct.detect(text);
 
@@ -54,18 +53,17 @@ impl DetectionPipeline {
         self.merger.merge(direct_results, semantic_results)
     }
 
-    /// Run only direct (regex/pattern) detection. Instant, no ONNX inference.
-    /// Used during live transcription on every `is_final` fragment.
+    /// Runs direct detection only, with no ONNX inference. Live transcription
+    /// calls this on every `is_final` fragment.
     pub fn process_direct(&mut self, text: &str) -> Vec<MergedDetection> {
         let direct_results = self.direct.detect(text);
         self.merger.merge(direct_results, vec![])
     }
 
-    /// Run vector search only and return RAW detections — no merging, no
-    /// auto-queue decisions. The live hybrid path combines these with FTS5
-    /// results (`hybrid::combine_semantic`) and routes the outcome through
-    /// the SHARED managed `DetectionMerger` in the app layer, so the direct
-    /// and semantic paths share one cooldown and one emission policy.
+    /// Runs vector search only and returns unmerged detections. The live
+    /// path combines them with FTS5 results in `hybrid::combine_semantic`,
+    /// then sends them through the app's managed `DetectionMerger`. That way
+    /// direct and semantic results share one cooldown.
     pub fn detect_semantic_raw(&mut self, text: &str) -> Vec<Detection> {
         if text.split_whitespace().count() < MIN_WORDS_FOR_VECTOR {
             return vec![];
@@ -73,17 +71,16 @@ impl DetectionPipeline {
         self.semantic.detect(text)
     }
 
-    /// Check if semantic search is available (model loaded + index populated).
+    /// True once the model is loaded and the index has entries.
     pub fn has_semantic(&self) -> bool {
         self.semantic.is_ready()
     }
 
-    /// Enable or disable synonym expansion (paraphrase detection mode).
+    /// Turns synonym expansion on or off. It helps catch paraphrases.
     pub fn set_use_synonyms(&mut self, enabled: bool) {
         self.semantic.set_use_synonyms(enabled);
     }
 
-    /// Returns whether synonym expansion is currently enabled.
     pub fn use_synonyms(&self) -> bool {
         self.semantic.use_synonyms()
     }
@@ -141,15 +138,15 @@ mod tests {
         let mut pipeline = DetectionPipeline::new();
         let results = pipeline.process("John 3:16");
         assert!(!results.is_empty());
-        // Direct references have confidence >= 0.90 which is above the
-        // default auto_queue_threshold (0.80), so should be auto-queued.
+        // Direct references score at least 0.90, above the default
+        // auto_queue_threshold of 0.80.
         assert!(results[0].auto_queued);
     }
 
     #[test]
     fn test_detect_semantic_raw_stub_is_empty() {
         let mut pipeline = DetectionPipeline::new();
-        // Stub semantic → empty, and crucially no panic / no merger state change.
+        // The stub returns nothing and must not panic or touch merger state.
         let results = pipeline.detect_semantic_raw("for God so loved the world that he gave");
         assert!(results.is_empty());
     }
@@ -177,7 +174,7 @@ mod tests {
         ));
         let results = pipeline.detect_semantic_raw("for God so loved the world that he gave");
         assert_eq!(results.len(), 1);
-        // RAW: verse_id carried, confidence = cosine, no auto-queue wrapper.
+        // Unmerged output keeps verse_id and uses the cosine as confidence.
         assert_eq!(results[0].verse_id, Some(1001));
         assert!((results[0].confidence - 0.85).abs() < f64::EPSILON);
         assert!(matches!(
@@ -185,7 +182,7 @@ mod tests {
             crate::types::DetectionSource::Semantic { .. }
         ));
 
-        // Below the word floor → no embed call, empty.
+        // Under MIN_WORDS_FOR_VECTOR nothing gets embedded.
         assert!(pipeline.detect_semantic_raw("too short").is_empty());
     }
 }

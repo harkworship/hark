@@ -3,10 +3,10 @@ import { convertFileSrc } from "@tauri-apps/api/core"
 import type { BroadcastTheme } from "@/types"
 
 /**
- * Looping motion background for a verse/song theme. The verse canvas can't play
- * video, so when `theme.background.type === "video"` the renderer clears the
- * canvas (transparent) and this DOM `<video>` plays behind it. The playable URL
- * is derived from the stored file `path` via `convertFileSrc`.
+ * Looping video background for a verse or song theme. The verse canvas can't
+ * play video, so for a video background the renderer leaves the canvas
+ * transparent and this `<video>` plays behind it. `convertFileSrc` turns the
+ * stored `path` into a playable URL.
  */
 export function ThemeVideoBackground({
   theme,
@@ -21,8 +21,8 @@ export function ThemeVideoBackground({
   if (!video?.path) return null
 
   const objectFit = video.fit === "stretch" ? "fill" : video.fit
-  // Native loop only works for an untrimmed clip; a trimmed segment is wrapped
-  // in the timeupdate handler below.
+  // Native loop only works for an untrimmed clip. The timeupdate handler below
+  // loops a trimmed segment.
   const useNativeLoop = video.loop && (video.inPoint ?? 0) === 0 && video.outPoint == null
 
   const onTimeUpdate = () => {

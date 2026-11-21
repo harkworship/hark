@@ -3,10 +3,10 @@ use std::num::NonZeroUsize;
 
 use super::index::SearchResult;
 
-/// LRU cache that maps a text chunk to its embedding and top-k search results.
+/// LRU cache from a text chunk to its embedding and top-k results.
 ///
-/// This avoids redundant embedding and search calls when the same chunk
-/// appears in overlapping transcript windows.
+/// Overlapping transcript windows repeat chunks, and this skips embedding
+/// and searching them twice.
 pub struct EmbeddingCache {
     cache: LruCache<String, (Vec<f32>, Vec<SearchResult>)>,
 }
@@ -23,18 +23,14 @@ impl EmbeddingCache {
         }
     }
 
-    /// Look up a cached entry by the original text chunk.
     pub fn get(&mut self, key: &str) -> Option<&(Vec<f32>, Vec<SearchResult>)> {
         self.cache.get(key)
     }
 
-    /// Insert an entry into the cache, evicting the least-recently-used
-    /// entry if the cache is full.
     pub fn insert(&mut self, key: String, value: (Vec<f32>, Vec<SearchResult>)) {
         self.cache.put(key, value);
     }
 
-    /// Remove all entries from the cache.
     pub fn clear(&mut self) {
         self.cache.clear();
     }

@@ -1,5 +1,5 @@
 /**
- * Unified pipeline: sets up everything needed for Hark from scratch.
+ * Sets up everything Hark needs from scratch.
  *
  *   Phase 1 – Python environment (.venv + all pip deps)
  *   Phase 2 – Download Bible data (pre-built zip + cross-refs)
@@ -24,7 +24,6 @@ import {
   PROJECT_ROOT,
 } from "./lib/python-env"
 
-// ── Paths ────────────────────────────────────────────────────────────
 const DATA_DIR = join(PROJECT_ROOT, "data")
 const MODELS_DIR = join(PROJECT_ROOT, "models", "qwen3-embedding-0.6b")
 const MODELS_DIR_INT8 = join(
@@ -51,7 +50,6 @@ const MODEL_INT8 = join(MODELS_DIR_INT8, "model_quantized.onnx")
 
 const force = process.argv.includes("--force")
 
-// ── Helpers ──────────────────────────────────────────────────────────
 function shouldSkip(label: string, ...artifacts: string[]): boolean {
   if (force) return false
   const allExist = artifacts.every((p) => existsSync(p))
@@ -78,14 +76,13 @@ async function run(
   }
 }
 
-// ── Main ─────────────────────────────────────────────────────────────
 async function main() {
   console.log("\n╔══════════════════════════════════════════════╗")
   console.log("║   Hark – Full Setup Pipeline                ║")
   console.log("╚══════════════════════════════════════════════╝")
   if (force) console.log("  (--force: re-running all phases)\n")
 
-  // ── Phase 1: Python environment ────────────────────────────────
+  // Phase 1: Python environment
   console.log("\n━━━ Phase 1/7: Python environment ━━━")
   await ensurePythonEnv([
     "optimum-onnx[onnxruntime]",
@@ -97,7 +94,7 @@ async function main() {
     "meaningless",
   ])
 
-  // ── Phase 2: Bible source data (pre-built zip + cross-refs) ────
+  // Phase 2: Bible source data (pre-built zip + cross-refs)
   console.log("\n━━━ Phase 2/7: Download Bible source data ━━━")
   if (
     !shouldSkip(
@@ -111,31 +108,31 @@ async function main() {
     await run(["bun", "run", join(DATA_DIR, "download-sources.ts")])
   }
 
-  // ── Phase 2b: Adventist Hymnal (parsed into JSON for the DB build) ──
+  // Phase 2b: Adventist Hymnal (parsed into JSON for the DB build)
   console.log("\n━━━ Phase 2b/7: Download Adventist Hymnal ━━━")
   if (!shouldSkip("Adventist Hymnal", HYMNAL_JSON)) {
     await run(["bun", "run", join(DATA_DIR, "download-hymnal.ts")])
   }
 
-  // ── Phase 2c: Popular Hymns (~200 PD classics for the DB build) ────
+  // Phase 2c: Popular Hymns (~200 PD classics for the DB build)
   console.log("\n━━━ Phase 2c/7: Download Popular Hymns ━━━")
   if (!shouldSkip("Popular Hymns", POPULAR_HYMNAL_JSON)) {
     await run(["bun", "run", join(DATA_DIR, "download-popular-hymnal.ts")])
   }
 
-  // ── Phase 2d: Twi SDA Hymnal + Nkekaho supplements (for the DB build) ──
+  // Phase 2d: Twi SDA Hymnal + Nkekaho supplements (for the DB build)
   console.log("\n━━━ Phase 2d/7: Download Twi SDA Hymnal ━━━")
   if (!shouldSkip("Twi SDA Hymnal", TWI_HYMNAL_JSON, NKEKAHO_HYMNAL_JSON)) {
     await run(["bun", "run", join(DATA_DIR, "download-twi-hymnal.ts")])
   }
 
-  // ── Phase 3: Build Bible database ──────────────────────────────
+  // Phase 3: Build Bible database
   console.log("\n━━━ Phase 3/7: Build Bible database ━━━")
   if (!shouldSkip("Bible database", DB_PATH)) {
     await run(["bun", "run", join(DATA_DIR, "build-bible-db.ts")])
   }
 
-  // ── Phase 4: ONNX model download + quantize ────────────────────
+  // Phase 4: ONNX model download + quantize
   console.log("\n━━━ Phase 4/7: ONNX model download & quantize ━━━")
   if (!shouldSkip("ONNX models", MODEL_ONNX, MODEL_INT8)) {
     const optimumCli = getVenvBin("optimum-cli")
@@ -182,7 +179,7 @@ async function main() {
     }
   }
 
-  // ── Phase 5: Export verses to JSON ─────────────────────────────
+  // Phase 5: Export verses to JSON
   console.log("\n━━━ Phase 5/7: Export verses to JSON ━━━")
   if (!shouldSkip("verses JSON", VERSES_JSON)) {
     if (!existsSync(DB_PATH)) {
@@ -194,7 +191,7 @@ async function main() {
     await run(["bun", "run", join(DATA_DIR, "compute-embeddings.ts")])
   }
 
-  // ── Phase 6: Pre-compute embeddings ────────────────────────────
+  // Phase 6: Pre-compute embeddings
   console.log("\n━━━ Phase 6/7: Pre-compute verse embeddings ━━━")
   if (!shouldSkip("precomputed embeddings", EMB_BIN, IDS_BIN)) {
     const venvPython = getVenvBin(
@@ -208,13 +205,13 @@ async function main() {
     )
   }
 
-  // ── Phase 7: Whisper model ────────────────────────────────────
+  // Phase 7: Whisper model
   console.log("\n━━━ Phase 7/7: Download Whisper model ━━━")
   if (!shouldSkip("Whisper model", WHISPER_MODEL)) {
     await run(["bun", "run", join(DATA_DIR, "download-whisper-model.ts")])
   }
 
-  // ── Done ───────────────────────────────────────────────────────
+  // Done
   console.log("\n╔══════════════════════════════════════════════╗")
   console.log("║   ✅ Setup complete!                          ║")
   console.log("╚══════════════════════════════════════════════╝\n")

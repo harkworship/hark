@@ -29,7 +29,7 @@ describe("useSongDetectionStore", () => {
     expect(useSongDetectionStore.getState().songDetections).toHaveLength(1)
   })
 
-  it("dedups by hymnalSlug:songId — re-detected entry moves to front at its current confidence", () => {
+  it("dedups by hymnalSlug:songId and moves a re-detected entry to the front at its current confidence", () => {
     const store = useSongDetectionStore.getState()
     store.addSongDetections([det(1, 0.6)])
     store.addSongDetections([det(1, 0.9)])

@@ -22,16 +22,16 @@ export interface MediaItem {
   inPoint?: number
   /** Trim end (seconds, video only). Playback ends/loops here. Default = duration. */
   outPoint?: number
-  /** When the item was imported (epoch ms) — used for sorting the library. */
+  /** When the item was imported (epoch ms). The library sorts by it. */
   addedAt?: number
-  /** Pause playback (video only). Transient — not persisted to the library. */
+  /** Pause playback (video only). Transient, never saved to the library. */
   paused?: boolean
   /**
-   * Bumped to ask the live output to seek the video back to the start. Transient
-   * — not persisted; the output watches it to restart playback.
+   * Bumped to ask the live output to restart the video from the start.
+   * Transient and never persisted.
    */
   restartToken?: number
-  /** Bumped to request a seek to `seekTime`. Transient — not persisted. */
+  /** Bumped to request a seek to `seekTime`. Transient and never persisted. */
   seekToken?: number
   /** Target time (seconds) for the pending `seekToken`. Transient. */
   seekTime?: number
@@ -42,7 +42,7 @@ export function objectFitOf(fit: MediaItem["fit"]): "cover" | "contain" | "fill"
   return fit === "stretch" ? "fill" : fit
 }
 
-/** What the Rust `import_media` command returns per file (FE adds id + src). */
+/** What the Rust `import_media` command returns per file. The frontend adds id and src. */
 export interface ImportedMediaFile {
   kind: "image" | "video"
   path: string

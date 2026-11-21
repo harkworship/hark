@@ -21,9 +21,9 @@ const ON_ZERO: { value: CountdownState["onZero"]; label: string; hint: string }[
 ]
 
 /**
- * Quick "Start Countdown" composer. Computes the target end-time once and puts a
- * self-ticking countdown on the live output. An optional looping video plays
- * behind it (a pre-service motion loop).
+ * Start Countdown dialog. It computes the end time once and puts a countdown
+ * that ticks on its own on the live output. An optional looping video can play
+ * behind it.
  */
 export function CountdownDialog({
   open,

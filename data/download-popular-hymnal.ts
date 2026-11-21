@@ -1,71 +1,62 @@
 /**
- * Downloads and curates a "Popular Hymns" collection of projection-ready,
- * public-domain hymns.
+ * Downloads and curates a "Popular Hymns" collection of public-domain hymns
+ * ready for projection.
  *
- * ── SOURCES (both public domain) ───────────────────────────────────────
+ * Sources, both public domain:
  *
- *   1. PRIMARY — The Open Hymnal Project, 2014.06 edition (openhymnal.org).
- *      A freely-distributable ABC-Plus score database whose maintainer states
- *      he "has gone through serious efforts to make sure that no copyright
- *      mistakes make it into this database" and that every hymn "must be in the
- *      public domain or freely distributable."  We download the single combined
- *      ABC file and reconstruct each hymn's lyrics from its syllable-aligned
- *      `w:` lyric lines (the authoritative word stream that travels with the
- *      music), recovering real metrical line breaks.  This corpus has *clean*
- *      lineation and no OCR artifacts, so it is preferred for hymns where it
- *      yields better text than the Gutenberg transcriptions below.
+ *   1. The Open Hymnal Project, 2014.06 edition (openhymnal.org). A freely
+ *      distributable ABC-Plus score database. Its maintainer says he "has gone
+ *      through serious efforts to make sure that no copyright mistakes make it
+ *      into this database" and that every hymn "must be in the public domain
+ *      or freely distributable." We download the single combined ABC file and
+ *      rebuild each hymn's lyrics from its syllable-aligned `w:` lyric lines,
+ *      the word stream that travels with the music, which gives real metrical
+ *      line breaks. The text is clean and free of OCR artifacts.
  *
- *   2. SECONDARY — Project Gutenberg hymnal transcriptions, obtained via the
- *      soulxone/psc-hymnal dataset (hymnal/data/hymns.json).  Public-domain
- *      hand transcriptions of 19th-century hymnals (Otterbein Hymnal, A Book of
- *      Hymns for Public and Private Devotion, etc.).  These preserve the
- *      *canonical* poetic lineation (one metrical line per array entry) for many
- *      famous hymns, so a Gutenberg row is used whenever it both (a) fuzzily
- *      matches an allow-list hymn by word-bag Jaccard ≥ 0.60 and (b) passes the
- *      strict quality gate (max line ≤ 88 chars, zero true-merges).  OCR
- *      artifacts ("CHO.", "REF.", "--") are repaired during conversion.
+ *   2. Project Gutenberg hymnal transcriptions from the soulxone/psc-hymnal
+ *      dataset (hymnal/data/hymns.json). These are hand transcriptions of
+ *      19th-century hymnals such as the Otterbein Hymnal and A Book of Hymns
+ *      for Public and Private Devotion. They keep the original poetic
+ *      lineation, one metrical line per array entry. A Gutenberg row is used
+ *      when it fuzzily matches an allow-list hymn (word-bag Jaccard ≥ 0.60)
+ *      and passes the strict quality gate (max line ≤ 88 chars, zero true
+ *      merges). OCR artifacts like "CHO.", "REF." and "--" are repaired during
+ *      conversion.
  *
- *   The psc-hymnal repository README states: "All hymns shipped are public
- *   domain in the United States."
+ *   The psc-hymnal README says: "All hymns shipped are public domain in the
+ *   United States."
  *
- * ── ROUTING ────────────────────────────────────────────────────────────
+ * For each allow-list hymn we take the first of these that works:
+ *   • a clean Gutenberg row that passes the gate,
+ *   • the Open Hymnal ABC reconstruction,
+ *   • a flattened psc-hymnal row run through the same line splitter,
+ *   • nothing. The hymn is dropped, because quality matters more than count.
  *
- *   For each allow-list hymn we pick, in order:
- *     • a clean, gate-passing Gutenberg row (authentic lineation), else
- *     • the Open Hymnal ABC reconstruction, else
- *     • drop the hymn (quality beats count).
+ * The allow-list is hardcoded to well-known classic hymns whose lyrics are
+ * clearly public domain, published before 1929 or by authors who died long
+ * ago. Hymns still under copyright ("How Great Thou Art" © 1953 Stuart Hine,
+ * "Great Is Thy Faithfulness" © 1923 Hope Publishing, the "I Surrender All"
+ * arrangement) are left out, or dropped when no clean public-domain source
+ * exists.
  *
- * ── CURATION RULE ──────────────────────────────────────────────────────
+ * After building, the script checks every hymn and throws if:
+ *   • any line is longer than 90 characters,
+ *   • more than 3 % of all lines are "true merges", where a closed-class
+ *     line-start word is capitalised mid-line, which means two metrical lines
+ *     got glued together,
+ *   • any line has an artifact flag (stray backslash, "with in", a word split
+ *     by a hyphen or em dash, a double dash, CHO/REF label bleed, a Δ marker,
+ *     the Unicode replacement char),
+ *   • any chorus is a placeholder ("Refrain" or "Chorus" with no real text).
+ * A lineation regression fails the build instead of shipping.
  *
- *   Hardcoded allow-list of well-known classic hymns whose lyrics are
- *   unambiguously public domain — published before 1929 and/or whose authors
- *   died long ago.  Hymns still under copyright (e.g. "How Great Thou Art"
- *   © 1953 Stuart Hine, "Great Is Thy Faithfulness" © 1923 Hope Publishing,
- *   "I Surrender All" arrangement) are intentionally excluded or dropped when
- *   no clean public-domain source exists.
+ * Output goes to data/sources/popular-hymnal.json with the schema
+ * [{ number, title, sections: [{ label, kind, lines }] }]. "kind" is
+ * "verse" | "refrain" | "chorus" | "bridge" | "other", and each entry in
+ * "lines" is one poetic line. Hymns are numbered 1..N in allow-list order,
+ * stable across runs.
  *
- * ── QUALITY GATE (enforced in this script) ─────────────────────────────
- *
- *   After building, every output hymn is checked.  The build FAILS LOUDLY if:
- *     • any line is longer than 90 characters,
- *     • the corpus-wide "true merge" rate (a closed-class line-start word
- *       capitalised mid-line — the tell of two metrical lines glued together)
- *       exceeds 3 % of all lines,
- *     • any line carries an artifact flag (stray backslash, "with in",
- *       hyphen/em-dash word split, double-dash, CHO/REF label bleed, Δ marker,
- *       Unicode replacement char),
- *     • any chorus is a placeholder ("Refrain"/"Chorus" with no real text).
- *   This makes lineation regressions impossible to ship.
- *
- * ── OUTPUT ─────────────────────────────────────────────────────────────
- *
- *   data/sources/popular-hymnal.json
- *   Schema: [{ number, title, sections: [{ label, kind, lines }] }]
- *     "kind"  is "verse" | "refrain" | "chorus" | "bridge" | "other"
- *     "lines" is string[] — each entry is exactly one poetic line
- *   Numbering is 1..N in allow-list order, stable across runs.
- *
- * Idempotent: if the output JSON already exists, the script exits immediately.
+ * If the output JSON already exists, the script exits right away.
  *
  * Run: bun run download:popular-hymnal
  */
@@ -78,7 +69,7 @@ const DATA_DIR = import.meta.dir
 const SOURCES_DIR = join(DATA_DIR, "sources")
 const OUTPUT_JSON = join(SOURCES_DIR, "popular-hymnal.json")
 
-// Cached source downloads (git-ignored — see .gitignore data/sources/*.json|*.abc).
+// Cached source downloads. Git ignores them (see data/sources/*.json|*.abc in .gitignore).
 const PSC_CACHE_JSON = join(SOURCES_DIR, "popular-hymnal-source-cache.json")
 const OH_CACHE_ABC = join(SOURCES_DIR, "popular-hymnal-oh-cache.abc")
 
@@ -93,8 +84,6 @@ const GUT_CONFIDENT_JACCARD = 0.7 // at/above this, accept without first-line/ti
 const GUT_MAX_LINE = 88 // a matched Gutenberg row must have no line longer than this
 const GATE_MAX_LINE = 90 // hard gate: no output line may exceed this
 const GATE_MAX_MERGE_RATE = 0.03 // hard gate: ≤ 3 % true-merge lines corpus-wide
-
-// ── Types ────────────────────────────────────────────────────────────
 
 type SectionKind = "verse" | "refrain" | "chorus" | "bridge" | "other"
 
@@ -126,10 +115,9 @@ interface SourceHymn {
   chorus?: string[]
 }
 
-// ── Allow-list ───────────────────────────────────────────────────────
-// IDs are URL-slug style and match the psc-hymnal "id" field and (for the ABC
-// route) the slugified Open Hymnal title.  Ordered alphabetically; numbered
-// 1..N in the output.  Hymns absent from every source are silently dropped.
+// IDs are URL slugs. They match the psc-hymnal "id" field and, for the ABC
+// route, the slugified Open Hymnal title. Sorted alphabetically and numbered
+// 1..N in the output. Hymns missing from every source are dropped quietly.
 
 const ALLOW_LIST: string[] = [
   "a-charge-to-keep-i-have",
@@ -310,9 +298,8 @@ const ALLOW_LIST: string[] = [
   "work-for-the-night-is-coming",
 ]
 
-// ── Quality overrides ────────────────────────────────────────────────
-// Hymns that the automatic pipeline cannot produce clean lineation for and must
-// be dropped (quality beats count).  Each entry is documented with its reason.
+// Hymns the pipeline can't produce clean lineation for, so they're dropped.
+// Each entry says why.
 const QUALITY_DROP_IDS = new Set<string>([
   // Lift High the Cross: ABC verse stream merges each verse's two halves into a
   // single word stream; the resulting V4/V5 are single-line couplets at 82/90 chars
@@ -321,8 +308,6 @@ const QUALITY_DROP_IDS = new Set<string>([
   // No Gutenberg transcription available.  Drop rather than ship mangled text.
   "lift-high-the-cross",
 ])
-
-// ── Shared text utilities ─────────────────────────────────────────────
 
 function slugify(s: string): string {
   return s
@@ -370,14 +355,15 @@ function cleanLine(s: string): string {
   t = t.replace(/�/g, "è")
   // Strip leading score/doxology markers.
   t = t.replace(/^[Δ△▼▽●○•]+\s*/, "")
-  // Normalise transcribed em-dashes "--" to a real em-dash (do this BEFORE the
-  // em-dash rejoin passes so "sin-- oh" is repaired too).
-  t = t.replace(/\s*--\s*/g, "—")
-  // Collapse stray "—-" or "-—" sequences (em-dash + stray hyphen) left by the
-  // double-dash→em-dash substitution when the source had ":--".
-  t = t.replace(/—-|-—/g, "—")
-  // Rejoin em-dash word splits: "heart— Not" / "life— imparting" -> "heart—Not".
-  t = t.replace(/([A-Za-zÀ-ÿ])\s*—\s+([A-Za-zÀ-ÿ])/g, "$1—$2")
+  // Turn transcribed "--" into a real em dash (U+2014). This runs before the
+  // rejoin passes below so "sin-- oh" gets repaired too.
+  t = t.replace(/\s*--\s*/g, "\u2014")
+  // Collapse an em dash next to a stray hyphen, left over from the line above
+  // when the source had ":--".
+  t = t.replace(/\u2014-|-\u2014/g, "\u2014")
+  // Rejoin words split by a spaced em dash, so "heart\u2014 Not" becomes
+  // "heart\u2014Not".
+  t = t.replace(/([A-Za-zÀ-ÿ])\s*\u2014\s+([A-Za-zÀ-ÿ])/g, "$1\u2014$2")
   // Hyphenated syllable splits across a space ("rich- est" -> "richest"),
   // unless the following token is a separate word (conjunction/article/etc.).
   t = t.replace(/\b([A-Za-zÀ-ÿ]+)-\s+([A-Za-zÀ-ÿ]+)/g, (m, a, b) =>
@@ -414,8 +400,6 @@ function trueMergeCount(line: string): number {
   return n
 }
 
-// ── Open Hymnal ABC parsing ───────────────────────────────────────────
-
 /**
  * Reconstruct each verse's word stream from a hymn's syllable-aligned `w:`
  * lyric lines.  Within a hymn the lyrics are grouped into music "systems"
@@ -423,9 +407,9 @@ function trueMergeCount(line: string): number {
  * concatenate, in system order, the k-th `w:` body of every system to recover
  * verse (k+1)'s full word stream, de-syllabifying as we go.
  *
- * Also detects an embedded chorus: systems that (a) appear after ALL systems
- * with >1 `w:` line and (b) each contain exactly 1 `w:` line are treated as
- * chorus material rather than being merged into stream 0.  Continuation lines
+ * It also detects an embedded chorus. Systems that come after every system
+ * with more than one `w:` line, and that each have exactly one `w:` line, are
+ * treated as chorus instead of being merged into stream 0.  Continuation lines
  * that start lowercase (musical phrase wrap-around) are joined to the previous
  * chorus line; if the very first chorus system line starts lowercase it is a
  * mid-verse continuation fragment and no chorus is extracted.
@@ -447,8 +431,8 @@ function abcVerseStreams(block: string): { verseStreams: string[]; chorusStream:
   }
   if (cur.length) systems.push(cur)
 
-  // Find the last system with >1 lines — single-line systems that appear ONLY
-  // after all multi-line systems are chorus candidates.
+  // Find the last system with more than one line. Single-line systems that
+  // come after every multi-line system are chorus candidates.
   let lastBigSystemIdx = -1
   for (let i = 0; i < systems.length; i++) {
     if (systems[i].length > 1) lastBigSystemIdx = i
@@ -460,8 +444,8 @@ function abcVerseStreams(block: string): { verseStreams: string[]; chorusStream:
   //   G2. More than 4 raw chorus systems → refrain is too fragmented across music bars, skip.
   //   G3. First chorus system line starts lowercase → it is a mid-verse phrase continuation
   //       that belongs to the verse word-stream, not a standalone refrain; skip extraction.
-  // When chorus extraction is skipped (any guard fires), ALL systems are merged into verse
-  // streams so no text is lost (old liftEmbeddedChorus path can still find a common suffix).
+  // When any guard fires, every system goes into the verse streams so no text is lost,
+  // and liftEmbeddedChorus can still find a common suffix later.
   const chorusStream: string[] = []
   let chorusExtracted = false
   if (lastBigSystemIdx >= 0) {
@@ -488,9 +472,9 @@ function abcVerseStreams(block: string): { verseStreams: string[]; chorusStream:
     }
   }
 
-  // Build verse word-streams.  If we cleanly extracted a chorus, only the systems
-  // up through lastBigSystemIdx feed verse streams (the chorus systems are now separate).
-  // If extraction was skipped, include ALL systems in verse streams (no text lost).
+  // Build verse word streams. If a chorus was extracted, only the systems up
+  // through lastBigSystemIdx feed them, since the chorus systems are separate.
+  // Otherwise every system goes in so no text is lost.
   const verseSystems = chorusExtracted ? systems.slice(0, lastBigSystemIdx + 1) : systems
   const nVerses = Math.max(0, ...verseSystems.map((s) => s.length))
   const verseStreams: string[] = []
@@ -525,9 +509,9 @@ function desyllabify(tokens: string[]): string {
 
 /**
  * Words that reliably begin a new metrical line when capitalised (conjunctions,
- * articles, prepositions, wh-words, auxiliaries).  Deliberately EXCLUDES bare
- * honorific pronouns (I/He/His/Thy/Thou…) so we do not shatter a line at a
- * capitalised "I" mid-phrase; terminal punctuation still splits in those cases.
+ * articles, prepositions, wh-words, auxiliaries). Honorific pronouns
+ * (I/He/His/Thy/Thou…) are left out on purpose so a capitalised "I" mid-phrase
+ * doesn't split a line. Terminal punctuation still splits in those cases.
  */
 const ABC_LINE_START = new Set(
   (
@@ -585,7 +569,7 @@ function breakLong(line: string, max = GATE_MAX_LINE): string[] {
   const out: string[] = []
   for (let piece of stage) {
     while (piece.length > max) {
-      let cut = piece.lastIndexOf(" ", max)
+      const cut = piece.lastIndexOf(" ", max)
       if (cut <= 0) break // pathological single long token
       out.push(piece.slice(0, cut).trim())
       piece = piece.slice(cut + 1).trim()
@@ -627,10 +611,10 @@ function convertAbc(block: string, title: string, number: number): OutputHymn | 
     v++
     sections.push({ label: `Verse ${v}`, kind: "verse", lines })
   }
-  // If the ABC corpus provides an extractable chorus, insert it after Verse 1
-  // (the conventional position) rather than running liftEmbeddedChorus (which
-  // requires the refrain to appear in EVERY verse's word stream — impossible
-  // when it was only merged into stream 0 by the n-verse max-index collation).
+  // If the ABC data has an extractable chorus, put it after Verse 1, where
+  // choruses usually go. liftEmbeddedChorus can't help here because it needs
+  // the refrain in every verse's word stream, and the collation only merged it
+  // into stream 0.
   if (chorusStream.length > 0) {
     const chorusLines: string[] = []
     for (const cline of chorusStream) {
@@ -646,17 +630,15 @@ function convertAbc(block: string, title: string, number: number): OutputHymn | 
       sections.splice(insertAt, 0, { label: "Chorus", kind: "chorus", lines: chorusLines })
     }
   } else {
-    // Fall back to suffix-lift for hymns where the refrain IS repeated in every
-    // verse's word stream (the original liftEmbeddedChorus use-case).
+    // Otherwise lift a common suffix, for hymns that repeat the refrain in
+    // every verse's word stream.
     sections = liftEmbeddedChorus(sections)
   }
   if (sections.length === 0) return null
   return { number, title, sections }
 }
 
-// ── Project Gutenberg (psc-hymnal) conversion ─────────────────────────
-
-const CHORUS_MARKER = /^\s*[CR]\s?(?:HO|EF)\s*\.?\s*[-—]*\s*/i
+const CHORUS_MARKER = /^\s*[CR]\s?(?:HO|EF)\s*\.?\s*[-\u2014]*\s*/i
 
 /** Is this string just a label with no real lyric content? */
 function isPlaceholderChorus(lines: string[]): boolean {
@@ -667,8 +649,8 @@ function isPlaceholderChorus(lines: string[]): boolean {
 /**
  * Convert a clean Gutenberg row.  Detects embedded chorus verses (first line
  * mangled to "C HO .--" / "R EF .--"), relabels them as a Chorus section, and
- * runs the artifact-cleaning pass.  `title` is the canonical (allow-list/psc)
- * title — preferred over the Gutenberg row's first-line title for readability.
+ * runs the artifact-cleaning pass. `title` is the curated allow-list or psc
+ * title, which reads better than the Gutenberg row's first-line title.
  * Returns null if the result is empty.
  */
 function convertGutenberg(src: SourceHymn, title: string, number: number): OutputHymn | null {
@@ -701,8 +683,9 @@ function convertGutenberg(src: SourceHymn, title: string, number: number): Outpu
 /**
  * Detect a refrain appended to the end of every verse (the "Blessed
  * Assurance"/"Great Is Thy Faithfulness" pattern) and lift it into a single
- * Chorus section.  Cap allows a common suffix up to `lines.length - 1` of the
- * first verse (NOT length/2 — that bug stranded a duplicate refrain first-line).
+ * Chorus section. The common suffix can be up to `lines.length - 1` lines of
+ * the first verse. Capping it at half the length leaves a duplicate refrain
+ * first line behind.
  */
 function liftEmbeddedChorus(sections: OutputSection[]): OutputSection[] {
   const verses = sections.filter((s) => s.kind === "verse")
@@ -736,11 +719,11 @@ function liftEmbeddedChorus(sections: OutputSection[]): OutputSection[] {
 }
 
 /**
- * Route 3 — salvage a psc-hymnal row that derives from the Open Hymnal corpus
- * but whose Gutenberg-style lineation was flattened in transcription.  We run
- * the same metrical splitter + artifact cleaning used for the ABC route, then
- * lift any embedded refrain into a Chorus section.  Used only when neither a
- * clean Gutenberg transcription nor an ABC score is available.
+ * Route 3. Salvage a psc-hymnal row that comes from the Open Hymnal corpus
+ * but lost its lineation in transcription. We run the same metrical splitter
+ * and artifact cleaning as the ABC route, then lift any embedded refrain into
+ * a Chorus section. Used only when there is no clean Gutenberg transcription
+ * and no ABC score.
  */
 function convertPscFallback(src: SourceHymn, title: string, number: number): OutputHymn | null {
   let sections: OutputSection[] = []
@@ -774,8 +757,6 @@ function convertPscFallback(src: SourceHymn, title: string, number: number): Out
   if (sections.length === 0) return null
   return { number, title, sections }
 }
-
-// ── Source loading ────────────────────────────────────────────────────
 
 async function loadPsc(): Promise<SourceHymn[]> {
   if (existsSync(PSC_CACHE_JSON)) {
@@ -815,8 +796,6 @@ async function loadOpenHymnalAbc(): Promise<Map<string, string>> {
   }
   return bySlug
 }
-
-// ── Gutenberg fuzzy matcher ───────────────────────────────────────────
 
 function normWord(w: string): string {
   return w.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z]/g, "")
@@ -875,8 +854,6 @@ function firstLineAppearsIn(ref: SourceHymn, cand: SourceHymn): boolean {
   return false
 }
 
-// ── Quality gate ──────────────────────────────────────────────────────
-
 interface GateOffender {
   hymn: string
   issue: string
@@ -888,7 +865,7 @@ function artifactFlag(t: string): string | null {
   if (/�/.test(t)) return "replacement-char"
   if (/\bwith in\b/.test(t)) return "with-in"
   if (/[A-Za-zÀ-ÿ]-\s+[A-Za-zÀ-ÿ]/.test(t)) return "hyphen-split"
-  if (/[A-Za-zÀ-ÿ]—\s+[A-Za-zÀ-ÿ]|\s—\s/.test(t)) return "emdash-split"
+  if (/[A-Za-zÀ-ÿ]\u2014\s+[A-Za-zÀ-ÿ]|\s\u2014\s/.test(t)) return "emdash-split"
   if (/--/.test(t)) return "double-dash"
   if (/^\s*[CR]\s?(?:HO|EF)\b/i.test(t)) return "label-bleed"
   if (/[Δ△]/.test(t)) return "marker"
@@ -940,8 +917,6 @@ function runQualityGate(hymns: OutputHymn[]): void {
   }
 }
 
-// ── Main ─────────────────────────────────────────────────────────────
-
 async function main() {
   await mkdir(SOURCES_DIR, { recursive: true })
 
@@ -954,8 +929,8 @@ async function main() {
 
   const [psc, abcBySlug] = await Promise.all([loadPsc(), loadOpenHymnalAbc()])
 
-  // Build Gutenberg search index (exclude openhymnal.org-derived rows — those
-  // come pre-merged; we want the Project Gutenberg transcriptions only).
+  // Build the Gutenberg search index. Rows from openhymnal.org come pre-merged,
+  // so leave them out and keep only the Project Gutenberg transcriptions.
   const pscById = new Map<string, SourceHymn>(psc.map((h) => [h.id, h]))
   const gutenberg = psc.filter((h) => h.source !== "openhymnal.org")
   const gutBags = gutenberg.map((h) => ({ h, bag: wordBag(h) }))
@@ -975,9 +950,9 @@ async function main() {
       }
     }
     if (!best || bestScore < GUT_MIN_JACCARD) return null
-    // Confirm identity for lower-confidence matches: a true match either shares
-    // distinctive title tokens with the allow-id or opens with the same line.
-    // (Guards against meter-driven false matches between distinct hymns.)
+    // For weaker matches, confirm it's the same hymn. A real match shares
+    // distinctive title words with the allow-list id or opens with the same
+    // line. Different hymns in the same meter can otherwise match.
     if (bestScore < GUT_CONFIDENT_JACCARD) {
       const sameTitle = tokenOverlap(distinctiveTokens(id), distinctiveTokens(best.id)) >= 2
       if (!sameTitle && !firstLineAppearsIn(ref, best)) return null
@@ -1003,7 +978,7 @@ async function main() {
   let number = 1
 
   for (const id of ALLOW_LIST) {
-    // Hard quality drop — no source produces acceptable lineation for this hymn.
+    // No source gives acceptable lineation for this hymn, so drop it.
     if (QUALITY_DROP_IDS.has(id)) {
       dropped.push(id)
       continue
@@ -1051,11 +1026,11 @@ async function main() {
   }
 
   if (output.length < 50) {
-    throw new Error(`Only ${output.length} hymns curated (floor is 50) — sources may have changed.`)
+    throw new Error(`Only ${output.length} hymns curated (floor is 50). Sources may have changed.`)
   }
   if (output.length > 200) output.length = 200 // cap
 
-  // Enforce quality before writing — makes lineation regressions impossible.
+  // Check quality before writing so a lineation regression fails the build.
   runQualityGate(output)
 
   await Bun.write(OUTPUT_JSON, JSON.stringify(output, null, 2))
@@ -1067,7 +1042,7 @@ async function main() {
   console.log(
     `     routes: Gutenberg=${routeCount.gutenberg}, Open Hymnal ABC=${routeCount.abc}, Open Hymnal (salvaged)=${routeCount.pscFallback}`
   )
-  if (dropped.length) console.log(`     dropped (no clean source): ${dropped.length} — ${dropped.join(", ")}`)
+  if (dropped.length) console.log(`     dropped (no clean source): ${dropped.length}: ${dropped.join(", ")}`)
   console.log()
 }
 

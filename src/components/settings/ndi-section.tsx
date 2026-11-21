@@ -65,7 +65,7 @@ function OutputCard({ id, title, subtitle }: { id: NdiOutputId; title: string; s
   const setOutput = useNdiStore((s) => s.setOutput)
   const [status, setStatus] = useState<NdiStatus | null>(null)
 
-  // Poll the live session status (Rust is the source of truth).
+  // Poll the session status. Rust owns it.
   useEffect(() => {
     let cancelled = false
     const tick = async () => {
@@ -80,7 +80,7 @@ function OutputCard({ id, title, subtitle }: { id: NdiOutputId; title: string; s
     }
   }, [id])
 
-  // Profile is locked while live; configure it off, then enable.
+  // The profile is locked while live. Change it while off, then enable.
   const locked = cfg.enabled
   const onToggle = (enabled: boolean) => {
     setOutput(id, { enabled })
@@ -139,7 +139,7 @@ function OutputCard({ id, title, subtitle }: { id: NdiOutputId; title: string; s
       <p className="text-[0.625rem] text-muted-foreground">
         {status?.active
           ? `Live · ${status.width}×${status.height} @ ${status.fps} fps`
-          : "Idle — enable to broadcast as an NDI source."}
+          : "Idle. Turn on to broadcast as an NDI source."}
       </p>
     </div>
   )
@@ -150,8 +150,8 @@ export function NdiSection() {
     <div className="flex flex-col gap-4">
       <p className="text-xs text-muted-foreground">
         Send Hark onto the network as NDI sources for OBS, vMix, Resolume, and other switchers.
-        The Audience output streams the verse/lyrics graphics — set a <strong>transparent</strong>{" "}
-        theme background and a <strong>straight-alpha</strong> mode for a clean key/fill over a camera.
+        The Audience output streams the verse and lyrics graphics. For a clean key and fill over a
+        camera, use a <strong>transparent</strong> theme background and <strong>straight-alpha</strong> mode.
       </p>
 
       <OutputCard
@@ -163,7 +163,7 @@ export function NdiSection() {
       <OutputCard
         id="stage"
         title="Stage Display"
-        subtitle="Confidence monitor — current / next / clock / message"
+        subtitle="Confidence monitor with current, next, clock and message"
       />
 
       <div className="rounded-lg border border-dashed border-border p-3">

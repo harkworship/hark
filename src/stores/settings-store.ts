@@ -13,11 +13,10 @@ interface SettingsState {
   audioDeviceId: string | null
   gain: number
   autoMode: boolean
-  /** When on, high-confidence direct detections auto-publish to Live (hands-off). */
+  /** When on, high-confidence direct detections go to Live on their own. */
   autoTake: boolean
   confidenceThreshold: number
   cooldownMs: number
-  onboardingComplete: boolean
   sttProvider: SttProvider
   /** Opt-in: write each session's final transcript fragments to disk
    *  (App Data/transcripts) as raw material for detection tuning. */
@@ -30,7 +29,7 @@ interface SettingsState {
   /** AI inference device: "auto" tries the GPU (DirectML/Vulkan) and falls
    *  back to CPU; "cpu" keeps all AI work on the processor. */
   aiAcceleration: "auto" | "cpu"
-  /** API key for OpenRouter — used by the AI sermon-summary feature. */
+  /** OpenRouter API key for the AI sermon summary. */
   openrouterApiKey: string | null
   /** OpenRouter model id to use for rolling sermon summaries. */
   summaryModel: string
@@ -44,7 +43,6 @@ interface SettingsState {
   setAutoTake: (auto: boolean) => void
   setConfidenceThreshold: (threshold: number) => void
   setCooldownMs: (ms: number) => void
-  setOnboardingComplete: (complete: boolean) => void
   setSttProvider: (provider: SttProvider) => void
   setSaveTranscripts: (save: boolean) => void
   setDefaultTransition: (transition: TransitionSpec) => void
@@ -64,7 +62,6 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   autoTake: false,
   confidenceThreshold: 0.8,
   cooldownMs: 2500,
-  onboardingComplete: false,
   sttProvider: "whisper",
   saveTranscripts: false,
   defaultTransition: DEFAULT_TRANSITION,
@@ -82,7 +79,6 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setAutoTake: (autoTake) => set({ autoTake }),
   setConfidenceThreshold: (confidenceThreshold) => set({ confidenceThreshold }),
   setCooldownMs: (cooldownMs) => set({ cooldownMs }),
-  setOnboardingComplete: (onboardingComplete) => set({ onboardingComplete }),
   setSttProvider: (sttProvider) => set({ sttProvider }),
   setSaveTranscripts: (saveTranscripts) => set({ saveTranscripts }),
   setDefaultTransition: (defaultTransition) => set({ defaultTransition }),
@@ -108,7 +104,6 @@ const PERSISTED_KEYS = [
   "autoTake",
   "confidenceThreshold",
   "cooldownMs",
-  "onboardingComplete",
   "sttProvider",
   "saveTranscripts",
   "defaultTransition",
@@ -128,9 +123,9 @@ async function getStore(): Promise<Store> {
   return tauriStore
 }
 
-/** Load all persisted settings into the Zustand store. Idempotent and
- *  safe against concurrent callers — the first call owns the work and
- *  subsequent callers await the same promise. */
+/** Load all persisted settings into the Zustand store. Safe to call more
+ *  than once or concurrently. The first call does the work and later
+ *  callers await the same promise. */
 export function hydrateSettings(): Promise<void> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
