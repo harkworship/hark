@@ -96,8 +96,8 @@ describe("a deck library that failed to load", () => {
     usePresentationStore.getState().openNew()
     usePresentationStore.getState().saveEditor()
 
-    // The failed load is reported again rather than answered with a save.
-    await expect(flushPresentations()).rejects.toThrow("unreadable")
+    // The flush says nothing was saved, so Done and a quit can ask.
+    expect(await flushPresentations()).toBe(false)
     expect(set).not.toHaveBeenCalled()
     expect(save).not.toHaveBeenCalled()
   })

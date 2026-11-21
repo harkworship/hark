@@ -1188,12 +1188,7 @@ export function hydratePresentations(): Promise<void> {
       const withSample = ids.has(SAMPLE_PRESENTATION.id) ? saved : [...saved, SAMPLE_PRESENTATION]
       const migrated = withSample
         // Bring decks from older versions up to date: master defaults, Studio fields.
-        .map((p) =>
-          migratePresentation(
-            { ...p, master: p.master ? withMasterDefaults(p.master) : p.master },
-            defaultMaster,
-          ),
-        )
+        .map((p) => migratePresentation(p, defaultMaster))
         // Rendered-PowerPoint decks store slide PNG paths; recompute their
         // display URLs from disk (asset URLs aren't persisted, like media).
         .map(rehydratePptxDeck)
@@ -1253,7 +1248,9 @@ function writeLibrary(): Promise<boolean> {
  * or the library never loaded.
  */
 export async function flushPresentations(): Promise<boolean> {
-  if (libHydration) await libHydration
+  // A load that failed was reported at startup. The flush answers false, so
+  // Done and a quit ask instead of failing.
+  if (libHydration) await libHydration.catch(() => {})
   if (savedItems === null) return false
   return libTimer || libUnsaved ? writeLibrary() : libPending
 }
