@@ -3,7 +3,12 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-const mockInvoke = vi.fn<(...args: unknown[]) => Promise<void>>(() => new Promise(() => {}))
+// Calls wait until the test ends, so a start still in flight does not hold the
+// engine's busy flag into the next test.
+const waiting: (() => void)[] = []
+const mockInvoke = vi.fn<(...args: unknown[]) => Promise<void>>(
+  () => new Promise((resolve) => waiting.push(resolve)),
+)
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => mockInvoke(...args),
@@ -36,7 +41,10 @@ describe("transcript panel footer", () => {
     await act(async () => root.render(<TranscriptPanel />))
   })
 
-  afterEach(() => act(() => root.unmount()))
+  afterEach(async () => {
+    act(() => root.unmount())
+    await act(async () => waiting.splice(0).forEach((resolve) => resolve()))
+  })
 
   it("lets the operator cancel a start that is still connecting", async () => {
     await act(async () => button("Start transcribing")!.click())

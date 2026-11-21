@@ -23,13 +23,15 @@ import {
   MonitorPlayIcon,
 } from "lucide-react"
 import { SongsTab } from "@/components/panels/songs-tab"
+import { pickFocus } from "@/engine/keymap"
 import { MediaTab } from "@/components/panels/media-tab"
 import { PresentationsTab } from "@/components/panels/presentations-tab"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useBible, bibleActions } from "@/hooks/use-bible"
 import { useBibleStore, useScheduleStore, scheduleActions } from "@/stores"
 import { currentPreviewRevision } from "@/stores/broadcast-store"
-import type { Book, Verse, SemanticSearchResult } from "@/types"
+import type { ActiveTranslation } from "@/stores/bible-store"
+import type { Book, Verse, ScheduleItem, SemanticSearchResult } from "@/types"
 import { Input } from "@/components/ui/input"
 import { searchContextWithFuse } from "@/lib/context-search"
 import { formatPassageReference, parseReference } from "@/lib/reference-parser"
@@ -85,6 +87,15 @@ function HighlightedText({ text, query }: { text: string; query: string }) {
 /** Stable empty selection set so an unselected chapter doesn't churn renders. */
 const NO_VERSES = new Set<number>()
 
+/** The verse this panel last cued into Preview. */
+let panelCue: ScheduleItem | null = null
+
+/** Cue a verse from this panel and remember it as the panel's own cue. */
+function cueVerse(verse: Verse): void {
+  bibleActions.selectVerse(verse)
+  panelCue = useScheduleStore.getState().cuedItem
+}
+
 /** A Context tab result as a verse in the translation it was searched in. */
 function contextVerse(result: SemanticSearchResult, translationId: number): Verse {
   return {
@@ -129,6 +140,8 @@ export function SearchPanel() {
 
   const quickInputRef = useRef<HTMLInputElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+  // The Bible and Context tabs each have a version select; one shows at a time.
+  const [translationPick] = useState(pickFocus)
 
   const {
     translations,
@@ -227,16 +240,6 @@ export function SearchPanel() {
     return currentChapter.find(sameReference)?.id ?? null
   }, [currentChapter, selectedVerseId, sameReference])
 
-  // When the same chapter reloads in another translation, select the verse in
-  // it. This only follows the selection and never cues: Preview keeps what it
-  // has, and only a cue that checks the Preview revision may replace it.
-  useEffect(() => {
-    if (!selectedVerseId || !selectedVerse || currentChapter.length === 0) return
-    if (currentChapter.some((v) => v.id === selectedVerseId)) return
-    const match = currentChapter.find(sameReference)
-    if (match && match.id !== selectedVerse.id) useBibleStore.getState().selectVerse(match)
-  }, [currentChapter, selectedVerseId, selectedVerse, sameReference])
-
   const applyNavigationSelection = useCallback((book: Book, navChapter: number) => {
     setActiveTab("book")
     setSelectedBook(book)
@@ -252,7 +255,38 @@ export function SearchPanel() {
   useEffect(() => {
     let lastHandledKey: string | null = null
 
-    const unsubscribe = useBibleStore.subscribe((state) => {
+    const unsubscribe = useBibleStore.subscribe((state, prev) => {
+      // The chapter came back in another translation. The verse selected in
+      // it follows. It is cued again only if Preview still holds the panel's
+      // own cue of that verse, even one clicked while the chapter loaded. A
+      // heard card, a song, or an empty Preview is left alone.
+      const before = prev.currentChapter[0]
+      const after = state.currentChapter[0]
+      const picked = state.selectedVerse
+      if (
+        state.currentChapter !== prev.currentChapter &&
+        before &&
+        after &&
+        picked &&
+        after.translation_id !== before.translation_id &&
+        after.book_number === before.book_number &&
+        after.chapter === before.chapter &&
+        picked.translation_id === before.translation_id &&
+        picked.book_number === before.book_number &&
+        picked.chapter === before.chapter
+      ) {
+        const match = state.currentChapter.find((v) => v.verse === picked.verse)
+        const cued = useScheduleStore.getState().cuedItem
+        const ownCue =
+          cued !== null &&
+          cued === panelCue &&
+          cued.kind === "scripture" &&
+          cued.verses.length === 1 &&
+          cued.verses[0]?.id === picked.id
+        if (match && ownCue) cueVerse(match)
+        else if (match) useBibleStore.getState().selectVerse(match)
+      }
+
       const pendingNavigation = state.pendingNavigation
       if (!pendingNavigation) {
         lastHandledKey = null
@@ -286,11 +320,11 @@ export function SearchPanel() {
           // A newer navigation, or a chapter picked by hand, owns the panel now.
           if (!isLatest() || useBibleStore.getState().currentChapter !== verses) return
           const target = verses.find((v) => v.verse === navVerse)
+          // Anything cued or cleared meanwhile, from this panel or another, keeps Preview.
+          const cues = cue && currentPreviewRevision() === previewAtRequest
           if (target) {
             setSelectedVerseId(target.id)
-            // Anything cued meanwhile, from this panel or another, keeps Preview.
-            if (cue && currentPreviewRevision() === previewAtRequest)
-              bibleActions.selectVerse(target)
+            if (cues) cueVerse(target)
             else useBibleStore.getState().selectVerse(target)
             document
               .getElementById(`verse-${target.id}`)
@@ -318,7 +352,7 @@ export function SearchPanel() {
 
   const handleVerseClick = useCallback((verse: Verse) => {
     setSelectedVerseId(verse.id)
-    bibleActions.selectVerse(verse)
+    cueVerse(verse)
   }, [])
 
   /** Cue the selection into Preview. Several verses cue as one passage. */
@@ -398,7 +432,7 @@ export function SearchPanel() {
         const next = currentChapter[nextIdx]
         if (next) {
           setSelectedVerseId(next.id)
-          bibleActions.selectVerse(next)
+          cueVerse(next)
           document
             .getElementById(`verse-${next.id}`)
             ?.scrollIntoView({ behavior: "smooth", block: "nearest" })
@@ -413,7 +447,7 @@ export function SearchPanel() {
         const prev = currentChapter[prevIdx]
         if (prev) {
           setSelectedVerseId(prev.id)
-          bibleActions.selectVerse(prev)
+          cueVerse(prev)
           document
             .getElementById(`verse-${prev.id}`)
             ?.scrollIntoView({ behavior: "smooth", block: "nearest" })
@@ -721,17 +755,24 @@ export function SearchPanel() {
               onValueChange={async (v) => {
                 const id = Number(v)
                 try {
-                  await invoke("set_active_translation", { translationId: id })
-                  useBibleStore.getState().setActiveTranslation(id)
+                  useBibleStore.getState().followTranslation(
+                    await invoke<ActiveTranslation>("set_active_translation", {
+                      translationId: id,
+                    }),
+                  )
                 } catch (err) {
                   console.error(err)
                 }
               }}
             >
-              <SelectTrigger size="sm" className="h-7 w-[72px] shrink-0 text-xs">
+              <SelectTrigger
+                {...translationPick.trigger}
+                size="sm"
+                className="h-7 w-[72px] shrink-0 text-xs"
+              >
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent {...translationPick.content}>
                 {translations.map((t) => (
                   <SelectItem key={t.id} value={String(t.id)}>
                     {t.abbreviation}
@@ -753,17 +794,24 @@ export function SearchPanel() {
               onValueChange={async (v) => {
                 const id = Number(v)
                 try {
-                  await invoke("set_active_translation", { translationId: id })
-                  useBibleStore.getState().setActiveTranslation(id)
+                  useBibleStore.getState().followTranslation(
+                    await invoke<ActiveTranslation>("set_active_translation", {
+                      translationId: id,
+                    }),
+                  )
                 } catch (err) {
                   console.error(err)
                 }
               }}
             >
-              <SelectTrigger size="sm" className="h-7 w-[72px] shrink-0 text-xs">
+              <SelectTrigger
+                {...translationPick.trigger}
+                size="sm"
+                className="h-7 w-[72px] shrink-0 text-xs"
+              >
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent {...translationPick.content}>
                 {translations.map((t) => (
                   <SelectItem key={t.id} value={String(t.id)}>
                     {t.abbreviation}
@@ -967,13 +1015,13 @@ export function SearchPanel() {
                 }
                 onClick={
                   contextCurrent
-                    ? () => bibleActions.selectVerse(contextVerse(result, activeTranslationId))
+                    ? () => cueVerse(contextVerse(result, activeTranslationId))
                     : undefined
                 }
                 onDoubleClick={
                   contextCurrent
                     ? () => {
-                        bibleActions.selectVerse(contextVerse(result, activeTranslationId))
+                        cueVerse(contextVerse(result, activeTranslationId))
                         scheduleActions.commitLive()
                       }
                     : undefined

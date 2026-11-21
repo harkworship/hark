@@ -11,6 +11,8 @@
 
 @custom-variant dark (&:is(.dark *));
 @custom-variant booth (&:is([data-mode="booth"] *));
+/* A dialog or alert dialog is open. Radix puts its content straight on the body. */
+@custom-variant modal-open (&:is(body:has(> [role$="dialog"][data-state="open"]) *));
 
 /*
  * Hark Mono. Values come from the "Mono · Color" variable collection in the
@@ -42,6 +44,8 @@
   --color-control-hover: var(--mono-control-dark-hover);
   --color-control-pressed: #141414;
   --color-control-edge: var(--mono-control-dark-border);
+  /* Edges of dark controls placed straight on the canvas: 3:1 or more against it. */
+  --color-canvas-edge: var(--mono-canvas-control-edge);
   --color-ghost: var(--mono-control-ghost);
   --color-chalk: var(--mono-control-white);
   --color-wash: #ffffff1f;
@@ -148,6 +152,7 @@
   --mono-canvas: #e7e7e7;
   --mono-text-on-canvas: #0b0b0b;
   --mono-text-on-canvas-muted: #5a5a5a;
+  --mono-canvas-control-edge: #6e6e6e;
   --mono-surface-card: #0b0b0b;
   --mono-surface-inset: #ffffff14;
   --mono-surface-raised: #161616;
@@ -202,6 +207,7 @@
   --mono-canvas: #2a2a2a;
   --mono-text-on-canvas: #f5f5f5;
   --mono-text-on-canvas-muted: #999999;
+  --mono-canvas-control-edge: #858585;
   --mono-border-card: #ffffff3d;
   --mono-control-dark-border: #ffffff3d;
   --mono-scroll-thumb: #999999;

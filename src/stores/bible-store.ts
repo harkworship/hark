@@ -22,9 +22,20 @@ interface PendingNavigation {
   focus?: boolean
 }
 
+/**
+ * The backend's active translation and its revision. Every change there, from
+ * the picker or a voice command, bumps the revision.
+ */
+export interface ActiveTranslation {
+  translation_id: number
+  revision: number
+}
+
 interface BibleState {
   translations: Translation[]
   activeTranslationId: number
+  /** The revision of the last backend translation applied here. */
+  translationRevision: number
   books: Book[]
   searchResults: Verse[]
   semanticResults: SemanticSearchResult[]
@@ -35,6 +46,12 @@ interface BibleState {
 
   setTranslations: (translations: Translation[]) => void
   setActiveTranslation: (id: number) => void
+  /**
+   * Apply a translation from the backend, unless one with a newer revision
+   * was already applied. Replies and events arrive out of order, so a late
+   * one never undoes a newer pick.
+   */
+  followTranslation: (active: ActiveTranslation) => void
   setBooks: (books: Book[]) => void
   setSearchResults: (results: Verse[]) => void
   setSemanticResults: (results: SemanticSearchResult[]) => void
@@ -44,17 +61,10 @@ interface BibleState {
   setPendingNavigation: (nav: PendingNavigation | null) => void
 }
 
-let translationChanges = 0
-
-/**
- * Counts translation changes. A reply that read the translation before a
- * newer change compares this, so it cannot put the older choice back.
- */
-export const translationVersion = () => translationChanges
-
 export const useBibleStore = create<BibleState>((set) => ({
   translations: [],
   activeTranslationId: 1, // KJV default
+  translationRevision: 0,
   books: [],
   searchResults: [],
   semanticResults: [],
@@ -64,10 +74,13 @@ export const useBibleStore = create<BibleState>((set) => ({
   pendingNavigation: null,
 
   setTranslations: (translations) => set({ translations }),
-  setActiveTranslation: (activeTranslationId) => {
-    translationChanges++
-    set({ activeTranslationId })
-  },
+  setActiveTranslation: (activeTranslationId) => set({ activeTranslationId }),
+  followTranslation: (active) =>
+    set((s) =>
+      active.revision > s.translationRevision
+        ? { activeTranslationId: active.translation_id, translationRevision: active.revision }
+        : s,
+    ),
   setBooks: (books) => set({ books }),
   setSearchResults: (searchResults) => set({ searchResults }),
   setSemanticResults: (semanticResults) => set({ semanticResults }),
@@ -84,9 +97,11 @@ export async function hydrateBibleStore(): Promise<void> {
   if (typeof value === "number") {
     useBibleStore.getState().setActiveTranslation(value)
   }
-  await invoke("set_active_translation", {
-    translationId: useBibleStore.getState().activeTranslationId,
-  })
+  useBibleStore.getState().followTranslation(
+    await invoke<ActiveTranslation>("set_active_translation", {
+      translationId: useBibleStore.getState().activeTranslationId,
+    }),
+  )
 }
 
 /** Subscribe to activeTranslationId changes and persist to disk with debounce. */

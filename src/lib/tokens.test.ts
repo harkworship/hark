@@ -123,6 +123,8 @@ const TEXT: [string, string][] = [
 
 /** Control edges that must reach 3:1, as [edge, background]. */
 const EDGES: [string, string][] = [
+  // Blank, Screens and Settings sit on the canvas.
+  ["color-canvas-edge", "mono-canvas"],
   ["color-control-line", "mono-surface-card"],
   ["color-control-line", "mono-control-dark"],
   ["color-control-line", "popover"],

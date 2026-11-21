@@ -38,7 +38,7 @@ export function PreviewPanel() {
           variant="ghost"
           size="icon-xs"
           disabled={!hasPreview}
-          onClick={scheduleActions.clearPreview}
+          onClick={() => scheduleActions.clearCue()}
           title="Clear preview"
           aria-label="Clear preview"
         >

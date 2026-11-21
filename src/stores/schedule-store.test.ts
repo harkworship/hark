@@ -92,7 +92,7 @@ describe("schedule live flow", () => {
 
   it("Clear preview drops the cue along with what Preview shows", () => {
     scheduleActions.cueSong(SONG, 0)
-    scheduleActions.clearPreview()
+    scheduleActions.clearCue()
     expect(useScheduleStore.getState().cuedItem).toBeNull()
     expect(useBroadcastStore.getState().preview).toBeNull()
   })
@@ -220,12 +220,14 @@ describe("on air", () => {
     expect(liveOnAir()).toBe(false)
   })
 
-  it("restores the exact slide after Black and a countdown", () => {
+  // A countdown replaces what Black held, so the song does not come back
+  // under the live marker. The cursor stays where it was.
+  it("keeps the cursor but brings nothing back after Black and a countdown", () => {
     useBroadcastStore.getState().toggleBlack()
     countdown()
     useBroadcastStore.getState().toggleBlack()
     expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
-    expect(liveOnAir()).toBe(true)
+    expect(liveOnAir()).toBe(false)
   })
 
   it("is not on air when only cued", () => {

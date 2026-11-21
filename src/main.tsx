@@ -49,8 +49,8 @@ invoke("stop_transcription", { session: transcription.session(), boot: true })
     return null
   })
   .then((failed) => {
-    // Rendered synchronously, so the toaster is listening before the engine
-    // starts and a part that fails to start is reported on screen.
+    // Rendered synchronously, so the window paints before the engine starts.
+    // A part that fails to start is reported on screen.
     flushSync(() =>
       root.render(
         <StrictMode>

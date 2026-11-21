@@ -9,6 +9,7 @@ import { useUiStore } from "@/stores"
 
 const SHORTCUTS: [string, string][] = [
   ["Space / Enter", "Take Preview to Live"],
+  ["Shift+Enter", "Show the verse or song Hark just heard"],
   ["Double-click", "Send anything straight to Live"],
   ["↑ / ↓", "Step the live item's slides (stanzas)"],
   ["← / →", "Previous / next schedule item (cues Preview)"],

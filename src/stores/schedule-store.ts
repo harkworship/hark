@@ -69,13 +69,17 @@ interface ScheduleState {
 
   /** Find a scripture item by book+chapter+verse. Returns index or -1. */
   findDuplicateScripture: (bookNumber: number, chapter: number, verse: number) => number
-  /** Refine a chapter-only scripture item in place when the verse is resolved. */
+  /**
+   * Refine a chapter-only scripture item in place when the verse is resolved.
+   * `resolved` is the loaded verse. Its translation is stored with its text, so
+   * the label always names the translation the words are in.
+   */
   updateEarlyRef: (
     bookNumber: number,
     chapter: number,
     verse: number,
     reference: string,
-    verseText: string,
+    resolved: Pick<Verse, "text" | "translation_id">,
   ) => boolean
   /** Replace a presentation item's slides/title in place (summary re-present). Returns false when no item carries that presentationId. */
   updatePresentationItem: (presentationId: string, slides: Slide[], title: string) => boolean
@@ -227,7 +231,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
         ),
     ),
 
-  updateEarlyRef: (bookNumber, chapter, verse, reference, verseText) => {
+  updateEarlyRef: (bookNumber, chapter, verse, reference, resolved) => {
     let found = false
     set((state) => {
       const matches = (i: ScheduleItem, sameChapter: boolean) =>
@@ -247,7 +251,16 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
       const items = [...state.items]
       items[idx] = {
         ...item,
-        verses: [{ ...item.verses[0], verse, text: verseText }],
+        verses: [
+          {
+            ...item.verses[0],
+            // The book-only match may be another chapter: "Romans 8", then "Romans 12:1".
+            chapter,
+            verse,
+            text: resolved.text,
+            translation_id: resolved.translation_id,
+          },
+        ],
         reference,
         isChapterOnly: false,
       }
@@ -604,17 +617,20 @@ export const scheduleActions = {
     if (prev) scheduleActions.selectItem(prev.id)
   },
 
-  /** Empty Preview and drop its cue, so Take has nothing left to air. */
-  clearPreview: () => {
+  /** Empty Preview and drop the cue behind it, so nothing can take or re-cue it. */
+  clearCue: () => {
     useScheduleStore.getState().setCued(null, 0)
     useBroadcastStore.getState().setPreview(null)
   },
 
-  /** Send the cued item to the live program. It becomes the live item. */
+  /**
+   * Send the cued item to the live program. It becomes the live item. With
+   * Preview empty this does nothing, so Take never airs what the operator
+   * cleared.
+   */
   commitLive: () => {
-    const b = useBroadcastStore.getState()
-    // Take airs what Preview shows. With Preview empty there is nothing to air.
-    if (b.preview === null && b.previewMedia === null && b.previewSlide === null) return
+    const bs = useBroadcastStore.getState()
+    if (!bs.preview && !bs.previewMedia && !bs.previewSlide) return
     const s = useScheduleStore.getState()
     if (s.cuedItem) {
       liveGoto(s.cuedItem, s.cuedIndex)

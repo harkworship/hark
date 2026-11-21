@@ -29,6 +29,7 @@ const heard = (verse: number, chapterOnly: boolean): DetectionResult => ({
   auto_queued: true,
   transcript_snippet: "",
   is_chapter_only: chapterOnly,
+  translation_id: 1,
 })
 
 describe("schedule row on air", () => {

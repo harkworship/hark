@@ -3,7 +3,12 @@
 import * as React from "react"
 import { Select as SelectPrimitive } from "radix-ui"
 
-import { OpenedFromKeyboard, useCloseAutoFocus, useTriggerInput } from "@/lib/close-focus"
+import {
+  OpenedFromKeyboard,
+  useCloseAutoFocus,
+  useContentKeys,
+  useTriggerInput,
+} from "@/lib/close-focus"
 import { cn } from "@/lib/utils"
 import { fieldClass } from "@/components/ui/input"
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from "lucide-react"
@@ -70,9 +75,11 @@ function SelectContent({
   position = "item-aligned",
   align = "center",
   onCloseAutoFocus,
+  onKeyDown,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
   const closeAutoFocus = useCloseAutoFocus(onCloseAutoFocus)
+  const contentKeys = useContentKeys(onKeyDown)
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content
@@ -87,6 +94,7 @@ function SelectContent({
         position={position}
         align={align}
         onCloseAutoFocus={closeAutoFocus}
+        onKeyDown={contentKeys}
         {...props}
       >
         <SelectScrollUpButton />

@@ -31,7 +31,10 @@ export function wordCount(text: string): number {
 }
 
 let inFlight = false
-/** The transcription session the Sermon toggle started, so turning it off stops only that one. */
+/**
+ * The listening run the Sermon toggle started, so turning it off stops only
+ * that one. A mic switch keeps the run, so Sermon still owns it after.
+ */
 let owned: number | null = null
 
 async function summarize(force: boolean): Promise<void> {
@@ -90,15 +93,16 @@ export const sermon = {
       // A start already on its way belongs to whoever began it.
       if (!isTranscribing && !isStarting) {
         void transcription.start()
-        owned = transcription.session()
+        owned = transcription.run()
       }
       return
     }
     setEnabled(false)
-    // Stop the session Sermon started, even while it is still connecting, or
-    // the late start would leave the microphone on with Sermon off. Once that
-    // session has ended, any transcription running now was started by hand.
-    if (owned !== null && owned === transcription.session()) void transcription.stop()
+    // Stop the run Sermon started, even while it is still connecting or
+    // switching mics, or the late start would leave the microphone on with
+    // Sermon off. Once that run has ended, any transcription running now was
+    // started by hand.
+    if (owned !== null && owned === transcription.run()) void transcription.stop()
     owned = null
   },
 
@@ -171,10 +175,13 @@ export const sermon = {
 
 /**
  * The rolling summary loop. The timer only exists while the toggle is on and
- * speech is being transcribed. A new transcription clears the old summary.
+ * speech is being transcribed. A new listening run clears the old summary. A
+ * mic switch restarts the capture but keeps the run, so it is the same sermon.
  */
 export function startSermonLoop(): () => void {
   let timer: ReturnType<typeof setInterval> | undefined
+  /** The listening run the summary belongs to. */
+  let summarized: number | null = null
 
   const sync = () => {
     const want =
@@ -189,7 +196,10 @@ export function startSermonLoop(): () => void {
   const offTranscript = useTranscriptStore.subscribe((s, prev) => {
     if (s.isTranscribing === prev.isTranscribing) return
     // The toggle and the stable deck id survive a reset.
-    if (s.isTranscribing) useSermonSummaryStore.getState().reset()
+    if (s.isTranscribing && transcription.run() !== summarized) {
+      summarized = transcription.run()
+      useSermonSummaryStore.getState().reset()
+    }
     sync()
   })
   const offSermon = useSermonSummaryStore.subscribe((s, prev) => {

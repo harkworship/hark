@@ -45,3 +45,17 @@ export function useCloseAutoFocus(handler?: (e: Event) => void): (e: Event) => v
     if (!e.defaultPrevented && !openedRef?.current) e.preventDefault()
   }
 }
+
+/**
+ * The content's `onKeyDown`: a key pressed inside the list means the pick came
+ * from the keyboard, even when the mouse opened it, so focus returns to the trigger.
+ */
+export function useContentKeys(
+  handler?: React.KeyboardEventHandler<HTMLElement>,
+): React.KeyboardEventHandler<HTMLElement> {
+  const openedRef = React.useContext(OpenedFromKeyboard)
+  return (e) => {
+    if (openedRef) openedRef.current = true
+    handler?.(e)
+  }
+}

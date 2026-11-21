@@ -29,6 +29,18 @@ fn i16_to_f32(samples: &[i16]) -> Vec<f32> {
     samples.iter().map(|&s| f32::from(s) / 32768.0).collect()
 }
 
+/// Load the model, then report the provider connected. Until then the island
+/// says Connecting. A failed load sends nothing and returns the error, which
+/// ends the start.
+fn load_then_connect<T>(
+    load: impl FnOnce() -> Result<T, String>,
+    event_tx: &mpsc::Sender<TranscriptEvent>,
+) -> Result<T, String> {
+    let loaded = load().inspect_err(|e| log::error!("[Whisper] {e}"))?;
+    let _ = event_tx.blocking_send(TranscriptEvent::Connected);
+    Ok(loaded)
+}
+
 /// Extract transcript text, words, and average confidence from Whisper state.
 #[expect(clippy::cast_precision_loss, reason = "timestamps and word counts are small enough")]
 fn extract_segments(state: &WhisperState) -> (String, Vec<Word>, f64) {
@@ -137,8 +149,6 @@ impl SttProvider for WhisperProvider {
             )));
         }
 
-        let _ = event_tx.send(TranscriptEvent::Connected).await;
-
         let model_path = self.model_path.clone();
         let language = self.language.clone();
         let n_threads = self.n_threads;
@@ -166,6 +176,11 @@ impl SttProvider for WhisperProvider {
             let mut frames_seen: u64 = 0;
 
             loop {
+                // Inference has ended, for one because the model failed to
+                // load. Nothing would hear this audio.
+                if inference_tx.is_closed() {
+                    break;
+                }
                 if vad_cancelled.load(Ordering::SeqCst) {
                     if audio_buffer.len() >= MIN_BUFFER_SAMPLES {
                         let _ = inference_tx.blocking_send(std::mem::take(&mut audio_buffer));
@@ -240,30 +255,15 @@ impl SttProvider for WhisperProvider {
             log::info!("[Whisper] GPU decode requested: {use_gpu}");
             let mut ctx_params = WhisperContextParameters::default();
             ctx_params.use_gpu(use_gpu);
-            let ctx = match WhisperContext::new_with_params(
-                &model_path,
-                ctx_params,
-            ) {
-                Ok(ctx) => ctx,
-                Err(e) => {
-                    log::error!("[Whisper] Failed to load model: {e}");
-                    let _ = inf_event_tx.blocking_send(TranscriptEvent::Error(
-                        format!("Failed to load Whisper model: {e}"),
-                    ));
-                    return;
-                }
+            let load = || {
+                let ctx = WhisperContext::new_with_params(&model_path, ctx_params)
+                    .map_err(|e| format!("Failed to load Whisper model: {e}"))?;
+                let state = ctx
+                    .create_state()
+                    .map_err(|e| format!("Failed to create Whisper state: {e}"))?;
+                Ok((ctx, state))
             };
-
-            let mut state = match ctx.create_state() {
-                Ok(s) => s,
-                Err(e) => {
-                    log::error!("[Whisper] Failed to create state: {e}");
-                    let _ = inf_event_tx.blocking_send(TranscriptEvent::Error(
-                        format!("Failed to create Whisper state: {e}"),
-                    ));
-                    return;
-                }
-            };
+            let (_ctx, mut state) = load_then_connect(load, &inf_event_tx)?;
 
             log::info!("[Whisper] Model loaded, ready for inference");
 
@@ -319,9 +319,13 @@ impl SttProvider for WhisperProvider {
             }
 
             log::info!("[Whisper] Inference task exiting");
+            Ok(())
         });
 
-        let _ = tokio::join!(vad_handle, inf_handle);
+        let (_, inference) = tokio::join!(vad_handle, inf_handle);
+        if let Ok(Err(e)) = inference {
+            return Err(SttError::ModelLoadFailed(e));
+        }
         let _ = event_tx.send(TranscriptEvent::Disconnected).await;
 
         Ok(())
@@ -333,5 +337,72 @@ impl SttProvider for WhisperProvider {
 
     fn name(&self) -> &'static str {
         "whisper"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connected_only_after_the_model_loads() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let loaded = load_then_connect(
+            || {
+                // Nothing may say connected while the model loads.
+                assert!(rx.try_recv().is_err());
+                Ok(7)
+            },
+            &tx,
+        );
+        assert_eq!(loaded, Ok(7));
+        assert!(matches!(rx.try_recv(), Ok(TranscriptEvent::Connected)));
+    }
+
+    /// The provider's own start, with a file that is not a model and the mic
+    /// still sending. The start must end with the load error, so the app
+    /// reports listening stopped, and must never say it is connected.
+    #[test]
+    fn start_fails_when_the_model_fails_to_load_while_the_mic_is_open() {
+        let path =
+            std::env::temp_dir().join(format!("hark-not-a-model-{}.bin", std::process::id()));
+        std::fs::write(&path, b"not a whisper model").unwrap();
+        let provider = WhisperProvider::new(path.clone(), None, 1, false);
+        let (audio_tx, audio_rx) = crossbeam_channel::bounded::<Vec<i16>>(1);
+        let (tx, mut rx) = mpsc::channel(16);
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let result = rt.block_on(async {
+            tokio::time::timeout(Duration::from_secs(10), provider.start(audio_rx, tx)).await
+        });
+        let _ = std::fs::remove_file(&path);
+        // Let a hung audio worker go so the test can report the failure.
+        provider.stop();
+        drop(audio_tx);
+        rt.shutdown_timeout(Duration::from_secs(1));
+
+        let result = result.expect("start kept running after the model failed to load");
+        assert!(
+            matches!(&result, Err(SttError::ModelLoadFailed(e)) if e.contains("Failed to load")),
+            "{result:?}"
+        );
+        let mut events = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            events.push(event);
+        }
+        assert!(!events.iter().any(|e| matches!(e, TranscriptEvent::Connected)), "{events:?}");
+    }
+
+    #[test]
+    fn a_failed_load_returns_the_error_and_never_connects() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let loaded = load_then_connect(
+            || Err::<(), _>("Failed to load Whisper model: bad".into()),
+            &tx,
+        );
+        assert!(matches!(loaded, Err(e) if e.contains("bad")));
+        assert!(rx.try_recv().is_err());
     }
 }

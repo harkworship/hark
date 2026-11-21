@@ -72,7 +72,13 @@ const opened = (file: string) => mockLoad.mock.calls.filter(([name]) => name ===
 
 beforeEach(() => {
   broken.clear()
-  mockInvoke.mockReset().mockResolvedValue(undefined)
+  mockInvoke
+    .mockReset()
+    .mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "set_active_translation" ? { translation_id: 1, revision: 1 } : undefined,
+      ),
+    )
   mockLoad.mockReset().mockImplementation((file: string) => {
     if (broken.has(file)) return Promise.reject(new Error(`${file} is unreadable`))
     const values = saved[file] ?? {}
@@ -113,7 +119,9 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
     mockInvoke.mockImplementation((cmd: string, args?: { name?: string }) =>
       cmd === "check_saved_file" && args?.name === "schedule.json"
         ? Promise.reject("schedule.json does not parse. A copy is kept at schedule.json.corrupt")
-        : Promise.resolve(undefined),
+        : Promise.resolve(
+            cmd === "set_active_translation" ? { translation_id: 1, revision: 1 } : undefined,
+          ),
     )
 
     const { failed } = await start()

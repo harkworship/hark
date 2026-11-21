@@ -73,8 +73,15 @@ interface BroadcastState {
   preBlackProgram: VerseRenderData | null
   preBlackMedia: MediaItem | null
   preBlackSlide: Slide | null
+  /** A countdown blanked with `B`. It keeps its end time, so it comes back where it would be. */
+  preBlackCountdown: CountdownState | null
   /** Content kind staged / live / blacked, so the output picks the right per-type theme. */
   previewKind: ThemeKind | null
+  /**
+   * Counts every write to Preview, a clear included. Work that waits, such as
+   * a verse lookup, compares it to tell whether Preview changed meanwhile.
+   */
+  previewRev: number
   programKind: ThemeKind | null
   preBlackKind: ThemeKind | null
   /**
@@ -357,6 +364,26 @@ function emitDraftToBroadcast(state: BroadcastState): void {
   }
 }
 
+/** True while the screens are blank with something held for `B` to bring back. */
+export function isHeld(
+  s: Pick<
+    BroadcastState,
+    "preBlackProgram" | "preBlackMedia" | "preBlackSlide" | "preBlackCountdown"
+  >,
+): boolean {
+  return (
+    s.preBlackProgram !== null ||
+    s.preBlackMedia !== null ||
+    s.preBlackSlide !== null ||
+    s.preBlackCountdown !== null
+  )
+}
+
+/** A go-black countdown past its deadline. */
+function countdownEnded(c: CountdownState | null): boolean {
+  return c !== null && c.onZero === "black" && c.endsAtEpochMs <= Date.now()
+}
+
 /** True while anything is on the output: a verse, media, a slide or a countdown. */
 export function isOnAir(
   s: Pick<BroadcastState, "program" | "programMedia" | "programSlide" | "programCountdown">,
@@ -370,25 +397,26 @@ export function isOnAir(
 }
 
 /**
- * Bumped by every change to Preview, from any panel. Work that cues after a
- * wait, like a chapter load, reads it first and cues only if it has not moved,
- * so a late reply never replaces what the operator cued meanwhile.
+ * Reads the Preview counter. Work that cues after a wait, like a chapter
+ * load, reads it first and cues only if it has not moved, so a late reply
+ * never replaces what the operator cued meanwhile.
  */
-let previewRevision = 0
-export const currentPreviewRevision = (): number => previewRevision
+export const currentPreviewRevision = (): number => useBroadcastStore.getState().previewRev
 
 /**
- * An empty Black snapshot. New content on Program replaces what Black was
- * holding, so a later `B` can't bring back an item the operator moved past.
+ * Nothing held behind Blank screen. New content on Program replaces what Black
+ * was holding, so a later `B` can't bring back an item the operator moved past.
  */
 export const NO_BLACK_SNAPSHOT = {
   preBlackProgram: null,
   preBlackMedia: null,
   preBlackSlide: null,
+  preBlackCountdown: null,
   preBlackKind: null,
   preBlackSource: null,
   preBlackBuildStep: 0,
 } satisfies Partial<BroadcastState>
+const NOTHING_HELD = NO_BLACK_SNAPSHOT
 
 export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   themes: [...BUILTIN_THEMES],
@@ -405,7 +433,9 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   preBlackProgram: null,
   preBlackMedia: null,
   preBlackSlide: null,
+  preBlackCountdown: null,
   previewKind: null,
+  previewRev: 0,
   programKind: null,
   preBlackKind: null,
   programSource: null,
@@ -488,10 +518,14 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   },
   setDesignerTab: (designerTab) => set({ designerTab }),
 
-  setPreview: (preview, media = null, slide = null, kind = null) => {
-    previewRevision++
-    set({ preview, previewMedia: media, previewSlide: slide, previewKind: kind })
-  },
+  setPreview: (preview, media = null, slide = null, kind = null) =>
+    set((s) => ({
+      preview,
+      previewMedia: media,
+      previewSlide: slide,
+      previewKind: kind,
+      previewRev: s.previewRev + 1,
+    })),
   take: () => {
     set((s) => ({
       program: s.preview,
@@ -501,7 +535,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programSource: null,
       programCountdown: null,
       programBuildStep: 0,
-      ...NO_BLACK_SNAPSHOT,
+      ...(s.preview || s.previewMedia || s.previewSlide ? NOTHING_HELD : {}),
     }))
     get().syncProgramToOutput()
   },
@@ -514,7 +548,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programSource: source,
       programCountdown: null,
       programBuildStep: 0,
-      ...NO_BLACK_SNAPSHOT,
+      ...(program || media || slide ? NOTHING_HELD : {}),
     })
     get().syncProgramToOutput()
   },
@@ -541,7 +575,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programSource: null,
       programCountdown: null,
       programBuildStep: 0,
-      ...NO_BLACK_SNAPSHOT,
+      ...NOTHING_HELD,
     })
     get().syncProgramToOutput()
   },
@@ -554,11 +588,13 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programSource: null,
       programCountdown: countdown,
       programBuildStep: 0,
+      ...NOTHING_HELD,
     })
     get().syncProgramToOutput()
   },
+  // Stops a held countdown too. The screens stay blank.
   stopCountdown: () => {
-    set({ programCountdown: null })
+    set({ programCountdown: null, preBlackCountdown: null })
     get().syncProgramToOutput()
   },
   toggleBlack: () => {
@@ -573,6 +609,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
         preBlackProgram: s.program,
         preBlackMedia: s.programMedia,
         preBlackSlide: s.programSlide,
+        preBlackCountdown: s.programCountdown,
         preBlackKind: s.programKind,
         preBlackSource: s.programSource,
         preBlackBuildStep: s.programBuildStep,
@@ -584,11 +621,13 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
         programCountdown: null,
         programBuildStep: 0,
       })
-    } else if (s.preBlackProgram !== null || s.preBlackMedia !== null || s.preBlackSlide !== null) {
+    } else if (isHeld(s)) {
       set({
         program: s.preBlackProgram,
         programMedia: s.preBlackMedia,
         programSlide: s.preBlackSlide,
+        // A go-black countdown that ran out while blank has nothing left to show.
+        programCountdown: countdownEnded(s.preBlackCountdown) ? null : s.preBlackCountdown,
         programKind: s.preBlackKind,
         programSource: s.preBlackSource,
         programBuildStep: s.preBlackBuildStep,

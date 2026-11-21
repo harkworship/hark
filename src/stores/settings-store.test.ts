@@ -14,9 +14,6 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => mockInvoke(...args),
 }))
 
-const mockToastError = vi.fn()
-vi.mock("sonner", () => ({ toast: { error: (...args: unknown[]) => mockToastError(...args) } }))
-
 async function flushSave(): Promise<void> {
   // Advance past the debounce window, then let the chained
   // pendingSave promise resolve.
@@ -137,8 +134,9 @@ describe("settings store", () => {
     mockGet.mockResolvedValue(null)
     mockSave.mockRejectedValue(new Error("disk full"))
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
-    mockToastError.mockReset()
 
+    const { island } = await import("@/engine/island")
+    island.reset()
     const { hydrateSettings, useSettingsStore } = await import("./settings-store")
     await hydrateSettings()
 
@@ -148,12 +146,13 @@ describe("settings store", () => {
     await flushSave()
 
     // Every failure uses the same id, so the second replaces the first.
-    expect(mockToastError).toHaveBeenCalledTimes(2)
-    for (const [title, options] of mockToastError.mock.calls) {
-      expect(title).toBe("Could not save the settings")
-      expect(options).toMatchObject({ id: "save-failed:settings.json" })
-      expect((options as { description: string }).description).toContain("disk full")
-    }
+    const errors = island.get().errors
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toMatchObject({
+      title: "Could not save the settings",
+      id: "save-failed:settings.json",
+    })
+    expect(errors[0].detail).toContain("disk full")
     errorSpy.mockRestore()
   })
 

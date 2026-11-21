@@ -20,4 +20,7 @@ pub enum SttError {
 
     #[error("model not found: {0}")]
     ModelNotFound(String),
+
+    #[error("{0}")]
+    ModelLoadFailed(String),
 }

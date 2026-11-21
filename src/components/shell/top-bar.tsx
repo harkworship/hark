@@ -1,0 +1,201 @@
+import { useRef, useState, type RefObject } from "react"
+import {
+  EllipsisIcon,
+  MonitorIcon,
+  MonitorOffIcon,
+  MoonIcon,
+  PaletteIcon,
+  SunIcon,
+  TimerIcon,
+  TimerOffIcon,
+  TvIcon,
+} from "lucide-react"
+import { BroadcastSettings } from "@/components/broadcast/broadcast-settings"
+import { CountdownDialog } from "@/components/controls/countdown-dialog"
+import { ThemeDesigner } from "@/components/lazy"
+import { SettingsDialog } from "@/components/settings-dialog"
+import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { isKeyboardHome } from "@/engine/keymap"
+import { toggleMode, useMode } from "@/lib/mode"
+import { cn } from "@/lib/utils"
+import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import markUrl from "@/assets/brand/hark-mark.svg"
+import { Island } from "./island"
+
+function today(): string {
+  return new Date().toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })
+}
+
+/**
+ * Writes today's date into its node and checks it once a minute, so a window
+ * left open overnight shows the right day. It only touches the node when the
+ * day changes.
+ */
+function bindDate(el: HTMLElement | null) {
+  if (!el) return
+  const paint = () => {
+    const date = today()
+    if (el.textContent !== date) el.textContent = date
+  }
+  paint()
+  const timer = setInterval(paint, 60_000)
+  return () => clearInterval(timer)
+}
+
+/**
+ * The top of the main window: the mark, the island in the middle, and the
+ * screen controls on the right. The island stays centred because both sides
+ * take an equal share of what is left.
+ */
+export function TopBar() {
+  const [screensOpen, setScreensOpen] = useState(false)
+  const [countdownOpen, setCountdownOpen] = useState(false)
+  const more = useRef<HTMLButtonElement>(null)
+  // The countdown and the designer open from a More menu item, which is gone
+  // by the time they close, so Radix would drop focus to the page and Enter
+  // would take Preview. Focus goes back to More when More had the keys. Opened
+  // with the mouse, focus stays on the page, where Space takes, since More
+  // would keep Space and Enter for its menu.
+  const backToMore = (e: Event) => {
+    e.preventDefault()
+    if (more.current && isKeyboardHome(more.current)) more.current.focus()
+  }
+
+  return (
+    <header
+      data-slot="top-bar"
+      className="grid h-16 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-4 px-4 pt-1.5"
+    >
+      <div className="flex h-13 min-w-0 items-center gap-3">
+        <img src={markUrl} alt="" className="size-8 shrink-0" draggable={false} />
+        <div className="min-w-0 leading-tight">
+          <p className="font-display text-xl font-semibold text-on-canvas">Hark</p>
+          <p ref={bindDate} className="truncate text-xs font-medium text-on-canvas-muted" />
+        </div>
+      </div>
+
+      <Island />
+
+      <div className="flex h-13 min-w-0 items-center justify-end gap-2">
+        <MoreMenu trigger={more} onCountdown={() => setCountdownOpen(true)} />
+        <BlankButton />
+        <BroadcastSettings open={screensOpen} onOpenChange={setScreensOpen}>
+          <Button variant="secondary" className={cn(ON_CANVAS, NARROW_CIRCLE)} title="Screens">
+            <TvIcon />
+            <Label>Screens</Label>
+          </Button>
+        </BroadcastSettings>
+        <SettingsDialog triggerClassName={ON_CANVAS} />
+      </div>
+
+      <CountdownDialog
+        open={countdownOpen}
+        onOpenChange={setCountdownOpen}
+        onCloseAutoFocus={backToMore}
+      />
+      <ThemeDesigner onCloseAutoFocus={backToMore} />
+    </header>
+  )
+}
+
+/**
+ * These buttons sit on the canvas, so their edge is drawn to stand out from
+ * it: the usual control edge is under 3:1 on the Booth canvas.
+ */
+const ON_CANVAS = "border-canvas-edge"
+
+/**
+ * A button label that gives way to the icon when the window is too narrow for
+ * the island and both sides. The labelled buttons need about 350 px, which
+ * the island's 720 px slot leaves only from 1536 px up. Screen readers still
+ * get the label.
+ */
+const NARROW_CIRCLE = "max-[1535px]:size-10 max-[1535px]:p-0"
+
+function Label({ children }: { children: string }) {
+  return <span className="max-[1535px]:sr-only">{children}</span>
+}
+
+/** Blank every screen, or bring back what was on them (the B key does the same). */
+function BlankButton() {
+  const onAir = useBroadcastStore(isOnAir)
+  const held = useBroadcastStore(isHeld)
+  const blank = !onAir && held
+
+  return (
+    <Button
+      variant="secondary"
+      className={cn(ON_CANVAS, NARROW_CIRCLE)}
+      aria-pressed={blank}
+      aria-keyshortcuts="B"
+      title={blank ? "Bring the screens back (B)" : "Blank every screen (B)"}
+      disabled={!onAir && !held}
+      onClick={() => useBroadcastStore.getState().toggleBlack()}
+    >
+      {blank ? <MonitorIcon /> : <MonitorOffIcon />}
+      <Label>{blank ? "Show screens" : "Blank screen"}</Label>
+    </Button>
+  )
+}
+
+/** Things used once a service: the countdown, the theme designer and the mode. */
+function MoreMenu({
+  trigger,
+  onCountdown,
+}: {
+  trigger: RefObject<HTMLButtonElement | null>
+  onCountdown: () => void
+}) {
+  const mode = useMode()
+  // A countdown held behind Blank screen counts too, so it can be stopped without going back on air.
+  const counting = useBroadcastStore(
+    (s) => s.programCountdown !== null || s.preBlackCountdown !== null,
+  )
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          ref={trigger}
+          variant="ghost"
+          size="icon"
+          aria-label="More"
+          className="text-on-canvas hover:bg-on-canvas/10 aria-expanded:bg-on-canvas/10"
+        >
+          <EllipsisIcon />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        className="w-56"
+        // Radix puts focus back on More when the menu closes. After a pick with
+        // the mouse More would then keep Space and Enter for its menu, so focus
+        // stays on the page instead, where Space takes.
+        onCloseAutoFocus={(e) => {
+          if (!trigger.current || !isKeyboardHome(trigger.current)) e.preventDefault()
+        }}
+      >
+        <DropdownMenuItem
+          onSelect={() => (counting ? useBroadcastStore.getState().stopCountdown() : onCountdown())}
+        >
+          {counting ? <TimerOffIcon /> : <TimerIcon />}
+          {counting ? "Stop the countdown" : "Start a countdown"}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => useBroadcastStore.getState().setDesignerOpen(true)}>
+          <PaletteIcon />
+          Theme designer
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={toggleMode}>
+          {mode === "booth" ? <SunIcon /> : <MoonIcon />}
+          {mode === "booth" ? "Switch to Light" : "Switch to Booth"}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}

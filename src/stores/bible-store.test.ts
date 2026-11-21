@@ -14,9 +14,6 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => mockInvoke(...args),
 }))
 
-const mockToastError = vi.fn()
-vi.mock("sonner", () => ({ toast: { error: (...args: unknown[]) => mockToastError(...args) } }))
-
 describe("bible store persistence", () => {
   beforeEach(async () => {
     mockGet.mockReset()
@@ -29,7 +26,9 @@ describe("bible store persistence", () => {
       set: mockSet,
       save: mockSave,
     })
-    mockInvoke.mockResolvedValue(undefined)
+    mockInvoke.mockImplementation((_cmd: string, args?: { translationId?: number }) =>
+      Promise.resolve({ translation_id: args?.translationId ?? 1, revision: 1 }),
+    )
     vi.resetModules()
   })
 
@@ -125,7 +124,6 @@ describe("bible store persistence", () => {
     it("reports a failed save instead of leaving the rejection unhandled", async () => {
       vi.useFakeTimers()
       mockSave.mockRejectedValue(new Error("disk full"))
-      mockToastError.mockReset()
       const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
       try {
         const { initBiblePersistence, useBibleStore } = await import("./bible-store")
@@ -135,10 +133,13 @@ describe("bible store persistence", () => {
         vi.useRealTimers()
         await new Promise((r) => setTimeout(r, 0))
 
-        expect(mockToastError).toHaveBeenCalledWith(
-          "Could not save the Bible translation",
-          expect.objectContaining({ id: "save-failed:bible.json" }),
-        )
+        const { island } = await import("@/engine/island")
+        expect(island.get().errors).toEqual([
+          expect.objectContaining({
+            title: "Could not save the Bible translation",
+            id: "save-failed:bible.json",
+          }),
+        ])
       } finally {
         errorSpy.mockRestore()
         vi.useRealTimers()
