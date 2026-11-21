@@ -6,6 +6,7 @@ export type {
   SongSection,
   SongSectionKind,
   SongSummary,
+  SongHit,
   SongDetectionResult,
   HymnalInfo,
 } from "./song"

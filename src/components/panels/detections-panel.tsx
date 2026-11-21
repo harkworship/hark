@@ -60,9 +60,6 @@ function DetectionCard({ detection }: { detection: DetectionResult }) {
     }
 
     bibleActions.selectVerse(verse)
-    if (detection.book_number > 0) {
-      bibleActions.navigateToVerse(detection.book_number, detection.chapter, detection.verse)
-    }
     scheduleActions.commitLive()
   }
 

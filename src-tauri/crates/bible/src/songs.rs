@@ -48,6 +48,17 @@ pub struct Song {
 /// collides across the bundled and user databases.
 pub type FirstLine = ((String, i64), String);
 
+/// One [`BibleDb::song_previews`] result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SongPreview {
+    /// The song's (`hymnal_slug`, `song_id`) pair.
+    pub key: (String, i64),
+    /// The first line of its first section.
+    pub first_line: String,
+    /// How many sections (slides) it has.
+    pub sections: i64,
+}
+
 /// A song row without sections, for list and search results.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -460,6 +471,18 @@ impl BibleDb {
     /// `songs` can mix hymnals and databases. The resolver usually passes about 5
     /// FTS hits.
     pub fn first_lines(&self, songs: &[(String, i64)]) -> Result<Vec<FirstLine>, BibleError> {
+        Ok(self
+            .song_previews(songs)?
+            .into_iter()
+            .map(|p| (p.key, p.first_line))
+            .collect())
+    }
+
+    /// The first lyric line and section count of each song, for search results.
+    ///
+    /// Works like [`BibleDb::first_lines`]: each pair checks `main` first, then
+    /// `userdb`, and a song with no sections or no row is left out.
+    pub fn song_previews(&self, songs: &[(String, i64)]) -> Result<Vec<SongPreview>, BibleError> {
         if songs.is_empty() {
             return Ok(vec![]);
         }
@@ -469,15 +492,11 @@ impl BibleDb {
             .lock()
             .map_err(|e| BibleError::Internal(e.to_string()))?;
 
-        let mut results: Vec<FirstLine> = Vec::with_capacity(songs.len());
-
-        // Check main, then userdb, like get_song. The worst case is a miss in main and
-        // a hit in userdb, which is fine for the resolver's batches of about 5.
+        let mut results = Vec::with_capacity(songs.len());
         for (hymnal_slug, song_id) in songs {
-            let mut found = false;
             for db in ["main", USER_DB_SCHEMA] {
-                // Check the song row exists in this db for the hymnal, then fetch its first
-                // section. Sections come from the same DB as the song row.
+                // The song row says which database owns the song. Its sections
+                // come from that same database.
                 let song_sql = format!(
                     "{} WHERE s.hymnal_slug = ?1 AND s.id = ?2",
                     summary_select(db)
@@ -490,28 +509,25 @@ impl BibleDb {
                 }
 
                 let section_sql = format!(
-                    "SELECT text FROM {db}.song_sections \
+                    "SELECT text, (SELECT COUNT(*) FROM {db}.song_sections WHERE song_id = ?1) \
+                     FROM {db}.song_sections \
                      WHERE song_id = ?1 \
                      ORDER BY position ASC LIMIT 1"
                 );
-                let text: Option<String> = conn
-                    .query_row(&section_sql, rusqlite::params![song_id], |row| row.get(0))
+                let first: Option<(String, i64)> = conn
+                    .query_row(&section_sql, rusqlite::params![song_id], |row| {
+                        Ok((row.get(0)?, row.get(1)?))
+                    })
                     .optional()?;
-
-                if let Some(full_text) = text {
-                    let first_line = full_text
-                        .split('\n')
-                        .next()
-                        .unwrap_or(&full_text)
-                        .to_owned();
-                    results.push(((hymnal_slug.clone(), *song_id), first_line));
+                if let Some((text, sections)) = first {
+                    results.push(SongPreview {
+                        key: (hymnal_slug.clone(), *song_id),
+                        first_line: text.split('\n').next().unwrap_or(&text).to_owned(),
+                        sections,
+                    });
                 }
-                // Found the song in this db, even with no sections. Don't check the other
-                // db.
-                found = true;
                 break;
             }
-            let _ = found; // suppress unused-variable lint; the loop already breaks
         }
 
         Ok(results)
@@ -1789,6 +1805,17 @@ mod integration {
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].0, ("sda".to_string(), 2));
         assert_eq!(lines[0].1, "Holy holy holy");
+        drop(db);
+    }
+
+    #[test]
+    fn song_preview_counts_sections() {
+        // sda song id=2 has two sections, "Holy holy holy" first.
+        let (db, _b, _u) = fixture();
+        let previews = db.song_previews(&[("sda".to_string(), 2i64)]).unwrap();
+        assert_eq!(previews.len(), 1);
+        assert_eq!(previews[0].first_line, "Holy holy holy");
+        assert_eq!(previews[0].sections, 2);
         drop(db);
     }
 

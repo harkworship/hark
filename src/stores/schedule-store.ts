@@ -53,9 +53,10 @@ interface ScheduleState {
     reference: string,
     opts?: { source?: ScheduleSource; confidence?: number; isChapterOnly?: boolean },
   ) => void
+  /** A song already in the schedule is skipped, unless `again` asks for a second copy. */
   addSong: (
     song: Song,
-    opts?: { source?: ScheduleSource; confidence?: number } & SongDisplayOpts,
+    opts?: { source?: ScheduleSource; confidence?: number; again?: boolean } & SongDisplayOpts,
   ) => void
   addMedia: (media: MediaItem, opts?: { source?: ScheduleSource }) => void
   addPresentation: (presentation: Presentation, opts?: { source?: ScheduleSource }) => void
@@ -97,6 +98,9 @@ export interface SongDisplayOpts {
   displayMode?: HymnDisplayMode
   sibling?: Song | null
 }
+
+/** Cue only these sections of the song, by index, as one item. */
+type CueSongOpts = SongDisplayOpts & { only?: number[] }
 
 let flashTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -142,7 +146,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
         (i) =>
           i.kind === "song" && i.songId === song.id && (i.hymnalSlug ?? "sda") === song.hymnalSlug,
       )
-      if (dup) return state
+      if (dup && !opts?.again) return state
       const item: ScheduleItem = {
         kind: "song",
         id: crypto.randomUUID(),
@@ -344,16 +348,23 @@ function bilingualSnapshot(
   }
 }
 
-function songItem(song: Song, opts?: SongDisplayOpts): SongScheduleItem {
+function songItem(song: Song, opts?: CueSongOpts): SongScheduleItem {
+  const snapshot = bilingualSnapshot(song, opts)
+  // Pair on the whole song first, so a chosen few stanzas keep their own translation.
+  const only = opts?.only
+  const keep = <T>(list: T[]) => (only ? list.filter((_, i) => only.includes(i)) : list)
   return {
     kind: "song",
-    id: `s-${song.hymnalSlug}-${song.id}`,
+    id: only
+      ? `s-${song.hymnalSlug}-${song.id}-${only.join(".")}`
+      : `s-${song.hymnalSlug}-${song.id}`,
     songId: song.id,
     hymnalSlug: song.hymnalSlug,
     number: song.number,
     title: song.title,
-    sections: song.sections,
-    ...bilingualSnapshot(song, opts),
+    sections: keep(song.sections),
+    ...snapshot,
+    ...(snapshot.pairedSections && { pairedSections: keep(snapshot.pairedSections) }),
     source: "manual",
     confidence: 1,
     addedAt: 0,
@@ -552,8 +563,7 @@ export const scheduleActions = {
    * and sibling, so the cued snapshot drives Preview and, on Take, Program
    * through `slidesForItem`. Preview needs no separate override.
    */
-  cueSong: (song: Song, index: number, opts?: SongDisplayOpts) =>
-    cueItem(songItem(song, opts), index),
+  cueSong: (song: Song, index: number, opts?: CueSongOpts) => cueItem(songItem(song, opts), index),
   /** Cue an image/video into Preview. */
   cueMedia: (media: MediaItem) => cueItem(mediaItem(media), 0),
   /** Cue a presentation's slide into Preview. */

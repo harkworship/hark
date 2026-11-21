@@ -1,4 +1,4 @@
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hark_bible::BibleDb;
@@ -13,10 +13,29 @@ pub fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The active translation and its revision. The webview gets this with every
-/// reply or event that can change its picker, and applies it only when the
-/// revision is newer than the last one it applied, so a late reply never
-/// undoes a newer choice.
+/// The Bible database, taken out so the caller reads it after the lock is
+/// released. A slow query then holds only the database, not `AppState`.
+pub fn bible_db(state: &Mutex<AppState>) -> Result<Arc<BibleDb>, String> {
+    lock_or_recover(state)
+        .bible_db
+        .clone()
+        .ok_or_else(|| "Bible database not loaded".to_string())
+}
+
+/// How many Bible switches have been numbered. It sits outside `AppState`,
+/// so a switch is numbered the moment it is asked for, even while something
+/// else holds that lock.
+static SWITCHES: AtomicU64 = AtomicU64::new(0);
+
+/// Number a Bible switch as it is asked for. A higher number is a newer switch.
+pub fn number_switch() -> u64 {
+    SWITCHES.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+/// The active translation and the number of the switch that set it. The
+/// webview gets this with every reply or event that can change its picker, and
+/// applies it only when the revision is newer than the last one it applied, so
+/// a late reply never undoes a newer choice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ActiveTranslation {
     pub translation_id: i64,
@@ -24,10 +43,11 @@ pub struct ActiveTranslation {
 }
 
 pub struct AppState {
-    pub bible_db: Option<BibleDb>,
-    /// Change it with [`AppState::set_translation`], which bumps the revision.
+    /// Shared so a long query can hold the database without holding this lock.
+    pub bible_db: Option<Arc<BibleDb>>,
     pub active_translation_id: i64,
-    /// Goes up on every translation change, from the picker or a voice command.
+    /// The number of the switch that set `active_translation_id`, from
+    /// `number_switch`. An older switch that finishes later leaves it alone.
     pub translation_revision: u64,
     /// Hymnal slug that spoken hymn numbers like "hymn 250" resolve against.
     /// Titles search every hymnal, but a number needs one fixed target.
@@ -74,10 +94,14 @@ impl AppState {
 }
 
 impl AppState {
-    /// Switch the active translation and bump its revision.
-    pub fn set_translation(&mut self, translation_id: i64) -> ActiveTranslation {
-        self.active_translation_id = translation_id;
-        self.translation_revision += 1;
+    /// Put switch `revision` in force, unless a newer one already is. Returns
+    /// what is in force afterwards, which is the newer switch if this one was
+    /// overtaken.
+    pub fn apply_switch(&mut self, revision: u64, translation_id: i64) -> ActiveTranslation {
+        if revision > self.translation_revision {
+            self.active_translation_id = translation_id;
+            self.translation_revision = revision;
+        }
         self.active_translation()
     }
 

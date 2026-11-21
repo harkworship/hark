@@ -18,7 +18,6 @@ import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import type { Song } from "@/types"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { SchedulePanel } from "./schedule-panel"
-import { SearchPanel } from "./search-panel"
 import { SlideStrip } from "./slide-strip"
 
 // Contrast Themes repaint backgrounds as Canvas and borders and text in one
@@ -116,28 +115,6 @@ describe("forced colours on the panels", () => {
       expect(document.querySelectorAll('[data-slot="live-dot"]')).toHaveLength(0)
     },
   )
-
-  it("fills the active search segment with Highlight", async () => {
-    await act(async () => root.render(<SearchPanel />))
-    const segments = [...document.querySelectorAll("button[aria-pressed]")]
-    expect(segments.length).toBeGreaterThan(2)
-
-    const pressed = '[aria-pressed="true"]'
-    expect(segments.filter((b) => b.matches(pressed))).toHaveLength(1)
-    const on = document.querySelector(pressed)!
-    expect(on.textContent).toBe("Book search")
-    expect(on.querySelector("svg")!.matches(`${pressed} *`)).toBe(true)
-
-    const d = decl(pressed)
-    expect(d).toContain("forced-color-adjust: none")
-    expect(d).toContain("background: Highlight")
-    expect(d).toContain("border-color: Highlight")
-    expect(d).toContain("color: HighlightText")
-    expect(decl(`${pressed} *`)).toContain("color: HighlightText")
-
-    await act(async () => (segments[2] as HTMLButtonElement).click())
-    expect(document.querySelector(pressed)).toBe(segments[2])
-  })
 
   it("fills the active tab with Highlight", async () => {
     await act(async () =>

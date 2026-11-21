@@ -11,7 +11,7 @@ use crate::events::{
     AudioLevelPayload, TranscriptPayload, EVENT_AUDIO_LEVEL, EVENT_AUDIO_SOURCE_LOST,
     EVENT_AUDIO_SOURCE_RECOVERED, EVENT_TRANSCRIPT_FINAL, EVENT_TRANSCRIPT_PARTIAL,
 };
-use crate::state::{lock_or_recover, ActiveTranslation, AppState};
+use crate::state::{lock_or_recover, number_switch, ActiveTranslation, AppState};
 
 /// [DIAG] Running counts of `AppState` lock contention on the direct-detection
 /// path. Direct detection runs inside `spawn_blocking` on every Final
@@ -1301,61 +1301,119 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
     false
 }
 
+/// A Bible switch the voice asked for, as the frontend hears it. `revision`
+/// orders it against switches made in the app, and the event carries the
+/// session that heard it.
+#[derive(serde::Serialize, Clone)]
+struct TranslationSwitch {
+    abbreviation: String,
+    #[serde(flatten)]
+    translation: ActiveTranslation,
+}
+
+/// A spoken Bible switch: its number, taken when it was heard, the session
+/// that heard it, and the abbreviation it names.
+type VoiceSwitch = (u64, Live, String);
+
+/// Spoken Bible switches wait here and apply in order on one thread of their
+/// own. The transcript loop hands a switch over and moves on, so it never
+/// waits on `AppState`, and a switch is never dropped because something else
+/// holds that lock.
+static VOICE_SWITCHES: std::sync::OnceLock<std::sync::mpsc::Sender<VoiceSwitch>> =
+    std::sync::OnceLock::new();
+
+/// Start the thread that applies queued switches with `apply`, one at a time.
+fn start_switcher(
+    apply: impl Fn(u64, &Live, &str) + Send + 'static,
+) -> std::sync::mpsc::Sender<VoiceSwitch> {
+    let (tx, rx) = std::sync::mpsc::channel::<VoiceSwitch>();
+    std::thread::Builder::new()
+        .name("voice-bible-switch".into())
+        .spawn(move || {
+            for (revision, live, abbrev) in rx {
+                apply(revision, &live, &abbrev);
+            }
+        })
+        .expect("spawn the voice Bible switch thread");
+    tx
+}
+
+/// Number a heard switch now and queue it. A switch made in the app after it
+/// was heard gets a higher number, so it wins even if this one applies later.
+fn hear_switch(switches: &std::sync::mpsc::Sender<VoiceSwitch>, live: &Live, abbrev: String) {
+    let _ = switches.send((number_switch(), live.clone(), abbrev));
+}
+
+/// Make the translation with this abbreviation the active one as switch
+/// `revision`, waiting for `AppState` if it is busy. Returns what it put in
+/// force, or `None` if there is no such translation, the session that heard it
+/// is over, or a newer switch went in first. The database is read with the
+/// lock released.
+fn apply_translation_switch(
+    state: &Mutex<AppState>,
+    live: &Live,
+    revision: u64,
+    abbrev: &str,
+) -> Option<ActiveTranslation> {
+    let db = lock_or_recover(state).bible_db.clone()?;
+    let id = db
+        .list_translations()
+        .ok()?
+        .into_iter()
+        .find(|t| t.abbreviation == abbrev)?
+        .id;
+    switch_translation(&mut lock_or_recover(state), live, revision, id)
+}
+
 /// Handle voice translation commands like "read in NIV" or "switch to ESV".
 /// The command only counts for the session that heard it (see
 /// [`switch_translation`]), and its event carries that session.
 fn check_translation_command(app: &AppHandle, live: &Live, transcript: &str) {
-    #[derive(serde::Serialize, Clone)]
-    struct TranslationSwitch {
-        abbreviation: String,
-        #[serde(flatten)]
-        translation: ActiveTranslation,
-    }
-
     let detector_state: State<'_, Mutex<hark_detection::DirectDetector>> = app.state();
-    let detector = lock_or_recover(&detector_state);
-
-    if let Some(abbrev) = detector.detect_translation_command(transcript) {
-        drop(detector);
-
-        // Look up the translation ID for this abbreviation.
-        let managed: State<'_, Mutex<AppState>> = app.state();
-        let mut app_state = match managed.try_lock() {
-            Ok(guard) => guard,
-            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-            Err(TryLockError::WouldBlock) => return,
-        };
-
-        let found = app_state
-            .bible_db
-            .as_ref()
-            .and_then(|db| db.list_translations().ok())
-            .and_then(|translations| {
-                translations.into_iter().find(|t| t.abbreviation == abbrev).map(|t| t.id)
-            });
-        let Some(id) = found else { return };
-        let Some(translation) = switch_translation(&mut app_state, live, id) else {
-            log::info!("[STT] Voice command for {abbrev} came from a stopped session, ignored");
-            return;
-        };
-        log::info!("[STT] Voice command: switched to {abbrev} (id={id})");
-        drop(app_state);
-
-        emit_tagged(app, "translation_command", live.session, TranslationSwitch {
-            abbreviation: abbrev,
-            translation,
-        });
-    }
+    let Some(abbrev) = lock_or_recover(&detector_state).detect_translation_command(transcript)
+    else {
+        return;
+    };
+    let switches = VOICE_SWITCHES.get_or_init(|| {
+        let app = app.clone();
+        start_switcher(move |revision, live, abbrev| {
+            let managed: State<'_, Mutex<AppState>> = app.state();
+            match apply_translation_switch(&managed, live, revision, abbrev) {
+                Some(translation) => {
+                    log::info!(
+                        "[STT] Voice command: switched to {abbrev} (id={})",
+                        translation.translation_id
+                    );
+                    emit_tagged(&app, "translation_command", live.session, TranslationSwitch {
+                        abbreviation: abbrev.to_string(),
+                        translation,
+                    });
+                }
+                None => log::info!("[STT] Voice command for {abbrev} changed nothing"),
+            }
+        })
+    });
+    hear_switch(switches, live, abbrev);
 }
 
-/// Set the active translation for a voice command, but only if the session
-/// that heard it is still the running one. The check is under the state lock,
-/// which a stop or a new start also takes, so a command from a capture the
-/// operator already stopped, or switched mics away from, changes nothing.
-fn switch_translation(app_state: &mut AppState, live: &Live, id: i64) -> Option<ActiveTranslation> {
+/// Set the active translation for a voice command as switch `revision`, but
+/// only if the session that heard it is still the running one. The check is
+/// under the state lock, which a stop or a new start also takes, so a command
+/// from a capture the operator already stopped, or switched mics away from,
+/// changes nothing. Returns `None` too when a newer switch is in force.
+fn switch_translation(
+    app_state: &mut AppState,
+    live: &Live,
+    revision: u64,
+    id: i64,
+) -> Option<ActiveTranslation> {
     let current =
         Arc::ptr_eq(&app_state.stt_active, &live.active) && live.active.load(Ordering::SeqCst);
-    current.then(|| app_state.set_translation(id))
+    if !current {
+        return None;
+    }
+    let won = app_state.apply_switch(revision, id);
+    (won.revision == revision).then_some(won)
 }
 
 /// Why a session ended on its own, and the active translation once it did. A
@@ -1530,7 +1588,7 @@ mod tests {
         app_state.stt_active = Arc::new(AtomicBool::new(true));
         let live = Live { active: app_state.stt_active.clone(), session: 1 };
 
-        assert!(switch_translation(&mut app_state, &live, 3).is_some());
+        assert!(switch_translation(&mut app_state, &live, number_switch(), 3).is_some());
         assert_eq!(app_state.active_translation_id, 3);
     }
 
@@ -1606,14 +1664,15 @@ mod tests {
         let live = Live { active: app_state.stt_active.clone(), session: 1 };
 
         // The picker, then a voice command, then the picker back to the first one.
-        let picked = app_state.set_translation(2);
-        let voiced = switch_translation(&mut app_state, &live, 3).unwrap();
-        let back = app_state.set_translation(2);
-        assert_eq!(picked, ActiveTranslation { translation_id: 2, revision: 1 });
-        assert_eq!(voiced, ActiveTranslation { translation_id: 3, revision: 2 });
-        assert_eq!(back, ActiveTranslation { translation_id: 2, revision: 3 });
+        let picked = app_state.apply_switch(number_switch(), 2);
+        let voiced = switch_translation(&mut app_state, &live, number_switch(), 3).unwrap();
+        let back = app_state.apply_switch(number_switch(), 2);
+        assert_eq!(picked.translation_id, 2);
+        assert_eq!(voiced.translation_id, 3);
+        assert_eq!(back.translation_id, 2);
+        assert!(picked.revision < voiced.revision && voiced.revision < back.revision);
         let json = serde_json::to_value(back).unwrap();
-        assert_eq!(json, serde_json::json!({ "translation_id": 2, "revision": 3 }));
+        assert_eq!(json, serde_json::json!({ "translation_id": 2, "revision": back.revision }));
     }
 
     #[test]
@@ -1625,7 +1684,7 @@ mod tests {
         old.active.store(false, Ordering::SeqCst);
         app_state.stt_active = Arc::new(AtomicBool::new(true));
 
-        assert!(switch_translation(&mut app_state, &old, 3).is_none());
+        assert!(switch_translation(&mut app_state, &old, number_switch(), 3).is_none());
         assert_eq!(app_state.active_translation(), ActiveTranslation { translation_id: 1, revision: 0 });
     }
 
@@ -1635,7 +1694,7 @@ mod tests {
         app_state.stt_active = Arc::new(AtomicBool::new(true));
         let other = Live { active: Arc::new(AtomicBool::new(true)), session: 1 };
 
-        assert!(switch_translation(&mut app_state, &other, 3).is_none());
+        assert!(switch_translation(&mut app_state, &other, number_switch(), 3).is_none());
         assert_eq!(app_state.active_translation_id, 1);
 
         assert_eq!(app_state.active_translation_id, 1);
@@ -1648,11 +1707,11 @@ mod tests {
         let live = Live { active: stt, session: 2 };
 
         // "read in NIV" lands just before the mic switch stops this session.
-        let voiced = switch_translation(&mut app_state, &live, 3).unwrap();
+        let voiced = switch_translation(&mut app_state, &live, number_switch(), 3).unwrap();
         assert_eq!(stop_session(&mut app_state, 3, false), Ok(voiced));
 
         // Nothing from the stopped session can switch after the reply.
-        assert!(switch_translation(&mut app_state, &live, 5).is_none());
+        assert!(switch_translation(&mut app_state, &live, number_switch(), 5).is_none());
         assert_eq!(app_state.active_translation_id, 3);
     }
 
@@ -1664,13 +1723,13 @@ mod tests {
 
         // "read in NIV", then the provider ends just as the operator presses
         // Stop. The webview drops stt_ended once its stop has begun.
-        assert!(switch_translation(&mut app_state, &live, 3).is_some());
+        let voiced = switch_translation(&mut app_state, &live, number_switch(), 3).unwrap();
         assert!(end_session(&app_state, &live.active).is_some());
 
         let reply = stop_session(&mut app_state, 3, false).unwrap();
-        assert_eq!(reply, ActiveTranslation { translation_id: 3, revision: 1 });
+        assert_eq!(reply, ActiveTranslation { translation_id: 3, revision: voiced.revision });
         let json = serde_json::to_value(reply).unwrap();
-        assert_eq!(json, serde_json::json!({ "translation_id": 3, "revision": 1 }));
+        assert_eq!(json, serde_json::json!({ "translation_id": 3, "revision": voiced.revision }));
     }
 
     #[test]
@@ -1680,19 +1739,93 @@ mod tests {
         let live = Live { active: app_state.stt_active.clone(), session: 1 };
 
         // "read in NIV" lands just before the provider dies.
-        assert!(switch_translation(&mut app_state, &live, 3).is_some());
+        let voiced = switch_translation(&mut app_state, &live, number_switch(), 3).unwrap();
         let translation = end_session(&app_state, &live.active).unwrap();
         let json = serde_json::to_value(SttEnded { error: Some("closed".into()), translation })
             .unwrap();
         assert_eq!(
             json,
-            serde_json::json!({ "error": "closed", "translation_id": 3, "revision": 1 })
+            serde_json::json!({ "error": "closed", "translation_id": 3, "revision": voiced.revision })
         );
 
         // Nothing from the ended session can switch after it, and a second end
         // (or a stop that got there first) sends nothing.
-        assert!(switch_translation(&mut app_state, &live, 5).is_none());
+        assert!(switch_translation(&mut app_state, &live, number_switch(), 5).is_none());
         assert_eq!(end_session(&app_state, &live.active), None);
+    }
+
+    #[test]
+    fn a_voice_switch_waits_for_a_busy_state_instead_of_dropping() {
+        let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV"), (2, "NIV")]);
+        let state = Arc::new(Mutex::new(AppState::new()));
+        state.lock().unwrap().bible_db = Some(Arc::new(db));
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let live = Live { active: Arc::clone(&state.lock().unwrap().stt_active), session: 1 };
+        live.active.store(true, Ordering::SeqCst);
+        let switches = start_switcher({
+            let state = Arc::clone(&state);
+            move |revision, live, abbrev| {
+                let _ = done_tx.send(
+                    apply_translation_switch(&state, live, revision, abbrev).map(|w| w.translation_id),
+                );
+            }
+        });
+        // Something else, such as a search, holds AppState when the switch is heard.
+        let busy = state.lock().unwrap();
+        hear_switch(&switches, &live, "NIV".into());
+        assert!(done_rx.recv_timeout(Duration::from_millis(100)).is_err());
+        drop(busy);
+        assert_eq!(done_rx.recv_timeout(Duration::from_secs(5)).unwrap(), Some(2));
+        assert_eq!(state.lock().unwrap().active_translation_id, 2);
+        // Switches apply in the order they were heard.
+        hear_switch(&switches, &live, "KJV".into());
+        hear_switch(&switches, &live, "NIV".into());
+        hear_switch(&switches, &live, "XYZ".into());
+        let got: Vec<_> = (0..3)
+            .map(|_| done_rx.recv_timeout(Duration::from_secs(5)).unwrap())
+            .collect();
+        assert_eq!(got, [Some(1), Some(2), None]);
+        assert_eq!(state.lock().unwrap().active_translation_id, 2);
+    }
+
+    #[test]
+    fn a_switch_made_after_a_voice_switch_was_heard_wins_though_the_voice_one_applies_later() {
+        let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV"), (2, "NIV")]);
+        let db = Arc::new(db);
+        let state = Arc::new(Mutex::new(AppState::new()));
+        state.lock().unwrap().bible_db = Some(Arc::clone(&db));
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let live = Live { active: Arc::clone(&state.lock().unwrap().stt_active), session: 1 };
+        live.active.store(true, Ordering::SeqCst);
+        let switches = start_switcher({
+            let state = Arc::clone(&state);
+            move |revision, live, abbrev| {
+                let _ = done_tx.send(apply_translation_switch(&state, live, revision, abbrev));
+            }
+        });
+        // The database is busy, so the first spoken switch is stuck checking
+        // its name, and the second one waits in the queue behind it.
+        let scan = db.hold_connection();
+        hear_switch(&switches, &live, "NIV".into());
+        std::thread::sleep(Duration::from_millis(100));
+        hear_switch(&switches, &live, "KJV".into());
+        // Then the operator picks NIV in the app.
+        let (click_tx, click_rx) = std::sync::mpsc::channel();
+        std::thread::spawn({
+            let state = Arc::clone(&state);
+            move || {
+                let _ = click_tx.send(crate::commands::bible::switch_translation(&state, 2));
+            }
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        drop(scan);
+        let click = click_rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        for _ in 0..2 {
+            done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        // The pick came after both spoken switches were heard, so it stays.
+        assert_eq!(click.translation_id, 2);
+        assert_eq!(state.lock().unwrap().active_translation_id, 2);
     }
 
     #[test]

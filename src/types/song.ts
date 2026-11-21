@@ -21,6 +21,12 @@ export interface SongSummary {
   hymnalSlug: string
 }
 
+/** A search hit with enough to show a row: the first line and how many sections. */
+export interface SongHit extends SongSummary {
+  firstLine: string | null
+  sections: number
+}
+
 /** A full song with all of its sections, for presentation. */
 export interface Song extends SongSummary {
   sections: SongSection[]

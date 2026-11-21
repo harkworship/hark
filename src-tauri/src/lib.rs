@@ -6,6 +6,21 @@ mod state;
 
 use std::sync::Mutex;
 
+/// Send `set_active_translation` to its own handler and every other command to
+/// `handler`. A Bible switch takes its number as the request arrives, because
+/// an async command runs only once its task does, and a later switch's task
+/// can run first.
+fn route_bible_switch<R: tauri::Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if invoke.message.command() == "set_active_translation" {
+            return commands::bible::set_active_translation(invoke);
+        }
+        handler(invoke)
+    }
+}
+
 #[expect(clippy::too_many_lines, reason = "app setup is inherently complex")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -39,7 +54,8 @@ pub fn run() {
         .manage(Mutex::new(commands::remote::HttpRuntime::new()))
         .manage(Mutex::new(commands::live_output::LiveOutputState::default()))
         .manage(Mutex::new(commands::live_output::StageDataState::default()))
-        .invoke_handler(tauri::generate_handler![
+        .manage(commands::detection::MeaningSearch::new())
+        .invoke_handler(route_bible_switch(tauri::generate_handler![
             commands::saved_data::check_saved_file,
             commands::saved_data::keep_saved_copy,
             commands::saved_data::set_saved_value,
@@ -52,12 +68,12 @@ pub fn run() {
             commands::bible::get_translation_verses_for_search,
             commands::bible::get_cross_references,
             commands::bible::get_active_translation,
-            commands::bible::set_active_translation,
             commands::songs::list_hymnals,
             commands::songs::list_songs,
             commands::songs::get_song,
             commands::songs::get_family_sibling,
             commands::songs::search_songs,
+            commands::songs::find_songs,
             commands::hymnal_import::import_openlyrics,
             commands::hymnal_import::import_openlyrics_bytes,
             commands::hymnal_import::import_hark_hymnal,
@@ -110,7 +126,7 @@ pub fn run() {
             commands::remote::stop_http,
             commands::remote::get_http_status,
             commands::remote::update_remote_status,
-        ])
+        ]))
         .setup(|app| {
             use tauri::Manager;
 
@@ -180,7 +196,7 @@ pub fn run() {
 
                 let managed_state = app.state::<Mutex<state::AppState>>();
                 let mut state = managed_state.lock().unwrap();
-                state.bible_db = Some(bible_db);
+                state.bible_db = Some(std::sync::Arc::new(bible_db));
                 drop(state);
             } else {
                 log::warn!("Bible database not found at {}", db_path.display());

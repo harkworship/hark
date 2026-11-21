@@ -34,18 +34,38 @@ impl BibleDb {
         }
     }
 
-    /// The verse with this id, read in `translation_id`. Embedding hits name a
-    /// verse by its id in the translation it was indexed in, so this gives the
-    /// same reference in the translation on screen. None when that
-    /// translation lacks the verse.
-    pub fn get_verse_in(&self, id: i64, translation_id: i64) -> Result<Option<Verse>, BibleError> {
-        let Some(v) = self.get_verse_by_id(id)? else {
-            return Ok(None);
-        };
-        if v.translation_id == translation_id {
-            return Ok(Some(v));
+    /// The verse at the same place as `verses.id = id`, read in another
+    /// translation. `None` when that translation leaves the verse out.
+    ///
+    /// The meaning index holds one translation's verse ids. This puts its hits
+    /// in the Bible the operator is using.
+    pub fn same_verse_in(&self, id: i64, translation_id: i64) -> Result<Option<Verse>, BibleError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT v.id, v.translation_id, v.book_number, v.book_name, v.book_abbreviation, v.chapter, v.verse, v.text \
+             FROM verses hit \
+             JOIN verses v ON v.book_number = hit.book_number AND v.chapter = hit.chapter AND v.verse = hit.verse \
+             WHERE hit.id = ?1 AND v.translation_id = ?2",
+        )?;
+        let mut rows = stmt.query_map(
+            rusqlite::params![id, translation_id],
+            |row: &rusqlite::Row| {
+                Ok(Verse {
+                    id: row.get(0)?,
+                    translation_id: row.get(1)?,
+                    book_number: row.get(2)?,
+                    book_name: row.get(3)?,
+                    book_abbreviation: row.get(4)?,
+                    chapter: row.get(5)?,
+                    verse: row.get(6)?,
+                    text: row.get(7)?,
+                })
+            },
+        )?;
+        match rows.next() {
+            Some(row) => Ok(Some(row?)),
+            None => Ok(None),
         }
-        self.get_verse(translation_id, v.book_number, v.chapter, v.verse)
     }
 
     pub fn get_verse(
@@ -193,10 +213,12 @@ impl BibleDb {
     pub fn list_books(&self, translation_id: i64) -> Result<Vec<Book>, BibleError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, translation_id, book_number, name, abbreviation, testament \
-             FROM books \
-             WHERE translation_id = ?1 \
-             ORDER BY book_number",
+            "SELECT b.id, b.translation_id, b.book_number, b.name, b.abbreviation, b.testament, \
+                    (SELECT COALESCE(MAX(v.chapter), 0) FROM verses v \
+                     WHERE v.translation_id = b.translation_id AND v.book_number = b.book_number) \
+             FROM books b \
+             WHERE b.translation_id = ?1 \
+             ORDER BY b.book_number",
         )?;
         let rows = stmt.query_map(rusqlite::params![translation_id], |row: &rusqlite::Row| {
             Ok(Book {
@@ -206,8 +228,89 @@ impl BibleDb {
                 name: row.get(3)?,
                 abbreviation: row.get(4)?,
                 testament: row.get(5)?,
+                chapters: row.get(6)?,
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::db::BibleDb;
+    use rusqlite::Connection;
+
+    /// A Bible DB from the real schema with Genesis to chapter 2 and John to
+    /// chapter 3. Exodus has no verses yet.
+    fn bible(tag: &str) -> (BibleDb, std::path::PathBuf) {
+        let mut path = std::env::temp_dir();
+        path.push(format!("hark-lookup-{tag}-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(include_str!("../../../../data/schema.sql")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO translations (id, abbreviation, title, language, license) \
+                 VALUES (1, 'KJV', 'King James', 'en', 'PD'); \
+             INSERT INTO books (id, translation_id, book_number, name, abbreviation, testament) VALUES \
+                 (1, 1, 1, 'Genesis', 'Gen', 'OT'), (2, 1, 2, 'Exodus', 'Exo', 'OT'), \
+                 (43, 1, 43, 'John', 'Joh', 'NT'); \
+             INSERT INTO verses (translation_id, book_id, book_number, book_name, book_abbreviation, chapter, verse, text) VALUES \
+                 (1, 43, 43, 'John', 'Joh', 3, 16, 'For God so loved the world'), \
+                 (1, 1, 1, 'Genesis', 'Gen', 2, 1, 'Thus the heavens'), \
+                 (1, 1, 1, 'Genesis', 'Gen', 1, 1, 'In the beginning');",
+        )
+        .unwrap();
+        drop(conn);
+        (BibleDb::open(&path).unwrap(), path)
+    }
+
+    #[test]
+    fn list_books_counts_chapters() {
+        let (db, path) = bible("books");
+        let books = db.list_books(1).unwrap();
+        let counts: Vec<_> = books.iter().map(|b| (b.name.as_str(), b.chapters)).collect();
+        assert_eq!(counts, [("Genesis", 2), ("Exodus", 0), ("John", 3)]);
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn same_verse_in_reads_a_hit_in_another_translation() {
+        let (db, path) = bible("same");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "INSERT INTO translations (id, abbreviation, title, language, license) \
+                 VALUES (2, 'RVR', 'Reina Valera', 'es', 'PD'); \
+             INSERT INTO books (id, translation_id, book_number, name, abbreviation, testament) VALUES \
+                 (143, 2, 43, 'Juan', 'Jn', 'NT'); \
+             INSERT INTO verses (translation_id, book_id, book_number, book_name, book_abbreviation, chapter, verse, text) VALUES \
+                 (2, 143, 43, 'Juan', 'Jn', 3, 16, 'Porque de tal manera amó Dios al mundo');",
+        )
+        .unwrap();
+        drop(conn);
+        let kjv = db.get_verse(1, 43, 3, 16).unwrap().unwrap();
+        let hit = db.same_verse_in(kjv.id, 2).unwrap().unwrap();
+        assert_eq!((hit.translation_id, hit.book_name.as_str()), (2, "Juan"));
+        assert_eq!((hit.chapter, hit.verse), (3, 16));
+        assert_eq!(hit.text, "Porque de tal manera amó Dios al mundo");
+        // RVR has no Genesis here, so a Genesis hit is dropped.
+        let genesis = db.get_verse(1, 1, 1, 1).unwrap().unwrap();
+        assert!(db.same_verse_in(genesis.id, 2).unwrap().is_none());
+        // The same translation gives the verse back.
+        assert_eq!(db.same_verse_in(kjv.id, 1).unwrap().unwrap().id, kjv.id);
+        // An id that names no verse gives nothing.
+        assert!(db.same_verse_in(999_999, 1).unwrap().is_none());
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn search_verses_load_in_bible_order() {
+        let (db, path) = bible("verses");
+        let verses = db.load_translation_verses_for_search(1).unwrap();
+        let refs: Vec<_> = verses.iter().map(|v| (v.book_number, v.chapter, v.verse)).collect();
+        assert_eq!(refs, [(1, 1, 1), (1, 2, 1), (43, 3, 16)]);
+        drop(db);
+        let _ = std::fs::remove_file(path);
     }
 }

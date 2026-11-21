@@ -18,6 +18,8 @@ pub struct Book {
     pub name: String,
     pub abbreviation: String,
     pub testament: String,
+    /// How many chapters this translation has for the book.
+    pub chapters: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -188,6 +188,18 @@ fn dedup_count(results: &[Bm25Result]) -> usize {
         .count()
 }
 
+/// Whether an FTS query is worth ordering by BM25. Ranking scores every
+/// match in every translation before the translation filter applies. A lone
+/// word under four letters, such as `"the"*`, matches most of the Bible, so
+/// ranking it costs a lot and tells little. Its hits come in table order.
+fn worth_ranking(fts_query: &str) -> bool {
+    let mut words = fts_query.split_whitespace();
+    match (words.next(), words.next()) {
+        (Some(word), None) => word.trim_matches(|c| c == '"' || c == '*').chars().count() >= 4,
+        _ => true,
+    }
+}
+
 // ── BibleDb methods ─────────────────────────────────────────────────
 
 impl BibleDb {
@@ -202,13 +214,14 @@ impl BibleDb {
         limit: usize,
     ) -> Result<Vec<Verse>, BibleError> {
         let conn = self.conn.lock().map_err(|e| BibleError::Internal(e.to_string()))?;
-        let mut stmt = conn.prepare(
+        let order = if worth_ranking(query) { "ORDER BY fts.rank " } else { "" };
+        let mut stmt = conn.prepare(&format!(
             "SELECT v.id, v.translation_id, v.book_number, v.book_name, v.book_abbreviation, v.chapter, v.verse, v.text \
              FROM verses_fts fts \
              JOIN verses v ON v.rowid = fts.rowid \
              WHERE fts.text MATCH ?1 AND v.translation_id = ?2 \
-             LIMIT ?3",
-        )?;
+             {order}LIMIT ?3"
+        ))?;
         #[expect(
             clippy::cast_possible_wrap,
             reason = "limit is a small page-size value that fits in i64"
@@ -333,10 +346,12 @@ impl BibleDb {
         let conn = self.conn.lock().map_err(|e| BibleError::Internal(e.to_string()))?;
         let pattern = format!("{query}%");
         let mut stmt = conn.prepare(
-            "SELECT id, translation_id, book_number, name, abbreviation, testament \
-             FROM books \
-             WHERE name LIKE ?1 OR abbreviation LIKE ?1 \
-             ORDER BY book_number",
+            "SELECT b.id, b.translation_id, b.book_number, b.name, b.abbreviation, b.testament, \
+                    (SELECT COALESCE(MAX(v.chapter), 0) FROM verses v \
+                     WHERE v.translation_id = b.translation_id AND v.book_number = b.book_number) \
+             FROM books b \
+             WHERE b.name LIKE ?1 OR b.abbreviation LIKE ?1 \
+             ORDER BY b.book_number",
         )?;
         let rows = stmt.query_map(rusqlite::params![pattern], |row: &rusqlite::Row| {
             Ok(Book {
@@ -346,6 +361,7 @@ impl BibleDb {
                 name: row.get(3)?,
                 abbreviation: row.get(4)?,
                 testament: row.get(5)?,
+                chapters: row.get(6)?,
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -554,27 +570,53 @@ mod tests {
         }
 
         #[test]
-        fn verse_by_id_reads_in_the_asked_translation() {
-            let (db, tmp) = fixture();
-            {
-                let conn = Connection::open(tmp.path()).unwrap();
-                conn.execute(
-                    "INSERT INTO verses (id, translation_id, book_number, book_name, \
-                     book_abbreviation, chapter, verse, text) \
-                     VALUES (10, 2, 43, 'John', 'John', 3, 16, 'For this is how God loved the world')",
-                    [],
-                )
-                .unwrap();
-            }
-            // Id 1 is John 3:16 in translation 1.
-            let same = db.get_verse_in(1, 1).unwrap().unwrap();
-            assert_eq!((same.id, same.translation_id), (1, 1));
-            let other = db.get_verse_in(1, 2).unwrap().unwrap();
-            assert_eq!((other.translation_id, other.chapter, other.verse), (2, 3, 16));
-            assert_eq!(other.text, "For this is how God loved the world");
-            // Translation 2 has no James 1:22, so there is nothing to show.
-            assert!(db.get_verse_in(2, 2).unwrap().is_none());
-            assert!(db.get_verse_in(999, 1).unwrap().is_none());
+        fn search_verses_puts_the_best_match_first() {
+            let tmp = TempDb::new("rank");
+            let conn = Connection::open(tmp.path()).unwrap();
+            conn.execute_batch(VERSE_DDL).unwrap();
+            // The weaker match goes in first, so table order alone would list it first.
+            seed_verse(&conn, 1, 1, "Genesis", 1, 1,
+                "And the earth was without form, and void; and darkness was upon the face \
+                 of the deep, and the light of many days came after.");
+            seed_verse(&conn, 2, 1, "Genesis", 1, 3,
+                "And God said, Let there be light: and there was light.");
+            drop(conn);
+            let db = BibleDb::open(tmp.path()).unwrap();
+            let hits = db.search_verses("light", 1, 10).unwrap();
+            let order: Vec<_> = hits.iter().map(|v| v.verse).collect();
+            assert_eq!(order, vec![3, 1]);
+        }
+
+        #[test]
+        fn search_verses_skips_ranking_a_lone_short_word() {
+            assert!(!worth_ranking("\"the\"*"));
+            assert!(!worth_ranking("\"sin\""));
+            assert!(worth_ranking("\"light\"*"));
+            assert!(worth_ranking("\"god\" \"so\"*"));
+            let tmp = TempDb::new("short");
+            let conn = Connection::open(tmp.path()).unwrap();
+            conn.execute_batch(VERSE_DDL).unwrap();
+            seed_verse(&conn, 1, 1, "Genesis", 1, 1, "And the light of the day.");
+            seed_verse(&conn, 2, 1, "Genesis", 1, 3, "Let there be light: and there was light.");
+            seed_verse(&conn, 3, 1, "Genesis", 1, 4, "And God saw the light.");
+            drop(conn);
+            let db = BibleDb::open(tmp.path()).unwrap();
+            // Ranked, verse 3 has "light" twice and comes first.
+            let ranked: Vec<_> = db
+                .search_verses("\"light\"*", 1, 10)
+                .unwrap()
+                .iter()
+                .map(|v| v.verse)
+                .collect();
+            assert_eq!(ranked[0], 3);
+            // A lone short word comes in table order, and still only up to the limit.
+            let short: Vec<_> = db
+                .search_verses("\"and\"*", 1, 2)
+                .unwrap()
+                .iter()
+                .map(|v| v.verse)
+                .collect();
+            assert_eq!(short, vec![1, 3]);
         }
 
         #[test]

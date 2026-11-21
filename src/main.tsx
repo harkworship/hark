@@ -7,6 +7,7 @@ import "./index.css"
 import App from "./App"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { bibleActions } from "@/hooks/use-bible"
 import { loadSavedData } from "@/lib/startup"
 import { startEngine } from "@/engine"
 import { notify } from "@/engine/notify"
@@ -62,6 +63,8 @@ invoke("stop_transcription", { session: transcription.session(), boot: true })
         </StrictMode>,
       ),
     )
+    // The finder and the Bible picker name translations by abbreviation.
+    bibleActions.loadTranslations().catch(console.error)
     if (!failed) {
       notify.error("Hark did not finish loading saved data")
     } else if (failed.length > 0) {

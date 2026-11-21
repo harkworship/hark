@@ -4,6 +4,7 @@ import { usePresentationStore } from "@/stores/presentation-store"
 import { useUiStore } from "@/stores/ui-store"
 import { changeEdit, dropFocusOffDesk } from "@/desks/focus"
 import { activeDesk, desks } from "@/desks/store"
+import { search } from "@/search/store"
 import { island } from "./island"
 
 /**
@@ -19,6 +20,7 @@ import { island } from "./island"
  *   ⌥E             edit the desk, or save the edit
  *   Esc            while editing a desk, drop the changes
  *   ?              shortcut sheet
+ *   ⌘K / Ctrl+K    find a song, a verse, media or slides, from anywhere
  *
  * Fields, menus, lists, tabs, sliders, dialogs, the editor and the theme
  * designer keep their own keys, except that ⌥1 to ⌥9 still go to a desk from
@@ -208,6 +210,15 @@ function onKeyDown(e: KeyboardEvent): void {
   // A focused widget (a menu trigger, say) already acted on this key.
   if (e.defaultPrevented) return
   const el = e.target instanceof Element ? e.target : null
+  // The finder opens from a text field too. An open dialog keeps its own keys.
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.code === "KeyK") {
+    if (el?.closest('[role="dialog"],[role="alertdialog"]')) return
+    if (usePresentationStore.getState().isEditorOpen) return
+    if (useBroadcastStore.getState().isDesignerOpen) return
+    e.preventDefault()
+    search.openFinder()
+    return
+  }
   if (usePresentationStore.getState().isEditorOpen) return
   if (useBroadcastStore.getState().isDesignerOpen) return
 
@@ -277,13 +288,11 @@ function onKeyDown(e: KeyboardEvent): void {
     return
   }
 
-  // The search panel uses the arrows for its own verse navigation.
-  const inSearch = !!el?.closest?.('[data-slot="search-panel"]')
   const step: Record<string, (() => void) | undefined> = {
-    ArrowDown: inSearch ? undefined : scheduleActions.nextSlide,
-    ArrowUp: inSearch ? undefined : scheduleActions.prevSlide,
-    ArrowRight: inSearch ? undefined : scheduleActions.nextItem,
-    ArrowLeft: inSearch ? undefined : scheduleActions.prevItem,
+    ArrowDown: scheduleActions.nextSlide,
+    ArrowUp: scheduleActions.prevSlide,
+    ArrowRight: scheduleActions.nextItem,
+    ArrowLeft: scheduleActions.prevItem,
     Home: scheduleActions.firstSlide,
     End: scheduleActions.lastSlide,
     PageDown: () => scheduleActions.liveAdvance(1),

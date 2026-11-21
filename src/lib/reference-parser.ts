@@ -31,20 +31,22 @@ export function formatPassageReference(verses: Verse[]): string {
   return `${book_name} ${chapter}:${parts.join(", ")}`
 }
 
+/** Lower case without accents, so "genesis" finds "Génesis". */
+export const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "")
+
 /**
  * Parse a typed reference (`John 3:16`, `John 3:16-21`, `Genesis 1`, `Jn 3:16`)
  * against the loaded book list. Resolves the book by the longest matching name
  * or abbreviation prefix; normalizes reversed ranges. Returns null on no match.
  */
 export function parseReference(query: string, books: Book[]): ParsedReference | null {
-  const q = query.trim()
-  if (!q) return null
-  const lower = q.toLowerCase()
+  const lower = fold(query.trim())
+  if (!lower) return null
 
   let best: { book: Book; len: number } | null = null
   for (const book of books) {
     for (const token of [book.name, book.abbreviation]) {
-      const t = token.toLowerCase()
+      const t = fold(token)
       if (!lower.startsWith(t)) continue
       // The token must end at a non-letter boundary so "John" doesn't match "Johnson".
       const next = lower[t.length]
@@ -54,7 +56,7 @@ export function parseReference(query: string, books: Book[]): ParsedReference | 
   }
   if (!best) return null
 
-  const rest = q.slice(best.len).trim()
+  const rest = lower.slice(best.len).trim()
   const m = rest.match(/^(\d+)\s*(?::\s*(\d+)\s*(?:-\s*(\d+))?)?$/)
   if (!m) return null
 

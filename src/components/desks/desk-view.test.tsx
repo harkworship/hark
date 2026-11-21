@@ -61,8 +61,8 @@ vi.mock("@/components/panels/program-panel", () => ({
 vi.mock("@/components/panels/schedule-panel", () => ({
   SchedulePanel: () => <Plain label="schedule" />,
 }))
-vi.mock("@/components/panels/search-panel", () => ({
-  SearchPanel: () => <Plain label="search" />,
+vi.mock("@/components/search/search-piece", () => ({
+  SearchPiece: () => <Plain label="search" />,
 }))
 vi.mock("@/components/panels/slide-strip", () => ({ SlideStrip: () => <Plain label="slides" /> }))
 vi.mock("@/components/panels/transcript-panel", () => ({

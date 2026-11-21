@@ -4,8 +4,8 @@ import { DetectionsPanel } from "@/components/panels/detections-panel"
 import { PreviewPanel } from "@/components/panels/preview-panel"
 import { ProgramPanel } from "@/components/panels/program-panel"
 import { SchedulePanel } from "@/components/panels/schedule-panel"
-import { SearchPanel } from "@/components/panels/search-panel"
 import { SlideStrip } from "@/components/panels/slide-strip"
+import { SearchPiece } from "@/components/search/search-piece"
 import { TranscriptPanel } from "@/components/panels/transcript-panel"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -39,14 +39,7 @@ const CONTENT: Record<PieceId, ReactElement> = {
   transcript: <TranscriptPanel />,
   preview: <PreviewPanel />,
   program: <ProgramPanel />,
-  // In a piece shorter than Search's header and a 48 px list, such as two
-  // rows at 1024x600, Search scrolls as a whole rather than clip its header
-  // and results.
-  search: (
-    <div data-slot="search-scroll" className="flex min-h-0 flex-col overflow-y-auto rounded-lg">
-      <SearchPanel />
-    </div>
-  ),
+  search: <SearchPiece />,
   slides: <SlideStrip />,
   heard: <DetectionsPanel />,
 }

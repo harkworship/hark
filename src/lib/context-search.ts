@@ -1,89 +1,98 @@
-import Fuse from "fuse.js"
 import { invoke } from "@tauri-apps/api/core"
 import type { SemanticSearchResult } from "@/types/detection"
-
-type VerseSearchRow = {
-  book_number: number
-  book_name: string
-  chapter: number
-  verse: number
-  text: string
-}
-
-type ContextSearchDoc = SemanticSearchResult
+import type { FuzzyReply, FuzzyRequest, VerseRow } from "./context-search-index"
 
 const DEFAULT_LIMIT = 15
-const MIN_SIMILARITY = 0.55
+/** The worker holds a whole Bible. Let it go after this long without a search. */
+export const IDLE_MS = 60_000
 
-const fuseByTranslation = new Map<number, Fuse<ContextSearchDoc>>()
+let worker: Worker | null = null
+/** The translation the worker holds, or is about to. Searches at the same time share its download. */
+let loaded: { translationId: number; ready: Promise<void> } | null = null
+let idle: ReturnType<typeof setTimeout> | undefined
+let nextId = 0
+const waiting = new Map<number, (hits: SemanticSearchResult[]) => void>()
+/** Searches run one at a time. One that is no longer the newest by its turn is skipped. */
+let turn: Promise<unknown> = Promise.resolve()
+let newest = 0
 
-function normalizeQuery(query: string) {
-  return query.toLowerCase().replace(/\s+/g, " ").trim()
-}
-
-function rowToDoc(row: VerseSearchRow): ContextSearchDoc {
-  return {
-    verse_ref: `${row.book_name} ${row.chapter}:${row.verse}`,
-    verse_text: row.text,
-    book_name: row.book_name,
-    book_number: row.book_number,
-    chapter: row.chapter,
-    verse: row.verse,
-    similarity: 0,
-  }
-}
-
-async function getFuseIndex(translationId: number): Promise<Fuse<ContextSearchDoc>> {
-  const existing = fuseByTranslation.get(translationId)
-  if (existing) return existing
-
-  const rows = await invoke<VerseSearchRow[]>("get_translation_verses_for_search", {
-    translationId,
+function start(): Worker {
+  if (worker) return worker
+  const w = new Worker(new URL("./context-search.worker.ts", import.meta.url), { type: "module" })
+  w.addEventListener("message", (e: MessageEvent<FuzzyReply>) => {
+    waiting.get(e.data.id)?.(e.data.hits)
+    waiting.delete(e.data.id)
   })
-  const docs = rows.map(rowToDoc)
-
-  const fuse = new Fuse(docs, {
-    includeScore: true,
-    shouldSort: true,
-    threshold: 0.35,
-    ignoreLocation: true,
-    minMatchCharLength: 2,
-    keys: [
-      { name: "verse_text", weight: 0.92 },
-      { name: "book_name", weight: 0.08 },
-    ],
+  w.addEventListener("error", (e) => {
+    console.error(e)
+    clearContextSearchCache()
   })
-
-  fuseByTranslation.set(translationId, fuse)
-  return fuse
+  worker = w
+  return w
 }
 
-function fuseScoreToSimilarity(score: number | undefined) {
-  // Fuse scores are 0 (best) -> 1 (worst), so invert for our UI confidence.
-  const clamped = Math.min(1, Math.max(0, score ?? 1))
-  return Number((1 - clamped).toFixed(4))
+function post(msg: FuzzyRequest) {
+  start().postMessage(msg)
 }
 
-export function clearContextSearchCache(translationId?: number) {
-  if (translationId == null) {
-    fuseByTranslation.clear()
-    return
-  }
-  fuseByTranslation.delete(translationId)
+function load(translationId: number): Promise<void> {
+  if (loaded?.translationId === translationId) return loaded.ready
+  const entry = { translationId, ready: Promise.resolve() }
+  loaded = entry
+  entry.ready = invoke<VerseRow[]>("get_translation_verses_for_search", { translationId }).then(
+    (rows) => {
+      // Another translation, or a clear, came in while these downloaded.
+      if (loaded !== entry) throw new Error("A newer search took over")
+      post({ type: "load", rows })
+    },
+  )
+  entry.ready.catch(() => {
+    if (loaded === entry) loaded = null
+  })
+  return entry.ready
 }
 
+function ask(query: string, limit: number): Promise<SemanticSearchResult[]> {
+  const id = ++nextId
+  return new Promise((resolve) => {
+    waiting.set(id, resolve)
+    post({ type: "search", id, query, limit })
+  })
+}
+
+/** Stop the worker and let its index go. The next search downloads the verses again. */
+export function clearContextSearchCache() {
+  clearTimeout(idle)
+  worker?.terminate()
+  worker = null
+  loaded = null
+  for (const done of waiting.values()) done([])
+  waiting.clear()
+}
+
+/**
+ * A fuzzy match over every verse of a translation, for a line typed with a
+ * misspelling. Fuse takes seconds on a whole Bible, so it runs in a worker.
+ */
 export async function searchContextWithFuse(
   query: string,
   translationId: number,
   limit = DEFAULT_LIMIT,
 ): Promise<SemanticSearchResult[]> {
-  const normalized = normalizeQuery(query)
+  const normalized = query.toLowerCase().replace(/\s+/g, " ").trim()
   if (normalized.length < 2) return []
-
-  const fuse = await getFuseIndex(translationId)
-  const hits = fuse.search(normalized, { limit })
-
-  return hits
-    .map(({ item, score }) => ({ ...item, similarity: fuseScoreToSimilarity(score) }))
-    .filter((result) => result.similarity >= MIN_SIMILARITY)
+  const ticket = ++newest
+  clearTimeout(idle)
+  try {
+    await load(translationId)
+    const mine = turn.then(() => (ticket === newest ? ask(normalized, limit) : []))
+    turn = mine.catch(() => {})
+    return await mine
+  } finally {
+    // Also after a failed load, so a worker left from an earlier search still goes.
+    if (ticket === newest) {
+      clearTimeout(idle)
+      idle = setTimeout(clearContextSearchCache, IDLE_MS)
+    }
+  }
 }

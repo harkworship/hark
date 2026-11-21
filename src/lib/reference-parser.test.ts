@@ -17,7 +17,15 @@ function v(verse: number, over: Partial<Verse> = {}): Verse {
 }
 
 const BOOKS: Book[] = [
-  { id: 43, translation_id: 1, book_number: 43, name: "John", abbreviation: "Jn", testament: "NT" },
+  {
+    id: 43,
+    translation_id: 1,
+    book_number: 43,
+    name: "John",
+    abbreviation: "Jn",
+    testament: "NT",
+    chapters: 21,
+  },
   {
     id: 1,
     translation_id: 1,
@@ -25,6 +33,7 @@ const BOOKS: Book[] = [
     name: "Genesis",
     abbreviation: "Gen",
     testament: "OT",
+    chapters: 50,
   },
   {
     id: 62,
@@ -33,6 +42,7 @@ const BOOKS: Book[] = [
     name: "1 John",
     abbreviation: "1Jn",
     testament: "NT",
+    chapters: 5,
   },
   {
     id: 19,
@@ -41,6 +51,7 @@ const BOOKS: Book[] = [
     name: "Psalms",
     abbreviation: "Ps",
     testament: "OT",
+    chapters: 150,
   },
 ]
 
@@ -71,6 +82,29 @@ describe("formatPassageReference", () => {
 })
 
 describe("parseReference", () => {
+  it("matches book names and abbreviations without minding accents", () => {
+    const es = (book_number: number, name: string, abbreviation: string): Book => ({
+      id: book_number,
+      translation_id: 2,
+      book_number,
+      name,
+      abbreviation,
+      testament: "OT",
+      chapters: 50,
+    })
+    const ES = [es(1, "Génesis", "Gén"), es(6, "Josué", "Jos")]
+    expect(parseReference("Genesis 1:1", ES)).toMatchObject({ book: ES[0], chapter: 1 })
+    expect(parseReference("gen 2", ES)).toMatchObject({ book: ES[0], chapter: 2 })
+    expect(parseReference("Génesis 1:1", BOOKS)).toMatchObject({ book: { book_number: 1 } })
+    // A decomposed accent is two characters typed but one letter of the name.
+    expect(parseReference("Josue\u0301 1:9-10", ES)).toMatchObject({
+      book: ES[1],
+      chapter: 1,
+      startVerse: 9,
+      endVerse: 10,
+    })
+  })
+
   it("parses Book C:V into a single-verse range", () => {
     expect(parseReference("John 3:16", BOOKS)).toEqual({
       book: BOOKS[0],

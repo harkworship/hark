@@ -49,7 +49,6 @@ import { useUiStore } from "@/stores/ui-store"
 import { useRemoteStore } from "@/stores/remote-store"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import type { DeviceInfo } from "@/types/audio"
-import type { ActiveTranslation } from "@/stores/bible-store"
 import { NdiSection } from "@/components/settings/ndi-section"
 
 type NavSection = "audio" | "speech" | "bible" | "display" | "api-keys" | "remote" | "ndi" | "help"
@@ -598,11 +597,11 @@ export function BibleSection() {
   const handleChange = async (value: string) => {
     const id = parseInt(value)
     try {
-      const active = await invoke<ActiveTranslation>("set_active_translation", {
-        translationId: id,
-      })
+      // Rust answers with the Bible in force, which a newer switch may have set.
+      const { askForBible } = await import("@/stores/bible-store")
+      const won = await askForBible(id)
       // Update the frontend store so every panel switches translation.
-      useBibleStore.getState().followTranslation(active)
+      useBibleStore.getState().followTranslation(won)
     } catch (e) {
       console.error("Failed to set translation:", e)
     }

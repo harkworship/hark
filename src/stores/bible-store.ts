@@ -1,44 +1,16 @@
 import { create } from "zustand"
 import { openStore, saveOrReport } from "@/lib/saved-store"
 import { invoke } from "@tauri-apps/api/core"
-import type { Translation, Book, Verse, CrossReference } from "@/types"
-import type { SemanticSearchResult } from "@/types/detection"
-
-interface PendingNavigation {
-  bookNumber: number
-  chapter: number
-  verse: number
-  /**
-   * False when the verse is already in Preview, or must not go there. The
-   * panel then only shows it, so a late chapter load cannot cue it again over
-   * something newer.
-   */
-  cue?: boolean
-  /**
-   * True for the operator's own navigation, like a Present click. The panel
-   * takes focus when the chapter lands, but only if focus has not moved since
-   * the request. Typing in the quick box never sets it.
-   */
-  focus?: boolean
-}
+import type { Translation, Verse, CrossReference } from "@/types"
 
 /**
  * The backend's active translation and its revision. Every change there, from
- * the picker or a voice command, bumps the revision.
+ * the picker or a voice command, bumps the revision. Rust numbers a switch as
+ * its request arrives, so the revision orders a switch against any other.
  */
 export interface ActiveTranslation {
   translation_id: number
   revision: number
-}
-
-/** Where the last navigation put the Bible panel. A new object each time. */
-export interface Landing {
-  book: Book
-  chapter: number
-  /** The verse it selected, or null when the chapter has no such verse. */
-  verseId: number | null
-  /** The operator asked for it and focus had not moved, so the panel may take focus. */
-  focus: boolean
 }
 
 export interface BibleState {
@@ -46,14 +18,9 @@ export interface BibleState {
   activeTranslationId: number
   /** The revision of the last backend translation applied here. */
   translationRevision: number
-  books: Book[]
-  searchResults: Verse[]
-  semanticResults: SemanticSearchResult[]
   selectedVerse: Verse | null
   currentChapter: Verse[]
   crossReferences: CrossReference[]
-  pendingNavigation: PendingNavigation | null
-  landed: Landing | null
 
   setTranslations: (translations: Translation[]) => void
   setActiveTranslation: (id: number) => void
@@ -63,28 +30,18 @@ export interface BibleState {
    * one never undoes a newer pick.
    */
   followTranslation: (active: ActiveTranslation) => void
-  setBooks: (books: Book[]) => void
-  setSearchResults: (results: Verse[]) => void
-  setSemanticResults: (results: SemanticSearchResult[]) => void
   selectVerse: (verse: Verse | null) => void
   setCurrentChapter: (verses: Verse[]) => void
   setCrossReferences: (refs: CrossReference[]) => void
-  setPendingNavigation: (nav: PendingNavigation | null) => void
-  land: (landing: Landing) => void
 }
 
 export const useBibleStore = create<BibleState>((set) => ({
   translations: [],
   activeTranslationId: 1, // KJV default
   translationRevision: 0,
-  books: [],
-  searchResults: [],
-  semanticResults: [],
   selectedVerse: null,
   currentChapter: [],
   crossReferences: [],
-  pendingNavigation: null,
-  landed: null,
 
   setTranslations: (translations) => set({ translations }),
   setActiveTranslation: (activeTranslationId) => set({ activeTranslationId }),
@@ -94,15 +51,19 @@ export const useBibleStore = create<BibleState>((set) => ({
         ? { activeTranslationId: active.translation_id, translationRevision: active.revision }
         : s,
     ),
-  setBooks: (books) => set({ books }),
-  setSearchResults: (searchResults) => set({ searchResults }),
-  setSemanticResults: (semanticResults) => set({ semanticResults }),
   selectVerse: (selectedVerse) => set({ selectedVerse }),
   setCurrentChapter: (currentChapter) => set({ currentChapter }),
   setCrossReferences: (crossReferences) => set({ crossReferences }),
-  setPendingNavigation: (pendingNavigation) => set({ pendingNavigation }),
-  land: (landed) => set({ landed }),
 }))
+
+/**
+ * Ask Rust to switch the Bible. Resolves with the Bible in force afterwards,
+ * which is a newer switch's if one overtook this one. Pass it to
+ * `followTranslation`.
+ */
+export function askForBible(translationId: number): Promise<ActiveTranslation> {
+  return invoke<ActiveTranslation>("set_active_translation", { translationId })
+}
 
 /** Load persisted activeTranslationId from disk into Zustand, then sync to Rust backend. */
 export async function hydrateBibleStore(): Promise<void> {
@@ -111,11 +72,9 @@ export async function hydrateBibleStore(): Promise<void> {
   if (typeof value === "number") {
     useBibleStore.getState().setActiveTranslation(value)
   }
-  useBibleStore.getState().followTranslation(
-    await invoke<ActiveTranslation>("set_active_translation", {
-      translationId: useBibleStore.getState().activeTranslationId,
-    }),
-  )
+  useBibleStore
+    .getState()
+    .followTranslation(await askForBible(useBibleStore.getState().activeTranslationId))
 }
 
 /** Subscribe to activeTranslationId changes and persist to disk with debounce. */

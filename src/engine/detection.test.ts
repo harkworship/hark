@@ -69,7 +69,7 @@ function verse(n: number): Verse {
 beforeEach(() => {
   pending.clear()
   island.reset()
-  useBibleStore.setState({ pendingNavigation: null })
+  useBibleStore.setState({ selectedVerse: null })
   useScheduleStore.setState({ items: [] })
   useSettingsStore.setState({ autoTake: false })
   useScheduleStore.setState({ liveItem: null })
@@ -110,7 +110,7 @@ describe("handleDetections", () => {
 
     expect(heardTitles()).toEqual(["John 3:17", "John 3:16"])
     // Nothing reaches Preview until the operator asks for it.
-    expect(useBibleStore.getState().pendingNavigation).toBeNull()
+    expect(useBibleStore.getState().selectedVerse).toBeNull()
     // Both are still queued in the schedule.
     const refs = useScheduleStore
       .getState()
@@ -241,7 +241,7 @@ describe("handleDetections", () => {
     expect(take).not.toHaveBeenCalled()
     vi.setSystemTime(Date.now() + SETTLE_MS)
     expect(island.showHeard()).toBe(true)
-    expect(useBibleStore.getState().pendingNavigation?.verse).toBe(16)
+    expect(useBibleStore.getState().selectedVerse?.verse).toBe(16)
     expect(take).toHaveBeenCalledTimes(1)
     expect(island.get().heard).toEqual([])
   })
@@ -347,7 +347,7 @@ describe("handleDetections", () => {
     pending.get(99)!(null)
     await handsOff
     expect(take).not.toHaveBeenCalled()
-    expect(useBibleStore.getState().pendingNavigation).toBeNull()
+    expect(useBibleStore.getState().selectedVerse).toBeNull()
     expect(useScheduleStore.getState().items).toEqual([])
   })
 
@@ -380,7 +380,7 @@ describe("handleDetections", () => {
     await done
 
     expect(take).toHaveBeenCalledTimes(1)
-    expect(useBibleStore.getState().pendingNavigation?.verse).toBe(16)
+    expect(useBibleStore.getState().selectedVerse?.verse).toBe(16)
     expect(island.get().heard).toEqual([])
   })
 
@@ -462,17 +462,23 @@ describe("handleSongDetections", () => {
     await late
 
     expect(island.get().heard).toEqual([])
-    expect(useBibleStore.getState().pendingNavigation).toBeNull()
+    expect(useBibleStore.getState().selectedVerse).toBeNull()
     expect(useScheduleStore.getState().items).toEqual([])
   })
 
-  it("moves the Bible panel to a previewed detection without cueing it again", async () => {
+  it("puts a heard verse in Preview from its card without taking it", async () => {
     const batch = handleDetections([detection(16)])
     pending.get(16)!(verse(16))
     await batch
+    // An earlier test's Preview would hide whether the card put this one there.
+    useBroadcastStore.setState({ preview: null })
+    expect(useBibleStore.getState().selectedVerse).toBeNull()
+
     island.get().heard[0]!.preview()
 
-    expect(useBibleStore.getState().pendingNavigation).toMatchObject({ verse: 16, cue: false })
+    expect(useBibleStore.getState().selectedVerse?.verse).toBe(16)
+    expect(useBroadcastStore.getState().preview?.reference).toMatch(/^John 3:16\b/)
+    expect(useBroadcastStore.getState().program).toBeNull()
   })
 })
 
@@ -528,7 +534,7 @@ describe("reading mode", () => {
 
     expect(cue).not.toHaveBeenCalled()
     expect(take).not.toHaveBeenCalled()
-    expect(useBibleStore.getState().pendingNavigation).toBeNull()
+    expect(useBibleStore.getState().selectedVerse).toBeNull()
     expect(heardTitles()).toEqual(["John 3:17"])
 
     vi.useFakeTimers({ toFake: ["Date"] })
@@ -544,7 +550,7 @@ describe("reading mode", () => {
     await readOn(17)
 
     expect(take).toHaveBeenCalledTimes(1)
-    expect(useBibleStore.getState().pendingNavigation?.verse).toBe(17)
+    expect(useBibleStore.getState().selectedVerse?.verse).toBe(17)
     expect(island.get().heard).toEqual([])
   })
 })
@@ -553,6 +559,7 @@ describe("detection events", () => {
   beforeEach(() => {
     useDetectionStore.setState({ detections: [] })
     useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
+    useBibleStore.setState({ selectedVerse: null })
   })
 
   it("acts on a detection from the running transcription", async () => {
@@ -590,6 +597,6 @@ describe("detection events", () => {
 
     expect(useDetectionStore.getState().detections).toEqual([])
     expect(pending.size).toBe(0)
-    expect(useBibleStore.getState().pendingNavigation).toBeNull()
+    expect(useBibleStore.getState().selectedVerse).toBeNull()
   })
 })

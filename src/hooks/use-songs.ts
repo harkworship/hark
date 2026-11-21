@@ -75,46 +75,49 @@ function searchTyped(query: string) {
 /** Plain functions over getState(), so the engine and components share them. */
 export const songActions = { loadHymnals, search, searchTyped }
 
+/**
+ * Open a song with its sections for presentation. `setSelectedSong` clears
+ * any stale family sibling. If the hymn has a number and a family, we then
+ * fetch the same-number hymn from the family's other language. We don't wait
+ * for it, so the song opens at once and the secondary block fills in when the
+ * sibling arrives.
+ */
+export async function openSong(hymnalSlug: string, id: number): Promise<Song | null> {
+  let song: Song | null = null
+  try {
+    song = await invoke<Song | null>("get_song", { hymnal: hymnalSlug, id })
+  } catch {
+    song = null
+  }
+  useSongStore.getState().setSelectedSong(song)
+  if (!song || song.number == null) return song
+
+  const family = useSongStore.getState().hymnals.find((h) => h.slug === hymnalSlug)?.family
+  if (family == null) return song
+
+  // While this awaits, the operator may open another song, or the same id in
+  // another hymnal. Ids collide across hymnals, so compare slug and id, and
+  // only apply the result if the selection hasn't changed.
+  void invoke<Song | null>("get_family_sibling", {
+    hymnal: hymnalSlug,
+    number: song.number,
+  })
+    .then((found) => {
+      const current = useSongStore.getState().selectedSong
+      if (current?.id === id && current?.hymnalSlug === hymnalSlug) {
+        useSongStore.getState().setFamilySibling(found ?? null)
+      }
+    })
+    .catch(() => {})
+  return song
+}
+
 export function useSongs() {
   const results = useSongStore((s) => s.results)
   const selectedSong = useSongStore((s) => s.selectedSong)
   const activeSectionIndex = useSongStore((s) => s.activeSectionIndex)
 
-  /**
-   * Open a song with its sections for presentation. The hymnal slug is
-   * required. `setSelectedSong` clears any stale family sibling. If the hymn
-   * has a number and a family, we then fetch the same-number hymn from the
-   * family's other language. We don't wait for it, so the song opens at once
-   * and the secondary block fills in when the sibling arrives.
-   */
-  const loadSong = useCallback(async (hymnalSlug: string, id: number) => {
-    let song: Song | null = null
-    try {
-      song = await invoke<Song | null>("get_song", { hymnal: hymnalSlug, id })
-    } catch {
-      song = null
-    }
-    useSongStore.getState().setSelectedSong(song)
-    if (!song || song.number == null) return
-
-    const family = useSongStore.getState().hymnals.find((h) => h.slug === hymnalSlug)?.family
-    if (family == null) return
-
-    // While this awaits, the operator may open another song, or the same id in
-    // another hymnal. Ids collide across hymnals, so compare slug and id, and
-    // only apply the result if the selection hasn't changed.
-    void invoke<Song | null>("get_family_sibling", {
-      hymnal: hymnalSlug,
-      number: song.number,
-    })
-      .then((sibling) => {
-        const current = useSongStore.getState().selectedSong
-        if (current?.id === id && current?.hymnalSlug === hymnalSlug) {
-          useSongStore.getState().setFamilySibling(sibling ?? null)
-        }
-      })
-      .catch(() => {})
-  }, [])
+  const loadSong = useCallback((hymnalSlug: string, id: number) => openSong(hymnalSlug, id), [])
 
   /**
    * Cue the stanza at `index` of the open song into Preview (Take to go live).
