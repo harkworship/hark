@@ -42,43 +42,14 @@ export function wordCount(text: string): number {
   return text.split(/\s+/).filter(Boolean).length
 }
 
-/** The generation of the summary a rewrite is out for, or null when none is. */
-let inFlight: number | null = null
-/**
- * Segments heard before Sermon on while the first rewrite, of them, was out.
- * Unless its points are kept, they leave the sermon after all.
- */
-let skipOnFail: readonly [number, number] | null = null
-/** The sermon the rolling loop last asked for the OpenRouter key in. */
-let askedForKey: number | null = null
-/**
- * The transcription the Sermon toggle started, so turning it off stops only
- * that one, even after a mic change moved it to a new session.
- */
-let owned: number | null = null
-
-/**
- * Sermon is going back off because its start never listened, not because the
- * operator turned it off. The click had no effect, so the sermon before it is
- * as it was: nothing began, so nothing ended, and Sermon off does not count
- * as going off after that sermon's stop.
- */
-let refusedOff = false
-
-/** The wait for final words after Sermon off. The loop's cleanup cancels it. */
-let graceTimer: ReturnType<typeof setTimeout> | undefined
-
-/** The Sermon toggle is turning Sermon off and stopping the mic it started. */
-let stoppingBySermon = false
-
 /** Sermon goes back off, since its start did not listen, so the next click tries again. */
 function refuse(): void {
-  owned = null
-  refusedOff = true
+  sermonState.owned = null
+  sermonState.refusedOff = true
   try {
     useSermonSummaryStore.getState().setEnabled(false)
   } finally {
-    refusedOff = false
+    sermonState.refusedOff = false
   }
 }
 
@@ -126,13 +97,57 @@ interface Ended {
   grace: boolean
 }
 /**
- * Ended sermons by generation: the one stopped last, until the next start,
- * and any older one whose rewrite is still out, until it comes back.
+ * The engine's state between calls, in one place so a reset puts all of it
+ * back. Each field says what it is for.
  */
-const ended = new Map<number, Ended>()
+const sermonState = {
+  /** The generation of the summary a rewrite is out for, or null when none is. */
+  inFlight: null as number | null,
+  /**
+   * Segments heard before Sermon on while the first rewrite, of them, was out.
+   * Unless its points are kept, they leave the sermon after all.
+   */
+  skipOnFail: null as readonly [number, number] | null,
+  /** The sermon the rolling loop last asked for the OpenRouter key in. */
+  askedForKey: null as number | null,
+  /**
+   * The transcription the Sermon toggle started, so turning it off stops only
+   * that one, even after a mic change moved it to a new session.
+   */
+  owned: null as number | null,
+  /**
+   * Sermon is going back off because its start never listened, not because the
+   * operator turned it off. The click had no effect, so the sermon before it is
+   * as it was: nothing began, so nothing ended, and Sermon off does not count
+   * as going off after that sermon's stop.
+   */
+  refusedOff: false,
+  /** The wait for final words after Sermon off. The loop's cleanup cancels it. */
+  graceTimer: undefined as ReturnType<typeof setTimeout> | undefined,
+  /** The Sermon toggle is turning Sermon off and stopping the mic it started. */
+  stoppingBySermon: false,
+  /**
+   * Ended sermons by generation: the one stopped last, until the next start,
+   * and any whose last rewrite is still out.
+   */
+  ended: new Map<number, Ended>(),
+  /** What was last written to a file for each generation, to tell saved points from new ones. */
+  saved: new Map<number, string>(),
+}
 
-/** The points last written to a file, by the generation of their sermon. */
-const saved = new Map<number, string>()
+/** Put every field back as at load. */
+export function resetSermonState(): void {
+  clearTimeout(sermonState.graceTimer)
+  sermonState.inFlight = null
+  sermonState.skipOnFail = null
+  sermonState.askedForKey = null
+  sermonState.owned = null
+  sermonState.refusedOff = false
+  sermonState.graceTimer = undefined
+  sermonState.stoppingBySermon = false
+  sermonState.ended.clear()
+  sermonState.saved.clear()
+}
 
 /** The final transcript of this sermon. Segments from an earlier one stay in the store. */
 function sermonSegments(): { text: string }[] {
@@ -206,11 +221,11 @@ function reportFailure(e: unknown) {
 }
 
 async function summarize(force: boolean): Promise<void> {
-  if (inFlight !== null) return
+  if (sermonState.inFlight !== null) return
 
   const store = useSermonSummaryStore.getState()
   // After the stop, the sermon is the transcript it had then.
-  const stopped = ended.get(store.generation)
+  const stopped = sermonState.ended.get(store.generation)
   const transcript = stopped
     ? stopped.transcript
     : sermonSegments()
@@ -226,12 +241,13 @@ async function summarize(force: boolean): Promise<void> {
   if (!openrouterApiKey) {
     // The loop asks once a sermon, so closing the ask does not bring it back
     // on the next poll. Try again always asks.
-    if (force || askedForKey !== store.generation) useUiStore.getState().setKeyPrompt("openrouter")
-    askedForKey = store.generation
+    if (force || sermonState.askedForKey !== store.generation)
+      useUiStore.getState().setKeyPrompt("openrouter")
+    sermonState.askedForKey = store.generation
     return
   }
 
-  inFlight = store.generation
+  sermonState.inFlight = store.generation
   store.setStatus("updating")
   // A reply that lands after a new transcription began belongs to the old
   // sermon. The reset that began it already set the status back to idle, and
@@ -259,21 +275,21 @@ async function summarize(force: boolean): Promise<void> {
     if (!current()) return
     if (!unedited()) {
       // The reply is set aside, so words before Sermon on that only it took in leave the sermon.
-      if (skipOnFail) leaveOut(skipOnFail, generation)
+      if (sermonState.skipOnFail) leaveOut(sermonState.skipOnFail, generation)
       useSermonSummaryStore.getState().setStatus("idle")
       // The last rewrite at the stop runs again, with the edited points.
-      const e = ended.get(generation)
+      const e = sermonState.ended.get(generation)
       if (e) e.final = false
       return
     }
     useSermonSummaryStore.getState().applyResult(result.text, result.paragraphs, words, Date.now())
   } catch (e) {
     if (!current()) return
-    if (skipOnFail) {
+    if (sermonState.skipOnFail) {
       // It was a rewrite of words before Sermon on. With them out, there is
       // nothing to try again, but the operator still hears that the key or
       // the network failed.
-      leaveOut(skipOnFail, generation)
+      leaveOut(sermonState.skipOnFail, generation)
       useSermonSummaryStore.setState({
         status: "idle",
         errorMessage: null,
@@ -285,8 +301,8 @@ async function summarize(force: boolean): Promise<void> {
     }
     reportFailure(e)
   } finally {
-    inFlight = null
-    skipOnFail = null
+    sermonState.inFlight = null
+    sermonState.skipOnFail = null
     settled(generation, revision, rewrite, words)
   }
 }
@@ -297,7 +313,7 @@ async function summarize(force: boolean): Promise<void> {
  */
 function leaveOut([from, to]: readonly [number, number], generation: number) {
   useSermonSummaryStore.getState().skip(from, to)
-  const e = ended.get(generation)
+  const e = sermonState.ended.get(generation)
   if (!e) return
   const { segments } = useTranscriptStore.getState()
   const { firstSegment, skipped } = useSermonSummaryStore.getState()
@@ -315,7 +331,7 @@ function leaveOut([from, to]: readonly [number, number], generation: number) {
  * sermon began meanwhile, the reply still finishes the old sermon's points.
  */
 function settled(generation: number, revision: number, rewrite: string[] | null, words: number) {
-  const e = ended.get(generation)
+  const e = sermonState.ended.get(generation)
   if (!e) return
   if (!e.points) {
     finish(e)
@@ -326,10 +342,10 @@ function settled(generation: number, revision: number, rewrite: string[] | null,
   }
   if (e.points) keepEarlier(e, e.points.wordCount)
   // A newer sermon has begun, so nothing else will look this one up.
-  ended.delete(generation)
+  sermonState.ended.delete(generation)
   offer(e)
   // The newer sermon may have stopped while this rewrite held the only slot.
-  const now = ended.get(useSermonSummaryStore.getState().generation)
+  const now = sermonState.ended.get(useSermonSummaryStore.getState().generation)
   if (now) rewriteEnd(now)
 }
 
@@ -355,7 +371,7 @@ export const sermon = {
       // Test mic may start nothing, so it does not count.
       if (listening) return
       const started = restart ?? transcription.start()
-      if (!restart) owned = transcription.origin()
+      if (!restart) sermonState.owned = transcription.origin()
       // Sermon goes back off rather than stay on with nothing listening, so
       // the next click tries again: when the backend refuses the start, or
       // when a stop still out fails and the start never goes out.
@@ -370,17 +386,18 @@ export const sermon = {
     // microphone on with Sermon off. A mic change keeps the origin. Once that
     // session has ended, any transcription running now was started by hand.
     const live = listening || restart !== null
-    const stopping = live && owned !== null && owned === transcription.origin()
+    const stopping =
+      live && sermonState.owned !== null && sermonState.owned === transcription.origin()
     // The sermon ends as Sermon goes off. Tell it the mic is going too, so it
     // can wait a moment for the words still being finalised.
-    stoppingBySermon = stopping
+    sermonState.stoppingBySermon = stopping
     try {
       setEnabled(false)
     } finally {
-      stoppingBySermon = false
+      sermonState.stoppingBySermon = false
     }
     if (stopping) void transcription.stop()
-    owned = null
+    sermonState.owned = null
   },
 
   /**
@@ -455,7 +472,7 @@ function wordsHeard(): number {
 
 /** Points that have not been written to a file as they stand. */
 function unsaved(generation: number, paragraphs: string[]): boolean {
-  return paragraphs.length > 0 && saved.get(generation) !== paragraphs.join("\n\n")
+  return paragraphs.length > 0 && sermonState.saved.get(generation) !== paragraphs.join("\n\n")
 }
 
 /** How long the save offer, and a failed save with its own Save, stay up. */
@@ -477,7 +494,7 @@ async function exportSummary(from?: Ended): Promise<boolean> {
   const generation = from ? from.generation : useSermonSummaryStore.getState().generation
   // After its stop, the current sermon is an ended one too. Its file is the
   // transcript at the stop, and a draft unless the points take in all of it.
-  const stopped = from ?? ended.get(generation)
+  const stopped = from ?? sermonState.ended.get(generation)
   const draft = stopped ? !covers(stopped) : false
   const paragraphs = from ? pointsOf(from) : useSermonSummaryStore.getState().paragraphs
   if (paragraphs.length === 0) {
@@ -503,7 +520,7 @@ async function exportSummary(from?: Ended): Promise<boolean> {
       format: formatForPath(picked),
     })
     await writeTextFile(picked, text)
-    saved.set(generation, paragraphs.join("\n\n"))
+    sermonState.saved.set(generation, paragraphs.join("\n\n"))
     if (!from) useSermonSummaryStore.getState().markSaved(generation, paragraphs.join("\n\n"))
     // Its offer and any failed save, up or waiting, have nothing left to save,
     // unless a rewrite finished while the dialog was open. Then the offer is
@@ -538,7 +555,7 @@ async function exportSummary(from?: Ended): Promise<boolean> {
 async function saveEnded(e: Ended): Promise<void> {
   if (await exportSummary(e)) return
   // Listening started again on the same sermon, so the piece has its points.
-  if (e.points || ended.get(e.generation) === e) offer(e)
+  if (e.points || sermonState.ended.get(e.generation) === e) offer(e)
 }
 
 /**
@@ -573,7 +590,7 @@ async function saveEarlier(id: string): Promise<boolean> {
     if (latest && latest.paragraphs.join("\n\n") === entry.paragraphs.join("\n\n")) {
       useSermonSummaryStore.getState().removeEarlier(id)
       if (entry.generation !== null) {
-        saved.set(entry.generation, entry.paragraphs.join("\n\n"))
+        sermonState.saved.set(entry.generation, entry.paragraphs.join("\n\n"))
         notify.clear(offerId(entry.generation))
         notify.clear(notSavedId(entry.generation))
       }
@@ -622,7 +639,7 @@ async function dismissEarlier(id: string): Promise<boolean> {
     notify.clear(offerId(entry.generation))
     notify.clear(notSavedId(entry.generation))
     // A rewrite still out for it has nothing left to update.
-    ended.delete(entry.generation)
+    sermonState.ended.delete(entry.generation)
   }
   return true
 }
@@ -646,12 +663,12 @@ function endSermon(bySermon: boolean) {
     at: new Date(),
     stoppedAt: Date.now(),
     offFrom: bySermon ? useTranscriptStore.getState().segments.length : null,
-    heardOff: !bySermon && !s.enabled && !refusedOff,
+    heardOff: !bySermon && !s.enabled && !sermonState.refusedOff,
     points: null,
     final: false,
-    grace: bySermon && stoppingBySermon,
+    grace: bySermon && sermonState.stoppingBySermon,
   }
-  ended.set(e.generation, e)
+  sermonState.ended.set(e.generation, e)
   // The failure notice is about a sermon that is going on.
   notify.clear(FAILED_ID)
   // Rewrites after the stop take in only these words, so the piece counts them.
@@ -663,10 +680,10 @@ function endSermon(bySermon: boolean) {
   // Sermon went off with the mic still on. Words the recogniser is finalising
   // land just after, so the last rewrite waits a moment for them. The stop
   // itself does not wait.
-  clearTimeout(graceTimer)
-  graceTimer = setTimeout(() => {
+  clearTimeout(sermonState.graceTimer)
+  sermonState.graceTimer = setTimeout(() => {
     e.grace = false
-    if (ended.get(e.generation) !== e) return
+    if (sermonState.ended.get(e.generation) !== e) return
     const segments = useTranscriptStore.getState().segments
     const grew = segments.length > e.length
     if (grew) {
@@ -688,7 +705,7 @@ function endSermon(bySermon: boolean) {
  * not part of it. Returns false when no sermon has ended.
  */
 function sermonOffAfterStop(): boolean {
-  const e = ended.get(useSermonSummaryStore.getState().generation)
+  const e = sermonState.ended.get(useSermonSummaryStore.getState().generation)
   if (!e) return false
   if (e.offFrom === null) e.offFrom = useTranscriptStore.getState().segments.length
   return true
@@ -703,8 +720,8 @@ function sermonOffAfterStop(): boolean {
 function sermonOnWhileListening() {
   const s = useSermonSummaryStore.getState()
   if (s.lastUpdatedAt !== null) return
-  if (inFlight === s.generation) {
-    skipOnFail = [s.firstSegment, useTranscriptStore.getState().segments.length]
+  if (sermonState.inFlight === s.generation) {
+    sermonState.skipOnFail = [s.firstSegment, useTranscriptStore.getState().segments.length]
     return
   }
   s.skip(s.firstSegment, useTranscriptStore.getState().segments.length)
@@ -724,7 +741,7 @@ function sermonOnWhileListening() {
  * Then offer the save.
  */
 function finish(e: Ended) {
-  if (e.grace || inFlight === e.generation) return
+  if (e.grace || sermonState.inFlight === e.generation) return
   if (rewriteEnd(e)) return
   offer(e)
 }
@@ -738,7 +755,7 @@ function rewriteEnd(e: Ended): boolean {
   if (
     e.final ||
     e.grace ||
-    inFlight !== null ||
+    sermonState.inFlight !== null ||
     s.generation !== e.generation ||
     s.paragraphs.length === 0 ||
     covers(e) ||
@@ -753,7 +770,7 @@ function rewriteEnd(e: Ended): boolean {
 
 /** Offer to save an ended sermon's points, unless a rewrite of them is still out or they are saved. */
 function offer(e: Ended) {
-  if (inFlight === e.generation) return
+  if (sermonState.inFlight === e.generation) return
   if (!unsaved(e.generation, pointsOf(e))) return
   // Its points left the piece, as when they were dismissed.
   if (
@@ -792,7 +809,7 @@ function offer(e: Ended) {
  */
 function beginSermon() {
   const s = useSermonSummaryStore.getState()
-  const e = ended.get(s.generation)
+  const e = sermonState.ended.get(s.generation)
   if (e && Date.now() - e.stoppedAt < RESUME_WITHIN_MS) {
     // What was said while Sermon was off, such as the announcements, stays out.
     if (e.offFrom !== null) s.skip(e.offFrom, useTranscriptStore.getState().segments.length)
@@ -800,7 +817,7 @@ function beginSermon() {
     // starts here, as when Sermon goes on with the mic already on.
     if (e.heardOff && s.enabled) sermonOnWhileListening()
     useSermonSummaryStore.setState({ wordsAtStop: null })
-    ended.delete(e.generation)
+    sermonState.ended.delete(e.generation)
     notify.clear(offerId(e.generation))
     return
   }
@@ -819,7 +836,7 @@ function beginSermon() {
     // only for as long as the offer in the island.
     keepEarlier(e, s.wordCountAtLastRun)
     // A rewrite still out comes back to it. Otherwise it is done with here.
-    if (inFlight !== e.generation) ended.delete(e.generation)
+    if (sermonState.inFlight !== e.generation) sermonState.ended.delete(e.generation)
   }
   // The toggle and the stable deck id survive a reset. This sermon's
   // transcript starts after the segments already heard.
@@ -934,7 +951,7 @@ export function startSermonLoop(): () => void {
     if ((refused || stopFailed) && !s.isTranscribing && useSermonSummaryStore.getState().enabled) {
       if (refused) refuse()
       else {
-        owned = null
+        sermonState.owned = null
         useSermonSummaryStore.getState().setEnabled(false)
       }
     }
@@ -968,10 +985,10 @@ export function startSermonLoop(): () => void {
     if (service) {
       // A refused restart turns Sermon off, but the stop of the mic change is
       // what ended it, as a stop that failed or was held would have.
-      if (!s.enabled) end(!refusedOff)
+      if (!s.enabled) end(!sermonState.refusedOff)
       else if (open) sermonOnWhileListening()
       else begin()
-    } else if (!s.enabled && !open && !refusedOff && sermonOffAfterStop()) {
+    } else if (!s.enabled && !open && !sermonState.refusedOff && sermonOffAfterStop()) {
       // A mic start before Sermon is back on does not carry it on.
       endedBySermon = true
     }
@@ -984,7 +1001,7 @@ export function startSermonLoop(): () => void {
 
   return () => {
     alive = false
-    clearTimeout(graceTimer)
+    clearTimeout(sermonState.graceTimer)
     offTranscript()
     offSermon()
     offAudio()

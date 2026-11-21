@@ -4,7 +4,7 @@ import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
 import { island } from "./island"
-import { OFF_GRACE_MS, sermon, startSermonLoop } from "./sermon"
+import { OFF_GRACE_MS, resetSermonState, sermon, startSermonLoop } from "./sermon"
 import { transcription } from "./transcription"
 
 const { saveDialog, writeTextFile, askDialog } = vi.hoisted(() => ({
@@ -46,6 +46,7 @@ let stop: () => void
 
 beforeEach(async () => {
   vi.useFakeTimers({ now: 1_000_000 })
+  resetSermonState()
   island.reset()
   calls.length = 0
   summaryArgs.length = 0

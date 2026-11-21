@@ -107,6 +107,39 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
     expect(mockInvoke).toHaveBeenCalledWith("set_stage_data", expect.anything())
   })
 
+  it("brings an unsaved sermon summary draft back as an earlier summary", async () => {
+    const original = saved["sermon-summary.json"]
+    saved["sermon-summary.json"] = {
+      draft: {
+        current: {
+          paragraphs: ["Grace."],
+          mine: [null],
+          ids: ["a"],
+          dropped: [],
+          startedAt: 1,
+          words: 90,
+        },
+        earlier: [],
+      },
+    }
+    try {
+      const { failed } = await start()
+      const { useSermonSummaryStore } = await import("@/stores/sermon-summary-store")
+      expect(failed).toEqual([])
+      expect(useSermonSummaryStore.getState().paragraphs).toEqual([])
+      expect(useSermonSummaryStore.getState().earlier).toMatchObject([{ paragraphs: ["Grace."] }])
+    } finally {
+      if (original) saved["sermon-summary.json"] = original
+      else delete saved["sermon-summary.json"]
+    }
+  })
+
+  it("names a sermon summary draft that did not load", async () => {
+    broken.add("sermon-summary.json")
+    const { failed } = await start()
+    expect(failed).toEqual(["sermon summary draft"])
+  })
+
   it("does not start saving the translation when it did not load", async () => {
     broken.add("bible.json")
 
