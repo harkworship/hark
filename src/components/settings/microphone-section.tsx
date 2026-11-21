@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { AudioLinesIcon, InfoIcon, MicIcon, TriangleAlertIcon } from "lucide-react"
+import { AudioLinesIcon, InfoIcon, MicIcon, MicOffIcon, TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Select,
@@ -9,7 +9,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Slider } from "@/components/ui/slider"
-import { micTest, switchToDefaultMic, useMicTest } from "@/engine/mic"
+import { micTest, switchToDefaultMic, useMicCheck, useMicTest } from "@/engine/mic"
+import { all } from "@/engine/tauri"
 import { litBars } from "@/lib/level"
 import { cn } from "@/lib/utils"
 import { useAudioStore } from "@/stores/audio-store"
@@ -207,10 +208,10 @@ function bindMeter(el: HTMLDivElement | null) {
   if (!el) return
   const bar = el.querySelector<HTMLElement>("[role=meter]")!
   const spans = Array.from(bar.children).filter((c) => c.tagName === "SPAN") as HTMLElement[]
-  const [yes, no] = el.querySelectorAll<HTMLElement>("[data-hearing-status]")
+  const lines = el.querySelectorAll<HTMLElement>("[data-hearing-status]")
   let shown = -1
   let heardAt = -Infinity
-  let hearing = false
+  let said = ""
   const paint = (rms: number) => {
     const lit = litBars(rms, SEGMENTS)
     if (lit >= HEARD) heardAt = performance.now()
@@ -221,20 +222,23 @@ function bindMeter(el: HTMLDivElement | null) {
   }
   // The status only changes when it flips, so it is announced once per change.
   const status = () => {
-    const now = performance.now() - heardAt < HEARD_FOR_MS
-    if (now === hearing) return
-    hearing = now
-    yes.hidden = !now
-    no.hidden = now
+    const now = useMicCheck.getState().failed
+      ? "failed"
+      : performance.now() - heardAt < HEARD_FOR_MS
+        ? "hearing"
+        : "quiet"
+    if (now === said) return
+    said = now
+    lines.forEach((line) => (line.hidden = line.dataset.hearingStatus !== now))
   }
   paint(useAudioStore.getState().level.rms)
   status()
-  const unsubscribe = useAudioStore.subscribe((s) => paint(s.level.rms))
   const timer = window.setInterval(status, 500)
-  return () => {
-    unsubscribe()
-    window.clearInterval(timer)
-  }
+  return all([
+    useAudioStore.subscribe((s) => paint(s.level.rms)),
+    useMicCheck.subscribe(status),
+    () => window.clearInterval(timer),
+  ])
 }
 
 /** The input level as 48 segments, with the zone speech should reach. First launch setup uses it too. */
@@ -244,13 +248,29 @@ export function MicMeter() {
       <div className="flex items-center justify-between">
         <span className="text-[13px] font-medium text-text-2">Input level</span>
         <span role="status" className="text-[13px] font-semibold">
-          <span data-hearing-status hidden className="flex items-center gap-1.5 text-action">
+          <span
+            data-hearing-status="hearing"
+            hidden
+            className="flex items-center gap-1.5 text-action"
+          >
             <AudioLinesIcon className="size-4" aria-hidden />
             Hearing you
           </span>
-          <span data-hearing-status className="flex items-center gap-1.5 text-warning">
+          <span
+            data-hearing-status="quiet"
+            hidden
+            className="flex items-center gap-1.5 text-warning"
+          >
             <TriangleAlertIcon className="size-4" aria-hidden />
             Not hearing anything
+          </span>
+          <span
+            data-hearing-status="failed"
+            hidden
+            className="flex items-center gap-1.5 text-warning"
+          >
+            <TriangleAlertIcon className="size-4" aria-hidden />
+            Can't open this mic. Trying again.
           </span>
         </span>
       </div>
@@ -327,46 +347,67 @@ function MicBoost() {
 
 function MicTest() {
   const open = useMicTest((s) => s.open)
+  // A stop failed, so the backend may still be listening and no test can start.
+  const stopError = useTranscriptStore((s) => s.stopError)
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-4">
         <div className="flex flex-col gap-0.5">
           <p className="text-sm font-semibold text-text">Test the mic</p>
-          <p className="text-[13px] text-text-2">
-            Say a sentence out loud. Hark shows the words it heard.
+          <p role="status" className="text-[13px] text-text-2">
+            {stopError === null ? (
+              "Say a sentence out loud. Hark shows the words it heard."
+            ) : (
+              <span className="flex items-start gap-2 font-medium text-warning">
+                <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
+                Listening may still be on. Hark couldn't stop it: {stopError}
+              </span>
+            )}
           </p>
         </div>
-        {open ? (
+        {/* A failed stop's retry comes first, even with a test open over the service. */}
+        {open && stopError === null ? (
           <Button variant="outline" onClick={() => void micTest.stop()}>
             Stop test
           </Button>
         ) : (
-          <Button onClick={() => void micTest.start()}>
-            <MicIcon />
-            Test mic
+          // The same button either way, so focus stays on it once the stop goes through.
+          <Button onClick={() => void (stopError === null ? micTest.start() : micTest.retryStop())}>
+            {stopError === null ? <MicIcon /> : <MicOffIcon />}
+            {stopError === null ? "Test mic" : "Try stopping again"}
           </Button>
         )}
       </div>
-      {open && <HeardWords />}
+      {/* Behind a failed stop nothing more is heard for the test, so its card goes. */}
+      {open && stopError === null && <HeardWords />}
     </div>
   )
 }
 
-/** The words Hark heard since the test began. */
+/**
+ * The words Hark heard since the test began. The words still being heard
+ * change many times a second, so the card itself is not read out. A screen
+ * reader hears each finished phrase once, from a separate region.
+ */
 function HeardWords() {
   const from = useMicTest((s) => s.from)
   const words = useTranscriptStore((s) =>
     [...s.segments.slice(from).map((seg) => seg.text), s.currentPartial].join(" ").trim(),
   )
+  const newest = useTranscriptStore((s) => (s.segments.length > from ? s.segments.at(-1) : null))
   return (
-    <p
-      aria-live="polite"
-      className={cn(
-        "min-h-12 rounded-tile bg-inset px-4 py-3 text-sm",
-        words ? "text-text" : "text-text-3",
-      )}
-    >
-      {words || "Listening. Say a sentence."}
-    </p>
+    <>
+      <p
+        className={cn(
+          "min-h-12 rounded-tile bg-inset px-4 py-3 text-sm",
+          words ? "text-text" : "text-text-3",
+        )}
+      >
+        {words || "Listening. Say a sentence."}
+      </p>
+      <p aria-live="polite" className="sr-only" data-heard-phrase>
+        {newest && <span key={newest.id}>{newest.text}</span>}
+      </p>
+    </>
   )
 }

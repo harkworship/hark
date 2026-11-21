@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { RadioGroup as RadioGroupPrimitive } from "radix-ui"
 import {
   CheckIcon,
@@ -25,7 +25,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { shortcutFor, TEMPLATE_NAME, templateLayout } from "@/desks/model"
+import { altKey, shortcutFor, TEMPLATE_NAME, templateLayout } from "@/desks/model"
+import { holdSaid } from "@/desks/said"
 import { activeDesk, type DeskStart, desks, NAME_MAX, useDesks } from "@/desks/store"
 import { cn } from "@/lib/utils"
 import { DeskKey, DeskThumb } from "./thumb"
@@ -42,12 +43,26 @@ export function DeskButton() {
   const editing = useDesks((s) => s.edit !== null)
   const [dialog, setDialog] = useState<"new" | "manage" | null>(null)
   const key = shortcutFor(all.indexOf(current))
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  // While the menu is open the rest of the window is hidden from screen
+  // readers, so what a desk change says would go unheard. The change runs on
+  // select, and what it says waits until the menu has let go of the window.
+  const said = useRef<(() => void) | null>(null)
+  // The dialogs open from a menu item that is gone by the time they close, so
+  // focus would land on the page, where Enter takes. Put it on the desk button
+  // instead, unless the next dialog already has it.
+  const backToButton = (e: Event) => {
+    e.preventDefault()
+    const at = document.activeElement
+    if (!at || at === document.body) buttonRef.current?.focus()
+  }
 
   return (
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
+            ref={buttonRef}
             variant="secondary"
             className="max-w-48 min-w-0"
             data-desk-button
@@ -58,13 +73,20 @@ export function DeskButton() {
             <ChevronDownIcon className="size-4! text-text-2 transition-transform in-aria-expanded:rotate-180" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent className="w-72 bg-popover p-1.5">
+        <DropdownMenuContent
+          className="w-72 bg-popover p-1.5"
+          onCloseAutoFocus={() => {
+            const speak = said.current
+            said.current = null
+            speak?.()
+          }}
+        >
           <div className="max-h-[min(22rem,50vh)] overflow-y-auto">
             {all.map((desk, i) => (
               <DropdownMenuItem
                 key={desk.id}
                 disabled={editing && desk.id !== current.id}
-                onSelect={() => desks.switchTo(desk.id)}
+                onSelect={() => (said.current = holdSaid(() => desks.switchTo(desk.id)))}
                 className="gap-3 py-1.5"
               >
                 <DeskThumb layout={desk.pieces} />
@@ -79,12 +101,15 @@ export function DeskButton() {
             ))}
           </div>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={desks.toggleEdit} className="gap-3 py-2">
+          <DropdownMenuItem
+            onSelect={() => (said.current = holdSaid(desks.toggleEdit))}
+            className="gap-3 py-2"
+          >
             <span className="grid w-11 place-items-center">
               {editing ? <CheckIcon /> : <GripVerticalIcon />}
             </span>
             <span className="flex-1 font-semibold">{editing ? "Done editing" : "Edit layout"}</span>
-            <DeskKey shortcut="⌥E" />
+            <DeskKey shortcut={altKey("E")} />
           </DropdownMenuItem>
           <DropdownMenuItem
             disabled={editing}
@@ -109,11 +134,16 @@ export function DeskButton() {
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <NewDeskDialog open={dialog === "new"} onOpenChange={(o) => setDialog(o ? "new" : null)} />
+      <NewDeskDialog
+        open={dialog === "new"}
+        onOpenChange={(o) => setDialog(o ? "new" : null)}
+        onCloseAutoFocus={backToButton}
+      />
       <ManageDesksDialog
         open={dialog === "manage"}
         onOpenChange={(o) => setDialog(o ? "manage" : null)}
         onNew={() => setDialog("new")}
+        onCloseAutoFocus={backToButton}
       />
     </>
   )
@@ -123,13 +153,15 @@ export function DeskButton() {
 export function NewDeskDialog({
   open,
   onOpenChange,
+  onCloseAutoFocus,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  onCloseAutoFocus?: (e: Event) => void
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-5 sm:max-w-xl">
+      <DialogContent className="gap-5 sm:max-w-2xl" onCloseAutoFocus={onCloseAutoFocus}>
         {/* Mounted only while open, so each new desk starts with a clean form. */}
         {open && <NewDeskForm onDone={() => onOpenChange(false)} />}
       </DialogContent>
@@ -147,6 +179,7 @@ function NewDeskForm({ onDone }: { onDone: () => void }) {
   const starts: { value: DeskStart; title: string; detail: string }[] = [
     { value: "copy", title: "This desk", detail: `Copy of ${current.name}` },
     { value: "empty", title: "Empty", detail: "No pieces yet" },
+    { value: "main", title: TEMPLATE_NAME.main, detail: "Template" },
     { value: "worship", title: TEMPLATE_NAME.worship, detail: "Template" },
     { value: "sermon", title: TEMPLATE_NAME.sermon, detail: "Template" },
   ]
@@ -185,7 +218,7 @@ function NewDeskForm({ onDone }: { onDone: () => void }) {
         <RadioGroupPrimitive.Root
           value={start}
           onValueChange={(v) => setStart(v as DeskStart)}
-          className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+          className="grid grid-cols-2 gap-2 sm:grid-cols-5"
         >
           {starts.map((s) => (
             <RadioGroupPrimitive.Item

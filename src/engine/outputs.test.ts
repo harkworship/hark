@@ -1,12 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { useOutputStore } from "@/stores/output-store"
-import { startOutputEvents } from "./outputs"
+import { SHOWN_AS_ASKED, useOutputStore } from "@/stores/output-store"
+import { island } from "./island"
+import { APPLY_WAIT_MS, outputs, PENDING_WAIT_MS, startOutputEvents } from "./outputs"
 
-const replies = new Map<string, (open: boolean) => void>()
+const replies = new Map<string, (answer: unknown) => void>()
+const refusals = new Map<string, (error: unknown) => void>()
 const handlers = new Map<string, (e: { payload: unknown }) => void>()
+/** Every command asked for, in order, with its arguments. */
+const asked: { cmd: string; args: unknown }[] = []
 
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string) => new Promise((resolve) => replies.set(cmd, resolve)),
+  invoke: (cmd: string, args?: unknown) => {
+    asked.push({ cmd, args })
+    return new Promise((resolve, reject) => {
+      replies.set(cmd, resolve)
+      refusals.set(cmd, reject)
+    })
+  },
 }))
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -18,19 +28,102 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 const flush = () => new Promise<void>((r) => setTimeout(r, 0))
 
+/** The room window answers the last push, as it does once it puts a cut up. */
+function answer() {
+  const push = asked.filter((a) => a.cmd === "set_live_output").at(-1)!
+  const { cut } = (push.args as { payload: { cut: number } }).payload
+  handlers.get("live-output-applied")!({ payload: cut })
+}
+
 beforeEach(() => {
   replies.clear()
-  useOutputStore.setState({ outputOpen: false, stageOpen: false })
+  asked.length = 0
+  useOutputStore.setState({
+    outputOpen: false,
+    stageOpen: false,
+    retainedOnAir: false,
+    shownAs: { live: SHOWN_AS_ASKED, stage: SHOWN_AS_ASKED },
+  })
 })
 
+const projector = {
+  name: "Epson",
+  position: { x: 1920, y: 0 },
+  size: { width: 1920, height: 1080 },
+}
+const laptop = {
+  name: "Built-in",
+  position: { x: 0, y: 0 },
+  size: { width: 1920, height: 1080 },
+}
+
 describe("output visibility", () => {
+  it("counts the room's frame as kept from before a load each time the events start", async () => {
+    let stop = startOutputEvents()
+    handlers.get("live-output-changed")!({ payload: { backgroundKey: "sent" } })
+    expect(useOutputStore.getState().retainedKept).toBe(false)
+    stop()
+    stop = startOutputEvents()
+    expect(useOutputStore.getState().retainedKept).toBe(true)
+    stop()
+  })
+
   it("follows the backend's answer when nothing changed meanwhile", async () => {
     const stop = startOutputEvents()
     replies.get("live_output_is_open")!(true)
     await flush()
+    // An open screen also says which display it was last shown on.
+    replies.get("live_output_shown_on")!({
+      display: projector,
+      chosen: true,
+      checked: true,
+      on: projector,
+    })
+    await flush()
     stop()
 
     expect(useOutputStore.getState().outputOpen).toBe(true)
+    expect(useOutputStore.getState().shownOn.live).toEqual(projector)
+    expect(useOutputStore.getState().shownAs.live).toEqual({ chosen: true, unconfirmed: false })
+  })
+
+  it("keeps apart where a show sent the window and where it was read back", async () => {
+    const stop = startOutputEvents()
+    replies.get("live_output_is_open")!(true)
+    await flush()
+    // Before this window reloaded, a show sent the window to the projector,
+    // and the read-back found it still on the laptop.
+    replies.get("live_output_shown_on")!({
+      display: projector,
+      chosen: true,
+      checked: true,
+      on: laptop,
+    })
+    await flush()
+    stop()
+
+    expect(useOutputStore.getState().shownOn.live).toEqual(projector)
+    expect(useOutputStore.getState().shownAs.live).toEqual({ chosen: true, unconfirmed: true })
+  })
+
+  it("knows a show that fell back to another display wasn't the choice", async () => {
+    const stop = startOutputEvents()
+    replies.get("live_output_is_open")!(true)
+    await flush()
+    // A show without a read-back says nothing against the display.
+    replies.get("live_output_shown_on")!({
+      display: laptop,
+      chosen: false,
+      checked: false,
+      on: null,
+    })
+    await flush()
+    expect(useOutputStore.getState().shownAs.live).toEqual({ chosen: false, unconfirmed: false })
+    // A closed screen keeps nothing of how it was shown.
+    handlers.get("screen-hidden")!({ payload: "live" })
+    stop()
+
+    expect(useOutputStore.getState().shownAs.live).toEqual({ chosen: true, unconfirmed: false })
   })
 
   it("keeps a hide that lands while an older refresh is out", async () => {
@@ -43,5 +136,333 @@ describe("output visibility", () => {
     stop()
 
     expect(useOutputStore.getState().outputOpen).toBe(false)
+  })
+
+  it("keeps a screen closed when it is hidden on its own while a show waits", async () => {
+    const stop = startOutputEvents()
+    replies.get("live_output_is_open")!(false)
+    await flush()
+    // A pick waits for the read-back. The screen covers the operator's
+    // display, and Esc there hides it before the reply comes.
+    const shown = outputs.show("live", undefined, true)
+    await flush()
+    // A hidden room window gets Program first.
+    replies.get("set_live_output")?.(undefined)
+    await flush()
+    answer()
+    await flush()
+    handlers.get("screen-hidden")!({ payload: "live" })
+    const display = {
+      name: "Built-in",
+      position: { x: 0, y: 0 },
+      size: { width: 1920, height: 1080 },
+    }
+    replies.get("show_live_output")!({
+      chosen: true,
+      display,
+      index: 0,
+      on: display,
+      hidden: false,
+    })
+    expect(await shown).toBeNull()
+    stop()
+
+    expect(useOutputStore.getState().outputOpen).toBe(false)
+  })
+})
+
+describe("showing a hidden room window", () => {
+  it("sends Program before it shows the window", async () => {
+    const shown = outputs.show("live", undefined, true)
+    await flush()
+    expect(asked.map((a) => a.cmd)).toEqual(["set_live_output"])
+    replies.get("set_live_output")!(undefined)
+    await flush()
+    // Even with nothing held, the window may still hold what it had when it
+    // was hidden, so the show waits for its answer.
+    expect(asked.map((a) => a.cmd)).toEqual(["set_live_output"])
+    answer()
+    await flush()
+    expect(asked.map((a) => a.cmd)).toEqual(["set_live_output", "show_live_output"])
+    replies.get("show_live_output")!({ chosen: true, display: laptop, index: 0, on: laptop })
+    await shown
+    // Nothing is sent after the show, so no frame lands once the room sees it.
+    expect(asked.map((a) => a.cmd)).toEqual(["set_live_output", "show_live_output"])
+  })
+
+  it("waits for the window to put up Program when it held a frame", async () => {
+    vi.useFakeTimers()
+    try {
+      // After a reload, the backend still holds a verse that left Program.
+      useOutputStore.setState({ retainedOnAir: true })
+      const shown = outputs.show("live", undefined, true)
+      await vi.advanceTimersByTimeAsync(0)
+      const push = asked.find((a) => a.cmd === "set_live_output")!
+      const cut = (push.args as { payload: { cut: number } }).payload.cut
+      expect(cut).toEqual(expect.any(Number))
+      replies.get("set_live_output")!(undefined)
+      await vi.advanceTimersByTimeAsync(0)
+      // The push landed in the backend, but the window hasn't put it up.
+      expect(asked.some((a) => a.cmd === "show_live_output")).toBe(false)
+      // An answer for another push doesn't count.
+      handlers.get("live-output-applied")!({ payload: cut - 1 })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(asked.some((a) => a.cmd === "show_live_output")).toBe(false)
+      handlers.get("live-output-applied")!({ payload: cut })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(asked.map((a) => a.cmd)).toEqual(["set_live_output", "show_live_output"])
+      replies.get("show_live_output")!({ chosen: true, display: laptop, index: 0, on: laptop })
+      await shown
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("waits for the answer when Show comes before the kept frame after a reload", async () => {
+    vi.useFakeTimers()
+    try {
+      // This window reloaded. The backend hasn't said yet what it kept, so
+      // nothing here knows the room window holds an old verse.
+      const stop = startOutputEvents()
+      replies.get("live_output_is_open")!(false)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(useOutputStore.getState().retainedOnAir).toBe(false)
+      const shown = outputs.show("live")
+      await vi.advanceTimersByTimeAsync(0)
+      const push = asked.find((a) => a.cmd === "set_live_output")!
+      expect((push.args as { payload: { cut?: number } }).payload.cut).toEqual(expect.any(Number))
+      replies.get("set_live_output")!(undefined)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(asked.some((a) => a.cmd === "show_live_output")).toBe(false)
+      answer()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(asked.some((a) => a.cmd === "show_live_output")).toBe(true)
+      replies.get("show_live_output")!({ chosen: true, display: laptop, index: 0, on: null })
+      await shown
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("keeps the window hidden, and says so, when the window never answers", async () => {
+    vi.useFakeTimers()
+    try {
+      useOutputStore.setState({ retainedOnAir: true })
+      const shown = outputs.toggle("live")
+      await vi.advanceTimersByTimeAsync(0)
+      replies.get("set_live_output")!(undefined)
+      await vi.advanceTimersByTimeAsync(APPLY_WAIT_MS)
+      await shown
+      expect(asked.some((a) => a.cmd === "show_live_output")).toBe(false)
+      expect(useOutputStore.getState().outputOpen).toBe(false)
+      const notice = island.get().notice!
+      expect(notice).toMatchObject({ tone: "warn", title: "The room screen stays hidden" })
+
+      // Retry sends Program again and shows the window once it answers.
+      notice.action!.run()
+      await vi.advanceTimersByTimeAsync(0)
+      replies.get("set_live_output")!(undefined)
+      await vi.advanceTimersByTimeAsync(0)
+      answer()
+      await vi.advanceTimersByTimeAsync(0)
+      replies.get("show_live_output")!({ chosen: true, display: laptop, index: 0, on: null })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(useOutputStore.getState().outputOpen).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("keeps the window hidden, and says so, when the push fails", async () => {
+    island.clearNotice(island.get().notice?.id ?? "")
+    const shown = outputs.toggle("live")
+    await flush()
+    refusals.get("set_live_output")!("The backend didn't take the frame.")
+    await shown
+    expect(asked.map((a) => a.cmd)).toEqual(["set_live_output"])
+    expect(useOutputStore.getState().outputOpen).toBe(false)
+    expect(island.get().notice).toMatchObject({ title: "The room screen stays hidden" })
+    expect(island.get().notice?.action?.label).toBe("Retry")
+  })
+})
+
+describe("a push to the room that fails", () => {
+  it("keeps the window hidden even when the room answers that cut", async () => {
+    island.clearNotice(island.get().notice?.id ?? "")
+    void outputs.toggle("live")
+    await flush()
+    // The backend refused the frame, yet an answer for this cut still comes,
+    // as when the room window put up a frame a refused push left behind.
+    refusals.get("set_live_output")!("The backend didn't take the frame.")
+    answer()
+    await flush()
+    expect(asked.some((a) => a.cmd === "show_live_output")).toBe(false)
+    expect(useOutputStore.getState().outputOpen).toBe(false)
+    expect(island.get().notice).toMatchObject({ title: "The room screen stays hidden" })
+  })
+
+  it("says the room stays hidden at once, without waiting for an answer", async () => {
+    vi.useFakeTimers()
+    try {
+      island.clearNotice(island.get().notice?.id ?? "")
+      void outputs.toggle("live")
+      await vi.advanceTimersByTimeAsync(0)
+      refusals.get("set_live_output")!("The backend didn't take the frame.")
+      await vi.advanceTimersByTimeAsync(0)
+      // No time passed, so this is not the answer wait running out.
+      expect(island.get().notice).toMatchObject({ title: "The room screen stays hidden" })
+      expect(asked.some((a) => a.cmd === "show_live_output")).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("leaves the room up when Retry is pressed after it was shown another way", async () => {
+    island.clearNotice(island.get().notice?.id ?? "")
+    const first = outputs.toggle("live")
+    await flush()
+    refusals.get("set_live_output")!("The backend didn't take the frame.")
+    await first
+    const notice = island.get().notice!
+    expect(notice).toMatchObject({ title: "The room screen stays hidden" })
+
+    // The operator presses Show again, and this time the room shows.
+    const second = outputs.toggle("live")
+    await flush()
+    replies.get("set_live_output")!(undefined)
+    await flush()
+    answer()
+    await flush()
+    replies.get("show_live_output")!({ chosen: true, display: laptop, index: 0, on: laptop })
+    await second
+    expect(useOutputStore.getState().outputOpen).toBe(true)
+
+    // The old notice's Retry is still there. It must not hide the room.
+    asked.length = 0
+    notice.action!.run()
+    await flush()
+    expect(asked.map((a) => a.cmd)).toEqual([])
+    expect(useOutputStore.getState().outputOpen).toBe(true)
+  })
+})
+
+describe("a read-back that stays pending", () => {
+  it("stops asking after the last ask and keeps what the backend said", async () => {
+    vi.useFakeTimers()
+    try {
+      const stop = startOutputEvents()
+      const pending = { display: projector, chosen: true, checked: true, pending: true, on: null }
+      let asks = 0
+      // The backend keeps saying the read-back is still running.
+      for (;;) {
+        replies.get("live_output_is_open")!(true)
+        await vi.advanceTimersByTimeAsync(0)
+        replies.get("live_output_shown_on")!(pending)
+        await vi.advanceTimersByTimeAsync(0)
+        asks++
+        const before = asked.length
+        await vi.advanceTimersByTimeAsync(PENDING_WAIT_MS)
+        if (asked.length === before || asks > 25) break
+      }
+      expect(asks).toBe(20)
+      // Nothing more is asked, however long it waits.
+      const before = asked.length
+      await vi.advanceTimersByTimeAsync(PENDING_WAIT_MS * 40)
+      expect(asked.length).toBe(before)
+      expect(useOutputStore.getState().outputOpen).toBe(true)
+      expect(useOutputStore.getState().shownOn.live).toEqual(projector)
+      expect(useOutputStore.getState().shownAs.live).toEqual({ chosen: true, unconfirmed: true })
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe("pressing Show again while a show is out", () => {
+  it("starts no second show, and a later press works again", async () => {
+    const first = outputs.toggle("live")
+    const second = outputs.toggle("live")
+    await flush()
+    replies.get("set_live_output")!(undefined)
+    await flush()
+    answer()
+    await flush()
+    expect(asked.map((a) => a.cmd)).toEqual(["set_live_output", "show_live_output"])
+    replies.get("show_live_output")!({ chosen: true, display: laptop, index: 0, on: laptop })
+    await Promise.all([first, second])
+    expect(asked.map((a) => a.cmd)).toEqual(["set_live_output", "show_live_output"])
+    expect(useOutputStore.getState().outputOpen).toBe(true)
+
+    // Once it ends, a press after the screen was hidden shows it again.
+    useOutputStore.setState({ outputOpen: false })
+    void outputs.toggle("live")
+    await flush()
+    expect(asked.map((a) => a.cmd)).toEqual([
+      "set_live_output",
+      "show_live_output",
+      "set_live_output",
+    ])
+  })
+
+  it("does not mark a screen open when it was hidden while Show was running", async () => {
+    const stop = startOutputEvents()
+    replies.get("stage_display_is_open")!(false)
+    await flush()
+
+    const showing = outputs.show("stage")
+    // The window manager hides the stage window after it appears, before
+    // the Show reply lands.
+    handlers.get("screen-hidden")!({ payload: "stage" })
+    replies.get("show_stage_display")!(true)
+    await showing
+    // The hide event already closed it. The show reply then asks nothing.
+    await flush()
+    stop()
+
+    expect(useOutputStore.getState().stageOpen).toBe(false)
+  })
+
+  it("asks the backend where a screen is when an older show's reply lands after a newer one", async () => {
+    const stop = startOutputEvents()
+    replies.get("stage_display_is_open")!(false)
+    await flush()
+
+    const toProjector = outputs.show("stage", projector)
+    const older = replies.get("show_stage_display")!
+    const toLaptop = outputs.show("stage", laptop)
+    replies.get("show_stage_display")!({ display: laptop, chosen: true })
+    await toLaptop
+    older({ display: projector, chosen: true })
+    await toProjector
+    expect(useOutputStore.getState().shownOn.stage).toEqual(laptop)
+    // The backend handled the laptop show last.
+    replies.get("stage_display_is_open")!(true)
+    await flush()
+    replies.get("stage_display_shown_on")!({
+      display: laptop,
+      chosen: true,
+      checked: false,
+      on: null,
+    })
+    await flush()
+    stop()
+
+    expect(useOutputStore.getState().stageOpen).toBe(true)
+    expect(useOutputStore.getState().shownOn.stage).toEqual(laptop)
+  })
+
+  it("marks a screen open when nothing hid it while Show ran", async () => {
+    const stop = startOutputEvents()
+    replies.get("stage_display_is_open")!(false)
+    await flush()
+
+    const showing = outputs.show("stage")
+    replies.get("show_stage_display")!(true)
+    await showing
+    stop()
+
+    expect(useOutputStore.getState().stageOpen).toBe(true)
   })
 })

@@ -49,6 +49,7 @@ import {
   act,
   currentElements,
   editText,
+  focusLost,
   runCanvasCommand,
   scaleText,
   select,
@@ -197,6 +198,15 @@ export function SlidesCanvas() {
   const sizerH = Math.max(size.h, pageH + PAD * 2)
 
   const pageRef = useRef<HTMLDivElement>(null)
+  // The page appears once the stage is measured: as the studio opens, with
+  // focus still on the button behind it that opened it, or after the grid or
+  // a panel that held focus has gone. Focus that is lost or outside the
+  // studio comes here.
+  const attachPage = useCallback((node: HTMLDivElement | null) => {
+    pageRef.current = node
+    const outside = !document.activeElement?.closest("[data-studio-root]")
+    if (node && (outside || focusLost())) node.focus({ preventScroll: true })
+  }, [])
   const nodes = useRef(new Map<string, HTMLDivElement>())
   const frameRef = useRef<HTMLDivElement>(null)
   const guideRef = useRef<HTMLDivElement>(null)
@@ -556,7 +566,7 @@ export function SlidesCanvas() {
         return
       }
     }
-    if (runCanvasCommand(cmd)) {
+    if (runCanvasCommand(cmd, e.repeat)) {
       e.preventDefault()
       e.stopPropagation()
     }
@@ -585,7 +595,7 @@ export function SlidesCanvas() {
         <div className="relative" style={{ width: sizerW, height: sizerH }}>
           {k > 0 && (
             <div
-              ref={pageRef}
+              ref={attachPage}
               data-studio-canvas
               tabIndex={0}
               role="application"

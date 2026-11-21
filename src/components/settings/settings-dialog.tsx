@@ -19,7 +19,11 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { useSettingsDialogStore, type SettingsSection } from "@/lib/settings-dialog"
+import {
+  restoreSettingsFocus,
+  useSettingsDialogStore,
+  type SettingsSection,
+} from "@/lib/settings-dialog"
 import { anyRejected, serviceKeys, useServiceKeys, type KeyService } from "@/lib/service-keys"
 import { cn } from "@/lib/utils"
 import { BibleSection } from "./bible-section"
@@ -64,6 +68,11 @@ export function SettingsDialog() {
     >
       <DialogContent
         showCloseButton={false}
+        // The notices row sits under the footer. The body gives up the height.
+        noticesClassName="m-2"
+        onCloseAutoFocus={(e) => {
+          if (restoreSettingsFocus()) e.preventDefault()
+        }}
         onEscapeKeyDown={(e) => {
           // Radix sees Esc before the key field does. In a key being edited,
           // Esc drops the edit and leaves Settings open.
@@ -73,7 +82,7 @@ export function SettingsDialog() {
           e.preventDefault()
           serviceKeys.cancel(service as KeyService)
         }}
-        className="grid h-[min(680px,calc(100vh-2rem))] w-[960px] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden bg-ink p-0 sm:max-w-[min(960px,calc(100%-2rem))]"
+        className="grid h-[min(680px,calc(100vh-2rem))] w-[960px] grid-rows-[auto_minmax(0,1fr)_auto_auto] gap-0 overflow-hidden bg-ink p-0 sm:max-w-[min(960px,calc(100%-2rem))]"
       >
         <header className="flex h-16 items-center justify-between border-b border-hairline pr-3 pl-6">
           <DialogTitle className="font-display text-2xl font-semibold text-text">

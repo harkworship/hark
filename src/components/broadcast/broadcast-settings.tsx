@@ -1,12 +1,16 @@
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, type ReactNode } from "react"
 import { outputs } from "@/engine"
+import { island, useIsland } from "@/engine/island"
+import { displayKey, matchDisplay, pickScreen } from "@/engine/screen-watch"
 import { availableMonitors, type Monitor } from "@tauri-apps/api/window"
 import {
+  DIALOG_BODY,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog"
 import {
   Select,
@@ -17,6 +21,7 @@ import {
 } from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import type { Display, Screen } from "@/lib/screens"
 import { cn } from "@/lib/utils"
 import { useBroadcastStore } from "@/stores"
 import { useOutputStore } from "@/stores/output-store"
@@ -39,14 +44,18 @@ import type { ScreensTab } from "@/stores/ui-store"
 /**
  * Live output settings. Pick themes and a target monitor, then open the
  * fullscreen `live-output` window, which the Rust backend drives.
+ * `children` is the button that opens it. Focus goes back to it on close.
  */
 export function BroadcastSettings({
   open,
   onOpenChange,
+  children,
   tab = "themes",
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** The button that opens it. Focus goes back to it on close. */
+  children?: ReactNode
   /** The tab it opens on. The content unmounts while closed, so each open reads it. */
   tab?: ScreensTab
 }) {
@@ -59,10 +68,15 @@ export function BroadcastSettings({
   const [refreshing, setRefreshing] = useState(false)
   // The Program panel shares this, so both agree on the monitor and open state.
   const monitorIndex = useOutputStore((s) => s.monitorIndex)
-  const setMonitorIndex = useOutputStore((s) => s.setMonitorIndex)
   const outputOpen = useOutputStore((s) => s.outputOpen)
   const stageMonitorIndex = useOutputStore((s) => s.stageMonitorIndex)
-  const setStageMonitorIndex = useOutputStore((s) => s.setStageMonitorIndex)
+  const monitor = useOutputStore((s) => s.monitor)
+  const stageMonitor = useOutputStore((s) => s.stageMonitor)
+  // A lost display shows as not found, not as the display that took its
+  // place in the list, so picking any display moves the screen there.
+  const lost = useIsland((s) => s.screenLost)
+  const liveLost = lost?.screens.find((l) => l.screen === "live")?.name ?? null
+  const stageLost = lost?.screens.find((l) => l.screen === "stage")?.name ?? null
   const stageOpen = useOutputStore((s) => s.stageOpen)
   const stageMessage = useStageStore((s) => s.message)
 
@@ -83,13 +97,70 @@ export function BroadcastSettings({
     outputs.refresh()
   }, [open, fetchMonitors])
 
+  /**
+   * The picker's value: the chosen display's key in the list, or none while it
+   * is lost or not in the list. A display with a name of its own that moved
+   * or changed size is still found, as Show finds it. Settings saved before
+   * the display was kept have only an index, so that is read against the list.
+   */
+  const keyAt = (display: Display | null, index: number, lostName: string | null) => {
+    const m = monitors[display ? matchDisplay(monitors, display) : index]
+    return !lostName && m ? displayKey(m) : ""
+  }
+  /** The name to show as not found: the island's lost one, or a choice that left. */
+  const missing = (display: Display | null, lostName: string | null) =>
+    lostName ??
+    (display && monitors.length > 0 && matchDisplay(monitors, display) === -1
+      ? (display.name ?? "Chosen display")
+      : null)
+  const liveMissing = missing(monitor, liveLost)
+  const stageMissing = missing(stageMonitor, stageLost)
+
+  // The watch keeps a moved display's new place, and the list it was found in
+  // is newer than this one. A lost display that comes back is in the watch's
+  // list but not in this one. Read the list again so both agree.
+  const followChoice = useCallback(
+    (el: HTMLElement | null) => {
+      if (!el) return
+      const offChoice = useOutputStore.subscribe((s, prev) => {
+        if (
+          s.monitorIndex !== prev.monitorIndex ||
+          s.monitor !== prev.monitor ||
+          s.stageMonitorIndex !== prev.stageMonitorIndex ||
+          s.stageMonitor !== prev.stageMonitor
+        ) {
+          void fetchMonitors()
+        }
+      })
+      let lostBefore = island.get().screenLost?.screens
+      const offLost = island.subscribe(() => {
+        const now = island.get().screenLost?.screens
+        if (now === lostBefore) return
+        lostBefore = now
+        void fetchMonitors()
+      })
+      return () => {
+        offChoice()
+        offLost()
+      }
+    },
+    [fetchMonitors],
+  )
+
+  // The pick is by display, not by place in the list, which can change while
+  // the menu is open. The list is fetched again after every pick, so the
+  // chosen index is read against the list it came from.
+  const pick = (screen: Screen, key: string) =>
+    void pickScreen(screen, key).finally(() => void fetchMonitors())
+
   const toggleOutput = () => void outputs.toggle("live")
   const toggleStage = () => void outputs.toggle("stage")
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
+      {children && <DialogTrigger asChild>{children}</DialogTrigger>}
       <DialogContent
-        className="max-h-[85vh] gap-4 overflow-y-auto sm:max-w-[440px]"
+        className="flex max-h-[85vh] flex-col gap-4 overflow-hidden sm:max-w-[440px]"
         showCloseButton={true}
       >
         <DialogHeader>
@@ -97,7 +168,7 @@ export function BroadcastSettings({
           <DialogDescription>Send the live verse to a fullscreen display.</DialogDescription>
         </DialogHeader>
 
-        <Tabs defaultValue={tab} className="w-full">
+        <Tabs defaultValue={tab} className={DIALOG_BODY}>
           <TabsList className="grid w-full grid-cols-4">
             <TabsTrigger value="themes" className="gap-1 text-xs">
               <PaletteIcon className="size-3.5" /> Themes
@@ -174,7 +245,7 @@ export function BroadcastSettings({
             </div>
           </TabsContent>
 
-          <TabsContent value="output" className="mt-4 space-y-4">
+          <TabsContent value="output" className="mt-4 space-y-4" ref={followChoice}>
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <label className="text-xs text-muted-foreground">Target Monitor</label>
@@ -190,18 +261,24 @@ export function BroadcastSettings({
                 </Button>
               </div>
               <Select
-                value={String(monitorIndex)}
-                onValueChange={(v) => setMonitorIndex(Number(v))}
+                value={keyAt(monitor, monitorIndex, liveLost)}
+                onValueChange={(key) => pick("live", key)}
                 disabled={monitors.length === 0}
               >
                 <SelectTrigger className="w-full" disabled={monitors.length === 0}>
                   <SelectValue
-                    placeholder={monitors.length === 0 ? "No monitors detected" : "Select monitor"}
+                    placeholder={
+                      monitors.length === 0
+                        ? "No monitors detected"
+                        : liveMissing
+                          ? `${liveMissing} not found`
+                          : "Select monitor"
+                    }
                   />
                 </SelectTrigger>
                 <SelectContent>
                   {monitors.map((m, i) => (
-                    <SelectItem key={i} value={String(i)}>
+                    <SelectItem key={i} value={displayKey(m)}>
                       {m.name ?? `Display ${i + 1}`} ({m.size.width}&times;
                       {m.size.height})
                     </SelectItem>
@@ -241,20 +318,24 @@ export function BroadcastSettings({
               <div className="space-y-1.5">
                 <label className="text-xs text-muted-foreground">Stage monitor</label>
                 <Select
-                  value={String(stageMonitorIndex)}
-                  onValueChange={(v) => setStageMonitorIndex(Number(v))}
+                  value={keyAt(stageMonitor, stageMonitorIndex, stageLost)}
+                  onValueChange={(key) => pick("stage", key)}
                   disabled={monitors.length === 0}
                 >
                   <SelectTrigger className="w-full" disabled={monitors.length === 0}>
                     <SelectValue
                       placeholder={
-                        monitors.length === 0 ? "No monitors detected" : "Select monitor"
+                        monitors.length === 0
+                          ? "No monitors detected"
+                          : stageMissing
+                            ? `${stageMissing} not found`
+                            : "Select monitor"
                       }
                     />
                   </SelectTrigger>
                   <SelectContent>
                     {monitors.map((m, i) => (
-                      <SelectItem key={i} value={String(i)}>
+                      <SelectItem key={i} value={displayKey(m)}>
                         {m.name ?? `Display ${i + 1}`} ({m.size.width}&times;
                         {m.size.height})
                       </SelectItem>

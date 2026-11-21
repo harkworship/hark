@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState, type RefObject } from "react"
 import {
   CheckIcon,
   EllipsisIcon,
@@ -27,21 +27,39 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { missingPieces, PIECE_NAME } from "@/desks/model"
-import { refocusAfterEdit } from "@/desks/focus"
+import { changeEdit } from "@/desks/focus"
+import { holdSaid } from "@/desks/said"
 import { desks, useDesks } from "@/desks/store"
 import { useIsland } from "@/engine/island"
+import { isKeyboardHome } from "@/engine/keymap"
 import { toggleMode, useMode } from "@/lib/mode"
 import { openSettings } from "@/lib/settings-dialog"
-import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { cn } from "@/lib/utils"
+import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useUiStore } from "@/stores/ui-store"
 import markUrl from "@/assets/brand/hark-mark.svg"
 import { Island } from "./island"
 
-const today = new Date().toLocaleDateString([], {
-  weekday: "short",
-  month: "short",
-  day: "numeric",
-})
+function today(): string {
+  return new Date().toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })
+}
+
+/**
+ * Writes today's date into its node and checks it once a minute, so a window
+ * left open overnight shows the right day. It only touches the node when the
+ * day changes.
+ */
+function bindDate(el: HTMLElement | null) {
+  if (!el) return
+  const paint = () => {
+    const date = today()
+    if (el.textContent !== date) el.textContent = date
+  }
+  paint()
+  const timer = setInterval(paint, 60_000)
+  return () => clearInterval(timer)
+}
 
 /**
  * The top of the main window: the mark and the desk button, the island in the
@@ -50,9 +68,18 @@ const today = new Date().toLocaleDateString([], {
  * being edited the right side holds Blank screen, Add piece and Done.
  */
 export function TopBar() {
-  const screens = useUiStore((s) => s.screens)
   const [countdownOpen, setCountdownOpen] = useState(false)
   const editing = useDesks((s) => s.edit !== null)
+  const more = useRef<HTMLButtonElement>(null)
+  // The countdown and the designer open from a More menu item, which is gone
+  // by the time they close, so Radix would drop focus to the page and Enter
+  // would take Preview. Focus goes back to More when More had the keys. Opened
+  // with the mouse, focus stays on the page, where Space takes, since More
+  // would keep Space and Enter for its menu.
+  const backToMore = (e: Event) => {
+    e.preventDefault()
+    if (more.current && isKeyboardHome(more.current)) more.current.focus()
+  }
 
   return (
     <header
@@ -63,7 +90,7 @@ export function TopBar() {
         <img src={markUrl} alt="" className="size-8 shrink-0" draggable={false} />
         <div className="min-w-0 leading-tight">
           <p className="font-display text-xl font-semibold text-on-canvas">Hark</p>
-          <p className="truncate text-xs font-medium text-on-canvas-muted">{today}</p>
+          <p ref={bindDate} className="truncate text-xs font-medium text-on-canvas-muted" />
         </div>
         <DeskButton />
       </div>
@@ -75,12 +102,14 @@ export function TopBar() {
           <>
             <BlankButton />
             <AddPiece />
+            {/* Done and Screens sit in the same place. Their keys keep React
+                from turning one into the other, so focus on Done never lands
+                on Screens. */}
             <Button
-              onClick={() => {
-                desks.finishEdit()
-                refocusAfterEdit()
-              }}
+              key="done"
+              onClick={() => changeEdit(desks.finishEdit)}
               aria-keyshortcuts="Alt+E"
+              data-focus-home
             >
               <CheckIcon />
               Done
@@ -88,15 +117,18 @@ export function TopBar() {
           </>
         ) : (
           <>
-            <MoreMenu onCountdown={() => setCountdownOpen(true)} />
+            <MoreMenu trigger={more} onCountdown={() => setCountdownOpen(true)} />
             <BlankButton />
             <ScreensButton />
             <Button
               variant="secondary"
               size="icon"
+              className={ON_CANVAS}
               aria-label="Settings"
               title="Settings"
               data-tour="settings"
+              data-focus-home
+              data-settings-gear
               onClick={() => openSettings()}
             >
               <SettingsIcon />
@@ -105,64 +137,83 @@ export function TopBar() {
         )}
       </div>
 
-      <BroadcastSettings
-        open={screens !== null}
-        tab={screens ?? undefined}
-        onOpenChange={(open) => {
-          if (!open) useUiStore.getState().closeScreens()
-        }}
-      />
       <SettingsDialog />
-      <CountdownDialog open={countdownOpen} onOpenChange={setCountdownOpen} />
-      <ThemeDesigner />
+      <CountdownDialog
+        open={countdownOpen}
+        onOpenChange={setCountdownOpen}
+        onCloseAutoFocus={backToMore}
+      />
+      <ThemeDesigner onCloseAutoFocus={backToMore} />
     </header>
   )
 }
 
 /**
- * A button label that gives way to the icon when the window is too narrow for
- * the island and both sides. Screen readers still get it.
+ * These buttons sit on the canvas, so their edge is drawn to stand out from
+ * it: the usual control edge is under 3:1 on the Booth canvas.
  */
-const NARROW_CIRCLE = "max-[1439px]:size-10 max-[1439px]:p-0"
+const ON_CANVAS = "border-canvas-edge"
+
+/**
+ * A button label that gives way to the icon when the window is too narrow for
+ * the island and both sides. The labelled buttons need about 350 px, which
+ * the island's 720 px slot leaves only from 1536 px up. Screen readers still
+ * get the label.
+ */
+const NARROW_CIRCLE = "max-[1535px]:size-10 max-[1535px]:p-0"
 
 function Label({ children }: { children: string }) {
-  return <span className="max-[1439px]:sr-only">{children}</span>
+  return <span className="max-[1535px]:sr-only">{children}</span>
 }
 
-/** Opens the Screens dialog. A lost screen marks it amber and opens the Output tab. */
+/**
+ * Opens the Screens dialog, and focus goes back to it on close. A lost screen
+ * marks it amber and opens the Output tab.
+ */
 function ScreensButton() {
+  const screens = useUiStore((s) => s.screens)
   const lost = useIsland((s) => s.screenLost !== null)
   return (
-    <Button
-      variant="secondary"
-      className={NARROW_CIRCLE}
-      title={lost ? "Screens: a screen is disconnected" : "Screens"}
-      data-tour="screens"
-      onClick={() => useUiStore.getState().openScreens(lost ? "output" : undefined)}
+    <BroadcastSettings
+      key="screens"
+      open={screens !== null}
+      tab={screens ?? undefined}
+      onOpenChange={(open) =>
+        open
+          ? useUiStore.getState().openScreens(lost ? "output" : undefined)
+          : useUiStore.getState().closeScreens()
+      }
     >
-      {lost ? <TriangleAlertIcon className="text-warning" /> : <TvIcon />}
-      <Label>Screens</Label>
-      {lost && <span className="sr-only">, a screen is disconnected</span>}
-    </Button>
+      <Button
+        variant="secondary"
+        className={cn(ON_CANVAS, NARROW_CIRCLE)}
+        title={lost ? "Screens: a screen is disconnected" : "Screens"}
+        data-tour="screens"
+      >
+        {lost ? <TriangleAlertIcon className="text-warning" /> : <TvIcon />}
+        <Label>Screens</Label>
+        {lost && <span className="sr-only">, a screen is disconnected</span>}
+      </Button>
+    </BroadcastSettings>
   )
 }
 
 /** Blank every screen, or bring back what was on them (the B key does the same). */
 function BlankButton() {
   const onAir = useBroadcastStore(isOnAir)
-  const held = useBroadcastStore(
-    (s) => s.preBlackProgram !== null || s.preBlackMedia !== null || s.preBlackSlide !== null,
-  )
+  const held = useBroadcastStore(isHeld)
   const blank = !onAir && held
+  // The room screen kept a frame across a reload of this window. Blank clears it.
+  const retained = useOutputStore(roomShowsRetained)
 
   return (
     <Button
       variant="secondary"
-      className={NARROW_CIRCLE}
+      className={cn(ON_CANVAS, NARROW_CIRCLE)}
       aria-pressed={blank}
       aria-keyshortcuts="B"
       title={blank ? "Bring the screens back (B)" : "Blank every screen (B)"}
-      disabled={!onAir && !held}
+      disabled={!onAir && !held && !retained}
       onClick={() => useBroadcastStore.getState().toggleBlack()}
     >
       {blank ? <MonitorIcon /> : <MonitorOffIcon />}
@@ -175,21 +226,36 @@ function BlankButton() {
 function AddPiece() {
   const draft = useDesks((s) => s.edit?.draft)
   const ids = draft ? missingPieces(draft) : []
+  // While the menu is open the rest of the window is hidden from screen
+  // readers, so "added" would go unheard. The piece goes in on select, and
+  // what it says waits until the menu has let go of the window.
+  const said = useRef<(() => void) | null>(null)
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="secondary" className={NARROW_CIRCLE} title="Add piece">
+        <Button variant="secondary" className={NARROW_CIRCLE} title="Add piece" data-add-piece>
           <PlusIcon />
           <Label>Add piece</Label>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56 bg-popover">
+      <DropdownMenuContent
+        align="end"
+        className="w-56 bg-popover"
+        onCloseAutoFocus={() => {
+          const speak = said.current
+          said.current = null
+          speak?.()
+        }}
+      >
         {ids.length === 0 ? (
           <DropdownMenuItem disabled>Every piece is on this desk</DropdownMenuItem>
         ) : (
           ids.map((id) => (
-            <DropdownMenuItem key={id} onSelect={() => desks.add(id)}>
+            <DropdownMenuItem
+              key={id}
+              onSelect={() => (said.current = holdSaid(() => desks.add(id)))}
+            >
               {PIECE_NAME[id]}
             </DropdownMenuItem>
           ))
@@ -200,14 +266,24 @@ function AddPiece() {
 }
 
 /** Things used once a service: the countdown, the theme designer and the mode. */
-function MoreMenu({ onCountdown }: { onCountdown: () => void }) {
+function MoreMenu({
+  trigger,
+  onCountdown,
+}: {
+  trigger: RefObject<HTMLButtonElement | null>
+  onCountdown: () => void
+}) {
   const mode = useMode()
-  const counting = useBroadcastStore((s) => s.programCountdown !== null)
+  // A countdown held behind Blank screen counts too, so it can be stopped without going back on air.
+  const counting = useBroadcastStore(
+    (s) => s.programCountdown !== null || s.preBlackCountdown !== null,
+  )
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
+          ref={trigger}
           variant="ghost"
           size="icon"
           aria-label="More"
@@ -216,7 +292,16 @@ function MoreMenu({ onCountdown }: { onCountdown: () => void }) {
           <EllipsisIcon />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
+      <DropdownMenuContent
+        align="end"
+        className="w-56"
+        // Radix puts focus back on More when the menu closes. After a pick with
+        // the mouse More would then keep Space and Enter for its menu, so focus
+        // stays on the page instead, where Space takes.
+        onCloseAutoFocus={(e) => {
+          if (!trigger.current || !isKeyboardHome(trigger.current)) e.preventDefault()
+        }}
+      >
         <DropdownMenuItem
           onSelect={() => (counting ? useBroadcastStore.getState().stopCountdown() : onCountdown())}
         >

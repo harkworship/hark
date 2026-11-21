@@ -1,0 +1,454 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+
+const { handlers, emitted } = vi.hoisted(() => ({
+  handlers: new Map<string, (e: { payload: unknown }) => void>(),
+  /** Each answer the window sent, with the images up when it sent it. */
+  emitted: [] as { event: string; payload: unknown; images: string[] }[],
+}))
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn((event: string, handler: (e: { payload: unknown }) => void) => {
+    handlers.set(event, handler)
+    return Promise.resolve(() => handlers.delete(event))
+  }),
+  emit: vi.fn((event: string, payload: unknown) => {
+    emitted.push({ event, payload, images: images() })
+    return Promise.resolve()
+  }),
+}))
+
+import { MotionGlobalConfig } from "motion"
+import { BUILTIN_THEMES } from "@/lib/builtin-themes"
+import type { MediaItem } from "@/types/media"
+import type { Slide } from "@/types"
+import { emit } from "@tauri-apps/api/event"
+import { MEDIA_ENDED, MEDIA_STARTED } from "@/lib/screens"
+import { LiveOutputView } from "./live-output-view"
+
+const images = () => [...document.querySelectorAll("img")].map((i) => i.getAttribute("src")!)
+
+const image = (name: string): MediaItem => ({
+  id: name,
+  kind: "image",
+  src: `${name}.png`,
+  path: `/media/${name}.png`,
+  name,
+  fit: "cover",
+  loop: false,
+  mute: true,
+})
+
+/** A transition that keeps the old frame up while the new one comes in. */
+const crossfade = { type: "crossfade", durationMs: 500, easing: "linear", direction: "up" }
+
+const push = (payload: Record<string, unknown>) =>
+  act(() =>
+    handlers.get("live-output-changed")!({
+      payload: { theme: BUILTIN_THEMES[0], verse: null, transition: crossfade, ...payload },
+    }),
+  )
+
+/**
+ * Put a frame up with nothing going out, as one on air for a while is. A cut
+ * does that here, since transitions don't finish in jsdom.
+ */
+const settle = (payload: Record<string, unknown>) => {
+  push({ ...payload, cut: 0 })
+  emitted.length = 0
+}
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean
+}
+
+let host: HTMLDivElement
+let root: Root
+
+beforeAll(() => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  // Slides lay out at the room window's size.
+  globalThis.ResizeObserver ??= class {
+    report: ResizeObserverCallback
+    constructor(report: ResizeObserverCallback) {
+      this.report = report
+    }
+    observe() {
+      const contentRect = { width: 1920, height: 1080 } as DOMRectReadOnly
+      this.report([{ contentRect } as ResizeObserverEntry], this as unknown as ResizeObserver)
+    }
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver
+})
+
+beforeEach(async () => {
+  emitted.length = 0
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null)
+  host = document.body.appendChild(document.createElement("div"))
+  root = createRoot(host)
+  await act(async () => root.render(<LiveOutputView />))
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  vi.restoreAllMocks()
+})
+
+describe("the room window", () => {
+  it("drops the old frame at once for a cut, then answers", () => {
+    push({ media: image("old"), backgroundKey: "old" })
+    expect(images()).toEqual(["old.png"])
+
+    push({ media: image("new"), backgroundKey: "new", cut: 7 })
+    // The answer goes out only once the old frame is gone, so the control
+    // window can show this window without the old frame in the room.
+    expect(emitted).toEqual([{ event: "live-output-applied", payload: 7, images: ["new.png"] }])
+    expect(images()).toEqual(["new.png"])
+  })
+
+  it("puts up an empty Program as black for a cut", () => {
+    push({ media: image("old"), backgroundKey: "old" })
+    push({ media: null, backgroundKey: undefined, cut: 8 })
+    expect(emitted).toEqual([{ event: "live-output-applied", payload: 8, images: [] }])
+  })
+
+  it("crossfades a push without a cut, and answers nothing", () => {
+    push({ media: image("old"), backgroundKey: "old" })
+    push({ media: image("new"), backgroundKey: "new" })
+    expect(emitted).toEqual([])
+    // The old frame is still going out.
+    expect(images()).toContain("old.png")
+  })
+})
+
+describe("a cut to the frame a push without a cut just brought", () => {
+  const fade = { ...crossfade, type: "fade" }
+
+  it("drops the crossfade's old frame before it answers", () => {
+    push({ media: image("old"), backgroundKey: "old" })
+    // The room is hidden. A Take crossfades, and the old frame is still going out.
+    push({ media: image("new"), backgroundKey: "new" })
+    expect(images()).toEqual(["old.png", "new.png"])
+
+    // Show sends the same frame as a cut.
+    push({ media: image("new"), backgroundKey: "new", cut: 13 })
+    expect(emitted).toEqual([{ event: "live-output-applied", payload: 13, images: ["new.png"] }])
+    expect(images()).toEqual(["new.png"])
+  })
+
+  it("puts up the new frame before it answers when a fade still waits on the old one", () => {
+    settle({ media: image("old"), backgroundKey: "old", transition: fade })
+    push({ media: image("new"), backgroundKey: "new", transition: fade })
+    // A fade lets the old frame out before the new one comes in.
+    expect(images()).toEqual(["old.png"])
+
+    push({ media: image("new"), backgroundKey: "new", transition: fade, cut: 14 })
+    expect(emitted).toEqual([{ event: "live-output-applied", payload: 14, images: ["new.png"] }])
+    expect(images()).toEqual(["new.png"])
+  })
+
+  it("drops an old foreground still going out over the same background", () => {
+    const verse = (text: string) => ({ reference: text, segments: [{ verse: 1, text }] })
+    settle({ verse: verse("old"), backgroundKey: "bg", foregroundKey: "old" })
+    push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new" })
+    expect(document.querySelectorAll("canvas")).toHaveLength(4)
+
+    push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new", cut: 15 })
+    // The NDI canvas, the background and the new foreground.
+    expect(document.querySelectorAll("canvas")).toHaveLength(3)
+    expect(emitted).toEqual([{ event: "live-output-applied", payload: 15, images: [] }])
+  })
+
+  const verse = (text: string) => ({ reference: text, segments: [{ verse: 1, text }] })
+  const canvases = () => [...document.querySelectorAll("canvas")]
+
+  it("still drops an old foreground after the new one is pushed again", () => {
+    settle({ verse: verse("old"), backgroundKey: "bg", foregroundKey: "old" })
+    push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new" })
+    // The same frame again, say for a theme tweak. The old one is still going out.
+    push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new" })
+    push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new", cut: 17 })
+    expect(canvases()).toHaveLength(3)
+  })
+
+  it("keeps the frame for a cut after the frame up is pushed again", () => {
+    settle({ verse: verse("one"), backgroundKey: "bg", foregroundKey: "one" })
+    const [, back, front] = canvases()
+    push({ verse: verse("one"), backgroundKey: "bg", foregroundKey: "one" })
+    push({ verse: verse("one"), backgroundKey: "bg", foregroundKey: "one", cut: 18 })
+    const [, backNow, frontNow] = canvases()
+    expect(backNow).toBe(back)
+    expect(frontNow).toBe(front)
+  })
+
+  it("keeps the background for a cut once the foreground going out has unmounted", () => {
+    settle({ verse: verse("old"), backgroundKey: "bg", foregroundKey: "old" })
+    const back = canvases()[1]
+    push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new" })
+    // The foreground goes away, the one going out with it.
+    push({ verse: verse("new"), backgroundKey: "bg" })
+    push({ verse: verse("new"), backgroundKey: "bg", cut: 19 })
+    expect(canvases()[1]).toBe(back)
+    expect(canvases()).toHaveLength(2)
+  })
+
+  it("forgets what was going out once a cut has put a frame up alone", () => {
+    push({ media: image("old"), backgroundKey: "old" })
+    push({ media: image("new"), backgroundKey: "new" })
+    push({ media: image("next"), backgroundKey: "next", cut: 20 })
+    const before = document.querySelector("img")
+    push({ media: image("next"), backgroundKey: "next", cut: 21 })
+    expect(document.querySelector("img")).toBe(before)
+  })
+
+  it("keeps the frame once the old foreground is gone", async () => {
+    MotionGlobalConfig.skipAnimations = true
+    try {
+      settle({ verse: verse("old"), backgroundKey: "bg", foregroundKey: "old" })
+      push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new" })
+      await act(() => new Promise((r) => setTimeout(r, 50)))
+      const before = canvases()
+      expect(before).toHaveLength(3)
+      push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new", cut: 22 })
+      expect(canvases().every((c, i) => c === before[i])).toBe(true)
+    } finally {
+      MotionGlobalConfig.skipAnimations = false
+    }
+  })
+
+  it("keeps the frame mounted once the old one is gone", async () => {
+    // Transitions don't run in jsdom unless motion skips them.
+    MotionGlobalConfig.skipAnimations = true
+    try {
+      push({ media: image("old"), backgroundKey: "old" })
+      push({ media: image("new"), backgroundKey: "new" })
+      await act(() => new Promise((r) => setTimeout(r, 50)))
+      expect(images()).toEqual(["new.png"])
+      const before = document.querySelector("img")
+
+      push({ media: image("new"), backgroundKey: "new", cut: 16 })
+      expect(document.querySelector("img")).toBe(before)
+      expect(emitted).toEqual([{ event: "live-output-applied", payload: 16, images: ["new.png"] }])
+    } finally {
+      MotionGlobalConfig.skipAnimations = false
+    }
+  })
+})
+
+describe("a cut while a video is on air", () => {
+  const video = (name: string): MediaItem => ({ ...image(name), kind: "video", src: `${name}.mp4` })
+  const videoEl = () => document.querySelector("video")
+  beforeEach(() => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue()
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
+  })
+
+  it("keeps the video playing when the cut brings the same frame", () => {
+    settle({ media: video("intro"), backgroundKey: "intro" })
+    const before = videoEl()
+    expect(before).not.toBeNull()
+
+    push({ media: video("intro"), backgroundKey: "intro", cut: 9 })
+    expect(videoEl()).toBe(before)
+    expect(emitted).toEqual([{ event: "live-output-applied", payload: 9, images: [] }])
+  })
+
+  it("keeps the video when a fade goes back to it before the frame going out has gone", () => {
+    const fade = { ...crossfade, type: "fade" }
+    settle({ media: video("intro"), backgroundKey: "intro", transition: fade })
+    const before = videoEl()
+    // A Take starts the fade out, and the operator goes back inside it.
+    push({ media: video("next"), backgroundKey: "next", transition: fade })
+    push({ media: video("intro"), backgroundKey: "intro", transition: fade })
+    expect(document.querySelectorAll("video")).toHaveLength(1)
+
+    // Hide, then Show, cuts to the same frame.
+    push({ media: video("intro"), backgroundKey: "intro", transition: fade, cut: 23 })
+    expect(videoEl()).toBe(before)
+    expect(emitted).toEqual([{ event: "live-output-applied", payload: 23, images: [] }])
+  })
+
+  it("keeps the video once the verse it replaced has gone, foreground and all", async () => {
+    // Transitions don't run in jsdom unless motion skips them.
+    MotionGlobalConfig.skipAnimations = true
+    try {
+      const verse = { reference: "John 3:16", segments: [{ verse: 16, text: "For God" }] }
+      settle({ verse, backgroundKey: "bg", foregroundKey: "john" })
+      push({ media: video("intro"), backgroundKey: "intro" })
+      await act(() => new Promise((r) => setTimeout(r, 50)))
+      const before = videoEl()
+      expect(before).not.toBeNull()
+
+      push({ media: video("intro"), backgroundKey: "intro", cut: 24 })
+      expect(videoEl()).toBe(before)
+    } finally {
+      MotionGlobalConfig.skipAnimations = false
+    }
+  })
+
+  it("replaces the video when the cut brings a different frame", () => {
+    push({ media: video("intro"), backgroundKey: "intro" })
+    const before = videoEl()
+
+    push({ media: video("next"), backgroundKey: "next", cut: 10 })
+    expect(document.querySelectorAll("video")).toHaveLength(1)
+    expect(videoEl()).not.toBe(before)
+    expect(videoEl()?.getAttribute("src")).toBe("next.mp4")
+  })
+})
+
+describe("a cut on a slide over a video background", () => {
+  const videoEl = () => document.querySelector("video")
+  /** A slide with a video background and one picture in front of it. */
+  const slide = (picture: string): Slide => ({
+    id: picture,
+    background: {
+      type: "video",
+      color: "#000",
+      video: { src: "loop.mp4", fit: "cover", loop: true, mute: true },
+    },
+    elements: [
+      {
+        id: picture,
+        type: "image",
+        src: `${picture}.png`,
+        fit: "cover",
+        x: 0,
+        y: 0,
+        w: 1920,
+        h: 1080,
+        rotation: 0,
+        opacity: 1,
+        zIndex: 1,
+      },
+    ],
+  })
+  beforeEach(() => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue()
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
+  })
+
+  it("puts up a new foreground at once over the same background", () => {
+    push({ slide: slide("one"), backgroundKey: "loop", foregroundKey: "one" })
+    expect(images()).toEqual(["one.png"])
+
+    push({ slide: slide("two"), backgroundKey: "loop", foregroundKey: "two", cut: 11 })
+    // A crossfade would keep the old picture going out. A cut drops it.
+    expect(images()).toEqual(["two.png"])
+    expect(emitted).toEqual([{ event: "live-output-applied", payload: 11, images: ["two.png"] }])
+  })
+
+  it("keeps the background video when the cut brings the same frame", () => {
+    settle({ slide: slide("one"), backgroundKey: "loop", foregroundKey: "one" })
+    const before = videoEl()
+    expect(before).not.toBeNull()
+
+    push({ slide: slide("one"), backgroundKey: "loop", foregroundKey: "one", cut: 12 })
+    expect(videoEl()).toBe(before)
+    expect(images()).toEqual(["one.png"])
+  })
+})
+
+const clip: MediaItem = {
+  id: "v1",
+  kind: "video",
+  src: "asset://clip.mp4",
+  path: "/clip.mp4",
+  name: "clip",
+  fit: "cover",
+  loop: false,
+  mute: false,
+}
+
+async function pushClip(media: MediaItem, mediaTake: number, mediaRev = 0) {
+  await act(async () => {
+    handlers.get("live-output-changed")?.({
+      payload: {
+        theme: BUILTIN_THEMES[0],
+        verse: null,
+        media,
+        mediaTake,
+        mediaRev,
+        backgroundKey: `media:${media.id}`,
+        // Crossfade mounts the new frame at once, beside the old one.
+        transition: { type: "crossfade", durationMs: 0, easing: "linear", direction: "up" },
+      },
+    })
+  })
+}
+
+function playing() {
+  const v = document.querySelector("video")
+  if (!v) throw new Error("no output video")
+  v.dispatchEvent(new Event("playing"))
+}
+
+describe("live output media", () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue()
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
+    vi.mocked(emit).mockClear()
+  })
+
+  it("tells the main window once when a take of a clip starts playing", async () => {
+    await pushClip(clip, 7)
+    playing()
+    playing()
+    const started = vi.mocked(emit).mock.calls.filter(([event]) => event === MEDIA_STARTED)
+    expect(started).toEqual([[MEDIA_STARTED, { id: "v1", take: 7, rev: 0, at: 0 }]])
+
+    await pushClip({ ...clip, src: "asset://other.mp4" }, 8)
+    playing()
+    expect(emit).toHaveBeenLastCalledWith(MEDIA_STARTED, { id: "v1", take: 8, rev: 0, at: 0 })
+  })
+
+  it("waits for a seek to land before telling the main window a take started", async () => {
+    await pushClip(clip, 3)
+    const v = document.querySelector("video")!
+    Object.defineProperty(v, "seeking", { value: true, configurable: true })
+    playing()
+    expect(vi.mocked(emit).mock.calls.filter(([event]) => event === MEDIA_STARTED)).toEqual([])
+    Object.defineProperty(v, "seeking", { value: false, configurable: true })
+    playing()
+    expect(emit).toHaveBeenLastCalledWith(MEDIA_STARTED, { id: "v1", take: 3, rev: 0, at: 0 })
+  })
+
+  it("tells the main window when a clip plays to its own end", async () => {
+    await pushClip(clip, 4)
+    await act(async () => {
+      document.querySelector("video")!.dispatchEvent(new Event("ended"))
+    })
+    expect(emit).toHaveBeenLastCalledWith(MEDIA_ENDED, { id: "v1", take: 4, rev: 0 })
+  })
+
+  it("sends the playback revision it has applied with its end", async () => {
+    await pushClip({ ...clip, seekToken: 2, seekTime: 3, restartToken: 1 }, 4, 3)
+    await act(async () => {
+      document.querySelector("video")!.dispatchEvent(new Event("ended"))
+    })
+    expect(emit).toHaveBeenLastCalledWith(MEDIA_ENDED, { id: "v1", take: 4, rev: 3 })
+  })
+
+  it("holds a paused scrub past the out-point at the out-point without ending", async () => {
+    await pushClip({ ...clip, outPoint: 5, paused: true }, 5)
+    const v = document.querySelector("video")!
+    const ended = () => vi.mocked(emit).mock.calls.filter(([event]) => event === MEDIA_ENDED)
+    // jsdom's player is paused. The operator scrubs to 8 s.
+    v.currentTime = 8
+    v.dispatchEvent(new Event("timeupdate"))
+    expect(v.currentTime).toBe(5)
+    expect(ended()).toEqual([])
+
+    // A playing player that reaches the out-point has ended.
+    Object.defineProperty(v, "paused", { value: false, configurable: true })
+    v.currentTime = 5.2
+    v.dispatchEvent(new Event("timeupdate"))
+    expect(v.currentTime).toBe(5)
+    expect(ended()).toEqual([[MEDIA_ENDED, { id: "v1", take: 5, rev: 0 }]])
+  })
+})

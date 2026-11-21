@@ -18,8 +18,17 @@ export interface RowSources {
   books: Book[]
   songs: SongHit[]
   verses: Verse[]
+  /** The scope, text and Bible the songs and verses answer. Other results are left out. */
+  answered: string
+  /** The active Bible. */
+  translationId: number
   media: MediaItem[]
   decks: Presentation[]
+}
+
+/** Which scope, text and Bible a set of song and verse results answers. */
+export function answerKey(scope: Scope, query: string, translationId: number): string {
+  return `${scope}|${translationId}|${query.trim()}`
 }
 
 /** In All, each kind gets a few lines so one kind can't bury the rest. */
@@ -54,16 +63,21 @@ export function buildRows(src: RowSources): Row[] {
   const { scope } = src
   const all = scope === "all"
   const rows: Row[] = []
+  // Until the backend answers the new text in this Bible, the old answer
+  // would put the wrong row on top, or a verse from another translation.
+  const fresh = src.answered === answerKey(scope, q, src.translationId)
 
   if (all || scope === "bible") {
     const ref = q ? readReference(q, src.books) : null
-    if (ref) rows.push({ kind: "reference", key: "ref", ref, label: referenceLabel(ref) })
+    // A chapter past the end of the book is no place, so it does not take the top row.
+    if (ref && ref.chapter <= ref.book.chapters)
+      rows.push({ kind: "reference", key: "ref", ref, label: referenceLabel(ref) })
   }
-  if (all || scope === "songs") {
+  if (fresh && (all || scope === "songs")) {
     for (const hit of src.songs)
       rows.push({ kind: "song", key: `s:${hit.hymnalSlug}:${hit.id}`, hit })
   }
-  if (all || scope === "bible") {
+  if (fresh && (all || scope === "bible")) {
     for (const verse of src.verses) {
       const key = `v:${verse.book_number}:${verse.chapter}:${verse.verse}`
       rows.push({ kind: "verse", key, verse })

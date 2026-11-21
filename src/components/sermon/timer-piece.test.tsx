@@ -7,7 +7,9 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(nul
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }))
 
 import { island } from "@/engine/island"
+import { startKeymap } from "@/engine/keymap"
 import { sermonTimer } from "@/engine/sermon-timer"
+import { scheduleActions } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { TimerPiece } from "./timer-piece"
 
@@ -55,7 +57,7 @@ describe("TimerPiece", () => {
   it("waits at zero with the target shown", () => {
     expect(part("digits").textContent).toBe("0:00")
     expect(host.textContent).toContain("of 35:00")
-    expect(part("standing").textContent).toBe("Starts when Sermon is turned on")
+    expect(part("standing").textContent).toBe("Starts when Sermon starts listening")
     expect(button("Start")).toBeDefined()
     expect(button("Reset")).toBeUndefined()
   })
@@ -119,6 +121,16 @@ describe("TimerPiece", () => {
     expect(vi.getTimerCount()).toBe(1)
   })
 
+  it("does not jump to amber when the system clock moves forward", () => {
+    act(() => sermonTimer.start())
+    act(() => vi.advanceTimersByTime(10 * MIN + 10))
+    vi.setSystemTime(Date.now() + 30 * MIN)
+    act(() => vi.advanceTimersByTime(1000))
+    expect(part("digits").textContent).toBe("10:01")
+    expect(phase()).toBe("under")
+    expect(part("announce").textContent).toBe("")
+  })
+
   it("repaints when the target changes", () => {
     act(() => sermonTimer.start())
     act(() => vi.advanceTimersByTime(9 * MIN))
@@ -126,6 +138,59 @@ describe("TimerPiece", () => {
     expect(phase()).toBe("near")
     expect(part("standing").textContent).toBe("1:00 left")
     expect(host.textContent).toContain("of 10:00")
+  })
+
+  it("says the same time left as the screen when a target change starts the warning", () => {
+    act(() => useSettingsStore.getState().setSermonTargetMinutes(45))
+    act(() => sermonTimer.start())
+    act(() => vi.advanceTimersByTime(34 * MIN + 10))
+    expect(phase()).toBe("under")
+    act(() => useSettingsStore.getState().setSermonTargetMinutes(35))
+    expect(phase()).toBe("near")
+    expect(part("standing").textContent).toBe("1:00 left")
+    expect(part("announce").textContent).toBe("Sermon timer: 1 minute left")
+  })
+
+  it("fills the bar with the transform alone", () => {
+    // Tailwind's scale-x-* sets the CSS scale property, which multiplies with
+    // the transform, so a scale class would hold the bar at zero for good.
+    expect(part("bar").className).not.toMatch(/(^|\s)scale-/)
+    act(() => sermonTimer.start())
+    act(() => vi.advanceTimersByTime(7 * MIN + 10))
+    const scale = Number(part("bar").style.transform.match(/scaleX\(([\d.]+)\)/)![1])
+    expect(scale).toBeCloseTo(0.2, 3)
+  })
+
+  it("closes the target on Enter and gives focus back to its button", () => {
+    const trigger = button("Target 35 min")!
+    act(() => trigger.focus())
+    act(() => trigger.click())
+    const field = document.querySelector<HTMLInputElement>("#sermon-target")!
+    act(() => field.focus())
+    field.value = "40"
+    act(() => field.form!.requestSubmit())
+    act(() => vi.runOnlyPendingTimers())
+
+    expect(useSettingsStore.getState().sermonTargetMinutes).toBe(40)
+    expect(document.querySelector("#sermon-target")).toBeNull()
+    expect(document.activeElement).toBe(button("Target 40 min"))
+  })
+
+  it("keeps the same target field while the target changes", () => {
+    act(() => button("Target 35 min")!.click())
+    const field = document.querySelector<HTMLInputElement>("#sermon-target")!
+    act(() => field.focus())
+    // A preset, then a typed value committed by leaving the field.
+    act(() => document.querySelector<HTMLButtonElement>("[aria-label='40 minutes']")!.click())
+    expect(useSettingsStore.getState().sermonTargetMinutes).toBe(40)
+    expect(document.querySelector("#sermon-target")).toBe(field)
+    expect(field.value).toBe("40")
+
+    field.value = "500"
+    act(() => field.dispatchEvent(new FocusEvent("focusout", { bubbles: true })))
+    expect(useSettingsStore.getState().sermonTargetMinutes).toBe(240)
+    expect(document.querySelector("#sermon-target")).toBe(field)
+    expect(field.value).toBe("240")
   })
 
   it("resets with a way to undo it", () => {
@@ -137,5 +202,100 @@ describe("TimerPiece", () => {
     expect(notice.title).toBe("Sermon timer reset")
     act(() => notice.action!.run())
     expect(part("digits").textContent).toBe("1:00")
+  })
+
+  it("drops the reset's Undo once a new count starts, so it cannot throw that count away", () => {
+    act(() => sermonTimer.start())
+    act(() => vi.advanceTimersByTime(MIN))
+    act(() => button("Pause")!.click())
+    act(() => button("Reset")!.click())
+    expect(island.get().notice?.title).toBe("Sermon timer reset")
+    act(() => button("Start")!.click())
+    expect(island.get().notice).toBeNull()
+    act(() => vi.advanceTimersByTime(MIN + 10))
+    expect(part("digits").textContent).toBe("1:00")
+    expect(button("Pause")).toBeDefined()
+  })
+
+  it("keeps the reset's Undo up as long as the save offer, not the usual few seconds", () => {
+    act(() => sermonTimer.start())
+    act(() => button("Reset")!.click())
+    act(() => vi.advanceTimersByTime(19_000))
+    expect(island.get().notice?.title).toBe("Sermon timer reset")
+    act(() => vi.advanceTimersByTime(1_000))
+    expect(island.get().notice).toBeNull()
+  })
+
+  describe("with the keyboard", () => {
+    let stopKeys: () => void
+    let take: ReturnType<typeof vi.spyOn>
+    beforeEach(() => {
+      stopKeys = startKeymap()
+      take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    })
+    afterEach(() => {
+      stopKeys()
+      take.mockRestore()
+    })
+
+    const key = (el: Element, init: KeyboardEventInit) =>
+      el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }))
+    /** Tab to `el` and press Space, as the webview does: keydown, then click. */
+    const tabAndPress = (el: HTMLElement) => {
+      key(document.activeElement ?? document.body, { key: "Tab" })
+      act(() => el.focus())
+      key(el, { code: "Space", key: " " })
+      act(() => el.click())
+    }
+
+    const space = () => key(document.activeElement!, { code: "Space", key: " " })
+
+    /** Tab to the target, open it with Space and put the caret in its field. */
+    const openTarget = () => {
+      tabAndPress(button("Target 35 min")!)
+      const field = document.querySelector<HTMLInputElement>("#sermon-target")!
+      act(() => field.focus())
+      return field
+    }
+
+    it("keeps Space off Take after Enter sets a new target", () => {
+      const field = openTarget()
+      field.value = "40"
+      key(field, { key: "Enter" })
+      act(() => field.form!.requestSubmit())
+      act(() => vi.runOnlyPendingTimers())
+      expect(document.activeElement).toBe(button("Target 40 min"))
+      space()
+      expect(take).not.toHaveBeenCalled()
+    })
+
+    it("keeps Space off Take after Escape closes the target", () => {
+      const field = openTarget()
+      act(() => void key(field, { key: "Escape" }))
+      act(() => vi.runOnlyPendingTimers())
+      expect(document.querySelector("#sermon-target")).toBeNull()
+      expect(document.activeElement).toBe(button("Target 35 min"))
+      space()
+      expect(take).not.toHaveBeenCalled()
+    })
+
+    it("keeps focus and Space on the timer after Reset and Undo hide themselves", () => {
+      act(() => sermonTimer.start())
+      act(() => vi.advanceTimersByTime(MIN))
+      tabAndPress(button("Reset")!)
+      expect(button("Reset")).toBeUndefined()
+      expect(document.activeElement).toBe(button("Start"))
+      key(document.activeElement!, { code: "Space", key: " " })
+      expect(take).not.toHaveBeenCalled()
+
+      // Undo is in the island. Stand in for its button.
+      const undo = document.body.appendChild(document.createElement("button"))
+      undo.onclick = () => island.get().notice!.action!.run()
+      tabAndPress(undo)
+      undo.remove()
+      expect(document.activeElement).toBe(button("Pause"))
+      key(document.activeElement!, { code: "Space", key: " " })
+      expect(take).not.toHaveBeenCalled()
+    })
   })
 })

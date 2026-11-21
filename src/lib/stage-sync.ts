@@ -80,9 +80,16 @@ export function initStageSync(): void {
     if (state.scriptureThemeId !== prev.scriptureThemeId || state.themes !== prev.themes) push()
   })
   // A deck saved in the Studio can change the next slide, or hide every slide
-  // of the next deck so Next passes over it.
+  // of the next deck so Next passes over it. A save of the live deck waits for
+  // the deck follow to move the live cursor onto the saved slides. That change
+  // pushes, so Next is never worked out from the new deck and the old cursor.
   usePresentationStore.subscribe((state, prev) => {
-    if (state.items !== prev.items) push()
+    if (state.items === prev.items) return
+    const live = useScheduleStore.getState().liveItem
+    const id = live?.kind === "presentation" ? live.presentationId : null
+    const saved = state.items.find((p) => p.id === id)
+    if (saved && saved !== prev.items.find((p) => p.id === id)) return
+    push()
   })
   push()
 }

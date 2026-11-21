@@ -10,22 +10,39 @@ import {
   TriangleAlertIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { onAirTitle } from "@/engine/screen-watch"
+import { island, type LostScreen } from "@/engine/island"
 import { crashDetails } from "@/lib/crash"
 import { cn } from "@/lib/utils"
 import { useOutputStore } from "@/stores/output-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 
 /**
- * Read once when the card shows. The room screens are separate windows that
- * keep what they were sent, so a crash here doesn't change them.
+ * Read once when the card shows. The room screens are separate windows, so a
+ * crash here doesn't change them. What they show isn't said: Program can hold
+ * an item whose send to the room failed.
  */
 function whatStillRuns() {
+  const lost = island.get().screenLost
   return {
     screenOpen: useOutputStore.getState().outputOpen,
-    onAir: onAirTitle(),
+    lost: lost?.screens.find((l) => l.screen === "live") ?? null,
     listening: useTranscriptStore.getState().isTranscribing,
   }
+}
+
+/**
+ * Why Hark can't vouch for the room screen, said the way the island said it.
+ * When one of two look-alike displays went, the one left may be the room's.
+ */
+function lostLine({ name, why }: Pick<LostScreen, "name" | "why">): string {
+  const sees = "so Hark can't tell what the room sees."
+  if (why === "unsure") {
+    return `One of the two ${name} displays went before this, and they look the same, ${sees}`
+  }
+  if (why === "unconfirmed") {
+    return `Hark couldn't confirm the room screen was on ${name} before this, ${sees}`
+  }
+  return `${name} was disconnected before this, ${sees}`
 }
 
 /**
@@ -56,11 +73,16 @@ export function CrashCard({
       data-slot="crash"
       className="fixed inset-0 z-[99999] flex items-center justify-center overflow-y-auto bg-canvas p-6 text-text"
     >
+      {/* Modal, so Space, Enter and B press Reload here and never reach the
+          operator keys behind it. */}
       <section
+        role="alertdialog"
+        aria-modal="true"
         aria-labelledby="crash-title"
+        aria-describedby="crash-summary"
         className="flex w-[min(620px,100%)] flex-col gap-6 rounded-card border border-card-edge bg-ink p-8 shadow-[0_12px_32px_#00000066]"
       >
-        <div role="alert" className="flex items-start gap-4">
+        <div className="flex items-start gap-4">
           <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-warning/12">
             <TriangleAlertIcon aria-hidden className="size-6 text-warning" />
           </span>
@@ -68,7 +90,7 @@ export function CrashCard({
             <h1 id="crash-title" className="font-display text-3xl leading-tight font-semibold">
               Hark hit a problem
             </h1>
-            <p className="text-[15px] text-text-2">
+            <p id="crash-summary" className="text-[15px] text-text-2">
               The control screen stopped. Reload it to carry on.
             </p>
           </div>
@@ -77,8 +99,8 @@ export function CrashCard({
         <ul className="flex flex-col gap-4 rounded-tile bg-control p-5">
           {still.screenOpen && (
             <Fact icon={MonitorIcon} title="Room screens">
-              {still.onAir ? `Still showing ${still.onAir}. ` : ""}They run separately, so this did
-              not reach them.
+              {still.lost ? `${lostLine(still.lost)} ` : ""}
+              They run separately, so this did not reach them.
             </Fact>
           )}
           <Fact icon={SaveIcon} title="Your work">

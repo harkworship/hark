@@ -39,6 +39,15 @@ describe("summary file", () => {
     expect(text).not.toMatch(/[#_]/)
   })
 
+  it("says a draft misses the end of the sermon, in both formats", () => {
+    expect(summaryFile({ ...input, draft: true, format: "markdown" })).toContain(
+      "_\n\n**Draft:** it misses the end of the sermon, after the last rewrite.\n\nGrace",
+    )
+    expect(summaryFile({ ...input, draft: true, format: "text" })).toContain(
+      "words heard\n\nDraft: it misses the end of the sermon, after the last rewrite.\n\nGrace",
+    )
+  })
+
   it("picks the format from the file name the dialog gave back", () => {
     expect(formatForPath("/home/a/Sermon summary.txt")).toBe("text")
     expect(formatForPath("C:\\Notes\\SUMMARY.TXT")).toBe("text")

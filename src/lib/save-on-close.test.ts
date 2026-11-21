@@ -3,9 +3,21 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 // A disk the tests control: each write takes a moment, as a real disk does,
 // and can be made to fail.
 const disk = vi.hoisted(() => ({
-  staged: null as unknown,
+  /** Rows staged per file, written on save. */
+  staged: {} as Record<string, unknown>,
+  /** The deck library on disk. */
   items: null as unknown,
+  /** The schedule rows on disk. */
+  schedule: null as unknown,
+  /** How many library writes have started. */
+  libraryWrites: 0,
+  /** How many schedule writes have started. */
+  scheduleWrites: 0,
+  /** The schedule on disk when the library last landed. */
+  scheduleAtLibrary: null as unknown,
   fail: false,
+  /** A file whose writes fail, when only one does. */
+  failFile: null as string | null,
   // A write waits on this before it lands, so a test can hold the disk.
   hold: null as Promise<void> | null,
 }))
@@ -16,26 +28,38 @@ vi.mock("@tauri-apps/api/core", () => ({
 }))
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: askMock }))
 vi.mock("@tauri-apps/plugin-store", () => ({
-  load: vi.fn(() =>
+  load: vi.fn((file: string) =>
     Promise.resolve({
       get: vi.fn(),
-      set: vi.fn((key: string, value: unknown) => {
-        if (key === "items") disk.staged = structuredClone(value)
+      set: vi.fn(async (key: string, value: unknown) => {
+        if (key === "items") disk.staged[file] = structuredClone(value)
       }),
       save: vi.fn(async () => {
-        const staged = disk.staged
+        const staged = disk.staged[file]
+        if (file !== "schedule.json") disk.libraryWrites++
+        else disk.scheduleWrites++
         await new Promise((resolve) => setTimeout(resolve, 20))
         await disk.hold
-        if (disk.fail) throw new Error("disk full")
-        disk.items = staged
+        if (disk.fail || disk.failFile === file) throw new Error("disk full")
+        if (file === "schedule.json") disk.schedule = staged
+        else {
+          disk.items = staged
+          disk.scheduleAtLibrary = disk.schedule
+        }
       }),
     }),
   ),
 }))
 
-import { hydratePresentations, usePresentationStore } from "@/stores/presentation-store"
+import {
+  flushPresentations,
+  hydratePresentations,
+  usePresentationStore,
+} from "@/stores/presentation-store"
+import { hydrateSchedule, startDeckFollow, useScheduleStore } from "@/stores/schedule-store"
 import type { Presentation } from "@/types/presentation"
-import { SAVE_STALL_MS, saveOnClose } from "./save-on-close"
+import type { ScheduleItem } from "@/types/schedule"
+import { SAVE_STALL_MS, saveBeforeLeaving, saveLatest, saveOnClose } from "./save-on-close"
 
 type Handler = (event: { preventDefault: () => void }) => Promise<void>
 
@@ -59,10 +83,14 @@ async function closeWindow(during?: () => void) {
 const onDisk = (items: unknown, id: string) =>
   (items as Presentation[] | null)?.find((p) => p.id === id)
 
-beforeAll(() => hydratePresentations())
+beforeAll(async () => {
+  await Promise.all([hydratePresentations(), hydrateSchedule()])
+  startDeckFollow()
+})
 
 beforeEach(() => {
   disk.fail = false
+  disk.failFile = null
   disk.hold = null
   askMock.mockReset()
   usePresentationStore.getState().openNew()
@@ -138,6 +166,209 @@ describe("saveOnClose", () => {
     expect(first.preventDefault).not.toHaveBeenCalled()
     expect(onDisk(disk.items, id)?.title).toBe("Held write")
     expect(askMock).not.toHaveBeenCalled()
+  })
+
+  it("writes a scheduled deck's saved row before its deck leaves the library", async () => {
+    const ps = usePresentationStore.getState
+    ps().addSlide()
+    ps().addSlide()
+    const [a, b, c] = ps().draft!.slides.map((x) => x.id)
+    ps().saveEditor()
+    useScheduleStore.getState().addPresentation(ps().items.find((p) => p.id === ps().draft!.id)!)
+    const id = ps().draft!.id
+    // Hide B and save, as Done does, then delete the deck and quit before the
+    // schedule's own pause runs out.
+    ps().setSlidesHidden([b], true)
+    ps().saveEditor()
+    ps().closeEditor()
+    ps().removeItem(id)
+
+    const { destroyed, onDisk: items } = await closeWindow()
+    expect(destroyed).toBe(true)
+    expect(onDisk(items, id)).toBeUndefined()
+    const row = (disk.schedule as ScheduleItem[] | null)?.find(
+      (r) => r.kind === "presentation" && r.presentationId === id,
+    )
+    expect(row?.kind === "presentation" && row.slides.map((x) => x.id)).toEqual([a, c])
+  })
+
+  it("has the row's copy on disk before the library drops its deck", async () => {
+    const ps = usePresentationStore.getState
+    ps().addSlide()
+    const [a, b] = ps().draft!.slides.map((x) => x.id)
+    ps().saveEditor()
+    const id = ps().draft!.id
+    useScheduleStore.getState().addPresentation(ps().items.find((p) => p.id === id)!)
+    ps().setSlidesHidden([b], true)
+    ps().saveEditor()
+    ps().closeEditor()
+    ps().removeItem(id)
+
+    // The library's own pause runs out, with no quit.
+    expect(await flushPresentations()).toBe(true)
+    expect(onDisk(disk.items, id)).toBeUndefined()
+    const row = (disk.scheduleAtLibrary as ScheduleItem[] | null)?.find(
+      (r) => r.kind === "presentation" && r.presentationId === id,
+    )
+    expect(row?.kind === "presentation" && row.slides.map((x) => x.id)).toEqual([a])
+  })
+
+  it("holds a deck's delete back while the row's copy fails to write, then writes both", async () => {
+    const ps = usePresentationStore.getState
+    ps().addSlide()
+    const [a, b] = ps().draft!.slides.map((x) => x.id)
+    ps().saveEditor()
+    const id = ps().draft!.id
+    useScheduleStore.getState().addPresentation(ps().items.find((p) => p.id === id)!)
+    expect(await flushPresentations()).toBe(true)
+    ps().setSlidesHidden([b], true)
+    ps().saveEditor()
+    ps().closeEditor()
+    ps().removeItem(id)
+
+    // The schedule write fails, so the library keeps the deck on disk.
+    disk.failFile = "schedule.json"
+    const writes = disk.libraryWrites
+    expect(await flushPresentations()).toBe(false)
+    expect(disk.libraryWrites).toBe(writes)
+    expect(onDisk(disk.items, id)).toBeDefined()
+
+    // The next try writes the row's copy, then the delete.
+    disk.failFile = null
+    expect(await flushPresentations()).toBe(true)
+    expect(onDisk(disk.items, id)).toBeUndefined()
+    const row = (disk.scheduleAtLibrary as ScheduleItem[] | null)?.find(
+      (r) => r.kind === "presentation" && r.presentationId === id,
+    )
+    expect(row?.kind === "presentation" && row.slides.map((x) => x.id)).toEqual([a])
+  })
+
+  it("writes an edit to a scheduled deck that stays in the library without waiting on the schedule", async () => {
+    const ps = usePresentationStore.getState
+    ps().saveEditor()
+    const id = ps().draft!.id
+    // Rows left by earlier tests copy decks that are gone, which would make
+    // any library write wait. Leave only this deck's row.
+    useScheduleStore.setState({ items: [] })
+    useScheduleStore.getState().addPresentation(ps().items.find((p) => p.id === id)!)
+    expect(await flushPresentations()).toBe(true)
+    expect(await saveLatest()).toBe(true)
+
+    // The schedule file cannot be written, and the deck is edited.
+    disk.failFile = "schedule.json"
+    ps().setTitle("Edited while the schedule fails")
+    ps().saveEditor()
+    ps().closeEditor()
+    const writes = disk.libraryWrites
+    expect(await flushPresentations()).toBe(true)
+    expect(disk.libraryWrites).toBe(writes + 1)
+    expect(onDisk(disk.items, id)?.title).toBe("Edited while the schedule fails")
+    // The schedule file did not take the new title: its write failed.
+    const row = (disk.schedule as ScheduleItem[] | null)?.find(
+      (r) => r.kind === "presentation" && r.presentationId === id,
+    )
+    expect(row?.kind === "presentation" && row.title).not.toBe("Edited while the schedule fails")
+  })
+
+  it("fails when only the schedule write fails, and writes it again on the next try", async () => {
+    const ps = usePresentationStore.getState
+    ps().saveEditor()
+    const deck = ps().items.find((p) => p.id === ps().draft!.id)!
+    expect(await flushPresentations()).toBe(true)
+    ps().closeEditor()
+    disk.failFile = "schedule.json"
+    useScheduleStore.getState().addPresentation(deck)
+    const row = useScheduleStore.getState().items.at(-1)!
+    expect(await saveLatest()).toBe(false)
+    expect((disk.schedule as ScheduleItem[] | null)?.at(-1)?.id).not.toBe(row.id)
+
+    // Nothing has changed since, but the row never reached the disk.
+    disk.failFile = null
+    expect(await saveLatest()).toBe(true)
+    expect((disk.schedule as ScheduleItem[] | null)?.at(-1)?.id).toBe(row.id)
+    // Once it is on disk, a save with nothing new writes nothing.
+    const writes = disk.scheduleWrites
+    expect(await saveLatest()).toBe(true)
+    expect(disk.scheduleWrites).toBe(writes)
+  })
+
+  it("writes the library again on the next try after its write failed", async () => {
+    const ps = usePresentationStore.getState
+    ps().setTitle("Failed once")
+    const id = ps().draft!.id
+    // Done with the editor closed, so the retry has no draft to publish.
+    disk.failFile = "presentations-library.json"
+    ps().saveEditor()
+    ps().closeEditor()
+    expect(await saveLatest()).toBe(false)
+    expect(onDisk(disk.items, id)).toBeUndefined()
+
+    disk.failFile = null
+    expect(await saveLatest()).toBe(true)
+    expect(onDisk(disk.items, id)?.title).toBe("Failed once")
+    const writes = disk.libraryWrites
+    expect(await saveLatest()).toBe(true)
+    expect(disk.libraryWrites).toBe(writes)
+  })
+
+  it("waits for a schedule change still in its pause", async () => {
+    const ps = usePresentationStore.getState
+    ps().saveEditor()
+    const deck = ps().items.find((p) => p.id === ps().draft!.id)!
+    expect(await flushPresentations()).toBe(true)
+    ps().closeEditor()
+    useScheduleStore.getState().addPresentation(deck)
+    const row = useScheduleStore.getState().items.at(-1)!
+
+    expect((await closeWindow()).destroyed).toBe(true)
+    expect((disk.schedule as ScheduleItem[] | null)?.at(-1)?.id).toBe(row.id)
+  })
+
+  it("writes a schedule change made while the close write runs", async () => {
+    const ps = usePresentationStore.getState
+    ps().saveEditor()
+    const deck = ps().items.find((p) => p.id === ps().draft!.id)!
+    const handler = await listen()
+    let release!: () => void
+    disk.hold = new Promise((resolve) => (release = resolve))
+    const event = { preventDefault: vi.fn() }
+    const closing = handler(event)
+    // Both writes are out and held when the row is added.
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    useScheduleStore.getState().addPresentation(deck)
+    const row = useScheduleStore.getState().items.at(-1)!
+    release()
+    disk.hold = null
+    await closing
+    expect(event.preventDefault).not.toHaveBeenCalled()
+    expect((disk.schedule as ScheduleItem[] | null)?.at(-1)?.id).toBe(row.id)
+  })
+
+  it("closes after one write when quit comes while Done is writing", async () => {
+    const ps = usePresentationStore.getState
+    ps().setTitle("Done then quit")
+    const id = ps().draft!.id
+    let release!: () => void
+    disk.hold = new Promise((resolve) => (release = resolve))
+    const writes = disk.libraryWrites
+
+    const done = saveBeforeLeaving("studio")
+    // Done's write is out. The operator quits before it lands.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    let closed = false
+    const closing = closeWindow().then((r) => ((closed = true), r))
+    release()
+    disk.hold = null
+    const raced = await Promise.race([
+      Promise.all([done, closing]),
+      new Promise((resolve) => setTimeout(() => resolve("stuck"), 1000)),
+    ])
+    expect(raced).not.toBe("stuck")
+    expect(closed).toBe(true)
+    expect((await closing).destroyed).toBe(true)
+    expect(await done).toBe(true)
+    expect(disk.libraryWrites - writes).toBe(1)
+    expect(onDisk(disk.items, id)?.title).toBe("Done then quit")
   })
 
   describe("a write that stalls", () => {

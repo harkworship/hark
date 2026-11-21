@@ -1,5 +1,6 @@
 import { create } from "zustand"
-import { load, type Store } from "@tauri-apps/plugin-store"
+import type { Store } from "@tauri-apps/plugin-store"
+import { openStore, saveOrReport } from "@/lib/saved-store"
 import type { HymnalInfo, Song, SongSummary } from "@/types"
 import type { HymnDisplayMode } from "@/lib/hymn-pairing"
 
@@ -10,6 +11,11 @@ interface SongState {
   selectedHymnal: string | null
   /** Current search/browse results. */
   results: SongSummary[]
+  /**
+   * A search or browse has answered. Until then an empty list says nothing
+   * about the library.
+   */
+  listed: boolean
   /** The song the operator has opened for presentation. */
   selectedSong: Song | null
   /**
@@ -41,6 +47,7 @@ export const useSongStore = create<SongState>((set) => ({
   // Default to the bundled SDA Hymnal until the real list loads / the operator chooses.
   selectedHymnal: "sda",
   results: [],
+  listed: false,
   selectedSong: null,
   activeSectionIndex: null,
   familySibling: null,
@@ -48,7 +55,7 @@ export const useSongStore = create<SongState>((set) => ({
 
   setHymnals: (hymnals) => set({ hymnals }),
   setSelectedHymnal: (selectedHymnal) => set({ selectedHymnal }),
-  setResults: (results) => set({ results }),
+  setResults: (results) => set({ results, listed: true }),
   // Opening a different song clears the active-section highlight and the stale
   // sibling (loadSong re-fetches the correct one for the new song).
   setSelectedSong: (selectedSong) =>
@@ -68,19 +75,16 @@ let hydrated = false
 export async function hydrateSongPrefs(): Promise<void> {
   if (hydrated) return
   hydrated = true
-  try {
-    songStore = await load("songs.json", { autoSave: false, defaults: {} })
-    const saved = await songStore.get<HymnDisplayMode>("displayMode")
-    if (saved === "primary" || saved === "secondary" || saved === "both") {
-      useSongStore.setState({ displayMode: saved })
-    }
-    useSongStore.subscribe((state, prev) => {
-      if (state.displayMode === prev.displayMode) return
-      void Promise.resolve(songStore?.set("displayMode", state.displayMode)).then(() =>
-        songStore?.save(),
-      )
-    })
-  } catch {
-    console.warn("[songs] Failed to hydrate song preferences")
+  songStore = await openStore("songs.json")
+  const saved = await songStore.get<HymnDisplayMode>("displayMode")
+  if (saved === "primary" || saved === "secondary" || saved === "both") {
+    useSongStore.setState({ displayMode: saved })
   }
+  useSongStore.subscribe((state, prev) => {
+    if (state.displayMode === prev.displayMode) return
+    void saveOrReport("songs.json", "song display", async () => {
+      await songStore?.set("displayMode", state.displayMode)
+      await songStore?.save()
+    })
+  })
 }

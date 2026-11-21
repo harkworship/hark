@@ -14,12 +14,19 @@ const ClassicThemeDesigner = lazy(() =>
  * Presentation keeps its older designer, which loads only when its tab is
  * picked.
  */
-export function ThemeDesigner() {
+export function ThemeDesigner({
+  onCloseAutoFocus,
+}: {
+  /** Where focus goes when the designer closes, if not where it was when it opened. */
+  onCloseAutoFocus?: (e: Event) => void
+}) {
   const designerTab = useBroadcastStore((s) => s.designerTab)
-  if (designerTab !== "presentation") return <ThemeStudio key={designerTab} kind={designerTab} />
+  if (designerTab !== "presentation") {
+    return <ThemeStudio key={designerTab} kind={designerTab} onCloseAutoFocus={onCloseAutoFocus} />
+  }
   return (
     <Suspense fallback={null}>
-      <ClassicThemeDesigner />
+      <ClassicThemeDesigner onCloseAutoFocus={onCloseAutoFocus} />
     </Suspense>
   )
 }

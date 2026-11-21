@@ -537,6 +537,9 @@ function ColourPanel() {
   const draft = usePresentationStore((s) => s.draft)
   const slide = useActiveSlide()
   const masterMode = usePresentationStore((s) => s.masterMode)
+  // While a box is open the picker starts on the typed selection's colour,
+  // as the toolbar's dot shows it.
+  const typed = useStudioUi((s) => (s.editingTextId ? s.inline?.color : null))
   const step = useOneStep()
   const [docColours] = useState(() => deckColours(draft))
 
@@ -544,7 +547,7 @@ function ColourPanel() {
   const first = sel[0]
   let value = "#ffffff"
   if (target === "background") value = bg?.color ?? "#000000"
-  else if (target === "text" && first?.type === "text") value = first.color
+  else if (target === "text" && first?.type === "text") value = typed || first.color
   else if (target === "fill" && first?.type === "shape") value = first.fill
   else if (target === "stroke" && first?.type === "shape") value = first.stroke
   else return <Helper>Pick an item that has this colour first.</Helper>

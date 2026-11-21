@@ -7,6 +7,7 @@
 import { useCallback, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { Dialog as DialogPrimitive } from "radix-ui"
+import { DialogNotices, FLOATING_NOTICES } from "@/components/shell/notices"
 import {
   ChevronDownIcon,
   ChevronLeftIcon,
@@ -892,7 +893,14 @@ function hardCount(results: ({ ok: boolean } | null)[], song: boolean): string |
  * designer is on that tab. Give it a `key` of the kind, so a switch starts a
  * new session.
  */
-export function ThemeStudio({ kind = "scripture" }: { kind?: ThemeMode }) {
+export function ThemeStudio({
+  kind = "scripture",
+  onCloseAutoFocus,
+}: {
+  kind?: ThemeMode
+  /** Where focus goes when the studio closes, if not where it was when it opened. */
+  onCloseAutoFocus?: (e: Event) => void
+}) {
   const song = kind === "song"
   const isOpen = useBroadcastStore((s) => s.isDesignerOpen)
   const name = useBroadcastStore((s) => s.draftTheme?.name ?? "")
@@ -961,11 +969,14 @@ export function ThemeStudio({ kind = "scripture" }: { kind?: ThemeMode }) {
           // The session starts in the body's ref callback, so focus stays put.
           onOpenAutoFocus={(e) => e.preventDefault()}
           onEscapeKeyDown={(e) => e.preventDefault()}
+          onCloseAutoFocus={onCloseAutoFocus}
           onKeyDown={onStudioKey}
         >
           <DialogPrimitive.Title className="sr-only">
             {song ? "Song theme studio" : "Scripture theme studio"}
           </DialogPrimitive.Title>
+          {/* The Studio's top bar is 72px, so the notices sit 8px below it. */}
+          <DialogNotices className={cn(FLOATING_NOTICES, "top-20 max-h-[calc(100%-88px)]")} />
           <StudioTopBar
             name={name}
             onRename={(n) => bs().updateDraft({ name: n })}

@@ -1,11 +1,12 @@
 /**
  * One way out for the Studio's Done and for closing Hark's main window. Both
- * write the latest deck to disk first and ask before leaving work that did
+ * write the latest deck and the schedule to disk first and ask before leaving work that did
  * not reach the disk.
  */
 import type { Window } from "@tauri-apps/api/window"
 import { ask } from "@tauri-apps/plugin-dialog"
 import { flushPresentations, usePresentationStore } from "@/stores/presentation-store"
+import { flushSchedule, useScheduleStore } from "@/stores/schedule-store"
 
 /**
  * Fields such as the deck name commit when they lose focus. Blur the focused
@@ -18,21 +19,44 @@ function commitFocusedField(): void {
   }
 }
 
+/** The save running now. Done and a quit that overlap share it. */
+let saving: Promise<boolean> | null = null
+
 /**
- * Write the open deck and the library, and go round again while edits land
- * during the write. Resolves true once nothing is newer than the disk, and
- * false when a write fails.
+ * Write the open deck, the library and the schedule, and go round again while
+ * edits land during the write. Resolves true once nothing is newer than the
+ * disk, and false when a write fails. A field can be typed in while the write
+ * runs, so it is committed again before the check. A call while a save runs
+ * joins it, so two callers never publish the same draft over each other.
  */
-export async function saveLatest(): Promise<boolean> {
+export function saveLatest(): Promise<boolean> {
+  saving ??= saveLoop().finally(() => (saving = null))
+  return saving
+}
+
+async function saveLoop(): Promise<boolean> {
   commitFocusedField()
+  let published: unknown = null
   for (;;) {
     const s = usePresentationStore.getState()
     const draft = s.isEditorOpen ? s.draft : null
-    if (draft) s.saveEditor()
+    // Each draft revision goes into the library once.
+    if (draft && draft !== published) {
+      s.saveEditor()
+      published = draft
+    }
     const items = usePresentationStore.getState().items
-    if (!(await flushPresentations())) return false
+    const rows = useScheduleStore.getState().items
+    const [library, schedule] = await Promise.all([flushPresentations(), flushSchedule()])
+    if (!library || !schedule) return false
+    commitFocusedField()
     const now = usePresentationStore.getState()
-    if ((now.isEditorOpen ? now.draft : null) === draft && now.items === items) return true
+    if (
+      (now.isEditorOpen ? now.draft : null) === draft &&
+      now.items === items &&
+      useScheduleStore.getState().items === rows
+    )
+      return true
   }
 }
 

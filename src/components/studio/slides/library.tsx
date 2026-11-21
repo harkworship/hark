@@ -109,7 +109,7 @@ function TemplateTile({ t, master }: { t: SlideTemplate; master: SlideMaster }) 
           type="button"
           aria-label={`Add ${t.name} as a new slide`}
           onClick={addAsSlide}
-          className="absolute top-1.5 right-1.5 flex size-8 items-center justify-center rounded-full bg-chalk text-ink opacity-0 shadow-lifted outline-none group-hover:opacity-100 focus-visible:opacity-100 focus-visible:shadow-focus"
+          className="absolute top-1.5 right-1.5 flex size-8 items-center justify-center rounded-full bg-chalk text-ink opacity-0 shadow-lifted outline-none group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:shadow-focus"
         >
           <PlusIcon className="size-4" />
         </button>

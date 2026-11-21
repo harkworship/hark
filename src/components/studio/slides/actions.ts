@@ -3,6 +3,7 @@
  * the keyboard, the toolbars and the right-click menu all call these, so a
  * command behaves the same wherever it starts. Each one is a single undo step.
  */
+import { effectiveParagraphs, mergeRuns, RUN_STYLE_KEYS } from "@/lib/rich-text"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { Presentation, SlideElement, TextElement } from "@/types/presentation"
 import { SLIDE_H, SLIDE_W } from "@/types/presentation"
@@ -48,6 +49,9 @@ export function select(ids: string[]) {
   ps().setSelection(withGroups(currentElements(), ids))
 }
 
+/** The run styles the toolbar sets on the open box. */
+export type RunCss = "color" | "fontFamily" | "fontSize" | "letterSpacing"
+
 /**
  * The live text box, while one is being typed in. The toolbar styles the
  * typed selection through it instead of the whole box.
@@ -55,7 +59,11 @@ export function select(ids: string[]) {
 export interface LiveText {
   exec: (cmd: string) => void
   /** Style the typed selection. False when nothing is selected. */
-  style: (prop: "color" | "fontFamily" | "fontSize", value: string) => boolean
+  style: (prop: Exclude<RunCss, "letterSpacing">, value: string) => boolean
+  /** Drop `prop` from every run in the box, as the whole box takes a new one. */
+  clear: (prop: RunCss) => void
+  /** Focus the box again with the caret where it was. */
+  focus: () => void
 }
 
 export const liveText: { current: LiveText | null } = { current: null }
@@ -66,53 +74,137 @@ export function focusCanvas() {
 }
 
 /**
+ * Focus is on nothing in particular: the page, a control that has gone, or
+ * the studio itself, where the dialog's focus trap puts a lost focus.
+ */
+export function focusLost(): boolean {
+  const a = document.activeElement
+  return !a || a === document.body || !a.isConnected || a.matches("[data-studio-root]")
+}
+
+/**
  * After something that removes the focused control (a delete from a toolbar or
- * menu), put focus back on the canvas once the old control has gone. The
- * dialog's focus trap catches a lost focus on the studio itself, so that
- * counts as lost too.
+ * menu, or a side panel closing), put focus back once the old control has
+ * gone: on the text box if one is still open, else on the canvas.
  */
 export function refocusIfLost() {
   requestAnimationFrame(() => {
-    const a = document.activeElement
-    if (!a || a === document.body || !a.isConnected || a.matches("[data-studio-root]"))
-      focusCanvas()
+    if (!focusLost()) return
+    if (studioUi.get().editingTextId && liveText.current) liveText.current.focus()
+    else focusCanvas()
   })
 }
 
 /**
- * The undo step a typing session opened, with the redo steps it cleared, so
- * a session that changed nothing can give both back.
+ * The undo step the open text box's typing took. Typing joins it while it is
+ * still the newest step.
  */
-let typing: { id: string; step: Presentation; future: Presentation[] } | null = null
-
-function elementIn(deck: Presentation, id: string): SlideElement | undefined {
-  for (const els of [deck.master.elements, ...deck.slides.map((x) => x.elements)]) {
-    const el = els.find((e) => e.id === id)
-    if (el) return el
-  }
-  return undefined
-}
+let typingStep: Presentation | undefined
+/** The redo steps that opening `typingStep` cleared. */
+let typingFuture: Presentation[] = []
+/** The oldest undo step that opening `typingStep` pushed out of a full history. */
+let typingDropped: Presentation | undefined
 
 export function editText(id: string) {
   const el = currentElements().find((e) => e.id === id)
   if (!el || el.type !== "text" || el.locked) return
-  // One undo step for the whole typing session.
-  const { future } = ps()
-  ps().snapshot()
-  typing = { id, step: ps().past[ps().past.length - 1], future }
+  typingStep = undefined
+  typingFuture = []
+  typingDropped = undefined
   ps().setSelection([id])
   studioUi.set({ editingTextId: id })
 }
 
+/**
+ * The open text box calls this before it writes a change. The first change
+ * opens the typing's undo step, so a box left as it was takes no step. If
+ * anything else took a step since, the typing opens a new one.
+ */
+export function beforeTyping() {
+  const top = () => ps().past[ps().past.length - 1]
+  if (typingStep && top() === typingStep) return
+  typingFuture = ps().future
+  const oldest = ps().past[0]
+  ps().snapshot()
+  typingStep = top()
+  typingDropped = oldest && ps().past[0] !== oldest ? oldest : undefined
+}
+
+/** The text element `id` in a deck, on any slide or the master. */
+function textIn(deck: Presentation, id: string): TextElement | undefined {
+  const all = [...deck.master.elements, ...deck.slides.flatMap((x) => x.elements)]
+  return all.find((e): e is TextElement => e.id === id && e.type === "text")
+}
+
+/**
+ * The same text box. Text written back as paragraphs, with each run's style
+ * spelled out, matches the same text held plain or with fewer overrides.
+ */
+function sameText(a: TextElement, b: TextElement): boolean {
+  const sorted = (_: string, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : 1)))
+      : v
+  const look = (e: TextElement) =>
+    JSON.stringify(
+      {
+        ...e,
+        paragraphs: effectiveParagraphs(e).map((p) => ({
+          align: p.align ?? e.align,
+          runs: mergeRuns(
+            p.runs.map((r) => ({
+              text: r.text,
+              ...Object.fromEntries(RUN_STYLE_KEYS.map((k) => [k, r[k] ?? e[k]])),
+            })),
+          ),
+        })),
+      },
+      sorted,
+    )
+  return look(a) === look(b)
+}
+
+/**
+ * Typing that ended with the box as it was takes back its undo step, so the
+ * next undo undoes something and the redo steps it cleared come back.
+ */
+function dropEmptyTyping(id: string) {
+  const { past } = ps()
+  if (!typingStep || past[past.length - 1] !== typingStep) return
+  const was = textIn(typingStep, id)
+  const now = currentElements().find((e): e is TextElement => e.id === id && e.type === "text")
+  if (!was || !now || !sameText(was, now)) return
+  ps().commitElements((els) => els.map((e) => (e.id === id ? was : e)), false)
+  const rest = past.slice(0, -1)
+  usePresentationStore.setState({
+    past: typingDropped ? [typingDropped, ...rest] : rest,
+    future: typingFuture,
+  })
+}
+
 export function stopEditing() {
+  const id = studioUi.get().editingTextId
+  if (id) dropEmptyTyping(id)
+  typingStep = undefined
+  typingFuture = []
+  typingDropped = undefined
   studioUi.set({ editingTextId: null, inline: null })
-  const t = typing
-  typing = null
-  const { past, draft } = ps()
-  // Nothing else took a step since, and the box is as it was: drop the empty step.
-  if (!t || !draft || past[past.length - 1] !== t.step) return
-  if (JSON.stringify(elementIn(draft, t.id)) !== JSON.stringify(elementIn(t.step, t.id))) return
-  usePresentationStore.setState({ past: past.slice(0, -1), future: t.future })
+}
+
+/**
+ * Undo and redo end any text edit first. The open box holds its own copy of
+ * the text, which would put the old text back on the next key.
+ */
+export function undo() {
+  if (studioUi.get().editingTextId) stopEditing()
+  ps().undo()
+  refocusIfLost()
+}
+
+export function redo() {
+  if (studioUi.get().editingTextId) stopEditing()
+  ps().redo()
+  refocusIfLost()
 }
 
 /**
@@ -140,6 +232,24 @@ export function naturalSizeOf(id: string): { w: number; h: number } | undefined 
 
 function commit(fn: (els: SlideElement[]) => SlideElement[]) {
   ps().commitElements(fn)
+}
+
+/** The undo step the last key press opened, which its held repeats join. */
+let held: Presentation | undefined
+
+/**
+ * Commit a key's change. A repeat from a held key joins the step its first
+ * press opened, so holding an arrow is one undo step and does not push older
+ * steps out of the history. If anything took a step since, it opens a new one.
+ */
+function commitKey(repeat: boolean, fn: (els: SlideElement[]) => SlideElement[]) {
+  const top = () => ps().past[ps().past.length - 1]
+  if (repeat && held && top() === held) {
+    ps().commitElements(fn, false)
+    return
+  }
+  ps().commitElements(fn)
+  held = top()
 }
 
 function ids(): string[] {
@@ -209,17 +319,18 @@ export const act = {
     if (ids().length < 3) return
     commit((els) => distributeEls(els, ids(), axis))
   },
-  nudge(dx: number, dy: number) {
+  /** `repeat` is true for a held key's repeats, which join the first press's undo step. */
+  nudge(dx: number, dy: number, repeat = false) {
     if (!selectedElements().some((e) => !e.locked)) return
-    commit((els) => nudgeEls(els, ids(), dx, dy))
+    commitKey(repeat, (els) => nudgeEls(els, ids(), dx, dy))
   },
-  resize(dw: number, dh: number) {
+  resize(dw: number, dh: number, repeat = false) {
     if (!selectedElements().some((e) => !e.locked)) return
-    commit((els) => resizeEls(els, ids(), dw, dh))
+    commitKey(repeat, (els) => resizeEls(els, ids(), dw, dh))
   },
-  rotate(deg: number) {
+  rotate(deg: number, repeat = false) {
     if (!selectedElements().some((e) => !e.locked)) return
-    commit((els) => rotateEls(els, ids(), deg))
+    commitKey(repeat, (els) => rotateEls(els, ids(), deg))
   },
   selectAll() {
     ps().setSelection(
@@ -261,6 +372,8 @@ export const act = {
       panel: null,
       editingTextId: null,
     })
+    // The crop keys work on the canvas, wherever the crop started.
+    focusCanvas()
   },
   applyCrop() {
     const crop = studioUi.get().crop
@@ -293,21 +406,24 @@ export function scaleText(el: TextElement, s: number): Partial<TextElement> {
   }
 }
 
-/** Run a canvas key command. Returns false when there was nothing to do. */
-export function runCanvasCommand(cmd: CanvasCommand): boolean {
+/**
+ * Run a canvas key command. `repeat` is true when the key is held down.
+ * Returns false when there was nothing to do.
+ */
+export function runCanvasCommand(cmd: CanvasCommand, repeat = false): boolean {
   const hasSel = ids().length > 0
   switch (cmd.kind) {
     case "nudge":
       if (!hasSel) return false
-      act.nudge(cmd.dx, cmd.dy)
+      act.nudge(cmd.dx, cmd.dy, repeat)
       return true
     case "resize":
       if (!hasSel) return false
-      act.resize(cmd.dw, cmd.dh)
+      act.resize(cmd.dw, cmd.dh, repeat)
       return true
     case "rotate":
       if (!hasSel) return false
-      act.rotate(cmd.deg)
+      act.rotate(cmd.deg, repeat)
       return true
     case "delete":
       if (!hasSel) return false
@@ -326,10 +442,10 @@ export function runCanvasCommand(cmd: CanvasCommand): boolean {
       act.paste()
       return true
     case "undo":
-      ps().undo()
+      undo()
       return true
     case "redo":
-      ps().redo()
+      redo()
       return true
     case "group":
       act.group()

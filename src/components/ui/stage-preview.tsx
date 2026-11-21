@@ -15,6 +15,15 @@ import { buildStartDelaySeconds } from "@/lib/transition"
 import { mountProgramVideo } from "@/engine/program-video"
 import { cn } from "@/lib/utils"
 
+/**
+ * A monitor body that is a size container, so the frame inside can fit both
+ * its width and its height. Pair it with {@link STAGE_FIT} on the frame.
+ */
+export const STAGE_BODY =
+  "flex min-h-0 flex-1 items-center justify-center p-3 [container-type:size]"
+/** The widest 16:9 frame that fits the body. A short body narrows it. */
+export const STAGE_FIT = "w-[min(100cqw,100cqh*16/9)]"
+
 interface StagePreviewProps {
   theme: BroadcastTheme
   verse: VerseRenderData | null
@@ -46,9 +55,6 @@ interface StagePreviewProps {
  * `live-output-view` makes. The Program monitor also animates between frames
  * with {@link LayeredTransition}.
  */
-/** Inside a size container: as large as fits at 16:9, whichever side runs out first. */
-export const FIT_STAGE = "w-[min(100cqw,calc(100cqh*16/9))]"
-
 export function StagePreview({
   theme,
   verse,

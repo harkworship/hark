@@ -148,6 +148,8 @@ function HexField({ value, onCommit }: { value: string; onCommit: (hex: string) 
     setDraft(value)
   }
   const valid = normalizeHex(draft)
+  // What Enter sent, so the blur that follows does not send it again.
+  const sent = useRef<string | null>(null)
   return (
     <label className="flex min-w-0 flex-1 items-center gap-2 rounded-full bg-control px-3">
       <span className="text-[13px] text-text-3">Hex</span>
@@ -156,11 +158,21 @@ function HexField({ value, onCommit }: { value: string; onCommit: (hex: string) 
         aria-label="Hex colour"
         aria-invalid={!valid}
         spellCheck={false}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => (valid ? onCommit(valid) : setDraft(value))}
+        onChange={(e) => {
+          sent.current = null
+          setDraft(e.target.value)
+        }}
+        onBlur={() => {
+          // Leaving the field sends only a colour typed there.
+          if (!valid) setDraft(value)
+          else if (valid !== sent.current && valid !== normalizeHex(value)) onCommit(valid)
+        }}
         onKeyDown={(e) => {
           e.stopPropagation()
-          if (e.key === "Enter" && valid) onCommit(valid)
+          if (e.key === "Enter" && valid) {
+            sent.current = valid
+            onCommit(valid)
+          }
         }}
         className="h-9 min-w-0 flex-1 bg-transparent font-mono text-[14px] text-text outline-none"
       />

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
-import { listen } from "@tauri-apps/api/event"
+import { flushSync } from "react-dom"
+import { emit, listen } from "@tauri-apps/api/event"
 import { renderVerse } from "@/lib/verse-renderer"
 import { ensureThemeImages } from "@/lib/theme-images"
 import { ensureThemeFonts } from "@/lib/theme-fonts"
@@ -8,9 +9,24 @@ import type { MediaItem, Slide } from "@/types"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
 import { objectFitOf } from "@/types/media"
-import { loopFromStart, nativeLoop, reachedOut, seekToStart, trimStart } from "@/lib/media-trim"
-import { useVideoSync } from "@/hooks/use-video-sync"
-import { followState, hideSelf } from "@/lib/screens"
+import {
+  atEnd,
+  loopFromStart,
+  nativeLoop,
+  reachedOut,
+  seekToStart,
+  syncVideo,
+  trimStart,
+} from "@/lib/media-trim"
+import {
+  FRAME_APPLIED,
+  followState,
+  hideSelf,
+  MEDIA_ENDED,
+  MEDIA_STARTED,
+  type MediaEnded,
+  type MediaStarted,
+} from "@/lib/screens"
 import { slideLayers } from "@/components/broadcast/slide-layers"
 import { CountdownView } from "@/components/broadcast/countdown-view"
 import { LayeredTransition, BlackFrame } from "@/components/broadcast/transition-compositor"
@@ -22,6 +38,10 @@ interface LivePayload {
   theme: BroadcastTheme
   verse: VerseRenderData | null
   media?: MediaItem | null
+  /** Counts each new media sent to the output. Echoed back when a clip starts. */
+  mediaTake?: number
+  /** The live clip's playback revision. Echoed back when a clip starts or ends. */
+  mediaRev?: number
   slide?: Slide | null
   countdown?: CountdownState | null
   /** Keys for the background and optional foreground frames, plus the resolved transition. */
@@ -30,6 +50,34 @@ interface LivePayload {
   transition?: TransitionSpec
   /** How many of the live slide's click builds are revealed. */
   buildStep?: number
+  /**
+   * Set when the control window is about to show this window from hidden.
+   * The frame replaces the one held here at once, with no transition, and
+   * the window says so with `FRAME_APPLIED`, so no old frame shows.
+   */
+  cut?: number
+}
+
+/** The key of the frame's foreground layer, or null when it has none. */
+function foregroundOf(p: LivePayload | null): string | null {
+  return p?.foregroundKey != null && renderFrame(p).foreground != null ? p.foregroundKey : null
+}
+
+/**
+ * True when `root` holds the frame for `p` and nothing else: one background
+ * layer with its key, its foreground layer if it has one, and no layer still
+ * going out. This reads what is mounted, so it holds whichever way the
+ * frames before it went.
+ */
+function showsOnly(root: HTMLElement | null, p: LivePayload | null): boolean {
+  if (!root) return false
+  const mounted = [...root.querySelectorAll<HTMLElement>("[data-frame-layer]")].map(
+    (el) => `${el.dataset.frameLayer} ${el.dataset.frameKey}`,
+  )
+  const want = [`background ${p?.backgroundKey ?? "__black__"}`]
+  const fg = foregroundOf(p)
+  if (fg !== null) want.push(`foreground ${fg}`)
+  return mounted.length === want.length && want.every((w) => mounted.includes(w))
 }
 
 /** True when the verse canvas is live. NDI captures nothing else. */
@@ -55,6 +103,9 @@ function isVerseLive(p: LivePayload | null): boolean {
  */
 export function LiveOutputView() {
   const [payload, setPayload] = useState<LivePayload | null>(null)
+  /** Bumped by a cut, so the old frame is dropped rather than animated out. */
+  const [cuts, setCuts] = useState(0)
+  const rootRef = useRef<HTMLDivElement>(null)
   const payloadRef = useRef<LivePayload | null>(null)
   const ndiCanvasRef = useRef<HTMLCanvasElement>(null)
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map())
@@ -86,7 +137,20 @@ export function LiveOutputView() {
   const apply = useCallback(
     (p: LivePayload | null) => {
       payloadRef.current = p
-      setPayload(p)
+      const cut = p?.cut
+      if (cut !== undefined) {
+        // A cut to the frame already up alone keeps it mounted, so a video on
+        // air plays on rather than restart from its in-point. With anything
+        // else up, or going out, it mounts the frame alone.
+        const keep = showsOnly(rootRef.current, p)
+        flushSync(() => {
+          setPayload(p)
+          if (!keep) setCuts((n) => n + 1)
+        })
+        void emit(FRAME_APPLIED, cut).catch(() => {})
+      } else {
+        setPayload(p)
+      }
       if (p?.theme) {
         const redraw = () => drawNdi(payloadRef.current)
         ensureThemeImages(p.theme, imageCacheRef.current, redraw)
@@ -144,7 +208,10 @@ export function LiveOutputView() {
 
   const frame = renderFrame(payload)
   return (
-    <div style={{ position: "fixed", inset: 0, background: "#000", overflow: "hidden" }}>
+    <div
+      ref={rootRef}
+      style={{ position: "fixed", inset: 0, background: "#000", overflow: "hidden" }}
+    >
       {/* NDI reads this canvas with drawImage, which uses the backing store,
           so opacity 0 still captures. It takes no part in the transition. */}
       <canvas
@@ -161,6 +228,7 @@ export function LiveOutputView() {
         }}
       />
       <LayeredTransition
+        key={cuts}
         transition={payload?.transition ?? DEFAULT_TRANSITION}
         backgroundKey={payload?.backgroundKey ?? "__black__"}
         background={frame.background}
@@ -185,7 +253,12 @@ function renderFrame(payload: LivePayload | null): {
   if (slide) {
     return slideLayers(slide, payload.transition ?? DEFAULT_TRANSITION, payload.buildStep ?? 0)
   }
-  if (media) return { background: <OutputMedia media={media} />, foreground: null }
+  if (media) {
+    return {
+      background: <OutputMedia media={media} take={payload.mediaTake} rev={payload.mediaRev} />,
+      foreground: null,
+    }
+  }
   if (countdown) {
     return {
       background: <CountdownView countdown={countdown} theme={theme} className="h-full w-full" />,
@@ -196,25 +269,117 @@ function renderFrame(payload: LivePayload | null): {
   return { background: <BlackFrame />, foreground: null }
 }
 
+/** Tell the main window this take of a clip has started, once per take. */
+function tellStarted(
+  told: { current: number | null },
+  id: string,
+  take: number | undefined,
+  rev: number,
+  at: number,
+) {
+  if (take === undefined || told.current === take) return
+  told.current = take
+  void emit<MediaStarted>(MEDIA_STARTED, { id, take, rev, at }).catch(() => {})
+}
+
+/** Tell the main window this take of a clip has played to its end. */
+function tellEnded(id: string, take: number | undefined, rev: number) {
+  if (take === undefined) return
+  void emit<MediaEnded>(MEDIA_ENDED, { id, take, rev }).catch(() => {})
+}
+
+/**
+ * Put a player that has just loaded its clip where the take is. A seek that
+ * reached the output is always this take's (the store strips older ones), and
+ * a webview may drop a seek set before the clip loaded, so set it again here.
+ */
+function startAt(v: HTMLVideoElement, media: MediaItem): void {
+  if (media.seekToken !== undefined && media.seekTime !== undefined) v.currentTime = media.seekTime
+  else seekToStart(v, media)
+}
+
 /**
  * Fullscreen image or video layer. The media settings drive playback
  * imperatively. `paused` toggles playback and `restartToken` seeks to 0, so
  * the operator's controls steer the live video without remounting it.
+ *
+ * When a take of a clip first plays, it tells the main window, whose copy of
+ * the clip waits for that to stay in step with the room. A seek the operator
+ * made before this player mounted belongs to this take, so it is applied at
+ * mount. When the clip plays to its end it tells the main window again, which
+ * runs the end behavior then.
+ *
+ * A clip taken again while its last take is still leaving, or holding its last
+ * frame, comes back to this same player. It goes back to the start, and the
+ * take counts as started once that seek has landed and the player is playing:
+ * on `seeked` if it plays on from there, or on `playing` if it had to buffer.
+ *
+ * Both events carry the playback revision this player has applied, so the
+ * main window drops one sent before a seek or restart that has not reached
+ * this player yet.
  */
-function OutputMedia({ media }: { media: MediaItem }) {
+function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number; rev?: number }) {
   const videoRef = useRef<HTMLVideoElement>(null)
+  const startedTake = useRef<number | null>(null)
+  const applied = useRef<ReturnType<typeof syncVideo> | null>(null)
+  const syncedTake = useRef(take)
+  const syncedRev = useRef(rev)
 
-  useVideoSync(videoRef, media, true)
+  /** Report the take once the player is playing where it was put. */
+  const report = (v: HTMLVideoElement, playing: boolean) => {
+    if (v.seeking) return
+    if (!playing && (v.paused || v.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)) return
+    tellStarted(startedTake, media.id, take, syncedRev.current, v.currentTime)
+  }
+
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v) return
+    if (take !== syncedTake.current) {
+      syncedTake.current = take
+      applied.current = null
+      v.currentTime = trimStart(media)
+      // `ended` can stay true until the rewind lands, and syncVideo does not
+      // play a player at its end.
+      if (!media.paused) void v.play().catch(() => {})
+    }
+    const seeked = media.seekToken !== undefined && media.seekToken !== applied.current?.seekToken
+    const restarted =
+      media.restartToken !== undefined && media.restartToken !== applied.current?.restartToken
+    const resumed = applied.current?.paused === true && !media.paused
+    applied.current = syncVideo(v, media, applied.current, true, true)
+    syncedRev.current = rev
+    // A clip that held its last frame paused itself there. A seek back plays
+    // it again unless the operator paused it.
+    if (seeked && !media.paused && v.paused) void v.play().catch(() => {})
+    // Resumed at its end or out-point, the player stays there with nothing
+    // left to play, so this is its end. A seek or restart moves it, though
+    // `ended` can stay true until that seek lands.
+    else if (resumed && !seeked && !restarted && !media.loop && atEnd(v, media))
+      tellEnded(media.id, take, rev)
+    // Loop is on and this player stopped at its end, for example it got there
+    // just before the Loop frame did. Wrap it, as the main window's copy does.
+    // A clip the operator paused stays put until Play.
+    else if (media.loop && !media.paused && !resumed && !restarted && atEnd(v, media)) {
+      v.currentTime = trimStart(media)
+      void v.play().catch(() => {})
+    }
+  }, [media, take, rev])
 
   // Keep playback inside [inPoint, outPoint] and loop the trimmed segment by hand.
+  // A seek past the out-point while paused lands on it too, so the room never
+  // sees trimmed footage. Only a player that was playing has reached the end.
   const onTimeUpdate = () => {
     const v = videoRef.current
     if (!v || !reachedOut(v, media)) return
-    if (media.loop) v.currentTime = trimStart(media)
-    else {
-      v.pause()
-      if (media.outPoint != null) v.currentTime = media.outPoint
+    if (media.loop) {
+      v.currentTime = trimStart(media)
+      return
     }
+    const playing = !v.paused
+    v.pause()
+    if (media.outPoint != null && v.currentTime > media.outPoint) v.currentTime = media.outPoint
+    if (playing) tellEnded(media.id, take, syncedRev.current)
   }
 
   const style = {
@@ -235,9 +400,13 @@ function OutputMedia({ media }: { media: MediaItem }) {
       loop={nativeLoop(media)}
       muted={media.mute}
       playsInline
-      onLoadedMetadata={(e) => seekToStart(e.currentTarget, media)}
+      onLoadedMetadata={(e) => startAt(e.currentTarget, media)}
       onTimeUpdate={onTimeUpdate}
-      onEnded={(e) => loopFromStart(e.currentTarget, media)}
+      onPlaying={(e) => report(e.currentTarget, true)}
+      onSeeked={(e) => report(e.currentTarget, false)}
+      onEnded={(e) => {
+        if (!loopFromStart(e.currentTarget, media)) tellEnded(media.id, take, syncedRev.current)
+      }}
       style={style}
     />
   )

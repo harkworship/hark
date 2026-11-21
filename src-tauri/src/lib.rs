@@ -1,9 +1,25 @@
 mod commands;
 mod events;
 mod memstats;
+mod quit;
 mod state;
 
 use std::sync::Mutex;
+
+/// Send `set_active_translation` to its own handler and every other command to
+/// `handler`. A Bible switch takes its number as the request arrives, because
+/// an async command runs only once its task does, and a later switch's task
+/// can run first.
+fn route_bible_switch<R: tauri::Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if invoke.message.command() == "set_active_translation" {
+            return commands::bible::set_active_translation(invoke);
+        }
+        handler(invoke)
+    }
+}
 
 #[expect(clippy::too_many_lines, reason = "app setup is inherently complex")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -11,7 +27,12 @@ pub fn run() {
     // Load src-tauri/.env first, then ../.env from the project root.
     dotenvy::dotenv().ok();
     dotenvy::from_filename("../.env").ok();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Quit saves first, like closing the window (see quit.rs).
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(quit::menu);
+    builder
+        .on_menu_event(quit::on_menu_event)
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(tauri_plugin_log::log::LevelFilter::Info)
@@ -20,19 +41,25 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .manage(commands::saved_data::SaveOrder::default())
         .manage(Mutex::new(state::AppState::new()))
         .manage(Mutex::new(hark_detection::DetectionPipeline::new()))
         .manage(Mutex::new(hark_broadcast::ndi::NdiRuntime::default()))
         .manage(Mutex::new(hark_detection::DirectDetector::new()))
         .manage(Mutex::new(hark_detection::DetectionMerger::new()))
         .manage(Mutex::new(hark_detection::ReadingMode::new()))
-        .manage(Mutex::new(hark_detection::SongSpotter::new()))
+        .manage(Mutex::new(commands::song_detection::SessionSpotter::new()))
         .manage(Mutex::new(commands::song_detection::SongCooldown::new()))
         .manage(Mutex::new(commands::remote::OscRuntime::new()))
         .manage(Mutex::new(commands::remote::HttpRuntime::new()))
         .manage(Mutex::new(commands::live_output::LiveOutputState::default()))
         .manage(Mutex::new(commands::live_output::StageDataState::default()))
-        .invoke_handler(tauri::generate_handler![
+        .manage(commands::detection::MeaningSearch::new())
+        .invoke_handler(route_bible_switch(tauri::generate_handler![
+            commands::saved_data::check_saved_file,
+            commands::saved_data::keep_saved_copy,
+            commands::saved_data::set_saved_value,
+            commands::saved_data::saved_order,
             commands::bible::list_translations,
             commands::bible::list_books,
             commands::bible::get_chapter,
@@ -41,7 +68,6 @@ pub fn run() {
             commands::bible::get_translation_verses_for_search,
             commands::bible::get_cross_references,
             commands::bible::get_active_translation,
-            commands::bible::set_active_translation,
             commands::songs::list_hymnals,
             commands::songs::list_songs,
             commands::songs::get_song,
@@ -81,11 +107,15 @@ pub fn run() {
             commands::live_output::show_live_output,
             commands::live_output::hide_live_output,
             commands::live_output::live_output_is_open,
+            commands::live_output::live_output_shown_on,
+            commands::live_output::live_output_follow,
             commands::live_output::set_stage_data,
             commands::live_output::get_stage_data,
             commands::live_output::show_stage_display,
             commands::live_output::hide_stage_display,
             commands::live_output::stage_display_is_open,
+            commands::live_output::stage_display_shown_on,
+            commands::live_output::stage_display_follow,
             commands::media::import_media,
             commands::media::import_media_bytes,
             commands::media::delete_media,
@@ -106,10 +136,9 @@ pub fn run() {
             commands::remote::get_http_status,
             commands::remote::update_remote_status,
             commands::remote::get_remote_address,
-        ])
+        ]))
         .setup(|app| {
             use tauri::Manager;
-            use tauri_plugin_store::StoreExt;
 
             memstats::spawn();
 
@@ -177,23 +206,19 @@ pub fn run() {
 
                 let managed_state = app.state::<Mutex<state::AppState>>();
                 let mut state = managed_state.lock().unwrap();
-                state.bible_db = Some(bible_db);
+                state.bible_db = Some(std::sync::Arc::new(bible_db));
                 drop(state);
             } else {
                 log::warn!("Bible database not found at {}", db_path.display());
             }
 
             // AI acceleration preference. The frontend hydrates settings after
-            // setup runs, so read the persisted store here. Drop the store Arc
-            // right after this read. Dropping it removes the registry entry,
-            // so the frontend's later load("settings.json", { autoSave: false })
-            // creates its own handle. If the backend kept its handle, which
-            // autosaves every 100ms, it would shadow the frontend's settings
-            // and drift from them.
-            let accel_pref = app
-                .store("settings.json")
-                .ok()
-                .and_then(|s| s.get("aiAcceleration"))
+            // setup runs, so read the saved file here. It is read straight
+            // from disk, not through the store plugin: the plugin would open
+            // an unreadable file as an empty store, keep it registered, and
+            // write it over the file at exit. The frontend's check_saved_file
+            // then reports the file and keeps a copy.
+            let accel_pref = commands::saved_data::read_saved_value(app.handle(), "settings.json", "aiAcceleration")
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .unwrap_or_else(|| "auto".to_string());
             let accel = if accel_pref == "cpu" {

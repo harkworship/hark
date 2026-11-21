@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest"
-import { trimStart, nativeLoop, reachedOut, syncVideo } from "@/lib/media-trim"
+import { atEnd, trimStart, nativeLoop, reachedOut, syncVideo } from "@/lib/media-trim"
 import type { MediaItem } from "@/types"
 
 function video(patch: Partial<MediaItem> = {}): MediaItem {
@@ -37,6 +37,17 @@ describe("media-trim", () => {
     expect(reachedOut(fakeEl(8), video({ outPoint: 8 }))).toBe(true)
     expect(reachedOut(fakeEl(9), video({ outPoint: 8 }))).toBe(true)
   })
+
+  it("atEnd sees the real end while native loop is set", () => {
+    // Chrome and WebKitGTK report `ended` false once `loop` is set.
+    const at = (currentTime: number, duration: number) =>
+      ({ currentTime, duration, ended: false, loop: true }) as HTMLVideoElement
+    expect(atEnd(at(10, 10), video({ loop: true }))).toBe(true)
+    expect(atEnd(at(9.9, 10), video({ loop: true }))).toBe(false)
+    // No metadata yet: duration is NaN, or 0 before a source loads.
+    expect(atEnd(at(0, NaN), video({ loop: true }))).toBe(false)
+    expect(atEnd(at(0, 0), video({ loop: true }))).toBe(false)
+  })
 })
 
 describe("syncVideo", () => {
@@ -73,6 +84,50 @@ describe("syncVideo", () => {
     expect(v.currentTime).toBe(40)
     expect(v.volume).toBe(0.5)
     expect(v.pause).toHaveBeenCalled()
+  })
+
+  it("plays from a seek or restart that unpauses a clip held at its end", () => {
+    const v = video()
+    const applied = syncVideo(v, { ...base, paused: true }, null, false)
+    ;(v as { ended: boolean }).ended = true
+    syncVideo(v, { ...base, paused: false, seekToken: 1, seekTime: 4 }, applied, false)
+    expect(v.currentTime).toBe(4)
+    expect(v.play).toHaveBeenCalledTimes(1)
+
+    v.play.mockClear()
+    v.currentTime = 12
+    syncVideo(v, { ...base, inPoint: 1, paused: false, restartToken: 1 }, applied, false)
+    expect(v.currentTime).toBe(1)
+    expect(v.play).toHaveBeenCalled()
+  })
+
+  it("does not play past the out-point when resumed there", () => {
+    const v = video()
+    const applied = syncVideo(v, { ...base, outPoint: 12, paused: true }, null, false)
+    syncVideo(v, { ...base, outPoint: 12, paused: false }, applied, false)
+    expect(v.play).not.toHaveBeenCalled()
+    expect(v.currentTime).toBe(12)
+  })
+
+  it("loops from the trim start when resumed at the end", () => {
+    const v = video()
+    let applied = syncVideo(
+      v,
+      { ...base, loop: true, inPoint: 3, outPoint: 12, paused: true },
+      null,
+      false,
+    )
+    syncVideo(v, { ...base, loop: true, inPoint: 3, outPoint: 12, paused: false }, applied, false)
+    expect(v.currentTime).toBe(3)
+    expect(v.play).toHaveBeenCalledTimes(1)
+
+    v.play.mockClear()
+    v.currentTime = 20
+    ;(v as { ended: boolean }).ended = true
+    applied = syncVideo(v, { ...base, loop: true, inPoint: 3, paused: true }, null, false)
+    syncVideo(v, { ...base, loop: true, inPoint: 3, paused: false }, applied, false)
+    expect(v.currentTime).toBe(3)
+    expect(v.play).toHaveBeenCalledTimes(1)
   })
 
   it("restarts at the in-point and seeks on a new seek token", () => {

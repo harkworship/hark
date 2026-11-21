@@ -292,6 +292,8 @@ function TextBar({ el, editing }: { el: TextElement; editing: boolean }) {
       : { bold: el.fontWeight >= 600, italic: el.italic, underline: el.underline }
 
   const setFont = (fontFamily: string) => {
+    // A font picked from the list is done with the list, so typing goes on.
+    liveText.current?.focus()
     if (liveText.current?.style("fontFamily", fontFamily)) return
     patchSelected(textOnly(() => ({ fontFamily })))
   }
@@ -302,10 +304,10 @@ function TextBar({ el, editing }: { el: TextElement; editing: boolean }) {
 
   return (
     <FloatingBar label="Text tools">
-      <FontPicker value={el.fontFamily} onPick={setFont} />
+      <FontPicker value={(editing && inline?.fontFamily) || el.fontFamily} onPick={setFont} />
       <Stepper
         label="Font size"
-        value={Math.round(el.fontSize)}
+        value={Math.round((editing && inline?.fontSize) || el.fontSize)}
         step={4}
         min={8}
         max={400}
@@ -320,7 +322,7 @@ function TextBar({ el, editing }: { el: TextElement; editing: boolean }) {
         <span
           aria-hidden
           className="size-4 rounded-full border border-control-line"
-          style={{ background: el.color }}
+          style={{ background: (editing && inline?.color) || el.color }}
         />
         <Words>Colour</Words>
       </ToolButton>
@@ -389,12 +391,13 @@ function ParagraphPopover({ el }: { el: TextElement }) {
         min={-20}
         max={100}
         onStart={sliderStart}
-        onChange={(letterSpacing) =>
+        onChange={(letterSpacing) => {
+          liveText.current?.clear("letterSpacing")
           patchSelected(
             textOnly(() => ({ letterSpacing })),
             false,
           )
-        }
+        }}
       />
       <SliderRow
         label="Line spacing"

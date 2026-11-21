@@ -96,7 +96,10 @@ export function SliderRow({
   )
 }
 
-/** A number box that commits on Enter or blur. Arrow keys step it (Shift for 10). */
+/**
+ * A number box that commits on Enter or blur. Arrow keys step it (Shift for 10).
+ * Esc puts the shown value back and goes on to the side panel, which closes.
+ */
 export function NumberField({
   label,
   value,
@@ -148,6 +151,12 @@ export function NumberField({
         onChange={(e) => setDraft(e.target.value)}
         onBlur={(e) => commit(e.target.value)}
         onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            // Written to the box too, so a blur as the panel closes commits nothing.
+            e.currentTarget.value = shown
+            setDraft(shown)
+            return
+          }
           e.stopPropagation()
           if (e.key === "Enter") commit(e.currentTarget.value)
           if (e.key === "ArrowUp" || e.key === "ArrowDown") {
@@ -155,7 +164,8 @@ export function NumberField({
             const n = clamp(
               Math.round(value) + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1),
             )
-            onCommit(n)
+            // At a limit nothing moves, so nothing commits and redo is kept.
+            if (n !== value) onCommit(n)
           }
         }}
         className="h-full min-w-0 flex-1 bg-transparent text-[14px] text-text tabular-nums outline-none"
@@ -184,8 +194,15 @@ export function Stepper({
   format?: (v: number) => string
 }) {
   const [draft, setDraft] = useState<string | null>(null)
+  // Esc drops the draft. The blur that follows runs before the drop renders,
+  // so it reads this instead.
+  const dropped = useRef(false)
   const clamp = (n: number) => Math.min(max, Math.max(min, n))
   const commit = () => {
+    if (dropped.current) {
+      dropped.current = false
+      return setDraft(null)
+    }
     if (draft === null) return
     const n = Number(draft)
     if (Number.isFinite(n) && n > 0 && clamp(Math.round(n)) !== value)
@@ -221,7 +238,7 @@ export function Stepper({
           e.stopPropagation()
           if (e.key === "Enter") e.currentTarget.blur()
           if (e.key === "Escape") {
-            setDraft(null)
+            dropped.current = true
             e.currentTarget.blur()
           }
         }}

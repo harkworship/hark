@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react"
+import { Activity, act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -10,7 +10,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { useBroadcastStore } from "@/stores/broadcast-store"
-import { useScheduleStore } from "@/stores/schedule-store"
+import { useScheduleStore, scheduleActions } from "@/stores/schedule-store"
 import type { MediaItem, ScheduleItem } from "@/types"
 import { SchedulePanel } from "./schedule-panel"
 
@@ -31,8 +31,9 @@ describe("schedule row", () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     Element.prototype.scrollIntoView = () => {}
     document.body.innerHTML = ""
-    useScheduleStore.setState({ items: [item], liveItem: item, highlightedId: null })
-    useBroadcastStore.setState({ programMedia: media, programCountdown: null })
+    useBroadcastStore.getState().clearProgram()
+    useScheduleStore.setState({ items: [item], liveItem: null, highlightedId: null })
+    scheduleActions.takeItem("i1")
     root = createRoot(document.body.appendChild(document.createElement("div")))
   })
 
@@ -48,5 +49,108 @@ describe("schedule row", () => {
     expect(row.className).toContain("bg-live/10")
     expect(row.className).toContain("ring-hear/50")
     expect(row.className).not.toContain("bg-hear")
+  })
+
+  it("shows the Remove button when it has keyboard focus", async () => {
+    await act(async () => root.render(<SchedulePanel />))
+    const row = document.querySelector('[data-schedule-idx="0"]')!
+    const remove = row.querySelector<HTMLButtonElement>('button[aria-label="Remove Welcome"]')!
+    expect(row.className).toMatch(/\bgroup\b/)
+    // Hover alone would leave it invisible to a keyboard user who tabs to it.
+    expect(remove.className).toContain("group-focus-within:opacity-100")
+    expect(remove.className).toContain("focus-visible:shadow-focus")
+  })
+
+  it("pulses a dot, not the label, when Hark hears a row that is not on air", async () => {
+    const heard = {
+      id: "i2",
+      kind: "media",
+      source: "ai-direct",
+      media: { ...media, id: "m2", name: "Offering" },
+    } as unknown as ScheduleItem
+    useScheduleStore.setState({ items: [item, heard], highlightedId: "i2" })
+    await act(async () => root.render(<SchedulePanel />))
+
+    const row = document.querySelector('[data-schedule-idx="1"]')!
+    expect(row.className).toContain("border-hear/50")
+    const label = [...row.querySelectorAll("span")].find((s) => s.textContent === "Offering")!
+    const badge = [...row.querySelectorAll("*")].find((s) => s.textContent === "AI")!
+    // Nothing that holds the label or the badge may fade.
+    for (const el of [label, badge]) {
+      for (let n: Element | null = el; n && n !== document.body; n = n.parentElement) {
+        expect(n.className, n.tagName).not.toMatch(/animate-/)
+      }
+    }
+    expect(row.querySelector('[data-slot="heard-dot"]')!.className).toContain("animate-pulse")
+  })
+})
+
+describe("schedule scroll", () => {
+  let root: Root
+  const other = { ...item, id: "i2", media: { ...media, id: "m2", name: "Notices" } }
+  const scrolled: string[] = []
+
+  const frame = () => act(() => new Promise<void>((r) => requestAnimationFrame(() => r())))
+  const show = (on: boolean) =>
+    act(() =>
+      root.render(
+        <Activity mode={on ? "visible" : "hidden"}>
+          <SchedulePanel />
+        </Activity>,
+      ),
+    )
+
+  beforeEach(async () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    scrolled.length = 0
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.textContent ?? "")
+    }
+    document.body.innerHTML = ""
+    useScheduleStore.setState({ items: [item, other], liveItem: item, highlightedId: null })
+    root = createRoot(document.body.appendChild(document.createElement("div")))
+    show(true)
+    await frame()
+  })
+
+  afterEach(() => act(() => root.unmount()))
+
+  it("leaves a scrolled list alone when the piece comes back", async () => {
+    expect(scrolled).toEqual([expect.stringContaining("Welcome")])
+    scrolled.length = 0
+    show(false)
+    show(true)
+    await frame()
+    expect(scrolled).toEqual([])
+  })
+
+  it("shows the item that went live just before the piece was hidden", async () => {
+    scrolled.length = 0
+    act(() => useScheduleStore.setState({ liveItem: other }))
+    // Hidden before the frame that scrolls.
+    show(false)
+    await frame()
+    show(true)
+    await frame()
+    expect(scrolled).toEqual([expect.stringContaining("Notices")])
+  })
+
+  it("does not scroll when live goes to another item and back before the frame", async () => {
+    scrolled.length = 0
+    act(() => {
+      useScheduleStore.setState({ liveItem: other })
+      useScheduleStore.setState({ liveItem: item })
+    })
+    await frame()
+    expect(scrolled).toEqual([])
+  })
+
+  it("shows the item that went live while the piece was away", async () => {
+    scrolled.length = 0
+    show(false)
+    act(() => useScheduleStore.setState({ liveItem: other }))
+    show(true)
+    await frame()
+    expect(scrolled).toEqual([expect.stringContaining("Notices")])
   })
 })

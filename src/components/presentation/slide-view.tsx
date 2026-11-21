@@ -186,7 +186,9 @@ function TextContent({ el, build }: { el: TextElement; build?: ParagraphBuild })
                 build={build}
                 style={{ textAlign: align, paddingLeft: "1.3em", textIndent: "-1.3em" }}
               >
-                {marker}
+                <span style={{ textDecoration: el.underline ? "underline" : "none" }}>
+                  {marker}
+                </span>
                 {spans}
               </Para>
             )
@@ -268,7 +270,8 @@ export const ElementContent = memo(function ElementContent({
             fontWeight: el.fontWeight,
             color: el.color,
             fontStyle: el.italic ? "italic" : "normal",
-            textDecoration: el.underline ? "underline" : "none",
+            // Rich text draws underline on each run, so a run can have it off.
+            textDecoration: el.underline && !hasRichText(el) ? "underline" : "none",
             textAlign: el.align,
             lineHeight: el.lineHeight,
             letterSpacing: el.letterSpacing,

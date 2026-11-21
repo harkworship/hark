@@ -25,6 +25,8 @@
 
 @custom-variant dark (&:is(.dark *));
 @custom-variant booth (&:is([data-mode="booth"] *));
+/* A dialog or alert dialog is open. Radix puts its content straight on the body. */
+@custom-variant modal-open (&:is(body:has(> [role$="dialog"][data-state="open"]) *));
 
 /*
  * Hark Mono. Values come from the "Mono · Color" variable collection in the
@@ -56,6 +58,8 @@
   --color-control-hover: var(--mono-control-dark-hover);
   --color-control-pressed: #141414;
   --color-control-edge: var(--mono-control-dark-border);
+  /* Edges of dark controls placed straight on the canvas: 3:1 or more against it. */
+  --color-canvas-edge: var(--mono-canvas-control-edge);
   --color-ghost: var(--mono-control-ghost);
   --color-chalk: var(--mono-control-white);
   --color-wash: #ffffff1f;
@@ -73,6 +77,7 @@
   --color-sel-edge: var(--mono-selection-stroke);
   --color-sel-text: var(--mono-selection-text);
   --color-sel-muted: var(--mono-selection-text-muted);
+  --color-scroll-thumb: var(--mono-scroll-thumb);
   --color-live: #ff3b30;
   --color-live-hover: #ff6259;
   --color-live-pressed: #e8392f;
@@ -86,14 +91,6 @@
   --color-hear-glow: #38d6ff73;
   --color-warning: #ffb020;
   --color-meter-off: #3a3a3a;
-
-  /* Kept for older components that still reference the Glacier scale. */
-  --color-glacier-300: #8be6ff;
-  --color-glacier-400: #5cddff;
-  --color-glacier-500: #38d6ff;
-  --color-glacier-600: #12b4e0;
-  --color-glacier-700: #0a3a4a;
-  --color-glacier-ink: #0b0b0b;
 
   /* shadcn bridge, so dialogs and menus pick up Mono. */
   --color-ring: var(--ring);
@@ -161,6 +158,7 @@
   --mono-canvas: #e7e7e7;
   --mono-text-on-canvas: #0b0b0b;
   --mono-text-on-canvas-muted: #5a5a5a;
+  --mono-canvas-control-edge: #6e6e6e;
   --mono-surface-card: #0b0b0b;
   --mono-surface-inset: #ffffff14;
   --mono-surface-raised: #161616;
@@ -169,6 +167,7 @@
   --mono-control-dark: #1c1c1c;
   --mono-control-dark-hover: #2a2a2a;
   --mono-control-dark-border: #ffffff14;
+  --mono-scroll-thumb: #6e6e6e;
   --mono-control-ghost: #ffffff3d;
   --mono-control-white: #ededed;
   --mono-text-primary: #f5f5f5;
@@ -180,23 +179,25 @@
   --mono-selection-text: #0b0b0b;
   --mono-selection-text-muted: #3a3a3a;
 
-  --background: #0b0b0b;
-  --foreground: #f5f5f5;
-  --card: #0b0b0b;
-  --card-foreground: #f5f5f5;
+  /* The shadcn names used by the older screens. They follow the Mono tokens
+     so a change there reaches every bg-primary and text-muted-foreground. */
+  --background: var(--mono-surface-card);
+  --foreground: var(--mono-text-primary);
+  --card: var(--mono-surface-card);
+  --card-foreground: var(--mono-text-primary);
   --popover: #141414;
-  --popover-foreground: #f5f5f5;
+  --popover-foreground: var(--mono-text-primary);
   --primary: #38d6ff;
   --primary-foreground: #0b0b0b;
-  --secondary: #1c1c1c;
-  --secondary-foreground: #f5f5f5;
-  --muted: #1c1c1c;
-  --muted-foreground: #bdbdbd;
+  --secondary: var(--mono-control-dark);
+  --secondary-foreground: var(--mono-text-primary);
+  --muted: var(--mono-control-dark);
+  --muted-foreground: var(--mono-text-tertiary);
   --accent: #262626;
-  --accent-foreground: #f5f5f5;
+  --accent-foreground: var(--mono-text-primary);
   /* Hark never uses red for errors or deletes. Red means on air. */
   --destructive: #ffb020;
-  --border: #ffffff14;
+  --border: var(--mono-border-hairline);
   --input: #ffffff1f;
   --ring: #f5f5f5;
   --radius: 0.875rem;
@@ -212,8 +213,10 @@
   --mono-canvas: #2a2a2a;
   --mono-text-on-canvas: #f5f5f5;
   --mono-text-on-canvas-muted: #999999;
+  --mono-canvas-control-edge: #858585;
   --mono-border-card: #ffffff3d;
   --mono-control-dark-border: #ffffff3d;
+  --mono-scroll-thumb: #999999;
   --mono-selection-fill: #bdbdbd;
   --mono-selection-stroke: #ededed;
 }
@@ -228,7 +231,7 @@
     @apply font-sans;
     color-scheme: dark;
     scrollbar-width: thin;
-    scrollbar-color: #ffffff29 transparent;
+    scrollbar-color: var(--mono-scroll-thumb) transparent;
   }
   body {
     @apply bg-background text-text antialiased;
@@ -313,6 +316,119 @@
   input[type="checkbox"]:disabled {
     opacity: 0.4;
     cursor: not-allowed;
+  }
+}
+
+/* Contrast Themes (forced colors) drop box shadows, so shadow-focus vanishes
+   and controls with outline-none show no focus at all. Draw a system colour
+   outline instead. It sits outside every layer so it beats the outline-none
+   utility on each control. */
+@media (forced-colors: active) {
+  /* The theme repaints every background as Canvas, so the switch, slider and
+     radio parts and the checkbox mark would vanish. Opt those parts out and
+     paint them in system colours: ButtonText edges and marks, Highlight when
+     on, GrayText when disabled. These come before the focus rule so its
+     outline still wins. */
+  [data-slot="switch"],
+  [data-slot="switch-thumb"],
+  [data-slot="slider-track"],
+  [data-slot="slider-range"],
+  [data-slot="slider-thumb"],
+  [data-slot="radio-group-item"],
+  [data-slot="radio-group-indicator"] > span {
+    forced-color-adjust: none;
+  }
+  [data-slot="switch"] {
+    background: Canvas;
+    box-shadow: inset 0 0 0 1px ButtonText;
+  }
+  [data-slot="switch-thumb"] {
+    background: ButtonText;
+  }
+  [data-slot="switch"][data-state="checked"] {
+    background: Highlight;
+    box-shadow: none;
+  }
+  [data-slot="switch"][data-state="checked"] > [data-slot="switch-thumb"] {
+    background: HighlightText;
+  }
+  [data-slot="slider-track"] {
+    background: ButtonText;
+  }
+  [data-slot="slider-range"],
+  [data-slot="slider-thumb"] {
+    background: Highlight;
+  }
+  [data-slot="slider-thumb"] {
+    box-shadow: 0 0 0 2px Canvas;
+  }
+  [data-slot="radio-group-item"] {
+    background: Canvas;
+    border-color: ButtonText;
+  }
+  [data-slot="radio-group-item"][data-state="checked"] {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  [data-slot="radio-group-indicator"] > span {
+    background: HighlightText;
+  }
+  /* Disabled parts read as GrayText at full strength, not faded. */
+  [data-slot="switch"]:disabled,
+  [data-slot="slider"][data-disabled],
+  [data-slot="radio-group-item"]:disabled {
+    opacity: 1;
+  }
+  [data-slot="switch"]:disabled,
+  [data-slot="switch"]:disabled[data-state="checked"] {
+    background: Canvas;
+    box-shadow: inset 0 0 0 1px GrayText;
+  }
+  [data-slot="switch"]:disabled > [data-slot="switch-thumb"],
+  [data-slot="slider"][data-disabled] [data-slot="slider-track"],
+  [data-slot="slider"][data-disabled] [data-slot="slider-range"],
+  [data-slot="slider"][data-disabled] [data-slot="slider-thumb"] {
+    background: GrayText;
+  }
+  [data-slot="radio-group-item"]:disabled,
+  [data-slot="radio-group-item"]:disabled[data-state="checked"] {
+    background: Canvas;
+    border-color: GrayText;
+  }
+  [data-slot="radio-group-item"]:disabled [data-slot="radio-group-indicator"] > span {
+    background: GrayText;
+  }
+  /* The native checkbox draws its box and mark in the theme's colours. */
+  input[type="checkbox"] {
+    appearance: auto;
+    border: 0;
+    background: none;
+  }
+  /* A selected segment or tab fills with Highlight, as a selected list item
+     does. Otherwise the theme draws it like its neighbours. */
+  [aria-pressed="true"],
+  [data-slot="tabs-trigger"][data-state="active"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+  [aria-pressed="true"] *,
+  [data-slot="tabs-trigger"][data-state="active"] * {
+    color: HighlightText;
+  }
+  /* The live schedule row and strip tile get a thick Highlight edge, and the
+     live dot keeps its red. */
+  [data-live] {
+    border-width: 3px;
+    border-color: Highlight;
+  }
+  [data-slot="live-dot"] {
+    forced-color-adjust: none;
+  }
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 }
 

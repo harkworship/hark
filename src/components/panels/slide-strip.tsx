@@ -1,13 +1,48 @@
-import { useMemo, useRef, useEffect } from "react"
+import { useMemo } from "react"
 import { FilmIcon, GalleryHorizontalEndIcon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
-import { useScheduleStore, scheduleActions, useLiveOnAir } from "@/stores"
+import { useScheduleStore, scheduleActions, useLiveOnAir, programHasSlide } from "@/stores"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { MediaControls } from "@/components/panels/media-controls"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { objectFitOf } from "@/types/media"
 import { cn } from "@/lib/utils"
+import type { ScheduleItem } from "@/types"
+
+/** The live item and slide each strip last centred. Kept while it is off the desk. */
+const centredBy = new WeakMap<HTMLElement, { item: string | null; slide: number }>()
+
+/**
+ * Centre the live slide when the live item or slide changes. A return to the
+ * desk only centres for a change made while away, so a strip the operator
+ * scrolled stays put. Stable, so it binds once per showing.
+ */
+function followLive(strip: HTMLDivElement | null) {
+  if (!strip) return
+  let frame = 0
+  const check = (s: { liveItem: ScheduleItem | null; liveSlideIndex: number }) => {
+    const now = { item: s.liveItem?.id ?? null, slide: s.liveSlideIndex }
+    const seen = centredBy.get(strip)
+    // A queued centring is dropped when the live slide is back where it was.
+    cancelAnimationFrame(frame)
+    if (seen?.item === now.item && seen.slide === now.slide) return
+    // After React has drawn the tiles. It only counts once centred, so a strip
+    // hidden before the frame centres when it shows again.
+    frame = requestAnimationFrame(() => {
+      strip
+        .querySelector("[data-cursor]")
+        ?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" })
+      centredBy.set(strip, now)
+    })
+  }
+  check(useScheduleStore.getState())
+  const off = useScheduleStore.subscribe(check)
+  return () => {
+    off()
+    cancelAnimationFrame(frame)
+  }
+}
 
 /**
  * Live controller strip. For a song or presentation it shows the live item's
@@ -30,12 +65,10 @@ export function SlideStrip() {
     () => (liveItem ? slidesForItem(liveItem, scriptureTheme, songTheme) : []),
     [liveItem, scriptureTheme, songTheme],
   )
-
-  // Keep the live slide scrolled into view as it advances.
-  const liveRef = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    liveRef.current?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" })
-  }, [liveSlideIndex, liveItem])
+  // A theme change can repaginate the passage after Take. The cursor tile is
+  // only red while Program's frame holds its words.
+  const cursorSlide = slides[liveSlideIndex]
+  const cursorPublished = useBroadcastStore((s) => programHasSlide(s, cursorSlide))
 
   // A live image or video gets media controls instead of slide tiles.
   if (liveItem?.kind === "media" && programMedia) {
@@ -44,7 +77,10 @@ export function SlideStrip() {
         data-slot="slide-strip"
         className="flex h-full items-center gap-3 overflow-x-auto rounded-lg border border-card-edge bg-card px-3"
       >
-        <div className="h-[72px] w-32 shrink-0 overflow-hidden rounded-md border border-live bg-black">
+        <div
+          data-live
+          className="h-[72px] w-32 shrink-0 overflow-hidden rounded-md border border-live bg-black"
+        >
           {programMedia.kind === "image" ? (
             <img
               src={programMedia.src}
@@ -69,7 +105,10 @@ export function SlideStrip() {
 
         <div className="flex min-w-0 flex-col gap-1.5">
           <div className="flex items-center gap-1.5">
-            <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-live" />
+            <span
+              data-slot="live-dot"
+              className="size-1.5 shrink-0 animate-pulse rounded-full bg-live"
+            />
             <span className="truncate text-xs font-medium text-foreground">
               {programMedia.name}
             </span>
@@ -89,12 +128,13 @@ export function SlideStrip() {
 
   return (
     <div
+      ref={followLive}
       data-slot="slide-strip"
       className="flex h-full items-center gap-2 overflow-x-auto rounded-lg border border-card-edge bg-card px-2"
     >
       {slides.length === 0 ? (
         <EmptyState
-          compact
+          inline
           icon={GalleryHorizontalEndIcon}
           title="No slides yet"
           detail="Take a song, verse or presentation and its slides appear here to step through."
@@ -107,11 +147,13 @@ export function SlideStrip() {
           // slide is red by the on-air slide's id, since the cursor moves off
           // a slide hidden in the Studio while Program still shows it.
           const isCursor = idx === liveSlideIndex
-          const isLive = onAir && (slide.slide ? slide.slide.id === liveSlideId : isCursor)
+          const isLive =
+            onAir && (slide.slide ? slide.slide.id === liveSlideId : isCursor && cursorPublished)
           return (
             <button
               key={slide.id}
-              ref={isCursor ? liveRef : undefined}
+              data-cursor={isCursor || undefined}
+              data-live={isLive || undefined}
               onClick={() => scheduleActions.selectSlide(idx)}
               className={cn(
                 "flex h-[72px] w-40 shrink-0 flex-col gap-1 rounded-md border p-2 text-left transition-colors",
@@ -119,14 +161,19 @@ export function SlideStrip() {
                   ? "border-live bg-live/10"
                   : isCursor
                     ? "border-sel-edge/50 bg-sel/10"
-                    : "border-border hover:bg-muted/50",
+                    : "border-border hover:bg-control-hover",
               )}
             >
               <div className="flex items-center justify-between">
                 <span className="text-[0.5625rem] font-medium tracking-wider text-muted-foreground uppercase">
                   {slide.label}
                 </span>
-                {isLive && <span className="size-1.5 animate-pulse rounded-full bg-live" />}
+                {isLive && (
+                  <span
+                    data-slot="live-dot"
+                    className="size-1.5 animate-pulse rounded-full bg-live"
+                  />
+                )}
               </div>
               {slide.slide ? (
                 <div className="relative flex-1 overflow-hidden rounded bg-black">

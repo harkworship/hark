@@ -79,20 +79,34 @@ describe("settings store", () => {
     expect(useSettingsStore.getState().tourOffered).toBe(false)
   })
 
-  it("hydrate counts setup as done when a mic or Deepgram key is already saved", async () => {
+  it("hydrate counts setup as done for a copy of Hark from before setup with a mic or key", async () => {
     for (const [key, value] of [
       ["audioDeviceId", "usb-mic"],
       ["deepgramApiKey", "dg-key"],
     ]) {
       vi.resetModules()
-      // An earlier save may have stored setup as not done alongside the key.
-      mockGet.mockImplementation(async (k: string) =>
-        k === key ? value : k === "setupDone" ? false : null,
-      )
+      // Older copies never stored setupDone at all.
+      mockGet.mockImplementation(async (k: string) => (k === key ? value : undefined))
       const { hydrateSettings, useSettingsStore } = await import("./settings-store")
       await hydrateSettings()
       expect(useSettingsStore.getState().setupDone).toBe(true)
     }
+  })
+
+  it("hydrate brings back setup that was started and not finished", async () => {
+    // Setup saved the mic and the key, then Hark closed before Start listening.
+    mockGet.mockImplementation(async (k: string) =>
+      k === "audioDeviceId"
+        ? "usb-mic"
+        : k === "deepgramApiKey"
+          ? "dg-key"
+          : k === "setupDone"
+            ? false
+            : undefined,
+    )
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    expect(useSettingsStore.getState().setupDone).toBe(false)
   })
 
   it("hydrate with no persisted values falls back to defaults", async () => {
@@ -157,34 +171,39 @@ describe("settings store", () => {
     expect(mockSave).toHaveBeenCalledTimes(1)
   })
 
-  it("hydrate handles load rejection gracefully", async () => {
+  it("hydrate rejects on a load failure and keeps the defaults", async () => {
     mockLoad.mockRejectedValue(new Error("store not available"))
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
 
     const { hydrateSettings, useSettingsStore } = await import("./settings-store")
-    await expect(hydrateSettings()).resolves.toBeUndefined()
+    await expect(hydrateSettings()).rejects.toThrow("store not available")
 
-    // Defaults preserved
     expect(useSettingsStore.getState().gain).toBe(1.0)
-    expect(warnSpy).toHaveBeenCalledWith(
-      "[settings] Failed to load persisted state, using defaults",
-    )
-    warnSpy.mockRestore()
   })
 
-  it("persist handles save rejection gracefully", async () => {
+  it("tells the operator once when a save fails after a good load", async () => {
     mockGet.mockResolvedValue(null)
-    mockSave.mockRejectedValue(new Error("disk error"))
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    mockSave.mockRejectedValue(new Error("disk full"))
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
 
+    const { island } = await import("@/engine/island")
+    island.reset()
     const { hydrateSettings, useSettingsStore } = await import("./settings-store")
     await hydrateSettings()
 
     useSettingsStore.getState().setAddHeardToSchedule(false)
     await flushSave()
+    useSettingsStore.getState().setAutoTake(false)
+    await flushSave()
 
-    expect(warnSpy).toHaveBeenCalledWith("[settings] Failed to persist settings")
-    warnSpy.mockRestore()
+    // Every failure uses the same id, so the second replaces the first.
+    const errors = island.get().errors
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toMatchObject({
+      title: "Could not save the settings",
+      id: "save-failed:settings.json",
+    })
+    expect(errors[0].detail).toContain("disk full")
+    errorSpy.mockRestore()
   })
 
   it("keeps the confidence threshold between 0.80 and 1", async () => {

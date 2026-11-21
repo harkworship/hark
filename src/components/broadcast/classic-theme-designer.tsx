@@ -3,6 +3,7 @@ import { useBroadcastStore } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
+import { DialogNotices, FLOATING_NOTICES } from "@/components/shell/notices"
 import { PresentationThemeDesigner } from "@/components/presentation/presentation-theme-designer"
 import { cn } from "@/lib/utils"
 
@@ -30,7 +31,11 @@ function openTab(tab: (typeof TABS)[number]["id"]) {
  * The Presentation theme designer. The theme designer loads it on demand, so
  * the Studio opens without it. Scripture and Song themes use the Studio.
  */
-export function ClassicThemeDesigner() {
+export function ClassicThemeDesigner({
+  onCloseAutoFocus,
+}: {
+  onCloseAutoFocus?: (e: Event) => void
+}) {
   const isDesignerOpen = useBroadcastStore((s) => s.isDesignerOpen)
   const designerTab = useBroadcastStore((s) => s.designerTab)
 
@@ -48,8 +53,10 @@ export function ClassicThemeDesigner() {
         <DialogPrimitive.Content
           className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-background text-foreground outline-none"
           aria-describedby={undefined}
+          onCloseAutoFocus={onCloseAutoFocus}
         >
           <DialogPrimitive.Title className="sr-only">Theme Designer</DialogPrimitive.Title>
+          <DialogNotices className={FLOATING_NOTICES} />
 
           <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-card px-4">
             <span className="text-xl font-semibold text-foreground">Theme Designer</span>
@@ -58,11 +65,12 @@ export function ClassicThemeDesigner() {
               {TABS.map((t) => (
                 <button
                   key={t.id}
+                  aria-pressed={designerTab === t.id}
                   onClick={() => openTab(t.id)}
                   className={cn(
                     "rounded px-3 py-1 text-sm font-medium transition-colors",
                     designerTab === t.id
-                      ? "bg-primary text-primary-foreground"
+                      ? "bg-sel text-sel-text"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
