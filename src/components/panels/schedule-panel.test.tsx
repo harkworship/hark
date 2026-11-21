@@ -12,6 +12,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useScheduleStore, scheduleActions } from "@/stores/schedule-store"
 import type { MediaItem, ScheduleItem } from "@/types"
+import { startFileDropGuard } from "@/engine/file-drop"
 import { SchedulePanel } from "./schedule-panel"
 
 const media: MediaItem = {
@@ -152,5 +153,57 @@ describe("schedule scroll", () => {
     show(true)
     await frame()
     expect(scrolled).toEqual([expect.stringContaining("Notices")])
+  })
+})
+
+describe("drops on the schedule panel with the file drop guard on", () => {
+  let root: Root
+  let stop: () => void
+
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    Element.prototype.scrollIntoView = () => {}
+    document.body.innerHTML = ""
+    useScheduleStore.setState({ items: [], liveItem: null, highlightedId: null })
+    root = createRoot(document.body.appendChild(document.createElement("div")))
+    stop = startFileDropGuard()
+  })
+
+  afterEach(() => {
+    stop()
+    act(() => root.unmount())
+  })
+
+  function dropOn(el: Element, types: string[], json = "") {
+    const e = new Event("drop", { bubbles: true, cancelable: true })
+    const dataTransfer = {
+      types,
+      dropEffect: "copy",
+      getData: (type: string) => (type === "application/json" ? json : ""),
+    }
+    Object.defineProperty(e, "dataTransfer", { value: dataTransfer })
+    act(() => void el.dispatchEvent(e))
+    return e
+  }
+
+  it("still adds a dragged-in item, and a file dropped there does not leave Hark", async () => {
+    await act(async () => root.render(<SchedulePanel />))
+    const panel = document.querySelector('[data-slot="schedule-panel"]')!
+    const list = panel.querySelector(".overflow-y-auto")!
+
+    const added = dropOn(list, ["application/json"], JSON.stringify({ kind: "media", media }))
+    expect(added.defaultPrevented).toBe(true)
+    expect(useScheduleStore.getState().items).toHaveLength(1)
+
+    const file = dropOn(list, ["Files"])
+    expect(file.defaultPrevented).toBe(true)
+    expect(useScheduleStore.getState().items).toHaveLength(1)
+  })
+
+  it("prevents a file dropped on the header, which takes no drops", async () => {
+    await act(async () => root.render(<SchedulePanel />))
+    const header = document.querySelector('[data-slot="schedule-panel"] button')!
+    expect(dropOn(header, ["Files"]).defaultPrevented).toBe(true)
+    expect(dropOn(header, ["text/plain"]).defaultPrevented).toBe(false)
   })
 })
