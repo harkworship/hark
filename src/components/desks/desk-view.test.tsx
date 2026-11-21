@@ -268,7 +268,7 @@ describe("DeskView", () => {
     it("says what each edit step did", () => {
       expect(status()).toBe("")
       act(() => desks.startEdit())
-      expect(said()).toBe("Editing Sermon. Done saves, Esc cancels.")
+      expect(said()).toBe("Editing Sermon. Done saves. Esc asks before discarding changes.")
       act(() => byLabel("Remove Sermon summary").click())
       expect(said()).toBe("Sermon summary removed")
       act(() => void desks.add("summary"))
@@ -290,7 +290,7 @@ describe("DeskView", () => {
       act(() => desks.finishEdit())
       await act(() => new Promise((r) => setTimeout(r, 0)))
       expect(store.save).toHaveBeenCalled()
-      expect(said()).toBe("Editing Sermon. Done saves, Esc cancels.")
+      expect(said()).toBe("Editing Sermon. Done saves. Esc asks before discarding changes.")
       finish()
       await act(() => flushDesks())
       expect(said()).toBe("Sermon saved")
@@ -466,6 +466,72 @@ describe("DeskView", () => {
         expect(desks.get().edit).toBeNull()
         await frame()
         expect(document.activeElement).toBe(document.querySelector("[data-desk-button]"))
+      })
+    })
+
+    describe("Esc while editing", () => {
+      let stop: () => void
+      beforeEach(() => void (stop = startKeymap()))
+      afterEach(() => stop())
+      const esc = () => key(document.body, { key: "Escape", code: "Escape" })
+      const dialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]')
+
+      it("puts a dragged piece back and keeps the edit open", () => {
+        act(() => desks.startEdit())
+        const before = { ...desks.get().edit!.draft.transcript! }
+        const grip = byLabel("Move Transcript")
+        grip.setPointerCapture = () => {}
+        const fire = (type: string, clientX: number) =>
+          act(() => void grip.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX })))
+        fire("pointerdown", 0)
+        fire("pointermove", 1)
+        expect(document.body.textContent).toMatch(
+          /Release to place Transcript|No room here\. Transcript goes back/,
+        )
+
+        esc()
+        expect(document.body.textContent).not.toMatch(/Release to place|No room here/)
+        expect(dialog()).toBeNull()
+        expect(desks.get().edit).not.toBeNull()
+        expect(said()).toBe("Transcript went back")
+
+        // The pointer coming up afterwards has nothing left to drop.
+        fire("pointerup", 1)
+        expect(desks.get().edit!.draft.transcript).toEqual(before)
+        expect(desks.get().edit!.undo).toHaveLength(0)
+      })
+
+      it("ends the edit at once when nothing changed", () => {
+        act(() => desks.startEdit())
+        esc()
+        expect(desks.get().edit).toBeNull()
+        expect(dialog()).toBeNull()
+      })
+
+      it("asks before dropping changes, with Keep editing focused", () => {
+        act(() => desks.startEdit())
+        act(() => byLabel("Remove Sermon summary").click())
+        esc()
+        expect(desks.get().edit).not.toBeNull()
+        expect(dialog()!.textContent).toContain("Discard your changes to this desk?")
+        expect(document.activeElement?.textContent).toBe("Keep editing")
+
+        // Esc on the question answers no.
+        act(() => {
+          document.activeElement!.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+          )
+        })
+        expect(dialog()).toBeNull()
+        expect(desks.get().edit!.draft.summary).toBeUndefined()
+
+        esc()
+        const discard = [...dialog()!.querySelectorAll("button")].find(
+          (b) => b.textContent === "Discard",
+        )!
+        act(() => discard.click())
+        expect(desks.get().edit).toBeNull()
+        expect(desks.get().desks.find((d) => d.id === "sermon")!.pieces.summary).toBeDefined()
       })
     })
 

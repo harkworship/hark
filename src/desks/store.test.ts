@@ -158,9 +158,64 @@ describe("desks", () => {
   })
 
   it("renames, but never to nothing", () => {
-    desks.rename("main", "  Sunday  ")
-    desks.rename("worship", "   ")
+    expect(desks.rename("main", "  Sunday  ")).toBe("ok")
+    expect(desks.rename("worship", "   ")).toBe("blank")
     expect(names()).toEqual(["Sunday", "Worship", "Sermon"])
+  })
+
+  it("refuses a name another desk has, ignoring case and spaces", () => {
+    expect(desks.rename("main", " WORSHIP ")).toBe("taken")
+    expect(names()).toEqual(["Main", "Worship", "Sermon"])
+    // Changing only the case of its own name is fine.
+    expect(desks.rename("main", "MAIN")).toBe("ok")
+    expect(names()[0]).toBe("MAIN")
+  })
+
+  it("gives a new desk a name no other desk has", () => {
+    desks.create("", "empty")
+    desks.create("", "empty")
+    desks.create("worship", "empty")
+    expect(names().slice(3)).toEqual(["New desk", "New desk 2", "worship 2"])
+    const long = "A".repeat(NAME_MAX)
+    desks.create(long, "empty")
+    desks.create(long, "empty")
+    expect(names().at(-1)).toBe(`${"A".repeat(NAME_MAX - 2)} 2`)
+  })
+
+  it("makes a copy's name differ from other desks by case too", () => {
+    desks.rename("worship", "main COPY")
+    desks.duplicate("main")
+    expect(names()).toContain("Main copy 2")
+  })
+
+  it("says why Alt+number does nothing while editing", () => {
+    desks.startEdit()
+    desks.switchToIndex(1)
+    expect(desks.get().activeId).toBe("main")
+    expect(island.get().notice).toMatchObject({
+      tone: "info",
+      title: "Finish editing the desk to switch desks.",
+    })
+    // No desk behind the number, nothing to say.
+    island.reset()
+    desks.switchToIndex(8)
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("asks before Esc drops changes, and only when there are some", () => {
+    desks.startEdit()
+    desks.escapeEdit()
+    expect(desks.get().edit).toBeNull()
+
+    desks.startEdit()
+    desks.removePiece("schedule")
+    desks.escapeEdit()
+    expect(desks.get().edit?.discarding).toBe(true)
+    desks.keepEditing()
+    expect(desks.get().edit?.discarding).toBe(false)
+    desks.escapeEdit()
+    desks.cancelEdit()
+    expect(desks.get().edit).toBeNull()
   })
 
   it("duplicates right after the source with a name of its own", () => {

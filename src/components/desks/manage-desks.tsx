@@ -421,31 +421,48 @@ function RenameField({
   onDone: (how: "enter" | "blur") => void
 }) {
   const [name, setName] = useState(desk.name)
+  const [problem, setProblem] = useState<string | null>(null)
   // Esc or Enter unmounts the field, which can fire a blur. That blur must not save again.
   const done = useRef(false)
   const save = (how: "enter" | "blur") => {
     if (done.current) return
+    const result = desks.rename(desk.id, name)
+    if (result !== "ok") {
+      // The field stays open so the name is not lost without a word.
+      setProblem(result === "blank" ? "Give the desk a name." : "Another desk has that name.")
+      return
+    }
     done.current = true
-    desks.rename(desk.id, name)
     onDone(how)
   }
   return (
-    <Input
-      autoFocus={autoFocus}
-      aria-label={`Name for ${desk.name}`}
-      maxLength={NAME_MAX}
-      value={name}
-      onFocus={(e) => e.currentTarget.select()}
-      onChange={(e) => setName(e.target.value)}
-      onBlur={() => save("blur")}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") done.current = true
-        if (e.key === "Enter") {
-          e.preventDefault()
-          save("enter")
-        }
-      }}
-      className="h-9 flex-1"
-    />
+    <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <Input
+        autoFocus={autoFocus}
+        aria-label={`Name for ${desk.name}`}
+        aria-invalid={problem !== null}
+        maxLength={NAME_MAX}
+        value={name}
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => {
+          setName(e.target.value)
+          setProblem(null)
+        }}
+        onBlur={() => save("blur")}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") done.current = true
+          if (e.key === "Enter") {
+            e.preventDefault()
+            save("enter")
+          }
+        }}
+        className="h-9 flex-1"
+      />
+      {problem && (
+        <p role="alert" className="text-xs text-warning">
+          {problem}
+        </p>
+      )}
+    </div>
   )
 }

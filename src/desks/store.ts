@@ -37,6 +37,8 @@ export interface EditSession {
   draft: Layout
   /** Earlier drafts, newest last. */
   undo: Layout[]
+  /** The question "Discard your changes?" is up. */
+  discarding?: boolean
 }
 
 export interface DesksState {
@@ -98,11 +100,26 @@ export function shownLayout(s: DesksState): Layout {
  * is cut first, so the ending always fits in NAME_MAX.
  */
 function copyName(name: string): string {
-  const taken = new Set(state.desks.map((d) => d.name))
+  const taken = nameKeys()
   for (let n = 1; ; n++) {
     const end = n === 1 ? " copy" : ` copy ${n}`
     const next = `${cut(name, NAME_MAX - end.length).trimEnd()}${end}`
-    if (!taken.has(next)) return next
+    if (!taken.has(nameKey(next))) return next
+  }
+}
+
+/** Names compare trimmed and without case. */
+const nameKey = (name: string) => name.trim().toLowerCase()
+const nameKeys = (exceptId?: string) =>
+  new Set(state.desks.filter((d) => d.id !== exceptId).map((d) => nameKey(d.name)))
+
+/** "Youth night", then "Youth night 2" and so on, cut so the ending fits. */
+function uniqueName(name: string): string {
+  const taken = nameKeys()
+  for (let n = 1; ; n++) {
+    const end = n === 1 ? "" : ` ${n}`
+    const next = `${cut(name, NAME_MAX - end.length).trimEnd()}${end}`
+    if (!taken.has(nameKey(next))) return next
   }
 }
 
@@ -150,6 +167,16 @@ export const desks = {
   /** ⌥1 to ⌥9. */
   switchToIndex(index: number) {
     const desk = state.desks[index]
+    if (state.edit && desk) {
+      tell(() =>
+        island.notify({
+          tone: "info",
+          title: "Finish editing the desk to switch desks.",
+          ms: 2500,
+        }),
+      )
+      return
+    }
     if (desk) desks.switchTo(desk.id)
   },
 
@@ -161,16 +188,19 @@ export const desks = {
         : start === "empty"
           ? {}
           : templateLayout(start)
-    const desk: Desk = { id: newId(), name: cleanName(name) || "New desk", pieces }
+    const desk: Desk = { id: newId(), name: uniqueName(cleanName(name) || "New desk"), pieces }
     set({ desks: [...state.desks, desk] })
     desks.switchTo(desk.id)
     return desk.id
   },
 
-  rename(id: string, name: string) {
+  /** Refuses a blank name and one another desk has, and says which. */
+  rename(id: string, name: string): "ok" | "blank" | "taken" {
     const clean = cleanName(name)
-    if (!clean) return
+    if (!clean) return "blank"
+    if (nameKeys(id).has(nameKey(clean))) return "taken"
     set({ desks: state.desks.map((d) => (d.id === id ? { ...d, name: clean } : d)) })
+    return "ok"
   },
 
   /** Put a copy right after the desk. */
@@ -214,7 +244,7 @@ export const desks = {
     if (state.edit) return
     const desk = activeDesk(state)
     set({ edit: { deskId: desk.id, draft: copyLayout(desk.pieces), undo: [] } })
-    say(`Editing ${desk.name}. Done saves, Esc cancels.`)
+    say(`Editing ${desk.name}. Done saves. Esc asks before discarding changes.`)
   },
 
   /** ⌥E: start editing, or save if already editing. */
@@ -241,6 +271,19 @@ export const desks = {
             : `${name} changed but not saved`,
       ),
     )
+  },
+
+  /** Esc: leave at once when nothing changed, else ask before dropping the changes. */
+  escapeEdit() {
+    const edit = state.edit
+    if (!edit) return
+    if (edit.undo.length === 0) desks.cancelEdit()
+    else if (!edit.discarding) set({ edit: { ...edit, discarding: true } })
+  },
+
+  keepEditing() {
+    const edit = state.edit
+    if (edit?.discarding) set({ edit: { ...edit, discarding: false } })
   },
 
   cancelEdit() {
