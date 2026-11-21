@@ -243,6 +243,33 @@ describe("saveOnClose", () => {
     expect(row?.kind === "presentation" && row.slides.map((x) => x.id)).toEqual([a])
   })
 
+  it("writes an edit to a scheduled deck that stays in the library without waiting on the schedule", async () => {
+    const ps = usePresentationStore.getState
+    ps().saveEditor()
+    const id = ps().draft!.id
+    // Rows left by earlier tests copy decks that are gone, which would make
+    // any library write wait. Leave only this deck's row.
+    useScheduleStore.setState({ items: [] })
+    useScheduleStore.getState().addPresentation(ps().items.find((p) => p.id === id)!)
+    expect(await flushPresentations()).toBe(true)
+    expect(await saveLatest()).toBe(true)
+
+    // The schedule file cannot be written, and the deck is edited.
+    disk.failFile = "schedule.json"
+    ps().setTitle("Edited while the schedule fails")
+    ps().saveEditor()
+    ps().closeEditor()
+    const writes = disk.libraryWrites
+    expect(await flushPresentations()).toBe(true)
+    expect(disk.libraryWrites).toBe(writes + 1)
+    expect(onDisk(disk.items, id)?.title).toBe("Edited while the schedule fails")
+    // The schedule file did not take the new title: its write failed.
+    const row = (disk.schedule as ScheduleItem[] | null)?.find(
+      (r) => r.kind === "presentation" && r.presentationId === id,
+    )
+    expect(row?.kind === "presentation" && row.title).not.toBe("Edited while the schedule fails")
+  })
+
   it("fails when only the schedule write fails, and writes it again on the next try", async () => {
     const ps = usePresentationStore.getState
     ps().saveEditor()

@@ -299,6 +299,25 @@ describe.each([
     expect(points()).toEqual(["One.", "Two."])
   })
 
+  it("Undo of a drop brings back the point's id and takes it off the dropped list", () => {
+    land(["One.", "Two."])
+    const ids = store().ids
+    act(() => button("Drop point 1")!.click())
+    expect(store().ids).toEqual([ids[1]])
+    expect(store().dropped).toEqual(["One."])
+
+    act(() => island.get().notice!.action!.run())
+    expect(store().paragraphs).toEqual(["One.", "Two."])
+    // One id for each point, the dropped point's own among them.
+    expect(store().ids).toHaveLength(store().paragraphs.length)
+    expect(store().ids).toEqual(ids)
+    // A point put back can come again in the next rewrite.
+    expect(store().dropped).toEqual([])
+    land(["One.", "Two.", "Three."])
+    expect(store().paragraphs).toEqual(["One.", "Two.", "Three."])
+    expect(store().ids.slice(0, 2)).toEqual(ids)
+  })
+
   it("keeps Undo of a drop working when a rewrite comes back the same", () => {
     land(["One.", "Two."])
     act(() => button("Drop point 1")!.click())

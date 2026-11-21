@@ -362,6 +362,44 @@ describe("the operator's points", () => {
     expect(ids[2]).toBe(three)
   })
 
+  it("keeps the operator's point id when a rewrite holds it, by its words or the ones it replaced", () => {
+    const [one, , three] = store().ids
+    store().editPoint(2, "three", "Third, mine")
+    store().applyResult("x", ["one", "Third, mine", "new"], 500, 2)
+    expect(store().paragraphs).toEqual(["one", "Third, mine", "new"])
+    expect(store().ids.slice(0, 2)).toEqual([one, three])
+    expect([one, three]).not.toContain(store().ids[2])
+
+    // The rewrite wrote Hark's old wording back. It is still their point.
+    store().applyResult("x", ["one", "three", "newer"], 700, 3)
+    expect(store().paragraphs).toEqual(["one", "Third, mine", "newer"])
+    expect(store().ids.slice(0, 2)).toEqual([one, three])
+  })
+
+  it("keeps the operator's point id when it is put back after a rewrite left it out", () => {
+    const [one, , three] = store().ids
+    store().editPoint(2, "three", "Third, mine")
+    store().applyResult("x", ["one", "new"], 500, 2)
+    expect(store().paragraphs).toEqual(["one", "new", "Third, mine"])
+    expect(store().ids[0]).toBe(one)
+    expect(store().ids[2]).toBe(three)
+    expect([one, three]).not.toContain(store().ids[1])
+  })
+
+  it("keeps the id of Hark's point whose text matches one of the operator's with no words in it", () => {
+    // Text with no words is never taken for the operator's wording, so both
+    // can stand side by side, and each keeps its own id.
+    store().reset()
+    store().applyResult("x", ["\u2014", "two"], 300, 1)
+    const [hark, other] = store().ids
+    store().editPoint(1, "two", "\u2014")
+    expect(store().mine).toEqual([null, { replaced: "two" }])
+    store().applyResult("x", ["\u2014", "new"], 500, 2)
+    expect(store().paragraphs).toEqual(["\u2014", "\u2014", "new"])
+    expect(store().mine).toEqual([null, { replaced: "two" }, null])
+    expect(store().ids.slice(0, 2)).toEqual([hark, other])
+  })
+
   it("will not undo over a rewrite that landed since", () => {
     const before = snapshot()
     store().dropPoint(0, "one")

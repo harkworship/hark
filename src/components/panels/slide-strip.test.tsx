@@ -17,7 +17,12 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { blankPresentation, usePresentationStore } from "@/stores/presentation-store"
-import { scheduleActions, startDeckFollow, useScheduleStore } from "@/stores/schedule-store"
+import {
+  scheduleActions,
+  startDeckFollow,
+  useLiveOnAir,
+  useScheduleStore,
+} from "@/stores/schedule-store"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { slidesForItem } from "@/lib/schedule-slides"
 import type { Presentation, ScheduleItem, Slide, TextElement, Verse } from "@/types"
@@ -348,6 +353,51 @@ describe("slide strip with a deck edited in the Studio", () => {
       await act(async () => tiles()[1].click())
       expect(onAir()).toBe("s4")
       expect(redTile()).toBe(1)
+    })
+
+    it("keeps the live tile red when a save changes the live slide's picture", async () => {
+      usePresentationStore.getState().upsert(DECK)
+      useScheduleStore.getState().addPresentation(DECK)
+      scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+      scheduleActions.selectSlide(1)
+      await act(async () => root.render(<SlideStrip />))
+      expect(redTile()).toBe(1)
+
+      // The saved s2 has another background picture than the frame on air.
+      // Program still shows s2 by its id, so its tile stays red.
+      const [s1, s2, s3, s4] = DECK.slides
+      const picture = {
+        type: "image" as const,
+        color: "#000000",
+        gradient: null,
+        image: { src: "new.png", fit: "cover" as const },
+      }
+      await act(async () => saveInStudio([s1, { ...s2, background: picture }, s3, s4]))
+      expect(onAir()).toBe("s2")
+      expect(redTile()).toBe(1)
+    })
+
+    it("reads a deck as on air while its on-air slide is hidden", async () => {
+      function Probe() {
+        return <i data-probe={String(useLiveOnAir())} />
+      }
+      usePresentationStore.getState().upsert(DECK)
+      useScheduleStore.getState().addPresentation(DECK)
+      scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+      scheduleActions.selectSlide(1)
+      await act(async () => root.render(<Probe />))
+      const probe = () => host.querySelector("i")!.getAttribute("data-probe")
+      expect(probe()).toBe("true")
+
+      const [s1, s2, s3, s4] = DECK.slides
+      await act(async () => saveInStudio([s1, { ...s2, hidden: true }, s3, s4]))
+      expect(useScheduleStore.getState().liveGap).not.toBeNull()
+      expect(onAir()).toBe("s2")
+      expect(probe()).toBe("true")
+
+      // Black takes it off air whether or not a gap is open.
+      await act(async () => useBroadcastStore.getState().clearProgram())
+      expect(probe()).toBe("false")
     })
 
     it("a hidden live slide leaves no tile red", async () => {

@@ -73,3 +73,92 @@ describe("presentation store master defaults + slide background", () => {
     expect(slide.background).toEqual(master)
   })
 })
+
+describe("a deck library that failed to load", () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+
+  it("is never written by a flush, so the file keeps its saved copy", async () => {
+    const set = vi.fn()
+    const save = vi.fn()
+    const { load } = await import("@tauri-apps/plugin-store")
+    vi.mocked(load).mockResolvedValue({
+      get: vi.fn().mockRejectedValue(new Error("unreadable")),
+      set,
+      save,
+    } as never)
+    const { hydratePresentations, flushPresentations, usePresentationStore } =
+      await import("./presentation-store")
+
+    await expect(hydratePresentations()).rejects.toThrow("unreadable")
+    // The defaults in memory are not the file's decks.
+    usePresentationStore.getState().openNew()
+    usePresentationStore.getState().saveEditor()
+
+    // The failed load is reported again rather than answered with a save.
+    await expect(flushPresentations()).rejects.toThrow("unreadable")
+    expect(set).not.toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it("answers a flush with false when the library was never loaded", async () => {
+    const set = vi.fn()
+    const save = vi.fn()
+    const { load } = await import("@tauri-apps/plugin-store")
+    vi.mocked(load).mockResolvedValue({ get: vi.fn(), set, save } as never)
+    const { flushPresentations, usePresentationStore } = await import("./presentation-store")
+    usePresentationStore.getState().openNew()
+    usePresentationStore.getState().saveEditor()
+
+    // Nothing is known about the file, so the flush must not say it is saved.
+    expect(await flushPresentations()).toBe(false)
+    expect(set).not.toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
+  })
+})
+
+describe("a saved deck whose master lacks newer fields", () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+
+  it("loads with the master defaults filled in, with or without a master", async () => {
+    const slide = { id: "s1", background: { type: "solid", color: "#000000" }, elements: [] }
+    const old = {
+      id: "old",
+      title: "Old deck",
+      size: { w: 1920, h: 1080 },
+      slides: [slide],
+      createdAt: 0,
+      updatedAt: 0,
+    }
+    const saved = [
+      {
+        ...old,
+        id: "a",
+        master: { background: { type: "solid", color: "#111111" }, elements: [] },
+      },
+      { ...old, id: "b" },
+    ]
+    const { load } = await import("@tauri-apps/plugin-store")
+    vi.mocked(load).mockResolvedValue({
+      get: vi.fn(async (key: string) => (key === "items" ? saved : undefined)),
+      set: vi.fn(),
+      save: vi.fn(),
+    } as never)
+    const { hydratePresentations, usePresentationStore } = await import("./presentation-store")
+    await hydratePresentations()
+
+    const items = usePresentationStore.getState().items
+    const a = items.find((p) => p.id === "a")!
+    // The migration fills what withMasterDefaults would, so the load needs
+    // no second pass for it.
+    expect(a.master.background).toMatchObject({ color: "#111111" })
+    expect(a.master.textDefaults).toEqual({})
+    expect(a.master.shapeDefaults).toEqual({})
+    const b = items.find((p) => p.id === "b")!
+    expect(b.master.textDefaults).toBeDefined()
+    expect(b.master.shapeDefaults).toBeDefined()
+  })
+})

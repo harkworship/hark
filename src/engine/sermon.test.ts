@@ -2366,6 +2366,23 @@ describe("sermon.present", () => {
       }
     })
 
+    it("dropping the live point cues the point after it, which is what Take keeps the place with", () => {
+      const stop = bOnAir()
+      try {
+        useSermonSummaryStore.getState().dropPoint(1, "b")
+        sermon.present()
+        expect(useScheduleStore.getState().liveGap).not.toBeNull()
+        // The deck is now a, c. Preview holds c, the point Next airs, and not
+        // a, which sits at the cursor before the gap.
+        expect(useScheduleStore.getState().cuedIndex).toBe(1)
+        const cued = useBroadcastStore.getState().previewSlide?.elements[0]
+        expect(cued?.type === "text" ? cued.text : undefined).toBe("c")
+        expect(onAir()).toBe("b")
+      } finally {
+        stop()
+      }
+    })
+
     it("dropping the live point leaves Program alone, and Next airs the point after it", () => {
       const stop = bOnAir()
       try {
