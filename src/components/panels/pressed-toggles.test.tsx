@@ -81,11 +81,7 @@ describe("selected segments carry aria-pressed", () => {
     ["the media tab filters and views", () => <MediaTab />, 2],
     ["the presentations view toggle", () => <PresentationsTab />, 1],
     ["the countdown end choice", () => <CountdownDialog open onOpenChange={() => {}} />, 1],
-    [
-      "the media fit and end choices",
-      () => <MediaControls media={video} onPatch={() => {}} />,
-      2,
-    ],
+    ["the media fit and end choices", () => <MediaControls media={video} onPatch={() => {}} />, 2],
   ])("marks %s", async (_name, ui, groups) => {
     await act(async () => root.render(ui()))
     const fills = selectedFills()
