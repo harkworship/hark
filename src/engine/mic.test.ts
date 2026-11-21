@@ -1085,3 +1085,113 @@ describe("mic watch", () => {
     expect(useTranscriptStore.getState().isTranscribing).toBe(false)
   })
 })
+
+describe("a mic picked while a start is out that then fails", () => {
+  beforeEach(() => {
+    vi.mocked(notify.error).mockClear()
+    useSettingsDialogStore.setState({ isOpen: false })
+  })
+
+  it("starts again on the new mic, and says nothing about the failed one", async () => {
+    cleanups.push(startTranscriptionEvents(), startMicWatch())
+    const release = holdStart()
+    const starting = transcription.start()
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    release("Microphone is busy")
+    await starting
+    await tick()
+
+    expect(mics()).toEqual(["mic-1", "mic-2"])
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    expect(transcription.testOnly()).toBe(false)
+    expect(notify.error).not.toHaveBeenCalled()
+  })
+
+  it("keeps Sermon on and its stop working across the retry", async () => {
+    cleanups.push(startTranscriptionEvents(), startMicWatch(), startSermonLoop())
+    const release = holdStart()
+    sermon.toggle()
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    release("Microphone is busy")
+    await tick()
+    await tick()
+
+    expect(mics()).toEqual(["mic-1", "mic-2"])
+    expect(useSermonSummaryStore.getState().enabled).toBe(true)
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+
+    sermon.toggle()
+    await tick()
+    expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+  })
+
+  it("retries a test as a test", async () => {
+    cleanups.push(startMicWatch())
+    useSettingsDialogStore.setState({ isOpen: true, activeSection: "audio" })
+    const release = holdStart()
+    const starting = micTest.start()
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    release("Microphone is busy")
+    await starting
+    await tick()
+
+    expect(mics()).toEqual(["mic-1", "mic-2"])
+    expect(transcription.testOnly()).toBe(true)
+    expect(useMicTest.getState().open).toBe(true)
+  })
+
+  it("does not retry when the mic did not change", async () => {
+    cleanups.push(startMicWatch())
+    const release = holdStart()
+    const starting = transcription.start()
+    release("Microphone is busy")
+    await starting
+    await tick()
+
+    expect(mics()).toEqual(["mic-1"])
+    expect(notify.error).toHaveBeenCalledTimes(1)
+  })
+
+  it("tries once only: a retry that fails too says so and stops", async () => {
+    cleanups.push(startMicWatch())
+    const release = holdStart()
+    const starting = transcription.start()
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    failing.set("start_transcription", "Microphone is busy")
+    release("Microphone is busy")
+    await starting
+    await tick()
+    await tick()
+
+    expect(mics()).toEqual(["mic-1", "mic-2"])
+    expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+    expect(notify.error).toHaveBeenCalledTimes(1)
+  })
+
+  it("retries for a mic change back to the system default", async () => {
+    useSettingsStore.setState({ audioDeviceId: null })
+    cleanups.push(startMicWatch())
+    const release = holdStart()
+    const starting = transcription.start()
+    switchToDefaultMic()
+    release("Microphone is busy")
+    await starting
+    await tick()
+
+    expect(mics()).toEqual([null, null])
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+  })
+
+  it("does not retry once the operator stopped the start", async () => {
+    cleanups.push(startMicWatch())
+    const release = holdStart()
+    const starting = transcription.start()
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    await transcription.stop()
+    release("Microphone is busy")
+    await starting
+    await tick()
+
+    expect(mics()).toEqual(["mic-1"])
+  })
+})

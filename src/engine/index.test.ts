@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 
 vi.mock("./transcription", () => ({
-  transcription: {},
+  transcription: { onSupersededStart: () => () => {} },
   startTranscriptionEvents: () => {
     throw new Error("no listener")
   },

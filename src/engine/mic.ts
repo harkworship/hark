@@ -66,6 +66,26 @@ export const micTest = {
  */
 let staleStart = false
 
+/**
+ * A start failed. If it opened a mic that is not the one chosen now, start
+ * once more on the chosen one, for the same kind of session, and return true
+ * so the failure says nothing. The new start reads the mic chosen by then,
+ * so a second failure is its own and does not try again.
+ */
+function retryOnNewMic(test: boolean): boolean {
+  const moved = staleStart || transcription.device() !== useSettingsStore.getState().audioDeviceId
+  staleStart = false
+  if (!moved) return false
+  const failed = transcription.session()
+  // After every subscriber has seen the failed start end. A stop since, as
+  // when Settings closes on a test, ends it.
+  queueMicrotask(() => {
+    if (transcription.session() !== failed) return
+    void (test ? transcription.startTest() : transcription.resume())
+  })
+  return true
+}
+
 /** A new mic choice, or the default mic going away, while Hark is listening. */
 function micChanged(): void {
   if (useTranscriptStore.getState().isTranscribing) restartListening()
@@ -138,6 +158,7 @@ export function startMicWatch(): () => void {
   void invoke("set_mic_gain", { gain: useSettingsStore.getState().gain }).catch(() => {})
   sync()
   return all([
+    transcription.onSupersededStart(retryOnNewMic),
     on<number>("mic_check_ended", failed),
     on<number>("mic_check_opened", (opened) => {
       if (checking && opened === check) useMicCheck.setState({ failed: false })
@@ -165,7 +186,12 @@ export function startMicWatch(): () => void {
             if (transcription.session() === started) restartListening()
           })
         }
-      } else if (!s.isTranscribing && !transcription.starting()) {
+      } else if (
+        !s.isTranscribing &&
+        !transcription.starting() &&
+        // A start that fails settles before it says so, and its failure needs the flag.
+        s.connectionStatus !== "connecting"
+      ) {
         staleStart = false
       }
     }),
