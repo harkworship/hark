@@ -226,8 +226,8 @@ describe("saveOnClose", () => {
 
   it("writes a scheduled deck's saved row before its deck leaves the library", async () => {
     const ps = usePresentationStore.getState
-    ps().addSlide()
-    ps().addSlide()
+    ps().insertSlide(null)
+    ps().insertSlide(null)
     const [a, b, c] = ps().draft!.slides.map((x) => x.id)
     ps().saveEditor()
     useScheduleStore.getState().addPresentation(ps().items.find((p) => p.id === ps().draft!.id)!)
@@ -250,7 +250,7 @@ describe("saveOnClose", () => {
 
   it("has the row's copy on disk before the library drops its deck", async () => {
     const ps = usePresentationStore.getState
-    ps().addSlide()
+    ps().insertSlide(null)
     const [a, b] = ps().draft!.slides.map((x) => x.id)
     ps().saveEditor()
     const id = ps().draft!.id
@@ -271,7 +271,7 @@ describe("saveOnClose", () => {
 
   it("holds a deck's delete back while the row's copy fails to write, then writes both", async () => {
     const ps = usePresentationStore.getState
-    ps().addSlide()
+    ps().insertSlide(null)
     const [a, b] = ps().draft!.slides.map((x) => x.id)
     ps().saveEditor()
     const id = ps().draft!.id

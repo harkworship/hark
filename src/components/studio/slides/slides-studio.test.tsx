@@ -50,6 +50,7 @@ import type { Presentation, TextElement, TextParagraph } from "@/types/presentat
 import { effectiveParagraphs } from "@/lib/rich-text"
 import { saveOnClose } from "@/lib/save-on-close"
 import { liveText } from "./actions"
+import { ELEMENTS } from "./templates"
 import { slideLayers } from "@/components/broadcast/slide-layers"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -100,15 +101,20 @@ beforeAll(async () => {
 let root: Root
 let host: HTMLElement
 
+/** Add a preset shape the way the Elements drawer does. */
+function addShape(id: "square" | "circle") {
+  ps().addElements([ELEMENTS.find((e) => e.id === id)!.make(ps().draft!.master.shapeDefaults)])
+}
+
 /** A three slide deck; the first slide holds a text box under a shape. */
 function openDeck() {
   ps().openNew()
-  ps().addSlide()
-  ps().addSlide()
+  ps().insertSlide(null)
+  ps().insertSlide(null)
   const first = ps().draft!.slides[0].id
   ps().setActiveSlide(first)
   ps().addText()
-  ps().addShape("rect")
+  addShape("square")
   usePresentationStore.setState({ selectedIds: [], past: [], future: [] })
 }
 
@@ -361,8 +367,8 @@ describe("SlidesStudio", () => {
 
     it("stops once on each group and leaves after the last one", () => {
       // Two groups whose members interleave in the stack: A, B, A, B.
-      ps().addShape("rect")
-      ps().addShape("ellipse")
+      addShape("square")
+      addShape("circle")
       usePresentationStore.setState({ selectedIds: [] })
       const [t, r1, r2, r3] = els()
       ps().commitElements((list) =>

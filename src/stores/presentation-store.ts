@@ -22,7 +22,6 @@ import type {
   ScheduleItem,
 } from "@/types"
 import { SLIDE_W, SLIDE_H } from "@/types/presentation"
-import { setNestedValue } from "@/lib/nested"
 import { sameValue } from "@/lib/same-value"
 import { scheduleFileRead } from "@/stores/schedule-store"
 import { flattenParagraphs, stripRunProp, RUN_STYLE_KEYS, type RunStyleKey } from "@/lib/rich-text"
@@ -107,37 +106,6 @@ function makeText(elements: SlideElement[], defaults: Partial<TextElement> = {})
     list: "none",
     shadow: null,
     outline: null,
-    ...defaults,
-  }
-}
-
-function makeShape(
-  elements: SlideElement[],
-  shape: ShapeElement["shape"],
-  defaults: Partial<ShapeElement> = {},
-): ShapeElement {
-  const w = shape === "line" ? 600 : shape === "ellipse" ? 300 : 400
-  const h = shape === "line" ? 40 : 300
-  return {
-    id: uid(),
-    type: "shape",
-    ...centered(w, h),
-    w,
-    h,
-    rotation: 0,
-    opacity: 1,
-    zIndex: nextZ(elements),
-    shape,
-    fill: "#38d6ff",
-    fillType: "solid",
-    fillGradient: null,
-    stroke: "#38d6ff",
-    strokeWidth: shape === "line" ? 6 : 0,
-    radius: 12,
-    shadow: null,
-    startAngle: 0,
-    endAngle: 360,
-    lineCap: "round",
     ...defaults,
   }
 }
@@ -260,13 +228,7 @@ interface PresentationState {
   setMasterMode: (on: boolean) => void
   setSelection: (ids: string[]) => void
 
-  addSlide: () => void
-  duplicateSlide: (slideId: string) => void
-  deleteSlide: (slideId: string) => void
-  reorderSlides: (from: number, to: number) => void
-
   addText: () => void
-  addShape: (shape: ShapeElement["shape"]) => void
   /**
    * Add a photo to `place`, or to the master or slide being edited when no
    * place is given. Nothing is added when that slide is gone.
@@ -274,10 +236,6 @@ interface PresentationState {
   addImage: (src: string, naturalW: number, naturalH: number, place?: ElementPlace) => void
   addVideo: (src: string, path?: string) => void
   updateElement: (id: string, patch: Partial<SlideElement>, history?: boolean) => void
-  updateElementNested: (id: string, path: string, value: unknown, history?: boolean) => void
-  updateSlideBackgroundNested: (path: string, value: unknown) => void
-  /** Copy the master background onto the active slide (re-inherit after an override). */
-  resetSlideBackgroundToMaster: () => void
   /** Merge into the master's default text/shape styles (new elements inherit these). */
   updateMasterTextDefaults: (patch: Partial<TextElement>, history?: boolean) => void
   updateMasterShapeDefaults: (patch: Partial<ShapeElement>, history?: boolean) => void
@@ -654,70 +612,11 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     set({ past: [...past, copy].slice(-HISTORY_LIMIT), future: [] })
   },
 
-  addSlide: () => {
-    const { draft } = get()
-    if (!draft) return
-    get().snapshot()
-    const slide = blankSlide(draft.master)
-    set({
-      draft: { ...draft, slides: [...draft.slides, slide] },
-      activeSlideId: slide.id,
-      masterMode: false,
-      selectedIds: [],
-    })
-  },
-  duplicateSlide: (slideId) => {
-    const { draft } = get()
-    if (!draft) return
-    const idx = draft.slides.findIndex((s) => s.id === slideId)
-    if (idx === -1) return
-    get().snapshot()
-    const copy: Slide = {
-      ...structuredClone(draft.slides[idx]),
-      id: uid(),
-      elements: draft.slides[idx].elements.map((e) => ({ ...structuredClone(e), id: uid() })),
-    }
-    const slides = [...draft.slides]
-    slides.splice(idx + 1, 0, copy)
-    set({ draft: { ...draft, slides }, activeSlideId: copy.id, masterMode: false, selectedIds: [] })
-  },
-  deleteSlide: (slideId) => {
-    const { draft, activeSlideId } = get()
-    if (!draft || draft.slides.length <= 1) return
-    get().snapshot()
-    const idx = draft.slides.findIndex((s) => s.id === slideId)
-    const slides = draft.slides.filter((s) => s.id !== slideId)
-    const nextActive =
-      activeSlideId === slideId
-        ? (slides[Math.min(idx, slides.length - 1)]?.id ?? null)
-        : activeSlideId
-    set({ draft: { ...draft, slides }, activeSlideId: nextActive, selectedIds: [] })
-  },
-  reorderSlides: (from, to) => {
-    const { draft } = get()
-    if (!draft || from === to) return
-    get().snapshot()
-    const slides = [...draft.slides]
-    const [moved] = slides.splice(from, 1)
-    slides.splice(to, 0, moved)
-    set({ draft: { ...draft, slides } })
-  },
-
   addText: () => {
     const s = get()
     if (!s.draft) return
     s.snapshot()
     const el = makeText(editableElements(get()), get().draft!.master.textDefaults)
-    set({
-      draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, (e) => [...e, el]),
-      selectedIds: [el.id],
-    })
-  },
-  addShape: (shape) => {
-    const s = get()
-    if (!s.draft) return
-    s.snapshot()
-    const el = makeShape(editableElements(get()), shape, get().draft!.master.shapeDefaults)
     set({
       draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, (e) => [...e, el]),
       selectedIds: [el.id],
@@ -758,72 +657,6 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
       draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, (els) =>
         els.map((e) => (e.id === id ? applyElementPatch(e, patch) : e)),
       ),
-    })
-  },
-  updateElementNested: (id, path, value, history = true) => {
-    const s = get()
-    if (!s.draft) return
-    if (history) s.snapshot()
-    set({
-      draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, (els) =>
-        els.map((e) =>
-          e.id === id
-            ? (setNestedValue(
-                e as unknown as Record<string, unknown>,
-                path,
-                value,
-              ) as unknown as SlideElement)
-            : e,
-        ),
-      ),
-    })
-  },
-  updateSlideBackgroundNested: (path, value) => {
-    const { draft, activeSlideId, masterMode } = get()
-    if (!draft) return
-    get().snapshot()
-    if (masterMode) {
-      // Editing the master background re-skins every slide (whole-deck).
-      const master = setNestedValue(
-        draft.master as unknown as Record<string, unknown>,
-        `background.${path}`,
-        value,
-      ) as unknown as SlideMaster
-      const slides = draft.slides.map((s) => ({
-        ...s,
-        background: structuredClone(master.background),
-      }))
-      set({ draft: { ...draft, master, slides } })
-      return
-    }
-    set({
-      draft: {
-        ...draft,
-        slides: draft.slides.map((s) =>
-          s.id === activeSlideId
-            ? (setNestedValue(
-                s as unknown as Record<string, unknown>,
-                `background.${path}`,
-                value,
-              ) as unknown as Slide)
-            : s,
-        ),
-      },
-    })
-  },
-  resetSlideBackgroundToMaster: () => {
-    const { draft, activeSlideId } = get()
-    if (!draft || !activeSlideId) return
-    get().snapshot()
-    set({
-      draft: {
-        ...draft,
-        slides: draft.slides.map((s) =>
-          s.id === activeSlideId
-            ? { ...s, background: structuredClone(draft.master.background) }
-            : s,
-        ),
-      },
     })
   },
   updateMasterTextDefaults: (patch, history = true) => {

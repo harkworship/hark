@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { Presentation, SlideMaster } from "@/types/presentation"
 import { PRESENTATION_VERSION } from "@/types/presentation"
 import { DEFAULT_TRANSITION } from "@/types/transition"
+import { ELEMENTS } from "@/components/studio/slides/templates"
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -17,7 +18,7 @@ async function openDeck() {
   const { usePresentationStore } = await import("./presentation-store")
   const s = usePresentationStore.getState()
   s.openNew()
-  for (let i = 0; i < 4; i++) usePresentationStore.getState().addSlide()
+  for (let i = 0; i < 4; i++) usePresentationStore.getState().insertSlide(null)
   const draft = usePresentationStore.getState().draft!
   usePresentationStore.setState({
     draft: { ...draft, slides: draft.slides.map((x, i) => ({ ...x, id: `s${i}` })) },
@@ -137,7 +138,7 @@ describe("Studio slide actions with undo and redo", () => {
 
   it("commitElements and patchElements are one undo step each", async () => {
     const { get } = await openDeck()
-    get().addShape("rect")
+    get().addElements([ELEMENTS[0].make(get().draft!.master.shapeDefaults)])
     const id = get().draft!.slides[0].elements[0].id
     const before = get().past.length
     get().patchElements({ [id]: { x: 777 } })
@@ -149,7 +150,7 @@ describe("Studio slide actions with undo and redo", () => {
 
   it("addElements stacks on top and selects the new items", async () => {
     const { get } = await openDeck()
-    get().addShape("rect")
+    get().addElements([ELEMENTS[0].make(get().draft!.master.shapeDefaults)])
     const first = get().draft!.slides[0].elements[0]
     get().addElements([{ ...first, id: "new", zIndex: 0 }])
     const added = get().draft!.slides[0].elements.find((e) => e.id === "new")!
