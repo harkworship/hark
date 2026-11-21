@@ -38,7 +38,8 @@ import { Swatch } from "../colour-picker"
 import { DEFAULT_SWATCHES } from "../colour"
 import { act, select } from "./actions"
 import { elementLabel, moveLayer, toggleLockEls } from "./ops"
-import { useActiveSlide, useCurrentElements } from "./hooks"
+import { useActiveSlide, useCurrentElements, useThemeMode } from "./hooks"
+import { ThemesTab } from "../pres-theme/themes-drawer"
 import {
   ELEMENTS,
   TEMPLATES,
@@ -54,6 +55,7 @@ import { studioUi, useStudioUi, type LibraryTab } from "./studio-ui"
 const ps = () => usePresentationStore.getState()
 
 const TITLES: Record<LibraryTab, string> = {
+  themes: "Themes",
   templates: "Templates",
   elements: "Elements",
   text: "Text",
@@ -66,6 +68,7 @@ export function StudioLibrary() {
   const tab = useStudioUi((s) => s.tab)
   return (
     <StudioDrawer title={TITLES[tab]} onCollapse={() => studioUi.set({ drawerOpen: false })}>
+      {tab === "themes" && <ThemesTab />}
       {tab === "templates" && <TemplatesTab />}
       {tab === "elements" && <ElementsTab />}
       {tab === "text" && <TextTab />}
@@ -424,6 +427,7 @@ function BackgroundTab() {
   const slide = useActiveSlide()
   const master = usePresentationStore((s) => s.draft?.master)
   const masterMode = usePresentationStore((s) => s.masterMode)
+  const themeMode = useThemeMode()
   const bg = masterMode ? master?.background : slide?.background
   if (!bg) return null
   const set = (patch: Partial<SlideBackground>) => ps().setSlideBackground({ ...bg, ...patch })
@@ -515,7 +519,8 @@ function BackgroundTab() {
           Use this background on every slide
         </Button>
       )}
-      <ThemesSection />
+      {/* Deck themes apply a master to a deck. The theme Studio edits one. */}
+      {!themeMode && <ThemesSection />}
     </>
   )
 }

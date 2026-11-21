@@ -3,7 +3,7 @@
  * are the ones that need room: effects, photo looks, exact position, colour,
  * animation and the slide transition.
  */
-import { useRef, useState } from "react"
+import { useState } from "react"
 import { motion } from "motion/react"
 import {
   ArrowDownIcon,
@@ -54,7 +54,8 @@ import { documentColours } from "../colour"
 import { normalizeDeg } from "../geometry"
 import { act, liveText, patchSelected, refocusIfLost } from "./actions"
 import { TRANSITION_PRESETS, alignItems } from "./menus"
-import { useActiveSlide, useCurrentElements, useSelected } from "./hooks"
+import { useActiveSlide, useCurrentElements, useOneStep, useSelected, useThemeMode } from "./hooks"
+import { DefaultsPanel } from "../pres-theme/defaults-panel"
 import { studioUi, useStudioUi, type SidePanel } from "./studio-ui"
 
 const ps = () => usePresentationStore.getState()
@@ -69,6 +70,7 @@ const TITLES: Record<SidePanel, string> = {
   colour: "Colour",
   animate: "Animate",
   transition: "Transition",
+  defaults: "Default styles",
 }
 
 /** The open side panel, or nothing. */
@@ -84,6 +86,7 @@ export function StudioSidePanel() {
 
   let body: React.ReactNode = null
   if (panel === "transition") body = <TransitionPanel />
+  else if (panel === "defaults") body = <DefaultsPanel />
   else if (panel === "colour") body = <ColourPanel />
   else if (!first) body = <Helper>Pick something on the slide first.</Helper>
   else if (panel === "position") body = <PositionPanel sel={sel} />
@@ -484,26 +487,6 @@ function PanelPill({
 
 // Colour
 
-/**
- * Colour drags take one undo step: the first live change snapshots, the rest
- * write without history, and a single click is one normal step.
- */
-function useOneStep() {
-  const started = useRef(false)
-  return (final: boolean): boolean => {
-    if (final) {
-      const history = !started.current
-      started.current = false
-      return history
-    }
-    if (!started.current) {
-      ps().snapshot()
-      started.current = true
-    }
-    return false
-  }
-}
-
 function deckColours(d: Presentation | null): string[] {
   if (!d) return []
   const out: (string | undefined)[] = []
@@ -738,16 +721,22 @@ const DIRECTIONS = [
 function TransitionPanel() {
   const draft = usePresentationStore((s) => s.draft)
   const slide = useActiveSlide()
+  const themeMode = useThemeMode()
   const [token, setToken] = useState(0)
-  if (!draft || !slide)
+  // The theme Studio has no slide to pick. Its sample slide stands in for the preview.
+  const shown = themeMode ? (draft?.slides[0] ?? null) : slide
+  if (!draft || !shown)
     return <Helper>Transitions belong to slides. Leave the master to set one.</Helper>
-  const spec: TransitionSpec = slide.transition ?? draft.master.transition ?? DEFAULT_TRANSITION
+  const spec: TransitionSpec = themeMode
+    ? (draft.master.transition ?? DEFAULT_TRANSITION)
+    : (shown.transition ?? draft.master.transition ?? DEFAULT_TRANSITION)
   const set = (patch: Partial<TransitionSpec>, history = true) => {
-    ps().setSlidesTransition([slide.id], { ...spec, ...patch }, history)
+    if (themeMode) ps().updateTransition(patch, history)
+    else ps().setSlidesTransition([shown.id], { ...spec, ...patch }, history)
     if (history) setToken((t) => t + 1)
   }
-  const index = draft.slides.findIndex((s) => s.id === slide.id)
-  const before = draft.slides[index - 1] ?? null
+  const index = draft.slides.findIndex((s) => s.id === shown.id)
+  const before = themeMode ? null : (draft.slides[index - 1] ?? null)
 
   return (
     <>
@@ -755,10 +744,10 @@ function TransitionPanel() {
         spec={spec}
         token={token}
         from={before ? flattenForDisplay(before, draft.master) : null}
-        to={flattenForDisplay(slide, draft.master)}
+        to={flattenForDisplay(shown, draft.master)}
       />
       <Section
-        title="Into this slide"
+        title={themeMode ? "Into every slide" : "Into this slide"}
         action={
           <Button
             variant="ghost"
@@ -812,13 +801,19 @@ function TransitionPanel() {
           onChange={(v) => set({ durationMs: Math.round(v * 1000) }, false)}
         />
       )}
-      <Button
-        variant="secondary"
-        className="mt-5 w-full"
-        onClick={() => ps().setSlidesTransition(null, spec)}
-      >
-        Use on all slides
-      </Button>
+      {themeMode ? (
+        <Helper>
+          Slides in a deck that uses this theme start with this transition. A slide can set its own.
+        </Helper>
+      ) : (
+        <Button
+          variant="secondary"
+          className="mt-5 w-full"
+          onClick={() => ps().setSlidesTransition(null, spec)}
+        >
+          Use on all slides
+        </Button>
+      )}
     </>
   )
 }

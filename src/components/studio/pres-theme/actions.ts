@@ -1,0 +1,160 @@
+/**
+ * What the presentation theme Studio does that a deck Studio does not: open a
+ * theme, tell saved from unsaved, save to disk, and move to another kind of
+ * theme. The Slides parts it shares edit the scratch draft the store keeps.
+ */
+import { create } from "zustand"
+import { useBroadcastStore } from "@/stores"
+import { flushPresentationThemes, usePresentationStore } from "@/stores/presentation-store"
+import type { SlideMaster } from "@/types/presentation"
+import { studioUi } from "../slides/studio-ui"
+import type { DesignerTab } from "../theme-kind"
+
+const ps = () => usePresentationStore.getState()
+const bs = () => useBroadcastStore.getState()
+
+interface PresThemeUi {
+  /** The master as it was opened or last saved. The draft is unsaved when it is another object. */
+  savedMaster: SlideMaster | null
+  savedName: string
+  saving: "saving" | "failed" | null
+  /** The leave question, and what to do once it is answered. */
+  confirm: "leave" | null
+  afterLeave: (() => void) | null
+  /** The id of the theme the delete question is about. */
+  deleting: string | null
+}
+
+const initial: PresThemeUi = {
+  savedMaster: null,
+  savedName: "",
+  saving: null,
+  confirm: null,
+  afterLeave: null,
+  deleting: null,
+}
+
+export const usePresThemeUi = create<PresThemeUi>(() => ({ ...initial }))
+export const presThemeUi = {
+  set: (patch: Partial<PresThemeUi>) => usePresThemeUi.setState(patch),
+  get: () => usePresThemeUi.getState(),
+}
+
+/** Back to a clean Studio view. The clipboard stays, so copy works across studios. */
+function resetView(): void {
+  studioUi.reset()
+  studioUi.set({ tab: "themes" })
+}
+
+/** Open a saved theme, or a new one, and start its history again. */
+export function openTheme(id?: string): void {
+  ps().openThemeDesigner(id)
+  const s = ps()
+  presThemeUi.set({
+    ...initial,
+    savedMaster: s.draft?.master ?? null,
+    savedName: s.themeDraftName,
+  })
+  resetView()
+}
+
+/** The theme Studio's first open: the default theme, unless a draft is already open. */
+export function openFirstTheme(): void {
+  const s = ps()
+  if (s.themeEditingId !== null) return
+  const id = s.defaultPresentationThemeId
+  openTheme(s.themes.some((t) => t.id === id) ? (id ?? undefined) : s.themes[0]?.id)
+}
+
+/** Unsaved when the master or the name is not what was opened or last saved. */
+export function isDirty(): boolean {
+  const s = ps()
+  if (!s.draft) return false
+  const ui = presThemeUi.get()
+  return s.draft.master !== ui.savedMaster || s.themeDraftName !== ui.savedName
+}
+
+/** Run `go` now, or once the leave question is answered when there are unsaved changes. */
+export function askToLeave(go: () => void): void {
+  if (isDirty()) presThemeUi.set({ confirm: "leave", afterLeave: go })
+  else go()
+}
+
+/** The save on its way to disk, if any. */
+let out: Promise<boolean> | null = null
+
+/**
+ * Save the draft as a theme and wait for the disk. A built-in or new theme
+ * saves as a copy of your own, and the copy is the theme open from then on,
+ * so a later save, undo or redo never makes a second one. The draft counts as
+ * saved only once presentation-themes.json is written. When the write fails,
+ * the changes stay unsaved and the top bar says so. While a save is out, a
+ * second call waits for it and saves again only if the draft changed since.
+ */
+export function save(): Promise<boolean> {
+  if (out) return out.then((ok) => ok && (!isDirty() || save()))
+  if (!ps().draft || !isDirty()) return Promise.resolve(false)
+  out = write().finally(() => (out = null))
+  return out
+}
+
+async function write(): Promise<boolean> {
+  const { draft, themeDraftName } = ps()
+  const master = draft?.master ?? null
+  ps().saveThemeDesigner()
+  presThemeUi.set({ saving: "saving" })
+  const ok = await flushPresentationThemes()
+  if (!ok) {
+    presThemeUi.set({ saving: "failed" })
+    return false
+  }
+  presThemeUi.set({ saving: null, savedMaster: master, savedName: themeDraftName })
+  return true
+}
+
+/**
+ * Delete one of your themes. The open theme goes too: the default opens in
+ * its place, since there is nothing left to save the draft into.
+ */
+export function deleteTheme(id: string): void {
+  presThemeUi.set({ deleting: null })
+  const wasOpen = ps().themeEditingId === id
+  ps().deleteTheme(id)
+  if (wasOpen) {
+    const s = ps()
+    openTheme(
+      s.themes.some((t) => t.id === s.defaultPresentationThemeId)
+        ? (s.defaultPresentationThemeId ?? undefined)
+        : s.themes[0]?.id,
+    )
+  }
+}
+
+/** Drop the scratch draft and everything the Studio kept for it. */
+function dropDraft(): void {
+  ps().closeThemeDesigner()
+  presThemeUi.set({ ...initial })
+  studioUi.reset()
+}
+
+/** Close the Studio. Callers ask first when there are unsaved changes. */
+export function leave(): void {
+  dropDraft()
+  bs().setDesignerOpen(false)
+}
+
+/**
+ * Move to another kind of theme. Scripture and Song open their default theme
+ * in their own Studio. Unsaved changes are dropped, so callers ask first.
+ */
+export function switchKind(to: DesignerTab): void {
+  if (to === "presentation") return
+  dropDraft()
+  const s = bs()
+  const id = to === "song" ? s.songThemeId : s.scriptureThemeId
+  const theme = s.themes.find((t) => t.id === id) ?? s.themes[0]
+  if (theme) s.startEditing(theme.id)
+  s.setDesignerTab(to)
+  // An unsaved draft may have been on the output. Put the saved theme back.
+  bs().syncProgramToOutput()
+}

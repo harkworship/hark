@@ -274,16 +274,17 @@ interface PresentationState {
   addVideo: (src: string, path?: string) => void
   updateElement: (id: string, patch: Partial<SlideElement>, history?: boolean) => void
   updateElementNested: (id: string, path: string, value: unknown, history?: boolean) => void
-  deleteSelected: () => void
-  reorderElement: (id: string, dir: "front" | "back" | "forward" | "backward") => void
   updateSlideBackgroundNested: (path: string, value: unknown) => void
   /** Copy the master background onto the active slide (re-inherit after an override). */
   resetSlideBackgroundToMaster: () => void
   /** Merge into the master's default text/shape styles (new elements inherit these). */
-  updateMasterTextDefaults: (patch: Partial<TextElement>) => void
-  updateMasterShapeDefaults: (patch: Partial<ShapeElement>) => void
-  /** Merge a patch into the master's (master mode) or active slide's transition. */
-  updateTransition: (patch: Partial<TransitionSpec>) => void
+  updateMasterTextDefaults: (patch: Partial<TextElement>, history?: boolean) => void
+  updateMasterShapeDefaults: (patch: Partial<ShapeElement>, history?: boolean) => void
+  /**
+   * Merge a patch into the master's (master mode) or active slide's transition.
+   * A slider passes `history` false after taking one snapshot when its drag starts.
+   */
+  updateTransition: (patch: Partial<TransitionSpec>, history?: boolean) => void
   /** Transient editor build preview: replay the active slide's element builds. */
   buildPreviewToken: number
   buildPreviewing: boolean
@@ -470,7 +471,18 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     })
   },
   deleteTheme: (id) =>
-    set((state) => ({ themes: state.themes.filter((t) => t.id !== id || t.builtin) })),
+    set((state) => {
+      const gone = state.themes.find((t) => t.id === id && !t.builtin)
+      if (!gone) return state
+      return {
+        themes: state.themes.filter((t) => t.id !== id),
+        // A deleted default goes back to the first built-in, so new decks still get a master.
+        defaultPresentationThemeId:
+          state.defaultPresentationThemeId === id
+            ? BUILTIN_PRESENTATION_THEMES[0].id
+            : state.defaultPresentationThemeId,
+      }
+    }),
   renameTheme: (id, name) =>
     set((state) => ({
       themes: state.themes.map((t) =>
@@ -491,10 +503,9 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     const sample = blankSlide(master)
     const now = Date.now()
     set({
-      // Reuse the editor's draft and master mode, so EditorCanvas and
-      // ElementInspector edit `draft.master` directly. isEditorOpen stays false,
-      // so the deck editor modal stays closed and this renders inside the Theme
-      // Designer.
+      // Reuse the editor's draft and master mode, so the Slides parts edit
+      // `draft.master` directly. isEditorOpen stays false, so the deck Studio
+      // stays closed and the presentation theme Studio shows this draft.
       draft: {
         id: uid(),
         title: "Theme",
@@ -581,6 +592,7 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     }
     set({
       isEditorOpen: true,
+      themeEditingId: null,
       editingId: p.id,
       draft: p,
       activeSlideId: p.slides[0]?.id ?? null,
@@ -596,6 +608,7 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     const draft = migratePresentation(structuredClone(found), defaultMaster)
     set({
       isEditorOpen: true,
+      themeEditingId: null,
       editingId: id,
       draft,
       activeSlideId: draft.slides[0]?.id ?? null,
@@ -608,6 +621,7 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
   closeEditor: () =>
     set({
       isEditorOpen: false,
+      themeEditingId: null,
       editingId: null,
       draft: null,
       activeSlideId: null,
@@ -758,36 +772,6 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
       ),
     })
   },
-  deleteSelected: () => {
-    const s = get()
-    if (!s.draft || s.selectedIds.length === 0) return
-    s.snapshot()
-    const sel = new Set(s.selectedIds)
-    set({
-      draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, (els) =>
-        els.filter((e) => !sel.has(e.id)),
-      ),
-      selectedIds: [],
-    })
-  },
-  reorderElement: (id, dir) => {
-    const s = get()
-    if (!s.draft) return
-    s.snapshot()
-    set({
-      draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, (els) => {
-        const sorted = [...els].sort((a, b) => a.zIndex - b.zIndex)
-        const idx = sorted.findIndex((e) => e.id === id)
-        if (idx === -1) return els
-        const [moved] = sorted.splice(idx, 1)
-        if (dir === "front") sorted.push(moved)
-        else if (dir === "back") sorted.unshift(moved)
-        else if (dir === "forward") sorted.splice(Math.min(idx + 1, sorted.length), 0, moved)
-        else sorted.splice(Math.max(idx - 1, 0), 0, moved)
-        return sorted.map((e, i) => ({ ...e, zIndex: i + 1 }))
-      }),
-    })
-  },
   updateSlideBackgroundNested: (path, value) => {
     const { draft, activeSlideId, masterMode } = get()
     if (!draft) return
@@ -836,10 +820,10 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
       },
     })
   },
-  updateMasterTextDefaults: (patch) => {
+  updateMasterTextDefaults: (patch, history = true) => {
     const { draft } = get()
     if (!draft) return
-    get().snapshot()
+    if (history) get().snapshot()
     set({
       draft: {
         ...draft,
@@ -847,10 +831,10 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
       },
     })
   },
-  updateMasterShapeDefaults: (patch) => {
+  updateMasterShapeDefaults: (patch, history = true) => {
     const { draft } = get()
     if (!draft) return
-    get().snapshot()
+    if (history) get().snapshot()
     set({
       draft: {
         ...draft,
@@ -858,10 +842,10 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
       },
     })
   },
-  updateTransition: (patch) => {
+  updateTransition: (patch, history = true) => {
     const { draft, activeSlideId, masterMode } = get()
     if (!draft) return
-    get().snapshot()
+    if (history) get().snapshot()
     if (masterMode) {
       set({
         draft: {
@@ -1157,7 +1141,12 @@ let fileHadItems = false
  * copy in memory instead, which a failed save never wrote.
  */
 let libKnown = false
-let themePending: Promise<void> = Promise.resolve()
+/** The themes file's last write. It resolves true once that write reached the disk. */
+let themePending: Promise<boolean> = Promise.resolve(true)
+/** True when the last themes write failed, so the next flush writes again. */
+let themeUnsaved = false
+/** True once the themes file has been read, so a write cannot replace what was never loaded. */
+let themesLoaded = false
 const SAVE_DEBOUNCE_MS = 500
 
 async function getLibStore(): Promise<Store> {
@@ -1287,13 +1276,29 @@ export function hydratePresentationThemes(): Promise<void> {
       )
         return
       if (themeTimer) clearTimeout(themeTimer)
-      themeTimer = setTimeout(() => {
-        themeTimer = null
-        themePending = themePending.then(() => persistThemes(usePresentationStore.getState()))
-      }, SAVE_DEBOUNCE_MS)
+      themeTimer = setTimeout(writeThemes, SAVE_DEBOUNCE_MS)
     })
+    themesLoaded = true
   })()
   return themeHydration
+}
+
+function writeThemes(): Promise<boolean> {
+  if (themeTimer) clearTimeout(themeTimer)
+  themeTimer = null
+  themePending = themePending.then(() => persistThemes(usePresentationStore.getState()))
+  return themePending
+}
+
+/**
+ * Write the themes now instead of after the pause, and wait for it. Resolves
+ * true only once the latest themes are on disk, and false if the write failed
+ * or the file never loaded, so a failed read is not written over.
+ */
+export async function flushPresentationThemes(): Promise<boolean> {
+  if (themeHydration) await themeHydration.catch(() => {})
+  if (!themesLoaded) return false
+  return themeTimer || themeUnsaved ? writeThemes() : themePending
 }
 
 /** Save the library. Resolves true once the file holds `items`. */
@@ -1446,8 +1451,10 @@ function deckFrame(src: string): { id: string; folder: string } | null {
   return m ? { id: m[1], folder: m[2] ?? "" } : null
 }
 
-function persistThemes(state: ThemesTrigger): Promise<void> {
-  return saveOrReport("presentation-themes.json", "presentation themes", async () => {
+/** Save the themes. Resolves true once the file holds them. */
+async function persistThemes(state: ThemesTrigger): Promise<boolean> {
+  let saved = false
+  await saveOrReport("presentation-themes.json", "presentation themes", async () => {
     const store = await getThemeStore()
     await store.set(
       "customThemes",
@@ -1456,5 +1463,8 @@ function persistThemes(state: ThemesTrigger): Promise<void> {
     await store.set("activeThemeId", state.activeThemeId)
     await store.set("defaultPresentationThemeId", state.defaultPresentationThemeId)
     await store.save()
+    saved = true
   })
+  themeUnsaved = !saved
+  return saved
 }

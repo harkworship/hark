@@ -3,12 +3,7 @@
  * bar, the library rail and drawer, the stage with its floating toolbar and
  * page strip, and a side panel for deep settings.
  */
-import {
-  useCallback,
-  useState,
-  type FocusEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
-} from "react"
+import { useCallback, useState } from "react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import {
   ImageIcon,
@@ -31,11 +26,12 @@ import { StudioSidePanel } from "./panels"
 import { StudioLibrary } from "./library"
 import { keepTemplate, leaveTemplate } from "./template-preview"
 import { PageStrip } from "./page-strip"
-import { act, redo, refocusIfLost, stopEditing, undo } from "./actions"
+import { act, redo, refocusIfLost, undo } from "./actions"
+import { endEditOnFocus, studioKey } from "./studio-keys"
 import { SlideGrid } from "./grid"
 import { DeckPreview } from "./preview"
-import { useFirstSelectedType } from "./hooks"
-import { stepZoom, studioUi, useStudioUi, type LibraryTab, type SidePanel } from "./studio-ui"
+import { useFirstSelectedType, useThemeMode } from "./hooks"
+import { studioUi, useStudioUi, type LibraryTab, type SidePanel } from "./studio-ui"
 
 const ps = () => usePresentationStore.getState()
 
@@ -50,17 +46,6 @@ const TABS: RailTab<LibraryTab>[] = [
 
 /** How long the deck must sit still before it saves. */
 const SAVE_AFTER_MS = 600
-
-function isTextField(t: EventTarget | null): boolean {
-  const el = t as HTMLElement | null
-  return (
-    !!el &&
-    (el.tagName === "INPUT" ||
-      el.tagName === "TEXTAREA" ||
-      el.tagName === "SELECT" ||
-      el.isContentEditable)
-  )
-}
 
 /**
  * Save the deck a moment after each change. The bar says Saved only once the
@@ -160,59 +145,7 @@ function backOut(): boolean {
   return true
 }
 
-/**
- * Keys the whole studio answers. This runs after the canvas, grid, strip and
- * fields have had their turn, so anything they handled has stopped here.
- */
-function onStudioKey(e: ReactKeyboardEvent<HTMLDivElement>) {
-  // Menus and popovers sit outside the studio in the page; their keys are theirs.
-  if (!e.currentTarget.contains(e.target as Node) || isTextField(e.target)) return
-  // The dialog marks every Esc as handled so it never closes, so Esc skips that check.
-  if (e.key === "Escape") {
-    if (backOut()) e.preventDefault()
-    return
-  }
-  if (e.defaultPrevented) return
-  const mod = e.ctrlKey || e.metaKey
-  const key = e.key.toLowerCase()
-  const ui = studioUi.get()
-  if (mod && (key === "z" || e.code === "KeyZ")) {
-    e.preventDefault()
-    if (e.shiftKey) redo()
-    else undo()
-  } else if (mod && (key === "y" || e.code === "KeyY")) {
-    e.preventDefault()
-    redo()
-  } else if (mod && (key === "=" || key === "+")) {
-    e.preventDefault()
-    studioUi.set({ zoom: stepZoom(ui.zoom ?? ui.fitScale, 1) })
-  } else if (mod && key === "-") {
-    e.preventDefault()
-    studioUi.set({ zoom: stepZoom(ui.zoom ?? ui.fitScale, -1) })
-  } else if (mod && key === "0") {
-    e.preventDefault()
-    studioUi.set({ zoom: null })
-  }
-}
-
-/**
- * A text edit lasts while focus stays in its box or in a toolbar, menu or
- * panel marked to keep it. Focus that lands anywhere else in the studio ends
- * it. React events reach here from menus in portals too.
- */
-function endEditOnFocus(e: FocusEvent<HTMLDivElement>) {
-  if (!studioUi.get().editingTextId) return
-  const to = e.target as HTMLElement
-  if (to.closest("[data-studio-text-editor], [data-studio-keep-text]")) return
-  // When the focused control goes, such as a side panel closing, the dialog
-  // puts focus on itself from nowhere. That focus is lost, not moved, so it
-  // goes back to the box once the dialog is done with it.
-  if (to === e.currentTarget && !e.relatedTarget) {
-    refocusIfLost()
-    return
-  }
-  stopEditing()
-}
+const onStudioKey = studioKey(backOut)
 
 type Hint = [string, string]
 
@@ -292,7 +225,7 @@ function useHints(): Hint[] {
 }
 
 /** Its own component so a change of hint doesn't re-render the stage. */
-function StageHints() {
+export function StageHints() {
   return <HintRow hints={useHints()} />
 }
 
@@ -334,7 +267,9 @@ function TemplateBar() {
   )
 }
 
-function Stage() {
+/** The slide, its toolbar and hints. The theme Studio has no page strip: its slide is the master. */
+export function Stage() {
+  const themeMode = useThemeMode()
   const masterMode = usePresentationStore((s) => s.masterMode)
   const count = usePresentationStore((s) => s.draft?.slides.length ?? 0)
   const index = usePresentationStore(
@@ -343,7 +278,7 @@ function Stage() {
   const previewing = useStudioUi((s) => !!s.templatePreview)
   return (
     <main
-      aria-label="Slide"
+      aria-label={themeMode ? "Theme master" : "Slide"}
       className="@container/stage flex min-w-0 flex-1 flex-col overflow-hidden rounded-card bg-surface"
     >
       {/* The label column never shrinks below its text, so the toolbar gives way
@@ -363,7 +298,7 @@ function Stage() {
       <div className="flex h-9 shrink-0 items-center px-6">
         <StageHints />
       </div>
-      <PageStrip />
+      {!themeMode && <PageStrip />}
     </main>
   )
 }

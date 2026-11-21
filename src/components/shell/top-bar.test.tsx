@@ -291,10 +291,15 @@ describe("TopBar", () => {
     },
   )
 
-  it.each([["Start a countdown"], ["Theme designer"]])(
-    "gives Enter back to More when the dialog %s opened from its menu closes",
-    async (item) => {
+  it.each([
+    ["Start a countdown", "scripture"],
+    ["Theme designer", "scripture"],
+    ["Theme designer", "presentation"],
+  ] as const)(
+    "gives Enter back to More when the dialog %s opened from its menu closes (%s tab)",
+    async (item, tab) => {
       vi.useRealTimers()
+      useBroadcastStore.getState().setDesignerTab(tab)
       // The designer's canvas watches its size, which jsdom cannot.
       vi.stubGlobal(
         "ResizeObserver",
@@ -341,6 +346,7 @@ describe("TopBar", () => {
         take.mockRestore()
         stop()
         act(() => useBroadcastStore.getState().setDesignerOpen(false))
+        useBroadcastStore.getState().setDesignerTab("scripture")
         vi.unstubAllGlobals()
       }
     },
