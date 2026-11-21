@@ -75,7 +75,7 @@ export function SlideStrip() {
     return (
       <div
         data-slot="slide-strip"
-        className="flex h-full items-center gap-3 overflow-x-auto rounded-lg border border-card-edge bg-card px-3"
+        className="flex h-full items-center gap-3 overflow-x-auto rounded-lg border border-card-edge bg-surface px-3"
       >
         <div
           data-live
@@ -109,10 +109,8 @@ export function SlideStrip() {
               data-slot="live-dot"
               className="size-1.5 shrink-0 animate-pulse rounded-full bg-live"
             />
-            <span className="truncate text-xs font-medium text-foreground">
-              {programMedia.name}
-            </span>
-            <span className="shrink-0 text-[0.625rem] tracking-wider text-muted-foreground uppercase">
+            <span className="truncate text-xs font-medium text-text">{programMedia.name}</span>
+            <span className="shrink-0 text-[0.625rem] tracking-wider text-text-3 uppercase">
               {programMedia.kind}
             </span>
           </div>
@@ -130,7 +128,7 @@ export function SlideStrip() {
     <div
       ref={followLive}
       data-slot="slide-strip"
-      className="flex h-full items-center gap-2 overflow-x-auto rounded-lg border border-card-edge bg-card px-2"
+      className="flex h-full items-center gap-2 overflow-x-auto rounded-lg border border-card-edge bg-surface px-2"
     >
       {slides.length === 0 ? (
         <EmptyState
@@ -161,11 +159,11 @@ export function SlideStrip() {
                   ? "border-live bg-live/10"
                   : isCursor
                     ? "border-sel-edge/50 bg-sel/10"
-                    : "border-border hover:bg-control-hover",
+                    : "border-hairline hover:bg-control-hover",
               )}
             >
               <div className="flex items-center justify-between">
-                <span className="text-[0.5625rem] font-medium tracking-wider text-muted-foreground uppercase">
+                <span className="text-[0.5625rem] font-medium tracking-wider text-text-3 uppercase">
                   {slide.label}
                 </span>
                 {isLive && (
@@ -180,7 +178,7 @@ export function SlideStrip() {
                   <ScaledSlideView slide={slide.slide} />
                 </div>
               ) : (
-                <p className="line-clamp-2 text-[0.6875rem] leading-snug text-foreground/70">
+                <p className="line-clamp-2 text-[0.6875rem] leading-snug text-text/70">
                   {firstLine}
                 </p>
               )}

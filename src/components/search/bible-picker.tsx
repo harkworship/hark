@@ -536,7 +536,7 @@ function PickerBody() {
 const tile =
   "grid cursor-default place-items-center rounded-[10px] text-[15px] font-semibold tabular-nums outline-none select-none"
 /** Keeps the preview in view under a long grid, such as Psalms. */
-const previewDock = "sticky -bottom-4 mt-4 bg-popover pb-4"
+const previewDock = "sticky -bottom-4 mt-4 bg-popup pb-4"
 const tileOn = "bg-sel text-sel-text ring-1 ring-sel-edge"
 const tileOff = "bg-control text-text hover:bg-control-hover"
 

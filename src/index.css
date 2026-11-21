@@ -91,26 +91,10 @@
   --color-hear-glow: #38d6ff73;
   --color-warning: #ffb020;
   --color-meter-off: #3a3a3a;
-
-  /* shadcn bridge, so dialogs and menus pick up Mono. */
-  --color-ring: var(--ring);
-  --color-input: var(--input);
-  --color-border: var(--border);
-  --color-destructive: var(--destructive);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-accent: var(--accent);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-muted: var(--muted);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-secondary: var(--secondary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-primary: var(--primary);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-popover: var(--popover);
-  --color-card-foreground: var(--card-foreground);
-  --color-card: var(--card);
-  --color-foreground: var(--foreground);
-  --color-background: var(--background);
+  /* Dialogs, menus, popovers and select lists, a step above the card. */
+  --color-popup: #141414;
+  /* The focus ring's chalk, as drawn by shadow-focus. */
+  --color-focus: #f5f5f5;
   --color-ai-direct: var(--mono-text-secondary);
   --color-ai-semantic: var(--mono-text-secondary);
   --color-ai-cloud: var(--mono-text-secondary);
@@ -179,27 +163,6 @@
   --mono-selection-text: #0b0b0b;
   --mono-selection-text-muted: #3a3a3a;
 
-  /* The shadcn names used by the older screens. They follow the Mono tokens
-     so a change there reaches every bg-primary and text-muted-foreground. */
-  --background: var(--mono-surface-card);
-  --foreground: var(--mono-text-primary);
-  --card: var(--mono-surface-card);
-  --card-foreground: var(--mono-text-primary);
-  --popover: #141414;
-  --popover-foreground: var(--mono-text-primary);
-  --primary: #38d6ff;
-  --primary-foreground: #0b0b0b;
-  --secondary: var(--mono-control-dark);
-  --secondary-foreground: var(--mono-text-primary);
-  --muted: var(--mono-control-dark);
-  --muted-foreground: var(--mono-text-tertiary);
-  --accent: #262626;
-  --accent-foreground: var(--mono-text-primary);
-  /* Hark never uses red for errors or deletes. Red means on air. */
-  --destructive: #ffb020;
-  --border: var(--mono-border-hairline);
-  --input: #ffffff1f;
-  --ring: #f5f5f5;
   --radius: 0.875rem;
 
   --duration-instant: 80ms;
@@ -223,7 +186,7 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-hairline outline-focus/50;
   }
   /* Every card is black in both modes, so native scrollbars, spinners and
      select popups draw dark too. */
@@ -234,7 +197,7 @@
     scrollbar-color: var(--mono-scroll-thumb) transparent;
   }
   body {
-    @apply bg-background text-text antialiased;
+    @apply bg-surface text-text antialiased;
   }
   /* The operator window (index.html) sits on the Mono canvas. The output and
      stage windows keep a black body and their themes' own spacing. Text sits
@@ -254,7 +217,7 @@
   /* One focus look everywhere: an ink gap, then a chalk ring, so it shows on
      the grey canvas and on black cards. Controls draw it as shadow-focus. */
   :focus-visible {
-    outline: 2px solid var(--ring);
+    outline: 2px solid var(--color-focus);
     outline-offset: 2px;
     box-shadow: 0 0 0 2px var(--color-ink);
   }

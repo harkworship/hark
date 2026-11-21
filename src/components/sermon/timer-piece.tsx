@@ -118,7 +118,7 @@ export function TimerPiece() {
       ref={bindTimer}
       data-slot="timer-piece"
       data-phase="under"
-      className="group/timer @container flex min-h-0 flex-col gap-3 overflow-y-auto rounded-lg border border-card-edge bg-card p-4"
+      className="group/timer @container flex min-h-0 flex-col gap-3 overflow-y-auto rounded-lg border border-card-edge bg-surface p-4"
     >
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-text">Sermon timer</h2>

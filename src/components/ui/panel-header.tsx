@@ -21,12 +21,12 @@ function PanelHeader({
     <div
       data-slot="panel-header"
       className={cn(
-        "@container/panel-header flex min-h-11 items-center justify-between gap-2 border-b border-border bg-card px-3 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)]",
+        "@container/panel-header flex min-h-11 items-center justify-between gap-2 border-b border-hairline bg-surface px-3 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)]",
         className,
       )}
       {...props}
     >
-      <span className="flex shrink-0 items-center gap-2 text-[0.6875rem] font-medium tracking-wider whitespace-nowrap text-muted-foreground uppercase">
+      <span className="flex shrink-0 items-center gap-2 text-[0.6875rem] font-medium tracking-wider whitespace-nowrap text-text-3 uppercase">
         {icon}
         {title}
       </span>

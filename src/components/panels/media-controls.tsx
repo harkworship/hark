@@ -91,12 +91,12 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
       {/* Scrubber, live video only */}
       {isVideo && live && (
         <div className="flex items-center gap-2">
-          <span className="w-9 text-right text-[0.625rem] text-muted-foreground tabular-nums">
+          <span className="w-9 text-right text-[0.625rem] text-text-3 tabular-nums">
             {fmtTime(progress.currentTime)}
           </span>
           <div
             onClick={seekFromClick}
-            className="group relative h-1.5 flex-1 cursor-pointer rounded-full bg-muted"
+            className="group relative h-1.5 flex-1 cursor-pointer rounded-full bg-control"
             title="Click to seek"
           >
             <div
@@ -104,9 +104,7 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
               style={{ width: `${fraction * 100}%` }}
             />
           </div>
-          <span className="w-9 text-[0.625rem] text-muted-foreground tabular-nums">
-            {fmtTime(duration)}
-          </span>
+          <span className="w-9 text-[0.625rem] text-text-3 tabular-nums">{fmtTime(duration)}</span>
         </div>
       )}
 
@@ -181,7 +179,7 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
                 className="h-1 w-16 cursor-pointer accent-action disabled:opacity-40"
               />
             )}
-            <span className="mx-0.5 h-4 w-px bg-border" />
+            <span className="mx-0.5 h-4 w-px bg-hairline" />
           </>
         )}
 
@@ -197,7 +195,7 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
                 "rounded border px-2 py-1 text-[0.625rem] font-medium transition-colors",
                 media.fit === f.value
                   ? "border-sel-edge bg-sel text-sel-text"
-                  : "border-control-line text-muted-foreground hover:text-foreground",
+                  : "border-control-line text-text-3 hover:text-text",
               )}
             >
               {f.label}
@@ -208,8 +206,8 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
         {/* End behavior only matters for video that doesn't loop. */}
         {isVideo && live && !media.loop && (
           <>
-            <span className="mx-0.5 h-4 w-px bg-border" />
-            <span className="text-[0.625rem] text-muted-foreground">On end</span>
+            <span className="mx-0.5 h-4 w-px bg-hairline" />
+            <span className="text-[0.625rem] text-text-3">On end</span>
             <div className="flex items-center gap-0.5">
               {ON_END.map((o) => (
                 <button
@@ -221,7 +219,7 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
                     "rounded border px-2 py-1 text-[0.625rem] font-medium transition-colors",
                     (media.onEnd ?? "hold") === o.value
                       ? "border-sel-edge bg-sel text-sel-text"
-                      : "border-control-line text-muted-foreground hover:text-foreground",
+                      : "border-control-line text-text-3 hover:text-text",
                   )}
                 >
                   {o.label}
@@ -348,11 +346,11 @@ function TrimControls({
         }}
       />
       <div className="flex items-center gap-2">
-        <ScissorsIcon className="size-3 shrink-0 text-muted-foreground" />
-        <div ref={trackRef} className="relative h-2 flex-1 rounded-full bg-muted">
+        <ScissorsIcon className="size-3 shrink-0 text-text-3" />
+        <div ref={trackRef} className="relative h-2 flex-1 rounded-full bg-control">
           <div
             ref={rangeRef}
-            className="absolute inset-y-0 rounded-full bg-primary/30"
+            className="absolute inset-y-0 rounded-full bg-action/30"
             style={{ left: `${inFrac * 100}%`, right: `${(1 - outFrac) * 100}%` }}
           />
           {playFrac != null && (
@@ -368,7 +366,7 @@ function TrimControls({
             onPointerUp={endDrag}
             onPointerCancel={cancelDrag}
             title="Drag to set the start"
-            className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize touch-none rounded-full border border-background bg-primary"
+            className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize touch-none rounded-full border border-surface bg-action"
             style={{ left: `${inFrac * 100}%` }}
           />
           <div
@@ -378,13 +376,13 @@ function TrimControls({
             onPointerUp={endDrag}
             onPointerCancel={cancelDrag}
             title="Drag to set the end"
-            className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize touch-none rounded-full border border-background bg-primary"
+            className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize touch-none rounded-full border border-surface bg-action"
             style={{ left: `${outFrac * 100}%` }}
           />
         </div>
       </div>
       <div className="flex items-center gap-1.5">
-        <span ref={timesRef} className="text-[0.625rem] text-muted-foreground tabular-nums">
+        <span ref={timesRef} className="text-[0.625rem] text-text-3 tabular-nums">
           {`${fmtTime(baseIn)} – ${fmtTime(baseOut)}`}
         </span>
         {live && (
@@ -393,14 +391,14 @@ function TrimControls({
               onClick={() =>
                 onCommit({ inPoint: liveCurrentTime > 0.05 ? liveCurrentTime : undefined })
               }
-              className="rounded border border-control-line px-1.5 py-0.5 text-[0.625rem] text-muted-foreground hover:text-foreground"
+              className="rounded border border-control-line px-1.5 py-0.5 text-[0.625rem] text-text-3 hover:text-text"
               title="Set the start to the current playhead"
             >
               Set In
             </button>
             <button
               onClick={() => onCommit({ outPoint: liveCurrentTime })}
-              className="rounded border border-control-line px-1.5 py-0.5 text-[0.625rem] text-muted-foreground hover:text-foreground"
+              className="rounded border border-control-line px-1.5 py-0.5 text-[0.625rem] text-text-3 hover:text-text"
               title="Set the end to the current playhead"
             >
               Set Out
@@ -410,7 +408,7 @@ function TrimControls({
         {hasTrim && (
           <button
             onClick={() => onCommit({ inPoint: undefined, outPoint: undefined })}
-            className="rounded border border-control-line px-1.5 py-0.5 text-[0.625rem] text-muted-foreground hover:text-foreground"
+            className="rounded border border-control-line px-1.5 py-0.5 text-[0.625rem] text-text-3 hover:text-text"
             title="Clear trim (play the full clip)"
           >
             Clear

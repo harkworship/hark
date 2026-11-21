@@ -22,7 +22,7 @@ export function TransitionPreview({ transition }: { transition: TransitionSpec }
   const which = n % 2
 
   return (
-    <div className="relative aspect-video w-full overflow-hidden rounded-md border border-border bg-black">
+    <div className="relative aspect-video w-full overflow-hidden rounded-md border border-hairline bg-black">
       <TransitionCompositor contentKey={`preview-${which}`} transition={transition}>
         <PreviewCard variant={which} />
       </TransitionCompositor>

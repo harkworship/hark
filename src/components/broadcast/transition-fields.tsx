@@ -43,7 +43,7 @@ export function TransitionFields({
     <div className="flex flex-col gap-3">
       <TransitionPreview transition={value} />
       <div className="flex flex-col gap-1.5">
-        <label className="text-xs font-medium text-muted-foreground">Type</label>
+        <label className="text-xs font-medium text-text-3">Type</label>
         <Select value={value.type} onValueChange={(v) => onChange({ type: v as TransitionType })}>
           <SelectTrigger className="w-full">
             <SelectValue />
@@ -62,10 +62,8 @@ export function TransitionFields({
         <>
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-medium text-muted-foreground">Duration</label>
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {value.durationMs}ms
-              </span>
+              <label className="text-xs font-medium text-text-3">Duration</label>
+              <span className="text-xs text-text-3 tabular-nums">{value.durationMs}ms</span>
             </div>
             <Slider
               min={100}
@@ -77,7 +75,7 @@ export function TransitionFields({
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium text-muted-foreground">Easing</label>
+            <label className="text-xs font-medium text-text-3">Easing</label>
             <Select
               value={value.easing}
               onValueChange={(v) => onChange({ easing: v as TransitionSpec["easing"] })}
@@ -96,7 +94,7 @@ export function TransitionFields({
 
           {directionMatters(value.type) && (
             <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-medium text-muted-foreground">Direction</label>
+              <label className="text-xs font-medium text-text-3">Direction</label>
               <Select
                 value={value.direction}
                 onValueChange={(v) => onChange({ direction: v as TransitionSpec["direction"] })}

@@ -187,7 +187,7 @@ export function BroadcastSettings({
           <TabsContent value="themes" className="mt-4 space-y-4">
             {/* One default theme per content type. The live output picks by what's playing. */}
             <div className="space-y-1.5">
-              <label className="text-xs text-muted-foreground">Scripture theme</label>
+              <label className="text-xs text-text-3">Scripture theme</label>
               <Select
                 value={scriptureThemeId}
                 onValueChange={(id) =>
@@ -207,7 +207,7 @@ export function BroadcastSettings({
               </Select>
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs text-muted-foreground">Song theme</label>
+              <label className="text-xs text-text-3">Song theme</label>
               <Select
                 value={songThemeId}
                 onValueChange={(id) => useBroadcastStore.getState().setDefaultTheme("song", id)}
@@ -228,7 +228,7 @@ export function BroadcastSettings({
 
           <TabsContent value="motion" className="mt-4 space-y-4">
             <div className="space-y-1.5">
-              <label className="text-xs text-muted-foreground">Default transition</label>
+              <label className="text-xs text-text-3">Default transition</label>
               <TransitionFields
                 value={defaultTransition}
                 onChange={(patch) =>
@@ -238,7 +238,7 @@ export function BroadcastSettings({
                   })
                 }
               />
-              <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
+              <p className="text-[0.625rem] leading-relaxed text-text-3">
                 Used for media and presentations without their own. Scripture &amp; song transitions
                 live in each theme&apos;s Motion tab.
               </p>
@@ -248,13 +248,13 @@ export function BroadcastSettings({
           <TabsContent value="output" className="mt-4 space-y-4" ref={followChoice}>
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <label className="text-xs text-muted-foreground">Target Monitor</label>
+                <label className="text-xs text-text-3">Target Monitor</label>
                 <Button
                   variant="ghost"
                   size="xs"
                   disabled={refreshing}
                   onClick={fetchMonitors}
-                  className="h-5 gap-1 px-1.5 text-[0.625rem] text-muted-foreground"
+                  className="h-5 gap-1 px-1.5 text-[0.625rem] text-text-3"
                 >
                   <RefreshCwIcon className={cn("size-3", refreshing && "animate-spin")} />
                   Refresh
@@ -307,16 +307,16 @@ export function BroadcastSettings({
               )}
             </Button>
 
-            <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
+            <p className="text-[0.625rem] leading-relaxed text-text-3">
               Opens a fullscreen window on the selected screen. On a single screen it covers this
               one. Press <kbd>Esc</kbd> on it to return.
             </p>
 
             {/* Stage display, the confidence monitor */}
-            <div className="space-y-3 border-t border-border pt-4">
-              <p className="text-xs font-medium text-foreground">Stage display</p>
+            <div className="space-y-3 border-t border-hairline pt-4">
+              <p className="text-xs font-medium text-text">Stage display</p>
               <div className="space-y-1.5">
-                <label className="text-xs text-muted-foreground">Stage monitor</label>
+                <label className="text-xs text-text-3">Stage monitor</label>
                 <Select
                   value={keyAt(stageMonitor, stageMonitorIndex, stageLost)}
                   onValueChange={(key) => pick("stage", key)}
@@ -363,7 +363,7 @@ export function BroadcastSettings({
                 )}
               </Button>
               <div className="space-y-1.5">
-                <label className="text-xs text-muted-foreground">Stage message</label>
+                <label className="text-xs text-text-3">Stage message</label>
                 <div className="flex gap-1.5">
                   <Input
                     value={stageMessage}
@@ -381,7 +381,7 @@ export function BroadcastSettings({
                     Clear
                   </Button>
                 </div>
-                <p className="text-[0.625rem] text-muted-foreground">
+                <p className="text-[0.625rem] text-text-3">
                   Shown prominently on the stage display while set.
                 </p>
               </div>

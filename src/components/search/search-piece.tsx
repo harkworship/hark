@@ -27,9 +27,9 @@ export function SearchPiece() {
   return (
     <div
       data-slot="search-piece"
-      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-hairline bg-surface"
     >
-      <div className="flex shrink-0 items-center gap-2 border-b border-border p-2">
+      <div className="flex shrink-0 items-center gap-2 border-b border-hairline p-2">
         <button
           type="button"
           onClick={() => search.openFinder()}
@@ -55,7 +55,7 @@ export function SearchPiece() {
           if (next === "songs" && library !== "songs") void songActions.search("")
           setLibrary(next)
         }}
-        className="shrink-0 border-b border-border px-2 py-2"
+        className="shrink-0 border-b border-hairline px-2 py-2"
       />
       {library === "songs" && <SongsTab />}
       {library === "media" && <MediaTab />}

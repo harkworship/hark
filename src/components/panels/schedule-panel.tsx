@@ -144,10 +144,10 @@ function ScheduleRow({
       )}
     >
       <GripVerticalIcon
-        className={cn("size-3 shrink-0 cursor-grab text-muted-foreground/30", REVEAL_IN_ROW)}
+        className={cn("size-3 shrink-0 cursor-grab text-text-3/30", REVEAL_IN_ROW)}
       />
-      <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="flex-1 truncate text-sm text-foreground">{itemLabel(item)}</span>
+      <Icon className="size-3.5 shrink-0 text-text-3" />
+      <span className="flex-1 truncate text-sm text-text">{itemLabel(item)}</span>
       {isLive && (
         <span
           data-slot="live-dot"
@@ -253,14 +253,14 @@ export function SchedulePanel() {
   return (
     <div
       data-slot="schedule-panel"
-      className="flex flex-col overflow-hidden rounded-lg border border-card-edge bg-card"
+      className="flex flex-col overflow-hidden rounded-lg border border-card-edge bg-surface"
     >
       <PanelHeader title="Schedule">
         <div className="flex items-center gap-2">
           <Badge variant="outline">{items.length}</Badge>
           <button
             onClick={() => useScheduleStore.getState().clearSchedule()}
-            className="text-[0.625rem] text-muted-foreground transition-colors hover:text-foreground"
+            className="text-[0.625rem] text-text-3 transition-colors hover:text-text"
           >
             Clear all
           </button>

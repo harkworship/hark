@@ -244,7 +244,7 @@ function AddPiece() {
           <Label>Add piece</Label>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56 bg-popover" onCloseAutoFocus={release}>
+      <DropdownMenuContent align="end" className="w-56 bg-popup" onCloseAutoFocus={release}>
         {ids.length === 0 ? (
           <DropdownMenuItem disabled>Every piece is on this desk</DropdownMenuItem>
         ) : (
