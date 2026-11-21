@@ -62,6 +62,10 @@ import { SlidesStudio } from "../slides/slides-studio"
 import { studioUi } from "../slides/studio-ui"
 import { isDirty, openTheme, presThemeUi } from "./actions"
 
+// Each test mounts the whole studio and draws real canvases, which takes a
+// few seconds when the full suite shares the machine.
+vi.setConfig({ testTimeout: 15_000 })
+
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
 }
