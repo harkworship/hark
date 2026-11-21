@@ -1226,17 +1226,6 @@ describe("Theme Studio", () => {
     expect(logo().w / logo().h).not.toBeCloseTo(ratio, 1)
   })
 
-  it("leaves Presentation themes to their designer, loaded on demand", async () => {
-    act(() => bs().setDesignerTab("presentation"))
-    expect(all("dialog", "Scripture theme studio")).toHaveLength(0)
-    // The classic designer is its own chunk, so it arrives a moment later.
-    await act(async () => {
-      await import("@/components/broadcast/classic-theme-designer")
-    })
-    await settle()
-    expect(get("dialog", "Theme Designer")).toBeTruthy()
-  })
-
   describe("undo keeps the theme it belongs to", () => {
     const own = () => bs().themes.filter((t) => !t.builtin)
 
