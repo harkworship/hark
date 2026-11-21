@@ -115,6 +115,14 @@ describe("desks", () => {
     expect(desks.get().activeId).toBe("main")
   })
 
+  it("does not bring the way back again once a newer notice replaced it", () => {
+    desks.switchToIndex(2)
+    expect(island.get().notice?.action?.label).toContain("Main")
+    island.notify({ tone: "success", title: "Saved" })
+    vi.advanceTimersByTime(4000)
+    expect(island.get().notice).toBeNull()
+  })
+
   it("leaves a warning, an error or a busy notice up when switching", () => {
     for (const tone of ["warn", "error", "busy"] as const) {
       desks.reset()
@@ -139,14 +147,25 @@ describe("desks", () => {
     expect(island.get().notice).toBeNull()
   })
 
+  const id = (r: ReturnType<typeof desks.create>) => {
+    if (r === "taken") throw new Error("name was taken")
+    return r.id
+  }
+
+  it("refuses a new desk with a name another desk has, and changes nothing", () => {
+    expect(desks.create(" WORSHIP ", "empty")).toBe("taken")
+    expect(names()).toEqual(["Main", "Worship", "Sermon"])
+    expect(desks.get().activeId).toBe("main")
+  })
+
   it("makes a desk from a template, a copy or nothing, and goes to it", () => {
-    const fromTemplate = desks.create("  Youth night  ", "worship")
+    const fromTemplate = id(desks.create("  Youth night  ", "worship"))
     expect(activeDesk(desks.get())).toEqual({
       id: fromTemplate,
       name: "Youth night",
       pieces: templateLayout("worship"),
     })
-    const copy = desks.create("Copy", "copy")
+    const copy = id(desks.create("Copy", "copy"))
     expect(activeDesk(desks.get()).pieces).toEqual(templateLayout("worship"))
     expect(activeDesk(desks.get()).pieces).not.toBe(
       desks.get().desks.find((d) => d.id === fromTemplate)!.pieces,
@@ -171,15 +190,16 @@ describe("desks", () => {
     expect(names()[0]).toBe("MAIN")
   })
 
-  it("gives a new desk a name no other desk has", () => {
+  it("gives a blank new desk a name no other desk has", () => {
     desks.create("", "empty")
-    desks.create("", "empty")
-    desks.create("worship", "empty")
-    expect(names().slice(3)).toEqual(["New desk", "New desk 2", "worship 2"])
+    desks.create("  ", "empty")
+    expect(names().slice(3)).toEqual(["New desk", "New desk 2"])
+  })
+
+  it("refuses a long name that is already taken", () => {
     const long = "A".repeat(NAME_MAX)
-    desks.create(long, "empty")
-    desks.create(long, "empty")
-    expect(names().at(-1)).toBe(`${"A".repeat(NAME_MAX - 2)} 2`)
+    expect(desks.create(long, "empty")).not.toBe("taken")
+    expect(desks.create(long, "empty")).toBe("taken")
   })
 
   it("makes a copy's name differ from other desks by case too", () => {

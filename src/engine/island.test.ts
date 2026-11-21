@@ -488,6 +488,24 @@ describe("notices", () => {
     expect(island.get().notice).toMatchObject({ tone: "busy", title: "Importing" })
   })
 
+  it("does not bring back a notice that asked not to requeue, but does bring back an Undo", () => {
+    const run = () => {}
+    island.notify({
+      tone: "info",
+      title: "Switched",
+      requeue: false,
+      action: { label: "Back", run },
+    })
+    island.notify({ tone: "success", title: "Saved" })
+    vi.advanceTimersByTime(4000)
+    expect(island.get().notice).toBeNull()
+
+    island.notify({ tone: "info", title: "Dropped", ms: 20_000, action: { label: "Undo", run } })
+    island.notify({ tone: "success", title: "Saved" })
+    vi.advanceTimersByTime(4000)
+    expect(island.get().notice).toMatchObject({ title: "Dropped" })
+  })
+
   it("replaces a notice without a button even when waiting", () => {
     island.notify({ tone: "info", title: "Saved" })
     island.notify({ tone: "info", title: "Offer", wait: true })
