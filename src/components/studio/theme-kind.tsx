@@ -92,3 +92,59 @@ export function StudioConfirm({
     </DialogPrimitive.Root>
   )
 }
+
+/** The leave question a theme Studio asks over unsaved changes. */
+export function LeaveConfirm({
+  open,
+  body,
+  onKeep,
+  onAnswer,
+}: {
+  open: boolean
+  /** What leaving without saving does. */
+  body: string
+  onKeep: () => void
+  onAnswer: (saveFirst: boolean) => void
+}) {
+  return (
+    <StudioConfirm open={open} title="Save changes to this theme?" body={body} onCancel={onKeep}>
+      <Button variant="ghost" onClick={onKeep}>
+        Keep editing
+      </Button>
+      <Button variant="outline" onClick={() => onAnswer(false)}>
+        Don&apos;t save
+      </Button>
+      {/* The studio's only way out with changes, so it takes focus. */}
+      <Button data-autofocus onClick={() => onAnswer(true)}>
+        Save and leave
+      </Button>
+    </StudioConfirm>
+  )
+}
+
+/** The question before a saved theme is deleted. `name` is null while none is asked about. */
+export function DeleteConfirm({
+  name,
+  body,
+  onKeep,
+  onDelete,
+}: {
+  name: string | null
+  body: string
+  onKeep: () => void
+  onDelete: () => void
+}) {
+  return (
+    <StudioConfirm
+      open={name !== null}
+      title={`Delete ${name ?? "this theme"}?`}
+      body={body}
+      onCancel={onKeep}
+    >
+      <Button variant="ghost" data-autofocus onClick={onKeep}>
+        Keep it
+      </Button>
+      <Button onClick={onDelete}>Delete theme</Button>
+    </StudioConfirm>
+  )
+}

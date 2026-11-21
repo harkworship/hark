@@ -40,6 +40,7 @@ import { applyLook, applySongLook, type Look } from "./looks"
 import { chorusOnShow, sampleOf, themeUi } from "./studio-ui"
 import { firstSlide, hymnSlides, SAMPLE_HYMN } from "./hymn"
 import { songSlideRules } from "@/lib/song-slides"
+import { createSave } from "../theme-session"
 
 const bs = () => useBroadcastStore.getState()
 
@@ -599,23 +600,17 @@ export function deleteTheme(id: string): void {
   bs().deleteTheme(id)
 }
 
-/** The save on its way to disk, if any. */
-let out: Promise<boolean> | null = null
-
 /**
  * Save the draft through the store and write it to disk. A look on trial is
  * never saved. Like the Save button, it does nothing when there is nothing new
- * to save. While a save is still out it waits for that one, then saves again
- * only if the draft changed since, so Save and leave still leaves. The draft
- * counts as saved only once the write lands. When the write fails, the
- * changes stay unsaved and the top bar says so.
+ * to save. The draft counts as saved only once the write lands. When the write
+ * fails, the changes stay unsaved and the top bar says so.
  */
-export function save(): Promise<boolean> {
-  if (out) return out.then((ok) => ok && (!isDirty() || save()))
-  if (themeUi.get().trial || !draft() || !isDirty()) return Promise.resolve(false)
-  out = write().finally(() => (out = null))
-  return out
-}
+export const save = createSave({
+  ready: () => !themeUi.get().trial && !!draft(),
+  isDirty,
+  write: () => write(),
+})
 
 async function write(): Promise<boolean> {
   const { themes, scriptureThemeId, songThemeId, editingThemeId, draftTheme: unsaved } = bs()

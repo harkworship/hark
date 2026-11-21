@@ -10,6 +10,7 @@ import type { SlideMaster } from "@/types/presentation"
 import { sameValue } from "@/lib/same-value"
 import { studioUi } from "../slides/studio-ui"
 import type { DesignerTab } from "../theme-kind"
+import { createSave } from "../theme-session"
 
 const ps = () => usePresentationStore.getState()
 const bs = () => useBroadcastStore.getState()
@@ -70,9 +71,19 @@ export function openFirstTheme(): void {
 /** Unsaved when the master or the name is not what was opened or last saved, by value. */
 export function isDirty(): boolean {
   const s = ps()
-  if (!s.draft) return false
   const ui = presThemeUi.get()
-  return !sameValue(s.draft.master, ui.savedMaster) || s.themeDraftName !== ui.savedName
+  return themeIsDirty(s.draft?.master, s.themeDraftName, ui.savedMaster, ui.savedName)
+}
+
+/** The same test for a selector, which has the state and the saved copy in hand. */
+export function themeIsDirty(
+  master: SlideMaster | undefined,
+  name: string,
+  savedMaster: SlideMaster | null,
+  savedName: string,
+): boolean {
+  if (!master) return false
+  return !sameValue(master, savedMaster) || name !== savedName
 }
 
 /** Run `go` now, or once the leave question is answered when there are unsaved changes. */
@@ -81,23 +92,18 @@ export function askToLeave(go: () => void): void {
   else go()
 }
 
-/** The save on its way to disk, if any. */
-let out: Promise<boolean> | null = null
-
 /**
  * Save the draft as a theme and wait for the disk. A built-in or new theme
  * saves as a copy of your own, and the copy is the theme open from then on,
  * so a later save, undo or redo never makes a second one. The draft counts as
  * saved only once presentation-themes.json is written. When the write fails,
- * the changes stay unsaved and the top bar says so. While a save is out, a
- * second call waits for it and saves again only if the draft changed since.
+ * the changes stay unsaved and the top bar says so.
  */
-export function save(): Promise<boolean> {
-  if (out) return out.then((ok) => ok && (!isDirty() || save()))
-  if (!ps().draft || !isDirty()) return Promise.resolve(false)
-  out = write().finally(() => (out = null))
-  return out
-}
+export const save = createSave({
+  ready: () => !!ps().draft,
+  isDirty,
+  write: () => write(),
+})
 
 async function write(): Promise<boolean> {
   const { draft, themeDraftName, themes, themeEditingId: editingBefore } = ps()

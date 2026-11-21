@@ -437,6 +437,17 @@ describe("Presentation theme Studio", () => {
       expect(bar().textContent).toContain("All changes saved")
     })
 
+    it("Ctrl+S saves the theme", async () => {
+      addTextBox()
+      const canvas = document.querySelector<HTMLElement>('[aria-label^="Slide canvas"]')!
+      act(() => canvas.focus())
+      key(canvas, "s", { ctrlKey: true })
+      await written()
+      expect(disk.themeWrites).toBe(1)
+      expect(bar().textContent).toContain("All changes saved")
+      expect(userThemes()).toHaveLength(1)
+    })
+
     it("names the theme from the top bar", async () => {
       click(get("button", /^Name: .*Rename$/))
       const field = get("textbox", "Name") as HTMLInputElement

@@ -4,7 +4,7 @@
  * and its toolbar, the side panels, the hint row and the readability line.
  * The Song designer adds a page strip of the hymn's slides.
  */
-import { useCallback, type KeyboardEvent as ReactKeyboardEvent } from "react"
+import { useCallback } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import { DialogNotices, FLOATING_NOTICES } from "@/components/shell/notices"
@@ -35,6 +35,7 @@ import { hydrateBrandKit } from "@/stores/brand-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { Chip, HintRow, StudioRail, StudioTopBar, Tip, type RailTab } from "../shell"
 import { stepZoom } from "../slides/studio-ui"
+import { makeStudioKey } from "../slides/studio-keys"
 import { ThemeStage } from "./stage"
 import { ThemeToolbar } from "./toolbars"
 import { ThemeSidePanel } from "./panels"
@@ -51,7 +52,13 @@ import {
   type ThemeTab,
 } from "./studio-ui"
 import { HymnPicker } from "./hymn-picker"
-import { KindSwitch, StudioConfirm, type DesignerTab } from "../theme-kind"
+import {
+  DeleteConfirm as DeleteConfirmDialog,
+  KindSwitch,
+  LeaveConfirm as LeaveConfirmDialog,
+  type DesignerTab,
+} from "../theme-kind"
+import { answerLeave } from "../theme-session"
 import {
   askToLeave,
   cancelMeasure,
@@ -95,17 +102,6 @@ const SONG_TABS: RailTab<ThemeTab>[] = [
   { id: "brand", label: "Brand", icon: PaletteIcon },
   { id: "layers", label: "Layers", icon: LayersIcon },
 ]
-
-function isTextField(t: EventTarget | null): boolean {
-  const el = t as HTMLElement | null
-  return (
-    !!el &&
-    (el.tagName === "INPUT" ||
-      el.tagName === "TEXTAREA" ||
-      el.tagName === "SELECT" ||
-      el.isContentEditable)
-  )
-}
 
 /**
  * The hymn the Song designer shows: the song open in the Songs panel, else
@@ -192,42 +188,22 @@ function backOut(): boolean {
   return true
 }
 
-function onStudioKey(e: ReactKeyboardEvent<HTMLDivElement>) {
-  // Menus and popovers sit outside the studio in the page; their keys are theirs.
-  if (!e.currentTarget.contains(e.target as Node) || isTextField(e.target)) return
-  // The dialog marks every Esc as handled so it never closes, so Esc skips that check.
-  if (e.key === "Escape") {
-    if (backOut()) e.preventDefault()
-    return
-  }
-  if (e.defaultPrevented) return
-  const mod = e.ctrlKey || e.metaKey
-  const key = e.key.toLowerCase()
-  const ui = themeUi.get()
-  if (mod && (key === "z" || e.code === "KeyZ")) {
-    e.preventDefault()
-    if (e.shiftKey) redo()
-    else undo()
-  } else if (mod && (key === "y" || e.code === "KeyY")) {
-    e.preventDefault()
-    redo()
-  } else if (mod && key === "s") {
-    e.preventDefault()
-    void save()
-  } else if (mod && (key === "=" || key === "+")) {
-    e.preventDefault()
-    themeUi.set({ zoom: stepZoom(ui.zoom ?? ui.fitScale, 1) })
-  } else if (mod && key === "-") {
-    e.preventDefault()
-    themeUi.set({ zoom: stepZoom(ui.zoom ?? ui.fitScale, -1) })
-  } else if (mod && key === "0") {
-    e.preventDefault()
-    themeUi.set({ zoom: null })
-  } else if (!mod && ui.mode === "song" && (e.key === "PageDown" || e.key === "PageUp")) {
-    e.preventDefault()
+const onStudioKey = makeStudioKey({
+  back: backOut,
+  undo,
+  redo,
+  save: () => void save(),
+  zoom: (step) => {
+    const ui = themeUi.get()
+    themeUi.set({ zoom: step === null ? null : stepZoom(ui.zoom ?? ui.fitScale, step) })
+  },
+  other: (e, mod) => {
+    if (mod || themeUi.get().mode !== "song" || (e.key !== "PageDown" && e.key !== "PageUp"))
+      return false
     stepSlide(e.key === "PageDown" ? 1 : -1)
-  }
-}
+    return true
+  },
+})
 
 type Hint = [string, string]
 
@@ -748,37 +724,29 @@ function switchKind(to: DesignerTab) {
 /** Asks before leaving with unsaved changes, then does what was asked. */
 function LeaveConfirm() {
   const open = useThemeUi((s) => s.confirm === "leave")
-  const answer = (saveFirst: boolean) => {
-    const go = themeUi.get().afterLeave
-    themeUi.set({ confirm: null, afterLeave: null })
-    if (saveFirst) {
-      // A look on trial is never saved, so end it and save the draft under it.
-      leaveLook()
-      // Leave once the theme is on disk, or when a write already out took it
-      // there. A failed write keeps the draft unsaved and the Studio open.
-      void save().then((ok) => (ok || !isDirty()) && go?.())
-      return
-    }
-    go?.()
-  }
+  const keep = () => themeUi.set({ confirm: null, afterLeave: null })
   return (
-    <StudioConfirm
+    <LeaveConfirmDialog
       open={open}
-      title="Save changes to this theme?"
       body="Leaving without saving puts the theme back as it was."
-      onCancel={() => themeUi.set({ confirm: null, afterLeave: null })}
-    >
-      <Button variant="ghost" onClick={() => themeUi.set({ confirm: null, afterLeave: null })}>
-        Keep editing
-      </Button>
-      <Button variant="outline" onClick={() => answer(false)}>
-        Don&apos;t save
-      </Button>
-      {/* The studio's only way out with changes, so it takes focus. */}
-      <Button data-autofocus onClick={() => answer(true)}>
-        Save and leave
-      </Button>
-    </StudioConfirm>
+      onKeep={keep}
+      onAnswer={(saveFirst) =>
+        answerLeave(
+          {
+            take: () => {
+              const go = themeUi.get().afterLeave
+              keep()
+              return go
+            },
+            save,
+            isDirty,
+            // A look on trial is never saved, so end it and save the draft under it.
+            beforeSave: leaveLook,
+          },
+          saveFirst,
+        )
+      }
+    />
   )
 }
 
@@ -789,21 +757,17 @@ function DeleteConfirm() {
   const inUse = useBroadcastStore(
     (s) => !!id && (s.scriptureThemeId === id || s.songThemeId === id),
   )
-  const body = inUse
-    ? "It is a default now, so the first built-in theme takes its place. This can't be undone."
-    : "This can't be undone."
   return (
-    <StudioConfirm
-      open={!!theme}
-      title={`Delete ${theme?.name ?? "this theme"}?`}
-      body={body}
-      onCancel={() => themeUi.set({ deleting: null })}
-    >
-      <Button variant="ghost" data-autofocus onClick={() => themeUi.set({ deleting: null })}>
-        Keep it
-      </Button>
-      <Button onClick={() => theme && deleteTheme(theme.id)}>Delete theme</Button>
-    </StudioConfirm>
+    <DeleteConfirmDialog
+      name={theme?.name ?? null}
+      body={
+        inUse
+          ? "It is a default now, so the first built-in theme takes its place. This can't be undone."
+          : "This can't be undone."
+      }
+      onKeep={() => themeUi.set({ deleting: null })}
+      onDelete={() => theme && deleteTheme(theme.id)}
+    />
   )
 }
 
