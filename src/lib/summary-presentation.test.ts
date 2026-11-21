@@ -214,4 +214,40 @@ describe("a long point on the room screen", () => {
     expect(t.text.length).toBeLessThanOrEqual(charsThatFit(36))
     expect(t.text.slice(0, -1)).toMatch(/grace$/)
   })
+
+  describe("with a theme font size", () => {
+    const withSize = (fontSize: number | undefined, paragraph: string) =>
+      summaryToPresentation(
+        PRESENTATION_ID,
+        [paragraph],
+        ["a"],
+        baseMaster({ textDefaults: fontSize === undefined ? {} : { fontSize } }),
+        NOW,
+        DATE_LABEL,
+      )
+    const sentences = Array.from({ length: 14 }, (_, i) => sentence(i + 1)).join(" ")
+
+    it("splits for a theme size above 52 so no slide overflows", () => {
+      const deck = withSize(90, sentences)
+      expect(deck.slides.length).toBeGreaterThan(1)
+      for (const slide of deck.slides) {
+        const t = textOf(slide)
+        expect(t.fontSize).toBeLessThanOrEqual(90)
+        expect(t.text.length).toBeLessThanOrEqual(charsThatFit(t.fontSize))
+      }
+    })
+
+    it("keeps a theme size below 52 instead of growing back to it", () => {
+      const t = textOf(withSize(40, sentence(1)).slides[0]!)
+      expect(t.fontSize).toBe(40)
+      const words = Array.from({ length: 80 }, () => "grace").join(" ")
+      const shrunk = textOf(withSize(40, words).slides[0]!)
+      expect(shrunk.fontSize).toBeLessThanOrEqual(40)
+      expect(shrunk.text.length).toBeLessThanOrEqual(charsThatFit(shrunk.fontSize))
+    })
+
+    it("uses 52 when the theme sets no size", () => {
+      expect(textOf(withSize(undefined, sentence(1)).slides[0]!).fontSize).toBe(52)
+    })
+  })
 })
