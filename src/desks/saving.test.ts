@@ -512,6 +512,8 @@ describe("saving desks as the window goes", () => {
       expect(island.get().notice?.title).toBe("Desks were not saved")
       await vi.advanceTimersByTimeAsync(60_000)
       expect(save.mock.calls.length).toBe(before + 1)
+      // Nothing retries now, so the warning does not leave on its own.
+      expect(island.get().notice?.title).toBe("Desks were not saved")
     } finally {
       save.mockReset()
       save.mockImplementation(() => Promise.resolve())
