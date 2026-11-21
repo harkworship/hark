@@ -115,8 +115,9 @@ export function SlideStrip() {
             </span>
           </div>
           <MediaControls
+            // A new clip starts with no trim drag in progress.
+            key={programMedia.id}
             media={programMedia}
-            live
             onPatch={(p) => useBroadcastStore.getState().setProgramMedia(p)}
           />
         </div>

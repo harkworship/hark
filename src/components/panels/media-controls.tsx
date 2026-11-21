@@ -11,7 +11,8 @@ import {
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { useMediaStore } from "@/stores/media-store"
-import { useProgramProgress } from "@/engine/program-progress"
+import { notify } from "@/engine/notify"
+import { getProgress, useProgramDuration, useProgramProgress } from "@/engine/program-progress"
 import type { MediaItem } from "@/types"
 
 const FITS: { value: MediaItem["fit"]; label: string; hint: string }[] = [
@@ -40,8 +41,6 @@ function fmtTime(s: number): string {
 
 interface MediaControlsProps {
   media: MediaItem
-  /** True for the Program stage. Enables transport, scrubbing and volume. */
-  live: boolean
   /** Apply a settings patch to this stage. */
   onPatch: (patch: Partial<MediaItem>) => void
 }
@@ -51,9 +50,7 @@ interface MediaControlsProps {
  * scrubbing for live video, loop, mute, volume, end behavior and fit. Fit,
  * loop, mute, volume and end behavior are saved back to the library item.
  */
-export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
-  const progress = useProgramProgress()
-
+export function MediaControls({ media, onPatch }: MediaControlsProps) {
   const apply = (patch: Partial<MediaItem>) => {
     onPatch(patch)
     const sticky: Partial<MediaItem> = {}
@@ -73,53 +70,15 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
   }
 
   const isVideo = media.kind === "video"
-  const duration = progress.duration
-  const fraction = duration > 0 ? Math.min(1, progress.currentTime / duration) : 0
-
-  // The bar spans the whole file, but a seek lands inside the trim.
-  const seekFromClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (duration <= 0) return
-    const rect = e.currentTarget.getBoundingClientRect()
-    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
-    const end = Math.min(duration, media.outPoint ?? duration)
-    const seekTime = Math.min(end, Math.max(media.inPoint ?? 0, ratio * duration))
-    apply({ seekToken: (media.seekToken ?? 0) + 1, seekTime })
-  }
 
   return (
     <div className="flex flex-col gap-1.5">
-      {/* Scrubber, live video only */}
-      {isVideo && live && (
-        <div className="flex items-center gap-2">
-          <span className="w-9 text-right text-[0.625rem] text-text-3 tabular-nums">
-            {fmtTime(progress.currentTime)}
-          </span>
-          <div
-            onClick={seekFromClick}
-            className="group relative h-1.5 flex-1 cursor-pointer rounded-full bg-control"
-            title="Click to seek"
-          >
-            <div
-              className="absolute inset-y-0 left-0 rounded-full bg-action"
-              style={{ width: `${fraction * 100}%` }}
-            />
-          </div>
-          <span className="w-9 text-[0.625rem] text-text-3 tabular-nums">{fmtTime(duration)}</span>
-        </div>
-      )}
+      {isVideo && <Scrubber media={media} apply={apply} />}
 
-      {isVideo && (
-        <TrimControls
-          media={media}
-          live={live}
-          liveCurrentTime={live ? progress.currentTime : 0}
-          liveDuration={duration}
-          onCommit={commitTrim}
-        />
-      )}
+      {isVideo && <TrimControls media={media} onCommit={commitTrim} />}
 
       <div className="flex flex-wrap items-center gap-1.5">
-        {isVideo && live && (
+        {isVideo && (
           <>
             <Button
               variant="outline"
@@ -166,19 +125,17 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
                 <Volume2Icon className="size-3.5" />
               )}
             </Button>
-            {live && (
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={media.volume ?? 1}
-                title="Volume"
-                disabled={media.mute}
-                onChange={(e) => apply({ volume: Number(e.target.value), mute: false })}
-                className="h-1 w-16 cursor-pointer accent-action disabled:opacity-40"
-              />
-            )}
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={media.volume ?? 1}
+              title="Volume"
+              disabled={media.mute}
+              onChange={(e) => apply({ volume: Number(e.target.value), mute: false })}
+              className="h-1 w-16 cursor-pointer accent-action disabled:opacity-40"
+            />
             <span className="mx-0.5 h-4 w-px bg-hairline" />
           </>
         )}
@@ -186,44 +143,32 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
         {/* Fit applies to images and video. */}
         <div className="flex items-center gap-0.5">
           {FITS.map((f) => (
-            <button
+            <SegmentButton
               key={f.value}
               title={f.hint}
-              aria-pressed={media.fit === f.value}
+              pressed={media.fit === f.value}
               onClick={() => apply({ fit: f.value })}
-              className={cn(
-                "rounded border px-2 py-1 text-[0.625rem] font-medium transition-colors",
-                media.fit === f.value
-                  ? "border-sel-edge bg-sel text-sel-text"
-                  : "border-control-line text-text-3 hover:text-text",
-              )}
             >
               {f.label}
-            </button>
+            </SegmentButton>
           ))}
         </div>
 
         {/* End behavior only matters for video that doesn't loop. */}
-        {isVideo && live && !media.loop && (
+        {isVideo && !media.loop && (
           <>
             <span className="mx-0.5 h-4 w-px bg-hairline" />
             <span className="text-[0.625rem] text-text-3">On end</span>
             <div className="flex items-center gap-0.5">
               {ON_END.map((o) => (
-                <button
+                <SegmentButton
                   key={o.value}
                   title={o.hint}
-                  aria-pressed={(media.onEnd ?? "hold") === o.value}
+                  pressed={(media.onEnd ?? "hold") === o.value}
                   onClick={() => apply({ onEnd: o.value })}
-                  className={cn(
-                    "rounded border px-2 py-1 text-[0.625rem] font-medium transition-colors",
-                    (media.onEnd ?? "hold") === o.value
-                      ? "border-sel-edge bg-sel text-sel-text"
-                      : "border-control-line text-text-3 hover:text-text",
-                  )}
                 >
                   {o.label}
-                </button>
+                </SegmentButton>
               ))}
             </div>
           </>
@@ -233,23 +178,108 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
   )
 }
 
+/** One choice in a row of segment buttons. */
+function SegmentButton({
+  title,
+  pressed,
+  onClick,
+  children,
+}: {
+  title: string
+  pressed: boolean
+  onClick: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      title={title}
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={cn(
+        "rounded border px-2 py-1 text-[0.625rem] font-medium transition-colors",
+        pressed
+          ? "border-sel-edge bg-sel text-sel-text"
+          : "border-control-line text-text-3 hover:text-text",
+      )}
+    >
+      {children}
+    </button>
+  )
+}
+
+/**
+ * The seek bar with the time on each side. It alone follows the playhead, so
+ * a tick renders this and not the rest of the controls.
+ */
+function Scrubber({
+  media,
+  apply,
+}: {
+  media: MediaItem
+  apply: (patch: Partial<MediaItem>) => void
+}) {
+  const { currentTime, duration } = useProgramProgress()
+  const fraction = duration > 0 ? Math.min(1, currentTime / duration) : 0
+
+  // The bar spans the whole file, but a seek lands inside the trim.
+  const seekFromClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (duration <= 0) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
+    const end = Math.min(duration, media.outPoint ?? duration)
+    const seekTime = Math.min(end, Math.max(media.inPoint ?? 0, ratio * duration))
+    apply({ seekToken: (media.seekToken ?? 0) + 1, seekTime })
+  }
+
+  return (
+    <div className="flex items-center gap-2">
+      <span className="w-9 text-right text-[0.625rem] text-text-3 tabular-nums">
+        {fmtTime(currentTime)}
+      </span>
+      <div
+        onClick={seekFromClick}
+        className="group relative h-1.5 flex-1 cursor-pointer rounded-full bg-control"
+        title="Click to seek"
+      >
+        <div
+          className="absolute inset-y-0 left-0 rounded-full bg-action"
+          style={{ width: `${fraction * 100}%` }}
+        />
+      </div>
+      <span className="w-9 text-[0.625rem] text-text-3 tabular-nums">{fmtTime(duration)}</span>
+    </div>
+  )
+}
+
+/** The line on the trim track where the video is now. */
+function Playhead({ duration }: { duration: number }) {
+  const { currentTime } = useProgramProgress()
+  return (
+    <div
+      className="absolute inset-y-[-2px] w-px bg-action"
+      style={{ left: `${clamp01(currentTime / duration) * 100}%` }}
+    />
+  )
+}
+
+/** The least room the trim keeps between In and Out, in seconds. */
+const MIN_TRIM = 0.1
+const CROSSED_IN = "Set In before the Out point."
+const CROSSED_OUT = "Set Out after the In point."
+const TRIM_BUTTON =
+  "rounded border border-control-line px-1.5 py-0.5 text-[0.625rem] text-text-3 hover:text-text"
+
 /**
  * Trim editor for a video. A hidden video loads metadata for the duration, so
- * it works whether or not the clip is live. Two handles set the in and out
+ * it works before the clip goes live. Two handles set the in and out
  * points, and "Set In/Out" take them from the live playhead. Clearing the trim
  * removes both points and plays the full clip.
  */
 function TrimControls({
   media,
-  live,
-  liveCurrentTime,
-  liveDuration,
   onCommit,
 }: {
   media: MediaItem
-  live: boolean
-  liveCurrentTime: number
-  liveDuration: number
   onCommit: (patch: Partial<MediaItem>) => void
 }) {
   const trackRef = useRef<HTMLDivElement>(null)
@@ -261,6 +291,7 @@ function TrimControls({
   // React state so a drag moves the elements without rendering.
   const dragRef = useRef<{ which: "in" | "out"; in: number; out: number } | null>(null)
   const [metaDuration, setMetaDuration] = useState(0)
+  const liveDuration = useProgramDuration()
 
   const duration = Math.max(metaDuration, liveDuration)
   const baseIn = media.inPoint ?? 0
@@ -313,6 +344,18 @@ function TrimControls({
     paint(baseIn, baseOut)
   }
 
+  // Read when the button is pressed, so the trim does not render per tick.
+  const setIn = () => {
+    const t = getProgress().currentTime
+    if (baseOut - t < MIN_TRIM) return notify.warn(CROSSED_IN)
+    onCommit({ inPoint: t > 0.05 ? t : undefined })
+  }
+  const setOut = () => {
+    const t = getProgress().currentTime
+    if (t - baseIn < MIN_TRIM) return notify.warn(CROSSED_OUT)
+    onCommit({ outPoint: t })
+  }
+
   if (duration <= 0) {
     // Mount the hidden video anyway so the duration can load.
     return (
@@ -331,7 +374,6 @@ function TrimControls({
 
   const inFrac = clamp01(baseIn / duration)
   const outFrac = clamp01(baseOut / duration)
-  const playFrac = live && duration > 0 ? clamp01(liveCurrentTime / duration) : null
 
   return (
     <div className="flex flex-col gap-1">
@@ -353,12 +395,7 @@ function TrimControls({
             className="absolute inset-y-0 rounded-full bg-action/30"
             style={{ left: `${inFrac * 100}%`, right: `${(1 - outFrac) * 100}%` }}
           />
-          {playFrac != null && (
-            <div
-              className="absolute inset-y-[-2px] w-px bg-action"
-              style={{ left: `${playFrac * 100}%` }}
-            />
-          )}
+          <Playhead duration={duration} />
           <div
             ref={inHandleRef}
             onPointerDown={startDrag("in")}
@@ -385,30 +422,24 @@ function TrimControls({
         <span ref={timesRef} className="text-[0.625rem] text-text-3 tabular-nums">
           {`${fmtTime(baseIn)} – ${fmtTime(baseOut)}`}
         </span>
-        {live && (
-          <>
-            <button
-              onClick={() =>
-                onCommit({ inPoint: liveCurrentTime > 0.05 ? liveCurrentTime : undefined })
-              }
-              className="rounded border border-control-line px-1.5 py-0.5 text-[0.625rem] text-text-3 hover:text-text"
-              title="Set the start to the current playhead"
-            >
-              Set In
-            </button>
-            <button
-              onClick={() => onCommit({ outPoint: liveCurrentTime })}
-              className="rounded border border-control-line px-1.5 py-0.5 text-[0.625rem] text-text-3 hover:text-text"
-              title="Set the end to the current playhead"
-            >
-              Set Out
-            </button>
-          </>
-        )}
+        <button
+          onClick={setIn}
+          className={TRIM_BUTTON}
+          title="Set the start to the current playhead"
+        >
+          Set In
+        </button>
+        <button
+          onClick={setOut}
+          className={TRIM_BUTTON}
+          title="Set the end to the current playhead"
+        >
+          Set Out
+        </button>
         {hasTrim && (
           <button
             onClick={() => onCommit({ inPoint: undefined, outPoint: undefined })}
-            className="rounded border border-control-line px-1.5 py-0.5 text-[0.625rem] text-text-3 hover:text-text"
+            className={TRIM_BUTTON}
             title="Clear trim (play the full clip)"
           >
             Clear

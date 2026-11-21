@@ -31,3 +31,8 @@ function subscribe(listener: () => void) {
 export function useProgramProgress(): Progress {
   return useSyncExternalStore(subscribe, getProgress)
 }
+
+/** Just the clip length, which changes rarely, so a tick does not render the caller. */
+export function useProgramDuration(): number {
+  return useSyncExternalStore(subscribe, () => progress.duration)
+}

@@ -83,7 +83,7 @@ describe("selected segments carry aria-pressed", () => {
     ["the countdown end choice", () => <CountdownDialog open onOpenChange={() => {}} />, 1],
     [
       "the media fit and end choices",
-      () => <MediaControls media={video} live onPatch={() => {}} />,
+      () => <MediaControls media={video} onPatch={() => {}} />,
       2,
     ],
   ])("marks %s", async (_name, ui, groups) => {

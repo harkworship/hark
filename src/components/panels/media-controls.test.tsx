@@ -5,6 +5,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
 
+const { warn, buttonRenders } = vi.hoisted(() => ({ warn: vi.fn(), buttonRenders: vi.fn() }))
+vi.mock("@/engine/notify", () => ({ notify: { warn } }))
+vi.mock("@/components/ui/button", async () => {
+  const real =
+    await vi.importActual<typeof import("@/components/ui/button")>("@/components/ui/button")
+  return {
+    ...real,
+    Button: (props: React.ComponentProps<typeof real.Button>) => {
+      buttonRenders()
+      return real.Button(props)
+    },
+  }
+})
+
 import { setProgress } from "@/engine/program-progress"
 import { MediaControls } from "./media-controls"
 import type { MediaItem } from "@/types"
@@ -38,11 +52,13 @@ describe("media controls scrubber", () => {
       },
     )
     onPatch.mockClear()
+    warn.mockClear()
+    buttonRenders.mockClear()
     setProgress({ currentTime: 3, duration: 10 })
     host = document.createElement("div")
     document.body.appendChild(host)
     root = createRoot(host)
-    await act(async () => root.render(<MediaControls media={clip} live onPatch={onPatch} />))
+    await act(async () => root.render(<MediaControls media={clip} onPatch={onPatch} />))
   })
 
   afterEach(() => {
@@ -116,7 +132,7 @@ describe("media controls scrubber", () => {
       await act(async () =>
         root.render(
           <StrictMode>
-            <MediaControls media={clip} live onPatch={onPatch} />
+            <MediaControls media={clip} onPatch={onPatch} />
           </StrictMode>,
         ),
       )
@@ -128,5 +144,52 @@ describe("media controls scrubber", () => {
       expect(onPatch).toHaveBeenCalledTimes(1)
       expect(onPatch).toHaveBeenCalledWith({ inPoint: 2, outPoint: 9 })
     })
+  })
+
+  describe("Set In and Set Out", () => {
+    const press = (label: string) =>
+      act(() =>
+        [...host.querySelectorAll("button")]
+          .find((b) => b.textContent === label)!
+          .dispatchEvent(new MouseEvent("click", { bubbles: true })),
+      )
+
+    it("sets both points from the playhead when they leave room", () => {
+      setProgress({ currentTime: 4, duration: 10 })
+      press("Set In")
+      expect(onPatch).toHaveBeenLastCalledWith({ inPoint: 4 })
+      setProgress({ currentTime: 5, duration: 10 })
+      press("Set Out")
+      expect(onPatch).toHaveBeenLastCalledWith({ outPoint: 5 })
+      expect(warn).not.toHaveBeenCalled()
+    })
+
+    it("refuses an In at or after the Out point and says so", () => {
+      setProgress({ currentTime: 6, duration: 10 })
+      press("Set In")
+      setProgress({ currentTime: 5.95, duration: 10 })
+      press("Set In")
+      expect(onPatch).not.toHaveBeenCalled()
+      expect(warn).toHaveBeenCalledTimes(2)
+      expect(warn).toHaveBeenCalledWith("Set In before the Out point.")
+    })
+
+    it("refuses an Out at or before the In point and says so", () => {
+      setProgress({ currentTime: 2, duration: 10 })
+      press("Set Out")
+      setProgress({ currentTime: 1, duration: 10 })
+      press("Set Out")
+      expect(onPatch).not.toHaveBeenCalled()
+      expect(warn).toHaveBeenCalledWith("Set Out after the In point.")
+    })
+  })
+
+  it("does not render the controls on a timeupdate, only the scrubber", () => {
+    const before = buttonRenders.mock.calls.length
+    expect(before).toBeGreaterThan(0)
+    act(() => setProgress({ currentTime: 4, duration: 10 }))
+    act(() => setProgress({ currentTime: 4.25, duration: 10 }))
+    expect(buttonRenders.mock.calls.length).toBe(before)
+    expect(host.textContent).toContain("0:04")
   })
 })

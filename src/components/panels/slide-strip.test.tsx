@@ -27,6 +27,7 @@ import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { slidesForItem } from "@/lib/schedule-slides"
 import type { Presentation, ScheduleItem, Slide, TextElement, Verse } from "@/types"
 import { startKeymap } from "@/engine/keymap"
+import { setProgress } from "@/engine/program-progress"
 import { ProgramPanel } from "./program-panel"
 import { SchedulePanel } from "./schedule-panel"
 import { SlideStrip } from "./slide-strip"
@@ -834,5 +835,54 @@ describe("slide strip with a deck edited in the Studio", () => {
       scheduleActions.commitLive()
       expect(onAir()).toBe("s3")
     })
+  })
+})
+
+describe("slide strip media controls", () => {
+  it("drops a trim drag in progress when the clip changes", async () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+    const clip = (id: string) => ({
+      id,
+      kind: "video" as const,
+      src: `asset://${id}.mp4`,
+      path: `/${id}.mp4`,
+      name: id,
+      fit: "cover" as const,
+      loop: false,
+      mute: false,
+    })
+    const item = { id: "i1", kind: "media", source: "manual", media: clip("a") } as ScheduleItem
+    useScheduleStore.setState({ items: [item], liveItem: item, liveSlideIndex: 0 })
+    useBroadcastStore.setState({ programMedia: clip("a") })
+    setProgress({ currentTime: 0, duration: 10 })
+    document.body.innerHTML = ""
+    const root = createRoot(document.body.appendChild(document.createElement("div")))
+    await act(async () => root.render(<SlideStrip />))
+
+    const handle = () => document.querySelector<HTMLDivElement>('[title="Drag to set the start"]')!
+    const el = handle()
+    el.setPointerCapture = vi.fn()
+    el.releasePointerCapture = vi.fn()
+    el.hasPointerCapture = () => true
+    el.parentElement!.getBoundingClientRect = () => ({ left: 0, width: 100 }) as DOMRect
+    const fire = (target: Element, type: string, x: number) =>
+      act(() => {
+        target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x }))
+      })
+    fire(el, "pointerdown", 0)
+    fire(el, "pointermove", 50)
+
+    await act(async () => useBroadcastStore.setState({ programMedia: clip("b") }))
+    const next = handle()
+    expect(next).not.toBe(el)
+    fire(next, "pointerup", 50)
+    expect(useBroadcastStore.getState().programMedia?.inPoint).toBeUndefined()
+    act(() => root.unmount())
+    setProgress({ currentTime: 0, duration: 0 })
   })
 })
