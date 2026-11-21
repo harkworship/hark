@@ -136,7 +136,7 @@ describe("useSermonSummaryStore", () => {
     expect(s.paragraphs).toEqual(["Prior summary."])
   })
 
-  it("reset clears content fields but preserves enabled and presentationId", async () => {
+  it("reset clears content fields, keeps enabled and gives the next sermon its own deck id", async () => {
     const { useSermonSummaryStore } = await import("./sermon-summary-store")
     const store = useSermonSummaryStore.getState()
 
@@ -155,7 +155,9 @@ describe("useSermonSummaryStore", () => {
     expect(s.status).toBe("idle")
     // Preserved
     expect(s.enabled).toBe(true)
-    expect(s.presentationId).toBe(idBefore)
+    // A second sermon's deck must not replace the first one's.
+    expect(s.presentationId).not.toBe(idBefore)
+    expect(s.presentationId).toBeTruthy()
   })
 })
 

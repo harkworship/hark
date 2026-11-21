@@ -4,7 +4,14 @@ import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
 import { island } from "./island"
-import { OFF_GRACE_MS, resetSermonState, sermon, startSermonLoop } from "./sermon"
+import {
+  keepSermonForReload,
+  OFF_GRACE_MS,
+  resetSermonState,
+  sermon,
+  startSermonLoop,
+} from "./sermon"
+import { sermonTimer } from "./sermon-timer"
 import { transcription } from "./transcription"
 
 const { saveDialog, writeTextFile, askDialog } = vi.hoisted(() => ({
@@ -18,6 +25,7 @@ vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile }))
 const calls: string[] = []
 const summaryArgs: Record<string, unknown>[] = []
 let finishSummary: (r: { text: string; paragraphs: string[] }) => void = () => {}
+let failSummary: (e: Error) => void = () => {}
 let finishStart: () => void = () => {}
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -25,8 +33,9 @@ vi.mock("@tauri-apps/api/core", () => ({
     calls.push(cmd)
     if (cmd === "summarize_transcript") {
       summaryArgs.push(args!)
-      return new Promise((resolve) => {
+      return new Promise((resolve, reject) => {
         finishSummary = resolve
+        failSummary = reject
       })
     }
     if (cmd === "start_transcription")
@@ -198,5 +207,143 @@ describe("the transcript a rewrite sends", () => {
     expect(sent.length).toBeLessThanOrEqual(MAX_TRANSCRIPT_CHARS)
     expect(sent.length).toBeGreaterThan(MAX_TRANSCRIPT_CHARS - 10)
     expect(sent.startsWith("grace")).toBe(true)
+  })
+})
+
+describe("an ended sermon's save offer", () => {
+  it("marks the points saved, so the next launch does not show them as unsaved", async () => {
+    await preach()
+    useTranscriptStore.setState({ isTranscribing: false })
+    const offer = island.get().notice!
+    expect(offer.title).toBe("Sermon summary is ready")
+    island.clearNotice(offer.id)
+    offer.action!.run()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(writeTextFile).toHaveBeenCalledTimes(1)
+    expect(store().savedText).toBe("Grace.")
+  })
+})
+
+describe("a failed last rewrite", () => {
+  const failureDetail = () =>
+    island.get().errors.find((n) => n.id === "sermon-summary-failed")?.detail
+
+  it("promises a retry while the sermon is going on", async () => {
+    await preach(1)
+    void sermon.refresh()
+    failSummary(new Error("offline"))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(failureDetail()).toMatch(/tries again by itself/)
+  })
+
+  it("makes no promise once the sermon has stopped, since nothing retries", async () => {
+    await preach(1)
+    calls.length = 0
+    useTranscriptStore.setState({ isTranscribing: false })
+    // The stop sends the last rewrite, and it fails.
+    expect(calls).toContain("summarize_transcript")
+    failSummary(new Error("offline"))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(failureDetail()).toMatch(/keeps its last good version/)
+    expect(failureDetail()).not.toMatch(/tries again/)
+  })
+})
+
+describe("dismissing an earlier summary while its last rewrite is out", () => {
+  it("still gives the newer sermon its last rewrite", async () => {
+    await preach(1)
+    // The stop sends the first sermon's last rewrite, which stays out.
+    useTranscriptStore.setState({ isTranscribing: false })
+    await vi.advanceTimersByTimeAsync(RESUME_WITHIN_MS + 1)
+    useTranscriptStore.setState({ isTranscribing: true })
+    expect(store().earlier).toHaveLength(1)
+
+    // A second sermon, with words its points miss, stops while that rewrite holds the slot.
+    segment("a second sermon with more words")
+    store().applyResult("Second.", ["Second."], 1, Date.now())
+    useTranscriptStore.setState({ isTranscribing: false })
+
+    await sermon.dismissEarlier(store().earlier[0]!.id)
+    expect(store().earlier).toHaveLength(0)
+    summaryArgs.length = 0
+    finishSummary({ text: "Grace.", paragraphs: ["Grace."] })
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(summaryArgs).toHaveLength(1)
+    expect(summaryArgs[0]!.transcript).toBe("a second sermon with more words")
+  })
+})
+
+describe("a reload from the crash card", () => {
+  /** What a reload does to the app: everything in memory goes, the page's storage stays. */
+  function reload() {
+    keepSermonForReload()
+    stop()
+    resetSermonState()
+    sermonTimer.reset()
+    useSermonSummaryStore.setState({ enabled: false })
+    store().reset()
+    useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
+  }
+  const heard = () =>
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+
+  beforeEach(() => {
+    const data = new Map<string, string>()
+    vi.stubGlobal("sessionStorage", {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, v),
+      removeItem: (k: string) => void data.delete(k),
+    })
+  })
+  afterEach(() => void vi.unstubAllGlobals())
+
+  it("keeps Sermon on and the timer when listening starts again in time", async () => {
+    await preach()
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(sermonTimer.elapsed()).toBe(5 * 60_000)
+    const sermonStart = store().startedAt
+    reload()
+    const generation = store().generation
+    expect(store().enabled).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    stop = startSermonLoop()
+    expect(store().enabled).toBe(true)
+    expect(store().startedAt).toBe(sermonStart)
+    expect(sermonTimer.elapsed()).toBe(5 * 60_000)
+
+    heard()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(store().generation).toBe(generation)
+    expect(store().enabled).toBe(true)
+    expect(sermonTimer.elapsed()).toBe(5 * 60_000 + 30_000)
+  })
+
+  it("ends the normal way when nothing listens within ten minutes", async () => {
+    await preach()
+    await vi.advanceTimersByTimeAsync(60_000)
+    reload()
+    const generation = store().generation
+    stop = startSermonLoop()
+    expect(store().enabled).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(RESUME_WITHIN_MS - 1)
+    expect(store().enabled).toBe(true)
+    await vi.advanceTimersByTimeAsync(2)
+    expect(store().enabled).toBe(false)
+    expect(sermonTimer.elapsed()).toBe(60_000)
+
+    heard()
+    expect(store().generation).toBe(generation + 1)
+  })
+
+  it("restores nothing when the ten minutes were over before the page loaded", async () => {
+    await preach()
+    reload()
+    await vi.advanceTimersByTimeAsync(RESUME_WITHIN_MS + 1)
+    stop = startSermonLoop()
+    expect(store().enabled).toBe(false)
+    expect(sermonTimer.elapsed()).toBe(0)
   })
 })

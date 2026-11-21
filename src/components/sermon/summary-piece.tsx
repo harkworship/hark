@@ -334,14 +334,18 @@ export function SummaryPiece() {
           </p>
         </div>
 
-        {earlier.map((e) => (
-          <EarlierSection
-            key={e.id}
-            summary={e}
-            save={sermon.saveEarlier}
-            dismiss={sermon.dismissEarlier}
-          />
-        ))}
+        {earlier.length > 0 && (
+          <div data-part="earlier-list" className="max-h-[40%] shrink-0 overflow-y-auto">
+            {earlier.map((e) => (
+              <EarlierSection
+                key={e.id}
+                summary={e}
+                save={sermon.saveEarlier}
+                dismiss={sermon.dismissEarlier}
+              />
+            ))}
+          </div>
+        )}
 
         {sermon.status === "error" && (
           <div

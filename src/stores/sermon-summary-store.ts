@@ -61,8 +61,8 @@ interface SermonSummaryState {
   /** Epoch ms of the last failed rewrite, null since a success or a new sermon. */
   failedAt: number | null
   /**
-   * Stable deck id for "Present". Generated once per app session, so
-   * re-presenting updates the same schedule item instead of adding another.
+   * Stable deck id for "Present". New for each sermon, so re-presenting
+   * updates this sermon's schedule item and a later sermon gets its own deck.
    */
   presentationId: string
   /** Bumped by reset(), so a reply asked for before a new transcription can be told apart. */
@@ -379,9 +379,9 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       failures: 0,
       startedAt: Date.now(),
       savedText: null,
-      // Preserve enabled and presentationId
+      // Preserve enabled. Each sermon gets its own deck id.
       enabled: state.enabled,
-      presentationId: state.presentationId,
+      presentationId: crypto.randomUUID(),
       generation: state.generation + 1,
     })),
   skip: (from, to) => {

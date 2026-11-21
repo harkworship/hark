@@ -1,9 +1,9 @@
 import { invoke } from "@tauri-apps/api/core"
-import { save } from "@tauri-apps/plugin-dialog"
+import { ask, save } from "@tauri-apps/plugin-dialog"
 import { writeTextFile } from "@tauri-apps/plugin-fs"
 import { formatForPath, SUMMARY_FILTERS, summaryFile, summaryFileName } from "@/lib/sermon-export"
-import { ask } from "@tauri-apps/plugin-dialog"
 import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
+import { saveSermonReload, takeSermonReload } from "@/lib/sermon-reload"
 import { summaryToPresentation } from "@/lib/summary-presentation"
 import { defaultMaster, usePresentationStore } from "@/stores/presentation-store"
 import { programShows, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
@@ -24,7 +24,7 @@ import { useUiStore } from "@/stores/ui-store"
 import { island } from "./island"
 import { restartingService, serviceRestart } from "./mic"
 import { notify } from "./notify"
-import { followSermon, type Hearing } from "./sermon-timer"
+import { clockForReload, followSermon, restoreClock, type Hearing } from "./sermon-timer"
 import { transcription } from "./transcription"
 
 interface SummaryResult {
@@ -211,11 +211,15 @@ const FAILED_ID = "sermon-summary-failed"
  * the operator dismisses it, a rewrite works or the sermon ends, and while it
  * is up a repeat failure does not post it again.
  */
-function reportFailure(e: unknown) {
+function reportFailure(e: unknown, ended: boolean) {
   if (island.get().errors.some((n) => n.id === FAILED_ID)) return
+  // Nothing retries for a sermon that has stopped, so the text makes no promise.
+  const next = ended
+    ? "The summary keeps its last good version. Save it, or press Retry."
+    : "Hark tries again by itself, a little less often each time."
   notify.error("Sermon summary isn't updating", {
     id: FAILED_ID,
-    detail: `${String(e)}. Hark tries again by itself, a little less often each time.`,
+    detail: `${String(e)}. ${next}`,
     action: { label: "Retry", run: () => void summarize(true) },
   })
 }
@@ -299,7 +303,7 @@ async function summarize(force: boolean): Promise<void> {
     } else {
       useSermonSummaryStore.getState().setError(String(e))
     }
-    reportFailure(e)
+    reportFailure(e, sermonState.ended.has(generation))
   } finally {
     sermonState.inFlight = null
     sermonState.skipOnFail = null
@@ -332,24 +336,80 @@ function leaveOut([from, to]: readonly [number, number], generation: number) {
  */
 function settled(generation: number, revision: number, rewrite: string[] | null, words: number) {
   const e = sermonState.ended.get(generation)
-  if (!e) return
-  if (!e.points) {
+  // An earlier summary dismissed while its rewrite was out has no entry. The
+  // newer sermon still needs its turn below.
+  if (e && !e.points) {
     finish(e)
     return
   }
-  if (rewrite !== null && e.points.revision === revision) {
-    e.points = { ...e.points, ...keepMine(rewrite, e.points), revision, wordCount: words }
+  if (e?.points) {
+    if (rewrite !== null && e.points.revision === revision) {
+      e.points = { ...e.points, ...keepMine(rewrite, e.points), revision, wordCount: words }
+    }
+    keepEarlier(e, e.points.wordCount)
+    // A newer sermon has begun, so nothing else will look this one up.
+    sermonState.ended.delete(generation)
+    offer(e)
   }
-  if (e.points) keepEarlier(e, e.points.wordCount)
-  // A newer sermon has begun, so nothing else will look this one up.
-  sermonState.ended.delete(generation)
-  offer(e)
   // The newer sermon may have stopped while this rewrite held the only slot.
   const now = sermonState.ended.get(useSermonSummaryStore.getState().generation)
   if (now) rewriteEnd(now)
 }
 
 export { RESUME_WITHIN_MS }
+
+/**
+ * Keep what a reload needs to carry on a sermon that is on, as a short stop.
+ * The crash card calls it just before it reloads.
+ */
+export function keepSermonForReload(): void {
+  const s = useSermonSummaryStore.getState()
+  if (!s.enabled) return
+  const live = useTranscriptStore.getState().isTranscribing
+  const stoppedAt = live
+    ? Date.now()
+    : (sermonState.ended.get(s.generation)?.stoppedAt ?? Date.now())
+  saveSermonReload({ startedAt: s.startedAt, stoppedAt, ...clockForReload() })
+}
+
+/**
+ * Pick the sermon up after a reload: Sermon on again, the timer where it
+ * stood, and the stop on record, so listening within ten minutes of it carries
+ * on the same sermon. After that, the next start is a new sermon, as after
+ * any other stop. Nothing is restored when the ten minutes are already over.
+ * Returns the cleanup for the wait.
+ */
+function resumeAfterReload(): () => void {
+  const kept = takeSermonReload()
+  if (!kept) return () => {}
+  const s = useSermonSummaryStore.getState()
+  const e: Ended = {
+    generation: s.generation,
+    transcript: "",
+    words: 0,
+    length: useTranscriptStore.getState().segments.length,
+    at: new Date(kept.stoppedAt),
+    stoppedAt: kept.stoppedAt,
+    offFrom: null,
+    heardOff: false,
+    points: null,
+    final: false,
+    grace: false,
+  }
+  sermonState.ended.set(e.generation, e)
+  useSermonSummaryStore.setState({ enabled: true, startedAt: kept.startedAt ?? s.startedAt })
+  restoreClock(kept.elapsed, kept.auto, s.generation)
+  // Nothing listened in time, so Sermon goes back off.
+  const timer = setTimeout(
+    () => {
+      if (sermonState.ended.get(e.generation) !== e) return
+      sermonState.ended.delete(e.generation)
+      useSermonSummaryStore.getState().setEnabled(false)
+    },
+    Math.max(0, kept.stoppedAt + RESUME_WITHIN_MS - Date.now()),
+  )
+  return () => clearTimeout(timer)
+}
 
 export const sermon = {
   refresh: () => summarize(true),
@@ -483,6 +543,35 @@ const earlierId = (generation: number) => `earlier-${generation}`
 const notSavedId = (generation: number) => `sermon-summary-not-saved-${generation}`
 
 /**
+ * Ask where to save a summary and write it there. Returns the path, or null
+ * when the operator cancels. A failed write throws.
+ */
+async function writeSummaryFile(o: {
+  paragraphs: string[]
+  now: Date
+  words: number
+  draft: boolean
+}): Promise<string | null> {
+  const picked = await save({
+    title: "Save sermon summary",
+    defaultPath: `${summaryFileName(o.now)}.md`,
+    filters: SUMMARY_FILTERS,
+  })
+  if (!picked) return null
+  // Write to the very path the dialog gave back: the file system only
+  // allows that one. A name without .txt is written as Markdown.
+  const text = summaryFile({
+    paragraphs: o.paragraphs,
+    dateLabel: o.now.toLocaleDateString(undefined, { dateStyle: "full" }),
+    wordsHeard: o.words,
+    draft: o.draft,
+    format: formatForPath(picked),
+  })
+  await writeTextFile(picked, text)
+  return picked
+}
+
+/**
  * Save the summary as Markdown or plain text, picked in the save dialog.
  * `from` saves the summary of a sermon that ended instead of the current one.
  * Returns false when there is nothing to save, the operator cancels, or the
@@ -504,24 +593,10 @@ async function exportSummary(from?: Ended): Promise<boolean> {
   const now = from?.at ?? new Date()
   const words = stopped ? stopped.words : wordsHeard()
   try {
-    const picked = await save({
-      title: "Save sermon summary",
-      defaultPath: `${summaryFileName(now)}.md`,
-      filters: SUMMARY_FILTERS,
-    })
+    const picked = await writeSummaryFile({ paragraphs, now, words, draft })
     if (!picked) return false
-    // Write to the very path the dialog gave back: the file system only
-    // allows that one. A name without .txt is written as Markdown.
-    const text = summaryFile({
-      paragraphs,
-      dateLabel: now.toLocaleDateString(undefined, { dateStyle: "full" }),
-      wordsHeard: words,
-      draft,
-      format: formatForPath(picked),
-    })
-    await writeTextFile(picked, text)
     sermonState.saved.set(generation, paragraphs.join("\n\n"))
-    if (!from) useSermonSummaryStore.getState().markSaved(generation, paragraphs.join("\n\n"))
+    useSermonSummaryStore.getState().markSaved(generation, paragraphs.join("\n\n"))
     // Its offer and any failed save, up or waiting, have nothing left to save,
     // unless a rewrite finished while the dialog was open. Then the offer is
     // for the newer points, so it stays.
@@ -569,22 +644,14 @@ async function saveEarlier(id: string): Promise<boolean> {
     notify.info("No summary to save yet")
     return false
   }
-  const now = new Date(entry.startedAt)
   try {
-    const picked = await save({
-      title: "Save sermon summary",
-      defaultPath: `${summaryFileName(now)}.md`,
-      filters: SUMMARY_FILTERS,
+    const picked = await writeSummaryFile({
+      paragraphs: entry.paragraphs,
+      now: new Date(entry.startedAt),
+      words: entry.words,
+      draft: entry.draft,
     })
     if (!picked) return false
-    const text = summaryFile({
-      paragraphs: entry.paragraphs,
-      dateLabel: now.toLocaleDateString(undefined, { dateStyle: "full" }),
-      wordsHeard: entry.words,
-      draft: entry.draft,
-      format: formatForPath(picked),
-    })
-    await writeTextFile(picked, text)
     // A rewrite that finished while the dialog was open made newer points. They stay.
     const latest = useSermonSummaryStore.getState().earlier.find((x) => x.id === id)
     if (latest && latest.paragraphs.join("\n\n") === entry.paragraphs.join("\n\n")) {
@@ -935,6 +1002,7 @@ export function startSermonLoop(): () => void {
       })
     })
   }
+  const stopResume = resumeAfterReload()
   const offTranscript = useTranscriptStore.subscribe((s, prev) => {
     // A start the backend turned down before it began, or a stop that failed,
     // leaves nothing listening for the service, for example when a mic change
@@ -1001,6 +1069,7 @@ export function startSermonLoop(): () => void {
 
   return () => {
     alive = false
+    stopResume()
     clearTimeout(sermonState.graceTimer)
     offTranscript()
     offSermon()
