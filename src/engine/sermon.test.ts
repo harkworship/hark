@@ -90,8 +90,10 @@ vi.mock("./notify", async (importOriginal) => {
 // Listening again within ten minutes carries on the same sermon. `later()`
 // lets more than that pass, so the next start is a new one.
 const realNow = performance.now.bind(performance)
+const realDate = Date.now.bind(Date)
 let skipped = 0
 vi.spyOn(performance, "now").mockImplementation(() => realNow() + skipped)
+vi.spyOn(Date, "now").mockImplementation(() => realDate() + skipped)
 const later = () => void (skipped += RESUME_WITHIN_MS + 1)
 
 /**
@@ -1579,7 +1581,7 @@ describe("Sermon off and on with the mic left on", () => {
       failedAt: null,
     })
     expect(notify.error).toHaveBeenCalledWith(
-      "Sermon summary failed",
+      "Sermon summary isn't updating",
       expect.objectContaining({ detail: expect.stringContaining("offline") }),
     )
 
@@ -1789,7 +1791,7 @@ describe("Sermon off and on with the mic left on", () => {
       failedAt: null,
     })
     expect(notify.error).toHaveBeenCalledWith(
-      "Sermon summary failed",
+      "Sermon summary isn't updating",
       expect.objectContaining({ detail: expect.stringContaining("offline") }),
     )
 

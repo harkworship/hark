@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { SlideMaster, TextElement } from "@/types"
-import { summaryToPresentation } from "./summary-presentation"
+import { charsThatFit, summaryToPresentation } from "./summary-presentation"
 
 const PRESENTATION_ID = "stable-deck-id"
 const NOW = 1_700_000_000_000
@@ -167,5 +167,51 @@ describe("summaryToPresentation", () => {
     expect(deck.createdAt).toBe(NOW)
     expect(deck.updatedAt).toBe(NOW)
     expect(deck.size).toEqual({ w: 1920, h: 1080 })
+  })
+})
+
+describe("a long point on the room screen", () => {
+  const sentence = (n: number) =>
+    `Sentence ${n} says that grace comes before anything we do for it.`
+  const deckOf = (paragraph: string) =>
+    summaryToPresentation(PRESENTATION_ID, [paragraph], ["a"], baseMaster(), NOW, DATE_LABEL)
+
+  it("fits one slide at 52 px when it is short", () => {
+    const deck = deckOf(sentence(1))
+    expect(deck.slides).toHaveLength(1)
+    expect(textOf(deck.slides[0]!).fontSize).toBe(52)
+  })
+
+  it("splits at sentence breaks so no slide holds more than fits", () => {
+    const long = Array.from({ length: 14 }, (_, i) => sentence(i + 1)).join(" ")
+    const deck = deckOf(long)
+    expect(deck.slides.length).toBeGreaterThan(1)
+    for (const slide of deck.slides) {
+      const t = textOf(slide)
+      expect(t.text.length).toBeLessThanOrEqual(charsThatFit(52))
+      expect(t.text).toMatch(/\.$/)
+      expect(t.fontSize).toBe(52)
+    }
+    expect(deck.slides.map((s) => textOf(s).text).join(" ")).toBe(long)
+    expect(new Set(deck.slides.map((s) => s.id)).size).toBe(deck.slides.length)
+    expect(deck.slides[0]!.id).toBe(`${PRESENTATION_ID}-a`)
+  })
+
+  it("shrinks one long sentence, to 36 px at the smallest", () => {
+    const words = Array.from({ length: 80 }, () => "grace").join(" ")
+    const t = textOf(deckOf(words).slides[0]!)
+    expect(words.length).toBeGreaterThan(charsThatFit(52))
+    expect(t.fontSize).toBeLessThan(52)
+    expect(t.fontSize).toBeGreaterThanOrEqual(36)
+    expect(t.text.length).toBeLessThanOrEqual(charsThatFit(t.fontSize))
+  })
+
+  it("cuts a sentence that still does not fit at a word break with an ellipsis", () => {
+    const words = Array.from({ length: 400 }, () => "grace").join(" ")
+    const t = textOf(deckOf(words).slides[0]!)
+    expect(t.fontSize).toBe(36)
+    expect(t.text.endsWith("…")).toBe(true)
+    expect(t.text.length).toBeLessThanOrEqual(charsThatFit(36))
+    expect(t.text.slice(0, -1)).toMatch(/grace$/)
   })
 })

@@ -1,0 +1,136 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+const file = vi.hoisted(() => ({
+  data: new Map<string, unknown>(),
+  saves: 0,
+  checkFails: null as string | null,
+}))
+
+vi.mock("@tauri-apps/plugin-store", () => ({
+  load: () =>
+    Promise.resolve({
+      get: (key: string) => Promise.resolve(file.data.get(key)),
+      set: (key: string, value: unknown) => {
+        file.data.set(key, structuredClone(value))
+        return Promise.resolve()
+      },
+      save: () => {
+        file.saves++
+        return Promise.resolve()
+      },
+    }),
+}))
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (cmd: string) =>
+    cmd === "check_saved_file" && file.checkFails
+      ? Promise.reject(file.checkFails)
+      : Promise.resolve(undefined),
+}))
+
+type Persist = typeof import("./sermon-summary-persist")
+type Store = typeof import("./sermon-summary-store")
+let persist: Persist
+let summary: Store["useSermonSummaryStore"]
+
+async function boot() {
+  vi.resetModules()
+  persist = await import("./sermon-summary-persist")
+  summary = (await import("./sermon-summary-store")).useSermonSummaryStore
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  file.data.clear()
+  file.saves = 0
+  file.checkFails = null
+})
+afterEach(() => vi.useRealTimers())
+
+const draft = () => file.data.get("draft") as { current: unknown; earlier: unknown[] }
+
+describe("the sermon summary draft on disk", () => {
+  it("is written a moment after each rewrite and each edit", async () => {
+    await boot()
+    await persist.hydrateSermonSummary()
+    summary.getState().applyResult("Grace.", ["Grace."], 120, 1)
+    expect(file.saves).toBe(0)
+    await vi.advanceTimersByTimeAsync(600)
+    expect(draft().current).toMatchObject({ paragraphs: ["Grace."], words: 120 })
+
+    summary.getState().editPoint(0, "Grace.", "Grace alone.")
+    await vi.advanceTimersByTimeAsync(600)
+    expect(draft().current).toMatchObject({
+      paragraphs: ["Grace alone."],
+      mine: [{ replaced: "Grace." }],
+    })
+  })
+
+  it("is written at once by the close-time flush", async () => {
+    await boot()
+    await persist.hydrateSermonSummary()
+    summary.getState().applyResult("Grace.", ["Grace."], 120, 1)
+    expect(await persist.flushSermonSummary()).toBe(true)
+    expect(draft().current).toMatchObject({ paragraphs: ["Grace."] })
+  })
+
+  it("leaves no current draft once the points are saved", async () => {
+    await boot()
+    await persist.hydrateSermonSummary()
+    summary.getState().applyResult("Grace.", ["Grace."], 120, 1)
+    await persist.flushSermonSummary()
+    summary.getState().markSaved(summary.getState().generation, "Grace.")
+    await persist.flushSermonSummary()
+    expect(draft().current).toBeNull()
+  })
+
+  it("comes back on the next launch as an earlier summary, not in the new sermon", async () => {
+    await boot()
+    await persist.hydrateSermonSummary()
+    summary.getState().applyResult("Grace.", ["Grace."], 120, 1)
+    summary.getState().editPoint(0, "Grace.", "Grace alone.")
+    await persist.flushSermonSummary()
+
+    await boot()
+    await persist.hydrateSermonSummary()
+    const s = summary.getState()
+    expect(s.paragraphs).toEqual([])
+    expect(s.earlier).toMatchObject([
+      { paragraphs: ["Grace alone."], mine: [{ replaced: "Grace." }], draft: true },
+    ])
+  })
+
+  it("is cleared from the file when the earlier summary is saved or dismissed", async () => {
+    await boot()
+    await persist.hydrateSermonSummary()
+    summary.getState().applyResult("Grace.", ["Grace."], 120, 1)
+    await persist.flushSermonSummary()
+
+    await boot()
+    await persist.hydrateSermonSummary()
+    const [e] = summary.getState().earlier
+    summary.getState().removeEarlier(e!.id)
+    await persist.flushSermonSummary()
+    expect(draft()).toEqual({ current: null, earlier: [] })
+  })
+
+  it("is never written over when the file does not load", async () => {
+    file.data.set("draft", { current: { paragraphs: "not a list" }, earlier: [] })
+    await boot()
+    await expect(persist.hydrateSermonSummary()).rejects.toThrow(/not valid/)
+    const before = structuredClone(file.data.get("draft"))
+    summary.getState().applyResult("Grace.", ["Grace."], 120, 1)
+    await persist.flushSermonSummary()
+    await vi.advanceTimersByTimeAsync(600)
+    expect(file.saves).toBe(0)
+    expect(file.data.get("draft")).toEqual(before)
+  })
+
+  it("is never written over when the backend refuses a file that does not parse", async () => {
+    file.checkFails = "The file is damaged. A copy was kept."
+    await boot()
+    await expect(persist.hydrateSermonSummary()).rejects.toMatch(/damaged/)
+    summary.getState().applyResult("Grace.", ["Grace."], 120, 1)
+    await persist.flushSermonSummary()
+    expect(file.saves).toBe(0)
+  })
+})

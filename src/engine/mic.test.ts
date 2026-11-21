@@ -612,10 +612,8 @@ describe("mic watch", () => {
     await transcription.start()
     expect(useSermonSummaryStore.getState().summaryText).toBe("the sermon so far")
     await transcription.stop()
-    const real = performance.now.bind(performance)
-    const later = vi
-      .spyOn(performance, "now")
-      .mockImplementation(() => real() + RESUME_WITHIN_MS + 1)
+    const real = Date.now.bind(Date)
+    const later = vi.spyOn(Date, "now").mockImplementation(() => real() + RESUME_WITHIN_MS + 1)
     try {
       await transcription.start()
     } finally {

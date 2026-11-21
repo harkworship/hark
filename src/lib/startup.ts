@@ -8,6 +8,7 @@ import {
   hydratePresentations,
   hydratePresentationThemes,
 } from "@/stores/presentation-store"
+import { hydrateSermonSummary } from "@/stores/sermon-summary-persist"
 import { hydrateNdi } from "@/stores/ndi-store"
 import { readNdiFeeds } from "@/lib/ndi-lifecycle"
 import { hydrateOutput } from "@/stores/output-store"
@@ -32,6 +33,7 @@ const PARTS: ReadonlyArray<readonly [string, () => Promise<void>]> = [
   ["NDI outputs", () => hydrateNdi().then(readNdiFeeds)],
   ["output screens", hydrateOutput],
   ["song display", hydrateSongPrefs],
+  ["sermon summary draft", hydrateSermonSummary],
   // Reports its own failures, so it never lands in the list of parts that failed.
   ["desks", hydrateDesks],
 ]
