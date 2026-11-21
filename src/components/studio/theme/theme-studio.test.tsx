@@ -30,6 +30,7 @@ import type { BroadcastTheme } from "@/types/broadcast"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ThemeDesigner } from "@/components/broadcast/theme-designer"
 import { useBroadcastStore } from "@/stores"
+import { island } from "@/engine/island"
 import { renderVerse } from "@/lib/verse-renderer"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -1779,5 +1780,19 @@ describe("Theme Studio", () => {
       click(top)
       expect(d().layout).not.toEqual(before)
     })
+  })
+})
+
+describe("notices in the Theme Studio", () => {
+  it("shows a notice inside the Studio, which covers the island, and Dismiss works there", () => {
+    act(() => island.reset())
+    act(() => island.notify({ tone: "error", title: "Could not save the theme" }))
+    const studio = document.querySelector("[data-studio-root]")!
+    const slot = studio.querySelector<HTMLElement>('[data-slot="dialog-notices"]')
+    expect(slot?.textContent).toContain("Could not save the theme")
+    const dismiss = slot?.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]')
+    act(() => dismiss?.click())
+    expect(studio.querySelector('[data-slot="dialog-notices"]')).toBeNull()
+    act(() => island.reset())
   })
 })

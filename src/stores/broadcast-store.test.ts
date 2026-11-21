@@ -214,3 +214,38 @@ describe("loading saved themes", () => {
     expect((await loadSaved(mine, 2)).song).toBeUndefined()
   })
 })
+
+describe("saving themes in the background", () => {
+  beforeEach(() => vi.resetModules())
+
+  it("raises the save-failed notice when the debounced write fails", async () => {
+    vi.useFakeTimers()
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const { load } = await import("@tauri-apps/plugin-store")
+      const disk = await load("broadcast-themes.json")
+      vi.mocked(disk.save).mockRejectedValue(new Error("disk full"))
+      const { island } = await import("@/engine/island")
+      island.reset()
+      const { hydrateBroadcastThemes, useBroadcastStore } = await import("./broadcast-store")
+      await hydrateBroadcastThemes()
+
+      const other = useBroadcastStore
+        .getState()
+        .themes.find((t) => t.id !== useBroadcastStore.getState().songThemeId)!
+      useBroadcastStore.getState().setDefaultTheme("song", other.id)
+      await vi.advanceTimersByTimeAsync(1000)
+
+      const errors = island.get().errors
+      expect(errors).toHaveLength(1)
+      expect(errors[0]).toMatchObject({
+        id: "save-failed:broadcast-themes.json",
+        title: "Could not save the scripture and song themes",
+      })
+      expect(errors[0].detail).toContain("disk full")
+    } finally {
+      errorSpy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+})

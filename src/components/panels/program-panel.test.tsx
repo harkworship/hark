@@ -36,6 +36,8 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 }))
 
 import { startOutputEvents } from "@/engine/outputs"
+import { BUILTIN_THEMES } from "@/lib/builtin-themes"
+import { songDesignOf } from "@/lib/song-style"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useScheduleStore, scheduleActions } from "@/stores/schedule-store"
@@ -215,6 +217,25 @@ describe("program header", () => {
     expectCompactLabels()
     const group = button("Black")!.parentElement!
     expect(group.className).toContain(`${NARROW}gap-1`)
+  })
+
+  it("counts the song theme's title slide and keeps Next on for the last stanza", async () => {
+    const base = BUILTIN_THEMES[1]
+    const theme = { ...base, id: "song-title", song: { ...songDesignOf(base), titleSlide: true } }
+    const before = useBroadcastStore.getState()
+    useBroadcastStore.setState({ themes: [theme], songThemeId: theme.id })
+    try {
+      const two = { ...SONG, sections: SONG.sections.slice(0, 2) }
+      scheduleActions.cueSong(two, 1)
+      scheduleActions.commitLive()
+      await act(async () => root.render(<ProgramPanel />))
+
+      // Title, stanza 1 and stanza 2: slide 2 of 3, so one more to go.
+      expect(header().textContent).toContain("2/3")
+      expect((button("Next slide") as HTMLButtonElement).disabled).toBe(false)
+    } finally {
+      useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
+    }
   })
 
   it("wraps the step and output controls as separate groups", async () => {
