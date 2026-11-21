@@ -21,7 +21,9 @@ import type {
   MediaItem,
   Presentation,
   Slide,
+  ScheduleSlide,
 } from "@/types"
+import type { VerseRenderData, VerseSegment } from "@/types/broadcast"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import type { BroadcastTheme } from "@/types/broadcast"
@@ -257,26 +259,24 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
   updatePresentationItem: (presentationId, slides, title) => {
     let found = false
     set((state) => {
-      const idx = state.items.findIndex(
-        (i) => i.kind === "presentation" && i.presentationId === presentationId,
-      )
-      if (idx === -1) return state
-
-      found = true
-      const item = state.items[idx]
-      const items = [...state.items]
-      const updated = { ...item, slides, title }
-      items[idx] = updated
-
-      // Refresh the live/cued references if they point at this same deck so a
-      // live summary picks up the new slides on the next strip rebuild.
+      // The live and cued items can be one-off cues from the library, outside
+      // the schedule. Refresh them by deck too, so the strip and the next
+      // advance use the new slides.
       const sameDeck = (i: ScheduleItem | null) =>
         i?.kind === "presentation" && i.presentationId === presentationId
-      return {
-        items,
-        liveItem: sameDeck(state.liveItem) ? { ...state.liveItem!, slides, title } : state.liveItem,
-        cuedItem: sameDeck(state.cuedItem) ? { ...state.cuedItem!, slides, title } : state.cuedItem,
-      }
+      const liveItem = sameDeck(state.liveItem)
+        ? { ...state.liveItem!, slides, title }
+        : state.liveItem
+      const cuedItem = sameDeck(state.cuedItem)
+        ? { ...state.cuedItem!, slides, title }
+        : state.cuedItem
+
+      const idx = state.items.findIndex(sameDeck)
+      if (idx === -1) return { liveItem, cuedItem }
+      found = true
+      const items = [...state.items]
+      items[idx] = { ...state.items[idx], slides, title } as ScheduleItem
+      return { items, liveItem, cuedItem }
     })
     return found
   },
@@ -410,7 +410,123 @@ function liveGoto(item: ScheduleItem, index: number): void {
   useScheduleStore.getState().setLive(item, index)
   useBroadcastStore
     .getState()
-    .setProgram(slide.render, slide.media ?? null, slide.slide ?? null, themeKindOf(item))
+    .setProgram(
+      slide.render,
+      slide.media ?? null,
+      slide.slide ?? null,
+      themeKindOf(item),
+      programSourceKey(item, index),
+    )
+}
+
+const revisions = new WeakMap<ScheduleItem, string>()
+
+/**
+ * The content an item publishes, as a string. Items are replaced, never
+ * mutated, so it is cached per object. Ids stay the same when the content
+ * changes: detection refines a chapter-only verse in place, an ephemeral song
+ * id ignores the language mode, and a sermon summary swaps its slides.
+ */
+function contentRevision(item: ScheduleItem): string {
+  let rev = revisions.get(item)
+  if (rev !== undefined) return rev
+  switch (item.kind) {
+    case "scripture":
+      rev = `${item.reference}|${item.verses.map((v) => `${v.book_number}.${v.chapter}.${v.verse}`).join(",")}`
+      break
+    case "song":
+      rev = `${item.displayMode ?? "primary"}|${item.pairedLabel ?? ""}`
+      break
+    case "media":
+      rev = item.media.id
+      break
+    case "presentation":
+      rev = `${item.title}|${item.slides.map((s) => s.id).join(",")}`
+      break
+  }
+  revisions.set(item, rev)
+  return rev
+}
+
+/** The key Program keeps for the item, its content and the slide it shows. */
+export function programSourceKey(item: ScheduleItem, index: number): string {
+  return `${item.id}|${contentRevision(item)}|${index}`
+}
+
+type ProgramState = ReturnType<typeof useBroadcastStore.getState>
+
+/**
+ * Point Black's held frame at a slide of the live item. Black keeps the
+ * slide and its source key to restore later. The key names the item's
+ * content, so a refreshed item needs a new snapshot, or B restores the old
+ * slide without its on-air mark.
+ */
+export function holdForBlack(item: ScheduleItem, index: number, buildStep: number): void {
+  const held = slidesForItem(item, scriptureTheme())[index]
+  useBroadcastStore.setState({
+    preBlackProgram: held.render,
+    preBlackMedia: held.media ?? null,
+    preBlackSlide: held.slide ?? null,
+    preBlackSource: programSourceKey(item, index),
+    preBlackBuildStep: buildStep,
+  })
+}
+
+/**
+ * Whether Program is showing this exact item, content and slide right now.
+ * Black, Clear and a countdown keep the live item as the strip's cursor but
+ * take it off air, so the red on-air markers follow this and not `liveItem`
+ * alone.
+ */
+export function programShows(
+  s: ProgramState,
+  item: ScheduleItem | null,
+  slideIndex: number,
+): boolean {
+  if (!item || s.programCountdown || s.programSource === null) return false
+  return s.programSource === programSourceKey(item, slideIndex)
+}
+
+const sameSegments = (a: VerseSegment[] | undefined, b: VerseSegment[] | undefined) =>
+  (a?.length ?? 0) === (b?.length ?? 0) &&
+  (a ?? []).every((x, i) => x.verseNumber === b![i].verseNumber && x.text === b![i].text)
+
+/**
+ * Whether Program's frame holds this slide's words, slide render and media. A
+ * theme change can repaginate a passage after Take, so the same index can name
+ * a different page than the one on air.
+ */
+export function programHasSlide(s: ProgramState, slide: ScheduleSlide | undefined): boolean {
+  return frameHasSlide(s.program, s.programMedia, s.programSlide, slide)
+}
+
+/** Whether Preview's frame holds this slide. Clear preview empties the frame. */
+export function previewHasSlide(s: ProgramState, slide: ScheduleSlide | undefined): boolean {
+  return frameHasSlide(s.preview, s.previewMedia, s.previewSlide, slide)
+}
+
+function frameHasSlide(
+  verse: VerseRenderData | null,
+  media: MediaItem | null,
+  frameSlide: Slide | null,
+  slide: ScheduleSlide | undefined,
+): boolean {
+  if (!slide || !verse) return false
+  return (
+    (frameSlide?.id ?? null) === (slide.slide?.id ?? null) &&
+    // A PowerPoint re-render keeps slide ids and bumps the image URL's version.
+    (frameSlide?.background.image?.src ?? null) === (slide.slide?.background.image?.src ?? null) &&
+    (media?.id ?? null) === (slide.media?.id ?? null) &&
+    sameSegments(verse.segments, slide.render.segments) &&
+    sameSegments(verse.secondary?.segments, slide.render.secondary?.segments)
+  )
+}
+
+/** True while the live item's live slide is on the output. */
+export function useLiveOnAir(): boolean {
+  const liveItem = useScheduleStore((s) => s.liveItem)
+  const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
+  return useBroadcastStore((s) => programShows(s, liveItem, liveSlideIndex))
 }
 
 export const scheduleActions = {
@@ -430,6 +546,18 @@ export const scheduleActions = {
   /** Cue a presentation's slide into Preview. */
   cuePresentation: (presentation: Presentation, index: number) =>
     cueItem(presentationItem(presentation), index),
+
+  /**
+   * Cue the cued item's slide into Preview again from its current slides,
+   * clamped to the last one. Call it after swapping the cued item's slides,
+   * so Take airs what Preview shows.
+   */
+  recue: () => {
+    const { cuedItem, cuedIndex } = useScheduleStore.getState()
+    if (!cuedItem) return
+    const count = slidesForItem(cuedItem, scriptureTheme()).length
+    cueItem(cuedItem, clamp(cuedIndex, 0, Math.max(count - 1, 0)))
+  },
 
   /** Single-click a schedule item to cue it into Preview. */
   selectItem: (id: string) => {
@@ -530,7 +658,22 @@ export const scheduleActions = {
 let tauriStore: Store | null = null
 let hydrationPromise: Promise<void> | null = null
 let saveTimer: ReturnType<typeof setTimeout> | null = null
-let pendingSave: Promise<void> = Promise.resolve()
+let pendingSave: Promise<unknown> = Promise.resolve()
+/** The schedule as the file last held it. Null until hydration reads it. */
+let savedItems: ScheduleItem[] | null = null
+/**
+ * The schedule last handed to the store plugin, from the start of its save.
+ * The plugin keeps it in memory and writes it on a later save and when Hark
+ * exits, so it can reach the file while its save runs or after it failed.
+ */
+let heldItems: ScheduleItem[] | null = null
+/**
+ * Whether `savedItems` is what the schedule file holds. It is once a save in
+ * this window wrote the file, or when this window is the first of the process
+ * and so read the file from disk. A reloaded window loads the store plugin's
+ * copy in memory instead, which a failed save never wrote.
+ */
+let fileKnown = false
 const SAVE_DEBOUNCE_MS = 500
 
 async function getScheduleStore(): Promise<Store> {
@@ -606,6 +749,7 @@ export function hydrateSchedule(): Promise<void> {
       const items = migrateScheduleItems(saved)
       const bad = items.findIndex((item) => !isScheduleItem(item))
       if (bad !== -1) throw new Error(`Schedule item ${bad + 1} is not a valid item`)
+      savedItems = items
       if (items.length > 0)
         useScheduleStore.setState({
           items: items.map((item) =>
@@ -617,6 +761,7 @@ export function hydrateSchedule(): Promise<void> {
           ),
         })
     }
+    savedItems ??= []
     useScheduleStore.subscribe((state, prev) => {
       if (state.items === prev.items) return
       if (saveTimer) clearTimeout(saveTimer)
@@ -629,10 +774,56 @@ export function hydrateSchedule(): Promise<void> {
   return hydrationPromise
 }
 
-function persistSchedule(items: ScheduleItem[]): Promise<void> {
-  return saveOrReport("schedule.json", "service plan", async () => {
+/** Save the schedule. Resolves true once the file holds `items`. */
+async function persistSchedule(items: ScheduleItem[]): Promise<boolean> {
+  let saved = false
+  await saveOrReport("schedule.json", "service plan", async () => {
     const store = await getScheduleStore()
-    await store.set("items", items)
+    const held = heldItems
+    heldItems = items
+    await store.set("items", items).catch((e: unknown) => {
+      heldItems = held
+      throw e
+    })
     await store.save()
+    savedItems = items
+    fileKnown = true
+    saved = true
   })
+  return saved
+}
+
+/**
+ * Save the schedule now instead of after the delay. Resolves false when the
+ * save failed or the schedule never loaded, so the file was not written.
+ */
+export function saveScheduleNow(): Promise<boolean> {
+  if (savedItems === null) return Promise.resolve(false)
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = null
+  const run = pendingSave.then(() => persistSchedule(useScheduleStore.getState().items))
+  pendingSave = run
+  return run
+}
+
+/** The items the schedule file holds, or may yet hold once a save that started lands. */
+export function savedScheduleItems(): readonly ScheduleItem[] {
+  return [...(savedItems ?? []), ...(heldItems ?? [])]
+}
+
+/**
+ * The items the schedule file holds, or may yet hold, as `savedScheduleItems`.
+ * Null while what the file holds is not known, as in a reloaded window before
+ * a save.
+ */
+export function writtenScheduleItems(): readonly ScheduleItem[] | null {
+  return fileKnown ? savedScheduleItems() : null
+}
+
+/**
+ * Called when this window is the first of the process. It read the schedule
+ * file from disk, so the file holds what loaded, unless it did not load.
+ */
+export function scheduleFileRead(): void {
+  if (savedItems !== null) fileKnown = true
 }

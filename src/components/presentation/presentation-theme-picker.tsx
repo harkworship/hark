@@ -31,7 +31,7 @@ export function PresentationThemePicker() {
       <PopoverTrigger asChild>
         <button
           title="Apply a theme"
-          className="flex h-8 items-center gap-2 rounded-md border border-border bg-background pr-2 pl-1 text-xs text-foreground hover:bg-muted/50"
+          className="flex h-8 items-center gap-2 rounded-md border border-control-line bg-control pr-2 pl-1 text-xs text-foreground hover:bg-control-hover"
         >
           <span className="h-6 w-10 shrink-0 overflow-hidden rounded-sm bg-black">
             {active ? <ThemeThumb theme={active} /> : null}
@@ -54,14 +54,16 @@ export function PresentationThemePicker() {
               }}
               className={cn(
                 "group flex flex-col gap-1 rounded-md border p-1 text-left transition-colors",
-                t.id === activeThemeId ? "border-primary" : "border-border hover:border-primary/50",
+                t.id === activeThemeId
+                  ? "border-sel-edge"
+                  : "border-border hover:border-primary/50",
               )}
             >
               <div className="relative aspect-video overflow-hidden rounded bg-black">
                 <ThemeThumb theme={t} />
                 {t.id === activeThemeId && (
-                  <span className="absolute top-1 right-1 rounded-full bg-primary p-0.5">
-                    <CheckIcon className="size-2.5 text-primary-foreground" />
+                  <span className="absolute top-1 right-1 rounded-full bg-sel p-0.5">
+                    <CheckIcon className="size-2.5 text-sel-text" />
                   </span>
                 )}
               </div>

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { BUILTIN_PRESENTATION_THEMES } from "./builtin-presentation-themes"
 import { BUILTIN_THEMES } from "./builtin-themes"
 
@@ -434,6 +434,180 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
     } finally {
       delete saved["media-library.json"]
     }
+  })
+
+  describe("removing PowerPoint deck folders at boot", () => {
+    const pptx = (id: string) =>
+      deck({ id, source: { kind: "pptx", path: "/a.pptx", slidePaths: [], renderedAt: 1 } })
+    const cleanups = () => mockInvoke.mock.calls.filter(([cmd]) => cmd === "cleanup_pptx")
+
+    // The library saved a delete of "gone" and Hark exited before the
+    // schedule saved, so only the schedule still names it.
+    beforeEach(() => {
+      saved["presentations-library.json"] = { items: [pptx("kept")] }
+      saved["schedule.json"] = {
+        items: [{ ...deck({}), id: "i1", kind: "presentation", presentationId: "gone" }],
+      }
+    })
+    afterEach(() => {
+      delete saved["presentations-library.json"]
+      saved["schedule.json"] = { items: [] }
+    })
+
+    it("keeps the decks the saved schedule still uses", async () => {
+      const { failed } = await start()
+
+      expect(failed).toEqual([])
+      await vi.waitFor(() => expect(cleanups()).toHaveLength(1))
+      expect([...cleanups()[0][1].keepIds].sort()).toEqual(["gone", "kept"])
+    })
+
+    // The deck was removed while live, then the operator window reloaded.
+    it("keeps the deck whose frame the outputs still show", async () => {
+      const src = `asset://localhost/${encodeURIComponent("/data/pptx/onair/r12/slide001.png")}`
+      mockInvoke.mockImplementation((cmd: string) =>
+        Promise.resolve(
+          cmd === "get_live_output" ? { slide: { background: { image: { src } } } } : undefined,
+        ),
+      )
+
+      await start()
+
+      await vi.waitFor(() => expect(cleanups()).toHaveLength(1))
+      expect([...cleanups()[0][1].keepIds].sort()).toEqual(["gone", "kept", "onair"])
+    })
+
+    // "kept" was refreshed after its last save landed, so its newer render
+    // is in no file. The saved files and the outputs name these folders, and
+    // Rust removes the deck's other renders.
+    it("names the render folders the saved files and the outputs show", async () => {
+      const frame = (path: string) => ({
+        id: path,
+        background: { type: "image", color: "#000000", image: { src: path } },
+        elements: [],
+      })
+      const url = (path: string) => `asset://localhost/${encodeURIComponent(path)}?v=1`
+      saved["presentations-library.json"] = {
+        items: [
+          deck({
+            id: "kept",
+            slides: [frame(url("C:\\data\\pptx\\kept\\r100\\slide001.png"))],
+            source: {
+              kind: "pptx",
+              path: "/a.pptx",
+              slidePaths: ["C:\\data\\pptx\\kept\\r100\\slide001.png"],
+              renderedAt: 1,
+            },
+          }),
+        ],
+      }
+      saved["schedule.json"] = {
+        items: [
+          {
+            ...deck({ slides: [frame(url("/data/pptx/gone/slide001.png"))] }),
+            id: "i1",
+            kind: "presentation",
+            presentationId: "gone",
+          },
+          {
+            ...deck({ slides: [frame(url("/data/pptx/kept/r90/slide001.png"))] }),
+            id: "i2",
+            kind: "presentation",
+            presentationId: "kept",
+          },
+        ],
+      }
+      const src = url("/data/pptx/onair/r12/slide001.png")
+      mockInvoke.mockImplementation((cmd: string) =>
+        Promise.resolve(
+          cmd === "get_live_output" ? { slide: { background: { image: { src } } } } : undefined,
+        ),
+      )
+
+      await start()
+
+      await vi.waitFor(() => expect(cleanups()).toHaveLength(1))
+      const { keepRenders } = cleanups()[0][1]
+      expect(Object.keys(keepRenders).sort()).toEqual(["gone", "kept", "onair"])
+      expect([...keepRenders.kept].sort()).toEqual(["r100", "r90"])
+      expect(keepRenders.gone).toEqual([""])
+      expect(keepRenders.onair).toEqual(["r12"])
+    })
+
+    // The deck's render list and its slides are read on their own, so a
+    // folder only one of them names still stays.
+    it("names the folders of the deck's render list and of its slides", async () => {
+      saved["presentations-library.json"] = {
+        items: [
+          deck({
+            id: "kept",
+            slides: [
+              {
+                id: "s1",
+                background: {
+                  type: "image",
+                  color: "#000000",
+                  image: { src: "/data/pptx/kept/r90/slide002.png" },
+                },
+                elements: [],
+              },
+            ],
+            source: {
+              kind: "pptx",
+              path: "/a.pptx",
+              slidePaths: ["/data/pptx/kept/r100/slide001.png"],
+              renderedAt: 1,
+            },
+          }),
+        ],
+      }
+
+      await start()
+
+      await vi.waitFor(() => expect(cleanups()).toHaveLength(1))
+      expect([...cleanups()[0][1].keepRenders.kept].sort()).toEqual(["r100", "r90"])
+    })
+
+    // Rust removes folders only at the first boot of the process. A boot
+    // that cannot decide still calls, with null, so a reload that reads the
+    // store plugin's copy in memory never decides in its place.
+    const keptAll = async () => {
+      await vi.waitFor(() => expect(cleanups()).toHaveLength(1))
+      expect(cleanups()[0][1]).toEqual({ keepIds: null, keepRenders: null })
+    }
+
+    // No library file yet, or one that never saved a list, names no decks,
+    // so it cannot say which folders are unused.
+    it("removes nothing when the library file holds no list", async () => {
+      delete saved["presentations-library.json"]
+
+      const { failed } = await start()
+
+      expect(failed).toEqual([])
+      await keptAll()
+    })
+
+    it.each([
+      ["schedule.json", "schedule"],
+      ["presentations-library.json", "presentations"],
+    ])("removes nothing when %s did not load", async (file, part) => {
+      broken.add(file)
+
+      const { failed } = await start()
+
+      expect(failed).toEqual([part])
+      await keptAll()
+    })
+
+    it("removes nothing when the outputs' frame cannot be read", async () => {
+      mockInvoke.mockImplementation((cmd: string) =>
+        cmd === "get_live_output" ? Promise.reject(new Error("no outputs")) : Promise.resolve(),
+      )
+
+      await start()
+
+      await keptAll()
+    })
   })
 
   it("reports nothing when everything loads", async () => {

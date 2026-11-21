@@ -19,7 +19,7 @@ import {
 } from "lucide-react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { Input, fieldClass } from "@/components/ui/input"
 import { Slider } from "@/components/ui/slider"
 import {
   Select,
@@ -284,7 +284,6 @@ function ElementAnimationProps({ el }: { el: SlideElement }) {
                 type="checkbox"
                 checked={a.byParagraph ?? false}
                 onChange={(e) => set({ byParagraph: e.target.checked })}
-                className="h-4 w-4 rounded border-input accent-primary"
               />
             </div>
           )}
@@ -566,7 +565,7 @@ function TextProps({ el }: { el: TextElement }) {
           value={el.text}
           onChange={(e) => set({ text: e.target.value })}
           rows={3}
-          className="w-full rounded-md border border-input bg-background p-2 text-xs"
+          className={cn(fieldClass, "p-2 text-xs")}
         />
       )}
       <Field label="Font">
@@ -835,7 +834,6 @@ function VideoProps({ el }: { el: VideoElement }) {
           type="checkbox"
           checked={el.loop}
           onChange={(e) => store.updateElement(el.id, { loop: e.target.checked })}
-          className="h-4 w-4 rounded border-input accent-primary"
         />
       </Field>
       <Field label="Mute">
@@ -843,7 +841,6 @@ function VideoProps({ el }: { el: VideoElement }) {
           type="checkbox"
           checked={el.mute}
           onChange={(e) => store.updateElement(el.id, { mute: e.target.checked })}
-          className="h-4 w-4 rounded border-input accent-primary"
         />
       </Field>
       <Button
@@ -1179,7 +1176,6 @@ function BackgroundProps() {
                   type="checkbox"
                   checked={bg.video.loop}
                   onChange={(e) => setBg("video.loop", e.target.checked)}
-                  className="h-4 w-4 rounded border-input accent-primary"
                 />
               </Field>
               <Field label="Mute">
@@ -1187,7 +1183,6 @@ function BackgroundProps() {
                   type="checkbox"
                   checked={bg.video.mute}
                   onChange={(e) => setBg("video.mute", e.target.checked)}
-                  className="h-4 w-4 rounded border-input accent-primary"
                 />
               </Field>
             </>

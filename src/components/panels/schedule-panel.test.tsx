@@ -1,0 +1,86 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => new Promise(() => {})) }))
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: () => Promise.resolve(() => {}),
+  emit: () => Promise.resolve(),
+}))
+
+import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useScheduleStore, scheduleActions } from "@/stores/schedule-store"
+import type { MediaItem, ScheduleItem } from "@/types"
+import { SchedulePanel } from "./schedule-panel"
+
+const media: MediaItem = {
+  id: "m1",
+  kind: "image",
+  src: "",
+  path: "/tmp/m1.png",
+  name: "Welcome",
+  fit: "cover",
+} as MediaItem
+const item = { id: "i1", kind: "media", source: "manual", media } as unknown as ScheduleItem
+
+describe("schedule row", () => {
+  let root: Root
+
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    Element.prototype.scrollIntoView = () => {}
+    document.body.innerHTML = ""
+    useBroadcastStore.getState().clearProgram()
+    useScheduleStore.setState({ items: [item], liveItem: null, highlightedId: null })
+    scheduleActions.takeItem("i1")
+    root = createRoot(document.body.appendChild(document.createElement("div")))
+  })
+
+  afterEach(() => act(() => root.unmount()))
+
+  it("keeps the on-air red when the item on air is heard", async () => {
+    await act(async () => root.render(<SchedulePanel />))
+    const row = document.querySelector('[data-schedule-idx="0"]')!
+    expect(row.className).toContain("border-live")
+
+    await act(async () => useScheduleStore.setState({ highlightedId: "i1" }))
+    expect(row.className).toContain("border-live")
+    expect(row.className).toContain("bg-live/10")
+    expect(row.className).toContain("ring-hear/50")
+    expect(row.className).not.toContain("bg-hear")
+  })
+
+  it("shows the Remove button when it has keyboard focus", async () => {
+    await act(async () => root.render(<SchedulePanel />))
+    const row = document.querySelector('[data-schedule-idx="0"]')!
+    const remove = row.querySelector<HTMLButtonElement>('button[aria-label="Remove Welcome"]')!
+    expect(row.className).toMatch(/\bgroup\b/)
+    // Hover alone would leave it invisible to a keyboard user who tabs to it.
+    expect(remove.className).toContain("group-focus-within:opacity-100")
+    expect(remove.className).toContain("focus-visible:shadow-focus")
+  })
+
+  it("pulses a dot, not the label, when Hark hears a row that is not on air", async () => {
+    const heard = {
+      id: "i2",
+      kind: "media",
+      source: "ai-direct",
+      media: { ...media, id: "m2", name: "Offering" },
+    } as unknown as ScheduleItem
+    useScheduleStore.setState({ items: [item, heard], highlightedId: "i2" })
+    await act(async () => root.render(<SchedulePanel />))
+
+    const row = document.querySelector('[data-schedule-idx="1"]')!
+    expect(row.className).toContain("border-hear/50")
+    const label = [...row.querySelectorAll("span")].find((s) => s.textContent === "Offering")!
+    const badge = [...row.querySelectorAll("*")].find((s) => s.textContent === "AI")!
+    // Nothing that holds the label or the badge may fade.
+    for (const el of [label, badge]) {
+      for (let n: Element | null = el; n && n !== document.body; n = n.parentElement) {
+        expect(n.className, n.tagName).not.toMatch(/animate-/)
+      }
+    }
+    expect(row.querySelector('[data-slot="heard-dot"]')!.className).toContain("animate-pulse")
+  })
+})

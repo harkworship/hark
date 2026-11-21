@@ -226,7 +226,7 @@ function SpeechSection() {
           className="gap-3"
         >
           <label
-            className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-primary/50 has-data-[state=checked]:bg-primary/5 has-data-[state=checked]:ring-1 has-data-[state=checked]:ring-primary/20 ${
+            className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-sel-edge/50 has-data-[state=checked]:bg-sel/10 ${
               sttProvider !== "deepgram" ? "hover:border-muted-foreground/25" : ""
             }`}
           >
@@ -241,7 +241,7 @@ function SpeechSection() {
           </label>
 
           <label
-            className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-primary/50 has-data-[state=checked]:bg-primary/5 has-data-[state=checked]:ring-1 has-data-[state=checked]:ring-primary/20 ${
+            className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-sel-edge/50 has-data-[state=checked]:bg-sel/10 ${
               sttProvider !== "whisper" ? "hover:border-muted-foreground/25" : ""
             }`}
           >
@@ -320,7 +320,7 @@ function SpeechSection() {
           className="gap-3"
         >
           <label
-            className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-primary/50 has-data-[state=checked]:bg-primary/5 has-data-[state=checked]:ring-1 has-data-[state=checked]:ring-primary/20 ${
+            className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-sel-edge/50 has-data-[state=checked]:bg-sel/10 ${
               aiAcceleration !== "auto" ? "hover:border-muted-foreground/25" : ""
             }`}
           >
@@ -336,7 +336,7 @@ function SpeechSection() {
           </label>
 
           <label
-            className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-primary/50 has-data-[state=checked]:bg-primary/5 has-data-[state=checked]:ring-1 has-data-[state=checked]:ring-primary/20 ${
+            className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-data-[state=checked]:border-sel-edge/50 has-data-[state=checked]:bg-sel/10 ${
               aiAcceleration !== "cpu" ? "hover:border-muted-foreground/25" : ""
             }`}
           >
@@ -401,7 +401,7 @@ function DisplayModeSection() {
           <Switch checked={autoMode} onCheckedChange={setAutoMode} />
         </label>
 
-        <label className="flex cursor-pointer items-start justify-between gap-3 rounded-lg border border-border p-3 has-[button[data-state=checked]]:border-glacier-500/40 has-[button[data-state=checked]]:bg-glacier-500/5">
+        <label className="flex cursor-pointer items-start justify-between gap-3 rounded-lg border border-border p-3 has-[button[data-state=checked]]:border-action/40 has-[button[data-state=checked]]:bg-action/5">
           <div className="flex flex-col gap-1">
             <span className="text-xs font-medium text-foreground">Auto-go-live (hands-off)</span>
             <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
@@ -413,7 +413,7 @@ function DisplayModeSection() {
           <Switch
             checked={autoTake}
             onCheckedChange={setAutoTake}
-            className="data-[state=checked]:bg-glacier-500"
+            className="data-[state=checked]:bg-action"
           />
         </label>
       </div>
@@ -764,7 +764,7 @@ function RemoteControlSection() {
             {oscStatus.running ? "Stop" : "Start"}
           </Button>
         </div>
-        {oscError && <p className="text-[0.625rem] text-red-500">{oscError}</p>}
+        {oscError && <p className="text-[0.625rem] text-warning">{oscError}</p>}
         {oscStatus.running && oscStatus.port && (
           <p className="text-[0.625rem] text-muted-foreground">
             Listening on UDP port {oscStatus.port}
@@ -801,7 +801,7 @@ function RemoteControlSection() {
             {httpStatus.running ? "Stop" : "Start"}
           </Button>
         </div>
-        {httpError && <p className="text-[0.625rem] text-red-500">{httpError}</p>}
+        {httpError && <p className="text-[0.625rem] text-warning">{httpError}</p>}
         {httpStatus.running && httpStatus.port && (
           <p className="text-[0.625rem] text-muted-foreground">
             Serving on http://localhost:{httpStatus.port}/api/v1/
@@ -837,7 +837,7 @@ function RemoteControlSection() {
             </Button>
           )}
         </div>
-        <div className="h-32 overflow-y-auto rounded-lg border border-border bg-background p-2">
+        <div className="h-32 overflow-y-auto rounded-lg border border-control-line bg-background p-2">
           {commandLog.length === 0 ? (
             <p className="mt-8 text-center text-[0.625rem] text-muted-foreground">
               No commands received yet
@@ -901,7 +901,7 @@ function StatusDot({ running }: { running: boolean }) {
     <div className="flex items-center gap-1.5">
       <div
         className={`size-2 rounded-full ${
-          running ? "animate-pulse bg-emerald-500" : "bg-muted-foreground/30"
+          running ? "animate-pulse bg-hear" : "bg-muted-foreground/30"
         }`}
       />
       <span className="text-[0.625rem] text-muted-foreground">

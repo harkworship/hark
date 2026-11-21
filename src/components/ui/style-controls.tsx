@@ -178,7 +178,7 @@ export function GradientEditor({
             <span className="text-[11px] font-medium text-muted-foreground">Stop {i + 1}</span>
             {g.stops.length > 2 && (
               <button
-                className="text-[11px] text-muted-foreground hover:text-red-400"
+                className="text-[11px] text-muted-foreground hover:text-warning"
                 onClick={() => set({ stops: g.stops.filter((_, j) => j !== i) })}
               >
                 Remove

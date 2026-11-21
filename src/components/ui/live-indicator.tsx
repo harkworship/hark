@@ -28,7 +28,7 @@ function LiveIndicator({
             : "bg-muted-foreground/40",
         )}
       />
-      <span className={active ? "text-destructive" : "text-muted-foreground"}>
+      <span className={active ? "text-live" : "text-muted-foreground"}>
         {label ?? (active ? "LIVE" : "OFF AIR")}
       </span>
     </div>

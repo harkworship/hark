@@ -9,10 +9,11 @@ import { BroadcastSettings } from "@/components/broadcast/broadcast-settings"
 import { CountdownDialog } from "@/components/controls/countdown-dialog"
 import { useBroadcastStore } from "@/stores"
 import { isOnAir } from "@/stores/broadcast-store"
-import { useTheme } from "@/components/theme-provider"
+import { toggleMode, useMode } from "@/lib/mode"
+import markUrl from "@/assets/brand/hark-mark.svg"
 
 export function TransportBar() {
-  const { theme, setTheme } = useTheme()
+  const mode = useMode()
   const onAir = useBroadcastStore(isOnAir)
   const programCountdown = useBroadcastStore((s) => s.programCountdown)
   const [broadcastOpen, setBroadcastOpen] = useState(false)
@@ -23,7 +24,12 @@ export function TransportBar() {
       data-slot="transport-bar"
       className="col-span-4 flex h-14 items-center justify-between border-b border-border bg-card px-3"
     >
-      <span className="text-sm font-semibold tracking-tight text-foreground">Hark</span>
+      <span className="flex items-center gap-2">
+        <img src={markUrl} alt="" className="size-7" draggable={false} />
+        <span className="font-display text-xl font-semibold tracking-wide text-foreground uppercase">
+          Hark
+        </span>
+      </span>
 
       <div className="flex items-center gap-3">
         <div className="flex items-center gap-2">
@@ -35,7 +41,7 @@ export function TransportBar() {
           variant="ghost"
           size="icon-sm"
           title={programCountdown ? "Stop the countdown" : "Start a pre-service countdown"}
-          className={programCountdown ? "text-amber-500" : undefined}
+          className={programCountdown ? "text-warning" : undefined}
           onClick={() =>
             programCountdown ? useBroadcastStore.getState().stopCountdown() : setCountdownOpen(true)
           }
@@ -45,10 +51,11 @@ export function TransportBar() {
         <Button
           variant="ghost"
           size="icon-sm"
-          title="Toggle theme"
-          onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+          title={mode === "booth" ? "Switch to Light" : "Switch to Booth"}
+          aria-label={mode === "booth" ? "Switch to Light" : "Switch to Booth"}
+          onClick={toggleMode}
         >
-          {theme === "dark" ? <SunIcon className="size-3.5" /> : <MoonIcon className="size-3.5" />}
+          {mode === "booth" ? <SunIcon className="size-3.5" /> : <MoonIcon className="size-3.5" />}
         </Button>
         <Button
           variant="ghost"

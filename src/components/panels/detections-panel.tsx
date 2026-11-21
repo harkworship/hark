@@ -9,11 +9,11 @@ import { useScheduleStore, useBibleStore, useSongDetectionStore, scheduleActions
 import type { DetectionResult, Song, SongDetectionResult, Verse } from "@/types"
 
 const SOURCE_COLORS: Record<string, { bg: string; text: string; label: string }> = {
-  direct: { bg: "bg-green-500/15", text: "text-green-600", label: "Direct" },
-  quote: { bg: "bg-teal-500/15", text: "text-teal-400", label: "Quote" },
-  vector: { bg: "bg-indigo-500/15", text: "text-indigo-300", label: "Vector" },
-  "hymn-number": { bg: "bg-amber-500/15", text: "text-amber-600", label: "Number" },
-  title: { bg: "bg-indigo-500/15", text: "text-indigo-300", label: "Title" },
+  direct: { bg: "bg-hear/15", text: "text-hear", label: "Direct" },
+  quote: { bg: "bg-hear/15", text: "text-hear", label: "Quote" },
+  vector: { bg: "bg-wash", text: "text-text-2", label: "Vector" },
+  "hymn-number": { bg: "bg-wash", text: "text-text-2", label: "Number" },
+  title: { bg: "bg-wash", text: "text-text-2", label: "Title" },
 }
 
 function SourceBadge({ source }: { source: string }) {
@@ -187,7 +187,7 @@ export function DetectionsPanel() {
   return (
     <div
       data-slot="detections-panel"
-      className="flex h-full flex-col overflow-hidden rounded-lg border border-border bg-card"
+      className="flex h-full flex-col overflow-hidden rounded-lg border border-card-edge bg-card"
     >
       <PanelHeader title="AI detections">
         <button

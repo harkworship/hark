@@ -45,10 +45,12 @@ export class ErrorBoundary extends Component<Props, State> {
           zIndex: 99999,
         }}
       >
-        <h1 style={{ color: "#f87171", fontSize: 16, marginBottom: 8 }}>
+        {/* Warning amber (--color-warning), written out so it shows even if
+            the stylesheet failed. Red is for on air only. */}
+        <h1 style={{ color: "#ffb020", fontSize: 16, marginBottom: 8 }}>
           Something crashed while rendering
         </h1>
-        <pre style={{ whiteSpace: "pre-wrap", color: "#fca5a5" }}>{error.message}</pre>
+        <pre style={{ whiteSpace: "pre-wrap" }}>{error.message}</pre>
         {error.stack && (
           <pre style={{ whiteSpace: "pre-wrap", opacity: 0.8, marginTop: 12 }}>{error.stack}</pre>
         )}

@@ -1,24 +1,30 @@
 import { hydrateSettings } from "@/stores/settings-store"
 import { hydrateBibleStore, initBiblePersistence } from "@/stores/bible-store"
 import { hydrateBroadcastThemes } from "@/stores/broadcast-store"
-import { hydrateSchedule } from "@/stores/schedule-store"
+import { hydrateSchedule, savedScheduleItems } from "@/stores/schedule-store"
 import { hydrateMedia } from "@/stores/media-store"
-import { hydratePresentations, hydratePresentationThemes } from "@/stores/presentation-store"
+import {
+  cleanupRenderedDecks,
+  hydratePresentations,
+  hydratePresentationThemes,
+} from "@/stores/presentation-store"
 import { hydrateNdi } from "@/stores/ndi-store"
 import { hydrateOutput } from "@/stores/output-store"
 import { hydrateSongPrefs } from "@/stores/song-store"
 import { initStageSync } from "@/lib/stage-sync"
 
 const BIBLE = "Bible translation"
+const SCHEDULE = "schedule"
+const PRESENTATIONS = "presentations"
 
 /** Each part of the saved data, named as the operator would know it. */
 const PARTS: ReadonlyArray<readonly [string, () => Promise<void>]> = [
   ["settings", hydrateSettings],
   [BIBLE, hydrateBibleStore],
   ["scripture and song themes", hydrateBroadcastThemes],
-  ["schedule", hydrateSchedule],
+  [SCHEDULE, hydrateSchedule],
   ["media library", hydrateMedia],
-  ["presentations", hydratePresentations],
+  [PRESENTATIONS, hydratePresentations],
   ["presentation themes", hydratePresentationThemes],
   ["NDI outputs", hydrateNdi],
   ["output screens", hydrateOutput],
@@ -44,6 +50,11 @@ export async function loadSavedData(): Promise<string[]> {
   })
   // Saving the translation would overwrite the one that failed to load.
   if (!failed.includes(BIBLE)) await initBiblePersistence()
+  // A deck folder is safe to delete only when both saved files are known.
+  // The call still runs without them, so a reload cannot decide in their place.
+  // A PowerPoint import waits for it, so it never removes a new deck's folder.
+  const known = !failed.includes(SCHEDULE) && !failed.includes(PRESENTATIONS)
+  void cleanupRenderedDecks(known ? savedScheduleItems() : null)
   initStageSync()
   return failed
 }

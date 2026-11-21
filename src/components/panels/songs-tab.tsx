@@ -15,7 +15,14 @@ import { cn } from "@/lib/utils"
 import { visibleHymnals } from "@/lib/hymnal-visibility"
 import { useSongs } from "@/hooks/use-songs"
 import { useSongStore } from "@/stores/song-store"
-import { useScheduleStore, scheduleActions } from "@/stores"
+import {
+  useBroadcastStore,
+  useScheduleStore,
+  scheduleActions,
+  useLiveOnAir,
+  previewHasSlide,
+} from "@/stores"
+import { slidesForItem } from "@/lib/schedule-slides"
 import { ManageHymnalsDialog } from "@/components/panels/manage-hymnals-dialog"
 import { pairSections } from "@/lib/hymn-pairing"
 
@@ -37,6 +44,41 @@ export function SongsTab() {
   const [query, setQuery] = useState("")
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [manageOpen, setManageOpen] = useState(false)
+  // Clicking a stanza only cues it. It turns red once Program shows it and
+  // stops being red when the screen is blacked or cleared. Program keeps the
+  // language it was taken in, so switching language here without a Take
+  // leaves the stanza shown in another language off air.
+  const liveItem = useScheduleStore((s) => s.liveItem)
+  const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
+  const onAir = useLiveOnAir()
+  const shownMode = familySibling ? displayMode : "primary"
+  const liveSectionIndex =
+    onAir &&
+    liveItem?.kind === "song" &&
+    selectedSong &&
+    liveItem.songId === selectedSong.id &&
+    (liveItem.hymnalSlug ?? "sda") === selectedSong.hymnalSlug &&
+    (liveItem.displayMode ?? "primary") === shownMode
+      ? liveSlideIndex
+      : -1
+
+  // "In preview" follows the Preview frame, so Clear preview takes it off.
+  const cuedItem = useScheduleStore((s) => s.cuedItem)
+  const cuedIndex = useScheduleStore((s) => s.cuedIndex)
+  const cuedSlide = useMemo(
+    () =>
+      cuedItem?.kind === "song" &&
+      selectedSong &&
+      cuedItem.songId === selectedSong.id &&
+      (cuedItem.hymnalSlug ?? "sda") === selectedSong.hymnalSlug &&
+      (cuedItem.displayMode ?? "primary") === shownMode
+        ? slidesForItem(cuedItem)[cuedIndex]
+        : undefined,
+    [cuedItem, cuedIndex, selectedSong, shownMode],
+  )
+  const previewSectionIndex = useBroadcastStore((s) => previewHasSlide(s, cuedSlide))
+    ? cuedIndex
+    : -1
 
   // Which sibling stanza goes with each primary stanza. It calls the same
   // function with the same inputs as the projection, so the two always agree.
@@ -158,8 +200,8 @@ export function SongsTab() {
               {selectedSong.title}
             </h3>
             {/* Language toggle, shown only when the hymn has a sibling in
-                another language. Switching re-presents the active stanza so
-                Preview and live update right away. */}
+                another language. Switching cues the active stanza again so
+                Preview updates right away. Program changes on the next Take. */}
             {familySibling && (
               <TooltipProvider>
                 <Tooltip>
@@ -231,19 +273,27 @@ export function SongsTab() {
                 }}
                 className={cn(
                   "flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors",
-                  idx === activeSectionIndex
-                    ? "border-glacier-500/60 bg-glacier-500/10"
-                    : "border-border hover:bg-muted/50",
+                  idx === liveSectionIndex
+                    ? "border-live bg-live/10"
+                    : idx === previewSectionIndex
+                      ? "border-sel-edge/50 bg-sel/10"
+                      : "border-border hover:bg-control-hover",
                 )}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-[0.625rem] font-medium tracking-wider text-muted-foreground uppercase">
                     {section.label}
                   </span>
-                  {idx === activeSectionIndex && (
-                    <span className="text-[0.625rem] font-semibold tracking-wider text-glacier-400 uppercase">
+                  {idx === liveSectionIndex ? (
+                    <span className="text-[0.625rem] font-semibold tracking-wider text-live uppercase">
                       Live
                     </span>
+                  ) : (
+                    idx === previewSectionIndex && (
+                      <span className="text-[0.625rem] font-semibold tracking-wider text-text-2 uppercase">
+                        In preview
+                      </span>
+                    )
                   )}
                 </div>
                 {(() => {
@@ -303,7 +353,7 @@ export function SongsTab() {
                     e.dataTransfer.effectAllowed = "copy"
                   }}
                   onClick={() => loadSong(song.hymnalSlug, song.id)}
-                  className="flex items-center gap-3 rounded-lg border border-transparent p-2.5 text-left transition-colors hover:bg-muted/50"
+                  className="flex items-center gap-3 rounded-lg border border-transparent p-2.5 text-left transition-colors hover:bg-control-hover"
                 >
                   <span className="w-8 shrink-0 text-right text-sm font-semibold text-primary tabular-nums">
                     {song.number ?? "-"}

@@ -15,7 +15,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn().mockResolvedValue({ get: vi.fn(), set: vi.fn(), save: vi.fn() }),
 }))
 
-import { useScheduleStore, scheduleActions } from "./schedule-store"
+import { useScheduleStore, scheduleActions, programShows } from "./schedule-store"
 import { useBroadcastStore } from "./broadcast-store"
 
 const SONG: Song = {
@@ -146,6 +146,93 @@ describe("schedule live flow", () => {
     scheduleActions.liveAdvance(1) // past end → next schedule item (the verse)
     expect(useScheduleStore.getState().liveItem?.kind).toBe("scripture")
     expect(useBroadcastStore.getState().program?.reference).toContain("John 3:16")
+  })
+})
+
+describe("on air", () => {
+  const liveOnAir = () => {
+    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
+    return programShows(useBroadcastStore.getState(), liveItem, liveSlideIndex)
+  }
+  const SONG_B: Song = { ...SONG, id: 8, number: 8, title: "Other Hymn" }
+  const countdown = () => {
+    useBroadcastStore
+      .getState()
+      .startCountdown({ endsAtEpochMs: Date.now() + 60_000, message: "", onZero: "black" })
+    useBroadcastStore.getState().stopCountdown()
+  }
+
+  beforeEach(() => {
+    useBroadcastStore.getState().clearProgram()
+    scheduleActions.cueSong(SONG, 1)
+    scheduleActions.commitLive()
+  })
+
+  it("is on air once the song is taken", () => {
+    expect(liveOnAir()).toBe(true)
+  })
+
+  it("goes off air on Black but keeps the cursor, and comes back on restore", () => {
+    useBroadcastStore.getState().toggleBlack()
+    expect(liveOnAir()).toBe(false)
+    expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
+    useBroadcastStore.getState().toggleBlack()
+    expect(liveOnAir()).toBe(true)
+  })
+
+  it("goes off air on Clear and while a countdown runs", () => {
+    useBroadcastStore.getState().clearProgram()
+    expect(liveOnAir()).toBe(false)
+    expect(useScheduleStore.getState().liveItem?.kind).toBe("song")
+
+    scheduleActions.commitLive()
+    useBroadcastStore
+      .getState()
+      .startCountdown({ endsAtEpochMs: Date.now() + 60_000, message: "", onZero: "black" })
+    expect(liveOnAir()).toBe(false)
+  })
+
+  it("does not bring back a blacked song after another song was taken", () => {
+    const songA = useBroadcastStore.getState().program
+    useBroadcastStore.getState().toggleBlack()
+    scheduleActions.cueSong(SONG_B, 0)
+    scheduleActions.commitLive()
+    countdown()
+
+    // B after the countdown must not restore song A under song B's red marker.
+    useBroadcastStore.getState().toggleBlack()
+    const bs = useBroadcastStore.getState()
+    expect(bs.program).not.toEqual(songA)
+    expect(liveOnAir()).toBe(bs.program !== null)
+  })
+
+  it("is not on air when Program shows another item of the same kind", () => {
+    // Program holds song A. The live cursor points at song B.
+    scheduleActions.cueSong(SONG_B, 1)
+    const songB = useScheduleStore.getState().cuedItem
+    useScheduleStore.getState().setLive(songB, 1)
+    expect(liveOnAir()).toBe(false)
+  })
+
+  it("is not on air when Program shows another slide of the live item", () => {
+    scheduleActions.selectSlide(1)
+    useScheduleStore.setState({ liveSlideIndex: 2 })
+    expect(liveOnAir()).toBe(false)
+  })
+
+  it("restores the exact slide after Black and a countdown", () => {
+    useBroadcastStore.getState().toggleBlack()
+    countdown()
+    useBroadcastStore.getState().toggleBlack()
+    expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
+    expect(liveOnAir()).toBe(true)
+  })
+
+  it("is not on air when only cued", () => {
+    useBroadcastStore.getState().clearProgram()
+    useScheduleStore.getState().setLive(null, 0)
+    scheduleActions.cueSong(SONG, 0)
+    expect(liveOnAir()).toBe(false)
   })
 })
 

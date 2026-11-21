@@ -4,36 +4,47 @@ import { Slot } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 
+/**
+ * Mono pill and circle buttons (Figma "Pill button" 42:84, "Circle button"
+ * 42:52). Glacier is the next action, Dark a quiet one, Live (red) is only for
+ * going on air. Icon sizes make the circle buttons.
+ */
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 items-center justify-center rounded-md border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "group/button inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full border border-transparent text-sm font-semibold tracking-[-0.005em] whitespace-nowrap transition-colors outline-none select-none focus-visible:shadow-focus disabled:pointer-events-none disabled:opacity-40 aria-invalid:border-warning [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[18px]",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/80",
-        outline:
-          "border-border bg-background shadow-xs hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
+        default:
+          "bg-action text-on-action hover:bg-action-hover active:bg-action-pressed disabled:border-field-edge disabled:bg-transparent disabled:text-off disabled:opacity-100",
         secondary:
-          "bg-secondary text-secondary-foreground hover:bg-secondary/80 aria-expanded:bg-secondary aria-expanded:text-secondary-foreground",
+          "border-control-line bg-control text-text hover:bg-control-hover active:bg-control-pressed aria-expanded:bg-control-hover",
+        live: "bg-live text-on-live hover:bg-live-hover active:bg-live-pressed",
+        outline:
+          "border-field-edge text-text hover:bg-control-hover active:bg-control-hover aria-expanded:bg-control-hover",
         ghost:
-          "hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50",
-        destructive:
-          "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40",
-        link: "text-primary underline-offset-4 hover:underline",
+          "text-text hover:bg-control-hover active:bg-control-hover aria-expanded:bg-control-hover",
+        destructive: "text-warning hover:bg-warning/12 active:bg-warning/20",
+        link: "rounded-sm text-action underline-offset-4 hover:underline",
       },
       size: {
-        default:
-          "h-9 gap-1.5 px-2.5 in-data-[slot=button-group]:rounded-md has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
-        xs: "h-6 gap-1 rounded-[min(var(--radius-md),8px)] px-2 text-xs in-data-[slot=button-group]:rounded-md has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-8 gap-1 rounded-[min(var(--radius-md),10px)] px-2.5 in-data-[slot=button-group]:rounded-md has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5",
-        lg: "h-10 gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-3 has-data-[icon=inline-start]:pl-3",
-        icon: "size-9",
-        "icon-xs":
-          "size-6 rounded-[min(var(--radius-md),8px)] in-data-[slot=button-group]:rounded-md [&_svg:not([class*='size-'])]:size-3",
-        "icon-sm":
-          "size-8 rounded-[min(var(--radius-md),10px)] in-data-[slot=button-group]:rounded-md",
-        "icon-lg": "size-10",
+        default: "h-10 px-[18px] has-[>svg:first-child]:pl-3.5",
+        xs: "h-6 gap-1 px-2.5 text-xs has-[>svg:first-child]:pl-2 [&_svg:not([class*='size-'])]:size-3",
+        sm: "h-8 gap-1.5 px-3.5 text-[13px] has-[>svg:first-child]:pl-2.5 [&_svg:not([class*='size-'])]:size-4",
+        lg: "h-12 px-6 has-[>svg:first-child]:pl-[18px] [&_svg:not([class*='size-'])]:size-5",
+        icon: "size-10 [&_svg:not([class*='size-'])]:size-5",
+        "icon-xs": "size-6 [&_svg:not([class*='size-'])]:size-3.5",
+        "icon-sm": "size-8 [&_svg:not([class*='size-'])]:size-4",
+        "icon-lg": "size-12 [&_svg:not([class*='size-'])]:size-[22px]",
       },
     },
+    compoundVariants: [
+      // Outline circles take the 3:1 control edge and a white wash.
+      {
+        variant: "outline",
+        size: ["icon", "icon-xs", "icon-sm", "icon-lg"],
+        className: "border-control-line hover:bg-inset active:bg-wash",
+      },
+    ],
     defaultVariants: {
       variant: "default",
       size: "default",
@@ -46,6 +57,7 @@ function Button({
   variant = "default",
   size = "default",
   asChild = false,
+  children,
   ...props
 }: React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
@@ -60,8 +72,29 @@ function Button({
       data-size={size}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
-    />
+    >
+      {asChild || !Array.isArray(children) ? children : wrapText(children)}
+    </Comp>
   )
+}
+
+/**
+ * CSS skips text nodes, so in "Next <svg>" the icon still matches
+ * svg:first-child and would get leading-icon padding. Wrapping bare text in a
+ * span makes the icon's position visible to the selector.
+ */
+function wrapText(children: React.ReactNode[]) {
+  // Join runs like "Add ", n, " verses" first, so the words keep their spaces
+  // instead of sitting a flex gap apart.
+  const runs: React.ReactNode[] = []
+  for (const child of React.Children.toArray(children)) {
+    const last = runs.length - 1
+    if (typeof child === "string" || typeof child === "number") {
+      if (typeof runs[last] === "string") runs[last] += String(child)
+      else runs.push(String(child))
+    } else runs.push(child)
+  }
+  return runs.map((run, i) => (typeof run === "string" ? <span key={i}>{run}</span> : run))
 }
 
 export { Button }

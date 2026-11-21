@@ -95,7 +95,7 @@ function OutputCard({ id, title, subtitle }: { id: NdiOutputId; title: string; s
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <div
-            className={`size-2 rounded-full ${status?.active ? "animate-pulse bg-emerald-500" : "bg-muted-foreground/30"}`}
+            className={`size-2 rounded-full ${status?.active ? "animate-pulse bg-text-2" : "bg-muted-foreground/30"}`}
           />
           <div>
             <p className="text-sm font-medium">{title}</p>

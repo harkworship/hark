@@ -100,7 +100,7 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
             title="Click to seek"
           >
             <div
-              className="absolute inset-y-0 left-0 rounded-full bg-glacier-500"
+              className="absolute inset-y-0 left-0 rounded-full bg-action"
               style={{ width: `${fraction * 100}%` }}
             />
           </div>
@@ -178,7 +178,7 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
                 title="Volume"
                 disabled={media.mute}
                 onChange={(e) => apply({ volume: Number(e.target.value), mute: false })}
-                className="h-1 w-16 cursor-pointer accent-glacier-500 disabled:opacity-40"
+                className="h-1 w-16 cursor-pointer accent-action disabled:opacity-40"
               />
             )}
             <span className="mx-0.5 h-4 w-px bg-border" />
@@ -191,12 +191,13 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
             <button
               key={f.value}
               title={f.hint}
+              aria-pressed={media.fit === f.value}
               onClick={() => apply({ fit: f.value })}
               className={cn(
                 "rounded border px-2 py-1 text-[0.625rem] font-medium transition-colors",
                 media.fit === f.value
-                  ? "border-primary/50 bg-primary/15 text-foreground"
-                  : "border-border text-muted-foreground hover:text-foreground",
+                  ? "border-sel-edge bg-sel text-sel-text"
+                  : "border-control-line text-muted-foreground hover:text-foreground",
               )}
             >
               {f.label}
@@ -214,12 +215,13 @@ export function MediaControls({ media, live, onPatch }: MediaControlsProps) {
                 <button
                   key={o.value}
                   title={o.hint}
+                  aria-pressed={(media.onEnd ?? "hold") === o.value}
                   onClick={() => apply({ onEnd: o.value })}
                   className={cn(
                     "rounded border px-2 py-1 text-[0.625rem] font-medium transition-colors",
                     (media.onEnd ?? "hold") === o.value
-                      ? "border-primary/50 bg-primary/15 text-foreground"
-                      : "border-border text-muted-foreground hover:text-foreground",
+                      ? "border-sel-edge bg-sel text-sel-text"
+                      : "border-control-line text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {o.label}
@@ -339,7 +341,7 @@ function TrimControls({
           />
           {playFrac != null && (
             <div
-              className="absolute inset-y-[-2px] w-px bg-glacier-400"
+              className="absolute inset-y-[-2px] w-px bg-action"
               style={{ left: `${playFrac * 100}%` }}
             />
           )}
@@ -367,14 +369,14 @@ function TrimControls({
               onClick={() =>
                 onCommit({ inPoint: liveCurrentTime > 0.05 ? liveCurrentTime : undefined })
               }
-              className="rounded border border-border px-1.5 py-0.5 text-[0.625rem] text-muted-foreground hover:text-foreground"
+              className="rounded border border-control-line px-1.5 py-0.5 text-[0.625rem] text-muted-foreground hover:text-foreground"
               title="Set the start to the current playhead"
             >
               Set In
             </button>
             <button
               onClick={() => onCommit({ outPoint: liveCurrentTime })}
-              className="rounded border border-border px-1.5 py-0.5 text-[0.625rem] text-muted-foreground hover:text-foreground"
+              className="rounded border border-control-line px-1.5 py-0.5 text-[0.625rem] text-muted-foreground hover:text-foreground"
               title="Set the end to the current playhead"
             >
               Set Out
@@ -384,7 +386,7 @@ function TrimControls({
         {hasTrim && (
           <button
             onClick={() => onCommit({ inPoint: undefined, outPoint: undefined })}
-            className="rounded border border-border px-1.5 py-0.5 text-[0.625rem] text-muted-foreground hover:text-foreground"
+            className="rounded border border-control-line px-1.5 py-0.5 text-[0.625rem] text-muted-foreground hover:text-foreground"
             title="Clear trim (play the full clip)"
           >
             Clear

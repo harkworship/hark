@@ -244,7 +244,7 @@ function ThemeRow({
       onClick={() => store.openThemeDesigner(theme.id)}
       className={cn(
         "group cursor-pointer overflow-hidden rounded-md border transition-colors",
-        active ? "border-primary" : "border-border hover:border-primary/50",
+        active ? "border-sel-edge" : "border-border hover:border-primary/50",
       )}
     >
       <div className="relative aspect-video bg-black">
@@ -279,7 +279,7 @@ function ThemeRow({
               e.stopPropagation()
               store.deleteTheme(theme.id)
             }}
-            className="shrink-0 text-muted-foreground hover:text-red-400"
+            className="shrink-0 text-muted-foreground hover:text-warning"
           >
             <Trash2Icon className="size-3" />
           </button>

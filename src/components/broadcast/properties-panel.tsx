@@ -42,7 +42,7 @@ export function PropertiesPanel() {
       ) : (
         <Tabs defaultValue="text" className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <div className="shrink-0 px-4 pt-3">
-            <TabsList variant="default" className="w-full">
+            <TabsList className="w-full">
               <TabsTrigger value="text">Text</TabsTrigger>
               <TabsTrigger value="background">Background</TabsTrigger>
               <TabsTrigger value="layout">Layout</TabsTrigger>

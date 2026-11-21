@@ -81,6 +81,8 @@ vi.mock("@tauri-apps/api/core", () => ({
       })
     }
     if (cmd === "list_translations") return Promise.resolve([])
+    // The song, media and slide tabs list into arrays.
+    if (cmd.startsWith("list_") || cmd.startsWith("search_")) return Promise.resolve([])
     return Promise.resolve(null)
   },
 }))
@@ -597,5 +599,52 @@ describe("Bible panel navigation", () => {
     await settle()
 
     expect(useScheduleStore.getState().cuedItem).toMatchObject({ reference: "John 6:3" })
+  })
+})
+
+describe("search segments", () => {
+  let root: Root
+
+  beforeEach(async () => {
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    Element.prototype.scrollIntoView = () => {}
+    document.body.innerHTML = ""
+    root = createRoot(document.body.appendChild(document.createElement("div")))
+    await act(async () => root.render(<SearchPanel />))
+    await settle()
+  })
+
+  afterEach(() => act(() => root.unmount()))
+
+  // The segment bar heads the panel. Tabs below it have pressed toggles of their own.
+  const segments = () => [
+    ...(document
+      .querySelector('[data-slot="search-panel"]')
+      ?.firstElementChild?.querySelectorAll<HTMLButtonElement>("button[aria-pressed]") ?? []),
+  ]
+
+  it("edges every unselected segment with control-line, whichever one is selected", async () => {
+    const labels = segments().map((b) => b.textContent)
+    expect(labels).toEqual(["Book search", "Context search", "Hymns", "Media", "Slides"])
+
+    for (const label of labels) {
+      const pick = segments().find((b) => b.textContent === label)!
+      await act(async () => pick.click())
+      for (const b of segments()) {
+        const on = b.textContent === label
+        expect(b.getAttribute("aria-pressed"), b.textContent!).toBe(String(on))
+        // The hairline is 1.2:1 on the card, so it must never be a segment's only edge.
+        expect(b.className, b.textContent!).toContain(
+          on ? "border-sel-edge" : "border-control-line",
+        )
+        expect(b.className, b.textContent!).not.toMatch(/\bborder-(border|hairline|input)\b/)
+        expect(b.className, b.textContent!).toContain("focus-visible:shadow-focus")
+      }
+    }
   })
 })

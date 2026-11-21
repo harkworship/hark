@@ -26,7 +26,7 @@ import {
   EditIcon,
   Trash2Icon,
 } from "lucide-react"
-import { cn } from "@/lib/utils"
+import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import { importTheme, exportTheme } from "@/lib/theme-designer-files"
 import type { BroadcastTheme, VerseRenderData } from "@/types"
 
@@ -60,15 +60,15 @@ function ThemeCard({
         onSelect()
       }}
       className={cn(
-        "group relative flex w-full flex-col gap-1.5 rounded-lg p-1.5 text-left transition-colors hover:bg-muted/50",
-        isSelected && "ring-2 ring-primary",
+        "group relative flex w-full flex-col gap-1.5 rounded-lg p-1.5 text-left transition-colors hover:bg-control-hover",
+        isSelected && "ring-2 ring-sel-edge",
       )}
     >
       <div className="relative aspect-video w-full overflow-hidden rounded-lg">
         <CanvasVerse theme={theme} verse={THUMBNAIL_VERSE} className="w-full" />
 
         {isActive && (
-          <Badge className="absolute top-1.5 left-1.5 bg-glacier-500 text-[0.5rem] text-glacier-ink hover:bg-glacier-500">
+          <Badge className="absolute top-1.5 left-1.5 bg-action text-[0.5rem] text-on-action hover:bg-action">
             Active
           </Badge>
         )}
@@ -128,7 +128,7 @@ function ThemeCard({
             <Button
               variant="ghost"
               size="icon-xs"
-              className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
+              className={cn("shrink-0 data-[state=open]:opacity-100", REVEAL_IN_ROW)}
               onClick={(e) => e.stopPropagation()}
             >
               <MoreHorizontalIcon className="size-3" />
@@ -252,7 +252,7 @@ export function ThemeLibrary() {
         onValueChange={(value) => setFilter(value as FilterTab)}
         className="shrink-0 px-3 pb-4"
       >
-        <TabsList className="h-7 w-full">
+        <TabsList className="w-full">
           <TabsTrigger value="all" className="capitalize">
             all
           </TabsTrigger>
@@ -268,7 +268,7 @@ export function ThemeLibrary() {
       <div className="flex gap-1.5 px-3 pb-3">
         <Button
           variant="outline"
-          className="flex-1 border-border bg-transparent"
+          className="flex-1"
           onClick={() => {
             void (async () => {
               try {
@@ -288,7 +288,7 @@ export function ThemeLibrary() {
         </Button>
         <Button
           variant="outline"
-          className="flex-1 border-border bg-transparent"
+          className="flex-1"
           onClick={() => {
             void (async () => {
               const id = useBroadcastStore.getState().editingThemeId

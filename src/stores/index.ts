@@ -2,7 +2,15 @@ export { useAudioStore } from "./audio-store"
 export { useTranscriptStore } from "./transcript-store"
 export { useBibleStore } from "./bible-store"
 export { useSongStore } from "./song-store"
-export { useScheduleStore, scheduleActions, hydrateSchedule } from "./schedule-store"
+export {
+  useScheduleStore,
+  scheduleActions,
+  hydrateSchedule,
+  programShows,
+  programHasSlide,
+  previewHasSlide,
+  useLiveOnAir,
+} from "./schedule-store"
 export { useUiStore } from "./ui-store"
 export { useSettingsStore } from "./settings-store"
 export { useDetectionStore } from "./detection-store"

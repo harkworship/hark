@@ -10,7 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { cn } from "@/lib/utils"
+import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import {
   BookOpenIcon,
   SparklesIcon,
@@ -36,6 +36,21 @@ import { formatPassageReference, parseReference } from "@/lib/reference-parser"
 
 type SearchTab = "book" | "context" | "songs" | "media" | "presentations"
 
+const SEGMENTS: { tab: SearchTab; label: string; Icon: typeof BookOpenIcon }[] = [
+  { tab: "book", label: "Book search", Icon: BookOpenIcon },
+  { tab: "context", label: "Context search", Icon: SparklesIcon },
+  { tab: "songs", label: "Hymns", Icon: MusicIcon },
+  { tab: "media", label: "Media", Icon: ImageIcon },
+  { tab: "presentations", label: "Slides", Icon: MonitorPlayIcon },
+]
+
+// One look for every segment. An unselected one is edged with control-line,
+// which reaches 3:1 on the card in both modes.
+const SEGMENT =
+  "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors outline-none focus-visible:shadow-focus"
+const SEGMENT_ON = "border-sel-edge bg-sel text-sel-text"
+const SEGMENT_OFF = "border-control-line text-muted-foreground hover:text-foreground"
+
 /** Highlights words from the query that appear in the text. */
 function HighlightedText({ text, query }: { text: string; query: string }) {
   if (!query || query.length < 2) return <>{text}</>
@@ -56,7 +71,7 @@ function HighlightedText({ text, query }: { text: string; query: string }) {
         const cleaned = part.toLowerCase().replace(/[^a-z']/g, "")
         if (cleaned.length >= 2 && queryWords.has(cleaned)) {
           return (
-            <mark key={i} className="rounded-[2px] bg-glacier-700/90 px-0.5 text-foreground">
+            <mark key={i} className="rounded-[2px] bg-action/25 px-0.5 text-foreground">
               {part}
             </mark>
           )
@@ -620,100 +635,29 @@ export function SearchPanel() {
     <div
       ref={panelRef}
       data-slot="search-panel"
-      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card outline-none"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-card-edge bg-card outline-none"
       onKeyDown={activeTab === "book" ? handleKeyDown : undefined}
       tabIndex={-1}
     >
       <div className="flex min-h-11 shrink-0 items-center gap-0 border-b border-border">
         <div className="flex items-center gap-1 px-3 py-1.5">
-          <button
-            onClick={() => setActiveTab("book")}
-            className={cn(
-              "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
-              activeTab === "book"
-                ? "border-glacier-500/50 bg-glacier-500/15"
-                : "border-border text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <BookOpenIcon
-              className={cn(
-                "size-3.5",
-                activeTab === "book" ? "text-glacier-400" : "text-muted-foreground",
-              )}
-            />
-            Book search
-          </button>
-          <button
-            onClick={() => {
-              setActiveTab("context")
-              setContextQuery("")
-            }}
-            className={cn(
-              "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
-              activeTab === "context"
-                ? "border-glacier-500/50 bg-glacier-500/15"
-                : "border-border bg-background text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <SparklesIcon
-              className={cn(
-                "size-3.5",
-                activeTab === "context" ? "text-glacier-400" : "text-muted-foreground",
-              )}
-            />
-            Context search
-          </button>
-          <button
-            onClick={() => setActiveTab("songs")}
-            className={cn(
-              "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
-              activeTab === "songs"
-                ? "border-glacier-500/50 bg-glacier-500/15"
-                : "border-border bg-background text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <MusicIcon
-              className={cn(
-                "size-3.5",
-                activeTab === "songs" ? "text-glacier-400" : "text-muted-foreground",
-              )}
-            />
-            Hymns
-          </button>
-          <button
-            onClick={() => setActiveTab("media")}
-            className={cn(
-              "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
-              activeTab === "media"
-                ? "border-glacier-500/50 bg-glacier-500/15"
-                : "border-border bg-background text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <ImageIcon
-              className={cn(
-                "size-3.5",
-                activeTab === "media" ? "text-glacier-400" : "text-muted-foreground",
-              )}
-            />
-            Media
-          </button>
-          <button
-            onClick={() => setActiveTab("presentations")}
-            className={cn(
-              "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
-              activeTab === "presentations"
-                ? "border-glacier-500/50 bg-glacier-500/15"
-                : "border-border bg-background text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <MonitorPlayIcon
-              className={cn(
-                "size-3.5",
-                activeTab === "presentations" ? "text-glacier-400" : "text-muted-foreground",
-              )}
-            />
-            Slides
-          </button>
+          {SEGMENTS.map(({ tab, label, Icon }) => {
+            const on = activeTab === tab
+            return (
+              <button
+                key={tab}
+                aria-pressed={on}
+                onClick={() => {
+                  setActiveTab(tab)
+                  if (tab === "context") setContextQuery("")
+                }}
+                className={cn(SEGMENT, on ? SEGMENT_ON : SEGMENT_OFF)}
+              >
+                <Icon className={cn("size-3.5", on ? "text-sel-text" : "text-muted-foreground")} />
+                {label}
+              </button>
+            )
+          })}
         </div>
 
         {activeTab === "book" ? (
@@ -724,7 +668,7 @@ export function SearchPanel() {
                 <div className="pointer-events-none absolute inset-0 z-10 flex items-center px-3">
                   <span className="text-xs font-normal">
                     <span className="text-foreground">{quickInput}</span>
-                    <span className="text-gray-500 dark:text-gray-400">
+                    <span className="text-text-dim">
                       {quickSuggestion.slice(quickInput.length)}
                     </span>
                   </span>
@@ -759,7 +703,7 @@ export function SearchPanel() {
                         onClick={() => handleQuickVerseClick(verse)}
                         className="flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground"
                       >
-                        <span className="w-6 shrink-0 text-right font-semibold text-primary">
+                        <span className="w-6 shrink-0 text-right font-semibold text-text-3">
                           {verse.verse}
                         </span>
                         <span className="line-clamp-1 flex-1 text-muted-foreground">
@@ -869,7 +813,7 @@ export function SearchPanel() {
           </div>
 
           {selectedVerses.size > 1 && (
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-glacier-500/30 bg-glacier-500/10 px-3 py-2">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-sel-edge/30 bg-sel/10 px-3 py-2">
               <span className="min-w-0 truncate text-xs font-medium text-foreground">
                 {formatPassageReference(currentChapter.filter((v) => selectedVerses.has(v.verse)))}
                 <span className="ml-1.5 text-muted-foreground">· {selectedVerses.size} verses</span>
@@ -917,11 +861,11 @@ export function SearchPanel() {
                         ? selectedVerses.has(verse.verse)
                         : verse.id === effectiveSelectedVerseId
                     )
-                      ? "border border-glacier-500/50 bg-glacier-500/10"
-                      : "border border-transparent hover:bg-muted/50",
+                      ? "border border-sel-edge/50 bg-sel/10"
+                      : "border border-transparent hover:bg-control-hover",
                   )}
                 >
-                  <span className="w-6 shrink-0 text-right text-sm font-semibold text-primary">
+                  <span className="w-6 shrink-0 text-right text-sm font-semibold text-text-3">
                     {verse.verse}
                   </span>
                   <p className="flex-1 text-sm leading-relaxed text-foreground/80">{verse.text}</p>
@@ -963,10 +907,11 @@ export function SearchPanel() {
                             variant="ghost"
                             size="icon-xs"
                             className={cn(
-                              "shrink-0 opacity-0 transition-opacity group-hover:opacity-100",
+                              "shrink-0",
+                              REVEAL_IN_ROW,
                               verse.id === effectiveSelectedVerseId
-                                ? "hover:bg-glacier-500/20 hover:text-glacier-500"
-                                : "bg-primary/40! text-primary-foreground hover:bg-primary!",
+                                ? "hover:bg-action/20 hover:text-action"
+                                : "bg-action! text-on-action hover:bg-action-hover!",
                             )}
                             onClick={(e) => {
                               e.stopPropagation()
@@ -1033,7 +978,7 @@ export function SearchPanel() {
                       }
                     : undefined
                 }
-                className="group relative flex cursor-pointer flex-col gap-1 rounded-lg p-3 transition-colors hover:bg-muted/50"
+                className="group relative flex cursor-pointer flex-col gap-1 rounded-lg p-3 transition-colors hover:bg-control-hover"
               >
                 <div className="flex shrink-0 flex-row items-start gap-2">
                   <span className="text-xs font-semibold">
@@ -1083,7 +1028,10 @@ export function SearchPanel() {
                         <Button
                           variant="ghost"
                           size="icon-xs"
-                          className="absolute top-1/2 right-2 shrink-0 -translate-y-1/2 bg-primary text-primary-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-primary/80"
+                          className={cn(
+                            "absolute top-1/2 right-2 shrink-0 -translate-y-1/2 bg-primary text-primary-foreground hover:bg-primary/80",
+                            REVEAL_IN_ROW,
+                          )}
                           onClick={(e) => {
                             e.stopPropagation()
                             if (!contextCurrent) return

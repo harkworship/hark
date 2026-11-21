@@ -79,7 +79,7 @@ export function TranscriptPanel() {
   return (
     <div
       data-slot="transcript-panel"
-      className="flex flex-col overflow-hidden rounded-lg border border-border bg-card"
+      className="flex flex-col overflow-hidden rounded-lg border border-card-edge bg-card"
     >
       <PanelHeader title="Live transcript" icon={<MicIcon className="size-3" />}>
         <div className="flex items-end gap-2 pb-px">
@@ -98,11 +98,11 @@ export function TranscriptPanel() {
             <span
               className={`mb-1 size-1.5 rounded-full ${
                 connectionStatus === "connected"
-                  ? "bg-emerald-500"
+                  ? "bg-hear"
                   : connectionStatus === "connecting"
-                    ? "animate-pulse bg-amber-500"
+                    ? "animate-pulse bg-text-dim"
                     : connectionStatus === "error"
-                      ? "bg-red-500"
+                      ? "bg-warning"
                       : "bg-muted-foreground/40"
               }`}
               title={connectionStatus}
@@ -125,12 +125,12 @@ export function TranscriptPanel() {
             const distFromEnd = segments.length - 1 - idx
             const opacity =
               distFromEnd === 0
-                ? "text-foreground/80"
+                ? "text-text"
                 : distFromEnd === 1
-                  ? "text-foreground/60"
+                  ? "text-text-2"
                   : distFromEnd <= 3
-                    ? "text-foreground/40"
-                    : "text-foreground/25"
+                    ? "text-text-3"
+                    : "text-text-dim"
             return (
               <p
                 key={seg.id}
