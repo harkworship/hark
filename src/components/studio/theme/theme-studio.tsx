@@ -892,7 +892,7 @@ export function ThemeStudio({
             doneLabel={song && used ? "Save for all hymns" : "Save theme"}
             doneDisabledReason={doneWhy}
             warning={warning}
-            onScreen={onScreen ? "On screen now: edits show live" : null}
+            onScreen={onScreen}
           >
             <KindSwitch
               kind={kind}

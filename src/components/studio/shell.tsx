@@ -111,8 +111,8 @@ export function StudioTopBar({
   doneLabel?: string
   /** An amber note beside the save state, such as "1 hard-to-read verse". */
   warning?: string | null
-  /** Set while edits show on the room screen as they are made. */
-  onScreen?: string | null
+  /** True while edits show on the room screen as they are made. */
+  onScreen?: boolean
   /** Extra controls in the middle group, after Undo and Redo. */
   children?: ReactNode
 }) {
@@ -181,10 +181,14 @@ export function StudioTopBar({
         {onScreen && (
           <span
             data-testid="on-screen-now"
+            title="On screen now: edits show live"
             className="flex h-7 items-center gap-1.5 rounded-full bg-live px-3 text-[13px] font-semibold whitespace-nowrap text-on-live"
           >
             <span aria-hidden className="size-2 shrink-0 rounded-full bg-on-live" />
-            {onScreen}
+            On screen now
+            {/* Below 1280px the bar has no room for the rest. The tooltip and
+                screen readers still get it. */}
+            <span className="-ml-1.5 max-xl:sr-only">: edits show live</span>
           </span>
         )}
         {warning && (
@@ -193,7 +197,10 @@ export function StudioTopBar({
             {warning}
           </span>
         )}
-        <span className="flex items-center gap-1.5 text-[13px] text-on-canvas" role="status">
+        <span
+          className="flex items-center gap-1.5 text-[13px] whitespace-nowrap text-on-canvas"
+          role="status"
+        >
           {saveState === "saved" ? (
             <CheckIcon className="size-4" />
           ) : saveState === "saving" ? (
