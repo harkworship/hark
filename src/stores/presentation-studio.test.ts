@@ -418,3 +418,19 @@ describe("deck-scoped state", () => {
     expect(u.slides.find((x) => x.id === a.id)!.background.color).toBe("#000000")
   })
 })
+
+describe("theme designer sample slide", () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+
+  it("the sample slide follows the master background", async () => {
+    const { usePresentationStore: store } = await import("./presentation-store")
+    store.getState().openThemeDesigner()
+    const bg = { type: "solid" as const, color: "#abcdef", gradient: null, image: null }
+    store.getState().setSlideBackground(bg)
+    const d = store.getState().draft!
+    expect(d.master.background.color).toBe("#abcdef")
+    expect(d.slides[0].background.color).toBe("#abcdef")
+  })
+})
