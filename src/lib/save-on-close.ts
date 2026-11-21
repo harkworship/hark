@@ -7,6 +7,8 @@ import type { Window } from "@tauri-apps/api/window"
 import { ask } from "@tauri-apps/plugin-dialog"
 import { flushPresentations, usePresentationStore } from "@/stores/presentation-store"
 import { flushSchedule, useScheduleStore } from "@/stores/schedule-store"
+import { flushNdi } from "@/stores/ndi-store"
+import { flushSettings } from "@/stores/settings-store"
 import { flushSermonSummary } from "@/stores/sermon-summary-persist"
 import { useBroadcastStore } from "@/stores"
 import { isDirty as sceneThemeDirty } from "@/components/studio/theme/actions"
@@ -63,12 +65,15 @@ async function saveLoop(): Promise<boolean> {
     }
     const items = usePresentationStore.getState().items
     const rows = useScheduleStore.getState().items
-    // The summary draft is written too, but a failed write tells the operator
-    // itself, and it does not hold the close back like a deck does.
+    // The summary draft, the settings and the NDI outputs are written too. A
+    // failed write tells the operator itself, and it does not hold the close
+    // back like a deck does.
     const [library, schedule] = await Promise.all([
       flushPresentations(),
       flushSchedule(),
       flushSermonSummary(),
+      flushSettings(),
+      flushNdi(),
     ])
     failed = { library: !library, schedule: !schedule }
     if (!library || !schedule) return false

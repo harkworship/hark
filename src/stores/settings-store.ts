@@ -235,6 +235,19 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null
 let pendingSave: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 250
 
+/**
+ * Write the settings now if a write is waiting, and wait for it. A failed
+ * write reports itself. Used before the window closes.
+ */
+export function flushSettings(): Promise<void> {
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+    pendingSave = pendingSave.then(() => persistAll(useSettingsStore.getState()))
+  }
+  return pendingSave
+}
+
 function persistAll(state: SettingsState): Promise<void> {
   return saveOrReport("settings.json", "settings", async () => {
     const store = await getStore()
