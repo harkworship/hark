@@ -926,7 +926,7 @@ describe("desk keys", () => {
     expect(desks.get().activeId).toBe("main")
   })
 
-  it("starts and saves an edit on ⌥E, and Esc throws it away", () => {
+  it("starts and saves an edit on ⌥E, and Esc asks before throwing it away", () => {
     press(document.body, { code: "KeyE", key: "´", altKey: true })
     expect(desks.get().edit).not.toBeNull()
     desks.removePiece("heard")
@@ -937,6 +937,8 @@ describe("desk keys", () => {
     press(document.body, { code: "KeyE", key: "´", altKey: true })
     desks.removePiece("search")
     press(document.body, { key: "Escape", code: "Escape" })
+    expect(desks.get().edit?.discarding).toBe(true)
+    desks.cancelEdit()
     expect(desks.get().edit).toBeNull()
     expect(desks.get().desks[0]!.pieces.search).toBeDefined()
   })
