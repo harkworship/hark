@@ -7,6 +7,7 @@ import { create } from "zustand"
 import { useBroadcastStore } from "@/stores"
 import { flushPresentationThemes, usePresentationStore } from "@/stores/presentation-store"
 import type { SlideMaster } from "@/types/presentation"
+import { notify } from "@/engine/notify"
 import { sameValue } from "@/lib/same-value"
 import { studioUi } from "../slides/studio-ui"
 import type { DesignerTab } from "../theme-kind"
@@ -110,16 +111,25 @@ async function write(): Promise<boolean> {
   const master = draft?.master ?? null
   ps().saveThemeDesigner()
   const assigned = ps().themeEditingId
+  const before = themes.find((t) => t.id === assigned)
   presThemeUi.set({ saving: "saving" })
   const ok = await flushPresentationThemes()
   if (!ok) {
     // The store took the save before the disk did. Put the themes back, so
     // Don't save is true and a later save starts from here.
+    // Only this save's entry goes back, so a delete or New theme made while the
+    // write was out stays.
     usePresentationStore.setState((s) => ({
-      themes,
+      themes: before
+        ? s.themes.map((t) => (t.id === assigned ? before : t))
+        : s.themes.filter((t) => t.id !== assigned),
       themeEditingId: s.themeEditingId === assigned ? editingBefore : s.themeEditingId,
     }))
     presThemeUi.set({ saving: "failed" })
+    notify.error("Theme not saved", {
+      id: "pres-theme-save",
+      detail: "Hark could not write it to disk. Your changes are still here.",
+    })
     return false
   }
   // A theme opened while the write was out has its own saved state.

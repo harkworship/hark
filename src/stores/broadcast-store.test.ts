@@ -249,3 +249,42 @@ describe("saving themes in the background", () => {
     }
   })
 })
+
+describe("saving a copy of a built-in theme", () => {
+  beforeEach(() => {
+    invokeMock.mockReset()
+    invokeMock.mockResolvedValue(undefined)
+    vi.resetModules()
+  })
+
+  it("keeps the default and stays off the room when the built-in was not the default", async () => {
+    const { useBroadcastStore: store } = await import("./broadcast-store")
+    const { BUILTIN_THEMES } = await import("@/lib/builtin-themes")
+    store.setState({ scriptureThemeId: BUILTIN_THEMES[0].id, songThemeId: BUILTIN_THEMES[0].id })
+    store.getState().setDesignerTab("scripture")
+    store.getState().startEditing(BUILTIN_THEMES[1].id)
+    store.getState().updateDraft({ name: "Other" })
+    store.getState().saveDraft()
+    const s = store.getState()
+    const copy = s.themes.find((t) => !t.builtin)!
+    expect(s.editingThemeId).toBe(copy.id)
+    expect(s.scriptureThemeId).toBe(BUILTIN_THEMES[0].id)
+    expect(s.songThemeId).toBe(BUILTIN_THEMES[0].id)
+    invokeMock.mockClear()
+    store.getState().updateDraft({ name: "Again" })
+    expect(invokeMock).not.toHaveBeenCalledWith("set_live_output", expect.anything())
+  })
+
+  it("makes the copy the default for the tab when the built-in was that default", async () => {
+    const { useBroadcastStore: store } = await import("./broadcast-store")
+    const { BUILTIN_THEMES } = await import("@/lib/builtin-themes")
+    store.setState({ scriptureThemeId: BUILTIN_THEMES[0].id, songThemeId: BUILTIN_THEMES[1].id })
+    store.getState().setDesignerTab("song")
+    store.getState().startEditing(BUILTIN_THEMES[1].id)
+    store.getState().saveDraft()
+    const s = store.getState()
+    const copy = s.themes.find((t) => !t.builtin)!
+    expect(s.songThemeId).toBe(copy.id)
+    expect(s.scriptureThemeId).toBe(BUILTIN_THEMES[0].id)
+  })
+})

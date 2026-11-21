@@ -38,7 +38,7 @@ import { filterCss } from "@/lib/element-look"
 import { themeUi, useThemeUi } from "./studio-ui"
 import { SAMPLES } from "./samples"
 import { STOCK_LOOKS } from "./looks"
-import { HOVER_DELAY_MS, playLength, readCache } from "./actions"
+import { HOVER_DELAY_MS, isDirty, openTheme, playLength, readCache } from "./actions"
 import { stageImages, tileImages } from "./photo-caches"
 
 declare global {
@@ -671,6 +671,58 @@ describe("Theme Studio", () => {
     expect(bs().isDesignerOpen).toBe(false)
     expect(bs().themes).toEqual(BUILTIN_THEMES)
     expect(bs().scriptureThemeId).toBe(before.s)
+  })
+
+  describe("a save that settles after another theme was opened", () => {
+    /** Start a save of the open built-in that the test settles later. */
+    function saveOut() {
+      click(get("button", "Text"))
+      click(get("button", "Smaller"))
+      let settle: (fail: boolean) => void = () => {}
+      disk.save.mockImplementationOnce(
+        () =>
+          new Promise<void>(
+            (resolve, reject) =>
+              (settle = (fail) =>
+                fail ? reject(new Error("No space left on device")) : resolve()),
+          ),
+      )
+      click(saveButton())
+      return (fail: boolean) => act(async () => settle(fail))
+    }
+
+    it("a save that lands leaves the other theme with nothing unsaved", async () => {
+      const settle = saveOut()
+      await written()
+      act(() => openTheme(BUILTIN_THEMES[1].id))
+      await settle(false)
+      await written()
+      expect(bs().editingThemeId).toBe(BUILTIN_THEMES[1].id)
+      expect(isDirty()).toBe(false)
+    })
+
+    it("a save that fails leaves the other theme's look under its own id", async () => {
+      const settle = saveOut()
+      await written()
+      act(() => openTheme(BUILTIN_THEMES[1].id))
+      await settle(true)
+      await written()
+      expect(bs().editingThemeId).toBe(BUILTIN_THEMES[1].id)
+      expect(bs().draftTheme?.id).toBe(BUILTIN_THEMES[1].id)
+      expect(bs().draftTheme?.name).toBe(BUILTIN_THEMES[1].name)
+    })
+
+    it("a save that fails puts back only its own theme", async () => {
+      const mine: BroadcastTheme = { ...BUILTIN_THEMES[2], id: "mine", builtin: false }
+      act(() => bs().saveTheme(mine))
+      const settle = saveOut()
+      await written()
+      act(() => bs().deleteTheme("mine"))
+      await settle(true)
+      await written()
+      // The copy of the built-in is gone, and the delete made while the write was out stays.
+      expect(bs().themes).toEqual(BUILTIN_THEMES)
+    })
   })
 
   it("leaves on Save and leave once the save already out lands, with no second write", async () => {

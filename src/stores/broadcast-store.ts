@@ -93,7 +93,6 @@ interface BroadcastState {
   // Theme management
   saveTheme: (theme: BroadcastTheme) => void
   deleteTheme: (id: string) => void
-  renameTheme: (id: string, name: string) => void
   setDefaultTheme: (kind: ThemeKind, id: string) => void
   setDesignerTab: (tab: ThemeKind | "presentation") => void
 
@@ -145,7 +144,6 @@ interface BroadcastState {
   // Designer actions
   setDesignerOpen: (open: boolean) => void
   startEditing: (themeId: string) => void
-  stopEditing: () => void
   updateDraft: (updates: Partial<BroadcastTheme>) => void
   /** Put back a whole draft exactly as it was, for undo and redo. */
   replaceDraft: (theme: BroadcastTheme) => void
@@ -448,15 +446,6 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
     })
     get().syncProgramToOutput()
   },
-  renameTheme: (id, name) =>
-    set((s) => ({
-      themes: s.themes.map((t) =>
-        t.id === id && !t.builtin ? { ...t, name, updatedAt: Date.now() } : t,
-      ),
-      draftTheme:
-        s.draftTheme?.id === id ? { ...s.draftTheme, name, updatedAt: Date.now() } : s.draftTheme,
-    })),
-
   setDefaultTheme: (kind, id) => {
     set(kind === "song" ? { songThemeId: id } : { scriptureThemeId: id })
     // The default changed, so re-render whatever is live with the new look.
@@ -641,12 +630,6 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       draftTheme: { ...theme, updatedAt: Date.now() },
     })
   },
-  stopEditing: () => {
-    set({
-      editingThemeId: null,
-      draftTheme: null,
-    })
-  },
   updateDraft: (updates) => {
     set((s) => ({
       draftTheme: s.draftTheme ? { ...s.draftTheme, ...updates, updatedAt: Date.now() } : null,
@@ -675,10 +658,15 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
         updatedAt: Date.now(),
       }
       const songTab = get().designerTab === "song"
+      const builtinId = draftTheme.id
       set((s) => ({
         themes: [...s.themes, customTheme],
-        // Make the saved theme the default for the type tab being edited.
-        ...(songTab ? { songThemeId: customTheme.id } : { scriptureThemeId: customTheme.id }),
+        // The copy takes over as the default for the tab being edited only when
+        // the built-in it came from was that default. Otherwise the default and
+        // the room stay as they were.
+        ...(songTab
+          ? s.songThemeId === builtinId && { songThemeId: customTheme.id }
+          : s.scriptureThemeId === builtinId && { scriptureThemeId: customTheme.id }),
         editingThemeId: customTheme.id,
         draftTheme: customTheme,
       }))
