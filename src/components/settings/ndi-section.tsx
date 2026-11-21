@@ -1,158 +1,128 @@
-import { useEffect, useState } from "react"
+import { TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import { useNdiFeeds, useNdiStore, type NdiOutputId } from "@/stores/ndi-store"
 import { applyNdiOutput, readNdiFeed } from "@/lib/ndi-lifecycle"
-import { getNdiStatus, NDI_OUTPUT_IDS, type NdiStatus } from "@/lib/ndi-status"
+import { cn } from "@/lib/utils"
+import { useNdiFeeds, useNdiStore, type NdiOutputId } from "@/stores/ndi-store"
 import type { NdiAlphaMode, NdiFrameRate, NdiResolution } from "@/types/ndi"
+import { Card, CardHead, Choice, Field } from "./parts"
 
-const RES_OPTS: { value: NdiResolution; label: string }[] = [
-  { value: "r720p", label: "720p" },
-  { value: "r1080p", label: "1080p" },
-  { value: "r4k", label: "4K" },
+const SIZES: [NdiResolution, string][] = [
+  ["r720p", "HD (720p)"],
+  ["r1080p", "Full HD (1080p)"],
+  ["r4k", "4K (2160p)"],
 ]
-const FPS_OPTS: { value: NdiFrameRate; label: string }[] = [
-  { value: "fps24", label: "24 fps" },
-  { value: "fps30", label: "30 fps" },
-  { value: "fps60", label: "60 fps" },
+const RATES: [NdiFrameRate, string][] = [
+  ["fps24", "24 fps"],
+  ["fps30", "30 fps"],
+  ["fps60", "60 fps"],
 ]
-const ALPHA_OPTS: { value: NdiAlphaMode; label: string }[] = [
-  { value: "noneOpaque", label: "Opaque" },
-  { value: "straightAlpha", label: "Straight alpha" },
-  { value: "premultipliedAlpha", label: "Premultiplied" },
+const BACKGROUNDS: [NdiAlphaMode, string][] = [
+  ["noneOpaque", "Solid"],
+  ["straightAlpha", "See-through"],
+  ["premultipliedAlpha", "See-through (premultiplied)"],
 ]
 
-function ConfigSelect<T extends string>({
-  label,
-  value,
-  opts,
-  disabled,
-  onChange,
-}: {
-  label: string
-  value: T
-  opts: { value: T; label: string }[]
-  disabled?: boolean
-  onChange: (v: T) => void
-}) {
-  return (
-    <label className="flex flex-col gap-1">
-      <span className="text-[0.625rem] tracking-wider text-muted-foreground uppercase">
-        {label}
-      </span>
-      <Select value={value} onValueChange={(v) => onChange(v as T)} disabled={disabled}>
-        <SelectTrigger className="h-7 text-xs">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {opts.map((o) => (
-            <SelectItem key={o.value} value={o.value} className="text-xs">
-              {o.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </label>
-  )
-}
-
-function OutputCard({ id, title, subtitle }: { id: NdiOutputId; title: string; subtitle: string }) {
+/**
+ * One NDI source. Everything shown here comes from the stores: the switch is
+ * what the operator asked for, and `useNdiFeeds` is what the backend said
+ * when the last start or stop replied.
+ */
+function OutputCard({ id, title, detail }: { id: NdiOutputId; title: string; detail: string }) {
   const cfg = useNdiStore((s) => s[id])
   const setOutput = useNdiStore((s) => s.setOutput)
-  const [status, setStatus] = useState<NdiStatus | null>(null)
-
-  // Poll the session status. Rust owns it.
-  useEffect(() => {
-    let cancelled = false
-    const tick = async () => {
-      const s = await getNdiStatus(NDI_OUTPUT_IDS[id])
-      if (!cancelled) setStatus(s)
-    }
-    void tick()
-    const t = setInterval(tick, 2000)
-    return () => {
-      cancelled = true
-      clearInterval(t)
-    }
-  }, [id])
-
-  // What the backend last reported, not the switch: a failed stop can leave
-  // the feed running.
-  const { on, unknown, busy } = useNdiFeeds((s) => s[id])
+  const { on, unknown, error, busy } = useNdiFeeds((s) => s[id])
+  // A start that failed with nothing running leaves the switch asked for but
+  // off. It reads as off, so one click tries again.
+  const failedStart = cfg.enabled && error !== null && !on && !unknown && !busy
+  const checked = cfg.enabled && !failedStart
   // The profile is locked while live, while Hark can't tell whether the feed
-  // is off, and while a start or stop is out. Change it while off, then enable.
-  const locked = cfg.enabled || on || unknown || busy
-  const onToggle = (enabled: boolean) => {
+  // is off, and while a start or stop is out. Change it while off, then turn on.
+  const locked = (cfg.enabled && !failedStart) || on || unknown || busy
+  const toggle = (enabled: boolean) => {
     setOutput(id, { enabled })
     void applyNdiOutput(id)
   }
+  const stopping = !cfg.enabled && busy
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-border p-4">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div
-            className={`size-2 rounded-full ${status?.active ? "animate-pulse bg-text-2" : "bg-muted-foreground/30"}`}
+    <Card aria-labelledby={`ndi-${id}-title`}>
+      <CardHead
+        id={`ndi-${id}-title`}
+        title={title}
+        detail={detail}
+        aside={
+          <Switch
+            aria-label={`Send ${title} as an NDI source`}
+            checked={checked}
+            onCheckedChange={toggle}
           />
-          <div>
-            <p className="text-sm font-medium">{title}</p>
-            <p className="text-[0.625rem] text-muted-foreground">{subtitle}</p>
-          </div>
-        </div>
-        <Switch checked={cfg.enabled} onCheckedChange={onToggle} />
-      </div>
-
-      <label className="flex flex-col gap-1">
-        <span className="text-[0.625rem] tracking-wider text-muted-foreground uppercase">
-          Source name
-        </span>
-        <Input
-          value={cfg.sourceName}
-          disabled={locked}
-          onChange={(e) => setOutput(id, { sourceName: e.target.value })}
-          className="h-7 text-xs"
+        }
+      />
+      <p role="status" className="flex items-center gap-2.5 text-sm font-semibold text-text">
+        <span
+          aria-hidden
+          className={cn(
+            "size-2 rounded-full",
+            on ? "bg-action" : unknown || error ? "bg-warning" : "bg-text-3",
+          )}
         />
-      </label>
-
-      <div className="grid grid-cols-3 gap-2">
-        <ConfigSelect
-          label="Resolution"
-          value={cfg.resolution}
-          opts={RES_OPTS}
-          disabled={locked}
-          onChange={(v) => setOutput(id, { resolution: v })}
-        />
-        <ConfigSelect
-          label="Frame rate"
-          value={cfg.frameRate}
-          opts={FPS_OPTS}
-          disabled={locked}
-          onChange={(v) => setOutput(id, { frameRate: v })}
-        />
-        <ConfigSelect
-          label="Alpha"
-          value={cfg.alphaMode}
-          opts={ALPHA_OPTS}
-          disabled={locked}
-          onChange={(v) => setOutput(id, { alphaMode: v })}
-        />
-      </div>
-
-      {unknown && <UnknownFeed id={id} />}
-      <p className="text-[0.625rem] text-muted-foreground">
-        {status?.active
-          ? `Live · ${status.width}×${status.height} @ ${status.fps} fps`
-          : "Idle. Turn on to broadcast as an NDI source."}
+        {unknown
+          ? "May still be on"
+          : stopping
+            ? "Stopping"
+            : on
+              ? `Sending as "${cfg.sourceName}"`
+              : cfg.enabled && busy
+                ? "Starting"
+                : "Off"}
       </p>
-    </div>
+      {error && (
+        <p className="flex items-start gap-2 text-[13px] font-medium text-warning">
+          <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
+          {cfg.enabled ? (on ? "Didn't restart" : "Didn't start") : "Didn't stop"}: {error}
+        </p>
+      )}
+      {unknown && <UnknownFeed id={id} />}
+      <div className="grid grid-cols-2 gap-4">
+        <Field id={`ndi-${id}-name`} label="Source name">
+          <Input
+            id={`ndi-${id}-name`}
+            value={cfg.sourceName}
+            disabled={locked}
+            onChange={(e) => setOutput(id, { sourceName: e.target.value })}
+          />
+        </Field>
+        <Field id={`ndi-${id}-size`} label="Picture size">
+          <Choice
+            id={`ndi-${id}-size`}
+            value={cfg.resolution}
+            options={SIZES}
+            disabled={locked}
+            onChange={(resolution) => setOutput(id, { resolution })}
+          />
+        </Field>
+        <Field id={`ndi-${id}-rate`} label="Frame rate">
+          <Choice
+            id={`ndi-${id}-rate`}
+            value={cfg.frameRate}
+            options={RATES}
+            disabled={locked}
+            onChange={(frameRate) => setOutput(id, { frameRate })}
+          />
+        </Field>
+        <Field id={`ndi-${id}-background`} label="Background">
+          <Choice
+            id={`ndi-${id}-background`}
+            value={cfg.alphaMode}
+            options={BACKGROUNDS}
+            disabled={locked}
+            onChange={(alphaMode) => setOutput(id, { alphaMode })}
+          />
+        </Field>
+      </div>
+    </Card>
   )
 }
 
@@ -163,10 +133,9 @@ function OutputCard({ id, title, subtitle }: { id: NdiOutputId; title: string; s
 function UnknownFeed({ id }: { id: NdiOutputId }) {
   const busy = useNdiFeeds((s) => s[id].busy)
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <p className="text-xs font-medium text-warning">Hark can't tell if this feed is off.</p>
+    <div className="flex flex-wrap items-center gap-3">
+      <p className="text-[13px] font-medium text-warning">Hark can't tell if this feed is off.</p>
       <Button
-        size="sm"
         variant="outline"
         aria-disabled={busy}
         className="aria-disabled:opacity-40"
@@ -175,7 +144,6 @@ function UnknownFeed({ id }: { id: NdiOutputId }) {
         Read again
       </Button>
       <Button
-        size="sm"
         variant="outline"
         aria-disabled={busy}
         className="aria-disabled:opacity-40"
@@ -194,32 +162,20 @@ function UnknownFeed({ id }: { id: NdiOutputId }) {
 export function NdiSection() {
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-xs text-muted-foreground">
-        Send Hark onto the network as NDI sources for OBS, vMix, Resolume, and other switchers. The
-        Audience output streams the verse and lyrics graphics. For a clean key and fill over a
-        camera, use a <strong>transparent</strong> theme background and{" "}
-        <strong>straight-alpha</strong> mode.
+      <p className="text-sm text-text-2">
+        Send Hark's screens onto the network as NDI sources for OBS, vMix and other video software.
       </p>
-
       <OutputCard
         id="audience"
         title="Audience"
-        subtitle="Verse / lyrics graphics (alpha key/fill)"
+        detail="The verse and lyrics graphics. Choose See-through to key them over camera video."
       />
-
       <OutputCard
         id="stage"
-        title="Stage Display"
-        subtitle="Confidence monitor with current, next, clock and message"
+        title="Stage display"
+        detail="The confidence monitor: current, next, the clock and messages."
       />
-
-      <div className="rounded-lg border border-dashed border-border p-3">
-        <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
-          Full-program capture (slides, motion backgrounds, video) arrives in a later phase. The
-          Audience source carries the verse/lyrics canvas while a verse is live; the Stage source
-          mirrors the stage display text.
-        </p>
-      </div>
+      <p className="text-[13px] text-text-2">Slides, motion backgrounds and video are not sent.</p>
     </div>
   )
 }

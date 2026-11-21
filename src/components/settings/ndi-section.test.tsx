@@ -31,7 +31,7 @@ beforeEach(() => {
   root = createRoot(document.body.appendChild(document.createElement("div")))
 })
 
-/** The last start or stop sent. Screens also polls the status every two seconds. */
+/** The last start or stop sent. */
 const lastFeedCall = () =>
   invoke.mock.calls
     .map(([cmd]) => cmd as string)
@@ -223,3 +223,37 @@ it("keeps a feed's profile locked in Screens while Hark can't tell if it is off,
   expect(document.body.textContent).not.toContain("Hark can't tell if this feed is off.")
   expect(sourceName().disabled).toBe(false)
 })
+
+it.each([
+  ["audience", 0],
+  ["stage", 1],
+] as const)(
+  "shows why a %s start failed in Screens and leaves its switch off",
+  async (id, index) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "start_ndi") return Promise.reject("NDI runtime not found")
+      // The failed start left nothing running.
+      if (cmd === "get_ndi_status") return Promise.resolve(null)
+      return Promise.resolve()
+    })
+    act(() => root.render(<NdiSection />))
+    const toggle = () => document.querySelectorAll<HTMLButtonElement>('[role="switch"]')[index]!
+    // Nothing polls the backend while the card is open.
+    expect(invoke).not.toHaveBeenCalled()
+
+    await act(async () => {
+      toggle().click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(invoke).toHaveBeenCalledWith(
+      "start_ndi",
+      expect.objectContaining({ outputId: `hark-${id}` }),
+    )
+    expect(document.body.textContent).toContain("Didn't start: NDI runtime not found")
+    expect(toggle().getAttribute("aria-checked")).toBe("false")
+    expect(document.body.textContent).not.toContain("Sending as")
+    // The profile is open again, so it can be fixed before trying again.
+    expect(document.querySelectorAll("input")[index]!.disabled).toBe(false)
+  },
+)
