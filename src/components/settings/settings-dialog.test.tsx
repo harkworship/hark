@@ -422,6 +422,9 @@ describe("SettingsDialog", () => {
     expect(dialog().textContent).toContain("Video feed is off")
     expect(dialog().textContent).not.toContain("Video feed is on")
     expect(dialog().textContent).toContain("The feed didn't start: NDI runtime not found")
+    // The status dot turns amber on a failed start, as the NDI page's does.
+    const dot = dialog().querySelector('[role="status"] > span[aria-hidden]')!
+    expect(dot.className).toContain("bg-warning")
     // The switch went off with it, so Screens says the same.
     expect(useNdiStore.getState().audience.enabled).toBe(false)
 
