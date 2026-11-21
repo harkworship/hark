@@ -330,3 +330,64 @@ describe("Mono motion", () => {
     }
   })
 })
+
+describe("Mono type scale", () => {
+  const FLOOR_PX = 11
+  const px = (n: string, unit: string) => parseFloat(n) * (unit === "px" ? 1 : 16)
+  const dir = join(here, "..")
+  const sources = readdirSync(dir, { recursive: true, encoding: "utf8" })
+    .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f))
+    .map((f) => [f, readFileSync(join(dir, f), "utf8")] as const)
+
+  /** Every place a file sets a text size under the floor, or an arbitrary size or radius the scale replaced. */
+  function bad(src: string): string[] {
+    const found: string[] = []
+    for (const m of src.matchAll(/text-\[(\d*\.?\d+)(px|rem|em)\]/g)) {
+      const small = m[2] === "em" ? parseFloat(m[1]) < FLOOR_PX / 16 : px(m[1], m[2]) < FLOOR_PX
+      if (small) found.push(m[0])
+    }
+    for (const m of src.matchAll(/text-\[13px\]/g)) found.push(`${m[0]} (use text-compact)`)
+    for (const m of src.matchAll(/rounded(?:-[a-z]{1,2})?-\[\d*\.?\d+px\]/g)) {
+      found.push(`${m[0]} (use the radius scale)`)
+    }
+    for (const m of src.matchAll(/fontSize:\s*(\d*\.?\d+)\s*[,}\n]/g)) {
+      if (parseFloat(m[1]) < FLOOR_PX) found.push(m[0].trim())
+    }
+    for (const m of src.matchAll(/fontSize:\s*["'`](\d*\.?\d+)px["'`]/g)) {
+      if (parseFloat(m[1]) < FLOOR_PX) found.push(m[0])
+    }
+    return found
+  }
+
+  it("keeps every text size at 11 px or more", () => {
+    for (const [file, src] of sources) expect(bad(src), file).toEqual([])
+  })
+
+  it("keeps the theme's own text tokens at 11 px or more", () => {
+    const sizes = [...blocks.theme.matchAll(/--text-[\w-]+:\s*(\d*\.?\d+)(px|rem)\s*;/g)]
+    expect(sizes.length).toBeGreaterThan(0)
+    for (const m of sizes) expect(px(m[1], m[2]), m[0]).toBeGreaterThanOrEqual(FLOOR_PX)
+  })
+
+  it("flags a size under the floor", () => {
+    for (const s of [
+      'class="text-[10px]"',
+      'class="text-[10.5px]"',
+      'class="text-[0.625rem]"',
+      'class="text-[0.5em]"',
+      "style={{ fontSize: 10 }}",
+      'style={{ fontSize: "9px" }}',
+      'class="text-[13px]"',
+      'class="rounded-[12px]"',
+      'class="tabs:rounded-t-[8px]"',
+    ]) {
+      expect(bad(s), s).not.toEqual([])
+    }
+    for (const s of [
+      'class="text-[11px] text-[14px] rounded-[inherit]"',
+      "style={{ fontSize: 12 }}",
+    ]) {
+      expect(bad(s), s).toEqual([])
+    }
+  })
+})
