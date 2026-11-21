@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, type ReactNode } from "react"
+import { useState, useCallback, useRef, type ReactNode } from "react"
 import { outputs } from "@/engine"
 import { island, useIsland } from "@/engine/island"
 import { displayKey, matchDisplay, pickScreen } from "@/engine/screen-watch"
@@ -91,11 +91,19 @@ export function BroadcastSettings({
     }
   }, [])
 
-  useEffect(() => {
-    if (!open) return
-    void fetchMonitors()
-    outputs.refresh()
-  }, [open, fetchMonitors])
+  // The content only exists while the dialog is open, so each opening reads
+  // the displays again. Radix can call the ref again for the same element, so
+  // only a new element counts as an opening.
+  const openedFor = useRef<HTMLElement | null>(null)
+  const onOpened = useCallback(
+    (el: HTMLElement | null) => {
+      if (!el || el === openedFor.current) return
+      openedFor.current = el
+      void fetchMonitors()
+      outputs.refresh()
+    },
+    [fetchMonitors],
+  )
 
   /**
    * The picker's value: the chosen display's key in the list, or none while it
@@ -160,6 +168,7 @@ export function BroadcastSettings({
     <Dialog open={open} onOpenChange={onOpenChange}>
       {children && <DialogTrigger asChild>{children}</DialogTrigger>}
       <DialogContent
+        ref={onOpened}
         className="flex max-h-[85vh] flex-col gap-4 overflow-hidden sm:max-w-[440px]"
         showCloseButton={true}
       >
