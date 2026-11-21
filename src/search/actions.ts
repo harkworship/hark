@@ -79,6 +79,13 @@ async function loadForSending(
   return { song, sibling: sibling ?? null }
 }
 
+function sameStanzas(a: Song, b: Song): boolean {
+  return (
+    a.sections.length === b.sections.length &&
+    a.sections.every((x, i) => x.text === b.sections[i]!.text)
+  )
+}
+
 /** The action is current, so the Songs tab shows the song it sends or adds. */
 function select(song: Song, sibling: Song | null) {
   useSongStore.getState().setSelectedSong(song)
@@ -89,17 +96,29 @@ function select(song: Song, sibling: Song | null) {
  * Open the song and cue it. `only` sends just those stanzas, by index, as one
  * item. The family sibling is waited for, so a two-language hymn goes out
  * paired. Nothing happens once `live` says the send went stale while the song
- * loaded. Resolves true when the song went to Preview.
+ * loaded. With `shown`, the copy the stanzas were ticked in, a song that has
+ * changed since is not sent. Resolves true when the song went to Preview.
  */
 export async function sendSong(
   hit: SongSummary,
   only?: number[],
   live: () => boolean = () => true,
+  shown?: Song | null,
 ): Promise<boolean> {
   const { song, sibling } = await loadForSending(hit)
   if (!live()) return false
   if (!song || song.sections.length === 0) {
     island.notify({ tone: "error", title: "Couldn't open that song", detail: hit.title })
+    return false
+  }
+  // The ticks are positions in the copy the operator saw. If the song was
+  // edited since, the same positions would send other stanzas.
+  if (only?.length && shown && !sameStanzas(shown, song)) {
+    island.notify({
+      tone: "warn",
+      title: "That song changed. Open its verses again.",
+      detail: hit.title,
+    })
     return false
   }
   select(song, sibling)

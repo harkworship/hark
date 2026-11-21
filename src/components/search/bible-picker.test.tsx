@@ -1234,6 +1234,16 @@ describe("Bible picker", () => {
       expect(document.body.textContent).not.toContain("No Bible is installed")
     })
 
+    it("leaves arrow keys alone while an IME composition is open", async () => {
+      await open("")
+      const id = field().getAttribute("aria-activedescendant")
+      await press("ArrowRight", { isComposing: true })
+      await press("ArrowDown", { keyCode: 229 })
+      expect(field().getAttribute("aria-activedescendant")).toBe(id)
+      await press("ArrowRight")
+      expect(field().getAttribute("aria-activedescendant")).not.toBe(id)
+    })
+
     it("leaves an Enter that commits an IME composition alone", async () => {
       await open("John 3:16")
       await press("Enter", { isComposing: true })

@@ -305,9 +305,10 @@ function PickerBody() {
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    // Keys that commit or move an IME composition are the IME's, not the grid's.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
     const live = pickerStep(reference, books)
     if (e.key === "Enter") {
-      if (e.nativeEvent.isComposing || e.keyCode === 229) return
       e.preventDefault()
       const hasPick = live.kind === "verses" && live.from != null
       const adding = e.metaKey || e.ctrlKey
@@ -468,7 +469,7 @@ function PickerBody() {
             at={at}
             empty={books.length === 0 ? "none" : tiles.length === 0 ? shown.trim() : null}
             failed={booksFailed ? couldntRead(abbreviation) : null}
-            onRetry={() => void retryBooks(translationId)}
+            onRetry={() => retryBooks(translationId)}
             onOpen={openBook}
           />
         )}
@@ -490,7 +491,7 @@ function PickerBody() {
             pickName={pickName}
             abbreviation={abbreviation}
             failed={versesFailed ? couldntRead(abbreviation) : null}
-            onRetry={() => void retryChapter(translationId, step.book.book_number, step.chapter)}
+            onRetry={() => retryChapter(translationId, step.book.book_number, step.chapter)}
             onBack={() => backToChapters(step.book, step.chapter)}
             onPick={pickVerse}
           />
@@ -544,12 +545,20 @@ const couldntRead = (abbreviation: string) =>
   `Hark couldn't read ${abbreviation || "this Bible"}. Try again.`
 
 /** A lookup failed, which is not the same as nothing being there. */
-function Unread({ text, onRetry }: { text: string; onRetry: () => void }) {
+function Unread({ text, onRetry }: { text: string; onRetry: () => Promise<unknown> | void }) {
+  const [trying, setTrying] = useState(false)
   return (
     <div className="m-auto flex flex-col items-center gap-3 text-sm text-text-2">
       <p aria-hidden>{text}</p>
-      <Button variant="secondary" onClick={onRetry}>
-        Try again
+      <Button
+        variant="secondary"
+        disabled={trying}
+        onClick={() => {
+          setTrying(true)
+          void Promise.resolve(onRetry()).finally(() => setTrying(false))
+        }}
+      >
+        {trying ? "Trying…" : "Try again"}
       </Button>
     </div>
   )
@@ -569,7 +578,7 @@ function BooksGrid({
   at: number
   empty: string | null
   failed: string | null
-  onRetry: () => void
+  onRetry: () => Promise<unknown>
   onOpen: (book: Book) => void
 }) {
   if (empty === "none" && failed) return <Unread text={failed} onRetry={onRetry} />
@@ -729,7 +738,7 @@ function ChapterPreview({
     return (
       <Unread
         text={couldntRead(abbreviation)}
-        onRetry={() => void retryChapter(translationId, book.book_number, chapter)}
+        onRetry={() => retryChapter(translationId, book.book_number, chapter)}
       />
     )
   }
@@ -770,7 +779,7 @@ function VersesGrid({
   pickName: string | null
   abbreviation: string
   failed: string | null
-  onRetry: () => void
+  onRetry: () => Promise<unknown>
   onBack: () => void
   onPick: (n: number, extend: boolean) => void
 }) {

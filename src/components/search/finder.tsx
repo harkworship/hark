@@ -179,6 +179,7 @@ function FinderList({
   const namesIn = useDeferredValue(translationId)
   const shownBooks = use(booksOf(namesIn))
   const booksFailed = useBooksFailed(namesIn)
+  const [tryingBooks, setTryingBooks] = useState(false)
   const named = namesIn === translationId
   const books = named ? shownBooks : NO_BOOKS
   const query = useSearch((s) => s.query)
@@ -187,6 +188,7 @@ function FinderList({
   const verses = useSearch((s) => s.verses)
   const answered = useSearch((s) => s.answered)
   const loading = useSearch((s) => s.loading)
+  const failed = useSearch((s) => s.failed)
   const media = useMediaStore((s) => s.items)
   const decks = usePresentationStore((s) => s.items)
   const scheduled = useScheduleStore((s) => s.items)
@@ -367,7 +369,7 @@ function FinderList({
 
   const q = query.trim()
   const scopeName = SCOPES.find((s) => s.value === scope)!.label
-  const nothing = q !== "" && rows.length === 0 && !loading
+  const nothing = q !== "" && rows.length === 0 && !loading && !failed
 
   return (
     <>
@@ -408,7 +410,13 @@ function FinderList({
             className="min-w-0 flex-1 bg-transparent font-display text-[32px] leading-tight font-semibold text-text outline-none placeholder:text-text-3"
           />
           <span aria-live="polite" className="shrink-0 text-[13px] text-text-2">
-            {q || scope !== "all" ? (loading ? "Searching…" : countLabel(scope, rows)) : ""}
+            {q || scope !== "all"
+              ? loading
+                ? "Searching…"
+                : failed
+                  ? ""
+                  : countLabel(scope, rows)
+              : ""}
           </span>
         </div>
         <Choice
@@ -445,8 +453,23 @@ function FinderList({
         {booksFailed && (
           <div className="flex items-center gap-3 px-4 pt-3 pb-2 text-sm text-warning">
             <span>{`Hark couldn't read the book names for ${translation || "this Bible"}, so a typed reference won't be found. Try again.`}</span>
-            <Button variant="secondary" onClick={() => void retryBooks(namesIn)}>
-              Try again
+            <Button
+              variant="secondary"
+              disabled={tryingBooks}
+              onClick={() => {
+                setTryingBooks(true)
+                void retryBooks(namesIn).finally(() => setTryingBooks(false))
+              }}
+            >
+              {tryingBooks ? "Trying…" : "Try again"}
+            </Button>
+          </div>
+        )}
+        {failed && (
+          <div className="flex items-center gap-3 px-4 pt-3 pb-2 text-sm text-warning">
+            <span>Hark couldn&apos;t search. Try again.</span>
+            <Button variant="secondary" disabled={loading} onClick={() => search.retry()}>
+              {loading ? "Trying…" : "Try again"}
             </Button>
           </div>
         )}
@@ -694,7 +717,7 @@ function SongVerses({ hit, onBack }: { hit: SongHit; onBack: () => void }) {
   const picked = [...ticked].sort((a, b) => a - b)
   const send = async () => {
     if (picked.length === 0) return
-    if (await sendSong(hit, picked, search.begin())) search.close()
+    if (await sendSong(hit, picked, search.begin(), song)) search.close()
   }
   const add = () => void addSong(hit, again, search.begin())
   const moveTo = (i: number) => {
@@ -749,6 +772,7 @@ function SongVerses({ hit, onBack }: { hit: SongHit; onBack: () => void }) {
           ref={focusOnMount}
           className="flex flex-col gap-1 outline-none"
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return
             const last = sections.length - 1
             if (e.key === "ArrowDown") moveTo(Math.min(at + 1, last))
             else if (e.key === "ArrowUp") moveTo(Math.max(at - 1, 0))
