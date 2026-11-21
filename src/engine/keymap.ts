@@ -23,12 +23,14 @@ import { island } from "./island"
  *   ⌘K / Ctrl+K    find a song, a verse, media or slides, from anywhere
  *
  * Fields, menus, lists, tabs, sliders, dialogs, the editor and the theme
- * designer keep their own keys. While a modal card shows, such as the tour or
- * the crash card, none of these keys run, wherever focus is. Except that ⌥1 to ⌥9 still go to a desk from
- * a field or a menu while no modal dialog is open. Space and Enter on a button
- * reached with Tab press the button and never Take, but Shift+Enter is always
- * Show. A button that only has focus because it was clicked does not keep the
- * keys, so Space after a click still Takes. A dialog opened from the keyboard
+ * designer keep their own keys, except that ⌥1 to ⌥9 still go to a desk from
+ * a field or a menu while no modal dialog is open. While a modal card shows,
+ * such as the tour or the crash card, none of these keys run, wherever focus
+ * is. Space and Enter on a button reached with Tab press the button and never
+ * Take, but Shift+Enter is always Show. A button that only has focus because
+ * it was clicked does not keep the keys, so Space after a click still Takes.
+ * When Space or Enter on a tabbed button takes it away and focus drops to the
+ * page, the next Space or Enter does nothing. A dialog opened from the keyboard
  * gives the keys back to its opener when it closes, even after clicks inside
  * it or on its backdrop, or to the control focus lands on if the opener has
  * left the page. When a control goes away under the operator, keepFocus moves
@@ -152,6 +154,17 @@ export function focusHoldsKeys(): boolean {
   const active = document.activeElement
   if (!active || active === document.body) return false
   return active === tabbedTo || active === kept || isField(active)
+}
+
+/**
+ * Whether focus dropped to the page because the control Tab last moved to
+ * left it, with no click since. Work that finishes later, after the operator
+ * may have tabbed on, reads this as well as what focusHoldsKeys said at the
+ * start.
+ */
+export function tabbedAway(): boolean {
+  const active = document.activeElement
+  return (!active || active === document.body) && tabbedTo !== null && !tabbedTo.isConnected
 }
 
 /**

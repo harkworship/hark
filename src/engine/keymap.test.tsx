@@ -215,6 +215,15 @@ describe("operator keys", () => {
     }
   })
 
+  it("takes on Space when the tabbed control stays after its press and focus drops to the page", () => {
+    const b = button()
+    tabTo(b)
+    press(b, { code: "Space", key: " " })
+    b.blur()
+    press(document.body, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
   it("forgets the control the last press went to when the keymap stops and starts again", () => {
     const b = button()
     tabTo(b)

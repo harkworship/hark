@@ -743,6 +743,51 @@ describe("first launch setup", () => {
       expect(useBroadcastStore.getState().program).toBeNull()
     })
 
+    it("keeps Space from Taking when the operator clicks Start listening, then tabs within the card", async () => {
+      readyOffline()
+      let answer: (rows: unknown) => void = () => {}
+      starts.next = () => new Promise((r) => (answer = r))
+      const start = button("Start listening")!
+      start.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+      await act(async () => {
+        start.focus()
+        start.click()
+      })
+      // The click left the keys with Take. Tab moves them to the card's Change.
+      tabTo(button("Change")!)
+      await act(async () => {
+        listening()
+        answer(null)
+      })
+      expect(setupCard()).toBeNull()
+      expect(document.activeElement).toBe(button("Not now"))
+      spaceDoesNotTake()
+    })
+
+    it("lets Space Take after a click on Start listening that follows a tabbed control going", async () => {
+      readyOffline()
+      let answer: (rows: unknown) => void = () => {}
+      starts.next = () => new Promise((r) => (answer = r))
+      const gone = document.body.appendChild(document.createElement("button"))
+      tabTo(gone)
+      act(() => gone.remove())
+      // In WebKit a click does not focus a button, so focus stays on the page.
+      const start = button("Start listening")!
+      start.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+      await act(async () => start.click())
+      expect(document.activeElement).toBe(document.body)
+      await act(async () => {
+        listening()
+        answer(null)
+      })
+      expect(setupCard()).toBeNull()
+      expect(document.activeElement).toBe(button("Not now"))
+      act(() => {
+        press(document.activeElement!, " ", "Space")
+      })
+      expect(useBroadcastStore.getState().program).not.toBeNull()
+    })
+
     it("moves focus to Done from Hide for now while a desk is being edited", () => {
       // In desk edit mode the top bar holds Done, not Settings.
       top.innerHTML = "<button data-focus-home>Done</button>"

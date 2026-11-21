@@ -11,7 +11,7 @@ import {
 import { DeviceSelect, MicMeter } from "@/components/settings/microphone-section"
 import { KeyField } from "@/components/settings/keys-section"
 import { Button } from "@/components/ui/button"
-import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { focusHoldsKeys, keepFocus, tabbedAway } from "@/engine/keymap"
 import { setup, speechReady, tourOffer, useSetup } from "@/lib/first-launch"
 import { tour, useTour, useTourBlocked } from "@/lib/tour"
 import { cn } from "@/lib/utils"
@@ -91,7 +91,8 @@ async function startListening() {
   if (active !== null && active !== document.body) return
   // The offer's first button is Not now, which is never disabled.
   const to = document.querySelector<HTMLElement>('[data-slot="tour-offer"] button') ?? focusHome()
-  if (to) keepFocus(to, held)
+  // The operator may have tabbed to another card control while Hark started.
+  if (to) keepFocus(to, held || tabbedAway())
 }
 
 /**

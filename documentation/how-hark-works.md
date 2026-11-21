@@ -21,11 +21,11 @@ Four rules shape the whole layout:
 
 The reference frame is 1440 x 900. Pieces sit on a light grey canvas with 16 px margins and 10 px gaps between them. The default desk ("Main") has three columns:
 
-| Column | Width | Pieces, top to bottom                                             |
-| ------ | ----- | ----------------------------------------------------------------- |
-| Left   | 294   | Schedule, Transcript                                              |
-| Middle | 800   | Live captions, Preview and On screen side by side, Search, Slides |
-| Right  | 294   | Heard today, full height                                          |
+| Column | Width | Pieces, top to bottom |
+|---|---|---|
+| Left | 294 | Schedule, Transcript |
+| Middle | 800 | Live captions, Preview and On screen side by side, Search, Slides |
+| Right | 294 | Heard today, full height |
 
 The top bar runs across the top. Pieces start at y 90 and end at y 884.
 
@@ -55,18 +55,18 @@ At rest it has three parts:
 
 The on-air pill stays in exactly the same place in every state, so the operator's eye always knows where to look. The left and right groups have equal widths to keep it centred.
 
-| State             | What it shows                                                                                                                                                                                                                                                                                                                                                  |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Off               | The mic is off. The room status still shows.                                                                                                                                                                                                                                                                                                                   |
-| Listening         | The normal resting state.                                                                                                                                                                                                                                                                                                                                      |
-| On air            | Something is in the room.                                                                                                                                                                                                                                                                                                                                      |
-| Blank             | The room screens are blanked.                                                                                                                                                                                                                                                                                                                                  |
-| Heard             | Hark heard a verse, a hymn number or a song title. The island opens into a card under the status row: reference, a pager when there are several, a countdown, a two-line quote, and Not now, Preview and Show (Shift+Enter). For a hymn, the reference reads "Hymn 250" and the quote holds the title and first line. See [Hymns and songs](#hymns-and-songs). |
-| Shown             | Brief confirmation after Show.                                                                                                                                                                                                                                                                                                                                 |
-| Problem           | Amber, never red. For example "Not hearing", with "Nothing heard since 10:44", a Glacier "Fix mic" button and a Hide pill.                                                                                                                                                                                                                                     |
-| Problem collapsed | After Hide, a thin amber strip with Details and Fix mic stays until the problem is fixed.                                                                                                                                                                                                                                                                      |
-| Notice            | A short message that doesn't need action.                                                                                                                                                                                                                                                                                                                      |
-| Editing           | "Editing Main" with Undo. Listening and the clock stay visible.                                                                                                                                                                                                                                                                                                |
+| State | What it shows |
+|---|---|
+| Off | The mic is off. The room status still shows. |
+| Listening | The normal resting state. |
+| On air | Something is in the room. |
+| Blank | The room screens are blanked. |
+| Heard | Hark heard a verse, a hymn number or a song title. The island opens into a card under the status row: reference, a pager when there are several, a countdown, a two-line quote, and Not now, Preview and Show (Shift+Enter). For a hymn, the reference reads "Hymn 250" and the quote holds the title and first line. See [Hymns and songs](#hymns-and-songs). |
+| Shown | Brief confirmation after Show. |
+| Problem | Amber, never red. For example "Not hearing", with "Nothing heard since 10:44", a Glacier "Fix mic" button and a Hide pill. |
+| Problem collapsed | After Hide, a thin amber strip with Details and Fix mic stays until the problem is fixed. |
+| Notice | A short message that doesn't need action. |
+| Editing | "Editing Main" with Undo. Listening and the clock stay visible. |
 
 When the island opens (Heard or Problem), it covers the Live captions strip and nothing else. The other pieces don't move.
 
@@ -112,17 +112,17 @@ Blank screen (B) blanks the room without losing what was on air. Show instead pu
 
 Keyboard, from the Help page:
 
-| Action                        | Keys                             |
-| ----------------------------- | -------------------------------- |
-| Show Preview on screen        | Space or Enter                   |
-| Step through slides on screen | Up / Down, or PgUp / PgDn        |
-| First or last slide on screen | Home or End                      |
-| Step through the schedule     | Left / Right                     |
-| Blank screen                  | B                                |
-| Show a heard verse            | Shift+Enter                      |
-| Switch desk                   | Alt+1 to Alt+9 (Option on a Mac) |
-| Edit layout                   | Alt+E                            |
-| Show all shortcuts            | ?                                |
+| Action | Keys |
+|---|---|
+| Show Preview on screen | Space or Enter |
+| Step through slides on screen | Up / Down, or PgUp / PgDn |
+| First or last slide on screen | Home or End |
+| Step through the schedule | Left / Right |
+| Blank screen | B |
+| Show a heard verse | Shift+Enter |
+| Switch desk | Alt+1 to Alt+9 (Option on a Mac) |
+| Edit layout | Alt+E |
+| Show all shortcuts | ? |
 
 ## Hymns and songs
 
@@ -136,12 +136,12 @@ A number only means something in one hymnal, so Hark looks numbers up in the chu
 
 How sure Hark is decides what it's allowed to do:
 
-| Match                                    | How sure | What Hark may do                                            |
-| ---------------------------------------- | -------- | ----------------------------------------------------------- |
-| A hymn number found in the chosen hymnal | 95%      | Add it to the schedule. Show it if automatic showing is on. |
-| A title after a cue, word for word       | 92%      | Same as a hymn number.                                      |
-| A title after a cue, mostly right        | 72%      | Suggest it only.                                            |
-| A title or first line without a cue      | 60–70%   | Suggest it only.                                            |
+| Match | How sure | What Hark may do |
+|---|---|---|
+| A hymn number found in the chosen hymnal | 95% | Add it to the schedule. Show it if automatic showing is on. |
+| A title after a cue, word for word | 92% | Same as a hymn number. |
+| A title after a cue, mostly right | 72% | Suggest it only. |
+| A title or first line without a cue | 60–70% | Suggest it only. |
 
 A suggestion never reaches the room by itself, even if the operator lowers the confidence slider. If a heard hymn is already in the schedule, Hark highlights that item instead of adding it again. The same song won't come up again for 30 seconds, so a preacher repeating "hymn 250" doesn't flood the island.
 
@@ -251,13 +251,13 @@ The look is called Mono: black rounded cards on a light grey canvas, with the re
 
 Colour has strict jobs:
 
-| Colour            | Means                   | Used for                                                                                                            |
-| ----------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Red (#FF3B30)     | On air                  | The on-air pill, the On screen outline and chip, the "On air" tag, the red rays on the on-air card. Nothing else.   |
+| Colour | Means | Used for |
+|---|---|---|
+| Red (#FF3B30) | On air | The on-air pill, the On screen outline and chip, the "On air" tag, the red rays on the on-air card. Nothing else. |
 | Glacier (#38D6FF) | Act, or Hark is hearing | Primary buttons, toggles, sliders, the mic level, verse references in the transcript. One Glacier primary per view. |
-| White             | Selected                | Selected schedule rows, nav items and segments.                                                                     |
-| Amber             | Something's wrong       | Errors and warnings, told apart by icon (circle or triangle) and wording.                                           |
-| Greys             | Everything else         | Delete is a plain button with a bin icon, never red.                                                                |
+| White | Selected | Selected schedule rows, nav items and segments. |
+| Amber | Something's wrong | Errors and warnings, told apart by icon (circle or triangle) and wording. |
+| Greys | Everything else | Delete is a plain button with a bin icon, never red. |
 
 Type is Barlow Condensed for piece titles and big numbers, Inter for the interface, and Source Serif 4 for scripture in the room. Text is 13 px at the smallest, and body text on operator screens is 14 px. Hit targets are at least 36 px. Everything that opens can be closed with Escape and used from the keyboard with visible focus.
 

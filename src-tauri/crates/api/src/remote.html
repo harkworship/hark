@@ -1,186 +1,116 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="dark" />
-    <title>Hark remote</title>
-    <style>
-      :root {
-        --bg: #000;
-        --card: #161616;
-        --text: #fff;
-        --dim: #a3a3a3;
-        --action: #38d6ff;
-        --live: #ff3b30;
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Hark remote</title>
+<style>
+  :root { --bg: #000; --card: #161616; --text: #fff; --dim: #a3a3a3; --action: #38d6ff; --live: #ff3b30; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100dvh; background: var(--bg); color: var(--text);
+    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; flex-direction: column; gap: 12px; padding: 16px; }
+  header { display: flex; align-items: center; justify-content: space-between; }
+  h1 { font-size: 20px; margin: 0; }
+  #air { font-size: 14px; color: var(--dim); }
+  #air.on { color: var(--live); font-weight: 600; }
+  #now { background: var(--card); border-radius: 22px; padding: 16px; min-height: 72px; }
+  #now small { display: block; color: var(--dim); font-size: 13px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 22px; padding: 22px 12px;
+    background: var(--card); color: var(--text); touch-action: manipulation; }
+  button.go { background: var(--action); color: #000; }
+  button:active { opacity: .7; }
+  button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  #msg { color: var(--dim); font-size: 13px; min-height: 18px; }
+</style>
+</head>
+<body>
+<header><h1>Hark</h1><span id="air">Connecting</span></header>
+<div id="now"><small>On screen</small><span id="verse">Nothing yet</span></div>
+<div class="row">
+  <button data-c="prev">Previous</button>
+  <button data-c="next" class="go">Next</button>
+</div>
+<div class="row">
+  <button data-c="hide">Clear screen</button>
+  <button data-c="show">Show</button>
+</div>
+<div id="msg" role="status"></div>
+<script>
+  const air = document.getElementById("air")
+  const verse = document.getElementById("verse")
+  const msg = document.getElementById("msg")
+  // The link in Hark's QR code carries a key after the #, which the browser
+  // never sends to the server. Hark only takes requests that send it in the
+  // X-Hark-Key header. The page keeps it for this tab and takes it out of the
+  // address, so it is not left in history or in a link shared from here.
+  const linked = new URLSearchParams(location.hash.slice(1)).get("key")
+  if (linked) {
+    try {
+      sessionStorage.setItem("hark-key", linked)
+    } catch {}
+    history.replaceState(null, "", location.pathname)
+  }
+  let key = linked || ""
+  if (!key) {
+    try {
+      key = sessionStorage.getItem("hark-key") || ""
+    } catch {}
+  }
+  const headers = { "X-Hark-Key": key }
+  const rescan = "Scan the code in Hark's Settings again."
+  function locked() {
+    air.textContent = "Not connected"
+    air.className = ""
+    msg.textContent = rescan
+  }
+  // Reads can overlap, and an older one can reply last. A reply older than
+  // the last one shown is dropped, so a stale On air or verse does not come
+  // back. Every other reply is shown, even when a newer read is still out.
+  let asked = 0
+  let applied = 0
+  async function status() {
+    const read = ++asked
+    try {
+      const r = await fetch("/api/v1/status", { headers })
+      if (read < applied) return
+      applied = read
+      if (r.status === 401) return locked()
+      const s = await r.json()
+      if (read < applied) return
+      applied = read
+      air.textContent = s.on_air ? "On air" : "Off air"
+      air.className = s.on_air ? "on" : ""
+      verse.textContent = s.live_verse || "Nothing yet"
+      msg.textContent = ""
+    } catch {
+      if (read < applied) return
+      applied = read
+      air.textContent = "Not connected"
+      air.className = ""
+      msg.textContent = "Hark is not answering. Check that remote control is on."
+    }
+  }
+  document.querySelectorAll("button[data-c]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      try {
+        const r = await fetch("/api/v1/control", {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ command: b.dataset.c }),
+        })
+        if (r.status === 401) return locked()
+        msg.textContent = r.ok ? "" : "Hark could not do that."
+      } catch {
+        msg.textContent = "Hark is not answering."
       }
-      * {
-        box-sizing: border-box;
-      }
-      body {
-        margin: 0;
-        min-height: 100dvh;
-        background: var(--bg);
-        color: var(--text);
-        font:
-          16px/1.4 system-ui,
-          -apple-system,
-          "Segoe UI",
-          sans-serif;
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-        padding: 16px;
-      }
-      header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-      }
-      h1 {
-        font-size: 20px;
-        margin: 0;
-      }
-      #air {
-        font-size: 14px;
-        color: var(--dim);
-      }
-      #air.on {
-        color: var(--live);
-        font-weight: 600;
-      }
-      #now {
-        background: var(--card);
-        border-radius: 22px;
-        padding: 16px;
-        min-height: 72px;
-      }
-      #now small {
-        display: block;
-        color: var(--dim);
-        font-size: 13px;
-      }
-      .row {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 12px;
-      }
-      button {
-        font: inherit;
-        font-weight: 600;
-        border: 0;
-        border-radius: 22px;
-        padding: 22px 12px;
-        background: var(--card);
-        color: var(--text);
-        touch-action: manipulation;
-      }
-      button.go {
-        background: var(--action);
-        color: #000;
-      }
-      button:active {
-        opacity: 0.7;
-      }
-      button:focus-visible {
-        outline: 2px solid #fff;
-        outline-offset: 2px;
-      }
-      #msg {
-        color: var(--dim);
-        font-size: 13px;
-        min-height: 18px;
-      }
-    </style>
-  </head>
-  <body>
-    <header>
-      <h1>Hark</h1>
-      <span id="air">Connecting</span>
-    </header>
-    <div id="now"><small>On screen</small><span id="verse">Nothing yet</span></div>
-    <div class="row">
-      <button data-c="prev">Previous</button>
-      <button data-c="next" class="go">Next</button>
-    </div>
-    <div class="row">
-      <button data-c="hide">Clear screen</button>
-      <button data-c="show">Show</button>
-    </div>
-    <div id="msg" role="status"></div>
-    <script>
-      const air = document.getElementById("air")
-      const verse = document.getElementById("verse")
-      const msg = document.getElementById("msg")
-      // The link in Hark's QR code carries a key after the #, which the browser
-      // never sends to the server. Hark only takes requests that send it in the
-      // X-Hark-Key header. The page keeps it for this tab and takes it out of the
-      // address, so it is not left in history or in a link shared from here.
-      const linked = new URLSearchParams(location.hash.slice(1)).get("key")
-      if (linked) {
-        try {
-          sessionStorage.setItem("hark-key", linked)
-        } catch {}
-        history.replaceState(null, "", location.pathname)
-      }
-      let key = linked || ""
-      if (!key) {
-        try {
-          key = sessionStorage.getItem("hark-key") || ""
-        } catch {}
-      }
-      const headers = { "X-Hark-Key": key }
-      const rescan = "Scan the code in Hark's Settings again."
-      function locked() {
-        air.textContent = "Not connected"
-        air.className = ""
-        msg.textContent = rescan
-      }
-      // Reads can overlap, and an older one can reply last. A reply older than
-      // the last one shown is dropped, so a stale On air or verse does not come
-      // back. Every other reply is shown, even when a newer read is still out.
-      let asked = 0
-      let applied = 0
-      async function status() {
-        const read = ++asked
-        try {
-          const r = await fetch("/api/v1/status", { headers })
-          if (read < applied) return
-          applied = read
-          if (r.status === 401) return locked()
-          const s = await r.json()
-          if (read < applied) return
-          applied = read
-          air.textContent = s.on_air ? "On air" : "Off air"
-          air.className = s.on_air ? "on" : ""
-          verse.textContent = s.live_verse || "Nothing yet"
-          msg.textContent = ""
-        } catch {
-          if (read < applied) return
-          applied = read
-          air.textContent = "Not connected"
-          air.className = ""
-          msg.textContent = "Hark is not answering. Check that remote control is on."
-        }
-      }
-      document.querySelectorAll("button[data-c]").forEach((b) =>
-        b.addEventListener("click", async () => {
-          try {
-            const r = await fetch("/api/v1/control", {
-              method: "POST",
-              headers: { ...headers, "Content-Type": "application/json" },
-              body: JSON.stringify({ command: b.dataset.c }),
-            })
-            if (r.status === 401) return locked()
-            msg.textContent = r.ok ? "" : "Hark could not do that."
-          } catch {
-            msg.textContent = "Hark is not answering."
-          }
-          status()
-        }),
-      )
       status()
-      setInterval(status, 2000)
-    </script>
-  </body>
+    }),
+  )
+  status()
+  setInterval(status, 2000)
+</script>
+</body>
 </html>

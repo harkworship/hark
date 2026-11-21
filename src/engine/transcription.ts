@@ -140,6 +140,9 @@ function answerWaiting(error: string | null): void {
 
 const PROVIDER_CLOSED = "The speech provider closed the connection."
 const MIC_FAILED = "Hark can't open the microphone. Check that it's plugged in, or choose another."
+const STOPPED = "Listening was stopped."
+const STOP_UNCONFIRMED = "Hark couldn't stop listening before. Try stopping again, then try again."
+const STARTING = "Hark is already starting. Try again in a moment."
 
 /**
  * The session is listening: the speech service connected, the mic sent audio,
@@ -347,7 +350,7 @@ async function halt({ all = false, byHand: hand = false }: { all?: boolean; byHa
   if (!transcription.testOnly() && !unconfirmed()) byHand = hand
   // A start still on its way to the backend is refused when it gets there.
   // Whoever waits on this session being ready hears it was stopped.
-  answerWaiting("Listening was stopped.")
+  answerWaiting(STOPPED)
   ownedFor = null
   const stopping = session++
   const unscoped = all || unscopedOwed
@@ -412,19 +415,18 @@ async function begin(kind: "service" | "test" | "resume", ownErrors = false): Pr
   if (unconfirmed()) {
     if (test) closeMicTest()
     stopFailed()
-    if (ownErrors)
-      refusal = "Hark couldn't stop listening before. Try stopping again, then try again."
+    if (ownErrors) refusal = STOP_UNCONFIRMED
     return "held"
   }
   if (transcription.listening()) {
     // A second click while one start is in flight would race it.
     if (test || !transcription.testOnly()) {
-      if (ownErrors) refusal = "Hark is already starting. Try again in a moment."
+      if (ownErrors) refusal = STARTING
       return "held"
     }
     await transcription.stop()
     if (transcription.listening()) {
-      if (ownErrors) refusal = "Hark is already starting. Try again in a moment."
+      if (ownErrors) refusal = STARTING
       return "held"
     }
   }
@@ -453,8 +455,9 @@ async function begin(kind: "service" | "test" | "resume", ownErrors = false): Pr
       transcript.setConnectionStatus("disconnected")
       if (test) closeMicTest()
     }
-    if (ownErrors)
-      refusal = "Hark couldn't stop listening before. Try stopping again, then try again."
+    // A second service start is held while this one waits, so only a stop
+    // can have ended it.
+    if (ownErrors) refusal = id === session ? STOP_UNCONFIRMED : STOPPED
     return "held"
   }
 

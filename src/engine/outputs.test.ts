@@ -424,6 +424,35 @@ describe("pressing Show again while a show is out", () => {
     expect(useOutputStore.getState().stageOpen).toBe(false)
   })
 
+  it("asks the backend where a screen is when an older show's reply lands after a newer one", async () => {
+    const stop = startOutputEvents()
+    replies.get("stage_display_is_open")!(false)
+    await flush()
+
+    const toProjector = outputs.show("stage", projector)
+    const older = replies.get("show_stage_display")!
+    const toLaptop = outputs.show("stage", laptop)
+    replies.get("show_stage_display")!({ display: laptop, chosen: true })
+    await toLaptop
+    older({ display: projector, chosen: true })
+    await toProjector
+    expect(useOutputStore.getState().shownOn.stage).toEqual(laptop)
+    // The backend handled the laptop show last.
+    replies.get("stage_display_is_open")!(true)
+    await flush()
+    replies.get("stage_display_shown_on")!({
+      display: laptop,
+      chosen: true,
+      checked: false,
+      on: null,
+    })
+    await flush()
+    stop()
+
+    expect(useOutputStore.getState().stageOpen).toBe(true)
+    expect(useOutputStore.getState().shownOn.stage).toEqual(laptop)
+  })
+
   it("marks a screen open when nothing hid it while Show ran", async () => {
     const stop = startOutputEvents()
     replies.get("stage_display_is_open")!(false)
