@@ -13,6 +13,8 @@ vi.mock("@tauri-apps/plugin-store", () => ({
       save: () => Promise.resolve(void disk.saves++),
     }),
 }))
+const summaryFlush = vi.hoisted(() => vi.fn<() => Promise<boolean>>())
+vi.mock("@/stores/sermon-summary-persist", () => ({ flushSermonSummary: summaryFlush }))
 const saveLatest = vi.hoisted(() => vi.fn<() => Promise<boolean>>())
 vi.mock("@/lib/save-on-close", () => ({ saveLatest }))
 vi.mock("@tauri-apps/api/event", () => ({
@@ -49,6 +51,7 @@ beforeEach(() => {
   disk.data.clear()
   disk.saves = 0
   saveLatest.mockReset().mockResolvedValue(true)
+  summaryFlush.mockReset().mockResolvedValue(true)
   reload.mockClear()
   Object.defineProperty(window, "location", {
     value: { ...window.location, reload },
@@ -104,6 +107,14 @@ describe("the crash card", () => {
     // Focus is on the heading, so a Space or Enter meant for Take does not reload.
     expect(document.activeElement?.id).toBe("crash-title")
     expect(host.textContent).not.toContain("are saved on this computer")
+  })
+
+  it("leaves focus where it is when the card re-renders", async () => {
+    crash()
+    const copyButton = button("Copy details")!
+    copyButton.focus()
+    await act(async () => copyButton.click())
+    expect(document.activeElement).toBe(copyButton)
   })
 
   it("only mentions room screens and listening when they are running", () => {
@@ -214,6 +225,14 @@ describe("Reload Hark", () => {
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
+  it("does not reload on its word when the sermon summary did not write", async () => {
+    summaryFlush.mockResolvedValue(false)
+    crash()
+    await act(async () => button("Reload Hark")!.click())
+    expect(reload).not.toHaveBeenCalled()
+    expect(host.textContent).toContain("could not be saved")
+  })
+
   it("does not wait on a write that hangs", async () => {
     vi.useFakeTimers()
     saveLatest.mockReturnValue(new Promise(() => {}))
@@ -249,6 +268,18 @@ describe("a crash loop", () => {
     const [name] = [...disk.data.keys()].filter((k) => k.startsWith("items-backup-"))
     expect(disk.data.get(name!)).toEqual(items)
     expect(reload).toHaveBeenCalledTimes(1)
+    expect(saveLatest).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not replace the copy of the real schedule with an empty one on a second reset", async () => {
+    noteCrash(Date.now() - 10_000, 1)
+    disk.data.set("items", [])
+    disk.data.set("items-backup-2026-01-01-00-00-00", items)
+    crash()
+    await act(async () => button("Start with an empty schedule")!.click())
+    expect([...disk.data.keys()].filter((k) => k.startsWith("items-backup-"))).toEqual([
+      "items-backup-2026-01-01-00-00-00",
+    ])
   })
 
   it("forgets crashes older than two minutes", () => {

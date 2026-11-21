@@ -4,6 +4,7 @@
  */
 import { openStore } from "@/lib/saved-store"
 import { saveLatest } from "@/lib/save-on-close"
+import { flushSermonSummary } from "@/stores/sermon-summary-persist"
 
 const KEY = "hark-crashes"
 /** Two crashes this close together mean Reload is not fixing it. */
@@ -45,7 +46,13 @@ export async function saveBeforeReload(): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<false>((r) => (timer = setTimeout(() => r(false), SAVE_WAIT_MS)))
   try {
-    return await Promise.race([saveLatest().catch(() => false), late])
+    // The close path lets a failed summary write pass, since it says so in the
+    // island. A reload would drop that notice, so here it counts.
+    const written = Promise.all([saveLatest(), flushSermonSummary()]).then(
+      (all) => all.every(Boolean),
+      () => false,
+    )
+    return await Promise.race([written, late])
   } finally {
     clearTimeout(timer)
   }
@@ -58,9 +65,12 @@ export async function saveBeforeReload(): Promise<boolean> {
 export async function emptyScheduleKeepingCopy(now = new Date()): Promise<string> {
   const file = await openStore("schedule.json")
   const items = await file.get<unknown>("items")
-  const stamp = now.toISOString().slice(0, 16).replace(/[T:]/g, "-")
+  const stamp = now.toISOString().slice(0, 19).replace(/[T:]/g, "-")
   const copy = `items-backup-${stamp}`
-  if (items !== undefined && items !== null) await file.set(copy, items)
+  // An empty schedule has nothing to keep, and a second reset must not
+  // replace the copy of the real one with it.
+  const empty = Array.isArray(items) && items.length === 0
+  if (items !== undefined && items !== null && !empty) await file.set(copy, items)
   await file.set("items", [])
   await file.save()
   return copy

@@ -50,6 +50,11 @@ function lostLine({ name, why }: Pick<LostScreen, "name" | "why">): string {
  * What the control window shows when it hits a render error: a calm card with
  * Reload and the details to send on.
  */
+/** A ref callback that does not change, so a re-render does not pull focus back. */
+function focusOnce(el: HTMLElement | null) {
+  el?.focus()
+}
+
 export function CrashCard({
   error,
   componentStack,
@@ -87,6 +92,9 @@ export function CrashCard({
   const startEmpty = async () => {
     setBusy(true)
     try {
+      // Write first, so the copy has the latest schedule and no waiting save
+      // can land over the empty one.
+      await saveBeforeReload()
       await emptyScheduleKeepingCopy()
       location.reload()
     } catch {
@@ -116,7 +124,7 @@ export function CrashCard({
           <div className="flex flex-col gap-1">
             <h1
               id="crash-title"
-              ref={(el) => el?.focus()}
+              ref={focusOnce}
               tabIndex={-1}
               className="rounded-sm font-display text-3xl leading-tight font-semibold outline-none focus-visible:shadow-focus"
             >
