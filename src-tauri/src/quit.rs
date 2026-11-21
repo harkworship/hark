@@ -11,7 +11,7 @@
 //! not hold them up: with Tauri 2.10 and tao 0.34, the system's `terminate:` goes
 //! straight to `applicationWillTerminate`, which ends the event loop. Tauri
 //! sends `RunEvent::Exit` then, not `ExitRequested`. The page hands each desk
-//! change to the store at once (src/desks/store.ts), and the store plugin
+//! change to the store at once (src/desks/persist.ts), and the store plugin
 //! saves its open stores on `RunEvent::Exit`, so those exits keep the change.
 
 use std::time::Duration;
@@ -23,7 +23,7 @@ use tauri::{AppHandle, Manager, Runtime};
 pub const QUIT_ID: &str = "hark-quit";
 
 /// The page waits up to 2 s for its saves when the window closes
-/// (`CLOSE_WAIT_MS` in src/desks/store.ts). Quit ends the app this long after
+/// (`CLOSE_WAIT_MS` in src/desks/persist.ts). Quit ends the app this long after
 /// asking, so a page that never answers can not keep Hark open.
 pub const QUIT_WAIT: Duration = Duration::from_secs(5);
 
@@ -84,11 +84,11 @@ mod tests {
 
     #[test]
     fn quit_waits_longer_than_the_page_waits_for_its_saves() {
-        let store = include_str!("../../src/desks/store.ts");
+        let store = include_str!("../../src/desks/persist.ts");
         let ms: u64 = store
             .lines()
             .find_map(|l| l.strip_prefix("const CLOSE_WAIT_MS = "))
-            .expect("CLOSE_WAIT_MS in src/desks/store.ts")
+            .expect("CLOSE_WAIT_MS in src/desks/persist.ts")
             .trim()
             .parse()
             .unwrap();
