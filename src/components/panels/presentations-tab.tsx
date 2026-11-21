@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react"
+import { memo, useMemo, useRef, useState } from "react"
 import { EmptyState } from "@/components/ui/empty-state"
 import {
   MonitorPlayIcon,
@@ -70,21 +70,24 @@ export function PresentationsTab() {
     exportDeck,
   } = usePresentations()
   const [dragOver, setDragOver] = useState(false)
-  const [view, setView] = useState<PresView>(() => {
+  const [view, setViewState] = useState<PresView>(() => {
     const saved = localStorage.getItem(VIEW_STORAGE_KEY) as PresView | null
     return saved && VIEWS.some((v) => v.value === saved) ? saved : "medium"
   })
-  const [sort, setSort] = useState<PresSort>(() => {
+  const [sort, setSortState] = useState<PresSort>(() => {
     const saved = localStorage.getItem(SORT_STORAGE_KEY) as PresSort | null
     return saved === "name" || saved === "newest" ? saved : "newest"
   })
 
-  useEffect(() => {
-    localStorage.setItem(VIEW_STORAGE_KEY, view)
-  }, [view])
-  useEffect(() => {
-    localStorage.setItem(SORT_STORAGE_KEY, sort)
-  }, [sort])
+  // The choice is saved where it is made, not in an effect.
+  const setView = (v: PresView) => {
+    setViewState(v)
+    localStorage.setItem(VIEW_STORAGE_KEY, v)
+  }
+  const setSort = (v: PresSort) => {
+    setSortState(v)
+    localStorage.setItem(SORT_STORAGE_KEY, v)
+  }
 
   const shown = useMemo(() => {
     const list = [...items]
@@ -291,7 +294,7 @@ function DeckName({
         e.currentTarget.select()
       }}
       className={cn(
-        "min-w-0 flex-1 rounded border border-primary/60 bg-background px-1 py-0.5 text-xs text-foreground outline-none",
+        "min-w-0 flex-1 rounded border border-primary/60 bg-background px-1 py-0.5 text-xs text-foreground outline-none focus-visible:shadow-focus",
         className,
       )}
     />

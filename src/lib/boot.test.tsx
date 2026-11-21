@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const { order, stopAll, load, saveOnClose, translations, engine, error, render } = vi.hoisted(
   () => {
@@ -95,9 +95,39 @@ describe("boot", () => {
     })
     await boot(root)
 
-    expect(order).toEqual(["stopAll", "render", "engine"])
-    expect(error).toHaveBeenCalledWith("Hark did not finish loading saved data")
-    expect(saveOnClose).not.toHaveBeenCalled()
+    expect(order).toEqual(["stopAll", "load", "render", "engine"])
+    expect(error).not.toHaveBeenCalled()
+    expect(saveOnClose).toHaveBeenCalledTimes(1)
+  })
+
+  describe("when the stop at boot hangs", () => {
+    afterEach(() => vi.useRealTimers())
+
+    it("loads and renders after 5 seconds and says the stop was not confirmed", async () => {
+      vi.useFakeTimers()
+      stopAll.mockImplementationOnce(() => {
+        order.push("stopAll")
+        return new Promise<void>(() => {})
+      })
+      const booted = boot(root)
+      await vi.advanceTimersByTimeAsync(4999)
+      expect(order).toEqual(["stopAll"])
+
+      await vi.advanceTimersByTimeAsync(1)
+      await booted
+
+      expect(order).toEqual(["stopAll", "load", "render", "engine"])
+      expect(error).toHaveBeenCalledTimes(1)
+      expect(error).toHaveBeenCalledWith("Hark could not confirm that listening stopped")
+    })
+
+    it("says nothing when the stop answers in time", async () => {
+      vi.useFakeTimers()
+      await boot(root)
+      await vi.advanceTimersByTimeAsync(10_000)
+
+      expect(error).not.toHaveBeenCalled()
+    })
   })
 
   it("names the parts that did not load, and keeps saving on close for the others", async () => {

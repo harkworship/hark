@@ -5,10 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const result = { slug: "new", name: "New", imported: 10, skipped: 2, errors: [] as string[] }
 
-vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string) =>
-    Promise.resolve(cmd === "import_hark_hymnal" ? result : cmd === "list_hymnals" ? [] : null),
-}))
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
+vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: () => Promise.resolve(() => {}),
   emit: () => Promise.resolve(),
@@ -24,6 +22,10 @@ describe("hymnal import notice", () => {
   let root: Root
 
   beforeEach(async () => {
+    invoke.mockReset()
+    invoke.mockImplementation((cmd: string) =>
+      Promise.resolve(cmd === "import_hark_hymnal" ? result : cmd === "list_hymnals" ? [] : null),
+    )
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     island.reset()
     document.body.innerHTML = ""
@@ -62,5 +64,19 @@ describe("hymnal import notice", () => {
 
     expect(island.get().notice).toMatchObject({ tone: "success" })
     expect(island.get().alarm).toBe("")
+  })
+
+  it("loads the hymnal list once when it opens, and not again when it re-renders", async () => {
+    const lists = () => invoke.mock.calls.filter(([cmd]) => cmd === "list_hymnals").length
+    expect(lists()).toBe(1)
+
+    await act(async () => root.render(<ManageHymnalsDialog open onOpenChange={() => {}} />))
+    await settle()
+    expect(lists()).toBe(1)
+
+    await act(async () => root.render(<ManageHymnalsDialog open={false} onOpenChange={() => {}} />))
+    await act(async () => root.render(<ManageHymnalsDialog open onOpenChange={() => {}} />))
+    await settle()
+    expect(lists()).toBe(2)
   })
 })

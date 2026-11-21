@@ -89,6 +89,19 @@ describe("bible store persistence", () => {
   })
 
   describe("initBiblePersistence", () => {
+    it("tells the operator when saving the translation could not start", async () => {
+      mockLoad.mockRejectedValue(new Error("no store"))
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+      const { initBiblePersistence } = await import("./bible-store")
+      await initBiblePersistence()
+
+      const { island } = await import("@/engine/island")
+      expect(island.get().errors).toEqual([
+        expect.objectContaining({ title: "Hark could not start saving the Bible translation" }),
+      ])
+      errorSpy.mockRestore()
+    })
+
     it("writes to bible.json when activeTranslationId changes", async () => {
       vi.useFakeTimers()
       const { initBiblePersistence, useBibleStore } = await import("./bible-store")
@@ -148,13 +161,16 @@ describe("bible store persistence", () => {
 
     it("handles store load failure gracefully without throwing", async () => {
       mockLoad.mockRejectedValue(new Error("disk error"))
-      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
       const { initBiblePersistence } = await import("./bible-store")
 
       await initBiblePersistence()
 
-      expect(warnSpy).toHaveBeenCalledWith("[bible] Failed to init persistence subscription")
-      warnSpy.mockRestore()
+      expect(errorSpy).toHaveBeenCalledWith(
+        "[bible] Failed to init persistence subscription",
+        expect.any(Error),
+      )
+      errorSpy.mockRestore()
     })
   })
 })

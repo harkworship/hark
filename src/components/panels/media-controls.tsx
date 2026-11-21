@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useRef, useState } from "react"
 import {
   PlayIcon,
   PauseIcon,
@@ -255,50 +255,65 @@ function TrimControls({
   onCommit: (patch: Partial<MediaItem>) => void
 }) {
   const trackRef = useRef<HTMLDivElement>(null)
+  const rangeRef = useRef<HTMLDivElement>(null)
+  const inHandleRef = useRef<HTMLDivElement>(null)
+  const outHandleRef = useRef<HTMLDivElement>(null)
+  const timesRef = useRef<HTMLSpanElement>(null)
+  // The handle being dragged and where it has been dragged to. Lives outside
+  // React state so a drag moves the elements without rendering.
+  const dragRef = useRef<{ which: "in" | "out"; in: number; out: number } | null>(null)
   const [metaDuration, setMetaDuration] = useState(0)
-  const [drag, setDrag] = useState<null | "in" | "out">(null)
-  const [draft, setDraft] = useState<{ in: number; out: number } | null>(null)
 
   const duration = Math.max(metaDuration, liveDuration)
   const baseIn = media.inPoint ?? 0
   const baseOut = media.outPoint ?? duration
-  const inPt = draft ? draft.in : baseIn
-  const outPt = draft ? draft.out : baseOut
   const hasTrim = media.inPoint != null || media.outPoint != null
 
-  useEffect(() => {
-    if (!drag) return
-    const move = (e: PointerEvent) => {
-      const el = trackRef.current
-      if (!el || duration <= 0) return
-      const rect = el.getBoundingClientRect()
-      const t = clamp01((e.clientX - rect.left) / rect.width) * duration
-      setDraft((d) => {
-        const base = d ?? { in: media.inPoint ?? 0, out: media.outPoint ?? duration }
-        return drag === "in"
-          ? { ...base, in: Math.min(t, base.out - 0.1) }
-          : { ...base, out: Math.max(t, base.in + 0.1) }
-      })
+  /** Put the handles, the range and the times at these points. */
+  const paint = (inT: number, outT: number) => {
+    const inF = clamp01(inT / duration)
+    const outF = clamp01(outT / duration)
+    if (rangeRef.current) {
+      rangeRef.current.style.left = `${inF * 100}%`
+      rangeRef.current.style.right = `${(1 - outF) * 100}%`
     }
-    const up = () => {
-      setDrag(null)
-      setDraft((d) => {
-        if (d) {
-          onCommit({
-            inPoint: d.in > 0.05 ? d.in : undefined,
-            outPoint: d.out < duration - 0.05 ? d.out : undefined,
-          })
-        }
-        return null
-      })
+    if (inHandleRef.current) inHandleRef.current.style.left = `${inF * 100}%`
+    if (outHandleRef.current) outHandleRef.current.style.left = `${outF * 100}%`
+    if (timesRef.current) timesRef.current.textContent = `${fmtTime(inT)} – ${fmtTime(outT)}`
+  }
+
+  const startDrag = (which: "in" | "out") => (e: React.PointerEvent<HTMLDivElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId)
+    dragRef.current = { which, in: baseIn, out: baseOut }
+  }
+  const moveDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current
+    const el = trackRef.current
+    if (!d || !el || duration <= 0) return
+    const rect = el.getBoundingClientRect()
+    const t = clamp01((e.clientX - rect.left) / rect.width) * duration
+    if (d.which === "in") d.in = Math.min(t, d.out - 0.1)
+    else d.out = Math.max(t, d.in + 0.1)
+    paint(d.in, d.out)
+  }
+  const endDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current
+    dragRef.current = null
+    if (!d) return
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
     }
-    window.addEventListener("pointermove", move)
-    window.addEventListener("pointerup", up)
-    return () => {
-      window.removeEventListener("pointermove", move)
-      window.removeEventListener("pointerup", up)
-    }
-  }, [drag, duration, media.inPoint, media.outPoint, onCommit])
+    const inPoint = d.in > 0.05 ? d.in : undefined
+    const outPoint = d.out < duration - 0.05 ? d.out : undefined
+    // Leave the elements where the saved trim will put them.
+    paint(inPoint ?? 0, outPoint ?? duration)
+    onCommit({ inPoint, outPoint })
+  }
+  const cancelDrag = () => {
+    if (!dragRef.current) return
+    dragRef.current = null
+    paint(baseIn, baseOut)
+  }
 
   if (duration <= 0) {
     // Mount the hidden video anyway so the duration can load.
@@ -316,8 +331,8 @@ function TrimControls({
     )
   }
 
-  const inFrac = clamp01(inPt / duration)
-  const outFrac = clamp01(outPt / duration)
+  const inFrac = clamp01(baseIn / duration)
+  const outFrac = clamp01(baseOut / duration)
   const playFrac = live && duration > 0 ? clamp01(liveCurrentTime / duration) : null
 
   return (
@@ -336,6 +351,7 @@ function TrimControls({
         <ScissorsIcon className="size-3 shrink-0 text-muted-foreground" />
         <div ref={trackRef} className="relative h-2 flex-1 rounded-full bg-muted">
           <div
+            ref={rangeRef}
             className="absolute inset-y-0 rounded-full bg-primary/30"
             style={{ left: `${inFrac * 100}%`, right: `${(1 - outFrac) * 100}%` }}
           />
@@ -346,22 +362,30 @@ function TrimControls({
             />
           )}
           <div
-            onPointerDown={() => setDrag("in")}
+            ref={inHandleRef}
+            onPointerDown={startDrag("in")}
+            onPointerMove={moveDrag}
+            onPointerUp={endDrag}
+            onPointerCancel={cancelDrag}
             title="Drag to set the start"
-            className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize rounded-full border border-background bg-primary"
+            className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize touch-none rounded-full border border-background bg-primary"
             style={{ left: `${inFrac * 100}%` }}
           />
           <div
-            onPointerDown={() => setDrag("out")}
+            ref={outHandleRef}
+            onPointerDown={startDrag("out")}
+            onPointerMove={moveDrag}
+            onPointerUp={endDrag}
+            onPointerCancel={cancelDrag}
             title="Drag to set the end"
-            className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize rounded-full border border-background bg-primary"
+            className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize touch-none rounded-full border border-background bg-primary"
             style={{ left: `${outFrac * 100}%` }}
           />
         </div>
       </div>
       <div className="flex items-center gap-1.5">
-        <span className="text-[0.625rem] text-muted-foreground tabular-nums">
-          {fmtTime(inPt)} – {fmtTime(outPt)}
+        <span ref={timesRef} className="text-[0.625rem] text-muted-foreground tabular-nums">
+          {`${fmtTime(baseIn)} – ${fmtTime(baseOut)}`}
         </span>
         {live && (
           <>

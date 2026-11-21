@@ -80,3 +80,38 @@ describe("PresentationsTab deck card", () => {
     expect(usePresentationStore.getState().isEditorOpen).toBe(true)
   })
 })
+
+describe("PresentationsTab saved view", () => {
+  beforeEach(() => localStorage.clear())
+
+  it("saves the view when it is picked, not before", async () => {
+    await act(async () => root.render(<PresentationsTab />))
+    expect(localStorage.getItem("hark.presView")).toBeNull()
+
+    const large = host.querySelector<HTMLButtonElement>('button[aria-pressed="false"][title]')!
+    await act(async () => large.click())
+    expect(localStorage.getItem("hark.presView")).toBe(large.title.toLowerCase())
+  })
+
+  it("saves the sort when it is changed", async () => {
+    await act(async () => root.render(<PresentationsTab />))
+    const select = host.querySelector<HTMLSelectElement>('select[title="Sort"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(
+        select,
+        "name",
+      )
+      select.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+    expect(localStorage.getItem("hark.presSort")).toBe("name")
+  })
+})
+
+describe("PresentationsTab rename field", () => {
+  it("shows a focus ring", async () => {
+    await act(async () => root.render(<PresentationsTab />))
+    await act(async () => button("Rename").click())
+    const field = host.querySelector<HTMLInputElement>("input")!
+    expect(field.className).toContain("focus-visible:shadow-focus")
+  })
+})

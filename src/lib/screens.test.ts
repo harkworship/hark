@@ -1,14 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { reportListenFailures } from "@/engine/tauri"
 import { followState, isOwnName } from "./screens"
 
 const order: string[] = []
 let fire: (payload: string) => void = () => {}
+let listenFails = false
 let answer: (value: string | null) => void = () => {}
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: (_event: string, handler: (e: { payload: string }) => void) => {
     order.push("listen")
     fire = (payload) => handler({ payload })
+    if (listenFails) return Promise.reject("no event bus")
     return Promise.resolve(() => order.push("unlisten"))
   },
 }))
@@ -24,9 +27,19 @@ const settle = () => new Promise<void>((r) => setTimeout(r, 0))
 
 beforeEach(() => {
   order.length = 0
+  listenFails = false
 })
 
 describe("followState", () => {
+  it("reports a listener that fails to register", async () => {
+    listenFails = true
+    const failed = vi.fn()
+    reportListenFailures(failed, () => followState<string>("changed", "get", vi.fn()))
+    await settle()
+
+    expect(failed).toHaveBeenCalledWith(new Error("Could not listen for changed: no event bus"))
+  })
+
   it("listens before it fetches and applies the snapshot when nothing changed", async () => {
     const apply = vi.fn()
     followState<string>("changed", "get", apply)

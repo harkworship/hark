@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
+import { listenFailureReporter } from "@/engine/tauri"
 
 /** The two fullscreen windows: the audience output and the stage display. */
 export type Screen = "live" | "stage"
@@ -144,9 +145,13 @@ export function followState<T>(
 ): () => void {
   let heard = false
   let disposed = false
+  const failed = listenFailureReporter(event)
   const unlisten = listen<T>(event, (e) => {
     heard = true
     apply(e.payload ?? null, true)
+  })
+  unlisten.catch((e: unknown) => {
+    if (!disposed) failed(e)
   })
   unlisten
     .then(() => invoke<T | null>(command))
