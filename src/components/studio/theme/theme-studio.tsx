@@ -25,6 +25,7 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useBroadcastStore, useSongStore } from "@/stores"
+import { isEditingOnScreen } from "@/stores/broadcast-store"
 import { songOf } from "@/search/data"
 import { isChorusSlide, slideDeps } from "@/lib/song-style"
 import { songSlideRules } from "@/lib/song-slides"
@@ -841,6 +842,7 @@ export function ThemeStudio({
   const saving = useThemeUi((s) => s.saving)
   // A boolean, so a slider drag doesn't re-render the whole studio.
   const dirty = useBroadcastStore((s) => !!s.draftTheme && s.draftTheme !== saved)
+  const onScreen = useBroadcastStore(isEditingOnScreen)
   const isDefault = useBroadcastStore(
     (s) => !!s.draftTheme && s.draftTheme.id === (song ? s.songThemeId : s.scriptureThemeId),
   )
@@ -926,6 +928,7 @@ export function ThemeStudio({
             doneLabel={song && used ? "Save for all hymns" : "Save theme"}
             doneDisabledReason={doneWhy}
             warning={warning}
+            onScreen={onScreen ? "On screen now: edits show live" : null}
           >
             <KindSwitch
               kind={kind}

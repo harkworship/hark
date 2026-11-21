@@ -880,6 +880,25 @@ describe("Theme Studio", () => {
     })
   })
 
+  it("says edits show live while the theme on air is the one being edited", () => {
+    const marker = () => document.querySelector('[data-testid="on-screen-now"]')
+    // Nothing is on the output, so the edits reach no one.
+    expect(marker()).toBeNull()
+    const kind = bs().programKind ?? "scripture"
+    act(() =>
+      useBroadcastStore.setState({
+        programKind: kind,
+        programCountdown: { label: "x", endsAt: Date.now() + 1000 } as never,
+      }),
+    )
+    expect(marker()?.textContent).toContain("On screen now: edits show live")
+    // Another theme is the default for what is on air, so this one is not on screen.
+    act(() => useBroadcastStore.setState({ scriptureThemeId: "other", songThemeId: "other" }))
+    expect(marker()).toBeNull()
+    act(() => useBroadcastStore.setState({ programCountdown: null }))
+    expect(marker()).toBeNull()
+  })
+
   it("lists the church's own themes under Your themes", () => {
     act(() =>
       useBroadcastStore.setState({

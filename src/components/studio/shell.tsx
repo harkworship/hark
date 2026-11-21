@@ -87,6 +87,7 @@ export function StudioTopBar({
   doneDisabledReason,
   doneLabel = "Done",
   warning,
+  onScreen,
   children,
 }: {
   name: string
@@ -110,6 +111,8 @@ export function StudioTopBar({
   doneLabel?: string
   /** An amber note beside the save state, such as "1 hard-to-read verse". */
   warning?: string | null
+  /** Set while edits show on the room screen as they are made. */
+  onScreen?: string | null
   /** Extra controls in the middle group, after Undo and Redo. */
   children?: ReactNode
 }) {
@@ -175,6 +178,15 @@ export function StudioTopBar({
         {children}
       </div>
       <div className="flex items-center justify-end gap-3">
+        {onScreen && (
+          <span
+            data-testid="on-screen-now"
+            className="flex h-7 items-center gap-1.5 rounded-full bg-live px-3 text-[13px] font-semibold whitespace-nowrap text-on-live"
+          >
+            <span aria-hidden className="size-2 shrink-0 rounded-full bg-on-live" />
+            {onScreen}
+          </span>
+        )}
         {warning && (
           <span className="flex items-center gap-1.5 text-[13px] text-on-canvas">
             <span aria-hidden className="size-2 rounded-full bg-warning" />
