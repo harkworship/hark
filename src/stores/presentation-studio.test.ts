@@ -357,3 +357,64 @@ describe("studio helpers", () => {
     }
   })
 })
+
+describe("deck-scoped state", () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+
+  it("a deck opened after a theme was applied does not count that theme as applied", async () => {
+    const { usePresentationStore: store } = await import("./presentation-store")
+    store.getState().openNew()
+    store.getState().saveMasterAsTheme("Easter")
+    const id = store.getState().activeThemeId
+    expect(id).toBeTruthy()
+    store.getState().closeEditor()
+    store.getState().openNew()
+    expect(store.getState().activeThemeId).toBeNull()
+    store.getState().applyTheme(id!)
+    expect(store.getState().activeThemeId).toBe(id)
+    const deckId = store.getState().items[0]?.id
+    store.getState().closeEditor()
+    if (deckId) {
+      store.getState().openEditor(deckId)
+      expect(store.getState().activeThemeId).toBeNull()
+    }
+  })
+
+  it("undo and redo keep the current deck title", async () => {
+    const { usePresentationStore: store } = await import("./presentation-store")
+    const s = store.getState()
+    s.openNew()
+    s.setTitle("First")
+    store.getState().addText()
+    store.getState().setTitle("Second")
+    store.getState().undo()
+    expect(store.getState().draft!.title).toBe("Second")
+    expect(store.getState().draft!.slides[0].elements).toHaveLength(0)
+    store.getState().redo()
+    expect(store.getState().draft!.title).toBe("Second")
+    expect(store.getState().draft!.slides[0].elements).toHaveLength(1)
+  })
+
+  it("a master background change moves the slides that still match it", async () => {
+    const { usePresentationStore: store } = await import("./presentation-store")
+    store.getState().openNew()
+    store.getState().insertSlide(null)
+    const own = { type: "solid" as const, color: "#00ff00", gradient: null, image: null }
+    const [a, b] = store.getState().draft!.slides
+    store.getState().setActiveSlide(b.id)
+    store.getState().setSlideBackground(own)
+    store.getState().setMasterMode(true)
+    const next = { ...own, color: "#123456" }
+    store.getState().setSlideBackground(next)
+    const d = store.getState().draft!
+    expect(d.master.background.color).toBe("#123456")
+    expect(d.slides.find((x) => x.id === a.id)!.background.color).toBe("#123456")
+    expect(d.slides.find((x) => x.id === b.id)!.background.color).toBe("#00ff00")
+    store.getState().undo()
+    const u = store.getState().draft!
+    expect(u.master.background.color).toBe("#000000")
+    expect(u.slides.find((x) => x.id === a.id)!.background.color).toBe("#000000")
+  })
+})

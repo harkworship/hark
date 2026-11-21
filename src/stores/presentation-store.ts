@@ -189,6 +189,16 @@ function makeVideo(elements: SlideElement[], src: string, path?: string): VideoE
 
 const HISTORY_LIMIT = 50
 
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false
+  const ak = Object.keys(a)
+  if (ak.length !== Object.keys(b).length) return false
+  return ak.every((k) =>
+    sameValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]),
+  )
+}
+
 /** The slide that was open when each history entry was taken. */
 const activeAt = new WeakMap<Presentation, string | null>()
 
@@ -593,6 +603,10 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     set({
       isEditorOpen: true,
       themeEditingId: null,
+      // A deck does not record its theme, so none counts as applied until one
+      // is applied or saved in this deck. Otherwise "Update theme" would
+      // overwrite a theme this deck never used.
+      activeThemeId: null,
       editingId: p.id,
       draft: p,
       activeSlideId: p.slides[0]?.id ?? null,
@@ -609,6 +623,7 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     set({
       isEditorOpen: true,
       themeEditingId: null,
+      activeThemeId: null,
       editingId: id,
       draft,
       activeSlideId: draft.slides[0]?.id ?? null,
@@ -907,7 +922,8 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     const prev = past[past.length - 1]
     activeAt.set(draft, activeSlideId)
     set({
-      draft: prev,
+      // The title has no history, so undo keeps the current one.
+      draft: { ...prev, title: draft.title },
       past: past.slice(0, -1),
       future: [draft, ...future].slice(0, HISTORY_LIMIT),
       activeSlideId: restoredActive(draft, prev, activeSlideId),
@@ -920,7 +936,7 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     const next = future[0]
     activeAt.set(draft, activeSlideId)
     set({
-      draft: next,
+      draft: { ...next, title: draft.title },
       future: future.slice(1),
       past: [...past, draft].slice(-HISTORY_LIMIT),
       activeSlideId: restoredActive(draft, next, activeSlideId),
@@ -1078,7 +1094,17 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     if (!draft) return
     if (history) get().snapshot()
     if (masterMode) {
-      set({ draft: { ...draft, master: { ...draft.master, background: structuredClone(bg) } } })
+      // Slides still on the old master background follow it. Slides with their own keep it.
+      const old = draft.master.background
+      set({
+        draft: {
+          ...draft,
+          master: { ...draft.master, background: structuredClone(bg) },
+          slides: draft.slides.map((x) =>
+            sameValue(x.background, old) ? { ...x, background: structuredClone(bg) } : x,
+          ),
+        },
+      })
       return
     }
     set({
