@@ -16,10 +16,11 @@ import { island } from "./island"
  *   Home / End     first / last slide of the live item
  *   Space, Enter   Take: Preview goes to Program
  *   Shift+Enter    show the verse or song on the island's heard card
- *   B              black the output
+ *   B              blank every screen, or bring them back
  *   ⌥1 to ⌥9       go to a desk
  *   ⌥E             edit the desk, or save the edit
- *   Esc            while editing a desk, drop the changes
+ *   Esc            while editing a desk: put back a dragged piece, else ask
+ *                  before dropping the changes (none made ends the edit)
  *   ?              shortcut sheet
  *   ⌘K / Ctrl+K    find a song, a verse, media or slides, from anywhere
  *
@@ -36,7 +37,7 @@ import { island } from "./island"
  * it or on its backdrop, or to the control focus lands on if the opener has
  * left the page. When a control goes away under the operator, keepFocus moves
  * focus to one that stays, and it keeps the keys if they had them. Held keys
- * don't repeat Take or Black.
+ * don't repeat Take or the blank key.
  */
 /** Open dialogs and popovers. */
 const DIALOGS = '[role="dialog"],[role="alertdialog"]'
