@@ -116,6 +116,12 @@ export function DeskView() {
   )
 }
 
+/**
+ * The piece that last held focus, until focus moved to something else. A piece
+ * that crashes takes its focused control with it, and this says it had focus.
+ */
+let focusedPiece: PieceId | null = null
+
 /** Only a piece whose spot changed renders again. */
 const Piece = memo(
   function Piece({ id, rect }: { id: PieceId; rect: Rect | undefined }) {
@@ -126,6 +132,12 @@ const Piece = memo(
           data-piece={id}
           style={rect && area(rect)}
           className="grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]"
+          onFocus={() => void (focusedPiece = id)}
+          onBlur={(e) => {
+            // A control that leaves the page sends no related target, so the
+            // piece stays marked until a crash or another focus change.
+            if (e.relatedTarget && focusedPiece === id) focusedPiece = null
+          }}
         >
           <ErrorBoundary fallback={(_, __, retry) => <PieceCrash id={id} retry={retry} />}>
             {CONTENT[id]}
@@ -139,13 +151,21 @@ const Piece = memo(
 
 /** One piece failed to render. The rest of the desk and the top bar keep working. */
 function PieceCrash({ id, retry }: { id: PieceId; retry: () => void }) {
+  // If the crash took focus with it, Try again gets it, so focus does not drop
+  // to the page where Space is Take. It keeps Space and Enter, as after Tab.
+  const home = (el: HTMLButtonElement | null) => {
+    if (!el || focusedPiece !== id) return
+    const active = document.activeElement
+    if (active && active !== document.body) return
+    keepFocus(el, true)
+  }
   return (
     <div
       role="alert"
       className="flex min-h-0 flex-col items-start justify-center gap-3 rounded-card border border-card-edge bg-ink p-5"
     >
       <p className="text-sm font-semibold text-warning">{PIECE_NAME[id]} stopped working.</p>
-      <Button variant="secondary" size="sm" onClick={retry}>
+      <Button ref={home} variant="secondary" size="sm" onClick={retry}>
         Try again
       </Button>
     </div>
