@@ -1,5 +1,6 @@
 import { useCallback } from "react"
 import { invoke } from "@tauri-apps/api/core"
+import { notify } from "@/engine/notify"
 import { useSongStore } from "@/stores/song-store"
 import { scheduleActions, songSlides } from "@/stores/schedule-store"
 import type { HymnalInfo, Song, SongSummary } from "@/types"
@@ -9,6 +10,8 @@ const SEARCH_LIMIT = 50
 // "All" mode merges every hymnal, about 900 songs plus imports. Load them all
 // for browsing instead of paginating.
 const BROWSE_LIMIT = 2000
+
+const HYMNALS_FAILED = "hymnals-failed"
 
 /**
  * Load the available hymnals and fix up the current selection. If the
@@ -20,6 +23,7 @@ async function loadHymnals() {
     const hymnals = await invoke<HymnalInfo[]>("list_hymnals")
     const { selectedHymnal, setHymnals, setSelectedHymnal } = useSongStore.getState()
     setHymnals(hymnals)
+    notify.clear(HYMNALS_FAILED)
     if (selectedHymnal !== null) {
       // Hidden language versions fold into their family primary. A slug that
       // vanished falls back to sda, then the first hymnal, then All.
@@ -31,8 +35,16 @@ async function loadHymnals() {
         setSelectedHymnal(fallback)
       }
     }
-  } catch {
+  } catch (e) {
     useSongStore.getState().setHymnals([])
+    notify.error("The hymnals did not load", {
+      detail: String(e),
+      id: HYMNALS_FAILED,
+      action: {
+        label: "Try again",
+        run: () => void loadHymnals().then(() => search("")),
+      },
+    })
   }
 }
 
