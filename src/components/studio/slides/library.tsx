@@ -376,7 +376,7 @@ function ThemesSection() {
           <ThemeTile key={t.id} theme={t} on={t.id === activeThemeId} />
         ))}
       </div>
-      <Helper>A theme sets the master and every slide's background.</Helper>
+      <Helper>A theme sets the master. A slide with its own background keeps it.</Helper>
     </Section>
   )
 }

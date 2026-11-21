@@ -455,3 +455,65 @@ describe("undo history without clones", () => {
     expect(get().draft!.slides[1].transition?.durationMs).toBe(777)
   })
 })
+
+describe("applying a deck theme", () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+
+  it("keeps the background of a slide that has its own", async () => {
+    const { usePresentationStore: store } = await import("./presentation-store")
+    const { BUILTIN_PRESENTATION_THEMES } = await import("@/lib/builtin-presentation-themes")
+    const theme = BUILTIN_PRESENTATION_THEMES[1]
+    store.getState().openNew()
+    store.getState().insertSlide(null)
+    const own = { type: "solid" as const, color: "#00ff00", gradient: null, image: null }
+    const [a, b] = store.getState().draft!.slides
+    store.getState().setActiveSlide(b.id)
+    store.getState().setSlideBackground(own)
+    const before = store.getState().draft!.master.background
+    store.getState().applyTheme(theme.id)
+    const d = store.getState().draft!
+    expect(d.slides.find((x) => x.id === b.id)!.background).toEqual(own)
+    // The slide that followed the master follows the theme.
+    expect(before).not.toEqual(theme.master.background)
+    expect(d.slides.find((x) => x.id === a.id)!.background).toEqual(theme.master.background)
+  })
+
+  it("undo and redo bring back the theme that was applied with the master", async () => {
+    const { usePresentationStore: store } = await import("./presentation-store")
+    const { BUILTIN_PRESENTATION_THEMES } = await import("@/lib/builtin-presentation-themes")
+    const [x, y] = BUILTIN_PRESENTATION_THEMES
+    store.getState().openNew()
+    store.getState().applyTheme(x.id)
+    store.getState().applyTheme(y.id)
+    expect(store.getState().activeThemeId).toBe(y.id)
+    store.getState().undo()
+    expect(store.getState().activeThemeId).toBe(x.id)
+    store.getState().undo()
+    expect(store.getState().activeThemeId).toBeNull()
+    store.getState().redo()
+    expect(store.getState().activeThemeId).toBe(x.id)
+    store.getState().redo()
+    expect(store.getState().activeThemeId).toBe(y.id)
+  })
+
+  it("Update theme after an undo does not touch the theme that was applied", async () => {
+    const { usePresentationStore: store } = await import("./presentation-store")
+    const get = () => store.getState()
+    get().openNew()
+    get().saveMasterAsTheme("A")
+    const a = get().activeThemeId!
+    get().setMasterMode(true)
+    get().setSlideBackground({ type: "solid", color: "#123456", gradient: null, image: null })
+    get().saveMasterAsTheme("B")
+    const b = get().activeThemeId!
+    const aMaster = structuredClone(get().themes.find((t) => t.id === a)!.master)
+    get().applyTheme(a)
+    get().undo()
+    // The master is B's again, so the applied theme is B and Update theme writes to B.
+    expect(get().activeThemeId).toBe(b)
+    get().overwriteTheme(get().activeThemeId!)
+    expect(get().themes.find((t) => t.id === a)!.master).toEqual(aMaster)
+  })
+})
