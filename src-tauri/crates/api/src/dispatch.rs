@@ -4,7 +4,7 @@ use crate::error::CommandError;
 /// How commands reach the application.
 ///
 /// Frontend-bound commands go through `emit_event`, which emits a Tauri event.
-/// These are queue navigation, theme, opacity and on-air. Backend-bound
+/// These are queue navigation, theme and on-air. Backend-bound
 /// commands go through `invoke_backend`. These show or hide the broadcast
 /// windows and set the confidence threshold.
 ///
@@ -17,7 +17,7 @@ pub trait CommandSink: Send + Sync {
 
 /// Routes each `RemoteCommand` variant to a sink method.
 ///
-/// `Next`, `Prev`, `Theme`, `Opacity` and `OnAir` go to `emit_event`.
+/// `Next`, `Prev`, `Theme` and `OnAir` go to `emit_event`.
 /// `Show`, `Hide` and `Confidence` go to `invoke_backend`.
 pub struct CommandDispatcher;
 
@@ -46,10 +46,6 @@ impl CommandDispatcher {
             RemoteCommand::Theme(name) => {
                 let payload = serde_json::json!({ "name": name }).to_string();
                 sink.emit_event("remote:theme", &payload)
-            }
-            RemoteCommand::Opacity(val) => {
-                let payload = serde_json::json!({ "value": unit(*val)? }).to_string();
-                sink.emit_event("remote:opacity", &payload)
             }
             RemoteCommand::OnAir(active) => {
                 let payload = serde_json::json!({ "active": active }).to_string();
@@ -164,17 +160,6 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_opacity_emits_event_with_value() {
-        let sink = MockSink::new();
-        CommandDispatcher::dispatch(&RemoteCommand::Opacity(0.75), &sink).unwrap();
-        assert_eq!(sink.event_count(), 1);
-        assert_eq!(sink.backend_count(), 0);
-        let (event, payload) = sink.last_event();
-        assert_eq!(event, "remote:opacity");
-        assert!(payload.contains("0.75"));
-    }
-
-    #[test]
     fn dispatch_on_air_emits_event_with_active() {
         let sink = MockSink::new();
         CommandDispatcher::dispatch(&RemoteCommand::OnAir(true), &sink).unwrap();
@@ -229,9 +214,6 @@ mod tests {
     fn dispatch_rejects_a_non_finite_value() {
         let sink = MockSink::new();
         assert!(CommandDispatcher::dispatch(&RemoteCommand::Confidence(f32::NAN), &sink).is_err());
-        assert!(
-            CommandDispatcher::dispatch(&RemoteCommand::Opacity(f32::INFINITY), &sink).is_err()
-        );
         assert_eq!(sink.backend_count() + sink.event_count(), 0);
     }
 
@@ -243,7 +225,6 @@ mod tests {
             RemoteCommand::Next,
             RemoteCommand::Prev,
             RemoteCommand::Theme("test".into()),
-            RemoteCommand::Opacity(0.5),
             RemoteCommand::OnAir(false),
         ];
 
