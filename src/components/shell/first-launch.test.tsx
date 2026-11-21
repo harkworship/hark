@@ -272,6 +272,27 @@ describe("first launch setup", () => {
     expect(setupStatus()?.textContent).toContain("The speech service didn't connect.")
   })
 
+  it("does not stop a session the operator started, when its own session ended as theirs began", async () => {
+    starts.next = () => Promise.resolve(null)
+    act(() => button("Choose microphone")!.click())
+    act(() => button("Use this mic")!.click())
+    act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
+    await startListening()
+    expect(button("Starting…")).toBeDefined()
+
+    // The stop tells setup its session ended. Before setup looks again, the
+    // operator's own start from the island is already the running session.
+    await act(async () => {
+      void transcription.stop()
+      void transcription.start()
+      useTranscriptStore.setState({ isTranscribing: true })
+    })
+    invoke.mockClear()
+    await act(async () => Promise.resolve())
+    expect(stopped()).toBe(false)
+    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+  })
+
   it("stays with the reason when Hark can't start listening", async () => {
     starts.next = () =>
       Promise.reject(new Error("Whisper model not found. Run: bun run download:whisper"))

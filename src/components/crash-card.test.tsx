@@ -271,6 +271,32 @@ describe("a crash loop", () => {
     expect(saveLatest).toHaveBeenCalledTimes(1)
   })
 
+  it("leaves the schedule alone and says so when the save before it failed", async () => {
+    noteCrash(Date.now() - 10_000, 1)
+    disk.data.set("items", items)
+    saveLatest.mockResolvedValue(false)
+    crash()
+    await act(async () => button("Start with an empty schedule")!.click())
+    expect(disk.data.get("items")).toEqual(items)
+    expect(reload).not.toHaveBeenCalled()
+    expect(host.textContent).toContain("schedule was left as it is")
+    expect(button("Start with an empty schedule")!.disabled).toBe(false)
+  })
+
+  it("leaves the schedule alone when the save before it hangs", async () => {
+    noteCrash(Date.now() - 10_000, 1)
+    disk.data.set("items", items)
+    vi.useFakeTimers()
+    saveLatest.mockReturnValue(new Promise(() => {}))
+    crash()
+    await act(async () => button("Start with an empty schedule")!.click())
+    await act(async () => vi.advanceTimersByTimeAsync(SAVE_WAIT_MS))
+    vi.useRealTimers()
+    expect(disk.data.get("items")).toEqual(items)
+    expect(reload).not.toHaveBeenCalled()
+    expect(host.textContent).toContain("schedule was left as it is")
+  })
+
   it("does not replace the copy of the real schedule with an empty one on a second reset", async () => {
     noteCrash(Date.now() - 10_000, 1)
     disk.data.set("items", [])

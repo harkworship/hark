@@ -2,6 +2,7 @@
  * What the crash card does besides Reload: save before it, notice a crash
  * loop, and offer a way out of one.
  */
+import { keepSermonForReload } from "@/engine/sermon"
 import { openStore } from "@/lib/saved-store"
 import { saveLatest } from "@/lib/save-on-close"
 import { flushSermonSummary } from "@/stores/sermon-summary-persist"
@@ -46,6 +47,8 @@ export async function saveBeforeReload(): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<false>((r) => (timer = setTimeout(() => r(false), SAVE_WAIT_MS)))
   try {
+    // A reload counts as a short stop of the sermon, so it can carry on.
+    keepSermonForReload()
     // The close path lets a failed summary write pass, since it says so in the
     // island. A reload would drop that notice, so here it counts.
     const written = Promise.all([saveLatest(), flushSermonSummary()]).then(

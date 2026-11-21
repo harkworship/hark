@@ -37,22 +37,23 @@ function clip(text: string, max: number): string {
  * slide at the largest smaller size that fits, down to the minimum, and is cut
  * at a word break with an ellipsis if it still does not.
  */
-export function fitPoint(text: string): Part[] {
-  const limit = charsThatFit(BASE_FONT)
+export function fitPoint(text: string, base: number = BASE_FONT): Part[] {
+  const limit = charsThatFit(base)
+  const minSize = Math.min(MIN_FONT, base)
   const body = text.trim()
-  if (body.length <= limit) return [{ text, fontSize: BASE_FONT }]
+  if (body.length <= limit) return [{ text, fontSize: base }]
   const sentences = body.match(/[^.!?]+(?:[.!?]+["')\]]*)?\s*/g)?.map((x) => x.trim()) ?? [body]
   const parts: Part[] = []
   let run = ""
   const flush = () => {
-    if (run) parts.push({ text: run, fontSize: BASE_FONT })
+    if (run) parts.push({ text: run, fontSize: base })
     run = ""
   }
   for (const sentence of sentences.filter(Boolean)) {
     if (sentence.length > limit) {
       flush()
-      let size = BASE_FONT
-      while (size > MIN_FONT && charsThatFit(size) < sentence.length) size -= 2
+      let size = base
+      while (size > minSize && charsThatFit(size) < sentence.length) size -= 2
       parts.push({ text: clip(sentence, charsThatFit(size)), fontSize: size })
     } else if (run && run.length + 1 + sentence.length > limit) {
       flush()
@@ -86,11 +87,13 @@ export function summaryToPresentation(
 ): Presentation {
   // Never return an empty deck. An empty summary still presents one blank slide.
   const bodies = paragraphs.length > 0 ? paragraphs : [""]
+  // Split and size from the theme's own size, so the text fits the box it is drawn at.
+  const themeFontSize = master.textDefaults.fontSize ?? BASE_FONT
 
   // A long point runs over several slides. The first keeps the point's id, so
   // presenting again still finds it. The rest are numbered after it.
   const slides: Slide[] = bodies.flatMap((paragraph, i) =>
-    fitPoint(paragraph).map((part, n) => {
+    fitPoint(paragraph, themeFontSize).map((part, n) => {
       const id = `${presentationId}-${ids[i] ?? "blank"}${n === 0 ? "" : `-part${n + 1}`}`
       return {
         id,
@@ -135,7 +138,6 @@ function summarySlideText(
     opacity: 1,
     zIndex: 1,
     fontFamily: "Inter, sans-serif",
-    fontSize: 52,
     fontWeight: 400,
     color: "#ffffff",
     italic: false,
@@ -149,8 +151,8 @@ function summarySlideText(
     outline: null,
     // Theme defaults win over the prose base (typography/color)…
     ...textDefaults,
-    // …a long sentence may need a smaller size than either…
-    ...(fontSize < BASE_FONT ? { fontSize } : {}),
+    // …and the size the slide was split for wins over the theme's.
+    fontSize,
     // …but the paragraph text always wins over any default `text`.
     text: paragraph,
   }

@@ -68,7 +68,7 @@ export function CrashCard({
   const [looping] = useState(() => noteCrash() >= 2)
   const [busy, setBusy] = useState(false)
   const [lost, setLost] = useState(false)
-  const [resetFailed, setResetFailed] = useState(false)
+  const [resetFailed, setResetFailed] = useState<"save" | "empty" | null>(null)
   const details = crashDetails(error, componentStack)
 
   const copy = () => {
@@ -94,12 +94,18 @@ export function CrashCard({
     try {
       // Write first, so the copy has the latest schedule and no waiting save
       // can land over the empty one.
-      await saveBeforeReload()
+      // If the write failed or ran out of time, it could still land after the
+      // empty schedule, so the schedule is left as it is.
+      if (!(await saveBeforeReload())) {
+        setBusy(false)
+        setResetFailed("save")
+        return
+      }
       await emptyScheduleKeepingCopy()
       location.reload()
     } catch {
       setBusy(false)
-      setResetFailed(true)
+      setResetFailed("empty")
     }
   }
 
@@ -108,8 +114,8 @@ export function CrashCard({
       data-slot="crash"
       className="fixed inset-0 z-[99999] flex items-center justify-center overflow-y-auto bg-canvas p-6 text-text"
     >
-      {/* Modal, so Space, Enter and B press Reload here and never reach the
-          operator keys behind it. */}
+      {/* Modal, so the operator keys behind it (Take, B) never run here. Space
+          and Enter press whichever button has focus, as on any page. */}
       <section
         role="alertdialog"
         aria-modal="true"
@@ -181,9 +187,11 @@ export function CrashCard({
 
         {looping && (
           <p role="status" className="text-[13px] text-text-2">
-            {resetFailed
-              ? "Hark could not empty the schedule. Reload again, or send the details."
-              : "Hark has crashed twice in a row. Starting with an empty schedule first keeps a copy of the old one in schedule.json, under a name that starts with items-backup and ends with the date and time."}
+            {resetFailed === "save"
+              ? "Hark could not save your latest changes first, so the schedule was left as it is. Try again, or reload."
+              : resetFailed === "empty"
+                ? "Hark could not empty the schedule. Reload again, or send the details."
+                : "Hark has crashed twice in a row. Starting with an empty schedule first keeps a copy of the old one in schedule.json, under a name that starts with items-backup and ends with the date and time."}
           </p>
         )}
 

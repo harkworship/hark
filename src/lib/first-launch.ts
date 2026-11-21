@@ -85,7 +85,7 @@ function startError(error: string | null): string {
  * doesn't get ready in time is stopped, so the mic isn't left on behind the
  * card.
  */
-async function readyInTime(whisper: boolean): Promise<string | null> {
+async function readyInTime(whisper: boolean, origin: number): Promise<string | null> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const wait = whisper ? WHISPER_WAIT_MS : CONNECT_WAIT_MS
   const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), wait)))
@@ -100,7 +100,11 @@ async function readyInTime(whisper: boolean): Promise<string | null> {
         : whisper
           ? NO_MODEL
           : NO_ANSWER
-  if (useTranscriptStore.getState().isTranscribing) await transcription.stop()
+  // Only the session Setup started. One the operator started since, from the
+  // island say, is theirs.
+  if (useTranscriptStore.getState().isTranscribing && transcription.origin() === origin) {
+    await transcription.stop()
+  }
   // The card is hidden, so nobody reads the reason there. The engine says the
   // other failures itself once the card lets go of them (see `hide`).
   if (answer === "late" && useSetup.getState().hidden) {
@@ -156,7 +160,10 @@ export const setup = {
     await transcription.start({ ownErrors: true })
     let error: string | null
     if (useTranscriptStore.getState().isTranscribing) {
-      error = await readyInTime(useSettingsStore.getState().sttProvider === "whisper")
+      error = await readyInTime(
+        useSettingsStore.getState().sttProvider === "whisper",
+        transcription.origin(),
+      )
     } else error = transcription.refusal() ?? "Try again."
     if (error === null) {
       useSettingsStore.getState().setSetupDone(true)

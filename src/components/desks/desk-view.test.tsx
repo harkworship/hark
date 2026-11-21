@@ -33,8 +33,10 @@ vi.mock("@tauri-apps/api/event", () => ({
 // whether a piece keeps what it had while it is off the desk, and each one
 // counts its renders. (desk-search.test.tsx runs the real Search piece.)
 const renders = vi.hoisted(() => new Map<string, number>())
+const boom = vi.hoisted(() => ({ on: false, crash: null as string | null }))
 function Counter({ label }: { label: string }) {
   const [n, setN] = useState(0)
+  if (boom.crash === label) throw new Error(`${label} broke`)
   renders.set(label, (renders.get(label) ?? 0) + 1)
   return (
     <>
@@ -68,7 +70,6 @@ vi.mock("@/components/panels/slide-strip", () => ({ SlideStrip: () => <Plain lab
 vi.mock("@/components/panels/transcript-panel", () => ({
   TranscriptPanel: () => <Counter label="transcript" />,
 }))
-const boom = vi.hoisted(() => ({ on: false }))
 vi.mock("@/components/sermon/summary-piece", () => ({
   SummaryPiece: () => {
     if (boom.on) throw new Error("summary broke")
@@ -153,6 +154,52 @@ describe("a piece that throws while rendering", () => {
     act(() => again.click())
     expect(piece("summary").textContent).toBe("summary")
     log.mockRestore()
+  })
+})
+
+describe("a piece that crashes with focus inside it", () => {
+  it("moves focus to Try again, where Space does not Take", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const stop = startKeymap()
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    try {
+      const button = piece("transcript").querySelector("button")!
+      button.focus()
+      expect(document.activeElement).toBe(button)
+      // The next render of the transcript piece throws, with its button focused.
+      boom.crash = "transcript"
+      act(() => button.click())
+
+      const again = [...piece("transcript").querySelectorAll("button")].find(
+        (b) => b.textContent === "Try again",
+      )!
+      expect(piece("transcript").textContent).toContain("Transcript stopped working.")
+      expect(document.activeElement).toBe(again)
+      key(again, { code: "Space", key: " " })
+      expect(take).not.toHaveBeenCalled()
+      boom.crash = null
+    } finally {
+      boom.crash = null
+      stop()
+      take.mockRestore()
+      log.mockRestore()
+    }
+  })
+
+  it("leaves focus alone when a piece without focus crashes", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const other = piece("heard").querySelector("button")!
+      other.focus()
+      boom.crash = "transcript"
+      const button = piece("transcript").querySelector("button")!
+      act(() => button.click())
+      expect(piece("transcript").textContent).toContain("Transcript stopped working.")
+      expect(document.activeElement).toBe(other)
+    } finally {
+      boom.crash = null
+      log.mockRestore()
+    }
   })
 })
 

@@ -100,6 +100,23 @@ export const sermonTimer = {
   addTime: (ms: number) => set({ ...clock, banked: clock.banked + ms }),
 }
 
+/** How long the count stands and whether the sermon loop holds it, to carry over a reload. */
+export function clockForReload(): { elapsed: number; auto: boolean } {
+  return { elapsed: elapsedMs(clock, now()), auto }
+}
+
+/**
+ * Put back a count after a reload, paused where it stood. When the loop held
+ * it, listening again on the same sermon starts it from there.
+ */
+export function restoreClock(elapsed: number, held: boolean, sermon: number): void {
+  auto = held
+  countedFor = sermon
+  undoable = null
+  endDrop()
+  set(elapsed > 0 ? { startedAt: null, banked: elapsed } : STOPPED)
+}
+
 /**
  * Put focus on the timer's Start or Pause button, if a desk shows the piece.
  * Reset and Undo hide themselves, and this keeps focus off the page.

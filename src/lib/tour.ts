@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import { island, useIsland } from "@/engine/island"
 import { keepFocus } from "@/engine/keymap"
+import { PIECE_NAME } from "@/desks/model"
 import { setup } from "@/lib/first-launch"
 import { MOD } from "@/lib/keys"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
@@ -44,25 +45,25 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: "schedule",
     target: '[data-piece="schedule"]',
-    title: "Schedule",
+    title: PIECE_NAME.schedule,
     body: "Put scripture, songs and slides in the order you will use them.",
   },
   {
     id: "preview",
     target: '[data-piece="preview"]',
-    title: "Preview",
+    title: PIECE_NAME.preview,
     body: "Check what comes next. Only you see it until you show it.",
   },
   {
     id: "program",
     target: '[data-piece="program"]',
-    title: "On screen",
+    title: PIECE_NAME.program,
     body: "This is what the room sees right now.",
   },
   {
     id: "heard",
     target: '[data-piece="heard"]',
-    title: "Verses Hark heard",
+    title: PIECE_NAME.heard,
     body: "Verses Hark hears appear here. Press Present on a verse to put it straight on the room screen.",
   },
   {
@@ -75,13 +76,13 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: "summary",
     target: '[data-piece="summary"]',
-    title: "Sermon summary",
+    title: PIECE_NAME.summary,
     body: "With Sermon on, Hark writes the main points as the preacher speaks. Reword or drop a point, save the summary, or send the points to Preview.",
   },
   {
     id: "timer",
     target: '[data-piece="timer"]',
-    title: "Sermon timer",
+    title: PIECE_NAME.timer,
     body: "It counts up from when Sermon starts listening and turns amber as the target you set comes near.",
   },
   {
