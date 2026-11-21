@@ -150,19 +150,27 @@ pub async fn start_osc(
 }
 
 /// Stop the OSC listener.
+///
+/// Stopping joins the listener thread, which can take up to 100 ms. The handle
+/// is taken out of the lock first and joined on a blocking thread, so neither
+/// the mutex nor the async runtime waits on it. This stays an async command,
+/// since a sync one would run on the main thread.
 #[tauri::command]
 pub async fn stop_osc(state: State<'_, Mutex<OscRuntime>>) -> Result<(), String> {
-    let mut runtime = state.lock().map_err(|e| e.to_string())?;
-
-    match runtime.handle.take() {
-        Some(mut handle) => {
-            handle.stop();
-            runtime.bound_port = None;
-            log::info!("OSC listener stopped");
-            Ok(())
-        }
-        None => Err("OSC listener is not running".into()),
-    }
+    let mut handle = {
+        let mut runtime = state.lock().map_err(|e| e.to_string())?;
+        let handle = runtime
+            .handle
+            .take()
+            .ok_or_else(|| "OSC listener is not running".to_string())?;
+        runtime.bound_port = None;
+        handle
+    };
+    tauri::async_runtime::spawn_blocking(move || handle.stop())
+        .await
+        .map_err(|e| e.to_string())?;
+    log::info!("OSC listener stopped");
+    Ok(())
 }
 
 /// Get the current OSC listener status.
