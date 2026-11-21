@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { DialogNotices, FLOATING_NOTICES } from "@/components/shell/notices"
 import { flushPresentations, usePresentationStore } from "@/stores/presentation-store"
+import { useLiveOnAir, useScheduleStore } from "@/stores/schedule-store"
 import { saveBeforeLeaving } from "@/lib/save-on-close"
 import { HintRow, StudioRail, StudioTopBar, type RailTab } from "../shell"
 import { KEY } from "../keys"
@@ -313,6 +314,16 @@ function statusLine(slides: { hidden?: boolean }[], masterMode: boolean): string
   return parts.join(" · ")
 }
 
+/** True while the deck open in the Studio is the one on air. */
+function useDeckOnAir(): boolean {
+  const onAir = useLiveOnAir()
+  const live = useScheduleStore(
+    (s) => s.liveItem?.kind === "presentation" && s.liveItem.presentationId,
+  )
+  const id = usePresentationStore((s) => s.draft?.id)
+  return onAir && !!id && live === id
+}
+
 /** Full-screen Slides designer. Opens when the presentation store opens an editor. */
 export function SlidesStudio() {
   const isOpen = usePresentationStore((s) => s.isEditorOpen)
@@ -326,6 +337,7 @@ export function SlidesStudio() {
   const drawerOpen = useStudioUi((s) => s.drawerOpen)
   const panel = useStudioUi((s) => s.panel)
   const saveState = useStudioUi((s) => s.saveState)
+  const deckOnAir = useDeckOnAir()
   const cropping = useStudioUi((s) => !!s.crop)
   const previewing = useStudioUi((s) => !!s.templatePreview)
   const [playing, setPlaying] = useState(false)
@@ -378,6 +390,7 @@ export function SlidesStudio() {
             onPreview={() => setPlaying(true)}
             onDone={close}
             doneDisabledReason={doneWhy}
+            deckOnAir={deckOnAir}
           />
           {/* The ref sits on a plain div: Radix rebuilds the Content's ref on each
               render, which would restart the studio and flush every pending save. */}

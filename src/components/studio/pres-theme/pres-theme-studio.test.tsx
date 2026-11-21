@@ -45,6 +45,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ThemeDesigner } from "@/components/broadcast/theme-designer"
 import { useBroadcastStore } from "@/stores"
+import { island } from "@/engine/island"
 import {
   hydratePresentations,
   hydratePresentationThemes,
@@ -439,6 +440,33 @@ describe("Presentation theme Studio", () => {
       expect(userThemes()).toHaveLength(1)
       expect(disk.themeWrites).toBe(1)
       expect(bar().textContent).toContain("All changes saved")
+    })
+
+    it("says in the island, once, that the write failed", async () => {
+      island.reset()
+      disk.fail = true
+      addTextBox()
+      click(doneButton())
+      await written()
+      expect(island.get().errors.map((e) => e.title)).toEqual([
+        "Could not save the presentation themes",
+      ])
+    })
+
+    it("a failed save puts back only its own theme, not a delete made while it was out", async () => {
+      let release!: () => void
+      disk.hold = new Promise<void>((r) => (release = r))
+      const mine: PresentationTheme = { ...BUILTIN, id: "mine", name: "Mine", builtin: false }
+      act(() => usePresentationStore.setState((s) => ({ themes: [...s.themes, mine] })))
+      addTextBox()
+      click(doneButton())
+      await written()
+      act(() => ps().deleteTheme("mine"))
+      disk.fail = true
+      release()
+      await written()
+      expect(presThemeUi.get().saving).toBe("failed")
+      expect(ps().themes.map((t) => t.id)).toEqual(BUILTIN_PRESENTATION_THEMES.map((t) => t.id))
     })
 
     it("Ctrl+S saves the theme", async () => {

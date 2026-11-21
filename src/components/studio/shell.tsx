@@ -88,6 +88,7 @@ export function StudioTopBar({
   doneLabel = "Done",
   warning,
   onScreen,
+  deckOnAir,
   children,
 }: {
   name: string
@@ -113,6 +114,8 @@ export function StudioTopBar({
   warning?: string | null
   /** True while edits show on the room screen as they are made. */
   onScreen?: boolean
+  /** True while the deck being edited is on air. Its edits wait for the next slide. */
+  deckOnAir?: boolean
   /** Extra controls in the middle group, after Undo and Redo. */
   children?: ReactNode
 }) {
@@ -189,6 +192,19 @@ export function StudioTopBar({
             {/* Below 1280px the bar has no room for the rest. The tooltip and
                 screen readers still get it. */}
             <span className="-ml-1.5 max-xl:sr-only">: edits show live</span>
+          </span>
+        )}
+        {deckOnAir && (
+          <span
+            data-testid="deck-on-air"
+            title="On air now: changes show when the slide changes"
+            className="flex h-7 items-center gap-1.5 rounded-full bg-live px-3 text-[13px] font-semibold whitespace-nowrap text-on-live"
+          >
+            <span aria-hidden className="size-2 shrink-0 rounded-full bg-on-live" />
+            On air
+            {/* Below 1280px the bar has no room for the rest. The tooltip and
+                screen readers still get it. */}
+            <span className="-ml-1.5 max-xl:sr-only">: changes show when the slide changes</span>
           </span>
         )}
         {warning && (

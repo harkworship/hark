@@ -52,7 +52,7 @@ import { saveOnClose } from "@/lib/save-on-close"
 import { liveText } from "./actions"
 import { ELEMENTS } from "./templates"
 import { slideLayers } from "@/components/broadcast/slide-layers"
-import { scheduleActions } from "@/stores/schedule-store"
+import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import { SlidesStudio } from "./slides-studio"
@@ -3166,5 +3166,44 @@ describe("SlidesStudio", () => {
     expect(dismiss?.className).not.toContain("hidden")
     act(() => dismiss?.click())
     expect(studio.querySelector('[data-slot="dialog-notices"]')).toBeNull()
+  })
+})
+
+describe("the on air sign", () => {
+  const sign = () => document.querySelector("[data-testid=deck-on-air]")
+  const airFirstSlide = (deck: Presentation) => {
+    act(() => {
+      scheduleActions.cuePresentation(deck, 0)
+      scheduleActions.commitLive()
+    })
+  }
+  afterEach(() => {
+    act(() => {
+      useBroadcastStore.getState().clearProgram()
+      useScheduleStore.setState({
+        liveItem: null,
+        cuedItem: null,
+        liveSlideIndex: 0,
+        liveGap: null,
+      })
+    })
+  })
+
+  it("shows while the deck being edited is on air, and says when changes show", () => {
+    expect(sign()).toBeNull()
+    act(() => ps().saveEditor())
+    airFirstSlide(ps().items.find((p) => p.id === ps().draft!.id)!)
+    expect(sign()?.textContent).toContain("On air")
+    expect(sign()?.textContent).toContain("changes show when the slide changes")
+  })
+
+  it("stays away for another deck on air, and when nothing is on air", () => {
+    act(() => ps().saveEditor())
+    const other: Presentation = { ...ps().draft!, id: "other-deck", title: "Other" }
+    act(() => ps().upsert(other))
+    airFirstSlide(other)
+    expect(sign()).toBeNull()
+    act(() => useBroadcastStore.getState().clearProgram())
+    expect(sign()).toBeNull()
   })
 })

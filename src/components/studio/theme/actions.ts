@@ -616,30 +616,48 @@ async function write(): Promise<boolean> {
   const { themes, scriptureThemeId, songThemeId, editingThemeId, draftTheme: unsaved } = bs()
   bs().saveDraft()
   const saved = draft()
+  // A built-in saves as a copy with a new id, so this is the id that was saved.
+  const assigned = bs().editingThemeId
+  const isCopy = assigned !== editingThemeId
+  const before = themes.find((t) => t.id === assigned)
   themeUi.set({ saving: "saving" })
   try {
     await saveBroadcastThemes()
   } catch (e) {
-    // The store took the save before the disk did. Put the themes and the
-    // defaults back, so Don't save is true and a later save starts from here.
-    useBroadcastStore.setState((s) => ({
-      themes,
-      scriptureThemeId,
-      songThemeId,
-      editingThemeId,
-      draftTheme:
-        s.draftTheme === saved
-          ? unsaved
-          : s.draftTheme && unsaved
-            ? { ...s.draftTheme, id: unsaved.id, builtin: unsaved.builtin }
-            : s.draftTheme,
-    }))
+    // The store took the save before the disk did. Put back only what this
+    // save changed, so a theme deleted or added while the write was out stays
+    // that way. The draft goes back only if this theme is still the one open.
+    useBroadcastStore.setState((s) => {
+      const open = s.editingThemeId === assigned
+      return {
+        themes: before
+          ? s.themes.map((t) => (t.id === assigned ? before : t))
+          : s.themes.filter((t) => t.id !== assigned),
+        scriptureThemeId:
+          isCopy && s.scriptureThemeId === assigned ? scriptureThemeId : s.scriptureThemeId,
+        songThemeId: isCopy && s.songThemeId === assigned ? songThemeId : s.songThemeId,
+        ...(open && {
+          editingThemeId,
+          draftTheme:
+            s.draftTheme === saved
+              ? unsaved
+              : s.draftTheme && unsaved
+                ? { ...s.draftTheme, id: unsaved.id, builtin: unsaved.builtin }
+                : s.draftTheme,
+        }),
+      }
+    })
     themeUi.set({ saving: "failed" })
     notify.error("Theme not saved", {
       id: "theme-save",
       detail: `Hark could not write it to disk. Your changes are still here. ${String(e)}`,
     })
     return false
+  }
+  // A theme opened while the write was out has its own saved state.
+  if (bs().editingThemeId !== assigned) {
+    themeUi.set({ saving: null })
+    return true
   }
   themeUi.set({ saving: null, savedDraft: saved })
   return true

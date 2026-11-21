@@ -110,15 +110,21 @@ async function write(): Promise<boolean> {
   const master = draft?.master ?? null
   ps().saveThemeDesigner()
   const assigned = ps().themeEditingId
+  const before = themes.find((t) => t.id === assigned)
   presThemeUi.set({ saving: "saving" })
   const ok = await flushPresentationThemes()
   if (!ok) {
     // The store took the save before the disk did. Put the themes back, so
     // Don't save is true and a later save starts from here.
+    // Only this save's entry goes back, so a delete or New theme made while the
+    // write was out stays.
     usePresentationStore.setState((s) => ({
-      themes,
+      themes: before
+        ? s.themes.map((t) => (t.id === assigned ? before : t))
+        : s.themes.filter((t) => t.id !== assigned),
       themeEditingId: s.themeEditingId === assigned ? editingBefore : s.themeEditingId,
     }))
+    // flushPresentationThemes has said in the island that the write failed.
     presThemeUi.set({ saving: "failed" })
     return false
   }
