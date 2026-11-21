@@ -28,8 +28,8 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { missingPieces, PIECE_NAME } from "@/desks/model"
 import { changeEdit } from "@/desks/focus"
-import { holdSaid } from "@/desks/said"
 import { desks, useDesks } from "@/desks/store"
+import { useHeldSaid } from "@/desks/use-held-said"
 import { useIsland } from "@/engine/island"
 import { isKeyboardHome } from "@/engine/keymap"
 import { toggleMode, useMode } from "@/lib/mode"
@@ -234,7 +234,7 @@ function AddPiece() {
   // While the menu is open the rest of the window is hidden from screen
   // readers, so "added" would go unheard. The piece goes in on select, and
   // what it says waits until the menu has let go of the window.
-  const said = useRef<(() => void) | null>(null)
+  const { hold, release } = useHeldSaid()
 
   return (
     <DropdownMenu>
@@ -244,23 +244,12 @@ function AddPiece() {
           <Label>Add piece</Label>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        className="w-56 bg-popover"
-        onCloseAutoFocus={() => {
-          const speak = said.current
-          said.current = null
-          speak?.()
-        }}
-      >
+      <DropdownMenuContent align="end" className="w-56 bg-popover" onCloseAutoFocus={release}>
         {ids.length === 0 ? (
           <DropdownMenuItem disabled>Every piece is on this desk</DropdownMenuItem>
         ) : (
           ids.map((id) => (
-            <DropdownMenuItem
-              key={id}
-              onSelect={() => (said.current = holdSaid(() => desks.add(id)))}
-            >
+            <DropdownMenuItem key={id} onSelect={() => hold(() => desks.add(id))}>
               {PIECE_NAME[id]}
             </DropdownMenuItem>
           ))
