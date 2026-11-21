@@ -89,10 +89,10 @@ pub fn coerce_string(arg: &OscType) -> Result<String, CommandError> {
 
 /// Parse an OSC address + arguments into a `RemoteCommand`.
 ///
-/// Handles all 8 Hark OSC addresses:
+/// Handles all 7 Hark OSC addresses:
 /// - `/hark/next`, `/hark/prev`, `/hark/show` and `/hark/hide` take no arguments.
 /// - `/hark/theme` takes a string.
-/// - `/hark/opacity` and `/hark/confidence` take a float, normalized to [0.0, 1.0].
+/// - `/hark/confidence` takes a float, normalized to [0.0, 1.0].
 /// - `/hark/on_air` takes a bool.
 pub fn parse_osc(address: &str, args: &[OscType]) -> Result<RemoteCommand, CommandError> {
     match address {
@@ -106,13 +106,6 @@ pub fn parse_osc(address: &str, args: &[OscType]) -> Result<RemoteCommand, Comma
             })?;
             let name = coerce_string(arg)?;
             Ok(RemoteCommand::Theme(name))
-        }
-        "/hark/opacity" => {
-            let arg = args.first().ok_or_else(|| CommandError::MissingArgument {
-                address: address.into(),
-            })?;
-            let val = coerce_f32_normalized(arg)?;
-            Ok(RemoteCommand::Opacity(val))
         }
         "/hark/confidence" => {
             let arg = args.first().ok_or_else(|| CommandError::MissingArgument {
@@ -289,14 +282,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_osc_opacity() {
-        assert_eq!(
-            parse_osc("/hark/opacity", &[OscType::Float(0.5)]).unwrap(),
-            RemoteCommand::Opacity(0.5)
-        );
-    }
-
-    #[test]
     fn parse_osc_confidence_from_int_percent() {
         let result = parse_osc("/hark/confidence", &[OscType::Int(80)]).unwrap();
         assert_eq!(result, RemoteCommand::Confidence(0.8));
@@ -318,13 +303,11 @@ mod tests {
     }
 
     #[test]
-    fn parse_osc_opacity_missing_arg_errors() {
-        let result = parse_osc("/hark/opacity", &[]);
-        assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("Missing argument"));
+    fn parse_osc_opacity_is_unknown() {
+        assert!(matches!(
+            parse_osc("/hark/opacity", &[OscType::Float(0.5)]),
+            Err(CommandError::UnknownAddress(_))
+        ));
     }
 
     #[test]
@@ -361,15 +344,6 @@ mod tests {
         assert_eq!(
             parse_osc("/hark/on_air", &[OscType::Float(0.0)]).unwrap(),
             RemoteCommand::OnAir(false)
-        );
-    }
-
-    #[test]
-    fn parse_osc_opacity_from_int_percent() {
-        // Companion sends Int 0-100
-        assert_eq!(
-            parse_osc("/hark/opacity", &[OscType::Int(50)]).unwrap(),
-            RemoteCommand::Opacity(0.5)
         );
     }
 

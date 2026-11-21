@@ -70,9 +70,6 @@ let supersededStart: ((test: boolean) => boolean) | null = null
 /** The session the mic test started, which only shows words. */
 let testSession: number | null = null
 
-/** A session that carries on the service after a mic change. */
-let resumedSession: number | null = null
-
 /** The session the service started in, which a mic change carries on. */
 let origin = 0
 
@@ -245,12 +242,6 @@ export const transcription = {
   testOnly: () => testSession === session,
 
   /**
-   * The current session carries on the service from before a mic change, so
-   * it is the same sermon, not a new one.
-   */
-  resumed: () => resumedSession === session,
-
-  /**
    * The session the current one started as. A mic change starts a new
    * session for the same service, which keeps this.
    */
@@ -325,7 +316,7 @@ export const transcription = {
   /** Start listening for Test mic only. See `testOnly`. */
   startTest: (): Promise<StartResult> => begin("test"),
 
-  /** Start listening for the service again on a new mic. See `resumed`. */
+  /** Start listening for the service again on a new mic. It is the same sermon, not a new one. */
   resume: (): Promise<StartResult> => begin("resume"),
 
   /**
@@ -454,7 +445,6 @@ async function begin(kind: "service" | "test" | "resume", ownErrors = false): Pr
   testSession = test ? id : null
   ownedFor = ownErrors ? id : null
   if (test) tests.add(id)
-  resumedSession = kind === "resume" ? id : null
   if (kind !== "resume") origin = id
   pending = id
   metered = id

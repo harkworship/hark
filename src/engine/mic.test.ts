@@ -474,7 +474,6 @@ describe("mic watch", () => {
     expect(mics()).toEqual(["mic-1", "mic-2"])
     expect(sent("start_transcription")[1]?.[1]).toMatchObject({ test: false })
     expect(transcription.testOnly()).toBe(false)
-    expect(transcription.resumed()).toBe(true)
     expect(useMicTest.getState().open).toBe(true)
 
     // Closing Settings ends the test but leaves the service listening.
@@ -967,7 +966,6 @@ describe("mic watch", () => {
 
     // The mic change started listening again on the new mic. Sermon did not start its own.
     expect(mics()).toEqual(["mic-1", "mic-2"])
-    expect(transcription.resumed()).toBe(true)
 
     sermon.toggle()
     await tick()

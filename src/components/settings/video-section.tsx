@@ -1,20 +1,13 @@
 import { useRef, useState } from "react"
 import { CastIcon, TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { applyNdiOutput, readNdiFeed } from "@/lib/ndi-lifecycle"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { useUiStore } from "@/stores/ui-store"
 import type { NdiAlphaMode, NdiFrameRate, NdiResolution } from "@/types/ndi"
 import { cn } from "@/lib/utils"
-import { Card, CardHead, FieldLabel, SectionHead } from "./parts"
+import { Card, CardHead, Choice, Field, SectionHead } from "./parts"
 
 const SIZES: [NdiResolution, string][] = [
   ["r720p", "HD (720p)"],
@@ -39,7 +32,7 @@ export function VideoSection() {
   const feed = useNdiStore((s) => s.audience)
   const setOutput = useNdiStore((s) => s.setOutput)
   // What the backend reported, not the switch: a start can fail.
-  const { on, unknown, error, busy } = useNdiFeeds((s) => s.audience)
+  const { on, unknown, error, failed, busy } = useNdiFeeds((s) => s.audience)
   // Changes reach a feed only when it starts, so they lock while one runs,
   // even one a failed stop left on or one Hark can't tell is off, and while
   // a start or stop is out.
@@ -105,11 +98,11 @@ export function VideoSection() {
           {error ? (
             <p className="flex items-start gap-2 text-[13px] font-medium text-warning">
               <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
-              {feed.enabled
-                ? on
+              {failed === "stop"
+                ? "The feed didn't stop"
+                : on
                   ? "The feed didn't restart"
-                  : "The feed didn't start"
-                : "The feed didn't stop"}
+                  : "The feed didn't start"}
               : {error}
             </p>
           ) : (
@@ -234,43 +227,5 @@ export function VideoSection() {
         </div>
       </Card>
     </>
-  )
-}
-
-function Field({ id, label, children }: { id: string; label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      {children}
-    </div>
-  )
-}
-
-function Choice<T extends string>({
-  id,
-  value,
-  options,
-  disabled,
-  onChange,
-}: {
-  id: string
-  value: T
-  options: [T, string][]
-  disabled: boolean
-  onChange: (value: T) => void
-}) {
-  return (
-    <Select value={value} onValueChange={(v) => onChange(v as T)} disabled={disabled}>
-      <SelectTrigger id={id} className="w-full">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent position="popper">
-        {options.map(([v, label]) => (
-          <SelectItem key={v} value={v}>
-            {label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
   )
 }

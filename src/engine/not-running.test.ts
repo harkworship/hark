@@ -15,7 +15,7 @@ function body(file: string, signature: string): string {
 
 it.each([
   ["remote.rs", "pub async fn stop_http(", NOT_RUNNING.http],
-  ["remote.rs", "pub async fn stop_osc(", NOT_RUNNING.osc],
+  ["remote.rs", "async fn stop_osc_runtime(", NOT_RUNNING.osc],
 ])("matches what %s says from %s when nothing runs", (file, signature, message) => {
   expect(body(file, signature)).toContain(`Err(${JSON.stringify(message)}.into())`)
 })

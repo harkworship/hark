@@ -30,7 +30,15 @@ import {
   sendVerses,
   songIn,
 } from "@/search/actions"
-import { booksOf, chapterOf, songOf } from "@/search/data"
+import {
+  booksOf,
+  chapterFailed,
+  chapterOf,
+  retryBooks,
+  retryChapter,
+  songOf,
+  useBooksFailed,
+} from "@/search/data"
 import { bookLabel, referenceText, versesBetween } from "@/search/reference"
 import { answerKey, buildRows, countLabel, type Row } from "@/search/rows"
 import { search, useSearch, type Scope } from "@/search/store"
@@ -170,6 +178,7 @@ function FinderList({
   // Bible's names, so it has no row until they are in.
   const namesIn = useDeferredValue(translationId)
   const shownBooks = use(booksOf(namesIn))
+  const booksFailed = useBooksFailed(namesIn)
   const named = namesIn === translationId
   const books = named ? shownBooks : NO_BOOKS
   const query = useSearch((s) => s.query)
@@ -231,8 +240,19 @@ function FinderList({
     live: () => boolean,
   ): Promise<Verse[]> {
     const { book, chapter, startVerse = 1, endVerse = startVerse } = r.ref
-    const all = await chapterOf(translationId, book.book_number, chapter)
+    let all = await chapterOf(translationId, book.book_number, chapter)
+    // Enter on a chapter that failed to load asks again now.
+    if (chapterFailed(translationId, book.book_number, chapter)) {
+      all = await retryChapter(translationId, book.book_number, chapter)
+    }
     if (!live()) return []
+    if (chapterFailed(translationId, book.book_number, chapter)) {
+      island.notify({
+        tone: "warn",
+        title: `Hark couldn't read ${translation || "this Bible"}. Try again.`,
+      })
+      return []
+    }
     const picked = versesBetween(all, startVerse, endVerse)
     if (picked.length === 0) {
       island.notify({ tone: "warn", title: `${r.label} isn't in ${translation || "this Bible"}` })
@@ -368,6 +388,7 @@ function FinderList({
             onFocus={(e) => e.currentTarget.select()}
             onChange={(e) => search.setQuery(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault()
                 if (rows.length === 0) return
@@ -421,6 +442,14 @@ function FinderList({
         </EmptyState>
       )}
       <div hidden={nothing} className="min-h-0 flex-1 overflow-y-auto p-2">
+        {booksFailed && (
+          <div className="flex items-center gap-3 px-4 pt-3 pb-2 text-sm text-warning">
+            <span>{`Hark couldn't read the book names for ${translation || "this Bible"}, so a typed reference won't be found. Try again.`}</span>
+            <Button variant="secondary" onClick={() => void retryBooks(namesIn)}>
+              Try again
+            </Button>
+          </div>
+        )}
         {!q && scope === "all" && (
           <p className="px-4 pt-3 pb-2 text-sm text-text-2">
             Type a hymn number or title, a reference like John 3:16, or words from a verse.

@@ -45,8 +45,6 @@ const commands: Record<string, (p: Record<string, unknown>) => void> = {
       useSettingsStore.getState().setConfidenceThreshold(p.value)
     }
   },
-  // The output has no opacity control yet. The command is logged and ignored.
-  opacity: () => {},
 }
 
 function snapshot() {

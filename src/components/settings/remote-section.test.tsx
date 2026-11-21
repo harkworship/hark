@@ -276,3 +276,31 @@ it("ignores a click or key on the pad switch while its stop is unconfirmed, even
     "Hark ignores control pads, but couldn't stop listening for them",
   )
 })
+
+it("says the copy failed when the clipboard refuses, and clears its timer on unmount", async () => {
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "start_http") return Promise.resolve({ port: 8080, generation: 1 })
+    if (cmd === "get_remote_address") {
+      return Promise.resolve({ ip: "192.168.1.20", phoneUrl: "http://x/#key=a", qrSvg: null })
+    }
+    return Promise.resolve()
+  })
+  const writeText = vi.fn(() => Promise.reject(new Error("denied")))
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
+  stopRemote = startRemote()
+  act(() => root.render(<RemoteSection />))
+  act(() => useSettingsStore.getState().setRemoteControl(true))
+  await settle()
+  const copy = () =>
+    [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Copy"))!
+  await act(async () => copy().click())
+  await settle()
+  expect(writeText).toHaveBeenCalledWith("http://x/#key=a")
+  expect(document.body.textContent).toContain("Couldn't copy")
+  expect(document.body.textContent).not.toContain("Copied")
+
+  const clear = vi.spyOn(window, "clearTimeout")
+  act(() => root.unmount())
+  expect(clear).toHaveBeenCalled()
+  root = createRoot(document.body.appendChild(document.createElement("div")))
+})

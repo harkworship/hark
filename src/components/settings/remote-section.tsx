@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useCallback, useRef, useState } from "react"
 import {
   CheckIcon,
   ChevronRightIcon,
@@ -254,19 +254,34 @@ function CopyButton({
   label: string
   variant?: "default" | "outline"
 }) {
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<"yes" | "failed" | null>(null)
+  const timer = useRef<number>(undefined)
+  const show = (result: "yes" | "failed") => {
+    setCopied(result)
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setCopied(null), 1500)
+  }
+  // Stable, so its cleanup runs on unmount only and no timer outlives the button.
+  const clearOnUnmount = useCallback(() => () => window.clearTimeout(timer.current), [])
   return (
     <Button
+      ref={clearOnUnmount}
       variant={variant}
       onClick={() => {
-        void navigator.clipboard.writeText(text).then(() => {
-          setCopied(true)
-          window.setTimeout(() => setCopied(false), 1500)
-        })
+        navigator.clipboard.writeText(text).then(
+          () => show("yes"),
+          () => show("failed"),
+        )
       }}
     >
-      {copied ? <CheckIcon /> : <CopyIcon />}
-      {copied ? "Copied" : label}
+      {copied === "yes" ? (
+        <CheckIcon />
+      ) : copied === "failed" ? (
+        <TriangleAlertIcon />
+      ) : (
+        <CopyIcon />
+      )}
+      {copied === "yes" ? "Copied" : copied === "failed" ? "Couldn't copy" : label}
     </Button>
   )
 }

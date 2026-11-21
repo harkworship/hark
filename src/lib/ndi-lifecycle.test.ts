@@ -80,6 +80,7 @@ describe("applyNdiOutput", () => {
       on: true,
       unknown: false,
       error: "NDI runtime busy",
+      failed: "stop",
       busy: false,
     })
   })
@@ -100,6 +101,7 @@ describe("applyNdiOutput", () => {
       on: true,
       unknown: false,
       error: "lock poisoned",
+      failed: "start",
       busy: false,
     })
   })

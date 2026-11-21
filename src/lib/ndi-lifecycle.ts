@@ -52,12 +52,13 @@ export function applyNdiOutput(id: NdiOutputId): Promise<void> {
   const req = (latest[id] ?? 0) + 1
   latest[id] = req
   pending[id] = (pending[id] ?? 0) + 1
-  useNdiFeeds.setState((s) => ({ [id]: { ...s[id], error: null, busy: true } }))
+  useNdiFeeds.setState((s) => ({ [id]: { ...s[id], error: null, failed: undefined, busy: true } }))
   const run = async () => {
     const outputId = NDI_OUTPUT_IDS[id]
-    const report = ({ on, unknown, error }: Pick<NdiFeed, "on" | "unknown" | "error">) =>
+    const report = ({ on, unknown, error, failed }: Omit<NdiFeed, "busy">) =>
       useNdiFeeds.setState((s) => ({
-        [id]: latest[id] === req ? { ...s[id], on, unknown, error } : { ...s[id], on, unknown },
+        [id]:
+          latest[id] === req ? { ...s[id], on, unknown, error, failed } : { ...s[id], on, unknown },
       }))
     try {
       if (cfg.enabled) {
@@ -71,7 +72,7 @@ export function applyNdiOutput(id: NdiOutputId): Promise<void> {
           },
         })
         confirmed[id] = true
-        report({ on: true, unknown: false, error: null })
+        report({ on: true, unknown: false, error: null, failed: undefined })
       } else {
         await invoke("stop_ndi", { outputId })
         confirmed[id] = false
@@ -88,7 +89,17 @@ export function applyNdiOutput(id: NdiOutputId): Promise<void> {
         (cfg.enabled ? (confirmed[id] === false ? false : undefined) : confirmed[id])
       if (on === undefined) delete confirmed[id]
       else confirmed[id] = on
-      report({ on: on ?? false, unknown: on === undefined, error: String(e) })
+      report({
+        on: on ?? false,
+        unknown: on === undefined,
+        error: String(e),
+        failed: cfg.enabled ? "start" : "stop",
+      })
+      // A start that failed with nothing running leaves the feed off, so the
+      // switch goes off too, unless a later request has taken it over.
+      if (cfg.enabled && on === false && latest[id] === req) {
+        useNdiStore.getState().setOutput(id, { enabled: false })
+      }
     }
     await emit(NDI_CONFIG_EVENT).catch(() => {})
   }

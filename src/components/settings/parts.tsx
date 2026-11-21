@@ -1,4 +1,11 @@
 import type { ComponentProps, ReactNode } from "react"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 
 /** The id of the open section's heading, which names the section for screen readers. */
@@ -91,4 +98,44 @@ export function SwitchRow({
 /** A small field label. */
 export function FieldLabel({ className, ...props }: ComponentProps<"label">) {
   return <label className={cn("text-[13px] font-medium text-text-2", className)} {...props} />
+}
+
+/** A labelled control. */
+export function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      {children}
+    </div>
+  )
+}
+
+/** A select over `[value, label]` pairs. */
+export function Choice<T extends string>({
+  id,
+  value,
+  options,
+  disabled,
+  onChange,
+}: {
+  id: string
+  value: T
+  options: [T, string][]
+  disabled: boolean
+  onChange: (value: T) => void
+}) {
+  return (
+    <Select value={value} onValueChange={(v) => onChange(v as T)} disabled={disabled}>
+      <SelectTrigger id={id} className="w-full">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent position="popper">
+        {options.map(([v, label]) => (
+          <SelectItem key={v} value={v}>
+            {label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
 }

@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { useBibleStore } from "@/stores/bible-store"
 import { searchContextWithFuse } from "@/lib/context-search"
 import type { Book, SemanticSearchResult, SongHit, Verse } from "@/types"
-import { booksOf } from "./data"
+import { booksFailed, booksOf, retryBooks } from "./data"
 import { bookLabel, pickerStep, referenceText, verseTextQuery } from "./reference"
 import { answerKey } from "./rows"
 
@@ -342,17 +342,20 @@ export const search = {
       return
     }
     const mine = views
-    void booksOf(id).then((books) => {
-      // Closed, the finder opened instead, or the finder moved on.
-      if (mine !== views) return
-      const book = books.find((b) => b.book_number === place.book_number)
-      namesIn = id
-      set({
-        open: "picker",
-        reference: book ? referenceText(book, place.chapter, place.verse) : "",
+    // A failed read of the book names is tried once more before the picker opens, so it does not open with no place.
+    void booksOf(id)
+      .then((books) => (booksFailed(id) ? retryBooks(id) : books))
+      .then((books) => {
+        // Closed, the finder opened instead, or the finder moved on.
+        if (mine !== views) return
+        const book = books.find((b) => b.book_number === place.book_number)
+        namesIn = id
+        set({
+          open: "picker",
+          reference: book ? referenceText(book, place.chapter, place.verse) : "",
+        })
+        rename()
       })
-      rename()
-    })
   },
 
   close() {
