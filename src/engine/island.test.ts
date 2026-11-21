@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
 import {
   elapsed,
   HEARD_MS,
@@ -550,7 +551,11 @@ describe("notice announcements", () => {
 
 describe("problem", () => {
   it("opens, hides to the status row and clears", () => {
-    island.setProblem({ title: "Hark can't hear the sermon", detail: "" })
+    island.setProblem({
+      label: "Mic disconnected",
+      title: "Hark can't hear the sermon",
+      detail: "",
+    })
     expect(island.get().problem?.open).toBe(true)
     island.toggleProblem()
     expect(island.get().problem?.open).toBe(false)
@@ -559,7 +564,11 @@ describe("problem", () => {
   })
 
   it("reads a lost mic out on its own line, and again if it is lost again", () => {
-    const lost = { title: "Hark can't hear the sermon", detail: "Check the mic cable." }
+    const lost = {
+      label: "Mic disconnected",
+      title: "Hark can't hear the sermon",
+      detail: "Check the mic cable.",
+    }
     island.setProblem(lost)
     expect(island.get().problemSaid).toBe("Hark can't hear the sermon. Check the mic cable.")
     island.setProblem(null)
@@ -574,7 +583,11 @@ describe("problem", () => {
   })
 
   it("keeps a warning up and its alert when the mic comes back with it", () => {
-    island.setProblem({ title: "Hark can't hear the sermon", detail: "Check the mic cable." })
+    island.setProblem({
+      label: "Mic disconnected",
+      title: "Hark can't hear the sermon",
+      detail: "Check the mic cable.",
+    })
     island.notify({ tone: "warn", title: "Imported 40 hymns. 2 errors" })
     island.fixProblem("Mic is back")
     expect(island.get().problem).toBeNull()
@@ -584,7 +597,11 @@ describe("problem", () => {
   })
 
   it("keeps a lost mic and its fix on their line when other notices land in the same turn", () => {
-    const lost = { title: "Hark can't hear the sermon", detail: "Check the mic cable." }
+    const lost = {
+      label: "Mic disconnected",
+      title: "Hark can't hear the sermon",
+      detail: "Check the mic cable.",
+    }
     island.setProblem(lost)
     island.notify({ tone: "info", title: "Saved" })
     const busy = island.notify({ tone: "busy", title: "Importing" })
@@ -608,7 +625,52 @@ describe("problem", () => {
   })
 })
 
+describe("notice time", () => {
+  it("keeps a notice with ms 0 up until it is cleared", () => {
+    const id = island.notify({ tone: "info", title: "Stays", ms: 0 })
+    vi.advanceTimersByTime(60 * 60_000)
+    expect(island.get().notice?.title).toBe("Stays")
+    island.clearNotice(id)
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("brings a replaced notice with a button back without reading it out again", () => {
+    const run = () => {}
+    island.notify({ tone: "info", title: "Dropped", action: { label: "Undo", run } })
+    island.notify({ tone: "success", title: "Saved" })
+    vi.advanceTimersByTime(0)
+    island.clearNotice(island.get().notice!.id)
+    vi.advanceTimersByTime(0)
+    expect(island.get().notice?.title).toBe("Dropped")
+    expect(island.get().said).toBe("")
+  })
+})
+
 describe("service clock", () => {
+  it("starts again when listening was off for longer than a sermon waits to resume", () => {
+    vi.setSystemTime(1000)
+    island.startService()
+    island.stopService()
+    vi.setSystemTime(1000 + RESUME_WITHIN_MS)
+    island.startService()
+    expect(island.get().serviceStart).toBe(1000)
+    island.stopService()
+    vi.setSystemTime(1000 + 2 * RESUME_WITHIN_MS + 1)
+    island.startService()
+    expect(island.get().serviceStart).toBe(1000 + 2 * RESUME_WITHIN_MS + 1)
+  })
+
+  it("counts the gap from the first stop, and not while it runs", () => {
+    vi.setSystemTime(1000)
+    island.startService()
+    island.stopService()
+    vi.setSystemTime(1000 + RESUME_WITHIN_MS - 1)
+    island.stopService()
+    vi.setSystemTime(1000 + RESUME_WITHIN_MS + 1)
+    island.startService()
+    expect(island.get().serviceStart).toBe(1000 + RESUME_WITHIN_MS + 1)
+  })
+
   it("starts once and reads as minutes, then hours", () => {
     vi.setSystemTime(1000)
     island.startService()

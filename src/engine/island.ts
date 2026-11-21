@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react"
+import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
 
 /**
  * The island at the top of the window: what Hark heard, short notices, the
@@ -63,6 +64,8 @@ export interface Notice {
 export interface Problem {
   title: string
   detail: string
+  /** What the status row says while the problem is hidden, such as "Mic disconnected". */
+  label: string
   action?: { label: string; run: () => void }
   /** False once the operator hides it down to the status row. */
   open: boolean
@@ -174,6 +177,8 @@ const EMPTY: IslandState = {
 
 let state = EMPTY
 const listeners = new Set<() => void>()
+/** When listening last stopped, in ms since the epoch. 0 while it runs. */
+let serviceStoppedAt = 0
 let heardTimer: ReturnType<typeof setTimeout> | undefined
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 let noticeCount = 0
@@ -501,15 +506,17 @@ export const island = {
         return id
       }
       // A notice with a button that a newer one replaces comes back, with the
-      // time it had left, so its Save or Undo is not lost.
-      if (up?.action && timedEnds - Date.now() > 0) {
-        waiting.unshift({ ...up, ms: timedEnds - Date.now() })
+      // time it had left, so its Save or Undo is not lost. It was read out
+      // already, so it comes back quiet.
+      if (up?.action && (timedEnds === 0 || timedEnds - Date.now() > 0)) {
+        waiting.unshift({ ...up, ms: timedEnds === 0 ? 0 : timedEnds - Date.now(), quiet: true })
       }
       clearTimeout(noticeTimer)
       timed = next
       const ms = next.ms ?? NOTICE_MS[next.tone]
-      timedEnds = Date.now() + ms
-      noticeTimer = setTimeout(() => island.clearNotice(id), ms)
+      // Zero keeps it up until it is cleared or replaced.
+      timedEnds = ms > 0 ? Date.now() + ms : 0
+      if (ms > 0) noticeTimer = setTimeout(() => island.clearNotice(id), ms)
       if (next.quiet) {
         showNotice({ errors })
         return id
@@ -618,9 +625,21 @@ export const island = {
     if (state.screenLost) set({ screenLost: { ...state.screenLost, open: !state.screenLost.open } })
   },
 
-  /** Listening started. The service clock counts from the first time. */
+  /**
+   * Listening started. The service clock counts from the first time, unless
+   * listening was off for longer than a sermon waits to resume. That is the
+   * next service. The wall clock measures the gap, so sleep counts.
+   */
   startService() {
-    if (state.serviceStart === 0) set({ serviceStart: Date.now() })
+    const now = Date.now()
+    const gone = serviceStoppedAt !== 0 && now - serviceStoppedAt > RESUME_WITHIN_MS
+    serviceStoppedAt = 0
+    if (state.serviceStart === 0 || gone) set({ serviceStart: now })
+  },
+
+  /** Listening stopped. Only the first stop of a gap counts. */
+  stopService() {
+    if (state.serviceStart !== 0 && serviceStoppedAt === 0) serviceStoppedAt = Date.now()
   },
 
   /** Back to empty, for tests. */
@@ -629,6 +648,7 @@ export const island = {
     clearTimeout(noticeTimer)
     waiting = []
     timedEnds = 0
+    serviceStoppedAt = 0
     clearTimeout(again.said)
     clearTimeout(again.alarm)
     clearTimeout(again.problemSaid)

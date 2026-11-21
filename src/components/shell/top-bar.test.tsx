@@ -131,7 +131,7 @@ describe("TopBar", () => {
 
   it("brings back a countdown held by Blank screen", () => {
     const blank = () => host.querySelector<HTMLButtonElement>('[aria-keyshortcuts="B"]')!
-    expect(blank().disabled).toBe(true)
+    expect(blank().getAttribute("aria-disabled")).toBe("true")
     act(() =>
       useBroadcastStore.getState().startCountdown({
         endsAtEpochMs: Date.now() + 60_000,
@@ -141,7 +141,7 @@ describe("TopBar", () => {
     )
     act(() => blank().click())
     expect(useBroadcastStore.getState().programCountdown).toBeNull()
-    expect(blank().disabled).toBe(false)
+    expect(blank().getAttribute("aria-disabled")).toBe("false")
     expect(blank().textContent).toBe("Show screens")
     act(() => blank().click())
     expect(useBroadcastStore.getState().programCountdown).not.toBeNull()
@@ -173,7 +173,7 @@ describe("TopBar", () => {
     expect(s.preBlackCountdown).toBeNull()
     // Nothing is held now, so B has nothing to bring back.
     const blank = host.querySelector<HTMLButtonElement>('[aria-keyshortcuts="B"]')!
-    expect(blank.disabled).toBe(true)
+    expect(blank.getAttribute("aria-disabled")).toBe("true")
   })
 
   it.each([
@@ -659,14 +659,76 @@ describe("Blank screen", () => {
         preBlackCountdown: null,
       }),
     )
-    expect(blank().disabled).toBe(true)
+    expect(blank().getAttribute("aria-disabled")).toBe("true")
     // Program here is empty, but the open room screen still shows a verse.
     act(() => useOutputStore.setState({ outputOpen: true, retainedOnAir: true }))
-    expect(blank().disabled).toBe(false)
+    expect(blank().getAttribute("aria-disabled")).toBe("false")
     vi.mocked(invoke).mockClear()
     act(() => blank().click())
     expect(invoke).toHaveBeenCalledWith("set_live_output", {
       payload: expect.objectContaining({ verse: null, media: null, slide: null, countdown: null }),
     })
+  })
+})
+
+describe("buttons that go off while they have focus", () => {
+  const undoButton = () =>
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "Undo",
+    )!
+
+  it("keeps focus on Undo after the last undo, and B still blanks", () => {
+    const stop = startKeymap()
+    const real = useBroadcastStore.getState().toggleBlack
+    const blank = vi.fn()
+    useBroadcastStore.setState({ toggleBlack: blank })
+    try {
+      act(() => {
+        desks.startEdit()
+        desks.removePiece("heard")
+      })
+      const undo = undoButton()
+      act(() => undo.focus())
+      act(() => undo.click())
+      expect(desks.get().edit!.undo).toHaveLength(0)
+
+      expect(document.activeElement).toBe(undo)
+      expect(undo.disabled).toBe(false)
+      expect(undo.getAttribute("aria-disabled")).toBe("true")
+
+      // Another press does nothing, and the keymap still gets its keys.
+      act(() => undo.click())
+      undo.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyB", key: "b", bubbles: true }))
+      expect(blank).toHaveBeenCalledOnce()
+    } finally {
+      useBroadcastStore.setState({ toggleBlack: real })
+      stop()
+    }
+  })
+
+  it("keeps focus on Blank screen when Program empties under it", () => {
+    const stop = startKeymap()
+    const real = useBroadcastStore.getState().toggleBlack
+    const toggle = vi.fn()
+    useBroadcastStore.setState({ toggleBlack: toggle })
+    try {
+      act(() => useBroadcastStore.getState().setProgram({ reference: "John 3:16", segments: [] }))
+      const blank = host.querySelector<HTMLButtonElement>('[aria-keyshortcuts="B"]')!
+      expect(blank.getAttribute("aria-disabled")).toBe("false")
+      act(() => blank.focus())
+      act(() => useBroadcastStore.getState().clearProgram())
+
+      expect(document.activeElement).toBe(blank)
+      expect(blank.disabled).toBe(false)
+      expect(blank.getAttribute("aria-disabled")).toBe("true")
+      // Clicking it while off does nothing. The key still reaches the keymap.
+      act(() => blank.click())
+      expect(toggle).not.toHaveBeenCalled()
+      blank.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyB", key: "b", bubbles: true }))
+      expect(toggle).toHaveBeenCalledOnce()
+    } finally {
+      useBroadcastStore.setState({ toggleBlack: real })
+      stop()
+    }
   })
 })

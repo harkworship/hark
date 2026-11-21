@@ -39,7 +39,7 @@ import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useUiStore } from "@/stores/ui-store"
 import markUrl from "@/assets/brand/hark-mark.svg"
-import { Island } from "./island"
+import { ARIA_OFF, Island } from "./island"
 
 function today(): string {
   return new Date().toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })
@@ -205,16 +205,21 @@ function BlankButton() {
   const blank = !onAir && held
   // The room screen kept a frame across a reload of this window. Blank clears it.
   const retained = useOutputStore(roomShowsRetained)
+  // Not disabled: it can empty while it has focus, and a disabled button that
+  // has focus would eat the keys the keymap needs.
+  const off = !onAir && !held && !retained
 
   return (
     <Button
       variant="secondary"
-      className={cn(ON_CANVAS, NARROW_CIRCLE)}
+      className={cn(ON_CANVAS, NARROW_CIRCLE, ARIA_OFF)}
       aria-pressed={blank}
       aria-keyshortcuts="B"
       title={blank ? "Bring the screens back (B)" : "Blank every screen (B)"}
-      disabled={!onAir && !held && !retained}
-      onClick={() => useBroadcastStore.getState().toggleBlack()}
+      aria-disabled={off}
+      onClick={() => {
+        if (!off) useBroadcastStore.getState().toggleBlack()
+      }}
     >
       {blank ? <MonitorIcon /> : <MonitorOffIcon />}
       <Label>{blank ? "Show screens" : "Blank screen"}</Label>

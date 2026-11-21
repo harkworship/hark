@@ -368,6 +368,7 @@ async function halt({ all = false, byHand: hand = false }: { all?: boolean; byHa
   answerWaiting(STOPPED)
   ownedFor = null
   const stopping = session++
+  if (testSession !== stopping) island.stopService()
   const unscoped = all || unscopedOwed
   // Sent first, so a mic check that starts when listening ends reaches the
   // backend after it.
@@ -572,6 +573,7 @@ export function startTranscriptionEvents(): () => void {
       const said = owned()
       answerWaiting(error ?? PROVIDER_CLOSED)
       ownedFor = null
+      if (!transcription.testOnly()) island.stopService()
       session++
       quietMeter()
       followTranslation(ended)
@@ -609,6 +611,7 @@ export function startTranscriptionEvents(): () => void {
       if (!isReady()) answerWaiting(MIC_FAILED)
       if (owned()) return
       island.setProblem({
+        label: "Mic disconnected",
         title: "Hark can't hear the sermon",
         detail: `Check the mic cable or pick another mic. Nothing heard since ${clock()}. Detection is paused.`,
         action: { label: "Fix mic", run: () => openSettings("audio") },
