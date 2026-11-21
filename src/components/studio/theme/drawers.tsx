@@ -189,13 +189,15 @@ function OwnThemeMenu({ look }: { look: Look }) {
       align="end"
       onOpenChange={menuOpen}
       trigger={
-        <button
+        <Button
           type="button"
           aria-label={`${look.name} options`}
-          className="flex size-8 items-center justify-center rounded-full text-text-2 outline-none hover:bg-control-hover hover:text-text focus-visible:shadow-focus"
+          variant="ghost"
+          size="icon-sm"
+          className="text-text-2 hover:text-text"
         >
           <EllipsisIcon className="size-4" aria-hidden />
-        </button>
+        </Button>
       }
       spec={() => {
         const s = useBroadcastStore.getState()
@@ -577,13 +579,15 @@ function BackgroundDrawer() {
             className="w-80"
             onOpenChange={menuOpen}
             trigger={
-              <button
+              <Button
                 type="button"
                 aria-label="More colours"
-                className="flex size-9 items-center justify-center rounded-full border border-field-edge text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
+                variant="outline"
+                size="icon"
+                className="size-9 border-field-edge"
               >
                 <PlusIcon className="size-4" />
-              </button>
+              </Button>
             }
           >
             <ColourPicker
@@ -769,13 +773,15 @@ function BrandDrawer() {
             className="w-80"
             onOpenChange={menuOpen}
             trigger={
-              <button
+              <Button
                 type="button"
                 aria-label="Add a church colour"
-                className="flex size-9 items-center justify-center rounded-full border border-field-edge text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
+                variant="outline"
+                size="icon"
+                className="size-9 border-field-edge"
               >
                 <PlusIcon className="size-4" />
-              </button>
+              </Button>
             }
           >
             <ColourPicker
@@ -930,8 +936,7 @@ function rowsSignature(t: BroadcastTheme): string {
   ])
 }
 
-const ROW_BUTTON =
-  "flex size-9 items-center justify-center rounded-full text-text-2 outline-none hover:bg-control-hover focus-visible:shadow-focus"
+const ROW_BUTTON = "size-9 text-text-2"
 
 function LayersDrawer() {
   const signature = useBroadcastStore((s) => (s.draftTheme ? rowsSignature(s.draftTheme) : null))
@@ -984,10 +989,12 @@ function LayersDrawer() {
               )}
               {r.id === "logo" && (
                 <Tip label={moveLabel}>
-                  <button
+                  <Button
                     type="button"
                     aria-label={moveLabel}
                     onClick={() => updateOverlay(r.layer, { layer: r.front ? "behind" : "front" })}
+                    variant="ghost"
+                    size="icon"
                     className={ROW_BUTTON}
                   >
                     {r.front ? (
@@ -995,14 +1002,16 @@ function LayersDrawer() {
                     ) : (
                       <ArrowUpIcon className="size-4" />
                     )}
-                  </button>
+                  </Button>
                 </Tip>
               )}
               <Tip label={state.hidden ? `Show ${r.name}` : `Hide ${r.name}`}>
-                <button
+                <Button
                   type="button"
                   aria-label={state.hidden ? `Show ${r.name}` : `Hide ${r.name}`}
                   onClick={() => setLayer(r.layer, { hidden: !state.hidden })}
+                  variant="ghost"
+                  size="icon"
                   className={ROW_BUTTON}
                 >
                   {state.hidden ? (
@@ -1010,15 +1019,17 @@ function LayersDrawer() {
                   ) : (
                     <EyeIcon className="size-4" />
                   )}
-                </button>
+                </Button>
               </Tip>
               {!r.extra && (
                 <Tip label={state.locked ? `Unlock ${r.name}` : `Lock ${r.name}`}>
-                  <button
+                  <Button
                     type="button"
                     aria-label={state.locked ? `Unlock ${r.name}` : `Lock ${r.name}`}
                     aria-pressed={!!state.locked}
                     onClick={() => setLayer(r.layer, { locked: !state.locked })}
+                    variant="ghost"
+                    size="icon"
                     className={ROW_BUTTON}
                   >
                     {state.locked ? (
@@ -1026,19 +1037,21 @@ function LayersDrawer() {
                     ) : (
                       <LockOpenIcon className="size-4" />
                     )}
-                  </button>
+                  </Button>
                 </Tip>
               )}
               {(r.id === "logo" || r.extra) && (
                 <Tip label={`Remove ${r.id === "logo" ? "logo" : r.name}`}>
-                  <button
+                  <Button
                     type="button"
                     aria-label={`Remove ${r.id === "logo" ? "logo" : r.name}`}
                     onClick={() => removeOverlay(r.layer)}
+                    variant="ghost"
+                    size="icon"
                     className={ROW_BUTTON}
                   >
                     <Trash2Icon className="size-4" />
-                  </button>
+                  </Button>
                 </Tip>
               )}
             </li>

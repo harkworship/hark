@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useSyncExternalStore } from "react"
 import { invoke } from "@tauri-apps/api/core"
 
 /** Common fonts pinned to the top of the picker (with CSS fallbacks). */
@@ -11,8 +11,10 @@ const CURATED = [
   "Courier New, monospace",
 ]
 
+const NONE: string[] = []
 let cache: string[] | null = null
 let inflight: Promise<string[]> | null = null
+const listeners = new Set<() => void>()
 
 async function loadSystemFonts(): Promise<string[]> {
   if (cache) return cache
@@ -20,11 +22,21 @@ async function loadSystemFonts(): Promise<string[]> {
     inflight = invoke<string[]>("list_system_fonts")
       .then((f) => {
         cache = f
+        for (const l of listeners) l()
         return f
       })
       .catch(() => [])
   }
   return inflight
+}
+
+/** The first reader starts the load. A failed load leaves the list empty. */
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  void loadSystemFonts()
+  return () => {
+    listeners.delete(listener)
+  }
 }
 
 /**
@@ -33,15 +45,10 @@ async function loadSystemFonts(): Promise<string[]> {
  * directly because the OS exposes installed fonts to the webview.
  */
 export function useFonts(): string[] {
-  const [system, setSystem] = useState<string[]>(cache ?? [])
-  useEffect(() => {
-    let alive = true
-    void loadSystemFonts().then((f) => {
-      if (alive) setSystem(f)
-    })
-    return () => {
-      alive = false
-    }
-  }, [])
+  const system = useSyncExternalStore(
+    subscribe,
+    () => cache ?? NONE,
+    () => NONE,
+  )
   return [...CURATED, ...system.filter((f) => !CURATED.includes(f))]
 }

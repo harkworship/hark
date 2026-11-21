@@ -50,6 +50,9 @@ const MISSING_DEEPGRAM_KEY_MARKER = "No Deepgram API key"
  */
 export type StartResult = "held" | "sent" | "refused"
 
+/** How long a stop may go unanswered before it counts as failed. */
+export const STOP_WAIT_MS = 5000
+
 /** The notice for a failed stop, taken down once a stop goes through. */
 const STOP_FAILED = "stop-failed"
 
@@ -374,7 +377,7 @@ async function halt({ all = false, byHand: hand = false }: { all?: boolean; byHa
   // backend after it.
   // Rust replies Ok with the active translation even when nothing ran, so an
   // error means the stop did not go through.
-  const reply = invoke<ActiveTranslation>(
+  const sent = invoke<ActiveTranslation>(
     "stop_transcription",
     unscoped ? {} : { session: stopping },
   ).then(
@@ -384,15 +387,18 @@ async function halt({ all = false, byHand: hand = false }: { all?: boolean; byHa
       followTranslation(active)
       confirmStop(stopping, unscoped)
     },
-    (e: unknown) => {
-      const msg = String(e)
-      if (unscoped) unscopedOwed = true
-      failedThrough = Math.max(failedThrough, stopping)
-      if (!unconfirmed()) return
-      useTranscriptStore.setState({ stopError: msg })
-      stopFailed()
-    },
+    (e: unknown) => stopNotConfirmed(stopping, unscoped, String(e)),
   )
+  // A stop the backend never answers must not hold every later start. After
+  // the limit it counts as failed. A late reply still settles it above.
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const silent = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      stopNotConfirmed(stopping, unscoped, "The backend did not answer in time.")
+      resolve()
+    }, STOP_WAIT_MS)
+  })
+  const reply = Promise.race([sent, silent]).finally(() => clearTimeout(timer))
   stops.add(reply)
   quietMeter()
   transcript.setTranscribing(false)
@@ -402,6 +408,15 @@ async function halt({ all = false, byHand: hand = false }: { all?: boolean; byHa
   endMicProblem()
   await reply
   stops.delete(reply)
+}
+
+/** A stop failed or went unanswered. The backend may still be listening. */
+function stopNotConfirmed(stopping: number, unscoped: boolean, msg: string): void {
+  if (unscoped) unscopedOwed = true
+  failedThrough = Math.max(failedThrough, stopping)
+  if (!unconfirmed()) return
+  useTranscriptStore.setState({ stopError: msg })
+  stopFailed()
 }
 
 /** Say a stop failed, while it is still unconfirmed. */

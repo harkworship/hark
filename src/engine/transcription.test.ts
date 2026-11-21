@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mockInvoke = vi.fn()
 const mockError = vi.fn()
@@ -726,6 +726,91 @@ describe("transcription.stopAll", () => {
     expect(mockInvoke).toHaveBeenLastCalledWith("stop_transcription", {
       session: expect.any(Number),
     })
+  })
+})
+
+describe("a stop the backend never answers", () => {
+  afterEach(() => vi.useRealTimers())
+
+  /** stop_transcription hangs until `answer` is called. */
+  function hanging() {
+    const answer: { ok: () => void; fail: (e: string) => void } = { ok: () => {}, fail: () => {} }
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd !== "stop_transcription") return Promise.resolve(undefined)
+      return new Promise((resolve, reject) => {
+        answer.ok = () => resolve(kjv)
+        answer.fail = reject
+      })
+    })
+    return answer
+  }
+
+  it("counts as failed after 5 seconds, shows the retry notice and holds the next start", async () => {
+    vi.useFakeTimers()
+    hanging()
+    const { transcript, transcription } = await load()
+    const boot = transcription.stopAll()
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(transcription.unconfirmed()).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(1)
+    await boot
+    expect(transcription.unconfirmed()).toBe(true)
+    expect(transcript.getState().stopError).not.toBeNull()
+    expect(mockError).toHaveBeenCalledWith(
+      "Hark couldn't stop listening",
+      expect.objectContaining({ id: "stop-failed" }),
+    )
+
+    // Held at once, not waiting on the stop that never replied.
+    await transcription.start()
+    expect(mockInvoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
+    expect(transcript.getState().connectionStatus).toBe("disconnected")
+  })
+
+  it("lets a start that was waiting on the stop go held instead of stuck", async () => {
+    vi.useFakeTimers()
+    hanging()
+    const { transcript, transcription } = await load()
+    const stopped = transcription.stop()
+    const started = transcription.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transcript.getState().connectionStatus).toBe("connecting")
+    await vi.advanceTimersByTimeAsync(5000)
+    await Promise.all([stopped, started])
+    expect(transcript.getState().connectionStatus).toBe("disconnected")
+    expect(mockInvoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
+  })
+
+  it("is cleared by a late OK reply, and the next start runs", async () => {
+    vi.useFakeTimers()
+    const answer = hanging()
+    const { transcript, transcription } = await load()
+    const boot = transcription.stopAll()
+    await vi.advanceTimersByTimeAsync(5000)
+    await boot
+    expect(transcription.unconfirmed()).toBe(true)
+
+    mockInvoke.mockResolvedValue(kjv)
+    answer.ok()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transcription.unconfirmed()).toBe(false)
+    expect(transcript.getState().stopError).toBeNull()
+
+    await transcription.start()
+    expect(mockInvoke).toHaveBeenCalledWith("start_transcription", expect.anything())
+  })
+
+  it("stays owed when the late reply is a failure", async () => {
+    vi.useFakeTimers()
+    const answer = hanging()
+    const { transcription } = await load()
+    const boot = transcription.stopAll()
+    await vi.advanceTimersByTimeAsync(5000)
+    await boot
+    answer.fail("bridge closed")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transcription.unconfirmed()).toBe(true)
   })
 })
 

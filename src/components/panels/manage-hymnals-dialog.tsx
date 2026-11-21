@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
 import { notify } from "@/engine/notify"
@@ -178,15 +178,19 @@ function HymnalRow({
     confirmTimerRef.current = setTimeout(() => setConfirmDelete(false), 3000)
   }, [])
 
-  useEffect(
-    () => () => {
+  // Drop the pending reset when the row goes.
+  const dropTimer = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return
+    return () => {
       if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current)
-    },
-    [],
-  )
+    }
+  }, [])
 
   return (
-    <div className="flex items-center gap-2 rounded-lg border border-hairline bg-surface px-3 py-2">
+    <div
+      ref={dropTimer}
+      className="flex items-center gap-2 rounded-lg border border-hairline bg-surface px-3 py-2"
+    >
       {renaming ? (
         <RenameField
           name={hymnal.name}

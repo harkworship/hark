@@ -72,15 +72,17 @@ function Tile({
           <StarIcon className={cn("size-4", isDefault && "fill-current")} aria-hidden />
         </button>
         {!theme.builtin && (
-          <button
+          <Button
             type="button"
             aria-label={`Delete ${theme.name}`}
             title="Delete"
             onClick={() => presThemeUi.set({ deleting: theme.id })}
-            className="grid size-7 place-items-center rounded-full text-text-2 outline-none hover:bg-control-hover focus-visible:shadow-focus"
+            variant="ghost"
+            size="icon"
+            className="size-7 text-text-2"
           >
             <Trash2Icon className="size-4" aria-hidden />
-          </button>
+          </Button>
         )}
       </div>
     </div>
