@@ -435,3 +435,23 @@ describe("theme designer sample slide", () => {
     expect(d.slides[0].background.color).toBe("#abcdef")
   })
 })
+
+describe("undo history without clones", () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+
+  it("every undo step still holds the deck as it was, and an edit leaves other slides as the same objects", async () => {
+    const { get } = await openDeck()
+    const before = get().draft!
+    get().setSlidesTransition(["s1"], { ...DEFAULT_TRANSITION, durationMs: 777 })
+    const after = get().draft!
+    expect(after.slides[2]).toBe(before.slides[2])
+    expect(after.slides[1]).not.toBe(before.slides[1])
+    expect(before.slides[1].transition?.durationMs).not.toBe(777)
+    get().undo()
+    expect(get().draft!.slides[1].transition?.durationMs).not.toBe(777)
+    get().redo()
+    expect(get().draft!.slides[1].transition?.durationMs).toBe(777)
+  })
+})

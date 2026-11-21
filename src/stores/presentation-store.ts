@@ -607,9 +607,9 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
   snapshot: () => {
     const { draft, past, activeSlideId } = get()
     if (!draft) return
-    const copy = structuredClone(draft)
-    activeAt.set(copy, activeSlideId)
-    set({ past: [...past, copy].slice(-HISTORY_LIMIT), future: [] })
+    // Every writer builds a new draft, so the reference is a safe snapshot.
+    activeAt.set(draft, activeSlideId)
+    set({ past: [...past, draft].slice(-HISTORY_LIMIT), future: [] })
   },
 
   addText: () => {

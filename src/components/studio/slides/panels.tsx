@@ -517,16 +517,16 @@ const COLOUR_TITLES = {
 function ColourPanel() {
   const target = useStudioUi((s) => s.colourTarget)
   const sel = useSelected()
-  const draft = usePresentationStore((s) => s.draft)
+  const masterBg = usePresentationStore((s) => s.draft?.master.background)
   const slide = useActiveSlide()
   const masterMode = usePresentationStore((s) => s.masterMode)
   // While a box is open the picker starts on the typed selection's colour,
   // as the toolbar's dot shows it.
   const typed = useStudioUi((s) => (s.editingTextId ? s.inline?.color : null))
   const step = useOneStep()
-  const [docColours] = useState(() => deckColours(draft))
+  const [docColours] = useState(() => deckColours(usePresentationStore.getState().draft))
 
-  const bg = masterMode ? draft?.master.background : slide?.background
+  const bg = masterMode ? masterBg : slide?.background
   const first = sel[0]
   let value = "#ffffff"
   if (target === "background") value = bg?.color ?? "#000000"
