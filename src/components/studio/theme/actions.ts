@@ -618,12 +618,27 @@ export function save(): Promise<boolean> {
 }
 
 async function write(): Promise<boolean> {
+  const { themes, scriptureThemeId, songThemeId, editingThemeId, draftTheme: unsaved } = bs()
   bs().saveDraft()
   const saved = draft()
   themeUi.set({ saving: "saving" })
   try {
     await saveBroadcastThemes()
   } catch (e) {
+    // The store took the save before the disk did. Put the themes and the
+    // defaults back, so Don't save is true and a later save starts from here.
+    useBroadcastStore.setState((s) => ({
+      themes,
+      scriptureThemeId,
+      songThemeId,
+      editingThemeId,
+      draftTheme:
+        s.draftTheme === saved
+          ? unsaved
+          : s.draftTheme && unsaved
+            ? { ...s.draftTheme, id: unsaved.id, builtin: unsaved.builtin }
+            : s.draftTheme,
+    }))
     themeUi.set({ saving: "failed" })
     notify.error("Theme not saved", {
       id: "theme-save",

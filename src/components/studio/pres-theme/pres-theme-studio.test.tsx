@@ -60,7 +60,7 @@ import type {
 } from "@/types/presentation"
 import { SlidesStudio } from "../slides/slides-studio"
 import { studioUi } from "../slides/studio-ui"
-import { presThemeUi } from "./actions"
+import { isDirty, openTheme, presThemeUi } from "./actions"
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
@@ -427,8 +427,8 @@ describe("Presentation theme Studio", () => {
       expect(studio()).toBeTruthy()
       expect(bar().textContent).toContain("Not saved")
       expect(doneButton().disabled).toBe(false)
-      // The copy is in the store already, so the second Done overwrites it.
-      expect(userThemes()).toHaveLength(1)
+      // The failed save left no copy in the store, so the second Done makes it.
+      expect(userThemes()).toHaveLength(0)
       disk.fail = false
       click(doneButton())
       await written()
@@ -475,6 +475,20 @@ describe("Presentation theme Studio", () => {
       expect(bs().isDesignerOpen).toBe(false)
       expect(ps().draft).toBeNull()
       expect(userThemes()).toHaveLength(0)
+    })
+
+    it("Don't save after a failed save puts the themes back", async () => {
+      disk.fail = true
+      addTextBox()
+      click(doneButton())
+      await written()
+      expect(presThemeUi.get().saving).toBe("failed")
+      expect(userThemes()).toHaveLength(0)
+      click(get("button", "Back"))
+      click(get("button", "Don't save"))
+      expect(bs().isDesignerOpen).toBe(false)
+      expect(userThemes()).toHaveLength(0)
+      disk.fail = false
     })
 
     it("Save and leave goes only once the file is on disk", async () => {
@@ -537,6 +551,33 @@ describe("Presentation theme Studio", () => {
       expect(ps().selectedIds).toEqual([id])
       key(studio(), "Escape")
       expect(ps().selectedIds).toEqual([])
+    })
+
+    it("undoing back to the opened state is not unsaved", () => {
+      addTextBox()
+      const canvas = document.querySelector<HTMLElement>('[aria-label^="Slide canvas"]')!
+      act(() => canvas.focus())
+      expect(isDirty()).toBe(true)
+      key(canvas, "z", { ctrlKey: true })
+      expect(texts()).toHaveLength(0)
+      expect(isDirty()).toBe(false)
+      click(get("button", "Back"))
+      expect(bs().isDesignerOpen).toBe(false)
+    })
+
+    it("a theme opened while a save is out is not unsaved when the save lands", async () => {
+      let release!: () => void
+      disk.hold = new Promise<void>((r) => (release = r))
+      addTextBox()
+      click(doneButton())
+      await written()
+      const other = ps().themes.find((t) => t.builtin && t.id !== open())!
+      act(() => openTheme(other.id))
+      expect(isDirty()).toBe(false)
+      release()
+      await written()
+      expect(ps().themeEditingId).toBe(other.id)
+      expect(isDirty()).toBe(false)
     })
 
     it("Delete removes the selected element and undo brings it back", () => {

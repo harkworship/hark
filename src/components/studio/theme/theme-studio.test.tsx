@@ -655,6 +655,24 @@ describe("Theme Studio", () => {
     expect(get("status", /All changes saved/)).toBeTruthy()
   })
 
+  it("Don't save after a failed save puts the themes and the default back", async () => {
+    const before = { s: bs().scriptureThemeId, so: bs().songThemeId }
+    click(get("button", "Text"))
+    click(get("button", "Smaller"))
+    disk.save.mockImplementationOnce(() => Promise.reject(new Error("No space left on device")))
+    click(saveButton())
+    await written()
+    expect(get("status", /Not saved/)).toBeTruthy()
+    expect(bs().themes).toEqual(BUILTIN_THEMES)
+    expect(bs().scriptureThemeId).toBe(before.s)
+    expect(bs().songThemeId).toBe(before.so)
+    click(get("button", "Back"))
+    click(get("button", "Don't save"))
+    expect(bs().isDesignerOpen).toBe(false)
+    expect(bs().themes).toEqual(BUILTIN_THEMES)
+    expect(bs().scriptureThemeId).toBe(before.s)
+  })
+
   it("leaves on Save and leave once the save already out lands, with no second write", async () => {
     click(get("button", "Text"))
     click(get("button", "Smaller"))

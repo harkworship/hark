@@ -7,6 +7,7 @@ import { create } from "zustand"
 import { useBroadcastStore } from "@/stores"
 import { flushPresentationThemes, usePresentationStore } from "@/stores/presentation-store"
 import type { SlideMaster } from "@/types/presentation"
+import { sameValue } from "@/lib/same-value"
 import { studioUi } from "../slides/studio-ui"
 import type { DesignerTab } from "../theme-kind"
 
@@ -14,7 +15,7 @@ const ps = () => usePresentationStore.getState()
 const bs = () => useBroadcastStore.getState()
 
 interface PresThemeUi {
-  /** The master as it was opened or last saved. The draft is unsaved when it is another object. */
+  /** The master as it was opened or last saved. The draft is unsaved when it differs in value. */
   savedMaster: SlideMaster | null
   savedName: string
   saving: "saving" | "failed" | null
@@ -66,12 +67,12 @@ export function openFirstTheme(): void {
   openTheme(s.themes.some((t) => t.id === id) ? (id ?? undefined) : s.themes[0]?.id)
 }
 
-/** Unsaved when the master or the name is not what was opened or last saved. */
+/** Unsaved when the master or the name is not what was opened or last saved, by value. */
 export function isDirty(): boolean {
   const s = ps()
   if (!s.draft) return false
   const ui = presThemeUi.get()
-  return s.draft.master !== ui.savedMaster || s.themeDraftName !== ui.savedName
+  return !sameValue(s.draft.master, ui.savedMaster) || s.themeDraftName !== ui.savedName
 }
 
 /** Run `go` now, or once the leave question is answered when there are unsaved changes. */
@@ -99,14 +100,26 @@ export function save(): Promise<boolean> {
 }
 
 async function write(): Promise<boolean> {
-  const { draft, themeDraftName } = ps()
+  const { draft, themeDraftName, themes, themeEditingId: editingBefore } = ps()
   const master = draft?.master ?? null
   ps().saveThemeDesigner()
+  const assigned = ps().themeEditingId
   presThemeUi.set({ saving: "saving" })
   const ok = await flushPresentationThemes()
   if (!ok) {
+    // The store took the save before the disk did. Put the themes back, so
+    // Don't save is true and a later save starts from here.
+    usePresentationStore.setState((s) => ({
+      themes,
+      themeEditingId: s.themeEditingId === assigned ? editingBefore : s.themeEditingId,
+    }))
     presThemeUi.set({ saving: "failed" })
     return false
+  }
+  // A theme opened while the write was out has its own saved state.
+  if (ps().themeEditingId !== assigned) {
+    presThemeUi.set({ saving: null })
+    return true
   }
   presThemeUi.set({ saving: null, savedMaster: master, savedName: themeDraftName })
   return true

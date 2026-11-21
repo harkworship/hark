@@ -23,6 +23,7 @@ import type {
 } from "@/types"
 import { SLIDE_W, SLIDE_H } from "@/types/presentation"
 import { setNestedValue } from "@/lib/nested"
+import { sameValue } from "@/lib/same-value"
 import { scheduleFileRead } from "@/stores/schedule-store"
 import { flattenParagraphs, stripRunProp, RUN_STYLE_KEYS, type RunStyleKey } from "@/lib/rich-text"
 import { SAMPLE_PRESENTATION } from "@/lib/sample-presentation"
@@ -188,16 +189,6 @@ function makeVideo(elements: SlideElement[], src: string, path?: string): VideoE
 }
 
 const HISTORY_LIMIT = 50
-
-function sameValue(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false
-  const ak = Object.keys(a)
-  if (ak.length !== Object.keys(b).length) return false
-  return ak.every((k) =>
-    sameValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]),
-  )
-}
 
 /** The slide that was open when each history entry was taken. */
 const activeAt = new WeakMap<Presentation, string | null>()
