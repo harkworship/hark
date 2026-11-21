@@ -474,7 +474,7 @@ export function FontPicker({
         </ToolButton>
       }
     >
-      <label className="flex h-10 items-center gap-2 rounded-[12px] bg-inset px-3 focus-within:shadow-focus">
+      <label className="flex h-10 items-center gap-2 rounded-sm bg-inset px-3 focus-within:shadow-focus">
         <SearchIcon className="size-4 text-text-3" aria-hidden />
         <input
           autoFocus
@@ -494,7 +494,7 @@ export function FontPicker({
             aria-selected={f === value}
             onClick={() => onPick(f)}
             className={cn(
-              "flex h-10 w-full items-center rounded-[12px] px-3 text-left text-[16px] text-text outline-none hover:bg-control-hover focus-visible:shadow-focus",
+              "flex h-10 w-full items-center rounded-sm px-3 text-left text-[16px] text-text outline-none hover:bg-control-hover focus-visible:shadow-focus",
               f === value && "bg-control-hover",
             )}
             style={{ fontFamily: f }}
@@ -503,10 +503,10 @@ export function FontPicker({
           </button>
         ))}
         {shown.length === 0 && (
-          <p className="px-3 py-4 text-[13px] text-text-3">No font matches “{query}”.</p>
+          <p className="px-3 py-4 text-compact text-text-3">No font matches “{query}”.</p>
         )}
         {matches.length > shown.length && (
-          <p className="px-3 py-2 text-[13px] text-text-3">
+          <p className="px-3 py-2 text-compact text-text-3">
             Type to find the other {matches.length - shown.length} fonts.
           </p>
         )}
@@ -636,7 +636,7 @@ function CropBar() {
       <BarDivider />
       <span data-crop-size className="hidden items-center @min-[760px]/stage:flex">
         <CropSize label="W" value={crop.rect.w} onCommit={(v) => setSize("w", v)} />
-        <span aria-hidden className="px-0.5 text-[13px] text-text-3">
+        <span aria-hidden className="px-0.5 text-compact text-text-3">
           ×
         </span>
         <CropSize label="H" value={crop.rect.h} onCommit={(v) => setSize("h", v)} />

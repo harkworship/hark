@@ -320,21 +320,21 @@ function ReadabilityLine() {
   const shadeOn = useBroadcastStore((s) => !!s.draftTheme?.textBox.enabled)
   if (skipped) {
     return (
-      <p className="text-[13px] text-text-2" role="status">
+      <p className="text-compact text-text-2" role="status">
         Not checked · The readability check does not cover video
       </p>
     )
   }
   if (!result) {
     return (
-      <p className="text-[13px] text-text-2" role="status">
+      <p className="text-compact text-text-2" role="status">
         Checking how easy {name} is to read
       </p>
     )
   }
   if (result.ok) {
     return (
-      <p className="flex items-center gap-2 text-[13px] text-text-2" role="status">
+      <p className="flex items-center gap-2 text-compact text-text-2" role="status">
         <span aria-hidden className="size-2 rounded-full bg-text-2" />
         Easy to read · {name}
       </p>
@@ -346,7 +346,7 @@ function ReadabilityLine() {
       className="flex min-w-0 items-center gap-3 rounded-full border border-warning/60 bg-warning/10 py-1 pr-1 pl-3"
     >
       <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
-      <span className="truncate text-[13px] text-text">
+      <span className="truncate text-compact text-text">
         <span className="font-semibold">Hard to read · {name}</span>
         <span className="text-text-2">
           {" "}
@@ -389,7 +389,7 @@ function SampleChips() {
       role="group"
       aria-label="Try it with"
     >
-      <span aria-hidden className="shrink-0 text-[13px] text-text-2 @max-[56rem]/stage:hidden">
+      <span aria-hidden className="shrink-0 text-compact text-text-2 @max-[56rem]/stage:hidden">
         Try it with
       </span>
       {SAMPLES.map((s, i) => {
@@ -512,7 +512,7 @@ function PageStrip() {
             >
               <span
                 className={cn(
-                  "relative overflow-hidden rounded-[6px] ring-1 ring-hairline",
+                  "relative overflow-hidden rounded ring-1 ring-hairline",
                   on && "ring-2 ring-chalk",
                 )}
               >
@@ -526,7 +526,7 @@ function PageStrip() {
                 {chorus && (
                   <span
                     aria-hidden
-                    className="absolute top-1 left-1 rounded-[4px] bg-black/80 px-1.5 text-[11px] leading-4 font-medium text-white"
+                    className="absolute top-1 left-1 rounded bg-black/80 px-1.5 text-2xs leading-4 font-medium text-white"
                   >
                     Chorus
                   </span>
@@ -540,7 +540,7 @@ function PageStrip() {
               </span>
               <span
                 className={cn(
-                  "text-[12px] leading-4 font-medium whitespace-nowrap",
+                  "text-xs leading-4 font-medium whitespace-nowrap",
                   on ? "text-text" : "text-text-2",
                 )}
               >
@@ -619,7 +619,7 @@ function ZoomControls() {
       >
         <MinusIcon />
       </Button>
-      <span className="w-12 text-center text-[13px] text-text-2 tabular-nums">
+      <span className="w-12 text-center text-compact text-text-2 tabular-nums">
         {Math.round(k * 100)}%
       </span>
       <Button
@@ -663,12 +663,12 @@ function Stage({ kind }: { kind: ThemeMode }) {
           data-testid="stage-top-row"
           className="flex h-[72px] shrink-0 items-center justify-between gap-3 px-4 @min-[1200px]/stage:grid @min-[1200px]/stage:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]"
         >
-          <span className="hidden truncate pl-2 text-[13px] text-text-2 @min-[1200px]/stage:block">
+          <span className="hidden truncate pl-2 text-compact text-text-2 @min-[1200px]/stage:block">
             Main screen · 16:9
           </span>
           <ThemeToolbar />
           <Tip label="Screen edge guide" side="bottom">
-            <label className="flex shrink-0 items-center justify-end gap-2 text-[13px] text-text-2">
+            <label className="flex shrink-0 items-center justify-end gap-2 text-compact text-text-2">
               <input
                 type="checkbox"
                 checked={edgeGuide}

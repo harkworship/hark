@@ -208,7 +208,7 @@ function Step({
           >
             {title}
           </h3>
-          <p className={cn("text-[13px]", locked ? "text-text-3" : "text-text-2")}>{detail}</p>
+          <p className={cn("text-compact", locked ? "text-text-3" : "text-text-2")}>{detail}</p>
         </div>
         {children}
       </div>
@@ -337,7 +337,7 @@ function SpeechStep() {
           {/* One Glacier button at a time: Check key waits while the mic step is open. */}
           <KeyField service="deepgram" quiet={!chosen || choosing} />
           {!key && (
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-text-2">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-compact text-text-2">
               <span>Ask whoever set up Hark for your church's Deepgram key.</span>
               <Button
                 variant="ghost"
@@ -395,7 +395,7 @@ function ListenStep() {
             {starting ? "Starting…" : "Start listening"}
           </Button>
           {!ready && (
-            <span className="text-[13px] text-text-3">Complete steps 1 and 2 to unlock.</span>
+            <span className="text-compact text-text-3">Complete steps 1 and 2 to unlock.</span>
           )}
         </div>
         {/* Polite, and always there, so the reason is read when it appears. The
@@ -436,7 +436,7 @@ function TourOffer() {
           <h2 id="tour-offer-title" className="text-sm font-semibold">
             Hark is set up
           </h2>
-          <p id="tour-offer-ask" className="text-[13px] text-text-2">
+          <p id="tour-offer-ask" className="text-compact text-text-2">
             {blocked ?? "Want a short walk around the live screen? About two minutes."}
           </p>
         </div>

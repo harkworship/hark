@@ -54,7 +54,7 @@ function ColourRow({
           style={{ background: value }}
         />
         <span className="flex-1">{label}</span>
-        <span className="text-[13px] text-text-3 tabular-nums">{value}</span>
+        <span className="text-compact text-text-3 tabular-nums">{value}</span>
       </button>
       {open && (
         <div className="mt-2">
@@ -97,7 +97,7 @@ export function DefaultsPanel() {
           max={400}
           onCommit={(fontSize) => setText({ fontSize })}
         />
-        <p className="mt-3 mb-2 text-[13px] text-text-3">Weight</p>
+        <p className="mt-3 mb-2 text-compact text-text-3">Weight</p>
         <div className="flex flex-wrap gap-2" role="group" aria-label="Weight">
           {WEIGHTS.map((w) => (
             <Chip key={w} on={weight === w} onClick={() => setText({ fontWeight: w })}>
@@ -110,7 +110,7 @@ export function DefaultsPanel() {
           value={td.color ?? BODY_START.color}
           onChange={(color, history) => ps().updateMasterTextDefaults({ color }, history)}
         />
-        <p className="mt-3 mb-2 text-[13px] text-text-3">Align</p>
+        <p className="mt-3 mb-2 text-compact text-text-3">Align</p>
         <div className="flex gap-2" role="group" aria-label="Align">
           {ALIGNS.map(({ v, label, Icon }) => (
             <Chip

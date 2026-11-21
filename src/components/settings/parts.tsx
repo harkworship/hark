@@ -59,7 +59,7 @@ export function CardHead({
         <h3 id={id} className="text-base font-semibold text-text">
           {title}
         </h3>
-        {detail && <p className="text-[13px] text-text-2">{detail}</p>}
+        {detail && <p className="text-compact text-text-2">{detail}</p>}
       </div>
       {aside}
     </div>
@@ -88,7 +88,7 @@ export function SwitchRow({
         <label htmlFor={id} className="cursor-pointer text-sm font-semibold text-text">
           {title}
         </label>
-        {detail && <div className="text-[13px] text-text-2">{detail}</div>}
+        {detail && <div className="text-compact text-text-2">{detail}</div>}
       </div>
       {children}
     </div>
@@ -97,7 +97,7 @@ export function SwitchRow({
 
 /** A small field label. */
 export function FieldLabel({ className, ...props }: ComponentProps<"label">) {
-  return <label className={cn("text-[13px] font-medium text-text-2", className)} {...props} />
+  return <label className={cn("text-compact font-medium text-text-2", className)} {...props} />
 }
 
 /** A labelled control. */

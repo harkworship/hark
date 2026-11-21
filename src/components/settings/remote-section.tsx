@@ -45,7 +45,7 @@ export function RemoteSection() {
             onCheckedChange={(v) => servers.stopError === null && setOn(v)}
           />
         </SwitchRow>
-        <p role="status" className="text-[13px] font-medium">
+        <p role="status" className="text-compact font-medium">
           {servers.stopError ? (
             <span className="flex items-start gap-2 text-warning">
               <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
@@ -107,11 +107,11 @@ function PhoneAddress() {
           />
         )}
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <p className="text-[13px] font-medium text-text-2">
+          <p className="text-compact font-medium text-text-2">
             Phone or tablet <span aria-hidden>·</span> port {httpPort}
           </p>
           <p className="truncate text-lg font-semibold text-text tabular-nums">{phoneUrl}</p>
-          <p className="text-[13px] text-text-2">
+          <p className="text-compact text-text-2">
             Scan with the phone's camera. The address carries a key, so only phones that scan the
             code or use this whole address can control the screens. The key changes each time this
             turns on. The connection is not encrypted, so use it only on a network you trust.
@@ -162,7 +162,7 @@ function ControlPads() {
           onCheckedChange={(v) => oscStopError === null && setOn(v)}
         />
       </SwitchRow>
-      <p role="status" className="text-[13px] font-medium">
+      <p role="status" className="text-compact font-medium">
         {oscStopError ? (
           <span className="flex items-start gap-2 text-warning">
             <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
@@ -193,7 +193,7 @@ function ControlPads() {
             <div className="flex items-center gap-5">
               <LayoutGridIcon className="size-8 shrink-0 text-text-3" aria-hidden />
               <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <p className="text-[13px] font-medium text-text-2">Control pad (OSC)</p>
+                <p className="text-compact font-medium text-text-2">Control pad (OSC)</p>
                 <p className="text-lg font-semibold text-text tabular-nums">
                   {ip} · port {oscPort}
                 </p>
@@ -317,7 +317,7 @@ function Commands() {
       </button>
       {open && (
         <div className="flex flex-col gap-4 pb-5">
-          <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-[13px]">
+          <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-compact">
             {COMMANDS.map(([name, what]) => (
               <div key={name} className="contents">
                 <dt className="font-semibold text-text">{name}</dt>
@@ -341,9 +341,9 @@ function Commands() {
               }
             />
             {log.length === 0 ? (
-              <p className="text-[13px] text-text-3">No commands yet.</p>
+              <p className="text-compact text-text-3">No commands yet.</p>
             ) : (
-              <ul className="flex max-h-32 flex-col gap-1 overflow-y-auto text-[13px]">
+              <ul className="flex max-h-32 flex-col gap-1 overflow-y-auto text-compact">
                 {log.map((e) => (
                   <li key={e.id} className="flex gap-3">
                     <span className="text-text-3 tabular-nums">{e.time}</span>

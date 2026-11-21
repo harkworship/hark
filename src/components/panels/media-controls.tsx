@@ -158,7 +158,7 @@ export function MediaControls({ media, onPatch }: MediaControlsProps) {
         {isVideo && !media.loop && (
           <>
             <span className="mx-0.5 h-4 w-px bg-hairline" />
-            <span className="text-[0.625rem] text-text-3">On end</span>
+            <span className="text-2xs text-text-3">On end</span>
             <div className="flex items-center gap-0.5">
               {ON_END.map((o) => (
                 <SegmentButton
@@ -196,7 +196,7 @@ function SegmentButton({
       aria-pressed={pressed}
       onClick={onClick}
       className={cn(
-        "rounded border px-2 py-1 text-[0.625rem] font-medium transition-colors",
+        "rounded border px-2 py-1 text-2xs font-medium transition-colors",
         pressed
           ? "border-sel-edge bg-sel text-sel-text"
           : "border-control-line text-text-3 hover:text-text",
@@ -233,7 +233,7 @@ function Scrubber({
 
   return (
     <div className="flex items-center gap-2">
-      <span className="w-9 text-right text-[0.625rem] text-text-3 tabular-nums">
+      <span className="w-9 text-right text-2xs text-text-3 tabular-nums">
         {fmtTime(currentTime)}
       </span>
       <div
@@ -246,7 +246,7 @@ function Scrubber({
           style={{ width: `${fraction * 100}%` }}
         />
       </div>
-      <span className="w-9 text-[0.625rem] text-text-3 tabular-nums">{fmtTime(duration)}</span>
+      <span className="w-9 text-2xs text-text-3 tabular-nums">{fmtTime(duration)}</span>
     </div>
   )
 }
@@ -267,7 +267,7 @@ const MIN_TRIM = 0.1
 const CROSSED_IN = "Set In before the Out point."
 const CROSSED_OUT = "Set Out after the In point."
 const TRIM_BUTTON =
-  "rounded border border-control-line px-1.5 py-0.5 text-[0.625rem] text-text-3 hover:text-text"
+  "rounded border border-control-line px-1.5 py-0.5 text-2xs text-text-3 hover:text-text"
 
 /**
  * Trim editor for a video. A hidden video loads metadata for the duration, so
@@ -419,7 +419,7 @@ function TrimControls({
         </div>
       </div>
       <div className="flex items-center gap-1.5">
-        <span ref={timesRef} className="text-[0.625rem] text-text-3 tabular-nums">
+        <span ref={timesRef} className="text-2xs text-text-3 tabular-nums">
           {`${fmtTime(baseIn)} – ${fmtTime(baseOut)}`}
         </span>
         <button

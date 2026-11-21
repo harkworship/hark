@@ -90,7 +90,7 @@ export function CountdownDialog({
                   aria-pressed={onZero === o.value}
                   onClick={() => setOnZero(o.value)}
                   className={cn(
-                    "rounded border px-2 py-1 text-[0.6875rem] font-medium transition-colors",
+                    "rounded border px-2 py-1 text-2xs font-medium transition-colors",
                     onZero === o.value
                       ? "border-sel-edge bg-sel text-sel-text"
                       : "border-control-line text-text-3 hover:text-text",
@@ -127,12 +127,12 @@ export function CountdownDialog({
               </Button>
               {bgName && (
                 <>
-                  <span className="min-w-0 flex-1 truncate text-[0.625rem] text-text-3">
+                  <span className="min-w-0 flex-1 truncate text-2xs text-text-3">
                     {bgName}
                   </span>
                   <button
                     onClick={() => setBgPath(undefined)}
-                    className="text-[0.625rem] text-text-3 hover:text-text"
+                    className="text-2xs text-text-3 hover:text-text"
                   >
                     Clear
                   </button>

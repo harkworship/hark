@@ -203,7 +203,7 @@ function HymnalRow({
       ) : (
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-sm font-medium text-text">{hymnal.name}</span>
-          <span className="text-[0.625rem] text-text-3">
+          <span className="text-2xs text-text-3">
             {hymnal.songCount} {hymnal.songCount === 1 ? "song" : "songs"}
             {hymnal.language !== "en" && ` · ${hymnal.language.toUpperCase()}`}
           </span>
@@ -211,7 +211,7 @@ function HymnalRow({
       )}
 
       {hymnal.builtin ? (
-        <Badge variant="outline" className="shrink-0 text-[0.5625rem] text-text-3">
+        <Badge variant="outline" className="shrink-0 text-2xs text-text-3">
           Built-in
         </Badge>
       ) : (
@@ -234,7 +234,7 @@ function HymnalRow({
               <Button
                 variant="destructive"
                 size="xs"
-                className="h-6 gap-1 text-[0.625rem]"
+                className="h-6 gap-1 text-2xs"
                 disabled={busy}
                 onClick={() => {
                   setConfirmDelete(false)
@@ -318,7 +318,7 @@ function ImportActionsBar({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[0.6875rem] font-medium tracking-wider text-text-3 uppercase">
+        <span className="text-2xs font-medium tracking-wider text-text-3 uppercase">
           Import
         </span>
         <Button

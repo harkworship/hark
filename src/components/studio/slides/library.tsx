@@ -100,13 +100,13 @@ function TemplateTile({ t, master }: { t: SlideTemplate; master: SlideMaster }) 
         aria-pressed={on}
         aria-label={`Try ${t.name} on this slide`}
         className={cn(
-          "block w-full overflow-hidden rounded-[14px] bg-ink outline-none focus-visible:shadow-focus",
+          "block w-full overflow-hidden rounded-md bg-ink outline-none focus-visible:shadow-focus",
           on && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
         )}
       >
         <ScaledSlideView slide={preview} className="aspect-video w-full" />
       </button>
-      <div className="mt-1.5 text-[13px] text-text-2">{t.name}</div>
+      <div className="mt-1.5 text-compact text-text-2">{t.name}</div>
       <Tip label="Add as a new slide">
         <button
           type="button"
@@ -157,10 +157,10 @@ function ElementsTab() {
               aria-label={`Add ${e.label.toLowerCase()}`}
               className="flex flex-col items-center gap-1.5 rounded-tile outline-none focus-visible:shadow-focus"
             >
-              <span className="flex aspect-square w-full items-center justify-center rounded-[18px] bg-control hover:bg-control-hover">
+              <span className="flex aspect-square w-full items-center justify-center rounded-lg bg-control hover:bg-control-hover">
                 <ShapeIcon el={shape} />
               </span>
-              <span className="text-[13px] text-text-2">{e.label}</span>
+              <span className="text-compact text-text-2">{e.label}</span>
             </button>
           )
         })}
@@ -205,7 +205,7 @@ function TextTab() {
           key={t.id}
           type="button"
           onClick={() => ps().addElements([textStyleEl(t, master)])}
-          className="flex min-h-12 items-center rounded-[14px] bg-control px-4 py-2 text-left text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
+          className="flex min-h-12 items-center rounded-md bg-control px-4 py-2 text-left text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
           style={{
             fontFamily: font,
             fontSize: t.preview,
@@ -262,7 +262,7 @@ function MediaGrid({
           type="button"
           onClick={() => onPick(m)}
           aria-label={label(m)}
-          className="relative aspect-video overflow-hidden rounded-[12px] bg-ink outline-none focus-visible:shadow-focus"
+          className="relative aspect-video overflow-hidden rounded-sm bg-ink outline-none focus-visible:shadow-focus"
         >
           {m.kind === "image" ? (
             <img
@@ -276,7 +276,7 @@ function MediaGrid({
             <video src={m.src} muted preload="metadata" className="size-full object-cover" />
           )}
           {m.kind === "video" && (
-            <span className="absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded-full bg-ink/80 px-2 py-0.5 text-[12px] text-text">
+            <span className="absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded-full bg-ink/80 px-2 py-0.5 text-xs text-text">
               <FilmIcon className="size-3" aria-hidden /> Video
             </span>
           )}
@@ -332,13 +332,13 @@ function ThemeTile({ theme, on }: { theme: PresentationTheme; on: boolean }) {
     >
       <span
         className={cn(
-          "relative block aspect-video overflow-hidden rounded-[12px] bg-ink",
+          "relative block aspect-video overflow-hidden rounded-sm bg-ink",
           on && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
         )}
       >
         <ScaledSlideView slide={slide} className="absolute inset-0" />
       </span>
-      <span className="mt-1 block truncate text-[13px] text-text-2">{theme.name}</span>
+      <span className="mt-1 block truncate text-compact text-text-2">{theme.name}</span>
     </button>
   )
 }
@@ -476,7 +476,7 @@ function BackgroundTab() {
               type="button"
               aria-label={`Gradient ${i + 1}`}
               onClick={() => set({ type: "gradient", gradient: g, color: g.stops[0].color })}
-              className="aspect-video rounded-[12px] outline-none focus-visible:shadow-focus"
+              className="aspect-video rounded-sm outline-none focus-visible:shadow-focus"
               style={slideBackgroundStyle({
                 type: "gradient",
                 color: g.stops[0].color,
@@ -611,7 +611,7 @@ function LayersTab() {
               onDragOver={(e) => onDragOver(e, i)}
               onDrop={onDrop}
               className={cn(
-                "relative flex h-12 items-center gap-1 rounded-[14px] pr-1 pl-1.5",
+                "relative flex h-12 items-center gap-1 rounded-md pr-1 pl-1.5",
                 on ? "bg-control-hover" : "hover:bg-control",
                 dragId === el.id && "opacity-50",
               )}
@@ -641,7 +641,7 @@ function LayersTab() {
                 }}
                 onKeyDown={(e) => onKey(e, el, i)}
                 className={cn(
-                  "flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-[10px] px-2 text-left text-[14px] text-text outline-none focus-visible:shadow-focus",
+                  "flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-sm px-2 text-left text-[14px] text-text outline-none focus-visible:shadow-focus",
                   el.hidden && "text-text-3",
                 )}
               >

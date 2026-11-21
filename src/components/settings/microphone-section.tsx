@@ -46,12 +46,12 @@ function MicCard() {
           type="button"
           aria-expanded={trouble}
           onClick={() => setTrouble(!trouble)}
-          className="h-9 w-fit cursor-pointer rounded-sm text-[13px] text-text-3 underline underline-offset-3 outline-none hover:text-text-2 focus-visible:shadow-focus"
+          className="h-9 w-fit cursor-pointer rounded-sm text-compact text-text-3 underline underline-offset-3 outline-none hover:text-text-2 focus-visible:shadow-focus"
         >
           Having trouble?
         </button>
         {trouble && (
-          <p className="-ml-1 flex items-start gap-2 text-[13px] text-text-2">
+          <p className="-ml-1 flex items-start gap-2 text-compact text-text-2">
             <InfoIcon className="mt-px size-4 shrink-0" aria-hidden />
             Check that the mic is on, unmuted and the one in the room. If the meter barely moves,
             slide Mic boost toward Louder.
@@ -89,13 +89,13 @@ function FixMic() {
                 Use System default
               </Button>
               {fallback && (
-                <span className="text-[13px] text-text-2">
+                <span className="text-compact text-text-2">
                   Picks {fallback}, this computer's default.
                 </span>
               )}
             </div>
             <MicMeter />
-            <p className="text-[13px] text-text-2">Speak and check the meter moves.</p>
+            <p className="text-compact text-text-2">Speak and check the meter moves.</p>
           </Step>
           <Step n={3} title="Test the mic" last>
             <div className="flex items-center gap-3">
@@ -103,14 +103,14 @@ function FixMic() {
                 <MicIcon />
                 Test mic
               </Button>
-              <span className="text-[13px] text-text-3">
+              <span className="text-compact text-text-3">
                 Available once a working mic is chosen.
               </span>
             </div>
           </Step>
         </ol>
       </Card>
-      <p className="text-[13px] text-text-2">
+      <p className="text-compact text-text-2">
         Verse detection starts again by itself as soon as Hark hears the mic.
       </p>
     </>
@@ -131,7 +131,7 @@ function Step({
   return (
     <li className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-3">
       <div className="flex flex-col items-center">
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-control text-[13px] font-semibold text-text ring-1 ring-control-line">
+        <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-control text-compact font-semibold text-text ring-1 ring-control-line">
           {n}
         </span>
         {!last && <span className="w-px flex-1 bg-hairline" aria-hidden />}
@@ -246,8 +246,8 @@ export function MicMeter() {
   return (
     <div ref={bindMeter} className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
-        <span className="text-[13px] font-medium text-text-2">Input level</span>
-        <span role="status" className="text-[13px] font-semibold">
+        <span className="text-compact font-medium text-text-2">Input level</span>
+        <span role="status" className="text-compact font-semibold">
           <span
             data-hearing-status="hearing"
             hidden
@@ -286,7 +286,7 @@ export function MicMeter() {
           <span
             key={i}
             className={cn(
-              "flex-1 rounded-[3px] transition-[background-color] duration-(--duration-instant)",
+              "flex-1 rounded-xs transition-[background-color] duration-(--duration-instant)",
               i < LOUD_FROM
                 ? "bg-meter-off data-lit:bg-action"
                 : "bg-warning/30 data-lit:bg-warning",
@@ -295,10 +295,10 @@ export function MicMeter() {
         ))}
         <div
           aria-hidden
-          className="pointer-events-none absolute -inset-y-1 left-[35.5%] w-[33.5%] rounded-[4px] border border-dashed border-text-3"
+          className="pointer-events-none absolute -inset-y-1 left-[35.5%] w-[33.5%] rounded border border-dashed border-text-3"
         />
       </div>
-      <div className="relative flex justify-between text-[13px] text-text-2">
+      <div className="relative flex justify-between text-compact text-text-2">
         <span>Too quiet</span>
         <span className="absolute left-[52%] -translate-x-1/2">Speech should land here</span>
         <span>Too loud</span>
@@ -315,7 +315,7 @@ function MicBoost() {
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between text-[13px]">
+      <div className="flex items-center justify-between text-compact">
         <FieldLabel id="mic-boost-label">Mic boost</FieldLabel>
         <span className="font-medium text-text tabular-nums">{percent}%</span>
       </div>
@@ -333,12 +333,12 @@ function MicBoost() {
           onValueChange={([v]) => setGain((v / 100) * 2)}
         />
       </div>
-      <div className="flex justify-between text-[13px] text-text-2">
+      <div className="flex justify-between text-compact text-text-2">
         <span>Quieter</span>
         <span>Normal</span>
         <span>Louder</span>
       </div>
-      <p className="text-[13px] text-text-2">
+      <p className="text-compact text-text-2">
         The middle mark leaves the mic as it is. Slide toward Louder if the meter barely moves.
       </p>
     </div>
@@ -354,7 +354,7 @@ function MicTest() {
       <div className="flex items-center justify-between gap-4">
         <div className="flex flex-col gap-0.5">
           <p className="text-sm font-semibold text-text">Test the mic</p>
-          <p role="status" className="text-[13px] text-text-2">
+          <p role="status" className="text-compact text-text-2">
             {stopError === null ? (
               "Say a sentence out loud. Hark shows the words it heard."
             ) : (

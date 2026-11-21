@@ -247,7 +247,7 @@ export function BroadcastSettings({
                   })
                 }
               />
-              <p className="text-[0.625rem] leading-relaxed text-text-3">
+              <p className="text-2xs leading-relaxed text-text-3">
                 Used for media and presentations without their own. Scripture &amp; song transitions
                 live in each theme&apos;s Motion tab.
               </p>
@@ -263,7 +263,7 @@ export function BroadcastSettings({
                   size="xs"
                   disabled={refreshing}
                   onClick={fetchMonitors}
-                  className="h-5 gap-1 px-1.5 text-[0.625rem] text-text-3"
+                  className="h-5 gap-1 px-1.5 text-2xs text-text-3"
                 >
                   <RefreshCwIcon className={cn("size-3", refreshing && "animate-spin")} />
                   Refresh
@@ -316,7 +316,7 @@ export function BroadcastSettings({
               )}
             </Button>
 
-            <p className="text-[0.625rem] leading-relaxed text-text-3">
+            <p className="text-2xs leading-relaxed text-text-3">
               Opens a fullscreen window on the selected screen. On a single screen it covers this
               one. Press <kbd>Esc</kbd> on it to return.
             </p>
@@ -390,7 +390,7 @@ export function BroadcastSettings({
                     Clear
                   </Button>
                 </div>
-                <p className="text-[0.625rem] text-text-3">
+                <p className="text-2xs text-text-3">
                   Shown prominently on the stage display while set.
                 </p>
               </div>

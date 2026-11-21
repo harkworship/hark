@@ -116,7 +116,7 @@ function IslandBody() {
       <div
         ref={keepFocusHome}
         tabIndex={-1}
-        className="relative isolate flex h-13 max-w-full min-w-0 justify-center rounded-[26px]"
+        className="relative isolate flex h-13 max-w-full min-w-0 justify-center rounded-2xl"
       >
         <StatusRow />
         <div
@@ -125,7 +125,7 @@ function IslandBody() {
           className={cn(
             // Under a dialog the open card hides. Its time is paused there, and
             // the dialog shows the notices itself.
-            "absolute top-0 left-1/2 -z-10 flex h-full w-full min-w-full -translate-x-1/2 flex-col rounded-[26px] border border-card-edge bg-ink shadow-[0_8px_24px_#0000004d] modal-open:invisible",
+            "absolute top-0 left-1/2 -z-10 flex h-full w-full min-w-full -translate-x-1/2 flex-col rounded-2xl border border-card-edge bg-ink shadow-[0_8px_24px_#0000004d] modal-open:invisible",
             // The open card stops short of the top bar's side columns. Below
             // 1200 px each column is 208 px wide after the 16 px gutter, and the
             // desk button can fill the left one, so the card, centred, is 100vw

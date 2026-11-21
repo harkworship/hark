@@ -161,19 +161,19 @@ function ScheduleRow({
         />
       )}
       {item.kind === "presentation" && slideCount === 0 && (
-        <Badge variant="outline" className="shrink-0 text-[0.5rem]" title="Every slide is hidden">
+        <Badge variant="outline" className="shrink-0 text-2xs" title="Every slide is hidden">
           All hidden
         </Badge>
       )}
       {slideCount > 1 && (
-        <Badge variant="outline" className="shrink-0 text-[0.5rem]">
+        <Badge variant="outline" className="shrink-0 text-2xs">
           {slideCount}
         </Badge>
       )}
       {item.source !== "manual" && (
         <Badge
           variant="default"
-          className="shrink-0 bg-ai-direct/15 text-[0.5rem] text-ai-direct hover:bg-ai-direct/15"
+          className="shrink-0 bg-ai-direct/15 text-2xs text-ai-direct hover:bg-ai-direct/15"
         >
           AI
         </Badge>
@@ -260,7 +260,7 @@ export function SchedulePanel() {
           <Badge variant="outline">{items.length}</Badge>
           <button
             onClick={() => useScheduleStore.getState().clearSchedule()}
-            className="text-[0.625rem] text-text-3 transition-colors hover:text-text"
+            className="text-2xs text-text-3 transition-colors hover:text-text"
           >
             Clear all
           </button>

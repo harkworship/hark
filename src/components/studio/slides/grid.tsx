@@ -82,7 +82,7 @@ function GridTile({
         onClick={(e) => onPick(e, slide.id)}
         onDoubleClick={() => openSlide(slide.id)}
         className={cn(
-          "relative block aspect-video w-full overflow-hidden rounded-[12px] bg-ink outline-none focus-visible:shadow-focus",
+          "relative block aspect-video w-full overflow-hidden rounded-sm bg-ink outline-none focus-visible:shadow-focus",
           picked
             ? "ring-2 ring-chalk ring-offset-2 ring-offset-surface"
             : "ring-1 ring-hairline hover:ring-text-3",
@@ -98,7 +98,7 @@ function GridTile({
           <span
             data-current-mark
             aria-hidden
-            className="absolute top-1.5 left-1.5 rounded-full bg-chalk px-2 py-0.5 text-[12px] font-semibold text-ink"
+            className="absolute top-1.5 left-1.5 rounded-full bg-chalk px-2 py-0.5 text-xs font-semibold text-ink"
           >
             On canvas
           </span>
@@ -358,7 +358,7 @@ export function SlideGrid() {
         <button
           type="button"
           onClick={() => ps().insertSlide(slides[slides.length - 1]?.id ?? null)}
-          className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-[12px] border border-dashed border-text-3 text-[15px] text-text outline-none hover:bg-control focus-visible:shadow-focus"
+          className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-sm border border-dashed border-text-3 text-[15px] text-text outline-none hover:bg-control focus-visible:shadow-focus"
         >
           <PlusIcon className="size-5" aria-hidden /> Add slide
         </button>

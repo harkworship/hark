@@ -513,14 +513,14 @@ function HitBox({ id, k }: { id: HitId; k: number }) {
         onClick={() => themeUi.set({ sel: id })}
         onKeyDown={(e) => onHitKey(e, id)}
         className={cn(
-          "absolute rounded-[6px] outline-none hover:ring-1 hover:ring-white/50 focus-visible:shadow-focus disabled:pointer-events-none",
+          "absolute rounded outline-none hover:ring-1 hover:ring-white/50 focus-visible:shadow-focus disabled:pointer-events-none",
           fixed ? "cursor-pointer" : "cursor-move",
           on && "ring-2 ring-chalk hover:ring-chalk",
         )}
         style={{ display: "none" }}
       >
         {on && (
-          <span className="absolute -top-8 left-0 rounded-chip bg-chalk px-2 py-0.5 text-[13px] font-medium whitespace-nowrap text-ink">
+          <span className="absolute -top-8 left-0 rounded-chip bg-chalk px-2 py-0.5 text-compact font-medium whitespace-nowrap text-ink">
             {name}
           </span>
         )}
@@ -741,7 +741,7 @@ function FitChip() {
       role="status"
       data-testid="fit-chip"
       className={cn(
-        "block rounded-chip bg-ink/85 px-2.5 py-0.5 text-[13px] font-medium whitespace-nowrap text-white",
+        "block rounded-chip bg-ink/85 px-2.5 py-0.5 text-compact font-medium whitespace-nowrap text-white",
         fit?.overflow && "bg-warning text-ink",
       )}
     >
@@ -898,7 +898,7 @@ export function ThemeStage({ toolbar }: { toolbar?: ReactNode } = {}) {
               onDoubleClick={startMovePhoto}
               onKeyDown={PageKeys}
               className={cn(
-                "relative shrink-0 overflow-hidden rounded-[4px] bg-black outline-none focus-visible:shadow-focus",
+                "relative shrink-0 overflow-hidden rounded bg-black outline-none focus-visible:shadow-focus",
                 bgPicked && "ring-2 ring-chalk",
               )}
               style={{ width: pageW, height: pageH, marginLeft: side }}
@@ -909,7 +909,7 @@ export function ThemeStage({ toolbar }: { toolbar?: ReactNode } = {}) {
                 <div
                   aria-hidden
                   data-testid="edge-guide"
-                  className="pointer-events-none absolute inset-[5%] rounded-[2px] border border-dashed border-white/50"
+                  className="pointer-events-none absolute inset-[5%] rounded-xs border border-dashed border-white/50"
                 />
               )}
               <span
@@ -920,10 +920,10 @@ export function ThemeStage({ toolbar }: { toolbar?: ReactNode } = {}) {
                 style={{ display: "none" }}
               >
                 <span className="absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-chalk" />
-                <span className="absolute top-3 right-4 rounded-chip bg-ink/80 px-2 py-0.5 text-[13px] text-text">
+                <span className="absolute top-3 right-4 rounded-chip bg-ink/80 px-2 py-0.5 text-compact text-text">
                   Before
                 </span>
-                <span className="absolute top-3 left-4 rounded-chip bg-ink/80 px-2 py-0.5 text-[13px] text-text">
+                <span className="absolute top-3 left-4 rounded-chip bg-ink/80 px-2 py-0.5 text-compact text-text">
                   After
                 </span>
               </span>

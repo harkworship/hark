@@ -59,7 +59,7 @@ function FontRow({ family, on, onPick }: { family: string; on: boolean; onPick: 
       aria-selected={on}
       onClick={onPick}
       className={cn(
-        "flex h-11 w-full items-center rounded-[12px] px-3 text-left text-[17px] text-text outline-none hover:bg-control-hover focus-visible:shadow-focus",
+        "flex h-11 w-full items-center rounded-sm px-3 text-left text-[17px] text-text outline-none hover:bg-control-hover focus-visible:shadow-focus",
         on && "bg-chalk text-ink hover:bg-chalk",
       )}
       style={{ fontFamily: `"${family}"` }}
@@ -217,7 +217,7 @@ function EffectsPanel() {
           >
             <span
               className={cn(
-                "overflow-hidden rounded-[16px] ring-offset-2 ring-offset-surface group-hover:ring-1 group-hover:ring-text-3",
+                "overflow-hidden rounded-md ring-offset-2 ring-offset-surface group-hover:ring-1 group-hover:ring-text-3",
                 k === kind && "ring-2 ring-chalk group-hover:ring-2 group-hover:ring-chalk",
               )}
             >
@@ -229,7 +229,7 @@ function EffectsPanel() {
               />
             </span>
             <span
-              className={cn("text-[13px] text-text-2", k === kind && "font-semibold text-text")}
+              className={cn("text-compact text-text-2", k === kind && "font-semibold text-text")}
             >
               {EFFECT_LABELS[k]}
             </span>
@@ -336,12 +336,12 @@ function FiltersPanel() {
                     n.id === "none" ? null : { type: n.id, strength: filter?.strength ?? 100 },
                   )
                 }
-                className="flex flex-col gap-1.5 rounded-[12px] text-left outline-none focus-visible:shadow-focus"
+                className="flex flex-col gap-1.5 rounded-sm text-left outline-none focus-visible:shadow-focus"
               >
                 <span
                   aria-hidden
                   className={cn(
-                    "block aspect-video overflow-hidden rounded-[10px] bg-gradient-to-br from-[#3b4a6b] via-[#a9765a] to-[#e8d3a8]",
+                    "block aspect-video overflow-hidden rounded-sm bg-gradient-to-br from-[#3b4a6b] via-[#a9765a] to-[#e8d3a8]",
                     type === n.id && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
                   )}
                   style={{
@@ -351,7 +351,7 @@ function FiltersPanel() {
                     backgroundPosition: "center",
                   }}
                 />
-                <span className="text-[13px] font-medium text-text">{n.label}</span>
+                <span className="text-compact font-medium text-text">{n.label}</span>
               </button>
             ))}
           </div>

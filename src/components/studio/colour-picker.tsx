@@ -152,7 +152,7 @@ function HexField({ value, onCommit }: { value: string; onCommit: (hex: string) 
   const sent = useRef<string | null>(null)
   return (
     <label className="flex min-w-0 flex-1 items-center gap-2 rounded-full bg-control px-3">
-      <span className="text-[13px] text-text-3">Hex</span>
+      <span className="text-compact text-text-3">Hex</span>
       <input
         value={draft.toUpperCase()}
         aria-label="Hex colour"
@@ -231,7 +231,7 @@ function SvSquare({ hsv, onChange }: { hsv: Hsv; onChange: (h: Hsv, final: boole
         e.stopPropagation()
         step(m[0], m[1])
       }}
-      className="relative h-40 w-full cursor-crosshair touch-none rounded-[16px] outline-none focus-visible:shadow-focus"
+      className="relative h-40 w-full cursor-crosshair touch-none rounded-md outline-none focus-visible:shadow-focus"
       style={{
         background: `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(${hsv.h} 100% 50%))`,
       }}

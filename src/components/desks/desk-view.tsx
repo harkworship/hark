@@ -82,7 +82,7 @@ export function DeskView() {
           520 px is the height the desk gets in the 1024x600 minimum window. */}
       <div
         className={cn(
-          "relative h-full min-h-130 min-w-240 rounded-[20px]",
+          "relative h-full min-h-130 min-w-240 rounded-lg",
           editing && "outline-2 outline-offset-4 outline-action outline-dashed",
         )}
       >
@@ -310,7 +310,7 @@ function EditLayer({ layout }: { layout: Layout }) {
       {drag && <Ghost drag={drag} />}
       <p
         aria-hidden
-        className="pointer-events-none absolute bottom-3 left-1/2 z-30 -translate-x-1/2 rounded-full bg-action px-4 py-1.5 text-[13px] font-semibold whitespace-nowrap text-on-action shadow-lg"
+        className="pointer-events-none absolute bottom-3 left-1/2 z-30 -translate-x-1/2 rounded-full bg-action px-4 py-1.5 text-compact font-semibold whitespace-nowrap text-on-action shadow-lg"
       >
         Drag to move · pull an edge to resize · Esc cancels a drag or leaves
       </p>
@@ -360,7 +360,7 @@ function PieceHandles({
       data-handles={id}
       style={area(rect)}
       className={cn(
-        "relative z-10 rounded-[20px] border border-control-line bg-ink/40",
+        "relative z-10 rounded-lg border border-control-line bg-ink/40",
         lifted && "border-action",
       )}
     >
@@ -469,7 +469,7 @@ function Ghost({ drag }: { drag: Drag }) {
       aria-hidden
       style={area(drag.to)}
       className={cn(
-        "pointer-events-none z-20 grid place-items-center rounded-[20px] border-2 border-dashed p-3 text-center text-sm font-semibold",
+        "pointer-events-none z-20 grid place-items-center rounded-lg border-2 border-dashed p-3 text-center text-sm font-semibold",
         drag.ok
           ? "border-action bg-action/15 text-on-canvas"
           : "border-warning bg-warning/15 text-warning",

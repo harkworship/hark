@@ -25,7 +25,7 @@ function SourceBadge({ source }: { source: string }) {
   }
   return (
     <span
-      className={`rounded px-1.5 py-0.5 text-[0.5625rem] font-medium tracking-wider uppercase ${style.bg} ${style.text}`}
+      className={`rounded px-1.5 py-0.5 text-2xs font-medium tracking-wider uppercase ${style.bg} ${style.text}`}
     >
       {style.label}
     </span>
@@ -193,7 +193,7 @@ export function DetectionsPanel() {
             detectionActions.clearDetections()
             useSongDetectionStore.getState().clearSongDetections()
           }}
-          className="text-[0.625rem] text-text-3 transition-colors hover:text-text"
+          className="text-2xs text-text-3 transition-colors hover:text-text"
         >
           Clear all
         </button>
