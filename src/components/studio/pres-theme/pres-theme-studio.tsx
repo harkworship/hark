@@ -7,13 +7,18 @@
 import { useCallback } from "react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import { ImageIcon, LayersIcon, PaletteIcon, ShapesIcon, TypeIcon, UploadIcon } from "lucide-react"
-import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { DialogNotices, FLOATING_NOTICES } from "@/components/shell/notices"
 import { useBroadcastStore } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { StudioRail, StudioTopBar, type RailTab } from "../shell"
-import { KindSwitch, StudioConfirm, type DesignerTab } from "../theme-kind"
+import {
+  DeleteConfirm as DeleteConfirmDialog,
+  KindSwitch,
+  LeaveConfirm as LeaveConfirmDialog,
+  type DesignerTab,
+} from "../theme-kind"
+import { answerLeave } from "../theme-session"
 import { Stage } from "../slides/slides-studio"
 import { endEditOnFocus, studioKey } from "../slides/studio-keys"
 import { StudioLibrary } from "../slides/library"
@@ -29,6 +34,7 @@ import {
   presThemeUi,
   save,
   switchKind,
+  themeIsDirty,
   usePresThemeUi,
 } from "./actions"
 
@@ -86,39 +92,31 @@ function backOut(): boolean {
   return true
 }
 
-const onStudioKey = studioKey(backOut)
+const onStudioKey = studioKey(backOut, () => void save())
 
 function LeaveConfirm() {
   const open = usePresThemeUi((s) => s.confirm === "leave")
-  const cancel = () => presThemeUi.set({ confirm: null, afterLeave: null })
-  const answer = (saveFirst: boolean) => {
-    const go = presThemeUi.get().afterLeave
-    presThemeUi.set({ confirm: null, afterLeave: null })
-    if (saveFirst) {
-      // Leave once the theme is on disk, or when a write already out took it
-      // there. A failed write keeps the draft unsaved and the Studio open.
-      void save().then((ok) => (ok || !isDirty()) && go?.())
-      return
-    }
-    go?.()
-  }
+  const keep = () => presThemeUi.set({ confirm: null, afterLeave: null })
   return (
-    <StudioConfirm
+    <LeaveConfirmDialog
       open={open}
-      title="Save changes to this theme?"
       body="Leaving without saving drops your changes to the theme."
-      onCancel={cancel}
-    >
-      <Button variant="ghost" onClick={cancel}>
-        Keep editing
-      </Button>
-      <Button variant="outline" onClick={() => answer(false)}>
-        Don&apos;t save
-      </Button>
-      <Button data-autofocus onClick={() => answer(true)}>
-        Save and leave
-      </Button>
-    </StudioConfirm>
+      onKeep={keep}
+      onAnswer={(saveFirst) =>
+        answerLeave(
+          {
+            take: () => {
+              const go = presThemeUi.get().afterLeave
+              keep()
+              return go
+            },
+            save,
+            isDirty,
+          },
+          saveFirst,
+        )
+      }
+    />
   )
 }
 
@@ -126,23 +124,17 @@ function DeleteConfirm() {
   const id = usePresThemeUi((s) => s.deleting)
   const theme = usePresentationStore((s) => s.themes.find((t) => t.id === id) ?? null)
   const isDefault = usePresentationStore((s) => !!id && s.defaultPresentationThemeId === id)
-  const cancel = () => presThemeUi.set({ deleting: null })
   return (
-    <StudioConfirm
-      open={!!theme}
-      title={`Delete ${theme?.name ?? "this theme"}?`}
+    <DeleteConfirmDialog
+      name={theme?.name ?? null}
       body={
         isDefault
           ? "It is the default now, so the first built-in theme takes its place. This can't be undone."
           : "This can't be undone."
       }
-      onCancel={cancel}
-    >
-      <Button variant="ghost" data-autofocus onClick={cancel}>
-        Keep it
-      </Button>
-      <Button onClick={() => theme && deleteTheme(theme.id)}>Delete theme</Button>
-    </StudioConfirm>
+      onKeep={() => presThemeUi.set({ deleting: null })}
+      onDelete={() => theme && deleteTheme(theme.id)}
+    />
   )
 }
 
@@ -168,8 +160,8 @@ export function PresThemeStudio({
   const savedName = usePresThemeUi((s) => s.savedName)
   const saving = usePresThemeUi((s) => s.saving)
   // A boolean, so an edit inside the master doesn't re-render the whole studio.
-  const dirty = usePresentationStore(
-    (s) => !!s.draft && (s.draft.master !== savedMaster || s.themeDraftName !== savedName),
+  const dirty = usePresentationStore((s) =>
+    themeIsDirty(s.draft?.master, s.themeDraftName, savedMaster, savedName),
   )
   const tab = useStudioUi((s) => s.tab)
   const drawerOpen = useStudioUi((s) => s.drawerOpen)

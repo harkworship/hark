@@ -116,8 +116,13 @@ function drawGuides(
 type Gesture = { stop: () => void } | null
 
 export function SlidesCanvas() {
-  const draft = usePresentationStore((s) => s.draft)
+  // Only the active slide and the master, so edits to other slides or the
+  // title don't render the canvas.
   const activeSlideId = usePresentationStore((s) => s.activeSlideId)
+  const slide = usePresentationStore(
+    (s) => s.draft?.slides.find((x) => x.id === s.activeSlideId) ?? null,
+  )
+  const master = usePresentationStore((s) => s.draft?.master ?? null)
   const masterMode = usePresentationStore((s) => s.masterMode)
   const selectedIds = usePresentationStore((s) => s.selectedIds)
   const buildPreviewing = usePresentationStore((s) => s.buildPreviewing)
@@ -127,8 +132,7 @@ export function SlidesCanvas() {
   const crop = useStudioUi((s) => s.crop)
   const trial = useStudioUi((s) => s.templatePreview)
 
-  const slide = draft?.slides.find((x) => x.id === activeSlideId) ?? null
-  const editing = masterMode && draft ? draft.master : slide
+  const editing = masterMode && master ? master : slide
   const elements = useMemo(
     () =>
       [...(editing?.elements ?? [])].filter((e) => !e.hidden).sort((a, b) => a.zIndex - b.zIndex),
@@ -136,28 +140,28 @@ export function SlidesCanvas() {
   )
   const masterEls = useMemo(
     () =>
-      !masterMode && draft
-        ? [...draft.master.elements].filter((e) => !e.hidden).sort((a, b) => a.zIndex - b.zIndex)
+      !masterMode && master
+        ? [...master.elements].filter((e) => !e.hidden).sort((a, b) => a.zIndex - b.zIndex)
         : [],
-    [draft, masterMode],
+    [master, masterMode],
   )
   const previewSlide: Slide | null = useMemo(() => {
-    if (!buildPreviewing || !draft) return null
+    if (!buildPreviewing || !master) return null
     if (masterMode)
       return {
         id: "master-preview",
-        background: draft.master.background,
-        elements: draft.master.elements,
+        background: master.background,
+        elements: master.elements,
       }
-    return slide ? flattenForDisplay(slide, draft.master) : null
-  }, [buildPreviewing, draft, masterMode, slide])
+    return slide ? flattenForDisplay(slide, master) : null
+  }, [buildPreviewing, master, masterMode, slide])
   // A template on trial shows over the slide. It is not in the deck.
   const trialSlide: Slide | null = useMemo(
     () =>
-      trial && draft && !masterMode && trial.slideId === activeSlideId
-        ? flattenForDisplay({ id: trial.slideId, ...trial.content }, draft.master)
+      trial && master && !masterMode && trial.slideId === activeSlideId
+        ? flattenForDisplay({ id: trial.slideId, ...trial.content }, master)
         : null,
-    [trial, draft, masterMode, activeSlideId],
+    [trial, master, masterMode, activeSlideId],
   )
 
   // Stage size, measured by an observer that lives as long as the stage node.

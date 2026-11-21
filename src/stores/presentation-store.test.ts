@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { ELEMENTS } from "@/components/studio/slides/templates"
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -45,32 +46,13 @@ describe("presentation store master defaults + slide background", () => {
     s.updateMasterTextDefaults({ fontSize: 50 })
     s.updateMasterShapeDefaults({ fill: "#abcdef" })
     s.addText()
-    s.addShape("rect")
+    s.addElements([ELEMENTS[0].make(usePresentationStore.getState().draft!.master.shapeDefaults)])
 
     const els = usePresentationStore.getState().draft!.master.elements
     const text = els.find((e) => e.type === "text")!
     const shape = els.find((e) => e.type === "shape")!
     expect(text.type === "text" && text.fontSize).toBe(50)
     expect(shape.type === "shape" && shape.fill).toBe("#abcdef")
-  })
-
-  it("resetSlideBackgroundToMaster copies the master background onto the active slide", async () => {
-    const { usePresentationStore } = await import("./presentation-store")
-    const s = usePresentationStore.getState()
-    s.openNew() // a normal deck: masterMode off, one active slide
-
-    const slideId = usePresentationStore.getState().activeSlideId!
-    // Override only the slide's background…
-    usePresentationStore.getState().updateSlideBackgroundNested("type", "solid")
-    usePresentationStore.getState().updateSlideBackgroundNested("color", "#ff00ff")
-    const overridden = usePresentationStore.getState().draft!.slides.find((x) => x.id === slideId)!
-    expect(overridden.background.color).toBe("#ff00ff")
-
-    // …then re-inherit the master.
-    usePresentationStore.getState().resetSlideBackgroundToMaster()
-    const slide = usePresentationStore.getState().draft!.slides.find((x) => x.id === slideId)!
-    const master = usePresentationStore.getState().draft!.master.background
-    expect(slide.background).toEqual(master)
   })
 })
 

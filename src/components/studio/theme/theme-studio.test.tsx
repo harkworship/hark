@@ -655,6 +655,24 @@ describe("Theme Studio", () => {
     expect(get("status", /All changes saved/)).toBeTruthy()
   })
 
+  it("Don't save after a failed save puts the themes and the default back", async () => {
+    const before = { s: bs().scriptureThemeId, so: bs().songThemeId }
+    click(get("button", "Text"))
+    click(get("button", "Smaller"))
+    disk.save.mockImplementationOnce(() => Promise.reject(new Error("No space left on device")))
+    click(saveButton())
+    await written()
+    expect(get("status", /Not saved/)).toBeTruthy()
+    expect(bs().themes).toEqual(BUILTIN_THEMES)
+    expect(bs().scriptureThemeId).toBe(before.s)
+    expect(bs().songThemeId).toBe(before.so)
+    click(get("button", "Back"))
+    click(get("button", "Don't save"))
+    expect(bs().isDesignerOpen).toBe(false)
+    expect(bs().themes).toEqual(BUILTIN_THEMES)
+    expect(bs().scriptureThemeId).toBe(before.s)
+  })
+
   it("leaves on Save and leave once the save already out lands, with no second write", async () => {
     click(get("button", "Text"))
     click(get("button", "Smaller"))
@@ -878,6 +896,25 @@ describe("Theme Studio", () => {
       click(get("button", "Text"))
       expect(themeUi.get().hover).toBeNull()
     })
+  })
+
+  it("says edits show live while the theme on air is the one being edited", () => {
+    const marker = () => document.querySelector('[data-testid="on-screen-now"]')
+    // Nothing is on the output, so the edits reach no one.
+    expect(marker()).toBeNull()
+    const kind = bs().programKind ?? "scripture"
+    act(() =>
+      useBroadcastStore.setState({
+        programKind: kind,
+        programCountdown: { label: "x", endsAt: Date.now() + 1000 } as never,
+      }),
+    )
+    expect(marker()?.textContent).toContain("On screen now: edits show live")
+    // Another theme is the default for what is on air, so this one is not on screen.
+    act(() => useBroadcastStore.setState({ scriptureThemeId: "other", songThemeId: "other" }))
+    expect(marker()).toBeNull()
+    act(() => useBroadcastStore.setState({ programCountdown: null }))
+    expect(marker()).toBeNull()
   })
 
   it("lists the church's own themes under Your themes", () => {

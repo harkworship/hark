@@ -7,14 +7,16 @@ import { create } from "zustand"
 import { useBroadcastStore } from "@/stores"
 import { flushPresentationThemes, usePresentationStore } from "@/stores/presentation-store"
 import type { SlideMaster } from "@/types/presentation"
+import { sameValue } from "@/lib/same-value"
 import { studioUi } from "../slides/studio-ui"
 import type { DesignerTab } from "../theme-kind"
+import { createSave } from "../theme-session"
 
 const ps = () => usePresentationStore.getState()
 const bs = () => useBroadcastStore.getState()
 
 interface PresThemeUi {
-  /** The master as it was opened or last saved. The draft is unsaved when it is another object. */
+  /** The master as it was opened or last saved. The draft is unsaved when it differs in value. */
   savedMaster: SlideMaster | null
   savedName: string
   saving: "saving" | "failed" | null
@@ -66,12 +68,22 @@ export function openFirstTheme(): void {
   openTheme(s.themes.some((t) => t.id === id) ? (id ?? undefined) : s.themes[0]?.id)
 }
 
-/** Unsaved when the master or the name is not what was opened or last saved. */
+/** Unsaved when the master or the name is not what was opened or last saved, by value. */
 export function isDirty(): boolean {
   const s = ps()
-  if (!s.draft) return false
   const ui = presThemeUi.get()
-  return s.draft.master !== ui.savedMaster || s.themeDraftName !== ui.savedName
+  return themeIsDirty(s.draft?.master, s.themeDraftName, ui.savedMaster, ui.savedName)
+}
+
+/** The same test for a selector, which has the state and the saved copy in hand. */
+export function themeIsDirty(
+  master: SlideMaster | undefined,
+  name: string,
+  savedMaster: SlideMaster | null,
+  savedName: string,
+): boolean {
+  if (!master) return false
+  return !sameValue(master, savedMaster) || name !== savedName
 }
 
 /** Run `go` now, or once the leave question is answered when there are unsaved changes. */
@@ -80,33 +92,40 @@ export function askToLeave(go: () => void): void {
   else go()
 }
 
-/** The save on its way to disk, if any. */
-let out: Promise<boolean> | null = null
-
 /**
  * Save the draft as a theme and wait for the disk. A built-in or new theme
  * saves as a copy of your own, and the copy is the theme open from then on,
  * so a later save, undo or redo never makes a second one. The draft counts as
  * saved only once presentation-themes.json is written. When the write fails,
- * the changes stay unsaved and the top bar says so. While a save is out, a
- * second call waits for it and saves again only if the draft changed since.
+ * the changes stay unsaved and the top bar says so.
  */
-export function save(): Promise<boolean> {
-  if (out) return out.then((ok) => ok && (!isDirty() || save()))
-  if (!ps().draft || !isDirty()) return Promise.resolve(false)
-  out = write().finally(() => (out = null))
-  return out
-}
+export const save = createSave({
+  ready: () => !!ps().draft,
+  isDirty,
+  write: () => write(),
+})
 
 async function write(): Promise<boolean> {
-  const { draft, themeDraftName } = ps()
+  const { draft, themeDraftName, themes, themeEditingId: editingBefore } = ps()
   const master = draft?.master ?? null
   ps().saveThemeDesigner()
+  const assigned = ps().themeEditingId
   presThemeUi.set({ saving: "saving" })
   const ok = await flushPresentationThemes()
   if (!ok) {
+    // The store took the save before the disk did. Put the themes back, so
+    // Don't save is true and a later save starts from here.
+    usePresentationStore.setState((s) => ({
+      themes,
+      themeEditingId: s.themeEditingId === assigned ? editingBefore : s.themeEditingId,
+    }))
     presThemeUi.set({ saving: "failed" })
     return false
+  }
+  // A theme opened while the write was out has its own saved state.
+  if (ps().themeEditingId !== assigned) {
+    presThemeUi.set({ saving: null })
+    return true
   }
   presThemeUi.set({ saving: null, savedMaster: master, savedName: themeDraftName })
   return true

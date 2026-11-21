@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { Presentation, SlideMaster } from "@/types/presentation"
 import { PRESENTATION_VERSION } from "@/types/presentation"
 import { DEFAULT_TRANSITION } from "@/types/transition"
+import { ELEMENTS } from "@/components/studio/slides/templates"
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -17,7 +18,7 @@ async function openDeck() {
   const { usePresentationStore } = await import("./presentation-store")
   const s = usePresentationStore.getState()
   s.openNew()
-  for (let i = 0; i < 4; i++) usePresentationStore.getState().addSlide()
+  for (let i = 0; i < 4; i++) usePresentationStore.getState().insertSlide(null)
   const draft = usePresentationStore.getState().draft!
   usePresentationStore.setState({
     draft: { ...draft, slides: draft.slides.map((x, i) => ({ ...x, id: `s${i}` })) },
@@ -137,7 +138,7 @@ describe("Studio slide actions with undo and redo", () => {
 
   it("commitElements and patchElements are one undo step each", async () => {
     const { get } = await openDeck()
-    get().addShape("rect")
+    get().addElements([ELEMENTS[0].make(get().draft!.master.shapeDefaults)])
     const id = get().draft!.slides[0].elements[0].id
     const before = get().past.length
     get().patchElements({ [id]: { x: 777 } })
@@ -149,7 +150,7 @@ describe("Studio slide actions with undo and redo", () => {
 
   it("addElements stacks on top and selects the new items", async () => {
     const { get } = await openDeck()
-    get().addShape("rect")
+    get().addElements([ELEMENTS[0].make(get().draft!.master.shapeDefaults)])
     const first = get().draft!.slides[0].elements[0]
     get().addElements([{ ...first, id: "new", zIndex: 0 }])
     const added = get().draft!.slides[0].elements.find((e) => e.id === "new")!
@@ -355,5 +356,102 @@ describe("studio helpers", () => {
         expect(e.y + e.h).toBeLessThanOrEqual(SLIDE_H)
       }
     }
+  })
+})
+
+describe("deck-scoped state", () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+
+  it("a deck opened after a theme was applied does not count that theme as applied", async () => {
+    const { usePresentationStore: store } = await import("./presentation-store")
+    store.getState().openNew()
+    store.getState().saveMasterAsTheme("Easter")
+    const id = store.getState().activeThemeId
+    expect(id).toBeTruthy()
+    store.getState().closeEditor()
+    store.getState().openNew()
+    expect(store.getState().activeThemeId).toBeNull()
+    store.getState().applyTheme(id!)
+    expect(store.getState().activeThemeId).toBe(id)
+    const deckId = store.getState().items[0]?.id
+    store.getState().closeEditor()
+    if (deckId) {
+      store.getState().openEditor(deckId)
+      expect(store.getState().activeThemeId).toBeNull()
+    }
+  })
+
+  it("undo and redo keep the current deck title", async () => {
+    const { usePresentationStore: store } = await import("./presentation-store")
+    const s = store.getState()
+    s.openNew()
+    s.setTitle("First")
+    store.getState().addText()
+    store.getState().setTitle("Second")
+    store.getState().undo()
+    expect(store.getState().draft!.title).toBe("Second")
+    expect(store.getState().draft!.slides[0].elements).toHaveLength(0)
+    store.getState().redo()
+    expect(store.getState().draft!.title).toBe("Second")
+    expect(store.getState().draft!.slides[0].elements).toHaveLength(1)
+  })
+
+  it("a master background change moves the slides that still match it", async () => {
+    const { usePresentationStore: store } = await import("./presentation-store")
+    store.getState().openNew()
+    store.getState().insertSlide(null)
+    const own = { type: "solid" as const, color: "#00ff00", gradient: null, image: null }
+    const [a, b] = store.getState().draft!.slides
+    store.getState().setActiveSlide(b.id)
+    store.getState().setSlideBackground(own)
+    store.getState().setMasterMode(true)
+    const next = { ...own, color: "#123456" }
+    store.getState().setSlideBackground(next)
+    const d = store.getState().draft!
+    expect(d.master.background.color).toBe("#123456")
+    expect(d.slides.find((x) => x.id === a.id)!.background.color).toBe("#123456")
+    expect(d.slides.find((x) => x.id === b.id)!.background.color).toBe("#00ff00")
+    store.getState().undo()
+    const u = store.getState().draft!
+    expect(u.master.background.color).toBe("#000000")
+    expect(u.slides.find((x) => x.id === a.id)!.background.color).toBe("#000000")
+  })
+})
+
+describe("theme designer sample slide", () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+
+  it("the sample slide follows the master background", async () => {
+    const { usePresentationStore: store } = await import("./presentation-store")
+    store.getState().openThemeDesigner()
+    const bg = { type: "solid" as const, color: "#abcdef", gradient: null, image: null }
+    store.getState().setSlideBackground(bg)
+    const d = store.getState().draft!
+    expect(d.master.background.color).toBe("#abcdef")
+    expect(d.slides[0].background.color).toBe("#abcdef")
+  })
+})
+
+describe("undo history without clones", () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+
+  it("every undo step still holds the deck as it was, and an edit leaves other slides as the same objects", async () => {
+    const { get } = await openDeck()
+    const before = get().draft!
+    get().setSlidesTransition(["s1"], { ...DEFAULT_TRANSITION, durationMs: 777 })
+    const after = get().draft!
+    expect(after.slides[2]).toBe(before.slides[2])
+    expect(after.slides[1]).not.toBe(before.slides[1])
+    expect(before.slides[1].transition?.durationMs).not.toBe(777)
+    get().undo()
+    expect(get().draft!.slides[1].transition?.durationMs).not.toBe(777)
+    get().redo()
+    expect(get().draft!.slides[1].transition?.durationMs).toBe(777)
   })
 })

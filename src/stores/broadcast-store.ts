@@ -300,14 +300,30 @@ function deriveProgramFrame(
   return { backgroundKey: "__black__", foregroundKey: null, transition: BLACK_TRANSITION }
 }
 
+/** The theme the current program kind shows is the one being edited, so edits reach the room. */
+function editsGoLive(
+  state: Pick<
+    BroadcastState,
+    "draftTheme" | "editingThemeId" | "programKind" | "songThemeId" | "scriptureThemeId"
+  >,
+): boolean {
+  if (!state.draftTheme) return false
+  const liveThemeId = state.programKind === "song" ? state.songThemeId : state.scriptureThemeId
+  return state.editingThemeId === liveThemeId
+}
+
+/** True while unsaved edits to a theme show on the room screen as they are made. */
+export function isEditingOnScreen(s: BroadcastState): boolean {
+  return editsGoLive(s) && isOnAir(s)
+}
+
 function emitDraftToBroadcast(state: BroadcastState): void {
   if (!state.draftTheme) return
   // When editing the theme the current program kind uses, push the draft so
   // edits show live on the output window. The content and so the frame key are
   // unchanged, so the look updates without re-animating. A new transition takes
   // effect on the next content change.
-  const liveThemeId = state.programKind === "song" ? state.songThemeId : state.scriptureThemeId
-  if (state.editingThemeId === liveThemeId) {
+  if (editsGoLive(state)) {
     const globalDefault = useSettingsStore.getState().defaultTransition
     const { backgroundKey, foregroundKey, transition } = deriveProgramFrame(
       state,
