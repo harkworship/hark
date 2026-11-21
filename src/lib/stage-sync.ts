@@ -42,8 +42,9 @@ function computeNext(): StageNext | null {
   if (!s.liveItem) return null
   const bs = useBroadcastStore.getState()
   const theme = bs.themes.find((t) => t.id === bs.scriptureThemeId)
+  const songTheme = bs.themes.find((t) => t.id === bs.songThemeId)
 
-  const slides = slidesForItem(currentItem(s.liveItem), theme)
+  const slides = slidesForItem(currentItem(s.liveItem), theme, songTheme)
   const within = slides[s.liveSlideIndex + 1]
   if (within) return { label: within.label, text: textOf(within.render.segments) }
 

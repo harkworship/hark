@@ -2,8 +2,9 @@ import { invoke } from "@tauri-apps/api/core"
 import { island } from "@/engine/island"
 import { formatPassageReference } from "@/lib/reference-parser"
 import { useBibleStore } from "@/stores/bible-store"
-import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { scheduleActions, songSlides, useScheduleStore } from "@/stores/schedule-store"
 import { useSongStore } from "@/stores/song-store"
+import { slideOfSection } from "@/lib/song-slides"
 import type {
   HymnalInfo,
   MediaItem,
@@ -109,7 +110,11 @@ export async function sendSong(
     sibling,
     only: picked && picked.length < song.sections.length ? picked : undefined,
   })
-  useSongStore.getState().setActiveSectionIndex(picked?.[0] ?? 0)
+  // The Songs panel marks the slide that was cued: the title slide when the
+  // theme has one, or else the first slide of the first picked stanza.
+  const all = songSlides(song, { displayMode, sibling })
+  const first = all[0]?.section === -1 ? 0 : slideOfSection(all, picked?.[0] ?? 0)
+  useSongStore.getState().setActiveSectionIndex(first)
   return true
 }
 

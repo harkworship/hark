@@ -25,6 +25,7 @@ import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useUiStore } from "@/stores/ui-store"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { TopBar } from "./top-bar"
 
 declare global {
@@ -53,10 +54,10 @@ beforeEach(() => {
   root = createRoot(host)
   act(() =>
     root.render(
-      <>
+      <TooltipProvider>
         <TopBar />
         <Said />
-      </>,
+      </TooltipProvider>,
     ),
   )
 })
@@ -326,7 +327,9 @@ describe("TopBar", () => {
         })
         await vi.waitFor(() => expect(pick.isConnected).toBe(false))
 
-        await act(async () => key("Escape"))
+        // The Theme Studio ignores Esc and closes from its Back button.
+        if (item === "Theme designer") await press(document.querySelector('[aria-label="Back"]')!)
+        else await act(async () => key("Escape"))
         await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
         // Radix hands focus on a tick after the dialog goes.
         await vi.waitFor(() => expect(document.activeElement).toBe(more))
@@ -344,6 +347,58 @@ describe("TopBar", () => {
     // The designer is a lazy chunk, which can take a while to load on a busy machine.
     15_000,
   )
+
+  it("gives Enter back to More when the Theme designer closes after a second open", async () => {
+    vi.useRealTimers()
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+    const stop = startKeymap()
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    try {
+      const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
+      const key = (k: string) => {
+        const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })
+        document.activeElement!.dispatchEvent(e)
+        return e
+      }
+      const round = async () => {
+        // Tab away and back, so More is a keyboard home again.
+        more.blur()
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+        more.focus()
+        await act(async () => key("Enter"))
+        const pick = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+          (el) => el.textContent === "Theme designer",
+        )!
+        pick.focus()
+        await act(async () => pick.click())
+        await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull(), {
+          timeout: 10_000,
+        })
+        await vi.waitFor(() => expect(pick.isConnected).toBe(false))
+        await press(document.querySelector('[aria-label="Back"]')!)
+        await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+        await vi.waitFor(() => expect(document.activeElement).toBe(more))
+      }
+      // The first open loads the chunk. The second mounts the Studio the moment the menu closes.
+      await round()
+      await round()
+      await act(async () => key("Enter"))
+      expect(document.querySelector('[role="menu"]')).not.toBeNull()
+      expect(take).not.toHaveBeenCalled()
+    } finally {
+      take.mockRestore()
+      stop()
+      act(() => useBroadcastStore.getState().setDesignerOpen(false))
+      vi.unstubAllGlobals()
+    }
+  }, 20_000)
 
   /** A mouse press as the webview sends it, from pointerdown to click. */
   const press = async (el: Element) => {
@@ -399,9 +454,10 @@ describe("TopBar", () => {
           },
           { timeout: 10_000 },
         )
-        const close = [...dialog.querySelectorAll("button")].find(
-          (b) => b.textContent?.trim() === "Close",
-        )!
+        // The Theme Studio has a Back button where the dialog has Close.
+        const close =
+          dialog.querySelector<HTMLButtonElement>('[aria-label="Back"]') ??
+          [...dialog.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Close")!
         await press(close)
         await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
         await act(() => new Promise<void>((r) => setTimeout(r, 0)))

@@ -29,6 +29,8 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { startKeymap } from "@/engine/keymap"
 import { startSongs } from "@/engine/songs"
 import { songActions } from "@/hooks/use-songs"
+import { BUILTIN_THEMES } from "@/lib/builtin-themes"
+import { songDesignOf } from "@/lib/song-style"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSongStore } from "@/stores/song-store"
@@ -252,5 +254,24 @@ describe("songs tab", () => {
     await act(async () => useBroadcastStore.getState().setPreview(null))
     expect(stanza().textContent).not.toContain("In preview")
     expect(stanza().className).not.toContain("border-sel-edge")
+  })
+
+  it("marks the stanza in Preview when the song theme adds a title slide", async () => {
+    const base = BUILTIN_THEMES[1]
+    const theme = { ...base, id: "song-title", song: { ...songDesignOf(base), titleSlide: true } }
+    const before = useBroadcastStore.getState()
+    useBroadcastStore.setState({ themes: [theme], songThemeId: theme.id })
+    try {
+      await act(async () => root.render(<SongsTab />))
+      const stanza = (label: string) =>
+        [...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith(label))!
+      // Slide 0 is the title, so the refrain is slide 2.
+      await act(async () => scheduleActions.cueSong(SONG, 2))
+      expect(useBroadcastStore.getState().preview?.segments[0].text).toBe("ref a")
+      expect(stanza("Refrain").textContent).toContain("In preview")
+      expect(stanza("Verse 1").textContent).not.toContain("In preview")
+    } finally {
+      useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
+    }
   })
 })

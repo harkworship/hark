@@ -3,11 +3,11 @@ import { flushSync } from "react-dom"
 import { emit, listen } from "@tauri-apps/api/event"
 import { renderVerse } from "@/lib/verse-renderer"
 import { ensureThemeImages } from "@/lib/theme-images"
+import { ensureThemeFonts } from "@/lib/theme-fonts"
 import type { BroadcastTheme, VerseRenderData, CountdownState } from "@/types/broadcast"
 import type { MediaItem, Slide } from "@/types"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
-import { buildStartDelaySeconds } from "@/lib/transition"
 import { objectFitOf } from "@/types/media"
 import {
   atEnd,
@@ -29,11 +29,8 @@ import {
 } from "@/lib/screens"
 import { slideLayers } from "@/components/broadcast/slide-layers"
 import { CountdownView } from "@/components/broadcast/countdown-view"
-import {
-  LayeredTransition,
-  CanvasFrame,
-  BackgroundMotionLayer,
-} from "@/components/broadcast/transition-compositor"
+import { LayeredTransition, BlackFrame } from "@/components/broadcast/transition-compositor"
+import { verseFrames } from "@/components/broadcast/verse-frames"
 import { NdiCanvasCapturer } from "@/lib/ndi-capture"
 import { getNdiStatus, NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "@/lib/ndi-status"
 
@@ -154,8 +151,11 @@ export function LiveOutputView() {
       } else {
         setPayload(p)
       }
-      if (p?.theme)
-        ensureThemeImages(p.theme, imageCacheRef.current, () => drawNdi(payloadRef.current))
+      if (p?.theme) {
+        const redraw = () => drawNdi(payloadRef.current)
+        ensureThemeImages(p.theme, imageCacheRef.current, redraw)
+        ensureThemeFonts(p.theme, redraw)
+      }
       drawNdi(p)
     },
     [drawNdi],
@@ -265,29 +265,8 @@ function renderFrame(payload: LivePayload | null): {
       foreground: null,
     }
   }
-  if (verse) {
-    const transition = payload.transition ?? DEFAULT_TRANSITION
-    return {
-      background: (
-        <BackgroundMotionLayer motion={theme.background.motion}>
-          <CanvasFrame theme={theme} verse={verse} layer="background" />
-        </BackgroundMotionLayer>
-      ),
-      foreground: (
-        <CanvasFrame
-          theme={theme}
-          verse={verse}
-          layer="foreground"
-          revealDelaySeconds={buildStartDelaySeconds(transition)}
-        />
-      ),
-    }
-  }
+  if (verse) return verseFrames(theme, verse, payload.transition ?? DEFAULT_TRANSITION)
   return { background: <BlackFrame />, foreground: null }
-}
-
-function BlackFrame() {
-  return <div style={{ position: "absolute", inset: 0, background: "#000" }} />
 }
 
 /** Tell the main window this take of a clip has started, once per take. */

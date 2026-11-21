@@ -19,9 +19,13 @@ import {
   useScheduleStore,
   scheduleActions,
   programShows,
+  songSlides,
+  startSongFollow,
   programSourceKey,
   startDeckFollow,
 } from "./schedule-store"
+import { BUILTIN_THEMES } from "@/lib/builtin-themes"
+import { songDesignOf } from "@/lib/song-style"
 import { useBroadcastStore } from "./broadcast-store"
 import { usePresentationStore } from "./presentation-store"
 import { island } from "@/engine/island"
@@ -125,6 +129,128 @@ describe("schedule live flow", () => {
     // Past the last stanza. An ephemeral live item has no schedule neighbour, so it stays put.
     scheduleActions.liveAdvance(1)
     expect(useScheduleStore.getState().liveSlideIndex).toBe(2)
+  })
+
+  it("steps through the song theme's title and split slides, as the strip shows them", () => {
+    const base = BUILTIN_THEMES[1]
+    const theme = {
+      ...base,
+      id: "song-split",
+      song: { ...songDesignOf(base), titleSlide: true, linesPerSlide: 1 },
+    }
+    const before = useBroadcastStore.getState()
+    useBroadcastStore.setState({ themes: [theme], songThemeId: theme.id })
+    try {
+      const strip = songSlides(SONG).map((s) => s.label)
+      expect(strip).toEqual(["Title", "Verse 1a", "Verse 1b", "Refrain a", "Refrain b", "Verse 2"])
+      scheduleActions.cueSong(SONG, 0)
+      scheduleActions.commitLive()
+      const shown = [useBroadcastStore.getState().program?.song?.label]
+      for (let i = 1; i < strip.length; i++) {
+        scheduleActions.liveAdvance(1)
+        shown.push(useBroadcastStore.getState().program?.song?.label)
+      }
+      expect(shown).toEqual(strip)
+      expect(useBroadcastStore.getState().program?.segments[0]?.text).toBe("line c")
+      scheduleActions.liveAdvance(-1)
+      expect(useBroadcastStore.getState().program?.segments[0]?.text).toBe("ref b")
+    } finally {
+      useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
+    }
+  })
+
+  it("keeps a live and cued hymn's place when its slide settings are saved", () => {
+    const base = BUILTIN_THEMES[1]
+    const plain = { ...base, id: "song-plain", song: { ...songDesignOf(base), titleSlide: false } }
+    const before = useBroadcastStore.getState()
+    useBroadcastStore.setState({ themes: [plain], songThemeId: plain.id })
+    const stop = startSongFollow()
+    try {
+      // Live on the refrain, the second verse cued.
+      scheduleActions.cueSong(SONG, 1)
+      scheduleActions.commitLive()
+      scheduleActions.cueSong(SONG, 2)
+      expect(useBroadcastStore.getState().program?.song?.label).toBe("Refrain")
+
+      // The Song designer saves a title slide and one line a slide.
+      const split = {
+        ...plain,
+        song: { ...plain.song, titleSlide: true, linesPerSlide: 1 },
+      }
+      useBroadcastStore.setState({ themes: [split] })
+      const st = useScheduleStore.getState()
+      const labels = songSlides(SONG).map((x) => x.label)
+      expect(labels[st.liveSlideIndex]).toBe("Refrain a")
+      expect(labels[st.cuedIndex]).toBe("Verse 2")
+      // Next airs the words after the refrain's first part, not a verse.
+      scheduleActions.liveAdvance(1)
+      expect(useBroadcastStore.getState().program?.song?.label).toBe("Refrain b")
+
+      // And back: the title slide goes, and the part goes back to its section.
+      useBroadcastStore.setState({ themes: [plain] })
+      expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
+      expect(useScheduleStore.getState().cuedIndex).toBe(2)
+    } finally {
+      stop()
+      useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
+    }
+  })
+
+  it("Preview and Take agree on a cued hymn after its slide settings are saved", () => {
+    const base = BUILTIN_THEMES[1]
+    const plain = { ...base, id: "song-plain", song: { ...songDesignOf(base), titleSlide: false } }
+    const before = useBroadcastStore.getState()
+    useBroadcastStore.setState({ themes: [plain], songThemeId: plain.id })
+    const stop = startSongFollow()
+    const bs = () => useBroadcastStore.getState()
+    try {
+      // Verse 2 cued. Then the Song designer saves a title slide.
+      scheduleActions.cueSong(SONG, 2)
+      expect(bs().preview?.song?.label).toBe("Verse 2")
+      useBroadcastStore.setState({
+        themes: [{ ...plain, song: { ...plain.song, titleSlide: true } }],
+      })
+      expect(bs().preview?.song?.label).toBe("Verse 2")
+      scheduleActions.commitLive()
+      expect(bs().program?.song?.label).toBe("Verse 2")
+      expect(bs().program).toEqual(bs().preview)
+
+      // Verse 1 cued, then one line a slide: Preview shows the part that airs.
+      scheduleActions.cueSong(SONG, 1)
+      expect(bs().preview?.song?.label).toBe("Verse 1")
+      useBroadcastStore.setState({
+        themes: [{ ...plain, song: { ...plain.song, titleSlide: true, linesPerSlide: 1 } }],
+      })
+      expect(bs().preview?.segments.map((x) => x.text)).toEqual(["line a"])
+      const shown = bs().preview
+      scheduleActions.commitLive()
+      expect(bs().program).toEqual(shown)
+    } finally {
+      stop()
+      useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
+    }
+  })
+
+  it("leaves Preview alone after a save when it no longer shows the cued hymn", () => {
+    const base = BUILTIN_THEMES[1]
+    const plain = { ...base, id: "song-plain", song: { ...songDesignOf(base), titleSlide: false } }
+    const before = useBroadcastStore.getState()
+    useBroadcastStore.setState({ themes: [plain], songThemeId: plain.id })
+    const stop = startSongFollow()
+    const bs = () => useBroadcastStore.getState()
+    try {
+      scheduleActions.cueSong(SONG, 2)
+      // Other words go to Preview while the hymn stays cued.
+      const other = { ...bs().preview!, reference: "John 3:16" }
+      bs().setPreview(other)
+      useBroadcastStore.setState({
+        themes: [{ ...plain, song: { ...plain.song, titleSlide: true } }],
+      })
+      expect(bs().preview).toEqual(other)
+    } finally {
+      stop()
+      useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
+    }
   })
 
   it("clicking a strip slide moves the live program", () => {

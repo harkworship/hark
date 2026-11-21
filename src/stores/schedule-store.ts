@@ -23,10 +23,10 @@ import type {
   Presentation,
   Slide,
 } from "@/types"
-import type { VerseRenderData, VerseSegment } from "@/types/broadcast"
 import { slidesForItem } from "@/lib/schedule-slides"
+import { songSlideRules } from "@/lib/song-slides"
 import { useBroadcastStore } from "@/stores/broadcast-store"
-import type { BroadcastTheme } from "@/types/broadcast"
+import type { BroadcastTheme, VerseRenderData, VerseSegment } from "@/types/broadcast"
 import { pairSections, type HymnDisplayMode } from "@/lib/hymn-pairing"
 import { visibleSlides } from "@/lib/presentation-migrate"
 import { notify } from "@/engine/notify"
@@ -417,6 +417,19 @@ function songItem(song: Song, opts?: CueSongOpts): SongScheduleItem {
   }
 }
 
+/**
+ * The slides an open song cues, in the order Next steps through them. The
+ * Songs panel lists these, so a click cues the slide it shows. Without a
+ * theme, the active song theme decides the title slide and line splits.
+ */
+export function songSlides(
+  song: Song,
+  opts?: SongDisplayOpts,
+  theme: BroadcastTheme | null | undefined = songTheme(),
+): ScheduleSlide[] {
+  return slidesForItem(songItem(song, opts), undefined, theme)
+}
+
 function mediaItem(media: MediaItem): MediaScheduleItem {
   return {
     kind: "media",
@@ -461,6 +474,20 @@ function themeKindOf(item: ScheduleItem): "scripture" | "song" | null {
 function scriptureTheme(): BroadcastTheme | undefined {
   const bs = useBroadcastStore.getState()
   return bs.themes.find((t) => t.id === bs.scriptureThemeId)
+}
+
+/** The active song default theme. Its slide settings decide a hymn's slides. */
+function songTheme(): BroadcastTheme | undefined {
+  const bs = useBroadcastStore.getState()
+  return bs.themes.find((t) => t.id === bs.songThemeId)
+}
+
+/**
+ * An item's slides as they air now, with the scripture theme's reflow and the
+ * song theme's title slide and line splits.
+ */
+export function itemSlides(item: ScheduleItem): ScheduleSlide[] {
+  return slidesForItem(currentItem(item), scriptureTheme(), songTheme())
 }
 
 /**
@@ -654,6 +681,71 @@ export function startDeckFollow(): () => void {
   })
 }
 
+/** The song default theme in a broadcast store state. */
+function songThemeIn(s: ReturnType<typeof useBroadcastStore.getState>) {
+  return s.themes.find((t) => t.id === s.songThemeId)
+}
+
+/**
+ * Where a hymn's cursor goes when its slide settings change. The slide keeps
+ * its section and part when the new slides have it. Otherwise it goes to the
+ * first slide of its section. The title slide goes to the new title slide, or
+ * to the first slide when there is none.
+ */
+function followSong(
+  item: ScheduleItem | null,
+  index: number,
+  before: BroadcastTheme | undefined,
+  after: BroadcastTheme | undefined,
+): { index: number; was: ScheduleSlide; now: ScheduleSlide | undefined } | null {
+  if (item?.kind !== "song") return null
+  const was = slidesForItem(item, undefined, before)[index]
+  if (!was) return null
+  const slides = slidesForItem(item, undefined, after)
+  const same = slides.findIndex((x) => x.id === was.id)
+  const section = slides.findIndex((x) => x.section === was.section)
+  const to = same >= 0 ? same : section >= 0 ? section : 0
+  return { index: to, was, now: slides[to] }
+}
+
+/** Whether Preview shows these words: the same reference, lines and slide. */
+function previewShows(
+  preview: VerseRenderData | null,
+  render: VerseRenderData | null | undefined,
+): boolean {
+  return !!preview && !!render && JSON.stringify(preview) === JSON.stringify(render)
+}
+
+/**
+ * Keep a live or cued hymn's place when the song theme's slide settings
+ * change, such as a save in the Song designer. The live and cued index point
+ * at the same words in the new slides, so Next airs what follows them.
+ */
+export function startSongFollow(): () => void {
+  return useBroadcastStore.subscribe((s, prev) => {
+    if (s.themes === prev.themes && s.songThemeId === prev.songThemeId) return
+    const before = songThemeIn(prev)
+    const after = songThemeIn(s)
+    const a = songSlideRules(before)
+    const b = songSlideRules(after)
+    if (a.titleSlide === b.titleSlide && a.linesPerSlide === b.linesPerSlide) return
+    const st = useScheduleStore.getState()
+    const live = followSong(st.liveItem, st.liveSlideIndex, before, after)
+    const cued = followSong(st.cuedItem, st.cuedIndex, before, after)
+    if (live === null && cued === null) return
+    useScheduleStore.setState({
+      ...(live !== null && { liveSlideIndex: live.index }),
+      ...(cued !== null && { cuedIndex: cued.index }),
+    })
+    // Preview follows the cue while it still shows the cued slide, so Take
+    // airs the words Preview shows.
+    const bs = useBroadcastStore.getState()
+    if (cued?.now && previewShows(bs.preview, cued.was.render)) {
+      bs.setPreview(cued.now.render, null, null, "song")
+    }
+  })
+}
+
 /**
  * A deck edit changes the live item's content revision and the live slide's
  * index, so the key Program kept no longer names what is on air. Re-key it
@@ -709,7 +801,7 @@ function gapTarget(
 
 /** Slides of an item as it airs now. */
 function liveSlidesOf(item: ScheduleItem) {
-  return slidesForItem(currentItem(item), scriptureTheme())
+  return itemSlides(item)
 }
 
 /**
@@ -757,7 +849,7 @@ function sayNothingToShow(item: ScheduleItem, slides: unknown[]): void {
 /** Cue an item's slide into Preview on single click. Nothing airs. */
 function cueItem(scheduled: ScheduleItem, index: number): void {
   const item = currentItem(scheduled)
-  const slides = slidesForItem(item, scriptureTheme())
+  const slides = slidesForItem(item, scriptureTheme(), songTheme())
   sayNothingToShow(item, slides)
   const slide = slides[index]
   useScheduleStore.getState().setCued(item, index)
@@ -774,7 +866,7 @@ function cueItem(scheduled: ScheduleItem, index: number): void {
 /** Move the live program to a slide of the live item. The strip and ↑/↓ keys use this. */
 function liveGoto(scheduled: ScheduleItem, index: number): void {
   const item = currentItem(scheduled)
-  const slides = slidesForItem(item, scriptureTheme())
+  const slides = slidesForItem(item, scriptureTheme(), songTheme())
   sayNothingToShow(item, slides)
   const slide = slides[index]
   if (!slide) return
@@ -838,7 +930,7 @@ function hasPreview(s: ProgramState): boolean {
  * slide without its on-air mark.
  */
 export function holdForBlack(item: ScheduleItem, index: number, buildStep: number): void {
-  const held = slidesForItem(item, scriptureTheme())[index]
+  const held = slidesForItem(item, scriptureTheme(), songTheme())[index]
   useBroadcastStore.setState({
     preBlackProgram: held.render,
     preBlackMedia: held.media ?? null,

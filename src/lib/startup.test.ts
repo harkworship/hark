@@ -375,9 +375,9 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       expect(usePresentationStore.getState().themes.map((t) => t.id)).toContain("p1")
       expect(useBroadcastStore.getState().themes.map((t) => t.id)).toContain("t1")
       const { collectThemeImageUrls } = await import("./theme-images")
-      expect(useBroadcastStore.getState().themes.flatMap(collectThemeImageUrls)).toContain(
-        imageOverlay.src,
-      )
+      expect(
+        useBroadcastStore.getState().themes.flatMap((t) => collectThemeImageUrls(t)),
+      ).toContain(imageOverlay.src)
     } finally {
       delete saved["presentations-library.json"]
       delete saved["presentation-themes.json"]
@@ -396,7 +396,7 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       const { collectThemeImageUrls } = await import("./theme-images")
       const themes = useBroadcastStore.getState().themes
       expect(themes.map((t) => t.id)).not.toContain("t1")
-      expect(() => themes.flatMap(collectThemeImageUrls)).not.toThrow()
+      expect(() => themes.flatMap((t) => collectThemeImageUrls(t))).not.toThrow()
     } finally {
       delete saved["broadcast-themes.json"]
     }

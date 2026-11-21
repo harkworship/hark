@@ -87,6 +87,8 @@ export interface ScheduleSlide {
   id: string
   label: string
   render: VerseRenderData
+  /** On a hymn slide, the section it shows part of. -1 is the title slide. */
+  section?: number
   media?: MediaItem
   slide?: Slide
 }

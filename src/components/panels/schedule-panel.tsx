@@ -20,6 +20,7 @@ import { search } from "@/search/store"
 import { useScheduleStore, useBroadcastStore, scheduleActions, programShows } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { visibleSlides } from "@/lib/presentation-migrate"
+import { slidesForItem } from "@/lib/schedule-slides"
 import type { ScheduleItem, Song } from "@/types"
 
 function itemLabel(item: ScheduleItem): string {
@@ -107,8 +108,16 @@ function ScheduleRow({
       ? (s.items.find((p) => p.id === item.presentationId)?.slides ?? item.slides)
       : null,
   )
+  // A hymn counts the slides the song theme makes of it.
+  const songTheme = useBroadcastStore((s) =>
+    item.kind === "song" ? s.themes.find((t) => t.id === s.songThemeId) : undefined,
+  )
   const slideCount =
-    item.kind === "song" ? item.sections.length : deckSlides ? visibleSlides(deckSlides).length : 1
+    item.kind === "song"
+      ? slidesForItem(item, undefined, songTheme).length
+      : deckSlides
+        ? visibleSlides(deckSlides).length
+        : 1
 
   return (
     <div

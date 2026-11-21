@@ -8,6 +8,7 @@ import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { totalClickSteps } from "@/lib/element-builds"
 import { visibleSlides } from "@/lib/presentation-migrate"
+import { slidesForItem } from "@/lib/schedule-slides"
 import { transitionDurationSeconds } from "@/lib/transition"
 import { cn } from "@/lib/utils"
 import {
@@ -73,7 +74,11 @@ export function ProgramPanel() {
   const gapNext = useScheduleStore((s) => gapStepsInItem(s, 1))
   const liveSlideCount =
     liveItem?.kind === "song"
-      ? liveItem.sections.length
+      ? slidesForItem(
+          liveItem,
+          undefined,
+          themes.find((t) => t.id === songThemeId),
+        ).length
       : liveItem?.kind === "presentation"
         ? visibleSlides(liveItem.slides).length
         : liveItem

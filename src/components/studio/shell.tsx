@@ -69,6 +69,7 @@ const SAVE_LABEL = {
   saving: "Saving",
   trial: "Trial not saved",
   failed: "Not saved",
+  unsaved: "Unsaved changes",
 } as const
 
 export function StudioTopBar({
@@ -84,6 +85,8 @@ export function StudioTopBar({
   onPreview,
   onDone,
   doneDisabledReason,
+  doneLabel = "Done",
+  warning,
   children,
 }: {
   name: string
@@ -94,13 +97,19 @@ export function StudioTopBar({
   canRedo: boolean
   onUndo: () => void
   onRedo: () => void
-  /** "trial" means a change is on show but not saved, such as a template on trial. */
-  /** "trial" while a template is on show, which is never saved. */
+  /**
+   * "trial" means a change is on show but not saved, such as a template on trial.
+   * "unsaved" is for designers that save on a button rather than as you go.
+   */
   saveState: keyof typeof SAVE_LABEL
-  onPreview: () => void
+  /** Leave it out to hide Preview. */
+  onPreview?: () => void
   onDone: () => void
   /** When set, Done is disabled and this explains why. */
   doneDisabledReason?: string | null
+  doneLabel?: string
+  /** An amber note beside the save state, such as "1 hard-to-read verse". */
+  warning?: string | null
   /** Extra controls in the middle group, after Undo and Redo. */
   children?: ReactNode
 }) {
@@ -113,7 +122,7 @@ export function StudioTopBar({
       aria-describedby={doneDisabledReason ? "studio-done-why" : undefined}
     >
       <CheckIcon />
-      Done
+      {doneLabel}
     </Button>
   )
   return (
@@ -166,6 +175,12 @@ export function StudioTopBar({
         {children}
       </div>
       <div className="flex items-center justify-end gap-3">
+        {warning && (
+          <span className="flex items-center gap-1.5 text-[13px] text-on-canvas">
+            <span aria-hidden className="size-2 rounded-full bg-warning" />
+            {warning}
+          </span>
+        )}
         <span className="flex items-center gap-1.5 text-[13px] text-on-canvas" role="status">
           {saveState === "saved" ? (
             <CheckIcon className="size-4" />
@@ -178,10 +193,12 @@ export function StudioTopBar({
           )}
           {SAVE_LABEL[saveState]}
         </span>
-        <Button variant="secondary" className="border-transparent bg-ink" onClick={onPreview}>
-          <EyeIcon />
-          Preview
-        </Button>
+        {onPreview && (
+          <Button variant="secondary" className="border-transparent bg-ink" onClick={onPreview}>
+            <EyeIcon />
+            Preview
+          </Button>
+        )}
         {doneDisabledReason ? (
           <Tip label={doneDisabledReason} side="bottom">
             <span tabIndex={0} className="rounded-full outline-none focus-visible:shadow-focus">

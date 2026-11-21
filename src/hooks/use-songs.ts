@@ -1,7 +1,7 @@
 import { useCallback } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { useSongStore } from "@/stores/song-store"
-import { scheduleActions } from "@/stores/schedule-store"
+import { scheduleActions, songSlides } from "@/stores/schedule-store"
 import type { HymnalInfo, Song, SongSummary } from "@/types"
 import { primaryOfFamily } from "@/lib/hymnal-visibility"
 
@@ -120,7 +120,8 @@ export function useSongs() {
   const loadSong = useCallback((hymnalSlug: string, id: number) => openSong(hymnalSlug, id), [])
 
   /**
-   * Cue the stanza at `index` of the open song into Preview (Take to go live).
+   * Cue the slide at `index` of the open song into Preview (Take to go live).
+   * The index counts the song theme's slides, the same list the Songs panel shows.
    *
    * The chosen display mode and family sibling go into `cueSong`, which
    * snapshots them onto the cued schedule item. That snapshot drives Preview
@@ -129,7 +130,7 @@ export function useSongs() {
    */
   const present = useCallback((index: number) => {
     const { selectedSong: song, familySibling, displayMode } = useSongStore.getState()
-    if (!song?.sections[index]) return
+    if (!song || !songSlides(song, { displayMode, sibling: familySibling })[index]) return
 
     scheduleActions.cueSong(song, index, { displayMode, sibling: familySibling })
     useSongStore.getState().setActiveSectionIndex(index)

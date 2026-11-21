@@ -4,6 +4,7 @@ import type { TargetAndTransition, Variants } from "motion/react"
 import { animate } from "motion"
 import { renderVerse } from "@/lib/verse-renderer"
 import { ensureThemeImages } from "@/lib/theme-images"
+import { ensureThemeFonts } from "@/lib/theme-fonts"
 import { ThemeVideoBackground } from "@/components/broadcast/theme-video-background"
 import {
   animatePresenceMode,
@@ -174,8 +175,8 @@ export function BackgroundMotionLayer({
 
 /**
  * A verse canvas driven only by props. It paints once with {@link renderVerse}
- * on mount and repaints only when its theme, verse or layer props change or a
- * background image loads. It never reads live state, so an exiting frame keeps
+ * on mount and repaints only when its theme, verse or layer props change, or a
+ * background image or web font loads. It never reads live state, so an exiting frame keeps
  * its pixels for the crossfade.
  *
  * `layer` splits the draw so the background can transition ahead of the text.
@@ -226,13 +227,27 @@ export function CanvasFrame({
   }, [theme, verse, layer, revealActive])
 
   useEffect(() => {
+    let alive = true
+    const repaint = () => {
+      if (alive) draw()
+    }
+    // A web font the theme uses may still be loading. Paint again once it
+    // arrives, unless this frame has moved on to other props.
+    ensureThemeFonts(theme, repaint)
+    // Load this layer's images into its cache: the background and overlays
+    // behind, or the logos and shapes in front. Paint again as they arrive.
+    ensureThemeImages(
+      theme,
+      imageCacheRef.current,
+      repaint,
+      layer === "foreground" ? "foreground" : "all",
+    )
     if (!revealActive) {
       progressRef.current = 1
       draw()
-      // Load background and overlay images into this frame's cache. The
-      // callback repaints when they arrive and does nothing after unmount.
-      if (layer !== "foreground") ensureThemeImages(theme, imageCacheRef.current, draw)
-      return
+      return () => {
+        alive = false
+      }
     }
     // A motion tween drives the reveal and redraws the canvas each frame.
     progressRef.current = 0
@@ -246,7 +261,10 @@ export function CanvasFrame({
         draw()
       },
     })
-    return () => controls.stop()
+    return () => {
+      alive = false
+      controls.stop()
+    }
   }, [draw, theme, layer, revealActive, revealDelaySeconds])
 
   // The foreground sits over the background layer, so it is always transparent.
@@ -273,4 +291,9 @@ export function CanvasFrame({
       />
     </div>
   )
+}
+
+/** The empty frame the output shows when nothing is live. */
+export function BlackFrame() {
+  return <div style={{ position: "absolute", inset: 0, background: "#000" }} />
 }

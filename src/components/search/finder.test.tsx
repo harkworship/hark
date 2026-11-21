@@ -13,6 +13,10 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
+import { BUILTIN_THEMES } from "@/lib/builtin-themes"
+import { songDesignOf } from "@/lib/song-style"
+import { sendSong } from "@/search/actions"
+import { useBroadcastStore } from "@/stores/broadcast-store"
 import { answer, BOOKS, GRACE, GRACE_HIT, verse } from "@/search/fixtures"
 import { search, TYPE_MS } from "@/search/store"
 import { useBibleStore } from "@/stores/bible-store"
@@ -1086,5 +1090,34 @@ describe("Finder", () => {
     expect(document.querySelector('[data-slot="empty-state"]')?.textContent).toContain(
       "This looked in Songs only. Check the spelling, or look in All.",
     )
+  })
+})
+
+describe("sending a song stanza with a song theme", () => {
+  const base = BUILTIN_THEMES[1]
+  const withDesign = (id: string, song: Partial<ReturnType<typeof songDesignOf>>) => {
+    const theme = { ...base, id, song: { ...songDesignOf(base), ...song } }
+    useBroadcastStore.setState({ themes: [theme], songThemeId: id })
+  }
+  let before: ReturnType<typeof useBroadcastStore.getState>
+  beforeEach(() => {
+    before = useBroadcastStore.getState()
+    useSongStore.setState({ activeSectionIndex: null, hymnals: [] })
+  })
+  afterEach(() => {
+    useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
+  })
+
+  it("marks the title slide, which is what was cued", async () => {
+    withDesign("song-title", { titleSlide: true })
+    await act(async () => void (await sendSong(GRACE_HIT, [1])))
+    expect(useSongStore.getState().activeSectionIndex).toBe(0)
+  })
+
+  it("marks the first slide of the picked stanza when the theme splits stanzas", async () => {
+    withDesign("song-split", { titleSlide: false, linesPerSlide: 1 })
+    await act(async () => void (await sendSong(GRACE_HIT, [1])))
+    // Stanza 1 has two lines, so it takes slides 2 and 3 after stanza 0's 0 and 1.
+    expect(useSongStore.getState().activeSectionIndex).toBe(2)
   })
 })

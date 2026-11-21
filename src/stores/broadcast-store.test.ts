@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { BroadcastTheme } from "@/types/broadcast"
 
 const invokeMock = vi.fn()
 
@@ -187,70 +188,64 @@ describe("broadcast store preview/program", () => {
   })
 })
 
-describe("broadcast store overlays", () => {
-  beforeEach(() => {
-    invokeMock.mockReset()
-    invokeMock.mockResolvedValue(undefined)
+describe("loading saved themes", () => {
+  beforeEach(() => vi.resetModules())
+
+  /** Load the store over a disk holding `theme` saved in `format`. */
+  async function loadSaved(theme: BroadcastTheme, format: number | undefined) {
+    const { load } = await import("@tauri-apps/plugin-store")
+    const disk = await load("broadcast-themes.json")
+    vi.mocked(disk.get).mockImplementation(async (key: string) =>
+      key === "customThemes" ? [theme] : key === "themeFormat" ? format : undefined,
+    )
+    const store = await import("./broadcast-store")
+    await store.hydrateBroadcastThemes()
+    vi.mocked(disk.get).mockReset()
+    return store.useBroadcastStore.getState().themes.find((t) => t.id === theme.id)!
+  }
+
+  it("keeps the own text area only for a theme saved before the Song designer", async () => {
+    const { BUILTIN_THEMES } = await import("@/lib/builtin-themes")
+    const mine: BroadcastTheme = { ...BUILTIN_THEMES[0], id: "mine", name: "Mine", builtin: false }
+    delete (mine as { song?: unknown }).song
+    expect((await loadSaved(mine, undefined)).song?.ownArea).toBe(true)
     vi.resetModules()
+    // Saved by this version without a hymn design: hymns take the default layout.
+    expect((await loadSaved(mine, 2)).song).toBeUndefined()
   })
+})
 
-  it("addOverlay() appends, selects it, and applies per-type defaults", async () => {
-    const { useBroadcastStore } = await import("./broadcast-store")
-    const theme = useBroadcastStore.getState().themes[0]
-    useBroadcastStore.getState().startEditing(theme.id)
+describe("saving themes in the background", () => {
+  beforeEach(() => vi.resetModules())
 
-    useBroadcastStore.getState().addOverlay("rect")
-    const rect = useBroadcastStore.getState().draftTheme!.overlays![0]
-    expect(rect.type).toBe("shape")
-    expect(rect.layer).toBe("behind") // shapes default behind the text
-    expect(useBroadcastStore.getState().selectedElement).toEqual({ overlayId: rect.id })
+  it("raises the save-failed notice when the debounced write fails", async () => {
+    vi.useFakeTimers()
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const { load } = await import("@tauri-apps/plugin-store")
+      const disk = await load("broadcast-themes.json")
+      vi.mocked(disk.save).mockRejectedValue(new Error("disk full"))
+      const { island } = await import("@/engine/island")
+      island.reset()
+      const { hydrateBroadcastThemes, useBroadcastStore } = await import("./broadcast-store")
+      await hydrateBroadcastThemes()
 
-    useBroadcastStore.getState().addOverlay("image", "data:image/png;base64,AAAA")
-    const overlays = useBroadcastStore.getState().draftTheme!.overlays!
-    expect(overlays).toHaveLength(2)
-    const img = overlays.find((o) => o.type === "image")!
-    expect(img.layer).toBe("front") // images default in front of the text
-    expect(img.type === "image" && img.src).toBe("data:image/png;base64,AAAA")
-  })
+      const other = useBroadcastStore
+        .getState()
+        .themes.find((t) => t.id !== useBroadcastStore.getState().songThemeId)!
+      useBroadcastStore.getState().setDefaultTheme("song", other.id)
+      await vi.advanceTimersByTimeAsync(1000)
 
-  it("reorderOverlay('front') moves an overlay to the top of its layer group", async () => {
-    const { useBroadcastStore } = await import("./broadcast-store")
-    const theme = useBroadcastStore.getState().themes[0]
-    useBroadcastStore.getState().startEditing(theme.id)
-    const s = useBroadcastStore.getState()
-    s.addOverlay("rect")
-    s.addOverlay("ellipse")
-    s.addOverlay("line")
-    const before = useBroadcastStore.getState().draftTheme!.overlays!
-    expect(before.map((o) => o.zIndex)).toEqual([1, 2, 3])
-
-    const bottom = before[0] // lowest zIndex → currently the backmost
-    useBroadcastStore.getState().reorderOverlay(bottom.id, "front")
-    const after = useBroadcastStore.getState().draftTheme!.overlays!
-    const moved = after.find((o) => o.id === bottom.id)!
-    expect(moved.zIndex).toBe(2) // group of 3 reindexed 0..2, now frontmost
-  })
-
-  it("deleteOverlay() removes it and clears the selection", async () => {
-    const { useBroadcastStore } = await import("./broadcast-store")
-    const theme = useBroadcastStore.getState().themes[0]
-    useBroadcastStore.getState().startEditing(theme.id)
-    useBroadcastStore.getState().addOverlay("rect")
-    const id = useBroadcastStore.getState().draftTheme!.overlays![0].id
-
-    useBroadcastStore.getState().deleteOverlay(id)
-    expect(useBroadcastStore.getState().draftTheme!.overlays).toHaveLength(0)
-    expect(useBroadcastStore.getState().selectedElement).toBeNull()
-  })
-
-  it("updateOverlay() moves a shape from behind to in front of the text", async () => {
-    const { useBroadcastStore } = await import("./broadcast-store")
-    const theme = useBroadcastStore.getState().themes[0]
-    useBroadcastStore.getState().startEditing(theme.id)
-    useBroadcastStore.getState().addOverlay("rect")
-    const id = useBroadcastStore.getState().draftTheme!.overlays![0].id
-
-    useBroadcastStore.getState().updateOverlay(id, { layer: "front" })
-    expect(useBroadcastStore.getState().draftTheme!.overlays![0].layer).toBe("front")
+      const errors = island.get().errors
+      expect(errors).toHaveLength(1)
+      expect(errors[0]).toMatchObject({
+        id: "save-failed:broadcast-themes.json",
+        title: "Could not save the scripture and song themes",
+      })
+      expect(errors[0].detail).toContain("disk full")
+    } finally {
+      errorSpy.mockRestore()
+      vi.useRealTimers()
+    }
   })
 })

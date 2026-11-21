@@ -18,7 +18,11 @@ interface SongState {
   listed: boolean
   /** The song the operator has opened for presentation. */
   selectedSong: Song | null
-  /** Index into `selectedSong.sections` currently shown live (null = none). */
+  /**
+   * The slide of `selectedSong` last cued, as an index into its slides
+   * (`songSlides`), which can add a title slide and split long sections.
+   * Null when none is.
+   */
   activeSectionIndex: number | null
   /**
    * The same hymn from the other language of `selectedSong`'s family (e.g. the

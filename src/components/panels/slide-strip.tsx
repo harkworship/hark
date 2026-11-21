@@ -58,10 +58,12 @@ export function SlideStrip() {
   const onAir = useLiveOnAir()
   // Scripture passages reflow against the active scripture theme.
   const scriptureTheme = useBroadcastStore((s) => s.themes.find((t) => t.id === s.scriptureThemeId))
+  // Hymns split and gain a title slide by the song theme's slide settings.
+  const songTheme = useBroadcastStore((s) => s.themes.find((t) => t.id === s.songThemeId))
 
   const slides = useMemo(
-    () => (liveItem ? slidesForItem(liveItem, scriptureTheme) : []),
-    [liveItem, scriptureTheme],
+    () => (liveItem ? slidesForItem(liveItem, scriptureTheme, songTheme) : []),
+    [liveItem, scriptureTheme, songTheme],
   )
   // A theme change can repaginate the passage after Take. The cursor tile is
   // only red while Program's frame holds its words.

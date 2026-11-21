@@ -3,32 +3,16 @@ import { invoke } from "@tauri-apps/api/core"
 import type { Store } from "@tauri-apps/plugin-store"
 import { openStore, saveOrReport } from "@/lib/saved-store"
 import { firstBad, isBroadcastTheme } from "@/lib/saved-shape"
-import type {
-  BroadcastTheme,
-  VerseRenderData,
-  MediaItem,
-  Slide,
-  CountdownState,
-  ThemeOverlay,
-  ThemeShapeOverlay,
-  ThemeImageOverlay,
-} from "@/types"
+import type { BroadcastTheme, VerseRenderData, MediaItem, Slide, CountdownState } from "@/types"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
-import { setNestedValue } from "@/lib/nested"
 import { normalizeLegacyTransition, resolveTransition } from "@/lib/transition"
 import { nextBuildStep } from "@/lib/element-builds"
 import { slideFrameKeys } from "@/lib/slide-frame"
+import { normalizeTheme } from "@/lib/theme-normalize"
+import { keepOwnArea } from "@/lib/song-style"
 import { useSettingsStore } from "@/stores/settings-store"
 import { BLACK_TRANSITION, DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
-
-/** What's selected in the designer: a text region, or a specific overlay. */
-type SelectedElement = "verse" | "reference" | { overlayId: string } | null
-
-/** Convenience guard used across the designer. */
-export function selectedOverlayId(sel: SelectedElement): string | null {
-  return sel && typeof sel === "object" ? sel.overlayId : null
-}
 
 /** Which per-type default a broadcast theme is. The live output picks themes by this. */
 export type ThemeKind = "scripture" | "song"
@@ -104,18 +88,12 @@ interface BroadcastState {
   // Designer state
   isDesignerOpen: boolean
   editingThemeId: string | null
-  renamingThemeId: string | null
   draftTheme: BroadcastTheme | null
-  selectedElement: SelectedElement
 
   // Theme management
-  loadThemes: () => void
   saveTheme: (theme: BroadcastTheme) => void
   deleteTheme: (id: string) => void
-  duplicateTheme: (id: string) => void
-  createNewTheme: () => void
   renameTheme: (id: string, name: string) => void
-  togglePinTheme: (id: string) => void
   setDefaultTheme: (kind: ThemeKind, id: string) => void
   setDesignerTab: (tab: ThemeKind | "presentation") => void
 
@@ -169,19 +147,10 @@ interface BroadcastState {
   startEditing: (themeId: string) => void
   stopEditing: () => void
   updateDraft: (updates: Partial<BroadcastTheme>) => void
-  updateDraftNested: (path: string, value: unknown) => void
-  // Overlay (shape/image) ops on the draft theme.
-  addOverlay: (kind: "rect" | "ellipse" | "line" | "image", src?: string) => void
-  updateOverlay: (
-    id: string,
-    patch: Partial<ThemeShapeOverlay> | Partial<ThemeImageOverlay>,
-  ) => void
-  deleteOverlay: (id: string) => void
-  reorderOverlay: (id: string, dir: "front" | "back" | "forward" | "backward") => void
+  /** Put back a whole draft exactly as it was, for undo and redo. */
+  replaceDraft: (theme: BroadcastTheme) => void
   saveDraft: () => void
   discardDraft: () => void
-  setSelectedElement: (el: SelectedElement) => void
-  setRenamingTheme: (id: string | null) => void
 }
 
 /** The media last sent to the output, as `id|src`, or null. */
@@ -310,7 +279,9 @@ function deriveProgramFrame(
       transition: resolveTransition({ slide: s.programSlide.transition, global: globalDefault }),
     }
   }
-  const hasVerseText = !!s.program && s.program.segments.length > 0
+  // A hymn's title slide has no lyric lines, but its number and title are words on the slide.
+  const hasVerseText =
+    !!s.program && (s.program.segments.length > 0 || s.program.song?.kind === "title")
   if (s.programMedia && !hasVerseText) {
     return {
       backgroundKey: `media:${s.programMedia.id}`,
@@ -441,54 +412,25 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   preBlackBuildStep: 0,
   isDesignerOpen: false,
   editingThemeId: null,
-  renamingThemeId: null,
   draftTheme: null,
-  selectedElement: null,
 
-  loadThemes: () => {
-    set({ themes: [...BUILTIN_THEMES] })
-  },
   saveTheme: (theme) =>
     set((s) => ({
       themes: s.themes.some((t) => t.id === theme.id)
         ? s.themes.map((t) => (t.id === theme.id ? theme : t))
         : [...s.themes, theme],
     })),
-  deleteTheme: (id) => set((s) => ({ themes: s.themes.filter((t) => t.id !== id || t.builtin) })),
-  duplicateTheme: (id) => {
+  deleteTheme: (id) => {
     const s = get()
-    const source = s.themes.find((t) => t.id === id)
-    if (!source) return
-    const newTheme: BroadcastTheme = {
-      ...source,
-      id: crypto.randomUUID(),
-      name: `${source.name} Copy`,
-      builtin: false,
-      pinned: false,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    }
-    set((s) => ({ themes: [...s.themes, newTheme] }))
-  },
-  createNewTheme: () => {
-    const source = BUILTIN_THEMES[0]
-    const newTheme: BroadcastTheme = {
-      ...source,
-      id: crypto.randomUUID(),
-      name: "Untitled Theme",
-      builtin: false,
-      pinned: false,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      background: {
-        type: "solid",
-        color: "#000000",
-        gradient: null,
-        image: null,
-      },
-    }
-    set((s) => ({ themes: [...s.themes, newTheme] }))
-    get().startEditing(newTheme.id)
+    if (!s.themes.some((t) => t.id === id && !t.builtin)) return
+    // A default that goes with the theme falls back to the first built-in.
+    const fallback = BUILTIN_THEMES[0].id
+    set({
+      themes: s.themes.filter((t) => t.id !== id),
+      ...(s.scriptureThemeId === id && { scriptureThemeId: fallback }),
+      ...(s.songThemeId === id && { songThemeId: fallback }),
+    })
+    get().syncProgramToOutput()
   },
   renameTheme: (id, name) =>
     set((s) => ({
@@ -497,12 +439,6 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       ),
       draftTheme:
         s.draftTheme?.id === id ? { ...s.draftTheme, name, updatedAt: Date.now() } : s.draftTheme,
-    })),
-  togglePinTheme: (id) =>
-    set((s) => ({
-      themes: s.themes.map((t) =>
-        t.id === id ? { ...t, pinned: !t.pinned, updatedAt: Date.now() } : t,
-      ),
     })),
 
   setDefaultTheme: (kind, id) => {
@@ -667,10 +603,19 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   // Designer
   setDesignerOpen: (isDesignerOpen) => {
     if (!isDesignerOpen) {
-      set({ isDesignerOpen, editingThemeId: null, draftTheme: null, selectedElement: null })
-    } else {
-      set({ isDesignerOpen })
+      const wasLive = !!get().draftTheme
+      set({ isDesignerOpen, editingThemeId: null, draftTheme: null })
+      // An unsaved draft may have been on the output. Put the saved theme back.
+      if (wasLive) get().syncProgramToOutput()
+      return
     }
+    set({ isDesignerOpen })
+    // Open on the default theme for the tab, unless a theme is already being edited.
+    const s = get()
+    if (s.draftTheme) return
+    const id = s.designerTab === "song" ? s.songThemeId : s.scriptureThemeId
+    const theme = s.themes.find((t) => t.id === id) ?? s.themes[0]
+    if (theme) get().startEditing(theme.id)
   },
   startEditing: (themeId) => {
     const theme = get().themes.find((t) => t.id === themeId)
@@ -678,14 +623,12 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
     set({
       editingThemeId: themeId,
       draftTheme: { ...theme, updatedAt: Date.now() },
-      selectedElement: null,
     })
   },
   stopEditing: () => {
     set({
       editingThemeId: null,
       draftTheme: null,
-      selectedElement: null,
     })
   },
   updateDraft: (updates) => {
@@ -694,127 +637,23 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
     }))
     emitDraftToBroadcast(get())
   },
-  updateDraftNested: (path, value) => {
-    set((s) => ({
-      draftTheme: s.draftTheme
-        ? (setNestedValue(
-            s.draftTheme as unknown as Record<string, unknown>,
-            path,
-            value,
-          ) as unknown as BroadcastTheme)
-        : null,
-    }))
-    emitDraftToBroadcast(get())
-  },
-  addOverlay: (kind, src) => {
-    const { draftTheme } = get()
-    if (!draftTheme) return
-    const overlays = draftTheme.overlays ?? []
-    const zIndex = overlays.reduce((m, o) => Math.max(m, o.zIndex), 0) + 1
-    const W = draftTheme.resolution.width
-    const H = draftTheme.resolution.height
-    const w = kind === "line" ? Math.round(W * 0.5) : Math.round(W * 0.25)
-    const h = kind === "line" ? 24 : Math.round(H * 0.25)
-    const base = {
-      id: crypto.randomUUID(),
-      x: Math.round((W - w) / 2),
-      y: Math.round((H - h) / 2),
-      w,
-      h,
-      rotation: 0,
-      opacity: 1,
-      zIndex,
-    }
-    const overlay: ThemeOverlay =
-      kind === "image"
-        ? { ...base, layer: "front", type: "image", src: src ?? "", fit: "contain" }
-        : {
-            ...base,
-            layer: "behind",
-            type: "shape",
-            shape: kind,
-            fill: "#3b82f6",
-            fillType: "solid",
-            fillGradient: null,
-            stroke: "#ffffff",
-            strokeWidth: kind === "line" ? 8 : 0,
-            radius: kind === "rect" ? 16 : 0,
-            shadow: null,
-            lineCap: "round",
-          }
-    set({
-      draftTheme: { ...draftTheme, overlays: [...overlays, overlay], updatedAt: Date.now() },
-      selectedElement: { overlayId: overlay.id },
-    })
-    emitDraftToBroadcast(get())
-  },
-  updateOverlay: (id, patch) => {
-    const { draftTheme } = get()
-    if (!draftTheme?.overlays) return
-    set({
-      draftTheme: {
-        ...draftTheme,
-        overlays: draftTheme.overlays.map((o) =>
-          o.id === id ? ({ ...o, ...patch } as ThemeOverlay) : o,
-        ),
-        updatedAt: Date.now(),
-      },
-    })
-    emitDraftToBroadcast(get())
-  },
-  deleteOverlay: (id) => {
-    const { draftTheme } = get()
-    if (!draftTheme?.overlays) return
-    set({
-      draftTheme: {
-        ...draftTheme,
-        overlays: draftTheme.overlays.filter((o) => o.id !== id),
-        updatedAt: Date.now(),
-      },
-      selectedElement: null,
-    })
-    emitDraftToBroadcast(get())
-  },
-  reorderOverlay: (id, dir) => {
-    const { draftTheme } = get()
-    if (!draftTheme?.overlays) return
-    const target = draftTheme.overlays.find((o) => o.id === id)
-    if (!target) return
-    const group = draftTheme.overlays
-      .filter((o) => o.layer === target.layer)
-      .sort((a, b) => a.zIndex - b.zIndex)
-    const i = group.findIndex((o) => o.id === id)
-    const j =
-      dir === "front"
-        ? group.length - 1
-        : dir === "back"
-          ? 0
-          : dir === "forward"
-            ? Math.min(group.length - 1, i + 1)
-            : Math.max(0, i - 1)
-    if (i === j) return
-    group.splice(j, 0, group.splice(i, 1)[0])
-    const zById = new Map(group.map((o, idx) => [o.id, idx]))
-    set({
-      draftTheme: {
-        ...draftTheme,
-        overlays: draftTheme.overlays.map((o) =>
-          zById.has(o.id) ? { ...o, zIndex: zById.get(o.id)! } : o,
-        ),
-        updatedAt: Date.now(),
-      },
-    })
+  replaceDraft: (theme) => {
+    if (!get().draftTheme) return
+    set({ draftTheme: theme })
     emitDraftToBroadcast(get())
   },
   saveDraft: () => {
     const { draftTheme } = get()
     if (!draftTheme) return
-    // If editing a builtin, save as a new custom theme
+    // If editing a builtin, save as a new custom theme. A name the operator
+    // typed is kept. The builtin's own name gets "(Custom)" so the two differ.
     if (draftTheme.builtin) {
+      const original = get().themes.find((t) => t.id === draftTheme.id)
+      const renamed = !!original && original.name !== draftTheme.name
       const customTheme = {
         ...draftTheme,
         id: crypto.randomUUID(),
-        name: `${draftTheme.name} (Custom)`,
+        name: renamed ? draftTheme.name : `${draftTheme.name} (Custom)`,
         builtin: false,
         createdAt: Date.now(),
         updatedAt: Date.now(),
@@ -837,8 +676,6 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       get().startEditing(editingThemeId)
     }
   },
-  setSelectedElement: (selectedElement) => set({ selectedElement }),
-  setRenamingTheme: (id) => set({ renamingThemeId: id }),
 }))
 
 // Themes persist through tauri-plugin-store.
@@ -869,15 +706,21 @@ export function hydrateBroadcastThemes(): Promise<void> {
     const songId = (await store.get("songThemeId")) as string | undefined
     // Older saves had one active theme. It seeds both per-type defaults.
     const legacyId = (await store.get("activeThemeId")) as string | undefined
+    // Saves from before the Song designer have no format. Their hymns keep
+    // the text area they were made with.
+    const format = (await store.get("themeFormat")) as number | undefined
 
     const patch: Partial<BroadcastState> = {}
     if (customThemes && Array.isArray(customThemes) && customThemes.length > 0) {
       // Older saves stored the transition as `{type:"scale", duration}`.
       // Coerce it into the current TransitionSpec shape.
-      const migrated = customThemes.map((t) => ({
-        ...t,
-        transition: normalizeLegacyTransition(t.transition),
-      }))
+      const migrated = customThemes.map((t) => {
+        const theme = normalizeTheme({
+          ...t,
+          transition: normalizeLegacyTransition(t.transition),
+        })
+        return (format ?? 1) < THEME_FORMAT ? keepOwnArea(theme) : theme
+      })
       patch.themes = [...BUILTIN_THEMES, ...migrated]
     }
     if (scriptureId ?? legacyId) patch.scriptureThemeId = (scriptureId ?? legacyId)!
@@ -907,14 +750,33 @@ export function hydrateBroadcastThemes(): Promise<void> {
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let pendingSave: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 500
+/** 2: themes saved with the Song designer. */
+const THEME_FORMAT = 2
+
+async function writeBroadcastThemes(state: BroadcastState): Promise<void> {
+  const store = await getThemeStore()
+  const customThemes = state.themes.filter((t) => !t.builtin)
+  await store.set("customThemes", customThemes)
+  await store.set("scriptureThemeId", state.scriptureThemeId)
+  await store.set("songThemeId", state.songThemeId)
+  await store.set("themeFormat", THEME_FORMAT)
+  await store.save()
+}
 
 function persistBroadcastThemes(state: BroadcastState): Promise<void> {
-  return saveOrReport("broadcast-themes.json", "scripture and song themes", async () => {
-    const store = await getThemeStore()
-    const customThemes = state.themes.filter((t) => !t.builtin)
-    await store.set("customThemes", customThemes)
-    await store.set("scriptureThemeId", state.scriptureThemeId)
-    await store.set("songThemeId", state.songThemeId)
-    await store.save()
-  })
+  return saveOrReport("broadcast-themes.json", "scripture and song themes", () =>
+    writeBroadcastThemes(state),
+  )
+}
+
+/**
+ * Write the themes to disk now, after any write already under way. Rejects
+ * when the write fails, so the Studio can say so.
+ */
+export function saveBroadcastThemes(): Promise<void> {
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = null
+  const write = pendingSave.then(() => writeBroadcastThemes(useBroadcastStore.getState()))
+  pendingSave = write.catch(() => undefined)
+  return write
 }

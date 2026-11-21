@@ -1,4 +1,4 @@
-import type { BackgroundMotion, SlideGradient, SlideShadow } from "./presentation"
+import type { BackgroundMotion, ImageFilterType, SlideGradient, SlideShadow } from "./presentation"
 import type { TransitionSpec } from "./transition"
 
 export interface VerseSegment {
@@ -43,6 +43,10 @@ export interface ThemeImageOverlay extends ThemeOverlayBase {
   /** Embedded base64 data URL (portable, like background images). */
   src: string
   fit: "cover" | "contain" | "stretch"
+  /** Marks the church logo the Theme Studio places and the brand kit fills. */
+  role?: "logo"
+  /** Mirror the image left to right. */
+  flip?: boolean
 }
 
 export type ThemeOverlay = ThemeShapeOverlay | ThemeImageOverlay
@@ -59,6 +63,67 @@ export interface VerseRenderData {
    * it, but callers can already fill it in.
    */
   secondary?: { segments: VerseSegment[]; label?: string }
+  /**
+   * Set on a hymn slide. The song look in the theme uses it to style
+   * choruses apart from verses and to draw the hymn's title line.
+   */
+  song?: SongSlideInfo
+}
+
+/** What a hymn slide is, so the output can style it the way the Song designer shows. */
+export interface SongSlideInfo {
+  /** The section kind as the hymnal stores it. "refrain" counts as a chorus. */
+  kind: string
+  /** "Verse 1", "Chorus" and so on. */
+  label: string
+  title: string
+  number: number | null
+  /** A words and music line, such as "Words: Eliza E. Hewitt · Public domain". */
+  credit?: string
+}
+
+/** Where a hymn's words sit on the slide. Placement only: no colours or fonts. */
+export type SongLayoutId =
+  | "centred"
+  | "lower-third"
+  | "split-title"
+  | "large-centred"
+  | "left-aligned"
+  | "two-columns"
+
+/** How choruses look when they are styled apart from verses. */
+export interface SongChorusStyle {
+  text: BroadcastTheme["verseText"]
+  effect: ThemeTextEffect | null
+  /** Photo darkness on chorus slides, 0 to 100. Null keeps the verse darkness. */
+  darkness: number | null
+}
+
+/** The song look in a theme. Verses use the theme's own verse text and effect. */
+export interface ThemeSongDesign {
+  layout: SongLayoutId
+  /** The chorus layout. Null follows the verse layout. */
+  chorusLayout: SongLayoutId | null
+  /** Shrink long verses to fit, never below the floor. */
+  autoFit: boolean
+  /** The hymn title and number along the bottom. */
+  footer: boolean
+  /** A small "Verse 1" tag in the corner of verse slides. */
+  verseTag: boolean
+  /** A small "Chorus" tag in the corner of chorus slides. */
+  chorusTag: boolean
+  /** Null: choruses look the same as verses. */
+  chorus: SongChorusStyle | null
+  /** A first slide with the hymn number and title. Off in themes saved before it. */
+  titleSlide: boolean
+  /** Split a section into slides of at most this many lines. Null keeps it whole. */
+  linesPerSlide: number | null
+  /**
+   * The words sit in the theme's own text area and padding, as hymns did
+   * before the Song designer. Set on themes saved before it. Picking a layout
+   * clears it.
+   */
+  ownArea?: boolean
 }
 
 export interface RenderOptions {
@@ -81,6 +146,87 @@ export interface RenderOptions {
    */
   reveal?: { progress: number }
 }
+
+/**
+ * One text effect on the verse, and on the reference when `reference` is on.
+ * The output draws every kind listed here on its canvas. Sizes are in the
+ * 1920 x 1080 design space and scale with the theme.
+ */
+export type TextEffectKind =
+  | "none"
+  | "shadow"
+  | "lift"
+  | "outline"
+  | "hollow"
+  | "glow"
+  | "highlight"
+  | "box"
+  | "echo"
+
+export interface ThemeTextEffect {
+  kind: TextEffectKind
+  color: string
+  /** 0 to 100. How strong the shadow, glow or plate is. */
+  intensity: number
+  /** Blur in px. For outline and hollow it is the stroke thickness. */
+  softness: number
+  /** Offset in px for shadow, lift and echo. */
+  distance: number
+  /** Also draw it on the reference, a little lighter. */
+  reference: boolean
+}
+
+/**
+ * Photo and video adjustments. Each is 0 to 100, except brightness, contrast
+ * and warmth, which run from -100 to 100 around 0.
+ */
+export interface ThemeBackgroundAdjust {
+  blur: number
+  darken: number
+  vignette: number
+  brightness: number
+  contrast: number
+  warmth: number
+}
+
+/** A photo filter preset on an image or video background, at a strength from 0 to 100. */
+export interface ThemeBackgroundFilter {
+  type: ImageFilterType
+  strength: number
+}
+
+/**
+ * Where a photo or video sits in the frame when it is bigger than the screen,
+ * as CSS object-position: 0 is the left or top edge, 0.5 the middle, 1 the
+ * right or bottom edge.
+ */
+export interface ThemeBackgroundFocus {
+  x: number
+  y: number
+}
+
+/**
+ * A short line of text the operator adds to a theme, such as a series title.
+ * It stays the same on every verse. Position and size are in the 1920 x 1080
+ * design space. `x` and `y` are the top left of the text.
+ */
+export interface ThemeLabel {
+  text: string
+  fontFamily: string
+  fontSize: number
+  fontWeight: number
+  color: string
+  x: number
+  y: number
+}
+
+/** Eye and lock for one layer. Keys are verse, reference, shade, background or an overlay id. */
+export interface ThemeLayerState {
+  hidden?: boolean
+  locked?: boolean
+}
+
+export type TextFontStyle = "normal" | "italic"
 
 export type TextHorizontalAlign = "left" | "center" | "right" | "justify"
 export type TextVerticalAlign = "top" | "middle" | "bottom"
@@ -140,6 +286,12 @@ export interface BroadcastTheme {
     } | null
     /** Continuous background motion (Ken Burns / drift) on the live output. */
     motion?: BackgroundMotion | null
+    /** Photo or video adjustments. Only applies to image and video backgrounds. */
+    adjust?: ThemeBackgroundAdjust | null
+    /** A filter preset on the photo or video. */
+    filter?: ThemeBackgroundFilter | null
+    /** Where the photo or video sits when it overflows the screen. Absent means centred. */
+    focus?: ThemeBackgroundFocus | null
   }
   textBox: {
     enabled: boolean
@@ -152,6 +304,7 @@ export interface BroadcastTheme {
     fontFamily: string
     fontSize: number
     fontWeight: number
+    fontStyle?: TextFontStyle
     color: string
     horizontalAlign?: TextHorizontalAlign
     verticalAlign?: TextVerticalAlign
@@ -172,6 +325,7 @@ export interface BroadcastTheme {
     fontFamily: string
     fontSize: number
     fontWeight: number
+    fontStyle?: TextFontStyle
     color: string
     horizontalAlign?: TextHorizontalAlign
     verticalAlign?: TextVerticalAlign
@@ -212,4 +366,18 @@ export interface BroadcastTheme {
   }
   /** Shapes and images drawn behind or in front of the verse text. */
   overlays?: ThemeOverlay[]
+  /**
+   * The text effect from the Theme Studio. When absent, the older
+   * `verseText.shadow` and `verseText.outline` draw as before.
+   */
+  textEffect?: ThemeTextEffect | null
+  /** Hidden and locked layers. */
+  layers?: Record<string, ThemeLayerState>
+  /** A line of text such as a series title, drawn in front of the verse. */
+  label?: ThemeLabel | null
+  /**
+   * The song look from the Song designer. Absent on older themes, which then
+   * draw hymns with the defaults in `songDesignOf`.
+   */
+  song?: ThemeSongDesign | null
 }

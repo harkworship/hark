@@ -112,17 +112,17 @@ describe("selected segments carry aria-pressed", () => {
     expect(master.matches(pressed)).toBe(true)
   })
 
-  // The full designer is heavy to mount, so give it room on a busy machine.
-  it("marks the open tab in the theme designer", { timeout: 20_000 }, async () => {
-    useBroadcastStore.setState({ isDesignerOpen: true, designerTab: "scripture" })
+  // Scripture and Song open in the Theme Studio, which picks its kind from a
+  // menu. Presentation keeps the older designer, whose tabs are buttons.
+  it("marks the open tab in the theme designer", async () => {
+    useBroadcastStore.setState({ isDesignerOpen: true, designerTab: "presentation" })
     await act(async () => root.render(<ThemeDesigner />))
     const tab = (label: string) =>
       [...document.querySelectorAll("button")].find((b) => b.textContent === label)!
-    expect(tab("Scripture").matches(pressed)).toBe(true)
-    expect(tab("Song").matches(pressed)).toBe(false)
-    await act(async () => tab("Song").click())
-    expect(tab("Song").matches(pressed)).toBe(true)
+    await vi.waitFor(() => expect(tab("Presentation")).toBeDefined())
+    expect(tab("Presentation").matches(pressed)).toBe(true)
     expect(tab("Scripture").matches(pressed)).toBe(false)
+    expect(tab("Song").matches(pressed)).toBe(false)
     for (const b of selectedFills()) expect(b.matches(pressed)).toBe(true)
   })
 })
