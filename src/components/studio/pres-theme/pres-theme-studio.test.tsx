@@ -262,6 +262,14 @@ describe("Presentation theme Studio", () => {
     expect(disk.libWrites).toBe(0)
   })
 
+  it("leaves theme mode when a deck is opened over an open theme", () => {
+    expect(ps().themeEditingId).not.toBeNull()
+    act(() => ps().openNew())
+    expect(ps().themeEditingId).toBeNull()
+    expect(ps().isEditorOpen).toBe(true)
+    act(() => ps().closeEditor())
+  })
+
   it("shows the themes as tiles, marks the default and opens one on click", () => {
     const custom: PresentationTheme = {
       ...ps().themes[0],
