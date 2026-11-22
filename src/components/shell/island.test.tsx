@@ -288,7 +288,9 @@ describe("Island", () => {
       expect(page().querySelector(".bg-live")).toBeNull()
       // The hint is in the pill's accessible name, and names the Program button.
       const pill = page().querySelector<HTMLElement>('[role="group"][aria-label^="Still on room"]')!
-      expect(pill.getAttribute("aria-label")).toContain("Press Black in Program to clear it")
+      expect(pill.getAttribute("aria-label")).toContain(
+        "Press Clear slide in On screen to clear it",
+      )
       act(() => useBroadcastStore.setState({ program: verse("Psalm 23:1") }))
       expect(page().textContent).toContain("On airPsalm 23:1")
     } finally {
@@ -1427,7 +1429,7 @@ describe("Island", () => {
     })
   })
 
-  it("moves focus to the room's Show control when Retry is pressed by keyboard", async () => {
+  it("moves focus to On screen's More, which holds Show output, when Retry is pressed by keyboard", async () => {
     globalThis.ResizeObserver ??= class {
       observe() {}
       unobserve() {}
@@ -1440,7 +1442,7 @@ describe("Island", () => {
     const panelHost = document.body.appendChild(document.createElement("div"))
     const panel = createRoot(panelHost)
     act(() => panel.render(<ProgramPanel />))
-    // Screens is on the desk too. The Program panel's control is nearer the room, so it wins.
+    // Screens is on the desk too. On screen's More holds Show output, which is nearer the room, so it wins.
     const screens = panelHost.appendChild(document.createElement("button"))
     screens.dataset.tour = "screens"
     useBroadcastStore.setState({ preview: verse("John 3:16") })
@@ -1462,7 +1464,7 @@ describe("Island", () => {
       })
       expect(retry.isConnected).toBe(false)
       expect(document.activeElement).toBe(
-        [...panelHost.querySelectorAll("button")].find((b) => b.title === "Show output"),
+        panelHost.querySelector('[aria-label="On screen options"]'),
       )
 
       // The next Space presses that control, never Take.
@@ -1470,6 +1472,11 @@ describe("Island", () => {
         press(document.activeElement!, " ", "Space")
       })
       expect(useBroadcastStore.getState().program).toBeNull()
+      // Space opened More's menu. Escape closes it.
+      act(() => {
+        press(document.activeElement!, "Escape")
+      })
+      expect(document.querySelector('[role="menuitem"]')).toBeNull()
 
       // A mouse press on Retry leaves focus where it was.
       await act(() => outputs.toggle("live"))

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { DetectionResult } from "@/types"
 import { useDetectionStore } from "./detection-store"
 
@@ -147,5 +147,38 @@ describe("useDetectionStore other actions", () => {
   it("setConfidenceThreshold updates the threshold", () => {
     useDetectionStore.getState().setConfidenceThreshold(0.65)
     expect(useDetectionStore.getState().confidenceThreshold).toBe(0.65)
+  })
+})
+
+describe("heard and shown times", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    useDetectionStore.getState().clearDetections()
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it("stamps when each verse was heard, and a re-detection moves the stamp on", () => {
+    vi.setSystemTime(1_000)
+    useDetectionStore.getState().addDetections([det("Matt 5:14", 0.7)])
+    vi.setSystemTime(2_000)
+    useDetectionStore.getState().addDetection(det("Matt 5:16", 0.7))
+    expect(useDetectionStore.getState().heardAt).toEqual({ "Matt 5:14": 1_000, "Matt 5:16": 2_000 })
+
+    vi.setSystemTime(3_000)
+    useDetectionStore.getState().addDetections([det("Matt 5:14", 0.9)])
+    expect(useDetectionStore.getState().heardAt["Matt 5:14"]).toBe(3_000)
+  })
+
+  it("keeps the first time a verse was shown, and Clear forgets both", () => {
+    useDetectionStore.getState().addDetections([det("Matt 5:14", 0.7)])
+    vi.setSystemTime(5_000)
+    useDetectionStore.getState().markShown("Matt 5:14")
+    vi.setSystemTime(6_000)
+    useDetectionStore.getState().markShown("Matt 5:14")
+    expect(useDetectionStore.getState().shownAt).toEqual({ "Matt 5:14": 5_000 })
+
+    useDetectionStore.getState().clearDetections()
+    expect(useDetectionStore.getState().heardAt).toEqual({})
+    expect(useDetectionStore.getState().shownAt).toEqual({})
   })
 })

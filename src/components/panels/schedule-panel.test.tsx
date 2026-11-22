@@ -11,6 +11,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useScheduleStore, scheduleActions } from "@/stores/schedule-store"
+import { useBibleStore, type BibleState } from "@/stores/bible-store"
 import type { MediaItem, ScheduleItem } from "@/types"
 import { startFileDropGuard } from "@/engine/file-drop"
 import { SchedulePanel } from "./schedule-panel"
@@ -40,15 +41,19 @@ describe("schedule row", () => {
 
   afterEach(() => act(() => root.unmount()))
 
-  it("keeps the on-air red when the item on air is heard", async () => {
+  it("keeps the On air tag when the item on air is heard", async () => {
     await act(async () => root.render(<SchedulePanel />))
     const row = document.querySelector('[data-schedule-idx="0"]')!
-    expect(row.className).toContain("border-live")
+    const tag = () => row.querySelector('[data-slot="on-air-tag"]')
+    expect(tag()?.textContent).toBe("On air")
+    expect(tag()!.className).toContain("bg-live")
+    // On air is the tag alone: no red edge, tint or pulsing dot on the row.
+    expect(row.className).not.toMatch(/border-live|bg-live/)
+    expect(row.querySelector('[data-slot="live-dot"]')).toBeNull()
 
     await act(async () => useScheduleStore.setState({ highlightedId: "i1" }))
-    expect(row.className).toContain("border-live")
-    expect(row.className).toContain("bg-live/10")
-    expect(row.className).toContain("ring-hear/50")
+    expect(tag()?.textContent).toBe("On air")
+    expect(row.className).toContain("inset-ring-hear/50")
     expect(row.className).not.toContain("bg-hear")
   })
 
@@ -73,9 +78,11 @@ describe("schedule row", () => {
     await act(async () => root.render(<SchedulePanel />))
 
     const row = document.querySelector('[data-schedule-idx="1"]')!
-    expect(row.className).toContain("border-hear/50")
+    expect(row.className).toContain("inset-ring-hear/50")
+    expect(row.className).toContain("bg-hear/15")
     const label = [...row.querySelectorAll("span")].find((s) => s.textContent === "Offering")!
-    const badge = [...row.querySelectorAll("*")].find((s) => s.textContent === "AI")!
+    const badge = row.querySelector('[data-slot="ai-mark"]')!
+    expect(badge.textContent).toBe("AI")
     // Nothing that holds the label or the badge may fade.
     for (const el of [label, badge]) {
       for (let n: Element | null = el; n && n !== document.body; n = n.parentElement) {
@@ -83,6 +90,104 @@ describe("schedule row", () => {
       }
     }
     expect(row.querySelector('[data-slot="heard-dot"]')!.className).toContain("animate-pulse")
+  })
+})
+
+describe("schedule row content", () => {
+  let root: Root
+  const verse = { translation_id: 7, book_name: "John", chapter: 3, verse: 16, text: "For God" }
+  const rows = [
+    {
+      id: "s1",
+      kind: "scripture",
+      source: "manual",
+      reference: "John 3:16-21",
+      verses: [verse],
+    },
+    {
+      id: "h1",
+      kind: "song",
+      source: "manual",
+      number: 108,
+      title: "Amazing Grace",
+      sections: [
+        { position: 1, kind: "verse", text: "a" },
+        { position: 2, kind: "refrain", text: "b" },
+        { position: 3, kind: "verse", text: "c" },
+      ],
+    },
+    {
+      id: "v1",
+      kind: "media",
+      source: "manual",
+      media: { ...media, kind: "video", inPoint: 5, outPoint: 50 },
+    },
+    { id: "i1", kind: "media", source: "manual", media },
+  ] as unknown as ScheduleItem[]
+  const row = (i: number) => document.querySelector(`[data-schedule-idx="${i}"]`)!
+  const lines = (i: number) =>
+    [...row(i).querySelectorAll(".flex-col > span")].map((s) => s.textContent)
+
+  beforeEach(async () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    Element.prototype.scrollIntoView = () => {}
+    document.body.innerHTML = ""
+    useBroadcastStore.getState().clearProgram()
+    useBroadcastStore.getState().setPreview(null)
+    useBibleStore.setState({
+      translations: [{ id: 7, abbreviation: "KJV" }] as BibleState["translations"],
+    })
+    useScheduleStore.setState({
+      items: rows,
+      liveItem: null,
+      cuedItem: null,
+      activeItemId: null,
+      highlightedId: null,
+    })
+    root = createRoot(document.body.appendChild(document.createElement("div")))
+    await act(async () => root.render(<SchedulePanel />))
+  })
+
+  afterEach(() => act(() => root.unmount()))
+
+  it("shows the title over a meta line of kind and one fact", () => {
+    expect(lines(0)).toEqual(["John 3:16-21", "Scripture · KJV"])
+    expect(lines(1)).toEqual(["Amazing Grace", "Hymn 108 · 2 verses"])
+    expect(lines(2)).toEqual(["Welcome", "Video · 0:45"])
+    expect(lines(3)).toEqual(["Welcome", "Image"])
+    // The hymn number stays in the Remove label.
+    expect(row(1).querySelector('button[aria-label="Remove 108. Amazing Grace"]')).not.toBeNull()
+  })
+
+  it("has no item count in the header", () => {
+    const header = document.querySelector('[data-slot="panel-header"]')!
+    expect(header.textContent).toBe("Schedule")
+  })
+
+  it("tags the row loaded in Preview Next, and the selected row fills", async () => {
+    await act(async () => scheduleActions.selectItem("h1"))
+    const tag = row(1).querySelector('[data-slot="next-tag"]')
+    expect(tag?.textContent).toBe("Next")
+    expect(row(1).className).toContain("bg-sel")
+    expect(row(1).className).toContain("inset-ring-sel-edge")
+    expect(row(1).querySelector(".flex-col > span")!.className).toContain("text-sel-text")
+    expect(document.querySelectorAll('[data-slot="next-tag"]')).toHaveLength(1)
+
+    // Clear preview keeps the selection but Preview no longer holds the row.
+    await act(async () => scheduleActions.clearCue())
+    expect(row(1).querySelector('[data-slot="next-tag"]')).toBeNull()
+    expect(row(1).className).toContain("bg-sel")
+  })
+
+  it("swaps Next for On air when the row is taken", async () => {
+    await act(async () => scheduleActions.takeItem("s1"))
+    expect(row(0).querySelector('[data-slot="on-air-tag"]')?.textContent).toBe("On air")
+    expect(row(0).querySelector('[data-slot="next-tag"]')).toBeNull()
+
+    // Cue the hymn next: two tags on two rows.
+    await act(async () => scheduleActions.selectItem("h1"))
+    expect(row(0).querySelector('[data-slot="on-air-tag"]')).not.toBeNull()
+    expect(row(1).querySelector('[data-slot="next-tag"]')).not.toBeNull()
   })
 })
 

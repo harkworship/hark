@@ -431,8 +431,8 @@ function AirPill() {
     return (
       <span
         role="group"
-        aria-label="Still on room screen. Hark reloaded, and the room screen kept what was showing. Press Black in Program to clear it, or take something from Preview."
-        title="Hark reloaded, and the room screen kept what was showing. Press Black in Program to clear it, or take something from Preview."
+        aria-label="Still on room screen. Hark reloaded, and the room screen kept what was showing. Press Clear slide in On screen to clear it, or take something from Preview."
+        title="Hark reloaded, and the room screen kept what was showing. Press Clear slide in On screen to clear it, or take something from Preview."
         className="flex h-9 items-center gap-2 rounded-full border-2 border-warning px-3.5 text-sm font-semibold whitespace-nowrap"
       >
         <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
