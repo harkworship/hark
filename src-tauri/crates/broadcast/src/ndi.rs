@@ -384,31 +384,107 @@ impl Drop for ActiveNdiSession {
     }
 }
 
-fn resolve_library_path() -> Result<PathBuf, NdiError> {
-    let candidates: Vec<&str> = if cfg!(target_os = "macos") {
-        vec!["sdk/ndi/macos/libndi.dylib"]
+/// File names the NDI runtime ships under on this platform, in preference order.
+fn library_file_names() -> &'static [&'static str] {
+    if cfg!(target_os = "macos") {
+        &["libndi.dylib"]
     } else if cfg!(target_os = "windows") {
-        vec!["sdk/ndi/windows/Processing.NDI.Lib.x64.dll"]
+        &["Processing.NDI.Lib.x64.dll"]
     } else {
+        &["libndi.so.6", "libndi.so"]
+    }
+}
+
+/// Full paths of the standard NDI install locations.
+fn standard_install_paths() -> Vec<PathBuf> {
+    if cfg!(target_os = "macos") {
         vec![
+            PathBuf::from("/usr/local/lib/libndi.dylib"),
+            PathBuf::from("/Library/NDI SDK for Apple/lib/macOS/libndi.dylib"),
+        ]
+    } else if cfg!(target_os = "windows") {
+        vec![PathBuf::from(
+            r"C:\Program Files\NDI\NDI 6 Runtime\v6\Processing.NDI.Lib.x64.dll",
+        )]
+    } else {
+        [
+            "/usr/lib",
+            "/usr/local/lib",
+            "/usr/lib/x86_64-linux-gnu",
+            "/usr/lib/aarch64-linux-gnu",
+            "/opt/ndi/lib",
+        ]
+        .iter()
+        .flat_map(|dir| {
+            library_file_names()
+                .iter()
+                .map(move |name| Path::new(dir).join(name))
+        })
+        .collect()
+    }
+}
+
+/// Dev-tree locations, relative to the repo root.
+fn dev_sdk_paths() -> &'static [&'static str] {
+    if cfg!(target_os = "macos") {
+        &["sdk/ndi/macos/libndi.dylib"]
+    } else if cfg!(target_os = "windows") {
+        &["sdk/ndi/windows/Processing.NDI.Lib.x64.dll"]
+    } else {
+        &[
             "sdk/ndi/linux/libndi.so",
             "sdk/ndi/linux/x86_64/libndi.so.6",
             "sdk/ndi/linux/libndi.so.6",
         ]
-    };
+    }
+}
 
-    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    for candidate in &candidates {
-        if candidate.is_empty() {
-            continue;
-        }
-        let absolute = base.join(candidate);
-        if absolute.exists() {
-            return Ok(absolute);
+/// Every place to look for the NDI library, most preferred first. Pure so tests
+/// can check the order without touching the filesystem or process env.
+fn library_candidates(
+    env_dir: Option<PathBuf>,
+    exe_dir: Option<PathBuf>,
+    dev_base: &Path,
+) -> Vec<PathBuf> {
+    let names = library_file_names();
+    let mut out = Vec::new();
+
+    if let Some(dir) = env_dir {
+        out.extend(names.iter().map(|n| dir.join(n)));
+    }
+
+    out.extend(standard_install_paths());
+
+    if let Some(dir) = exe_dir {
+        out.extend(names.iter().map(|n| dir.join(n)));
+        // A Tauri Linux install puts resources in ../lib/<ProductName>.
+        if cfg!(target_os = "linux") {
+            let res = dir.join("../lib/Hark");
+            out.extend(names.iter().map(|n| res.join(n)));
         }
     }
 
-    Err(NdiError::LibraryNotFound(candidates.join(", ")))
+    out.extend(dev_sdk_paths().iter().map(|p| dev_base.join(p)));
+    out
+}
+
+fn first_existing(candidates: &[PathBuf]) -> Result<PathBuf, NdiError> {
+    if let Some(found) = candidates.iter().find(|p| p.exists()) {
+        return Ok(found.clone());
+    }
+    let list: Vec<String> = candidates.iter().map(|p| p.display().to_string()).collect();
+    Err(NdiError::LibraryNotFound(list.join(", ")))
+}
+
+fn resolve_library_path() -> Result<PathBuf, NdiError> {
+    let env_dir = std::env::var_os("NDI_RUNTIME_DIR_V6")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let dev_base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    first_existing(&library_candidates(env_dir, exe_dir, &dev_base))
 }
 
 fn load_symbol<'a, T>(
@@ -421,4 +497,70 @@ fn load_symbol<'a, T>(
         symbol: name,
         message: e.to_string(),
     })
+}
+
+#[cfg(test)]
+mod lookup_tests {
+    use super::*;
+
+    fn sample() -> Vec<PathBuf> {
+        library_candidates(
+            Some(PathBuf::from("/env/ndi")),
+            Some(PathBuf::from("/app/bin")),
+            Path::new("/repo"),
+        )
+    }
+
+    #[test]
+    fn env_dir_comes_first() {
+        let c = sample();
+        assert_eq!(c[0], Path::new("/env/ndi").join(library_file_names()[0]));
+    }
+
+    #[test]
+    fn exe_dir_candidates_are_included() {
+        let c = sample();
+        assert!(c.contains(&Path::new("/app/bin").join(library_file_names()[0])));
+        if cfg!(target_os = "linux") {
+            assert!(c.contains(&Path::new("/app/bin/../lib/Hark").join("libndi.so.6")));
+        }
+    }
+
+    #[test]
+    fn dev_sdk_paths_come_last() {
+        let c = sample();
+        let dev = dev_sdk_paths().len();
+        let tail = &c[c.len() - dev..];
+        for (got, want) in tail.iter().zip(dev_sdk_paths()) {
+            assert_eq!(got, &Path::new("/repo").join(want));
+        }
+        assert!(c[..c.len() - dev].iter().all(|p| !p.starts_with("/repo")));
+    }
+
+    #[test]
+    fn resolver_picks_file_in_env_dir() {
+        let dir = std::env::temp_dir().join(format!("hark-ndi-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lib = dir.join(library_file_names()[0]);
+        std::fs::write(&lib, b"").unwrap();
+
+        let found = first_existing(&library_candidates(
+            Some(dir.clone()),
+            None,
+            Path::new("/nope"),
+        ));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found.unwrap(), lib);
+    }
+
+    #[test]
+    fn missing_library_error_keeps_message_format() {
+        let err = first_existing(&[PathBuf::from("/nope/a"), PathBuf::from("/nope/b")])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.starts_with("unable to locate NDI library at /nope/a, /nope/b"),
+            "{err}"
+        );
+    }
 }
