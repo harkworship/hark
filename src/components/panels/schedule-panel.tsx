@@ -22,6 +22,7 @@ import { search } from "@/search/store"
 import { useScheduleStore, useBroadcastStore, scheduleActions, programShows } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useBibleStore } from "@/stores/bible-store"
+import { translationAbbrev } from "@/hooks/use-broadcast"
 import { visibleSlides } from "@/lib/presentation-migrate"
 import type { ScheduleItem, Song } from "@/types"
 
@@ -125,10 +126,10 @@ function ScheduleRow({
       ? (s.items.find((p) => p.id === item.presentationId)?.slides ?? item.slides)
       : null,
   )
-  const translation = useBibleStore((s) =>
-    item.kind === "scripture"
-      ? s.translations.find((t) => t.id === item.verses[0]?.translation_id)?.abbreviation
-      : undefined,
+  // The translation the slide labels the words with. Read through the store
+  // so the meta updates once the translation list loads.
+  const translation = useBibleStore(() =>
+    item.kind === "scripture" ? translationAbbrev(item.verses[0]?.translation_id) : undefined,
   )
   const meta = itemMeta(item, deckSlides ? visibleSlides(deckSlides).length : 0, translation)
 
