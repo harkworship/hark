@@ -32,9 +32,10 @@ import { Notices } from "./notices"
 
 /**
  * The widest the status row gets. The top bar keeps a slot this wide, so its
- * sides never run under the island.
+ * sides never run under the island. From 1440 to 1535 px it gives up 80 px, so
+ * the labelled buttons on the right (about 366 px) still fit beside it.
  */
-const ROW_WIDTH = "w-[min(720px,calc(100vw-480px))]"
+const ROW_WIDTH = "w-[min(720px,calc(100vw-480px))] min-[1440px]:max-[1535px]:w-160"
 
 /**
  * The island: one dark pill at the top of the window that says what Hark hears
@@ -102,7 +103,8 @@ function IslandBody() {
       aria-label="Status"
       data-slot="island"
       className={cn(
-        "fixed top-1.5 left-1/2 z-40 flex h-13 -translate-x-1/2 justify-center text-text",
+        // Centred in the 72 px top bar, which starts 8 px down.
+        "fixed top-4.5 left-1/2 z-40 flex h-13 -translate-x-1/2 justify-center text-text",
         ROW_WIDTH,
       )}
     >

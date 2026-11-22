@@ -195,7 +195,7 @@
      on black cards in both modes; words placed straight on the canvas use
      text-on-canvas. */
   html.operator {
-    letter-spacing: -0.01em;
+    letter-spacing: -0.005em;
   }
   html.operator body {
     @apply bg-canvas;

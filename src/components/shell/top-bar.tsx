@@ -84,20 +84,25 @@ export function TopBar() {
   return (
     <header
       data-slot="top-bar"
-      className="grid h-16 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-4 px-4 pt-1.5"
+      className="mx-4 mt-2 grid h-18 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4"
     >
-      <div className="flex h-13 min-w-0 items-center gap-3">
-        <img src={markUrl} alt="" className="size-8 shrink-0" draggable={false} />
-        <div className="min-w-0 leading-tight">
-          <p className="font-display text-xl font-semibold text-on-canvas">Hark</p>
-          <p ref={bindDate} className="truncate text-xs font-medium text-on-canvas-muted" />
+      <div className="flex min-w-0 items-center gap-5">
+        <div className="flex min-w-0 items-center gap-3">
+          <img src={markUrl} alt="" className="size-10 shrink-0" draggable={false} />
+          {/* Below 1280 px the Main button needs the room, so the mark stands alone. */}
+          <div className="min-w-0 max-[1279px]:hidden">
+            <p className="truncate font-display text-xl leading-[1.1] font-medium text-on-canvas">
+              Hark
+            </p>
+            <p ref={bindDate} className="truncate text-sm font-semibold text-on-canvas-muted" />
+          </div>
         </div>
         <DeskButton />
       </div>
 
       <Island />
 
-      <div className="flex h-13 min-w-0 items-center justify-end gap-2">
+      <div className="flex min-w-0 items-center justify-end gap-2">
         {editing ? (
           <>
             <BlankButton />
@@ -157,13 +162,13 @@ const ON_CANVAS = "border-canvas-edge"
 /**
  * A button label that gives way to the icon when the window is too narrow for
  * the island and both sides. The labelled buttons need about 350 px, which
- * the island's 720 px slot leaves only from 1536 px up. Screen readers still
- * get the label.
+ * the island's slot leaves from 1440 px up (it narrows to 640 px below 1536).
+ * Screen readers still get the label.
  */
-const NARROW_CIRCLE = "max-[1535px]:size-10 max-[1535px]:p-0"
+const NARROW_CIRCLE = "max-[1439px]:size-10 max-[1439px]:p-0"
 
 function Label({ children }: { children: string }) {
-  return <span className="max-[1535px]:sr-only">{children}</span>
+  return <span className="max-[1439px]:sr-only">{children}</span>
 }
 
 /**
