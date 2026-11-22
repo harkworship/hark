@@ -511,6 +511,17 @@ describe("first launch setup", () => {
       expect(useSetup.getState().listening).toBe(false)
     })
 
+    it("stops the session it started when the operator went back while it was starting", async () => {
+      let answer: () => void = () => {}
+      starts.next = () => new Promise((resolve) => (answer = () => resolve(null)))
+      await toTry()
+      await act(async () => button("Back")!.click())
+      expect(stopped()).toBe(false)
+      await act(async () => answer())
+      expect(stopped()).toBe(true)
+      expect(useSetup.getState().listening).toBe(false)
+    })
+
     it("opens Hark with Hark still listening, and offers the tour", async () => {
       await toTry()
       act(() => button("Open Hark")!.click())

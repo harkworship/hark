@@ -242,7 +242,14 @@ export const setup = {
       from: useTranscriptStore.getState().segments.length,
     })
     await transcription.start({ ownErrors: true })
-    if (mine !== attempt) return stopOurs()
+    // The operator went back while Hark started. Going back had no session to
+    // stop yet, so the one this start made is stopped now, unless they are
+    // back on step 3 and its new try uses it.
+    if (mine !== attempt) {
+      const away = useSetup.getState().stage !== "try"
+      if (away && useTranscriptStore.getState().isTranscribing) void transcription.stop()
+      return
+    }
     useSetup.setState({ origin: transcription.origin() })
     let error: string | null
     if (useTranscriptStore.getState().isTranscribing) {

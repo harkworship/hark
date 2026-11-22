@@ -438,7 +438,7 @@ function MicStep() {
               <span className="truncate text-sm font-semibold">{c.name}</span>
               <span className="truncate text-compact text-text-2">{c.kind}</span>
             </label>
-            {value === c.id && <MicMeter small />}
+            {value === c.id && <MicMeter small words={{ quietWarns: false }} />}
           </div>
         ))}
         {missing !== null && (
