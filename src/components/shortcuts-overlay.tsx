@@ -5,12 +5,13 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog"
-import { SHORTCUTS } from "@/lib/keys"
+import { useShortcuts } from "@/lib/hotkeys-live"
 import { useUiStore } from "@/stores"
 
 export function ShortcutsOverlay() {
   const open = useUiStore((s) => s.helpOpen)
   const setOpen = useUiStore((s) => s.setHelpOpen)
+  const shortcuts = useShortcuts()
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -20,7 +21,7 @@ export function ShortcutsOverlay() {
           <DialogDescription>Double-click any Preview item to show it on screen.</DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-2">
-          {SHORTCUTS.map(({ label, keys, also }) => (
+          {shortcuts.map(({ label, keys, also }) => (
             <div key={label} className="flex items-center justify-between gap-4">
               <span className="text-xs text-text-2">{label}</span>
               <kbd className="shrink-0 rounded border border-hairline bg-control px-1.5 py-0.5 text-2xs font-medium">

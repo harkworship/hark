@@ -16,6 +16,8 @@ import { library } from "@/search/library"
 import { search } from "@/search/store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useSettingsStore } from "@/stores/settings-store"
+import { sanitizeOverrides } from "@/lib/hotkeys"
 import { island, SETTLE_MS } from "./island"
 import { keepFocus, startKeymap } from "./keymap"
 
@@ -23,6 +25,11 @@ function press(target: Element, init: KeyboardEventInit): KeyboardEvent {
   const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })
   target.dispatchEvent(e)
   return e
+}
+
+/** What hydrate does with what it read: bad entries drop out before they are used. */
+function setSavedKeys(saved: Record<string, string>) {
+  useSettingsStore.setState({ hotkeys: sanitizeOverrides(saved) })
 }
 
 describe("operator keys", () => {
@@ -1024,15 +1031,117 @@ describe("desk keys", () => {
     expect(desks.get().activeId).toBe("main")
   })
 
-  it("opens the finder on the command key and K, even from a text field", () => {
+  it("opens the finder on songs with the command key and K, even from a text field", () => {
     search.reset()
     const input = document.createElement("input")
     document.body.appendChild(input)
     press(input, { code: "KeyK", key: "k", ctrlKey: true })
     expect(search.get().open).toBe("finder")
+    expect(search.get().scope).toBe("songs")
     search.reset()
     press(document.body, { code: "KeyK", key: "k", metaKey: true })
     expect(search.get().open).toBe("finder")
+    expect(search.get().scope).toBe("songs")
+  })
+
+  it("opens the Bible picker on the command key and J, even from a text field", () => {
+    search.reset()
+    const input = document.createElement("input")
+    document.body.appendChild(input)
+    press(input, { code: "KeyJ", key: "j", ctrlKey: true })
+    expect(search.get().open).toBe("picker")
+    search.reset()
+    press(document.body, { code: "KeyJ", key: "j", metaKey: true })
+    expect(search.get().open).toBe("picker")
+  })
+
+  it("leaves the command key and J to an open dialog", () => {
+    search.reset()
+    const dialog = document.createElement("div")
+    dialog.setAttribute("role", "dialog")
+    const input = dialog.appendChild(document.createElement("input"))
+    document.body.appendChild(dialog)
+    press(input, { code: "KeyJ", key: "j", ctrlKey: true })
+    expect(search.get().open).toBeNull()
+  })
+
+  describe("with keys the operator changed", () => {
+    let take: ReturnType<typeof vi.spyOn>
+    let next: ReturnType<typeof vi.spyOn>
+    const black = vi.fn<() => void>()
+
+    beforeEach(() => {
+      black.mockClear()
+      take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      next = vi.spyOn(scheduleActions, "previewAdvance").mockImplementation(() => {})
+      useBroadcastStore.setState({ toggleBlack: black, isDesignerOpen: false })
+    })
+    afterEach(() => useSettingsStore.setState({ hotkeys: {} }))
+
+    it("blanks on the new key and no longer on the old one", () => {
+      setSavedKeys({ blank: "KeyH" })
+      press(document.body, { code: "KeyB", key: "b" })
+      expect(black).not.toHaveBeenCalled()
+      press(document.body, { code: "KeyH", key: "h" })
+      expect(black).toHaveBeenCalledTimes(1)
+    })
+
+    it("never blanks from a text field, wherever the key is", () => {
+      setSavedKeys({ blank: "KeyH" })
+      const input = document.body.appendChild(document.createElement("input"))
+      press(input, { code: "KeyH", key: "h" })
+      expect(black).not.toHaveBeenCalled()
+    })
+
+    it("does not repeat the blank key on its new binding", () => {
+      setSavedKeys({ blank: "KeyH" })
+      press(document.body, { code: "KeyH", key: "h" })
+      press(document.body, { code: "KeyH", key: "h", repeat: true })
+      expect(black).toHaveBeenCalledTimes(1)
+    })
+
+    it("steps slides on a rebound arrow replacement and keeps repeating", () => {
+      setSavedKeys({ nextSlide: "KeyN" })
+      press(document.body, { code: "ArrowDown", key: "ArrowDown" })
+      expect(next).not.toHaveBeenCalled()
+      press(document.body, { code: "KeyN", key: "n" })
+      press(document.body, { code: "KeyN", key: "n", repeat: true })
+      expect(next).toHaveBeenCalledTimes(2)
+    })
+
+    it("moves the library to a new key, and the old key stops opening it", () => {
+      setSavedKeys({ openLibrary: "Mod+KeyO" })
+      library.reset()
+      const input = document.body.appendChild(document.createElement("input"))
+      press(input, { code: "KeyL", key: "l", ctrlKey: true })
+      expect(library.get().open).toBe(false)
+      press(input, { code: "KeyO", key: "o", ctrlKey: true })
+      expect(library.get().open).toBe(true)
+      library.reset()
+    })
+
+    it("moves the finder to a new key, still from a text field", () => {
+      setSavedKeys({ findSong: "Mod+KeyF" })
+      search.reset()
+      const input = document.body.appendChild(document.createElement("input"))
+      press(input, { code: "KeyK", key: "k", ctrlKey: true })
+      expect(search.get().open).toBeNull()
+      press(input, { code: "KeyF", key: "f", ctrlKey: true })
+      expect(search.get().open).toBe("finder")
+      expect(search.get().scope).toBe("songs")
+    })
+
+    it("keeps Space as Take", () => {
+      setSavedKeys({ blank: "KeyH" })
+      press(document.body, { code: "Space", key: " " })
+      expect(take).toHaveBeenCalledTimes(1)
+    })
+
+    it("a saved key that is not a binding leaves the default working", () => {
+      setSavedKeys({ blank: "nonsense" })
+      press(document.body, { code: "KeyB", key: "b" })
+      expect(black).toHaveBeenCalledTimes(1)
+    })
   })
 
   it("opens the library with the command key and L, from a text field too", () => {

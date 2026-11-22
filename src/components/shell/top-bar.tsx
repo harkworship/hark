@@ -32,6 +32,7 @@ import { desks, useDesks } from "@/desks/store"
 import { useHeldSaid } from "@/desks/use-held-said"
 import { useIsland } from "@/engine/island"
 import { isKeyboardHome } from "@/engine/keymap"
+import { useAriaKeys, useKeyLabel } from "@/lib/hotkeys-live"
 import { toggleMode, useMode } from "@/lib/mode"
 import { openSettings } from "@/lib/settings-dialog"
 import { cn } from "@/lib/utils"
@@ -70,6 +71,7 @@ function bindDate(el: HTMLElement | null) {
 export function TopBar() {
   const [countdownOpen, setCountdownOpen] = useState(false)
   const editing = useDesks((s) => s.edit !== null)
+  const editKeys = useAriaKeys("editDesk")
   const more = useRef<HTMLButtonElement>(null)
   // The countdown and the designer open from a More menu item, which is gone
   // by the time they close, so Radix would drop focus to the page and Enter
@@ -113,7 +115,7 @@ export function TopBar() {
             <Button
               key="done"
               onClick={() => changeEdit(desks.finishEdit)}
-              aria-keyshortcuts="Alt+E"
+              aria-keyshortcuts={editKeys}
               data-focus-home
             >
               <CheckIcon />
@@ -167,6 +169,12 @@ const ON_CANVAS = "border-canvas-edge"
  */
 const NARROW_CIRCLE = "max-[1439px]:size-10 max-[1439px]:p-0"
 
+/**
+ * Off, Blank keeps its dark fill and dims only its icon and label. ARIA_OFF's
+ * opacity would turn the dark circle into a grey disc on the Light canvas.
+ */
+const BLANK_OFF = "aria-disabled:text-off aria-disabled:opacity-100"
+
 function Label({ children }: { children: string }) {
   return <span className="max-[1439px]:sr-only">{children}</span>
 }
@@ -203,7 +211,7 @@ function ScreensButton() {
   )
 }
 
-/** Blank every screen, or bring back what was on them (the B key does the same). */
+/** Blank every screen, or bring back what was on them (its key does the same). */
 function BlankButton() {
   const onAir = useBroadcastStore(isOnAir)
   const held = useBroadcastStore(isHeld)
@@ -213,14 +221,16 @@ function BlankButton() {
   // Not disabled: it can empty while it has focus, and a disabled button that
   // has focus would eat the keys the keymap needs.
   const off = !onAir && !held && !retained
+  const keys = useAriaKeys("blank")
+  const label = useKeyLabel("blank")
 
   return (
     <Button
       variant="secondary"
-      className={cn(ON_CANVAS, NARROW_CIRCLE, ARIA_OFF)}
+      className={cn(ON_CANVAS, NARROW_CIRCLE, ARIA_OFF, BLANK_OFF)}
       aria-pressed={blank}
-      aria-keyshortcuts="B"
-      title={blank ? "Bring the screens back (B)" : "Blank every screen (B)"}
+      aria-keyshortcuts={keys}
+      title={blank ? `Bring the screens back (${label})` : `Blank every screen (${label})`}
       aria-disabled={off}
       onClick={() => {
         if (!off) useBroadcastStore.getState().toggleBlack()

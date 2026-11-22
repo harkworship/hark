@@ -18,6 +18,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 import { MOD } from "@/lib/keys"
 import { library } from "@/search/library"
 import { search } from "@/search/store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { LibraryWindow } from "./library-window"
 import { SearchPiece } from "./search-piece"
 
@@ -84,6 +85,16 @@ describe("Search piece", () => {
     expect(library.className).toContain("[@container_search-piece_(min-height:16rem)]:flex")
     expect(piece().className).toContain("[container-type:size]")
     expect(piece().textContent).not.toContain("Bible")
+  })
+
+  it("shows the find key the operator chose on the field", () => {
+    act(() => useSettingsStore.setState({ hotkeys: { findSong: "Mod+KeyF" } }))
+    try {
+      const chip = host.querySelector('[data-slot="search-field"] kbd')!
+      expect(chip.textContent).toBe(`${MOD}F`)
+    } finally {
+      act(() => useSettingsStore.setState({ hotkeys: {} }))
+    }
   })
 
   it("opens the finder from the field", async () => {

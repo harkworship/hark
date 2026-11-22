@@ -9,7 +9,7 @@ import {
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { PanelHeader } from "@/components/ui/panel-header"
 import { PIECE_SHELL } from "@/components/ui/piece"
-import { MOD } from "@/lib/keys"
+import { useKeyLabel } from "@/lib/hotkeys-live"
 import { cn } from "@/lib/utils"
 import { library, useLibrary } from "@/search/library"
 import { search } from "@/search/store"
@@ -17,12 +17,14 @@ import { LibraryView } from "./library-window"
 
 /**
  * The Search piece on a desk (Figma "Search"): the title and More, then the
- * field. The field opens the finder, the same as ⌘K. More also opens the
+ * field. The field opens the finder, the same as the find key. More also opens the
  * Bible picker and the Library window (⌘L). A piece made taller on a desk
  * shows the libraries under the field as well.
  */
 export function SearchPiece() {
   const browsing = useLibrary().open
+  const findKey = useKeyLabel("findSong")
+  const libraryKey = useKeyLabel("openLibrary")
 
   return (
     <div
@@ -36,7 +38,7 @@ export function SearchPiece() {
             <DropdownMenuItem onSelect={() => search.openFinder()}>
               <SearchIcon />
               Find
-              <kbd className="ml-auto font-sans text-xs text-text-3">{MOD}K</kbd>
+              <kbd className="ml-auto font-sans text-xs text-text-3">{findKey}</kbd>
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => search.openPicker()}>
               <BookOpenIcon />
@@ -46,7 +48,7 @@ export function SearchPiece() {
             <DropdownMenuItem onSelect={() => library.open()}>
               <LibraryIcon />
               Library
-              <kbd className="ml-auto font-sans text-xs text-text-3">{MOD}L</kbd>
+              <kbd className="ml-auto font-sans text-xs text-text-3">{libraryKey}</kbd>
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => library.open("songs")}>
               <MusicIcon />
@@ -72,7 +74,7 @@ export function SearchPiece() {
         <SearchIcon aria-hidden className="size-5 shrink-0 text-text" />
         <span className="min-w-0 flex-1 truncate">Search verses, hymns, media</span>
         <kbd className="flex h-8 shrink-0 items-center rounded-full bg-inset px-2.5 font-sans font-semibold">
-          {MOD}K
+          {findKey}
         </kbd>
       </button>
       {/* Mounted only while the window is shut, so one library at a time

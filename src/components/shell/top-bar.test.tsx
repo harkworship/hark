@@ -22,6 +22,7 @@ import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { outputs } from "@/engine/outputs"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { useOutputStore } from "@/stores/output-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -730,6 +731,30 @@ describe("buttons that go off while they have focus", () => {
     } finally {
       useBroadcastStore.setState({ toggleBlack: real })
       stop()
+    }
+  })
+})
+
+describe("the Blank button", () => {
+  it("keeps Blank screen dark when it is off, dimming only its label and icon", () => {
+    const blank = [...document.querySelectorAll<HTMLElement>("button")].find((b) =>
+      b.title.startsWith("Blank every screen"),
+    )!
+    expect(blank.getAttribute("aria-disabled")).toBe("true")
+    expect(blank.className).toContain("aria-disabled:opacity-100")
+    expect(blank.className).toContain("aria-disabled:text-off")
+  })
+
+  it("names the key the operator gave it", () => {
+    act(() => useSettingsStore.setState({ hotkeys: { blank: "KeyH" } }))
+    try {
+      const blank = [...document.querySelectorAll<HTMLElement>("button")].find((b) =>
+        b.title.endsWith("(H)"),
+      )!
+      expect(blank.title).toBe("Blank every screen (H)")
+      expect(blank.getAttribute("aria-keyshortcuts")).toBe("H")
+    } finally {
+      act(() => useSettingsStore.setState({ hotkeys: {} }))
     }
   })
 })

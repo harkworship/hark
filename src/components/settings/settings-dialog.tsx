@@ -2,6 +2,7 @@ import type { ComponentType } from "react"
 import {
   BookOpenIcon,
   InfoIcon,
+  KeyboardIcon,
   KeyRoundIcon,
   ListIcon,
   MicIcon,
@@ -33,6 +34,7 @@ import { KeysSection } from "./keys-section"
 import { SECTION_TITLE } from "./parts"
 import { MicrophoneSection } from "./microphone-section"
 import { RemoteSection } from "./remote-section"
+import { ShortcutsSection } from "./shortcuts-section"
 import { SpeechSection } from "./speech-section"
 import { VideoSection } from "./video-section"
 
@@ -44,6 +46,7 @@ const SECTIONS: Record<SettingsSection, { name: string; icon: LucideIcon; body: 
   remote: { name: "Remote control", icon: SmartphoneIcon, body: RemoteSection },
   ndi: { name: "Video feed", icon: MonitorIcon, body: VideoSection },
   "api-keys": { name: "Service keys", icon: KeyRoundIcon, body: KeysSection },
+  shortcuts: { name: "Shortcuts", icon: KeyboardIcon, body: ShortcutsSection },
   help: { name: "Help", icon: InfoIcon, body: HelpSection },
 }
 
@@ -89,7 +92,8 @@ export function SettingsDialog() {
             Settings
           </DialogTitle>
           <DialogDescription className="sr-only">
-            Microphone, speech, Bible, detection, remote control, video feed, keys and help.
+            Microphone, speech, Bible, detection, remote control, video feed, keys, shortcuts and
+            help.
           </DialogDescription>
           <DialogClose asChild>
             <Button variant="outline" size="icon" aria-label="Close">

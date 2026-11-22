@@ -18,6 +18,7 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { island } from "@/engine/island"
 import { MOD } from "@/lib/keys"
+import { pressed, useKeyLabel } from "@/lib/hotkeys-live"
 import { cn } from "@/lib/utils"
 import {
   addDeck,
@@ -57,7 +58,7 @@ const SCOPES: { value: Scope; label: string }[] = [
   { value: "slides", label: "Slides" },
 ]
 
-/** Spotlight for everything the operator can put on screen. ⌘K opens it. */
+/** Spotlight for everything the operator can put on screen. ⌘K opens it on songs. */
 export function Finder() {
   const open = useSearch((s) => s.open === "finder")
   return (
@@ -184,6 +185,7 @@ function FinderList({
   const books = named ? shownBooks : NO_BOOKS
   const query = useSearch((s) => s.query)
   const scope = useSearch((s) => s.scope)
+  const findKey = useKeyLabel("findSong")
   const songs = useSearch((s) => s.songs)
   const verses = useSearch((s) => s.verses)
   const answered = useSearch((s) => s.answered)
@@ -402,9 +404,11 @@ function FinderList({
               } else if (e.key === "Tab" && !e.shiftKey && opens(row)) {
                 e.preventDefault()
                 open(row!)
-              } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+              } else if (pressed("findSong", e.nativeEvent)) {
+                // The key that opened the finder on songs widens it to All,
+                // and narrows it back to songs.
                 e.preventDefault()
-                search.setScope("all")
+                search.setScope(scope === "songs" ? "all" : "songs")
               }
             }}
             className="min-w-0 flex-1 bg-transparent font-display text-[32px] leading-tight font-semibold text-text outline-none placeholder:text-text-3"
@@ -511,7 +515,7 @@ function FinderList({
               ? [["Tab", "Open in the Bible"] as [string, string]]
               : []),
             ...(row && canAdd(row) ? [[`${MOD}↵`, "Add"] as [string, string]] : []),
-            [`${MOD}K`, "All"],
+            [findKey, scope === "songs" ? "All" : "Songs"],
             ["Esc", "Close"],
           ]}
         />
