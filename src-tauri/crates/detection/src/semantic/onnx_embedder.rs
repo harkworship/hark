@@ -2,21 +2,26 @@
 //! with the `onnx` feature.
 
 #[cfg(feature = "onnx")]
+use std::borrow::Cow;
+#[cfg(feature = "onnx")]
 use std::path::Path;
 #[cfg(feature = "onnx")]
 use std::sync::Mutex;
 
 #[cfg(feature = "onnx")]
-use ort::session::Session;
+use ort::memory::Allocator;
+use ort::session::{Session, SessionInputValue};
 #[cfg(feature = "onnx")]
-use ort::value::Tensor;
+use ort::value::{Tensor, TensorElementType, ValueType};
 #[cfg(feature = "onnx")]
 use tokenizers::Tokenizer;
 
 #[cfg(feature = "onnx")]
-use crate::error::DetectionError;
-#[cfg(feature = "onnx")]
 use super::embedder::TextEmbedder;
+#[cfg(feature = "onnx")]
+use super::profile::{finish_vector, EmbeddingProfile, Pooling};
+#[cfg(feature = "onnx")]
+use crate::error::DetectionError;
 
 /// Which device the embedder should run on.
 #[cfg(feature = "onnx")]
@@ -28,8 +33,18 @@ pub enum Acceleration {
     Cpu,
 }
 
-/// Runs an ONNX transformer model with its `HuggingFace` tokenizer and
-/// mean-pools the output into one vector.
+/// An empty key/value cache input. Exports built for text generation take
+/// one per layer. An embedding pass has no earlier tokens, so each gets a
+/// tensor with zero cached positions.
+#[cfg(feature = "onnx")]
+struct PastInput {
+    name: String,
+    heads: i64,
+    head_dim: i64,
+}
+
+/// Runs an ONNX transformer model with its `HuggingFace` tokenizer and pools
+/// the output into one vector, as its [`EmbeddingProfile`] says.
 ///
 /// `Session::run` needs `&mut self` and `Tokenizer` isn't `Sync`, but
 /// `TextEmbedder` takes `&self`. Each one sits behind its own `Mutex`.
@@ -37,9 +52,10 @@ pub enum Acceleration {
 pub struct OnnxEmbedder {
     session: Mutex<Session>,
     tokenizer: Mutex<Tokenizer>,
+    profile: EmbeddingProfile,
     dim: usize,
-    prompt_prefix: String,
     has_position_ids: bool,
+    past_inputs: Vec<PastInput>,
     device_label: String,
 }
 
@@ -64,17 +80,20 @@ fn cpu_session_builder(intra_threads: usize) -> Result<ort::session::builder::Se
 }
 
 #[cfg(feature = "onnx")]
-impl OnnxEmbedder {
-    /// Inputs are padded or cut to this many tokens. Verses average about
-    /// 20 tokens, and 128 runs 4x faster than 512 because there's less
-    /// padding. It has to match `MAX_LENGTH` in
-    /// data/precompute-embeddings-onnx.py.
-    const MAX_TOKENS: usize = 128;
+fn internal(context: &str) -> impl Fn(ort::Error) -> DetectionError + '_ {
+    move |e| DetectionError::Internal(format!("{context}: {e}"))
+}
 
+#[cfg(feature = "onnx")]
+impl OnnxEmbedder {
     /// Loads for CPU only. The precompute binary uses this, and the app
     /// calls [`Self::load_with_acceleration`].
-    pub fn load(model_path: &Path, tokenizer_path: &Path) -> Result<Self, DetectionError> {
-        Self::load_with_acceleration(model_path, tokenizer_path, Acceleration::Cpu)
+    pub fn load(
+        model_path: &Path,
+        tokenizer_path: &Path,
+        profile: EmbeddingProfile,
+    ) -> Result<Self, DetectionError> {
+        Self::load_with_acceleration(model_path, tokenizer_path, profile, Acceleration::Cpu)
     }
 
     /// Loads the model on the requested device.
@@ -82,10 +101,11 @@ impl OnnxEmbedder {
     /// `Auto` registers `DirectML` only if the crate has the `directml`
     /// feature and the provider says it is available. Otherwise the session
     /// runs on CPU. If the GPU setup fails, it logs once and uses the CPU.
-    #[expect(clippy::too_many_lines, reason = "session setup with conditional EP registration is one linear flow")]
+    #[expect(clippy::too_many_lines, reason = "session setup with conditional EP registration and input discovery is one linear flow")]
     pub fn load_with_acceleration(
         model_path: &Path,
         tokenizer_path: &Path,
+        profile: EmbeddingProfile,
         accel: Acceleration,
     ) -> Result<Self, DetectionError> {
         // Half the CPUs for intra-op work.
@@ -103,23 +123,19 @@ impl OnnxEmbedder {
             use ort::ep::{DirectML, ExecutionProvider as _};
             let dml = DirectML::default();
             match dml.is_available() {
-                Ok(true) => {
-                    match builder.with_execution_providers([dml.build()]) {
-                        Ok(b) => {
-                            builder = b;
-                            device_label = "GPU (DirectML)".to_string();
-                            log::info!("[ONNX] DirectML execution provider registered");
-                        }
-                        Err(e) => {
-                            log::warn!(
-                                "[ONNX] DirectML registration failed: {e}. Falling back to CPU"
-                            );
-                            // with_execution_providers consumed the builder, so
-                            // start a new one. If that fails too, give up.
-                            builder = cpu_session_builder(intra_threads)?;
-                        }
+                Ok(true) => match builder.with_execution_providers([dml.build()]) {
+                    Ok(b) => {
+                        builder = b;
+                        device_label = "GPU (DirectML)".to_string();
+                        log::info!("[ONNX] DirectML execution provider registered");
                     }
-                }
+                    Err(e) => {
+                        log::warn!("[ONNX] DirectML registration failed: {e}. Falling back to CPU");
+                        // with_execution_providers consumed the builder, so
+                        // start a new one. If that fails too, give up.
+                        builder = cpu_session_builder(intra_threads)?;
+                    }
+                },
                 _ => log::info!("[ONNX] DirectML not available on this machine, using CPU"),
             }
         }
@@ -127,32 +143,17 @@ impl OnnxEmbedder {
         let _ = accel; // a CPU-only build ignores the preference
 
         log::info!(
-            "OnnxEmbedder: device={device_label}, {intra_threads} intra-op threads (of {num_cpus} CPUs), graph optimization ALL",
+            "OnnxEmbedder: device={device_label}, {intra_threads} intra-op threads (of {num_cpus} CPUs)",
         );
 
+        // No padding here. A single query runs at its own length, and
+        // batches are padded to their longest item in `run_batch`.
         let mut tokenizer = Tokenizer::from_file(tokenizer_path)
             .map_err(|e| DetectionError::Internal(format!("tokenizer load: {e}")))?;
-
-        // Pad and truncate every input to MAX_TOKENS.
-        let pad_id = tokenizer
-            .get_vocab(true)
-            .get("[PAD]")
-            .copied()
-            .unwrap_or(0);
-        let pad_token = tokenizer
-            .id_to_token(pad_id)
-            .unwrap_or_else(|| "[PAD]".to_string());
-
-        tokenizer.with_padding(Some(tokenizers::PaddingParams {
-            strategy: tokenizers::PaddingStrategy::Fixed(Self::MAX_TOKENS),
-            pad_id,
-            pad_token,
-            ..Default::default()
-        }));
-
+        tokenizer.with_padding(None);
         tokenizer
             .with_truncation(Some(tokenizers::TruncationParams {
-                max_length: Self::MAX_TOKENS,
+                max_length: profile.max_tokens,
                 ..Default::default()
             }))
             .map_err(|e| DetectionError::Internal(format!("tokenizer truncation: {e}")))?;
@@ -165,65 +166,83 @@ impl OnnxEmbedder {
             .map_err(|e| DetectionError::Internal(format!("ort load model (device={device_label}): {e}")))?;
 
         let has_position_ids = session.inputs().iter().any(|i| i.name() == "position_ids");
-
+        let mut past_inputs = Vec::new();
         for input in session.inputs() {
-            log::info!(
-                "ONNX model input: name='{}', type={:?}",
-                input.name(),
-                input.dtype()
-            );
-        }
-        for output in session.outputs() {
-            log::info!(
-                "ONNX model output: name='{}', type={:?}",
-                output.name(),
-                output.dtype()
-            );
+            if !input.name().starts_with("past_key_values") {
+                continue;
+            }
+            // [batch, heads, past_len, head_dim]
+            let dims = input.dtype().tensor_shape().map_or_else(Vec::new, |s| s.to_vec());
+            if dims.len() != 4 || dims[1] <= 0 || dims[3] <= 0 {
+                return Err(DetectionError::Internal(format!(
+                    "cache input {} has shape {dims:?}, expected [batch, heads, past, head_dim]",
+                    input.name()
+                )));
+            }
+            if input.dtype().tensor_type() != Some(TensorElementType::Float32) {
+                return Err(DetectionError::Internal(format!(
+                    "cache input {} is not float32",
+                    input.name()
+                )));
+            }
+            past_inputs.push(PastInput {
+                name: input.name().to_string(),
+                heads: dims[1],
+                head_dim: dims[3],
+            });
         }
 
-        // The embedding size is the last dimension of the first output,
-        // which is usually [batch, seq_len, dim].
-        let dim = session
+        let wanted = if profile.pooling == Pooling::Model { "sentence_embedding" } else { "last_hidden_state" };
+        let outlet = session
             .outputs()
-            .first()
-            .and_then(|outlet| {
-                if let ort::value::ValueType::Tensor { ref shape, .. } = *outlet.dtype() {
-                    shape.last().copied()
-                } else {
-                    None
-                }
-            })
-            .unwrap_or(-1);
-
-        if dim <= 0 {
+            .iter()
+            .find(|o| o.name() == wanted)
+            .or_else(|| session.outputs().first())
+            .ok_or_else(|| DetectionError::Internal("model has no outputs".into()))?;
+        if profile.pooling == Pooling::Model && outlet.name() != "sentence_embedding" {
             return Err(DetectionError::Internal(
-                "cannot determine embedding dimension from model output shape".into(),
+                "profile asks for the model's pooling but it has no sentence_embedding output".into(),
             ));
         }
+        let full_dim = match *outlet.dtype() {
+            ValueType::Tensor { ref shape, .. } => shape.last().copied().unwrap_or(-1),
+            _ => -1,
+        };
+        let full_dim = usize::try_from(full_dim)
+            .ok()
+            .filter(|&d| d > 0)
+            .ok_or_else(|| DetectionError::Internal("cannot read the embedding size from the model output".into()))?;
+        let dim = match profile.dimensions {
+            Some(d) if d > full_dim => {
+                return Err(DetectionError::Internal(format!(
+                    "profile asks for {d} dimensions but the model gives {full_dim}"
+                )))
+            }
+            Some(d) => d,
+            None => full_dim,
+        };
 
         log::info!(
-            "OnnxEmbedder loaded: dim={}, model={}",
-            dim,
+            "OnnxEmbedder loaded: model={}, pooling={:?}, dim={dim}, cache inputs={}, file={}",
+            profile.model,
+            profile.pooling,
+            past_inputs.len(),
             model_path.display()
         );
 
         Ok(Self {
             session: Mutex::new(session),
             tokenizer: Mutex::new(tokenizer),
-            #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "dim validated to be positive and small")]
-            dim: dim as usize,
-            // The Python precompute script embeds verses with no prefix, so
-            // queries use none either. Matching prefixes scored best.
-            prompt_prefix: String::new(),
+            profile,
+            dim,
             has_position_ids,
+            past_inputs,
             device_label,
         })
     }
 
-    /// Sets the text put in front of every input. Some models, E5 for one,
-    /// want `"query: "` on queries and `"passage: "` on documents.
-    pub fn set_prompt_prefix(&mut self, prefix: impl Into<String>) {
-        self.prompt_prefix = prefix.into();
+    pub fn profile(&self) -> &EmbeddingProfile {
+        &self.profile
     }
 
     /// `"CPU"` or `"GPU (DirectML)"`. This names the provider that was
@@ -233,142 +252,181 @@ impl OnnxEmbedder {
         &self.device_label
     }
 
-    /// Adds the prefix, tokenizes, runs the model, mean-pools over the
-    /// attention mask and L2-normalises the result.
-    fn embed_impl(&self, text: &str) -> Result<Vec<f32>, DetectionError> {
-        let embed_start = std::time::Instant::now();
-        let prefixed = format!("{}{}", self.prompt_prefix, text);
+    /// Embeds verses or other stored passages with the document prompt.
+    pub fn embed_documents(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, DetectionError> {
+        let prefixed: Vec<String> = texts
+            .iter()
+            .map(|t| format!("{}{t}", self.profile.document_prefix))
+            .collect();
+        self.run_batch(&prefixed)
+    }
 
-        let tokenizer = self
-            .tokenizer
-            .lock()
-            .map_err(|e| DetectionError::Internal(format!("tokenizer lock: {e}")))?;
-        let encoding = tokenizer
-            .encode(prefixed, true)
-            .map_err(|e| DetectionError::Internal(format!("tokenize: {e}")))?;
-        drop(tokenizer);
+    /// Tokenizes, runs the model, pools each row and normalises it.
+    #[expect(clippy::cast_possible_wrap, reason = "batch and token counts are small")]
+    fn run_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, DetectionError> {
+        if texts.is_empty() {
+            return Ok(vec![]);
+        }
+        let started = std::time::Instant::now();
 
-        let ids = encoding.get_ids();
-        let mask = encoding.get_attention_mask();
-        let seq_len = ids.len();
-
-        #[expect(clippy::cast_possible_wrap, reason = "seq_len is at most MAX_TOKENS (128), fits i64")]
-        let shape = vec![1i64, seq_len as i64];
-
-        let input_ids_data: Vec<i64> = ids.iter().map(|&v| i64::from(v)).collect();
-        let input_ids_tensor = Tensor::from_array((shape.clone(), input_ids_data))
-            .map_err(|e| DetectionError::Internal(format!("input_ids tensor: {e}")))?;
-
-        let attention_mask_data: Vec<i64> = mask.iter().map(|&v| i64::from(v)).collect();
-        let attention_mask_tensor = Tensor::from_array((shape.clone(), attention_mask_data))
-            .map_err(|e| DetectionError::Internal(format!("attention_mask tensor: {e}")))?;
-
-        #[expect(clippy::cast_possible_wrap, reason = "seq_len is at most MAX_TOKENS (128), fits i64")]
-        let position_ids_data: Vec<i64> = (0..seq_len as i64).collect();
-        let position_ids_tensor = Tensor::from_array((shape, position_ids_data))
-            .map_err(|e| DetectionError::Internal(format!("position_ids tensor: {e}")))?;
-
-        // Qwen3 takes position_ids. BERT-style models don't.
-        let inputs = if self.has_position_ids {
-            ort::inputs![
-                "input_ids" => input_ids_tensor,
-                "attention_mask" => attention_mask_tensor,
-                "position_ids" => position_ids_tensor,
-            ]
-        } else {
-            ort::inputs![
-                "input_ids" => input_ids_tensor,
-                "attention_mask" => attention_mask_tensor,
-            ]
+        let encodings = {
+            let tokenizer = self
+                .tokenizer
+                .lock()
+                .map_err(|e| DetectionError::Internal(format!("tokenizer lock: {e}")))?;
+            tokenizer
+                .encode_batch(texts.to_vec(), true)
+                .map_err(|e| DetectionError::Internal(format!("tokenize: {e}")))?
         };
+
+        // Pad on the right to the longest row. The mask hides the padding,
+        // and last-token pooling reads each row at its own length.
+        let batch = encodings.len();
+        let lens: Vec<usize> = encodings.iter().map(|e| e.get_ids().len().max(1)).collect();
+        let width = lens.iter().copied().max().unwrap_or(1);
+        let mut ids = vec![0i64; batch * width];
+        let mut mask = vec![0i64; batch * width];
+        for (row, enc) in encodings.iter().enumerate() {
+            for (col, &id) in enc.get_ids().iter().enumerate() {
+                ids[row * width + col] = i64::from(id);
+                mask[row * width + col] = 1;
+            }
+        }
+        let shape = vec![batch as i64, width as i64];
+
+        let mut inputs: Vec<(Cow<'_, str>, SessionInputValue<'_>)> = vec![
+            ("input_ids".into(), Tensor::from_array((shape.clone(), ids)).map_err(internal("input_ids"))?.into()),
+            ("attention_mask".into(), Tensor::from_array((shape.clone(), mask)).map_err(internal("attention_mask"))?.into()),
+        ];
+        if self.has_position_ids {
+            let pos: Vec<i64> = (0..batch).flat_map(|_| 0..width as i64).collect();
+            inputs.push(("position_ids".into(), Tensor::from_array((shape, pos)).map_err(internal("position_ids"))?.into()));
+        }
+        for past in &self.past_inputs {
+            // An empty cache: zero past tokens. `from_array` rejects zero
+            // dimensions, so ask ORT's CPU allocator for the tensor.
+            let empty = Tensor::<f32>::new(&Allocator::default(), [batch as i64, past.heads, 0, past.head_dim])
+                .map_err(internal("cache input"))?;
+            inputs.push((past.name.as_str().into(), empty.into()));
+        }
 
         let mut session = self
             .session
             .lock()
             .map_err(|e| DetectionError::Internal(format!("session lock: {e}")))?;
+        let outputs = session.run(inputs).map_err(internal("ort run"))?;
 
-        let outputs = session
-            .run(inputs)
-            .map_err(|e| DetectionError::Internal(format!("ort run: {e}")))?;
+        let name = if self.profile.pooling == Pooling::Model { "sentence_embedding" } else { "last_hidden_state" };
+        let value = if outputs.contains_key(name) { &outputs[name] } else { &outputs[0usize] };
+        let (out_shape, data) = value.try_extract_tensor::<f32>().map_err(internal("extract tensor"))?;
+        let out_dims: Vec<usize> = out_shape.iter().map(|&d| usize::try_from(d).unwrap_or(0)).collect();
 
-        // `sentence_embedding` comes already pooled by sentence-transformers.
-        // Otherwise pool `last_hidden_state` or the first output here.
-        let output_value = if outputs.contains_key("sentence_embedding") {
-            &outputs["sentence_embedding"]
-        } else if outputs.contains_key("last_hidden_state") {
-            &outputs["last_hidden_state"]
-        } else {
-            &outputs[0usize]
-        };
+        let mut rows = pool_rows(self.profile.pooling, &out_dims, data, &lens, width)?;
+        drop(outputs);
+        drop(session);
 
-        let (out_shape, data) = output_value
-            .try_extract_tensor::<f32>()
-            .map_err(|e| DetectionError::Internal(format!("extract tensor: {e}")))?;
-
-        let out_dims: &[i64] = out_shape;
-
-        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "ONNX tensor dimensions are small positive values")]
-        let pooled = if out_dims.len() == 2 {
-            // [1, dim], already pooled.
-            let dim = out_dims[1] as usize;
-            data[..dim].to_vec()
-        } else if out_dims.len() == 3 {
-            // [1, seq_len, dim]. Mean-pool over the attention mask. The Python
-            // precompute script (data/precompute-embeddings-onnx.py) mean-pools
-            // too. Last-token pooling would put queries in a different space
-            // from the stored verse vectors.
-            let seq_len = out_dims[1] as usize;
-            let dim = out_dims[2] as usize;
-            let mut pooled = vec![0.0f32; dim];
-            let mut mask_sum = 0.0f32;
-            for (tok, &mask_val) in mask.iter().enumerate().take(seq_len) {
-                if mask_val > 0 {
-                    let offset = tok * dim;
-                    for d in 0..dim {
-                        pooled[d] += data[offset + d];
-                    }
-                    mask_sum += 1.0;
-                }
-            }
-            if mask_sum > 0.0 {
-                for item in &mut pooled {
-                    *item /= mask_sum;
-                }
-            }
-            pooled
-        } else {
-            return Err(DetectionError::Internal(format!(
-                "unexpected tensor rank: {out_dims:?}",
-            )));
-        };
-
-        // Normalising an already normalised vector is harmless.
-        let mut result = pooled;
-        let norm: f32 = result.iter().map(|v| v * v).sum::<f32>().sqrt();
-        if norm > 0.0 {
-            for v in &mut result {
-                *v /= norm;
-            }
+        for v in &mut rows {
+            finish_vector(v, self.profile.dimensions);
         }
+        log::debug!("[ONNX] embedded {batch} text(s), {width} tokens wide, in {:?}", started.elapsed());
+        Ok(rows)
+    }
+}
 
-        let elapsed = embed_start.elapsed();
-        log::info!(
-            "[ONNX] embed() took {:?} for {} chars",
-            elapsed,
-            text.len()
-        );
-
-        Ok(result)
+#[cfg(feature = "onnx")]
+/// Turns the model output into one vector per row. `dims` is the output
+/// shape, `lens` the real token count of each row and `width` the padded
+/// length every row shares.
+fn pool_rows(
+    pooling: Pooling,
+    dims: &[usize],
+    data: &[f32],
+    lens: &[usize],
+    width: usize,
+) -> Result<Vec<Vec<f32>>, DetectionError> {
+    let batch = lens.len();
+    match (pooling, dims) {
+        (Pooling::Model, &[b, d]) if b == batch => Ok(data.chunks_exact(d).map(<[f32]>::to_vec).collect()),
+        (Pooling::LastToken, &[b, t, d]) if b == batch && t == width => Ok(lens
+            .iter()
+            .enumerate()
+            .map(|(row, &len)| {
+                let at = (row * t + len - 1) * d;
+                data[at..at + d].to_vec()
+            })
+            .collect()),
+        (Pooling::Mean, &[b, t, d]) if b == batch && t == width => Ok(lens
+            .iter()
+            .enumerate()
+            .map(|(row, &len)| {
+                let mut sum = vec![0.0f32; d];
+                for tok in 0..len {
+                    let at = (row * t + tok) * d;
+                    for (s, &x) in sum.iter_mut().zip(&data[at..at + d]) {
+                        *s += x;
+                    }
+                }
+                #[expect(clippy::cast_precision_loss, reason = "len is at most max_tokens")]
+                let n = len as f32;
+                for s in &mut sum {
+                    *s /= n;
+                }
+                sum
+            })
+            .collect()),
+        (pooling, dims) => Err(DetectionError::Internal(format!(
+            "output shape {dims:?} does not fit {pooling:?} pooling for a batch of {batch} x {width}"
+        ))),
     }
 }
 
 #[cfg(feature = "onnx")]
 impl TextEmbedder for OnnxEmbedder {
+    /// Embeds live transcript text with the query prompt.
     fn embed(&self, text: &str) -> Result<Vec<f32>, DetectionError> {
-        self.embed_impl(text)
+        let started = std::time::Instant::now();
+        let mut out = self.run_batch(&[format!("{}{text}", self.profile.query_prefix)])?;
+        log::info!("[ONNX] embed() took {:?} for {} chars", started.elapsed(), text.len());
+        out.pop().ok_or_else(|| DetectionError::Internal("model returned no rows".into()))
     }
 
     fn dimension(&self) -> usize {
         self.dim
+    }
+}
+
+#[cfg(all(test, feature = "onnx"))]
+mod pool_tests {
+    use super::*;
+
+    // Two rows padded to width 3, two values per token. Row 0 has 3 real
+    // tokens, row 1 has 1, so its last two tokens are padding (99).
+    const HIDDEN: [f32; 12] = [
+        1.0, 2.0, 3.0, 4.0, 5.0, 6.0, //
+        7.0, 8.0, 99.0, 99.0, 99.0, 99.0,
+    ];
+
+    #[test]
+    fn last_token_reads_each_row_at_its_own_length() {
+        let rows = pool_rows(Pooling::LastToken, &[2, 3, 2], &HIDDEN, &[3, 1], 3).unwrap();
+        assert_eq!(rows, vec![vec![5.0, 6.0], vec![7.0, 8.0]]);
+    }
+
+    #[test]
+    fn mean_skips_padding() {
+        let rows = pool_rows(Pooling::Mean, &[2, 3, 2], &HIDDEN, &[3, 1], 3).unwrap();
+        assert_eq!(rows, vec![vec![3.0, 4.0], vec![7.0, 8.0]]);
+    }
+
+    #[test]
+    fn model_pooling_splits_rows() {
+        let rows = pool_rows(Pooling::Model, &[2, 2], &[1.0, 2.0, 3.0, 4.0], &[5, 2], 5).unwrap();
+        assert_eq!(rows, vec![vec![1.0, 2.0], vec![3.0, 4.0]]);
+    }
+
+    #[test]
+    fn wrong_shape_is_an_error() {
+        assert!(pool_rows(Pooling::LastToken, &[2, 2], &[0.0; 4], &[1, 1], 1).is_err());
+        assert!(pool_rows(Pooling::Mean, &[2, 4, 2], &[0.0; 16], &[1, 1], 3).is_err());
     }
 }

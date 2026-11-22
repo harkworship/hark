@@ -1,10 +1,10 @@
 /**
  * Sets up everything Hark needs from scratch.
  *
- *   Phase 1 – Python environment (.venv + all pip deps)
+ *   Phase 1 – Python environment (.venv, for the Bible Gateway download)
  *   Phase 2 – Download Bible data (pre-built zip + cross-refs)
  *   Phase 3 – Build hark.db (SQLite + FTS5)
- *   Phase 4 – Download & export ONNX model + INT8 quantization
+ *   Phase 4 – Download the ONNX embedding model
  *   Phase 5 – Export KJV verses to JSON
  *   Phase 6 – Pre-compute verse embeddings
  *   Phase 7 – Download Whisper model for local STT
@@ -18,11 +18,10 @@
 
 import { join } from "node:path"
 import { existsSync } from "node:fs"
-import { ensurePythonEnv, getVenvBin, PROJECT_ROOT } from "./lib/python-env"
+import { ensurePythonEnv, PROJECT_ROOT } from "./lib/python-env"
+import { embeddingFiles } from "./download-model"
 
 const DATA_DIR = join(PROJECT_ROOT, "data")
-const MODELS_DIR = join(PROJECT_ROOT, "models", "qwen3-embedding-0.6b")
-const MODELS_DIR_INT8 = join(PROJECT_ROOT, "models", "qwen3-embedding-0.6b-int8")
 
 const KJV_SOURCE = join(DATA_DIR, "sources", "KJV.json")
 const NIV_SOURCE = join(DATA_DIR, "sources", "NIV.json")
@@ -34,11 +33,10 @@ const TWI_HYMNAL_JSON = join(DATA_DIR, "sources", "twi-hymnal.json")
 const NKEKAHO_HYMNAL_JSON = join(DATA_DIR, "sources", "nkekaho-hymnal.json")
 const DB_PATH = join(DATA_DIR, "hark.db")
 const VERSES_JSON = join(DATA_DIR, "verses-for-embedding.json")
-const EMB_BIN = join(PROJECT_ROOT, "embeddings", "kjv-qwen3-0.6b.bin")
-const IDS_BIN = join(PROJECT_ROOT, "embeddings", "kjv-qwen3-0.6b-ids.bin")
+const EMB_BIN = join(PROJECT_ROOT, "embeddings", "verses.bin")
+const IDS_BIN = join(PROJECT_ROOT, "embeddings", "verses-ids.bin")
+const EMB_MANIFEST = `${EMB_BIN}.json`
 const WHISPER_MODEL = join(PROJECT_ROOT, "models", "whisper", "ggml-large-v3-turbo-q8_0.bin")
-const MODEL_ONNX = join(MODELS_DIR, "model.onnx")
-const MODEL_INT8 = join(MODELS_DIR_INT8, "model_quantized.onnx")
 
 const force = process.argv.includes("--force")
 
@@ -72,15 +70,7 @@ async function main() {
 
   // Phase 1: Python environment
   console.log("\n━━━ Phase 1/7: Python environment ━━━")
-  await ensurePythonEnv([
-    "optimum-onnx[onnxruntime]",
-    "sentence-transformers",
-    "accelerate",
-    "tokenizers",
-    "numpy",
-    "torch",
-    "meaningless",
-  ])
+  await ensurePythonEnv(["meaningless"])
 
   // Phase 2: Bible source data (pre-built zip + cross-refs)
   console.log("\n━━━ Phase 2/7: Download Bible source data ━━━")
@@ -112,47 +102,10 @@ async function main() {
     await run(["bun", "run", join(DATA_DIR, "build-bible-db.ts")])
   }
 
-  // Phase 4: ONNX model download + quantize
-  console.log("\n━━━ Phase 4/7: ONNX model download & quantize ━━━")
-  if (!shouldSkip("ONNX models", MODEL_ONNX, MODEL_INT8)) {
-    const optimumCli = getVenvBin("optimum-cli")
-
-    // Export FP32
-    if (force || !existsSync(MODEL_ONNX)) {
-      console.log("\n  🧠 Exporting Qwen3-Embedding-0.6B to ONNX (feature-extraction)...")
-      console.log("     This may take a few minutes on first run.\n")
-      await run([
-        optimumCli,
-        "export",
-        "onnx",
-        "--model",
-        "Qwen/Qwen3-Embedding-0.6B",
-        "--task",
-        "feature-extraction",
-        MODELS_DIR,
-      ])
-      console.log(`  ✓ Model exported to ${MODELS_DIR}`)
-    }
-
-    // Quantize to INT8
-    if (force || !existsSync(MODEL_INT8)) {
-      console.log("\n  ⚡ Quantizing to INT8 (ARM64)...")
-      try {
-        await run([
-          optimumCli,
-          "onnxruntime",
-          "quantize",
-          "--onnx_model",
-          MODELS_DIR,
-          "--arm64",
-          "-o",
-          MODELS_DIR_INT8,
-        ])
-        console.log(`  ✓ INT8 model saved to ${MODELS_DIR_INT8}`)
-      } catch {
-        console.error("  ⚠️  Quantization failed. The FP32 model is still usable.")
-      }
-    }
+  // Phase 4: embedding model
+  console.log("\n━━━ Phase 4/7: Download embedding model ━━━")
+  if (!shouldSkip("embedding model", ...embeddingFiles())) {
+    await run(["bun", "run", join(DATA_DIR, "download-model.ts")])
   }
 
   // Phase 5: Export verses to JSON
@@ -167,12 +120,8 @@ async function main() {
 
   // Phase 6: Pre-compute embeddings
   console.log("\n━━━ Phase 6/7: Pre-compute verse embeddings ━━━")
-  if (!shouldSkip("precomputed embeddings", EMB_BIN, IDS_BIN)) {
-    const venvPython = getVenvBin(process.platform === "win32" ? "python" : "python3")
-    // Use sentence-transformers + MPS GPU (much faster than ONNX CPU)
-    await run([venvPython, join(DATA_DIR, "precompute-embeddings.py")], undefined, {
-      PYTHONUTF8: "1",
-    })
+  if (!shouldSkip("precomputed embeddings", EMB_BIN, IDS_BIN, EMB_MANIFEST)) {
+    await run(["bun", "run", "precompute:embeddings"])
   }
 
   // Phase 7: Whisper model
