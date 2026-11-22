@@ -78,7 +78,13 @@ export function EmptyState({
     >
       <EmptyObject
         name={object}
-        className={cn(compact || side ? "size-16" : "size-24 tight:size-16", "room-short:hidden")}
+        className={cn(
+          compact || side ? "size-16" : "size-24 tight:size-16",
+          "room-short:hidden",
+          // Beside the words it takes their width, so a short room drops it
+          // and the detail gets the whole line.
+          side && "room-tight:hidden",
+        )}
       />
       <div
         className={cn(

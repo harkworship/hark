@@ -46,6 +46,13 @@
   }
 }
 
+/* A room too short for a 64px object beside three lines of detail. */
+@custom-variant room-tight {
+  @container room (max-height: 9rem) {
+    @slot;
+  }
+}
+
 /* A room too short to stack a 64px object over the title and detail, so they sit side by side. */
 @custom-variant room-low {
   @container room (max-height: 11rem) {
