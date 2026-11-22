@@ -146,15 +146,13 @@ export function TranscriptPanel() {
         }
       />
 
-      <div ref={followTranscript} className="relative min-h-0 flex-1 overflow-y-auto">
+      <div ref={followTranscript} className="min-h-0 flex-1 overflow-y-auto">
         <div
           className={cn(
             "flex flex-col gap-3 px-0.5",
             segments.length === 0 && !hasPartial && "h-full",
           )}
         >
-          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-linear-to-b from-surface to-transparent" />
-
           {segments.length === 0 && !hasPartial && (
             <EmptyState
               compact
