@@ -11,8 +11,9 @@ import { island } from "./island"
 /**
  * Operator keys, bound once on the main window.
  *
- *   ↑ / ↓          step the live item (same as PageUp / PageDown)
+ *   ↑ / ↓          previous / next slide of the Slides strip, into Preview
  *   ← / →          previous / next schedule item, into Preview
+ *   PageUp / PageDown  previous / next slide on screen
  *   Home / End     first / last slide of the live item
  *   Space, Enter   Take: Preview goes to Program
  *   Shift+Enter    show the verse or song on the island's heard card
@@ -353,8 +354,8 @@ function onKeyDown(e: KeyboardEvent): void {
   }
 
   const step: Record<string, (() => void) | undefined> = {
-    ArrowDown: scheduleActions.nextSlide,
-    ArrowUp: scheduleActions.prevSlide,
+    ArrowDown: () => scheduleActions.previewAdvance(1),
+    ArrowUp: () => scheduleActions.previewAdvance(-1),
     ArrowRight: scheduleActions.nextItem,
     ArrowLeft: scheduleActions.prevItem,
     Home: scheduleActions.firstSlide,

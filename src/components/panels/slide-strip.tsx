@@ -10,6 +10,9 @@ import {
   useLiveOnAir,
   programHasSlide,
   previewHasSlide,
+  stripCursor,
+  stripCursorOf,
+  usePreviewHolds,
 } from "@/stores"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { MediaControls } from "@/components/panels/media-controls"
@@ -19,21 +22,27 @@ import { objectFitOf } from "@/types/media"
 import { cn } from "@/lib/utils"
 import type { ScheduleItem, ScheduleSlide } from "@/types"
 
-/** The live item and slide each strip last centred. Kept while it is off the desk. */
+/** The item and slide each strip last centred. Kept while it is off the desk. */
 const centredBy = new WeakMap<HTMLElement, { item: string | null; slide: number }>()
 
+/** The item and slide the strip centres: Preview's, or the live one while Preview is empty. */
+function stripAt() {
+  const at = stripCursor()
+  return { item: at?.item.id ?? null, slide: at?.index ?? 0 }
+}
+
 /**
- * Centre the live slide when the live item or slide changes. A return to the
- * desk only centres for a change made while away, so a strip the operator
+ * Centre the strip's cursor tile when its item or slide changes. A return to
+ * the desk only centres for a change made while away, so a strip the operator
  * scrolled stays put. Stable, so it binds once per showing.
  */
-function followLive(strip: HTMLDivElement | null) {
+function followCursor(strip: HTMLDivElement | null) {
   if (!strip) return
   let frame = 0
-  const check = (s: { liveItem: ScheduleItem | null; liveSlideIndex: number }) => {
-    const now = { item: s.liveItem?.id ?? null, slide: s.liveSlideIndex }
+  const check = () => {
+    const now = stripAt()
     const seen = centredBy.get(strip)
-    // A queued centring is dropped when the live slide is back where it was.
+    // A queued centring is dropped when the cursor is back where it was.
     cancelAnimationFrame(frame)
     if (seen?.item === now.item && seen.slide === now.slide) return
     // After React has drawn the tiles. It only counts once centred, so a strip
@@ -45,24 +54,35 @@ function followLive(strip: HTMLDivElement | null) {
       centredBy.set(strip, now)
     })
   }
-  check(useScheduleStore.getState())
-  const off = useScheduleStore.subscribe(check)
+  check()
+  const offSchedule = useScheduleStore.subscribe(check)
+  const offBroadcast = useBroadcastStore.subscribe(check)
   return () => {
-    off()
+    offSchedule()
+    offBroadcast()
     cancelAnimationFrame(frame)
   }
 }
 
 /**
- * Live controller strip. For a song or presentation it shows the live item's
- * slides, and clicking one or pressing the arrow keys moves the output there.
- * For a live image or video it shows media controls instead. It drives the live
- * output and never touches Preview.
+ * The Slides piece. It shows the slides of the item in Preview, or of the live
+ * item while Preview is empty. A click puts a slide in Preview, and ↑ and ↓
+ * step Preview through them. A double-click, or Enter on a focused tile, puts
+ * it in Preview and Takes it. The tile on screen reads "On screen", even when
+ * Preview holds it too. For a live image or video, while the strip follows it,
+ * it shows media controls instead.
  */
 export function SlideStrip() {
+  const cuedItem = useScheduleStore((s) => s.cuedItem)
+  const cuedIndex = useScheduleStore((s) => s.cuedIndex)
   const liveItem = useScheduleStore((s) => s.liveItem)
   const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
   const liveSlideId = useScheduleStore((s) => s.liveSlideId)
+  const previewHolds = usePreviewHolds()
+  const at = stripCursorOf({ cuedItem, cuedIndex, liveItem, liveSlideIndex }, previewHolds)
+  const item = at?.item ?? null
+  // The strip's item is the live one, so its tiles can be on screen.
+  const showsLive = item !== null && item.id === liveItem?.id
   const programMedia = useBroadcastStore((s) => s.programMedia)
   const onAir = useLiveOnAir()
   // Scripture passages reflow against the active scripture theme.
@@ -71,18 +91,19 @@ export function SlideStrip() {
   const songTheme = useBroadcastStore((s) => s.themes.find((t) => t.id === s.songThemeId))
 
   const slides = useMemo(
-    () => (liveItem ? slidesForItem(liveItem, scriptureTheme, songTheme) : []),
-    [liveItem, scriptureTheme, songTheme],
+    () => (item ? slidesForItem(item, scriptureTheme, songTheme) : []),
+    [item, scriptureTheme, songTheme],
   )
-  // A theme change can repaginate the passage after Take. The cursor tile is
-  // only red while Program's frame holds its words.
-  const cursorSlide = slides[liveSlideIndex]
-  const cursorPublished = useBroadcastStore((s) => programHasSlide(s, cursorSlide))
+  // A theme change can repaginate the passage after Take, and Preview can hold
+  // the live song in another language. The live slide's tile is only red while
+  // Program's frame holds its words.
+  const liveSlide = showsLive ? slides[liveSlideIndex] : undefined
+  const livePublished = useBroadcastStore((s) => programHasSlide(s, liveSlide))
   // The tile Preview shows reads "In preview".
   const previewAt = useBroadcastStore((s) => slides.findIndex((sl) => previewHasSlide(s, sl)))
 
   // A live image or video gets media controls instead of slide tiles.
-  if (liveItem?.kind === "media" && programMedia) {
+  if (showsLive && item.kind === "media" && programMedia) {
     return (
       <SlidesShell canStep={false}>
         <div
@@ -143,13 +164,13 @@ export function SlideStrip() {
       {/* A short piece (a short window or desk row) drops the item line,
           then hides the tile names from sight, so the slides keep the room. */}
       <div className="[container-type:size] flex min-h-0 flex-1 flex-col gap-2 [container-name:slides]">
-        {liveItem && slides.length > 0 && (
+        {item && slides.length > 0 && (
           <p className="shrink-0 truncate text-sm leading-[1.4] tracking-[-0.005em] text-text-2 [@container_slides_(max-height:8.5rem)]:hidden">
-            {itemName(liveItem)} · {slides.length} {slides.length === 1 ? "slide" : "slides"}
+            {itemName(item)} · {slides.length} {slides.length === 1 ? "slide" : "slides"}
           </p>
         )}
         <div
-          ref={followLive}
+          ref={followCursor}
           data-slot="slide-strip"
           className={cn(
             "min-h-0 flex-1",
@@ -165,27 +186,30 @@ export function SlideStrip() {
               inline
               icon={GalleryHorizontalEndIcon}
               title="No slides yet"
-              detail="Take a song, verse or presentation and its slides appear here to step through."
+              detail="Put a song, verse or presentation in Preview and its slides appear here to step through."
             />
           ) : (
             slides.map((slide, idx) => {
-              // The cursor stays put after Black or Clear so the arrows still work
-              // from there, but it is only on screen while Program shows it. A
-              // deck slide is on screen by the on-air slide's id, since the
-              // cursor moves off a slide hidden in the Studio while Program
-              // still shows it.
-              const isCursor = idx === liveSlideIndex
+              // The cursor is the slide the arrows step Preview from. It stays
+              // put after Black or Clear. A live tile is only on screen while
+              // Program shows it. A deck slide is on screen by the on-air
+              // slide's id, since the live cursor moves off a slide hidden in
+              // the Studio while Program still shows it.
               const isLive =
+                showsLive &&
                 onAir &&
-                (slide.slide ? slide.slide.id === liveSlideId : isCursor && cursorPublished)
+                (slide.slide
+                  ? slide.slide.id === liveSlideId
+                  : idx === liveSlideIndex && livePublished)
               const inPreview = !isLive && idx === previewAt
               return (
                 <SlideTile
                   key={slide.id}
                   slide={slide}
                   state={isLive ? "on-screen" : inPreview ? "in-preview" : "default"}
-                  cursor={isCursor}
-                  onClick={() => scheduleActions.selectSlide(idx)}
+                  cursor={idx === at?.index}
+                  onPreview={() => scheduleActions.previewSlide(idx)}
+                  onShow={() => scheduleActions.showSlide(idx)}
                 />
               )
             })
@@ -208,19 +232,23 @@ const STATE_WORD: Record<TileState, string> = {
  * A live slide tile (Figma "Live slide tile"): the slide's words or picture on
  * the monitor black, then its name and state. The ring is drawn inside, so a
  * state never moves the tile: a hairline by default, chalk while Preview holds
- * the slide, red while it is on screen. The cursor off air (after Black or
- * Clear) keeps a ghost ring so the arrows' place still shows.
+ * the slide, red while it is on screen. The cursor in neither state (after
+ * Black or Clear, say) keeps a ghost ring so the arrows' place still shows.
+ * A click previews the slide. A double-click or Enter shows it, and Enter is
+ * kept from the global keys so it never Takes twice.
  */
 function SlideTile({
   slide,
   state,
   cursor,
-  onClick,
+  onPreview,
+  onShow,
 }: {
   slide: ScheduleSlide
   state: TileState
   cursor: boolean
-  onClick: () => void
+  onPreview: () => void
+  onShow: () => void
 }) {
   const words =
     slide.render.segments
@@ -234,7 +262,13 @@ function SlideTile({
       data-cursor={cursor || undefined}
       data-live={state === "on-screen" || undefined}
       data-state={state}
-      onClick={onClick}
+      onClick={onPreview}
+      onDoubleClick={onShow}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return
+        e.preventDefault()
+        if (!e.repeat) onShow()
+      }}
       className="group flex min-h-0 min-w-0 flex-col gap-2 rounded-md text-left outline-none focus-visible:shadow-focus"
     >
       <div
@@ -284,9 +318,9 @@ function itemName(item: ScheduleItem): string {
 }
 
 /**
- * The Slides piece around the strip. More steps the live item, the same as
- * the arrow keys. `slide-strip` stays on the strip, so its buttons are the
- * tiles and nothing else.
+ * The Slides piece around the strip. More steps Preview through the strip,
+ * the same as ↑ and ↓. `slide-strip` stays on the strip, so its buttons are
+ * the tiles and nothing else.
  */
 function SlidesShell({ canStep, children }: { canStep: boolean; children: ReactNode }) {
   return (
@@ -295,13 +329,19 @@ function SlidesShell({ canStep, children }: { canStep: boolean; children: ReactN
         title="Slides"
         menu={
           <>
-            <DropdownMenuItem disabled={!canStep} onSelect={() => scheduleActions.liveAdvance(-1)}>
+            <DropdownMenuItem
+              disabled={!canStep}
+              onSelect={() => scheduleActions.previewAdvance(-1)}
+            >
               <ChevronLeftIcon />
-              Previous slide
+              Previous slide in Preview
             </DropdownMenuItem>
-            <DropdownMenuItem disabled={!canStep} onSelect={() => scheduleActions.liveAdvance(1)}>
+            <DropdownMenuItem
+              disabled={!canStep}
+              onSelect={() => scheduleActions.previewAdvance(1)}
+            >
               <ChevronRightIcon />
-              Next slide
+              Next slide in Preview
             </DropdownMenuItem>
           </>
         }

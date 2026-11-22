@@ -33,7 +33,7 @@ describe("operator keys", () => {
   beforeEach(() => {
     document.body.innerHTML = ""
     take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
-    next = vi.spyOn(scheduleActions, "nextSlide").mockImplementation(() => {})
+    next = vi.spyOn(scheduleActions, "previewAdvance").mockImplementation(() => {})
     black = vi.fn<() => void>()
     useBroadcastStore.setState({ toggleBlack: black, isDesignerOpen: false })
     stop = startKeymap()
@@ -752,6 +752,18 @@ describe("operator keys", () => {
     expect(next).not.toHaveBeenCalled()
     press(document.body, { key: "ArrowDown", code: "ArrowDown" })
     expect(next).toHaveBeenCalledTimes(1)
+  })
+
+  it("steps Preview on the arrows and the screen on PageUp and PageDown", () => {
+    const live = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+    press(document.body, { key: "ArrowDown", code: "ArrowDown" })
+    press(document.body, { key: "ArrowUp", code: "ArrowUp" })
+    expect(next.mock.calls).toEqual([[1], [-1]])
+    expect(live).not.toHaveBeenCalled()
+    press(document.body, { key: "PageDown", code: "PageDown" })
+    press(document.body, { key: "PageUp", code: "PageUp" })
+    expect(live.mock.calls).toEqual([[1], [-1]])
+    expect(next).toHaveBeenCalledTimes(2)
   })
 
   it("skips a key a focused widget already handled", () => {
