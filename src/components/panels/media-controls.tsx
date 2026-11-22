@@ -42,6 +42,13 @@ interface MediaControlsProps {
   media: MediaItem
   /** Apply a settings patch to this stage. */
   onPatch: (patch: Partial<MediaItem>) => void
+  /**
+   * Which stage holds the media. Preview has no playhead, so it drops the
+   * seek bar, play and restart, and trims by dragging alone.
+   */
+  stage?: "program" | "preview"
+  /** Leave out the seek bar, play and restart, for a bar that already has them. */
+  noTransport?: boolean
 }
 
 /**
@@ -49,7 +56,12 @@ interface MediaControlsProps {
  * scrubbing for live video, loop, mute, volume, end behavior, fit and
  * framing. All but transport and trim are saved back to the library item.
  */
-export function MediaControls({ media, onPatch }: MediaControlsProps) {
+export function MediaControls({
+  media,
+  onPatch,
+  stage = "program",
+  noTransport = false,
+}: MediaControlsProps) {
   const apply = stickyPatch(media, onPatch)
 
   // Trim writes skip the sticky filter, which drops undefined values, so clearing
@@ -60,15 +72,17 @@ export function MediaControls({ media, onPatch }: MediaControlsProps) {
   }
 
   const isVideo = media.kind === "video"
+  const live = stage === "program"
+  const transport = isVideo && live && !noTransport
 
   return (
     <div className="flex flex-col gap-1.5">
-      {isVideo && <Scrubber media={media} apply={apply} />}
+      {transport && <Scrubber media={media} apply={apply} />}
 
-      {isVideo && <TrimControls media={media} onCommit={commitTrim} />}
+      {isVideo && <TrimControls media={media} onCommit={commitTrim} live={live} />}
 
       <div className="flex flex-wrap items-center gap-1.5">
-        {isVideo && (
+        {transport && (
           <>
             <Button
               variant="outline"
@@ -278,9 +292,12 @@ const TRIM_BUTTON =
 function TrimControls({
   media,
   onCommit,
+  live,
 }: {
   media: MediaItem
   onCommit: (patch: Partial<MediaItem>) => void
+  /** On air, so the playhead shows and Set In and Set Out can read it. */
+  live: boolean
 }) {
   const trackRef = useRef<HTMLDivElement>(null)
   const rangeRef = useRef<HTMLDivElement>(null)
@@ -291,7 +308,9 @@ function TrimControls({
   // React state so a drag moves the elements without rendering.
   const dragRef = useRef<{ which: "in" | "out"; in: number; out: number } | null>(null)
   const [metaDuration, setMetaDuration] = useState(0)
-  const liveDuration = useProgramDuration()
+  // Program's playhead belongs to another clip while this one is in Preview.
+  const programDuration = useProgramDuration()
+  const liveDuration = live ? programDuration : 0
 
   const duration = Math.max(metaDuration, liveDuration)
   const baseIn = media.inPoint ?? 0
@@ -395,7 +414,7 @@ function TrimControls({
             className="absolute inset-y-0 rounded-full bg-action/30"
             style={{ left: `${inFrac * 100}%`, right: `${(1 - outFrac) * 100}%` }}
           />
-          <Playhead duration={duration} />
+          {live && <Playhead duration={duration} />}
           <div
             ref={inHandleRef}
             onPointerDown={startDrag("in")}
@@ -422,20 +441,24 @@ function TrimControls({
         <span ref={timesRef} className="text-2xs text-text-3 tabular-nums">
           {`${fmtTime(baseIn)} – ${fmtTime(baseOut)}`}
         </span>
-        <button
-          onClick={setIn}
-          className={TRIM_BUTTON}
-          title="Set the start to the current playhead"
-        >
-          Set In
-        </button>
-        <button
-          onClick={setOut}
-          className={TRIM_BUTTON}
-          title="Set the end to the current playhead"
-        >
-          Set Out
-        </button>
+        {live && (
+          <>
+            <button
+              onClick={setIn}
+              className={TRIM_BUTTON}
+              title="Set the start to the current playhead"
+            >
+              Set In
+            </button>
+            <button
+              onClick={setOut}
+              className={TRIM_BUTTON}
+              title="Set the end to the current playhead"
+            >
+              Set Out
+            </button>
+          </>
+        )}
         {hasTrim && (
           <button
             onClick={() => onCommit({ inPoint: undefined, outPoint: undefined })}

@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo } from "react"
+import { type ReactNode, useCallback, useMemo, useState } from "react"
 import { ChevronLeftIcon, ChevronRightIcon, GalleryHorizontalEndIcon } from "lucide-react"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { EmptyState } from "@/components/ui/empty-state"
@@ -15,6 +15,7 @@ import {
 } from "@/stores"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { LiveMediaBar } from "@/components/panels/live-media-bar"
+import { MediaControls } from "@/components/panels/media-controls"
 import { TileStrip } from "@/components/panels/tile-strip"
 import { slidesForItem } from "@/lib/schedule-slides"
 import type { ScheduleItem, ScheduleSlide } from "@/types"
@@ -29,6 +30,8 @@ import type { ScheduleItem, ScheduleSlide } from "@/types"
  * Every state is the same two rows: a line about the item, then its tiles. An
  * image or video is one tile like any other slide. While one is on air, its
  * control bar takes the line's place, whichever item the tiles belong to.
+ * Otherwise an image or video in Preview gets its own bar there, to set it up
+ * before the Take.
  */
 export function SlideStrip() {
   const cuedItem = useScheduleStore((s) => s.cuedItem)
@@ -44,6 +47,7 @@ export function SlideStrip() {
   // Only whether there is one. The bar reads the rest, so a zoom or a seek
   // does not draw the tiles again.
   const mediaOnAir = useBroadcastStore((s) => s.programMedia !== null) && liveItem?.kind === "media"
+  const mediaInPreview = useBroadcastStore((s) => s.previewMedia !== null)
   const onAir = useLiveOnAir()
   // Scripture passages reflow against the active scripture theme.
   const scriptureTheme = useBroadcastStore((s) => s.themes.find((t) => t.id === s.scriptureThemeId))
@@ -72,15 +76,22 @@ export function SlideStrip() {
         )
       : -1
 
+  const [roomy, roomyRef] = useRoomy()
+
   return (
     <SlidesShell canStep={slides.length > 1}>
       {/* A short piece (a short window or desk row) drops the item line, then
           hides the tile names from sight, so the slides keep the room. One too
           short to stack the bar on the tiles puts them side by side. */}
-      <div className="[container-type:size] flex min-h-0 flex-1 [container-name:slides]">
+      <div
+        ref={roomyRef}
+        className="[container-type:size] flex min-h-0 flex-1 [container-name:slides]"
+      >
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 slides-flat:flex-row slides-flat:items-center slides-flat:gap-3">
           {mediaOnAir ? (
-            <LiveMedia />
+            <StagedMedia stage="program" roomy={roomy} />
+          ) : mediaInPreview ? (
+            <StagedMedia stage="preview" roomy={roomy} />
           ) : (
             item &&
             slides.length > 0 && (
@@ -114,22 +125,50 @@ export function SlideStrip() {
 }
 
 /**
- * The bar for the image or video on air. Its controls only live here, so they
- * stay in reach whatever the tiles show. It alone follows the media's
- * settings.
+ * The bar for the image or video on air, or else the one in Preview. The
+ * controls on air live here, so they stay in reach whatever the tiles show.
+ * It alone follows the media's settings. A roomy card shows every setting
+ * under the bar, so trim, fit and framing need no popover.
  */
-function LiveMedia() {
-  const media = useBroadcastStore((s) => s.programMedia)
+function StagedMedia({ stage, roomy }: { stage: "program" | "preview"; roomy: boolean }) {
+  const media = useBroadcastStore((s) => (stage === "program" ? s.programMedia : s.previewMedia))
   if (!media) return null
+  const store = useBroadcastStore.getState()
+  const onPatch = stage === "program" ? store.setProgramMedia : store.setPreviewMedia
   return (
-    <LiveMediaBar
-      // A new clip starts with no trim drag in progress.
-      key={media.id}
-      media={media}
-      onPatch={(p) => useBroadcastStore.getState().setProgramMedia(p)}
-      className="slides-flat:w-36"
-    />
+    // A new clip starts with no trim drag in progress.
+    <div key={media.id} className="flex shrink-0 flex-col gap-2 slides-flat:w-36">
+      <LiveMediaBar media={media} onPatch={onPatch} stage={stage} allControls={!roomy} />
+      {roomy && (
+        <div data-slot="inline-media-controls">
+          <MediaControls media={media} onPatch={onPatch} stage={stage} noTransport />
+        </div>
+      )}
+    </div>
   )
+}
+
+/** The least room, in rem, for the media's full controls above the tiles. */
+const ROOMY = { width: 36, height: 24 }
+
+/**
+ * Whether the card under the header has room for the media's full controls
+ * under its bar. Measured, not a container query, so the controls only mount
+ * when they show.
+ */
+function useRoomy(): [boolean, (el: HTMLDivElement | null) => (() => void) | undefined] {
+  const [roomy, setRoomy] = useState(false)
+  const ref = useCallback((el: HTMLDivElement | null) => {
+    if (!el || typeof ResizeObserver === "undefined") return
+    const check = () => {
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+      setRoomy(el.clientWidth >= ROOMY.width * rem && el.clientHeight >= ROOMY.height * rem)
+    }
+    const sized = new ResizeObserver(check)
+    sized.observe(el)
+    return () => sized.disconnect()
+  }, [])
+  return [roomy, ref]
 }
 
 /** The line above the tiles: the item's name and how much there is of it. */

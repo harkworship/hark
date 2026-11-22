@@ -25,6 +25,7 @@ import {
 } from "@/stores/schedule-store"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { slidesForItem } from "@/lib/schedule-slides"
+import { SAMPLE_PRESENTATION } from "@/lib/sample-presentation"
 import type { Presentation, ScheduleItem, Slide, TextElement, Verse } from "@/types"
 import { startKeymap } from "@/engine/keymap"
 import { setProgress } from "@/engine/program-progress"
@@ -1206,15 +1207,111 @@ describe("slide strip layout", () => {
     expect(tiles()[0].querySelector("img")!.style.transform).toBe("scale(1.25)")
   })
 
-  it("shows an image in Preview as its picture, named by its kind", async () => {
+  it("shows an image in Preview as its picture, under a bar that sets it up", async () => {
     useScheduleStore.setState({ items: [photoItem] })
     scheduleActions.selectItem(photoItem.id)
     await act(async () => root.render(<SlideStrip />))
-    const piece = document.querySelector('[data-slot="slides-piece"]')!
-    expect(piece.textContent).toContain("Harvest banner · Image")
-    expect(document.querySelector('[data-slot="live-media-bar"]')).toBeNull()
+    const bar = document.querySelector<HTMLElement>('[data-slot="live-media-bar"]')!
+    expect(bar.dataset.stage).toBe("preview")
+    expect(bar.textContent).toContain("In preview")
+    expect(bar.textContent).toContain("Harvest banner")
+    expect(bar.querySelector('[data-slot="live-dot"]')).toBeNull()
     expect(tiles()[0].querySelector("img")).not.toBeNull()
     expect(tiles()[0].textContent).toBe("ImageIn preview")
+
+    // Its zoom goes to Preview's copy, and nothing reaches the screen.
+    await act(async () => bar.querySelector<HTMLElement>('[title="Zoom in"]')!.click())
+    expect(useBroadcastStore.getState().previewMedia?.frame?.zoom).toBe(1.25)
+    expect(useBroadcastStore.getState().programMedia).toBeNull()
+    expect(tiles()[0].querySelector("img")!.style.transform).toBe("scale(1.25)")
+  })
+
+  it("gives a video in Preview no transport, and trims it without the playhead", async () => {
+    const clip = {
+      ...photo,
+      id: "v1",
+      kind: "video" as const,
+      src: "asset://v1.mp4",
+      name: "Offering",
+    }
+    const clipItem = { id: "iv", kind: "media", source: "manual", media: clip } as ScheduleItem
+    useScheduleStore.setState({ items: [clipItem] })
+    scheduleActions.selectItem(clipItem.id)
+    await act(async () => root.render(<SlideStrip />))
+    const bar = document.querySelector<HTMLElement>('[data-slot="live-media-bar"]')!
+    expect(bar.querySelector('[title="Play"], [title="Pause"]')).toBeNull()
+    expect(bar.querySelector('[title="Click to seek"]')).toBeNull()
+    await act(async () => bar.querySelector<HTMLElement>('[title="All controls"]')!.click())
+    // The trim reads the length from the file, since Program's is another clip's.
+    const file = document.querySelector<HTMLVideoElement>("video.hidden")!
+    Object.defineProperty(file, "duration", { value: 30 })
+    await act(async () => file.dispatchEvent(new Event("loadedmetadata")))
+    expect(document.querySelector('[title="Drag to set the start"]')).not.toBeNull()
+    expect(document.querySelector('[title="Set the start to the current playhead"]')).toBeNull()
+    expect(document.querySelector('[title="Click to seek"]')).toBeNull()
+  })
+
+  it("keeps the bar for the media on air when Preview holds another image", async () => {
+    const other = { ...photo, id: "p2", name: "Second banner" }
+    const otherItem = { id: "ip2", kind: "media", source: "manual", media: other } as ScheduleItem
+    useScheduleStore.setState({ items: [photoItem, otherItem] })
+    scheduleActions.takeItem(photoItem.id)
+    await act(async () => scheduleActions.selectItem(otherItem.id))
+    await act(async () => root.render(<SlideStrip />))
+    const bars = document.querySelectorAll<HTMLElement>('[data-slot="live-media-bar"]')
+    expect(bars).toHaveLength(1)
+    expect(bars[0].dataset.stage).toBe("program")
+  })
+
+  it("shows every media setting under the bar when the card has room", async () => {
+    const was = globalThis.ResizeObserver
+    const sizes = Object.getOwnPropertyDescriptors(Element.prototype)
+    let room = { w: 800, h: 500 }
+    let fire = () => {}
+    globalThis.ResizeObserver = class {
+      constructor(private cb: () => void) {}
+      observe() {
+        fire = () => this.cb()
+        this.cb()
+      }
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+    Object.defineProperty(Element.prototype, "clientWidth", {
+      configurable: true,
+      get: () => room.w,
+    })
+    Object.defineProperty(Element.prototype, "clientHeight", {
+      configurable: true,
+      get: () => room.h,
+    })
+    try {
+      useScheduleStore.setState({ items: [photoItem] })
+      scheduleActions.takeItem(photoItem.id)
+      await act(async () => root.render(<SlideStrip />))
+      const inline = () => document.querySelector('[data-slot="inline-media-controls"]')
+      expect(inline()?.querySelector('[data-slot="frame-controls"]')).not.toBeNull()
+      expect(document.querySelector('[title="All controls"]')).toBeNull()
+
+      // A short card folds them back behind the bar's button.
+      room = { w: 800, h: 200 }
+      await act(async () => fire())
+      expect(inline()).toBeNull()
+      expect(document.querySelector('[title="All controls"]')).not.toBeNull()
+    } finally {
+      globalThis.ResizeObserver = was
+      Object.defineProperty(Element.prototype, "clientWidth", sizes.clientWidth)
+      Object.defineProperty(Element.prototype, "clientHeight", sizes.clientHeight)
+    }
+  })
+
+  it("names a deck tile by its number and title", async () => {
+    useScheduleStore.getState().addPresentation(SAMPLE_PRESENTATION)
+    const deck = useScheduleStore.getState().items[0]
+    scheduleActions.selectItem(deck.id)
+    await act(async () => root.render(<SlideStrip />))
+    expect(tiles()[0].textContent).toContain("1 · Welcome")
+    expect(tiles()[0].textContent).not.toContain("Slide 1")
   })
 
   it("is one Tab stop, on the cursor's tile", async () => {

@@ -1,6 +1,7 @@
 import { memo } from "react"
 import { FilmIcon } from "lucide-react"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
+import { slideTitle } from "@/components/studio/slides/ops"
 import { scheduleActions } from "@/stores"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { mediaStyle } from "@/lib/media-frame"
@@ -15,10 +16,15 @@ const STATE_WORD: Record<TileState, string> = {
   "on-screen": "On screen",
 }
 
-/** The name under a tile. An image or video goes by its kind. */
-function tileName(slide: ScheduleSlide): string {
-  if (!slide.media) return slide.label
-  return slide.media.kind === "image" ? "Image" : "Video"
+/**
+ * The name under a tile. An image or video goes by its kind, and a deck slide
+ * by its number and the words that name it, as the Studio's strip does.
+ */
+function tileName(slide: ScheduleSlide, index: number): string {
+  if (slide.media) return slide.media.kind === "image" ? "Image" : "Video"
+  if (!slide.slide) return slide.label
+  const title = slideTitle(slide.slide.elements)
+  return title === "Untitled" ? slide.label : `${index + 1} · ${title}`
 }
 
 /**
@@ -101,7 +107,7 @@ export const SlideTile = memo(function SlideTile({
             state === "default" && !cursor ? "text-text-2" : "text-text",
           )}
         >
-          {tileName(slide)}
+          {tileName(slide, index)}
         </span>
         {state !== "default" && (
           <span className="shrink-0 leading-[1.4] text-text-2">{STATE_WORD[state]}</span>
