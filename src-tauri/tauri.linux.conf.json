@@ -1,11 +1,21 @@
 {
   "bundle": {
     "resources": {
-      "../sdk/ndi/linux/libndi.so": "ndi/libndi.so.6"
+      "../sdk/ndi/linux/libndi.so": "ndi/libndi.so.6",
+      "../sdk/ndi/NDI SDK License Agreement.txt": "ndi/NDI SDK License Agreement.txt",
+      "../sdk/ndi/libndi_licenses.txt": "ndi/libndi_licenses.txt"
     },
     "linux": {
-      "deb": { "depends": ["libavahi-client3"] },
-      "rpm": { "depends": ["avahi-libs"] }
+      "deb": {
+        "depends": [
+          "libavahi-client3"
+        ]
+      },
+      "rpm": {
+        "depends": [
+          "avahi-libs"
+        ]
+      }
     }
   }
 }

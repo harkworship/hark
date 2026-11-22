@@ -8,7 +8,7 @@
 //
 //***********************************************************************************************************
 //
-// Copyright (C) 2023-2025 Vizrt NDI AB. All rights reserved.
+// Copyright (C) 2023-2026 Vizrt NDI AB. All rights reserved.
 //
 // Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
 // associated documentation files(the "Software"), to deal in the Software without restriction, including
@@ -89,6 +89,7 @@ typedef enum NDIlib_FourCC_video_type_e {
 	NDIlib_FourCC_video_type_YV12 = NDI_LIB_FOURCC('Y', 'V', '1', '2'),
 	NDIlib_FourCC_type_YV12 = NDIlib_FourCC_video_type_YV12,
 
+	// Planar 8bit 4:2:0 video format.
 	// The first buffer is an 8bpp luminance buffer.
 	// Immediately following this is a 8bpp Cb buffer.
 	// Immediately following this is a 8bpp Cr buffer.
@@ -120,6 +121,36 @@ typedef enum NDIlib_FourCC_video_type_e {
 	// Color ordering in memory is red, green, blue, 255.
 	NDIlib_FourCC_video_type_RGBX = NDI_LIB_FOURCC('R', 'G', 'B', 'X'),
 	NDIlib_FourCC_type_RGBX = NDIlib_FourCC_video_type_RGBX,
+
+	// Planar 8-bit 4:4:4 video format.
+	// The first buffer is an 8bpp luminance buffer.
+	// Immediately following this is a 8bpp Cb buffer.
+	// Immediately following this is a 8bpp Cr buffer.
+	NDIlib_FourCC_video_type_NA48 = NDI_LIB_FOURCC('N', 'A', '4', '8'),
+	NDIlib_FourCC_type_NA48 = NDIlib_FourCC_video_type_NA48,
+
+	// Planar 8-bit 4:4:4 video format.
+	// The first buffer is an 8bpp luminance buffer.
+	// Immediately following this is a 8bpp Cb buffer.
+	// Immediately following this is a 8bpp Cr buffer.
+	// Immediately following this is a 8bpp Alpha buffer.
+	NDIlib_FourCC_video_type_NB48 = NDI_LIB_FOURCC('N', 'B', '4', '8'),
+	NDIlib_FourCC_type_NB48 = NDIlib_FourCC_video_type_NB48,
+
+	// Planar 16-bit 4:4:4 video format.
+	// The first buffer is an 16bpp luminance buffer.
+	// Immediately following this is a 16bpp Cb buffer.
+	// Immediately following this is a 16bpp Cr buffer.
+	NDIlib_FourCC_video_type_NA4G = NDI_LIB_FOURCC('N', 'A', '4', 'G'),
+	NDIlib_FourCC_type_NA4G = NDIlib_FourCC_video_type_NA4G,
+
+	// Planar 16-bit 4:4:4 video format.
+	// The first buffer is an 16bpp luminance buffer.
+	// Immediately following this is a 16bpp Cb buffer.
+	// Immediately following this is a 16bpp Cr buffer.
+	// Immediately following this is a 16bpp Alpha buffer.
+	NDIlib_FourCC_video_type_NB4G = NDI_LIB_FOURCC('N', 'B', '4', 'G'),
+	NDIlib_FourCC_type_NB4G = NDIlib_FourCC_video_type_NB4G,
 
 	// Make sure this is a 32-bit enumeration.
 	NDIlib_FourCC_video_type_max = 0x7fffffff
@@ -385,3 +416,19 @@ typedef struct NDIlib_tally_t {
 	NDIlib_tally_t(bool on_program_ = false, bool on_preview_ = false);
 #endif // NDILIB_CPP_DEFAULT_CONSTRUCTORS
 } NDIlib_tally_t;
+
+// This represents the base type of an event received from a sender or receiver listener.
+typedef struct NDIlib_listener_event {
+	// The unique identifier for the receiver/sender that triggered the event.
+	const char* p_uuid;
+
+	// The name of the event that was triggered.
+	const char* p_name;
+
+	// The value of the event that was triggered.
+	const char* p_value;
+
+#if NDILIB_CPP_DEFAULT_CONSTRUCTORS
+	NDIlib_listener_event(void);
+#endif // NDILIB_CPP_DEFAULT_CONSTRUCTORS
+} NDIlib_listener_event;

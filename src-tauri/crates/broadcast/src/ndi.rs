@@ -651,6 +651,11 @@ mod lookup_tests {
         ] {
             assert!(read(file).contains(&format!("../{src}")), "{file}");
             assert!(root.join("..").join(src).exists(), "{src} missing from the repo");
+            // NDI's license asks for these files to go out with its library.
+            for notice in ["sdk/ndi/NDI SDK License Agreement.txt", "sdk/ndi/libndi_licenses.txt"] {
+                assert!(read(file).contains(&format!("../{notice}")), "{file} lacks {notice}");
+                assert!(root.join("..").join(notice).exists(), "{notice} missing from the repo");
+            }
         }
     }
 
