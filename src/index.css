@@ -413,7 +413,8 @@
   }
 }
 
-/* The Slides strip fades the side that has more tiles to scroll to. The
+/* The Slides strip fades the side that has more tiles to scroll to, far
+   enough that the count over it covers no text the operator can read. The
    strip sets the two lengths. It scrolls sideways, or down when it wraps. */
 [data-slot="slide-strip"] {
   --fade-before: 0px;
@@ -427,10 +428,10 @@
   );
 }
 [data-slot="slide-strip"][data-more-before] {
-  --fade-before: 2.5rem;
+  --fade-before: 4rem;
 }
 [data-slot="slide-strip"][data-more-after] {
-  --fade-after: 2.5rem;
+  --fade-after: 4rem;
 }
 @container slides (min-height: 19rem) {
   [data-slot="slide-strip"] {

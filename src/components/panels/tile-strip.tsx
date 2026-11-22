@@ -49,10 +49,17 @@ function followCursor(strip: HTMLDivElement) {
   check()
   const offSchedule = useScheduleStore.subscribe(check)
   const offBroadcast = useBroadcastStore.subscribe(check)
-  return () => {
-    offSchedule()
-    offBroadcast()
-    cancelAnimationFrame(frame)
+  return {
+    /** Centre again even though the cursor has not moved. */
+    recentre: () => {
+      centredBy.delete(strip)
+      check()
+    },
+    stop: () => {
+      offSchedule()
+      offBroadcast()
+      cancelAnimationFrame(frame)
+    },
   }
 }
 
@@ -106,12 +113,22 @@ export function TileStrip({
     (strip: HTMLDivElement | null) => {
       stripRef.current = strip
       if (!strip) return
-      const unfollow = followCursor(strip)
+      const follow = followCursor(strip)
       strip.addEventListener("scroll", remeasure, { passive: true })
-      const sized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(remeasure)
+      // A resize that wraps the tiles into rows, or back into one, moves the
+      // cursor tile out of view, so the strip centres it again.
+      let wrapped = scrollsDown(strip)
+      const resized = () => {
+        remeasure()
+        const now = scrollsDown(strip)
+        if (now === wrapped) return
+        wrapped = now
+        follow.recentre()
+      }
+      const sized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resized)
       sized?.observe(strip)
       return () => {
-        unfollow()
+        follow.stop()
         strip.removeEventListener("scroll", remeasure)
         sized?.disconnect()
         stripRef.current = null
