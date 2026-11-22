@@ -9,7 +9,7 @@ import { Tour } from "@/components/shell/tour"
  */
 export function Dashboard() {
   return (
-    <div className="fixed inset-0 grid grid-rows-[64px_minmax(0,1fr)] overflow-hidden bg-canvas">
+    <div className="fixed inset-0 grid grid-rows-[80px_minmax(0,1fr)] overflow-hidden bg-canvas">
       <TopBar />
       <DeskView />
       <FirstLaunch />
