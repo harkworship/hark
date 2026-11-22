@@ -187,10 +187,21 @@ describe("narrow panel headers", () => {
     expect(b.querySelector("span")!.className).toContain("@max-[19rem]/controls:sr-only")
   })
 
-  it("Transcript keeps the name of Sermon", async () => {
+  it("Transcript has only its title and More, with Sermon mode in More", async () => {
     await show(<TranscriptPanel />)
-    const b = button("Sermon")!
-    expect(b.querySelector("span")!.className).toContain("@max-[18rem]/panel-header:sr-only")
+    const header = host.querySelector('[data-slot="panel-header"]')!
+    expect(Array.from(header.querySelectorAll("button")).map((b) => b.ariaLabel)).toEqual([
+      "Transcript options",
+    ])
+    act(() => {
+      header
+        .querySelector("button")!
+        .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    })
+    const items = Array.from(document.querySelectorAll('[role="menuitem"]')).map(
+      (el) => el.textContent,
+    )
+    expect(items).toEqual(["Start transcribing", "Turn sermon mode on"])
   })
 })
 
