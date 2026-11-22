@@ -1,0 +1,102 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { useTranscriptStore } from "@/stores/transcript-store"
+import type { TranscriptSegment } from "@/types"
+import { CaptionsPiece, SILENT_MS } from "./captions-piece"
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean
+}
+
+let root: Root
+let host: HTMLElement
+
+const piece = () => host.querySelector<HTMLElement>('[data-slot="captions-piece"]')!
+const status = () => piece().querySelector('[data-part="status"]')!
+const caption = () => piece().querySelector('[data-part="caption"]')!
+
+function segment(text: string): TranscriptSegment {
+  return { id: text, text, is_final: true, confidence: 1, words: [], timestamp: Date.now() }
+}
+
+beforeAll(() => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+})
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date(2026, 10, 22, 10, 44))
+  useTranscriptStore.setState({
+    segments: [],
+    currentPartial: "",
+    isTranscribing: false,
+    isStarting: false,
+  })
+  host = document.body.appendChild(document.createElement("div"))
+  root = createRoot(host)
+  act(() => root.render(<CaptionsPiece />))
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  vi.useRealTimers()
+})
+
+describe("Live captions", () => {
+  it("asks for the mic when it is off", () => {
+    expect(piece().dataset.state).toBe("off")
+    expect(status().textContent).toBe("Mic is off")
+    expect(caption().textContent).toBe("Turn the mic on to see what Hark hears.")
+    expect(caption().className).toContain("text-text-2")
+  })
+
+  it("shows the latest words with verse references marked", () => {
+    act(() => useTranscriptStore.setState({ isTranscribing: true }))
+    act(() => useTranscriptStore.getState().addSegment(segment("Open your Bibles.")))
+    act(() => useTranscriptStore.getState().setPartial("Turn to John 3:16 with me"))
+
+    expect(status().textContent).toBe("Hearing")
+    expect(caption().textContent).toBe("Open your Bibles. Turn to John 3:16 with me")
+    expect(caption().className).toContain("text-text")
+    const ref = caption().querySelector("[data-ref]")!
+    expect(ref.textContent).toBe("John 3:16")
+    expect(ref.className).toContain("text-hear")
+  })
+
+  it("cuts the start of a long line so the newest words stay in view", () => {
+    // The paragraph runs right to left for its overflow only; the words inside
+    // stay left to right.
+    expect(caption().getAttribute("dir")).toBe("rtl")
+    expect(caption().className).toContain("text-ellipsis")
+    expect(caption().className).toContain("whitespace-nowrap")
+    expect(caption().firstElementChild!.getAttribute("dir")).toBe("ltr")
+  })
+
+  it("says when it last heard words after a quiet spell, and recovers", () => {
+    act(() => useTranscriptStore.setState({ isTranscribing: true }))
+    act(() => useTranscriptStore.getState().addSegment(segment("Amen.")))
+    act(() => vi.advanceTimersByTime(SILENT_MS - 1))
+    expect(status().textContent).toBe("Hearing")
+
+    act(() => vi.advanceTimersByTime(1))
+    expect(piece().dataset.state).toBe("silent")
+    expect(status().textContent).toBe("Not hearing")
+    expect(status().className).toContain("text-warning")
+    expect(caption().textContent).toMatch(/^Nothing heard since 10:44/)
+
+    act(() => useTranscriptStore.getState().setPartial("Let us pray"))
+    expect(status().textContent).toBe("Hearing")
+    expect(caption().textContent).toBe("Amen. Let us pray")
+  })
+
+  it("counts the quiet from when listening started", () => {
+    act(() => vi.advanceTimersByTime(SILENT_MS * 3))
+    act(() => useTranscriptStore.setState({ isStarting: true }))
+    expect(status().textContent).toBe("Hearing")
+    act(() => vi.advanceTimersByTime(SILENT_MS))
+    expect(status().textContent).toBe("Not hearing")
+  })
+})
