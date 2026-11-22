@@ -1269,7 +1269,10 @@ describe("slide strip layout", () => {
     let room = { w: 800, h: 500 }
     let fire = () => {}
     globalThis.ResizeObserver = class {
-      constructor(private cb: () => void) {}
+      cb: () => void
+      constructor(cb: () => void) {
+        this.cb = cb
+      }
       observe() {
         fire = () => this.cb()
         this.cb()
