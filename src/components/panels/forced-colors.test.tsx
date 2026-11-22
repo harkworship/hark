@@ -74,10 +74,11 @@ describe("forced colours on the panels", () => {
     expect(tiles).toHaveLength(2)
     const live = [...document.querySelectorAll("[data-live]")]
     expect(live).toEqual([rows[0], tiles[0]])
+    // The row keeps its red dot. The tile says it in words, which no theme repaints away.
     const dots = [...document.querySelectorAll('[data-slot="live-dot"]')]
-    expect(dots).toHaveLength(2)
+    expect(dots).toHaveLength(1)
     expect(rows[0].contains(dots[0])).toBe(true)
-    expect(tiles[0].contains(dots[1])).toBe(true)
+    expect(tiles[0].textContent).toContain("On screen")
 
     expect(decl("[data-live]")).toContain("border-width: 3px")
     expect(decl("[data-live]")).toContain("border-color: Highlight")

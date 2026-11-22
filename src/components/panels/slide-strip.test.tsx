@@ -98,9 +98,11 @@ describe("slide strip", () => {
     expect(slidesForItem(live, BIG).length).toBeGreaterThan(1)
 
     await act(async () => root.render(<SlideStrip />))
-    const tiles = () => [...document.querySelectorAll('[data-slot="slide-strip"] button')]
+    const tiles = () => [
+      ...document.querySelectorAll<HTMLElement>('[data-slot="slide-strip"] button'),
+    ]
     expect(tiles()).toHaveLength(1)
-    expect(tiles()[0].className).toContain("border-live")
+    expect(tiles()[0].dataset.state).toBe("on-screen")
 
     const onAir = useBroadcastStore.getState().program
     await act(async () => useBroadcastStore.getState().setDefaultTheme("scripture", BIG.id))
@@ -110,13 +112,13 @@ describe("slide strip", () => {
     expect(tiles().length).toBeGreaterThan(1)
     expect(tiles()[0].textContent).toContain("John 3:1")
     expect(tiles()[0].textContent).not.toContain("John 3:1-3")
-    for (const tile of tiles()) expect(tile.className).not.toContain("border-live")
+    for (const tile of tiles()) expect(tile.dataset.state).not.toBe("on-screen")
     // The cursor stays put so the arrows still work from there.
-    expect(tiles()[0].className).toContain("border-sel-edge/50")
+    expect(tiles()[0].hasAttribute("data-cursor")).toBe(true)
 
     // Taking the page again puts it on air and the tile turns red.
     await act(async () => scheduleActions.selectSlide(0))
-    expect(tiles()[0].className).toContain("border-live")
+    expect(tiles()[0].dataset.state).toBe("on-screen")
   })
 
   it("marks only the presentation slide on Program, whose tiles share their words", async () => {
@@ -128,11 +130,36 @@ describe("slide strip", () => {
     scheduleActions.cuePresentation(deck, 0)
     scheduleActions.commitLive()
     await act(async () => root.render(<SlideStrip />))
-    const tiles = () => [...document.querySelectorAll('[data-slot="slide-strip"] button')]
-    expect(tiles().map((t) => t.className.includes("border-live"))).toEqual([true, false])
+    const tiles = () => [
+      ...document.querySelectorAll<HTMLElement>('[data-slot="slide-strip"] button'),
+    ]
+    expect(tiles().map((t) => t.dataset.state === "on-screen")).toEqual([true, false])
 
     await act(async () => scheduleActions.selectSlide(1))
-    expect(tiles().map((t) => t.className.includes("border-live"))).toEqual([false, true])
+    expect(tiles().map((t) => t.dataset.state === "on-screen")).toEqual([false, true])
+  })
+
+  it("names the live item and marks the tiles on screen and in preview", async () => {
+    const hymn = song("h1", "Holy")
+    useScheduleStore.setState({ items: [hymn] })
+    scheduleActions.takeItem(hymn.id)
+    // Cue the next verse of the same song while the first is on air.
+    scheduleActions.selectItem(hymn.id, 1)
+    await act(async () => root.render(<SlideStrip />))
+    const piece = document.querySelector('[data-slot="slides-piece"]')!
+    expect(piece.textContent).toContain("Holy · 3 slides")
+    const tiles = () => [
+      ...document.querySelectorAll<HTMLElement>('[data-slot="slide-strip"] button'),
+    ]
+    expect(tiles().map((t) => t.dataset.state)).toEqual(["on-screen", "in-preview", "default"])
+    expect(tiles()[0].textContent).toBe("Holy 1Verse 1On screen")
+    expect(tiles()[1].textContent).toBe("Holy 2Verse 2In preview")
+    expect(tiles()[2].textContent).toBe("Holy 3Verse 3")
+
+    // A click still moves the output, and the tile Preview holds turns on screen.
+    await act(async () => tiles()[1].click())
+    expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
+    expect(tiles().map((t) => t.dataset.state)).toEqual(["default", "on-screen", "default"])
   })
 })
 
@@ -313,7 +340,7 @@ describe("slide strip with a deck edited in the Studio", () => {
   ]
   const tileText = () => tiles().map((t) => t.textContent?.match(/text (s\d)/)?.[1])
   const onAir = () => useBroadcastStore.getState().programSlide?.id
-  const redTile = () => tiles().findIndex((t) => t.className.includes("border-live"))
+  const redTile = () => tiles().findIndex((t) => t.dataset.state === "on-screen")
 
   /** Save the deck from the Studio with these slides, as autosave does. */
   function saveInStudio(slides: Slide[]) {
