@@ -6,10 +6,12 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invoke(...
 import { NdiCanvasCapturer } from "./ndi-capture"
 
 class FakeOffscreen {
-  constructor(
-    public width: number,
-    public height: number,
-  ) {}
+  width: number
+  height: number
+  constructor(width: number, height: number) {
+    this.width = width
+    this.height = height
+  }
   getContext() {
     const { width, height } = this
     return {

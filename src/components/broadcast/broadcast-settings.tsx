@@ -44,6 +44,7 @@ import {
   NdiTrouble,
 } from "@/components/settings/ndi-section"
 import { useNdiOutput } from "@/lib/use-ndi-output"
+import { NdiCredit } from "@/components/broadcast/ndi-credit"
 import { useFitScale } from "@/lib/use-fit-scale"
 import { FieldLabel, Field } from "@/components/settings/parts"
 import { CheckIcon, InfoIcon, PaletteIcon, TriangleAlertIcon, XIcon } from "lucide-react"
@@ -530,6 +531,7 @@ function NdiSettings({ on }: { on: boolean }) {
           <NdiNameField id="stage" />
           <NdiPictureFields id="stage" />
         </div>
+        <NdiCredit className="text-2xs text-text-3" />
       </PopoverContent>
     </Popover>
   )

@@ -7,6 +7,7 @@ import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { useUiStore } from "@/stores/ui-store"
 import type { NdiAlphaMode, NdiFrameRate, NdiResolution } from "@/types/ndi"
 import { cn } from "@/lib/utils"
+import { NdiCredit } from "@/components/broadcast/ndi-credit"
 import { Card, CardHead, Choice, Field, SectionHead } from "./parts"
 
 const SIZES: [NdiResolution, string][] = [
@@ -121,6 +122,7 @@ export function VideoSection() {
             </p>
           )}
         </div>
+        <NdiCredit className="text-2xs text-text-3" />
       </Card>
       <Card>
         <CardHead title="Picture" />
