@@ -103,11 +103,28 @@ export function FieldLabel({ className, ...props }: ComponentProps<"label">) {
   return <label className={cn("text-compact font-medium text-text-2", className)} {...props} />
 }
 
-/** A labelled control. */
-export function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+/** A labelled control. `action` sits at the end of the label's row. */
+export function Field({
+  id,
+  label,
+  action,
+  children,
+}: {
+  id: string
+  label: string
+  action?: ReactNode
+  children: ReactNode
+}) {
   return (
     <div className="flex min-w-0 flex-col gap-2 short:gap-1.5">
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      {action ? (
+        <div className="flex items-center justify-between gap-2">
+          <FieldLabel htmlFor={id}>{label}</FieldLabel>
+          {action}
+        </div>
+      ) : (
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      )}
       {children}
     </div>
   )

@@ -13,6 +13,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { applyNdiOutput } from "@/lib/ndi-lifecycle"
 import { NDI_FEED_OFF, useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { NdiSection } from "./ndi-section"
+import { ndiErrorText } from "@/lib/ndi-status"
 import { VideoSection } from "./video-section"
 
 declare global {
@@ -322,4 +323,14 @@ it("reads a failed stop as a stop that failed in Screens and Video, with the fee
   expect(text).toContain('Sending as "Hark (Audience)"')
   expect(text).toContain("Video feed is on")
   expect(document.getElementById("feed-size")!.hasAttribute("disabled")).toBe(true)
+})
+
+it("puts a missing NDI library in words and leaves other errors as they came", () => {
+  expect(ndiErrorText("unable to locate NDI library at sdk/ndi/linux/libndi.so")).toBe(
+    "Hark couldn't find NDI on this computer.",
+  )
+  expect(ndiErrorText("failed to load NDI library: bad ELF header")).toBe(
+    "Hark couldn't find NDI on this computer.",
+  )
+  expect(ndiErrorText("NDI runtime not found")).toBe("NDI runtime not found")
 })

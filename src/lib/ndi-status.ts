@@ -33,3 +33,13 @@ export async function getNdiStatus(outputId: string): Promise<NdiStatus | null> 
     return null
   }
 }
+
+/**
+ * The backend's error in words for the operator. A missing NDI library comes
+ * back as a list of file paths, which says nothing to someone at the desk.
+ */
+export function ndiErrorText(error: string): string {
+  return /(unable to locate|failed to load) NDI library/i.test(error)
+    ? "Hark couldn't find NDI on this computer."
+    : error
+}

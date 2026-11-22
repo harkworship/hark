@@ -36,8 +36,15 @@ import {
   ScreenColumn,
   StagePicture,
 } from "@/components/broadcast/screens-parts"
-import { NdiNameField, NdiPictureFields, NdiStatus } from "@/components/settings/ndi-section"
+import {
+  NdiNameField,
+  NdiPictureFields,
+  NdiStatus,
+  NdiStatusLine,
+  NdiTrouble,
+} from "@/components/settings/ndi-section"
 import { useNdiOutput } from "@/lib/use-ndi-output"
+import { useFitScale } from "@/lib/use-fit-scale"
 import { FieldLabel, Field } from "@/components/settings/parts"
 import { CheckIcon, InfoIcon, PaletteIcon, TriangleAlertIcon, XIcon } from "lucide-react"
 import { useNdiFeeds } from "@/stores/ndi-store"
@@ -106,14 +113,20 @@ export function BroadcastSettings({
   // The content only exists while the dialog is open, so each opening reads
   // the displays again. Radix can call the ref again for the same element, so
   // only a new element counts as an opening.
+  // A smaller window shows the whole window shrunk, with room around it,
+  // instead of stretching it edge to edge.
+  const fitScale = useFitScale()
   const openedFor = useRef<HTMLElement | null>(null)
   const onOpened = useCallback(
     (el: HTMLElement | null) => {
-      if (!el || el === openedFor.current) return
-      openedFor.current = el
-      lookAgain()
+      const unfit = fitScale(el)
+      if (el && el !== openedFor.current) {
+        openedFor.current = el
+        lookAgain()
+      }
+      return unfit
     },
-    [lookAgain],
+    [lookAgain, fitScale],
   )
 
   /**
@@ -193,7 +206,7 @@ export function BroadcastSettings({
         ref={onOpened}
         onKeyDown={onKeyDown}
         showCloseButton={false}
-        className="flex max-h-[calc(100vh-1rem)] flex-col gap-0 overflow-hidden rounded-2xl bg-surface p-0 sm:max-w-[1040px]"
+        className="flex max-h-[calc(100vh-1rem)] w-[1040px] max-w-none flex-col gap-0 overflow-hidden rounded-2xl bg-surface p-0 sm:max-w-none"
       >
         <header className="flex shrink-0 items-center gap-3 border-b border-card-edge px-6 py-3 short:py-2 tight:py-1.5">
           <DialogTitle className="flex-1 text-[22px]">Screens</DialogTitle>
@@ -207,7 +220,7 @@ export function BroadcastSettings({
 
         <div
           ref={body}
-          className="flex min-h-0 flex-col gap-4 px-6 py-5 short:gap-3 short:py-3.5 tight:gap-2.5 tight:py-3"
+          className="flex min-h-0 flex-col gap-4 overflow-y-auto px-6 py-5 short:gap-3 short:py-3.5 tight:gap-2.5 tight:py-3"
         >
           <DialogDescription className="text-sm text-text-2">
             Choose what each screen or stream is showing.
@@ -282,7 +295,7 @@ export function BroadcastSettings({
               name="NDI stream"
               preview={<NdiPreview sending={ndiSending} />}
               toggle={<NdiSwitch id="audience" labelledBy="screens-ndi" />}
-              sub={<NdiStatus id="audience" compact className="gap-1.5 short:gap-1" />}
+              sub={<NdiStatusLine id="audience" compact />}
             >
               <NdiSettings on={ndiOn} />
             </ScreenColumn>
@@ -476,45 +489,58 @@ function StageSettings() {
 function NdiSettings({ on }: { on: boolean }) {
   const stageFeed = useNdiFeeds((s) => s.stage)
   const stageTrouble = !!stageFeed.error || stageFeed.unknown
+  const stageOn = useNdiOutput("stage").cfg.enabled
+  // The stage feed is a second source most churches never turn on, so it
+  // lives in More with the picture settings. More says when it is on or in
+  // trouble, so it is never on unseen.
+  const more = (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="ghost" size="xs" className="-my-1 shrink-0">
+          {stageTrouble && <TriangleAlertIcon className="text-warning" aria-hidden />}
+          {stageOn && !stageTrouble && (
+            <span aria-hidden className="size-1.5 rounded-full bg-action" />
+          )}
+          More
+          <span className="sr-only"> NDI settings{stageOn ? ", stage display on" : ""}</span>
+        </Button>
+      </PopoverTrigger>
+      {/* Beside the column, not under it, so it can slide up or down to fit a
+          short window instead of running off the top. */}
+      <PopoverContent
+        side="left"
+        align="start"
+        collisionPadding={8}
+        className="max-h-(--radix-popover-content-available-height) w-[420px] max-w-[90vw] overflow-y-auto"
+      >
+        <p className="text-sm font-semibold text-text">Main screen picture</p>
+        <div className="grid grid-cols-2 gap-3">
+          <NdiPictureFields id="audience" />
+        </div>
+        <p className="text-2xs text-text-3">Choose See-through to key it over camera video.</p>
+        <hr className="border-card-edge" />
+        <div className="flex items-center justify-between gap-3">
+          <span id="screens-ndi-stage" className="text-sm font-semibold text-text">
+            Also send the stage display
+          </span>
+          <NdiSwitch id="stage" labelledBy="screens-ndi-stage" />
+        </div>
+        <NdiStatus id="stage" compact className="gap-1.5" />
+        <div className="grid grid-cols-2 gap-3">
+          <NdiNameField id="stage" />
+          <NdiPictureFields id="stage" />
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
   return (
     <>
-      <NdiNameField id="audience" label="Name on the network" />
+      <NdiTrouble id="audience" className="gap-1.5 short:gap-1" />
+      <NdiNameField id="audience" label="Name on the network" action={more} />
       <p className="text-compact text-text-2">
         {on ? "Sending verses and lyrics" : "Turn on to send verses and lyrics"} to OBS or vMix.
         Slides and video are not sent.
       </p>
-      <hr className="border-card-edge" />
-      <div className="flex items-center justify-between gap-3">
-        <span id="screens-ndi-stage" className="text-compact font-medium text-text-2">
-          Also send the stage display
-        </span>
-        <NdiSwitch id="stage" labelledBy="screens-ndi-stage" />
-      </div>
-      <div className="flex items-start justify-between gap-2">
-        <NdiStatus id="stage" compact className="gap-1.5 short:gap-1" />
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button variant="ghost" size="xs" className="-my-0.5 shrink-0">
-              {stageTrouble && <TriangleAlertIcon className="text-warning" aria-hidden />}
-              More
-              <span className="sr-only"> NDI settings</span>
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="w-[420px] max-w-[90vw]">
-            <p className="text-sm font-semibold text-text">Main screen picture</p>
-            <div className="grid grid-cols-2 gap-3">
-              <NdiPictureFields id="audience" />
-            </div>
-            <p className="text-2xs text-text-3">Choose See-through to key it over camera video.</p>
-            <hr className="border-card-edge" />
-            <p className="text-sm font-semibold text-text">Stage display</p>
-            <div className="grid grid-cols-2 gap-3">
-              <NdiNameField id="stage" />
-              <NdiPictureFields id="stage" />
-            </div>
-          </PopoverContent>
-        </Popover>
-      </div>
     </>
   )
 }
