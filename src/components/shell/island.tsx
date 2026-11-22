@@ -302,13 +302,26 @@ function Hearing() {
           <AlertCircleIcon className="size-4" aria-hidden />
           Reconnecting…
         </span>
-      ) : listening || connecting ? (
+      ) : connecting ? (
         <>
           <LevelMeter tone="hear" bars={10} className="items-center" />
-          <span className="text-sm font-semibold whitespace-nowrap">
-            {connecting ? "Connecting…" : screenLost ? "Still listening" : "Listening"}
-          </span>
+          <span className="text-sm font-semibold whitespace-nowrap">Connecting…</span>
         </>
+      ) : listening ? (
+        // A click on the meter stops listening. Start listening comes back in
+        // its place, so the same spot turns it on again.
+        <button
+          type="button"
+          title="Stop listening"
+          aria-label={`${screenLost ? "Still listening" : "Listening"}. Stop listening`}
+          onClick={() => void transcription.stop()}
+          className="-mx-2 flex h-8 cursor-pointer items-center gap-2.5 rounded-full px-2 outline-none hover:bg-white/8 focus-visible:shadow-focus"
+        >
+          <LevelMeter tone="hear" bars={10} className="items-center" />
+          <span className="text-sm font-semibold whitespace-nowrap">
+            {screenLost ? "Still listening" : "Listening"}
+          </span>
+        </button>
       ) : (
         // The button says it all, and keeps the row narrow enough for the pill.
         // After a failed stop it tries the stop again, and stays the same

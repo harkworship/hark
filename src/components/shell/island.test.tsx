@@ -160,6 +160,22 @@ describe("Island", () => {
     expect(button("Start listening")).toBeDefined()
   })
 
+  it("stops listening when the meter is clicked", async () => {
+    const stop = vi.spyOn(transcription, "stop").mockResolvedValue()
+    const meter = button("Listening. Stop listening")!
+    expect(meter.title).toBe("Stop listening")
+    await act(async () => meter.click())
+    expect(stop).toHaveBeenCalledOnce()
+  })
+
+  it("keeps the meter a plain readout while connecting", () => {
+    act(() =>
+      useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "connecting" }),
+    )
+    expect(text()).toContain("Connecting…")
+    expect(button("Stop listening")).toBeUndefined()
+  })
+
   it("hugs its content, with no room kept for an empty side", () => {
     const row = page().querySelector('[data-slot="island"] .h-13 > div')!
     expect(row.className).not.toContain("1fr")
