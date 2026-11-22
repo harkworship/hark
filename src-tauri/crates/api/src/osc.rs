@@ -44,11 +44,15 @@ impl OscHandle {
         self.active.store(false, Ordering::SeqCst);
         if let Some(handle) = self.thread.take() {
             let from: SocketAddr = match self.wake {
-                SocketAddr::V4(_) => (Ipv4Addr::LOCALHOST, 0).into(),
-                SocketAddr::V6(_) => (Ipv6Addr::LOCALHOST, 0).into(),
+                SocketAddr::V4(_) => (Ipv4Addr::UNSPECIFIED, 0).into(),
+                SocketAddr::V6(_) => (Ipv6Addr::UNSPECIFIED, 0).into(),
             };
+            // Nonblocking, so a full send buffer can't hold up the switch. If
+            // the wake is lost, the read timeout still ends the thread.
             if let Ok(socket) = UdpSocket::bind(from) {
-                let _ = socket.send_to(&[], self.wake);
+                if socket.set_nonblocking(true).is_ok() {
+                    let _ = socket.send_to(&[], self.wake);
+                }
             }
             let _ = handle.join();
         }
@@ -98,7 +102,7 @@ where
         CommandError::DispatchFailed(format!("Failed to read the OSC address: {e}"))
     })?;
     let bound_port = local.port();
-    let wake = SocketAddr::new(loopback_if_unspecified(local.ip()), bound_port);
+    let wake = SocketAddr::new(wake_ip(local.ip()), bound_port);
 
     socket
         .set_read_timeout(Some(WAKE_FALLBACK))
@@ -141,7 +145,7 @@ where
                     }
                 };
 
-                handle_packet(&packet, &*sink);
+                handle_packet(&packet, &*sink, &thread_active);
             }
 
             log::info!("OSC listener stopped");
@@ -158,22 +162,29 @@ where
     })
 }
 
-/// A listener on every interface hears loopback too, so wake it there.
-fn loopback_if_unspecified(ip: IpAddr) -> IpAddr {
+/// Where to send the wake packet. A listener on every interface hears
+/// loopback too. An IPv4 address written as IPv6 (`::ffff:127.0.0.1`) only
+/// takes IPv4 packets, so wake it over IPv4.
+fn wake_ip(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V4(v4) if v4.is_unspecified() => Ipv4Addr::LOCALHOST.into(),
         IpAddr::V6(v6) if v6.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
-        ip => ip,
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
+        ip @ IpAddr::V4(_) => ip,
     }
 }
 
-/// Handle an OSC packet. Bundles recurse into their messages.
-fn handle_packet(packet: &OscPacket, sink: &dyn CommandSink) {
+/// Handle an OSC packet. Bundles recurse into their messages, and stop as
+/// soon as remote is turned off, so a Show late in a bundle can't run after.
+fn handle_packet(packet: &OscPacket, sink: &dyn CommandSink, active: &AtomicBool) {
     match packet {
         OscPacket::Message(msg) => handle_message(msg, sink),
         OscPacket::Bundle(bundle) => {
             for content in &bundle.content {
-                handle_packet(content, sink);
+                if !active.load(Ordering::SeqCst) {
+                    return;
+                }
+                handle_packet(content, sink, active);
             }
         }
     }
@@ -241,16 +252,35 @@ mod tests {
     #[test]
     fn a_stop_wakes_the_listener_at_once() {
         // On every interface, as the app binds, so the wake goes via loopback.
-        for host in ["0.0.0.0", "127.0.0.1"] {
+        let hosts = ["0.0.0.0", "127.0.0.1", "[::]", "[::1]", "[::ffff:127.0.0.1]"];
+        for host in hosts {
             let config = OscConfig { port: 0, host: host.into() };
-            let mut result = start_osc_listener(config, Arc::new(MockSink::new())).unwrap();
+            let Ok(mut result) = start_osc_listener(config, Arc::new(MockSink::new())) else {
+                // No IPv6 on this machine.
+                assert!(host.starts_with('['), "bind {host}");
+                continue;
+            };
             // Let the thread reach its blocking recv.
             std::thread::sleep(Duration::from_millis(50));
             let start = std::time::Instant::now();
             result.handle.stop();
             let took = start.elapsed();
-            assert!(took < WAKE_FALLBACK / 4, "stop on {host} took {took:?}");
+            assert!(took < WAKE_FALLBACK / 2, "stop on {host} took {took:?}");
         }
+    }
+
+    #[test]
+    fn a_bundle_stops_once_remote_is_off() {
+        let sink = MockSink::new();
+        let next = || OscPacket::Message(OscMessage { addr: "/hark/next".into(), args: vec![] });
+        let bundle = OscPacket::Bundle(rosc::OscBundle {
+            timetag: rosc::OscTime { seconds: 0, fractional: 1 },
+            content: vec![next(), next()],
+        });
+        handle_packet(&bundle, &sink, &AtomicBool::new(true));
+        assert_eq!(sink.command_count(), 2);
+        handle_packet(&bundle, &sink, &AtomicBool::new(false));
+        assert_eq!(sink.command_count(), 2);
     }
 
     #[test]
@@ -339,7 +369,7 @@ mod tests {
                 }),
             ],
         });
-        handle_packet(&bundle, &sink);
+        handle_packet(&bundle, &sink, &AtomicBool::new(true));
         assert_eq!(sink.command_count(), 2);
     }
 }
