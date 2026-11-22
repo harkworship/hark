@@ -1109,6 +1109,17 @@ describe("desk keys", () => {
       expect(next).toHaveBeenCalledTimes(2)
     })
 
+    it("moves the library to a new key, and the old key stops opening it", () => {
+      setSavedKeys({ openLibrary: "Mod+KeyO" })
+      library.reset()
+      const input = document.body.appendChild(document.createElement("input"))
+      press(input, { code: "KeyL", key: "l", ctrlKey: true })
+      expect(library.get().open).toBe(false)
+      press(input, { code: "KeyO", key: "o", ctrlKey: true })
+      expect(library.get().open).toBe(true)
+      library.reset()
+    })
+
     it("moves the finder to a new key, still from a text field", () => {
       setSavedKeys({ findSong: "Mod+KeyF" })
       search.reset()

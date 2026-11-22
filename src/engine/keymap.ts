@@ -45,8 +45,8 @@ import { island } from "./island"
  * it or on its backdrop, or to the control focus lands on if the opener has
  * left the page. When a control goes away under the operator, keepFocus moves
  * focus to one that stays, and it keeps the keys if they had them. Held keys
- * don't repeat Take or the blank key. The two finder keys work from a text
- * field while they have ⌘ or Ctrl in them. No other key does, wherever the
+ * don't repeat Take or the blank key. The finder, Bible and Library keys
+ * work from a text field while they have ⌘ or Ctrl in them. No other key does, wherever the
  * operator has put it, so typing a B never blanks the screens. Shift does not
  * matter to a key that has no modifier, so ↓ with Shift held still steps.
  */
@@ -274,8 +274,8 @@ function onKeyDown(e: KeyboardEvent): void {
   if (document.querySelector('[aria-modal="true"]')) return
   const el = e.target instanceof Element ? e.target : null
   const action = actionFor(e)
-  // The finder and the Bible open from a text field too, when their key has
-  // ⌘ or Ctrl in it. An open dialog keeps its own keys.
+  // The finder, the Bible and the Library open from a text field too, when
+  // their key has ⌘ or Ctrl in it. An open dialog keeps its own keys.
   if (
     (action === "findSong" || action === "openBible" || action === "openLibrary") &&
     (e.metaKey || e.ctrlKey)
@@ -287,15 +287,6 @@ function onKeyDown(e: KeyboardEvent): void {
     if (action === "openLibrary") {
       if (!e.repeat) library.open()
     } else openFinderKey(action)
-    return
-  }
-  // ⌘L opens the Library the same way, wherever the Search piece is.
-  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.code === "KeyL") {
-    if (el?.closest('[role="dialog"],[role="alertdialog"]')) return
-    if (usePresentationStore.getState().isEditorOpen) return
-    if (useBroadcastStore.getState().isDesignerOpen) return
-    e.preventDefault()
-    if (!e.repeat) library.open()
     return
   }
   if (usePresentationStore.getState().isEditorOpen) return
