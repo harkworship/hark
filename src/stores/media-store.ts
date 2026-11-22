@@ -58,6 +58,7 @@ interface PersistedMedia {
   onEnd?: MediaItem["onEnd"]
   inPoint?: number
   outPoint?: number
+  frame?: MediaItem["frame"]
   addedAt?: number
 }
 
@@ -121,6 +122,7 @@ function persistMedia(items: MediaItem[]): Promise<void> {
       onEnd: m.onEnd,
       inPoint: m.inPoint,
       outPoint: m.outPoint,
+      frame: m.frame,
       addedAt: m.addedAt,
     }))
     await store.set("items", persisted)

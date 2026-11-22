@@ -11,6 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import type { MediaItem } from "@/types"
 import { stickyPatch } from "@/lib/media-patch"
 import { cn } from "@/lib/utils"
+import { ZoomButtons } from "./frame-controls"
 import { MediaControls, Scrubber } from "./media-controls"
 
 // Shown only when the Slides strip's content is at least this wide.
@@ -21,8 +22,9 @@ const MID_BLOCK = "hidden [@container_slides_(min-width:28rem)]:block"
 /**
  * One row above the tiles for the image or video on air while Preview holds
  * something else. It fits the strip's width: wide shows the label, name,
- * restart, times and mute; mid drops restart, mute and the word; narrow keeps
- * play, the track and the button for every other control.
+ * restart, times, mute and zoom; mid drops restart, mute, the word and a
+ * video's zoom; narrow keeps play, the track and the button for every other
+ * control, framing included.
  */
 export function LiveMediaBar({
   media,
@@ -94,6 +96,7 @@ export function LiveMediaBar({
         </>
       )}
       {!isVideo && <span className="flex-1" />}
+      <ZoomButtons media={media} apply={apply} className={isVideo ? WIDE : MID} />
       <Popover>
         <PopoverTrigger asChild>
           <Button variant="outline" size="icon-xs" title="All controls" className="shrink-0">

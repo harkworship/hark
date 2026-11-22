@@ -10,7 +10,7 @@ export type {
   SongDetectionResult,
   HymnalInfo,
 } from "./song"
-export type { MediaItem, ImportedMediaFile } from "./media"
+export type { MediaItem, MediaFrame, ImportedMediaFile } from "./media"
 export type {
   Presentation,
   Slide,

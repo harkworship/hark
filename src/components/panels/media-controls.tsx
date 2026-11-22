@@ -11,6 +11,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { stickyPatch } from "@/lib/media-patch"
+import { FrameControls } from "./frame-controls"
 import { useMediaStore } from "@/stores/media-store"
 import { notify } from "@/engine/notify"
 import { getProgress, useProgramDuration, useProgramProgress } from "@/engine/program-progress"
@@ -41,14 +42,16 @@ interface MediaControlsProps {
   media: MediaItem
   /** Apply a settings patch to this stage. */
   onPatch: (patch: Partial<MediaItem>) => void
+  /** Leave out zoom, position and look, for a host that shows them elsewhere. */
+  noFraming?: boolean
 }
 
 /**
  * Settings for the staged or live image or video. Covers transport and
- * scrubbing for live video, loop, mute, volume, end behavior and fit. Fit,
- * loop, mute, volume and end behavior are saved back to the library item.
+ * scrubbing for live video, loop, mute, volume, end behavior, fit and
+ * framing. All but transport and trim are saved back to the library item.
  */
-export function MediaControls({ media, onPatch }: MediaControlsProps) {
+export function MediaControls({ media, onPatch, noFraming }: MediaControlsProps) {
   const apply = stickyPatch(media, onPatch)
 
   // Trim writes skip the sticky filter, which drops undefined values, so clearing
@@ -163,6 +166,12 @@ export function MediaControls({ media, onPatch }: MediaControlsProps) {
           </>
         )}
       </div>
+
+      {!noFraming && (
+        <div className="mt-1 border-t border-hairline pt-2">
+          <FrameControls media={media} apply={apply} />
+        </div>
+      )}
     </div>
   )
 }

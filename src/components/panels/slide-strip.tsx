@@ -16,10 +16,12 @@ import {
 } from "@/stores"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { LiveMediaBar } from "@/components/panels/live-media-bar"
+import { FrameButton } from "@/components/panels/frame-controls"
+import { stickyPatch } from "@/lib/media-patch"
 import { MediaControls } from "@/components/panels/media-controls"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { slidesForItem } from "@/lib/schedule-slides"
-import { objectFitOf } from "@/types/media"
+import { mediaStyle } from "@/lib/media-frame"
 import { cn } from "@/lib/utils"
 import type { ScheduleItem, ScheduleSlide } from "@/types"
 
@@ -120,14 +122,14 @@ export function SlideStrip() {
                 src={programMedia.src}
                 alt={programMedia.name}
                 className="h-full w-full"
-                style={{ objectFit: objectFitOf(programMedia.fit) }}
+                style={mediaStyle(programMedia)}
               />
             ) : (
               <div className="relative h-full w-full">
                 <video
                   src={programMedia.src}
                   className="h-full w-full"
-                  style={{ objectFit: objectFitOf(programMedia.fit) }}
+                  style={mediaStyle(programMedia)}
                   muted
                   playsInline
                   preload="metadata"
@@ -137,7 +139,7 @@ export function SlideStrip() {
             )}
           </div>
 
-          <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             <div className="flex items-center gap-1.5">
               <span
                 data-slot="live-dot"
@@ -147,12 +149,20 @@ export function SlideStrip() {
               <span className="shrink-0 text-2xs tracking-wider text-text-3 uppercase">
                 {programMedia.kind}
               </span>
+              <span className="flex-1" />
+              <FrameButton
+                media={programMedia}
+                apply={stickyPatch(programMedia, (p) =>
+                  useBroadcastStore.getState().setProgramMedia(p),
+                )}
+              />
             </div>
             <MediaControls
               // A new clip starts with no trim drag in progress.
               key={programMedia.id}
               media={programMedia}
               onPatch={(p) => useBroadcastStore.getState().setProgramMedia(p)}
+              noFraming
             />
           </div>
         </div>
