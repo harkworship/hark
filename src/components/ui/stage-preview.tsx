@@ -8,7 +8,7 @@ import {
 } from "@/components/broadcast/transition-compositor"
 import type { BroadcastTheme, VerseRenderData, MediaItem, Slide, CountdownState } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
-import { objectFitOf } from "@/types/media"
+import { mediaStyle } from "@/lib/media-frame"
 import { loopFromStart, nativeLoop, reachedOut, seekToStart, trimStart } from "@/lib/media-trim"
 import { useVideoSync } from "@/hooks/use-video-sync"
 import { buildStartDelaySeconds } from "@/lib/transition"
@@ -16,12 +16,9 @@ import { mountProgramVideo } from "@/engine/program-video"
 import { cn } from "@/lib/utils"
 
 /**
- * A monitor body that is a size container, so the frame inside can fit both
- * its width and its height. Pair it with {@link STAGE_FIT} on the frame.
+ * The widest 16:9 frame that fits a size container such as `Monitor`. A short
+ * monitor narrows it.
  */
-export const STAGE_BODY =
-  "flex min-h-0 flex-1 items-center justify-center p-3 [container-type:size]"
-/** The widest 16:9 frame that fits the body. A short body narrows it. */
 export const STAGE_FIT = "w-[min(100cqw,100cqh*16/9)]"
 
 interface StagePreviewProps {
@@ -128,7 +125,7 @@ export function StagePreview({
             src={media.src}
             alt={media.name}
             className="h-full w-full"
-            style={{ objectFit: objectFitOf(media.fit) }}
+            style={mediaStyle(media)}
           />
         ) : program ? (
           <ProgramVideo />
@@ -202,13 +199,13 @@ function stageFrame({
   if (media) {
     return {
       background: (
-        <div className="absolute inset-0 flex items-center justify-center">
+        <div className="absolute inset-0 flex items-center justify-center overflow-hidden">
           {media.kind === "image" ? (
             <img
               src={media.src}
               alt={media.name}
               className="h-full w-full"
-              style={{ objectFit: objectFitOf(media.fit) }}
+              style={mediaStyle(media)}
             />
           ) : program ? (
             <ProgramVideo />
@@ -244,7 +241,7 @@ function stageFrame({
 
 /** The engine's live video, moved into this box while it is mounted. */
 function ProgramVideo() {
-  return <div className="h-full w-full" ref={mountProgramVideo} />
+  return <div className="h-full w-full overflow-hidden" ref={mountProgramVideo} />
 }
 
 /** Muted monitor video that follows the fit, pause, restart and seek settings and stops at the out-point. */
@@ -265,7 +262,7 @@ function PreviewVideo({ media }: { media: MediaItem }) {
       ref={videoRef}
       src={media.src}
       className="h-full w-full"
-      style={{ objectFit: objectFitOf(media.fit) }}
+      style={mediaStyle(media)}
       autoPlay
       loop={nativeLoop(media)}
       muted

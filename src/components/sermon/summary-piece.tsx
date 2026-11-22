@@ -300,7 +300,7 @@ export function SummaryPiece() {
   return (
     <div
       data-slot="summary-piece"
-      className="[container-type:size] min-h-0 overflow-hidden rounded-lg border border-card-edge bg-surface"
+      className="[container-type:size] min-h-0 overflow-hidden rounded-card bg-surface shadow-card inset-ring-1 inset-ring-card-edge"
     >
       <div
         data-part="body"

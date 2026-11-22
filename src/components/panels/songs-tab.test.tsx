@@ -248,12 +248,12 @@ describe("songs tab", () => {
     await act(async () => stanza().click())
     expect(useBroadcastStore.getState().preview?.segments[0].text).toBe("ref a")
     expect(stanza().textContent).toContain("In preview")
-    expect(stanza().className).toContain("border-text")
+    expect(stanza().className).toContain("border-sel-edge")
 
     // Clear preview, as the Preview header's button does.
     await act(async () => useBroadcastStore.getState().setPreview(null))
     expect(stanza().textContent).not.toContain("In preview")
-    expect(stanza().className).not.toContain("border-text")
+    expect(stanza().className).not.toContain("border-sel-edge")
   })
 
   it("marks the stanza in Preview when the song theme adds a title slide", async () => {

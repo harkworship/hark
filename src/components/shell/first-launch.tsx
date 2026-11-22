@@ -115,12 +115,18 @@ function finishFromElsewhere(card: HTMLElement | null) {
 function Setup() {
   const blocked = useTourBlocked()
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-16 bottom-0 z-30 flex justify-center overflow-y-auto p-6">
+    // The scrim dims the window with the same tint as a dialog. The island sits
+    // above it, so its Start listening stays lit and usable, as step 3 says.
+    // pt-22 keeps the card clear of the island.
+    <div
+      data-slot="first-launch-scrim"
+      className="absolute inset-0 z-30 flex animate-in justify-center overflow-y-auto bg-black/55 p-6 pt-22 duration-(--duration-fast) fade-in-0 booth:bg-black/60"
+    >
       <section
         ref={finishFromElsewhere}
         aria-labelledby="setup-title"
         data-slot="first-launch"
-        className="pointer-events-auto flex h-fit w-[min(780px,100%)] flex-col gap-6 rounded-card border border-card-edge bg-ink p-8 text-text shadow-[0_12px_32px_#00000066]"
+        className="flex h-fit w-[min(780px,100%)] flex-col gap-6 rounded-card border border-card-edge bg-ink p-8 text-text shadow-[0_12px_32px_#00000066]"
       >
         <header className="flex items-start justify-between gap-6">
           <div className="flex flex-col gap-1">

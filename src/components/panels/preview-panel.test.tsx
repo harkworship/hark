@@ -10,9 +10,30 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { PreviewPanel } from "./preview-panel"
-import { useBroadcastStore } from "@/stores"
+import { useBroadcastStore, useScheduleStore, scheduleActions } from "@/stores"
+import type { Verse } from "@/types"
 
-describe("preview header", () => {
+const verse = (v: number): Verse => ({
+  id: v,
+  translation_id: 1,
+  book_number: 43,
+  book_name: "John",
+  book_abbreviation: "John",
+  chapter: 3,
+  verse: v,
+  text: `verse ${v}`,
+})
+
+/** Open a piece's More the way a mouse does, and list its items. */
+async function openMore(label: string) {
+  const more = document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+  await act(async () => {
+    more.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }))
+  })
+  return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+}
+
+describe("Preview piece", () => {
   let root: Root
 
   beforeEach(() => {
@@ -23,48 +44,132 @@ describe("preview header", () => {
       disconnect() {}
     } as unknown as typeof ResizeObserver
     document.body.innerHTML = ""
+    scheduleActions.clearCue()
+    useBroadcastStore.getState().clearProgram()
+    useScheduleStore.setState({ items: [], activeItemId: null, liveItem: null })
     root = createRoot(document.body.appendChild(document.createElement("div")))
   })
 
   afterEach(() => act(() => root.unmount()))
 
-  it("shows a Glacier Show button with the key hint, and steps the cue with the round arrows", async () => {
-    useBroadcastStore.setState({
-      preview: { reference: "John 3:16", text: "For God so loved the world", translation: "KJV" },
-    } as never)
+  const header = () => document.querySelector<HTMLElement>('[data-slot="panel-header"]')!
+  const controls = () => document.querySelector<HTMLElement>('[data-slot="preview-controls"]')!
+  const control = (name: string) =>
+    [...controls().querySelectorAll("button")].find(
+      (b) => (b.getAttribute("aria-label") ?? b.textContent) === name,
+    )!
+
+  it("keeps the header to the title and More, with Clear preview in More", async () => {
+    scheduleActions.cueVerse(verse(16), "John 3:16")
     await act(async () => root.render(<PreviewPanel />))
-    const controls = document.querySelector('[data-slot="preview-controls"]')!
-    const show = controls.querySelector<HTMLButtonElement>("button")!
-    expect(show.textContent).toContain("Show")
-    expect(show.getAttribute("data-variant")).toBe("default")
-    expect(show.getAttribute("aria-keyshortcuts")).toBe("Space Enter")
-    const round = [...controls.querySelectorAll("button")].slice(1)
-    expect(round.map((b) => b.getAttribute("aria-label"))).toEqual(["Previous item", "Next item"])
-    for (const b of round) expect(b.getAttribute("data-variant")).toBe("secondary")
-    expect(document.querySelector('[data-slot="badge"]')!.textContent).toBe("Next")
+
+    expect(header().textContent).toBe("Preview")
+    expect(
+      [...header().querySelectorAll("button")].map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["Preview options"])
+
+    const items = await openMore("Preview options")
+    expect(items.map((i) => i.textContent)).toEqual(["Clear preview"])
+    await act(async () => items[0].click())
+    expect(useBroadcastStore.getState().preview).toBeNull()
+    expect(useScheduleStore.getState().cuedItem).toBeNull()
   })
 
-  it("disables Show with nothing cued and keeps Clear preview in the ··· menu", async () => {
-    useBroadcastStore.setState({ preview: null, previewMedia: null, previewSlide: null })
+  it("puts Show, then Previous and Next, in the row under the monitor", async () => {
     await act(async () => root.render(<PreviewPanel />))
-    const show = document.querySelector<HTMLButtonElement>('[data-slot="preview-controls"] button')!
-    expect(show.disabled).toBe(true)
-    expect(document.querySelector('[data-slot="badge"]')).toBeNull()
-    const header = document.querySelector('[data-slot="panel-header"]')!
-    expect(header.querySelector('button[aria-label="Clear preview"]')).toBeNull()
-    expect(header.querySelector('[data-slot="piece-menu"]')).not.toBeNull()
+    const content = document.querySelector('[data-slot="preview-content"]')!
+    // Monitor on top, the 40px row at the bottom, at least 8 apart.
+    expect(content.className).toContain("justify-between")
+    expect(content.className).toContain("gap-2")
+    expect([...content.children].map((c) => c.getAttribute("data-slot"))).toEqual([
+      "monitor",
+      "preview-controls",
+    ])
+    expect(controls().className).toContain("h-10")
+
+    const names = [...controls().querySelectorAll("button")].map(
+      (b) => b.getAttribute("aria-label") ?? b.textContent,
+    )
+    expect(names).toEqual(["Show", "Previous item", "Next item"])
+    // Pill Primary MD and two Circle Dark MD.
+    expect(control("Show").dataset.variant).toBe("default")
+    expect(control("Show").className).toContain("h-10")
+    for (const name of ["Previous item", "Next item"]) {
+      expect(control(name).dataset.size).toBe("icon")
+      expect(control(name).className).toContain("border-control-edge")
+    }
+    // The arrows follow Show, 16 apart as in Figma, not pushed to the end.
+    expect(control("Previous item").className).toContain("ml-2")
+    expect(control("Previous item").className).not.toContain("ml-auto")
   })
 
-  it("fits the frame to both the body's width and height", async () => {
-    // The empty state sits in the body when nothing is cued, so cue a verse.
-    useBroadcastStore.setState({
-      preview: { reference: "John 3:16", text: "For God so loved the world", translation: "KJV" },
-    } as never)
+  it("Show takes Preview to the screen, as Take did", async () => {
     await act(async () => root.render(<PreviewPanel />))
-    const body = document.querySelector('[data-slot="preview-monitor"]')!
-    const frame = body.firstElementChild!
-    expect(body.className).toContain("[container-type:size]")
+    expect((control("Show") as HTMLButtonElement).disabled).toBe(true)
+
+    act(() => scheduleActions.cueVerse(verse(16), "John 3:16"))
+    expect((control("Show") as HTMLButtonElement).disabled).toBe(false)
+    expect(control("Show").title).toBe("Show (Enter)")
+    await act(async () => control("Show").click())
+    expect(useBroadcastStore.getState().program?.reference).toMatch(/^John 3:16\b/)
+  })
+
+  it("keeps Show's word and drops its icons and the key hint when the row is narrow", async () => {
+    // jsdom has no container queries, so this checks the classes.
+    await act(async () => root.render(<PreviewPanel />))
+    expect(controls().className).toContain("@container/controls")
+    for (const icon of control("Show").querySelectorAll("svg")) {
+      expect(icon.getAttribute("class")).toContain("@max-[14rem]/controls:hidden")
+    }
+    const hint = controls().querySelector('[data-slot="preview-key-hint"]')!
+    expect(hint.textContent).toBe("or press Enter")
+    expect(hint.className).toContain("hidden")
+    expect(hint.className).toContain("@min-[28rem]/controls:inline")
+  })
+
+  it("Previous and Next cue the schedule's items, as ← and → do", async () => {
+    const s = useScheduleStore.getState()
+    s.addScripture([verse(16)], "John 3:16")
+    s.addScripture([verse(17)], "John 3:17")
+    await act(async () => root.render(<PreviewPanel />))
+    const prev = control("Previous item") as HTMLButtonElement
+    const next = control("Next item") as HTMLButtonElement
+
+    // Nothing chosen: Next cues the first item, Previous has nowhere to go.
+    expect(prev.disabled).toBe(true)
+    expect(next.disabled).toBe(false)
+    await act(async () => next.click())
+    expect(useBroadcastStore.getState().preview?.reference).toMatch(/^John 3:16\b/)
+    await act(async () => next.click())
+    expect(useBroadcastStore.getState().preview?.reference).toMatch(/^John 3:17\b/)
+    expect(next.disabled).toBe(true)
+    expect(prev.disabled).toBe(false)
+    await act(async () => prev.click())
+    expect(useBroadcastStore.getState().preview?.reference).toMatch(/^John 3:16\b/)
+    // Nothing went to the screen.
+    expect(useBroadcastStore.getState().program).toBeNull()
+  })
+
+  it("draws the monitor with a hairline ring and a Next tag, and fits the frame in it", async () => {
+    scheduleActions.cueVerse(verse(16), "John 3:16")
+    await act(async () => root.render(<PreviewPanel />))
+    const monitor = document.querySelector<HTMLElement>('[data-slot="monitor"]')!
+    expect(monitor.className).toContain("bg-[#050508]")
+    expect(monitor.className).toContain("rounded-md")
+    expect(monitor.className).toContain("aspect-[11/6]")
+    expect(monitor.className).toContain("[container-type:size]")
+    const ring = monitor.querySelector('[data-slot="monitor-ring"]')!
+    expect(ring.getAttribute("class")).toContain("inset-ring-hairline")
+    expect(monitor.querySelector('[data-slot="monitor-tag"]')!.textContent).toBe("Next")
+
+    const frame = monitor.firstElementChild!
     expect(frame.className).toContain("w-[min(100cqw,100cqh*16/9)]")
     expect(frame.className).not.toMatch(/(^|\s)w-full(\s|$)/)
+  })
+
+  it("shows no tag while Preview is empty", async () => {
+    await act(async () => root.render(<PreviewPanel />))
+    expect(document.querySelector('[data-slot="monitor-tag"]')).toBeNull()
+    expect(document.querySelector('[data-slot="empty-state"]')).not.toBeNull()
   })
 })

@@ -86,25 +86,25 @@ export function TopBar() {
   return (
     <header
       data-slot="top-bar"
-      className="grid h-16 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-4 px-4 pt-1.5"
+      className="mx-4 mt-2 grid h-18 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4"
     >
-      <div className="flex h-13 min-w-0 items-center gap-3">
-        <img src={markUrl} alt="" className="size-10 shrink-0" draggable={false} />
-        {/* Below 1366 px the island leaves too little room for the name and
-            the Desk button, so only the mark stays. */}
-        <div className="min-w-0 leading-tight max-[1365px]:hidden">
-          <p className="font-display text-xl leading-6 font-medium text-on-canvas">Hark</p>
-          <p
-            ref={bindDate}
-            className="truncate text-sm leading-[18px] font-semibold text-on-canvas-muted"
-          />
+      <div className="flex min-w-0 items-center gap-5">
+        <div className="flex min-w-0 items-center gap-3">
+          <img src={markUrl} alt="" className="size-10 shrink-0" draggable={false} />
+          {/* Below 1280 px the Main button needs the room, so the mark stands alone. */}
+          <div className="min-w-0 max-[1279px]:hidden">
+            <p className="truncate font-display text-xl leading-[1.1] font-medium text-on-canvas">
+              Hark
+            </p>
+            <p ref={bindDate} className="truncate text-sm font-semibold text-on-canvas-muted" />
+          </div>
         </div>
         <DeskButton />
       </div>
 
       <Island />
 
-      <div className="flex h-13 min-w-0 items-center justify-end gap-2">
+      <div className="flex min-w-0 items-center justify-end gap-2">
         {editing ? (
           <>
             <BlankButton />
@@ -164,13 +164,10 @@ const ON_CANVAS = "border-canvas-edge"
 /**
  * A button label that gives way to the icon when the window is too narrow for
  * the island and both sides. The labelled buttons need about 350 px, which
- * the island's 720 px slot leaves only from 1536 px up. Screen readers still
- * get the label. The button's leading-icon padding (`has-[>svg:first-child]`)
- * out-ranks plain `p-0`, so it is cleared by the same kind of selector, or the
- * icon sits off centre in the circle.
+ * the island's slot leaves from 1440 px up (it narrows to 640 px below 1536).
+ * Screen readers still get the label.
  */
-const NARROW_CIRCLE =
-  "max-[1535px]:size-10 max-[1535px]:p-0 max-[1535px]:has-[>svg:first-child]:pl-0"
+const NARROW_CIRCLE = "max-[1439px]:size-10 max-[1439px]:p-0"
 
 /**
  * Off, Blank keeps its dark fill and dims only its icon and label. ARIA_OFF's
@@ -179,7 +176,7 @@ const NARROW_CIRCLE =
 const BLANK_OFF = "aria-disabled:text-off aria-disabled:opacity-100"
 
 function Label({ children }: { children: string }) {
-  return <span className="max-[1535px]:sr-only">{children}</span>
+  return <span className="max-[1439px]:sr-only">{children}</span>
 }
 
 /**
@@ -214,7 +211,7 @@ function ScreensButton() {
   )
 }
 
-/** Blank every screen, or bring back what was on them (the B key does the same). */
+/** Blank every screen, or bring back what was on them (its key does the same). */
 function BlankButton() {
   const onAir = useBroadcastStore(isOnAir)
   const held = useBroadcastStore(isHeld)
@@ -296,10 +293,10 @@ function MoreMenu({
       <DropdownMenuTrigger asChild>
         <Button
           ref={trigger}
-          variant="secondary"
+          variant="ghost"
           size="icon"
           aria-label="More"
-          className={ON_CANVAS}
+          className="text-on-canvas hover:bg-on-canvas/10 aria-expanded:bg-on-canvas/10"
         >
           <EllipsisIcon />
         </Button>

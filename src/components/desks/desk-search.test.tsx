@@ -40,6 +40,7 @@ vi.mock("@/components/panels/transcript-panel", () => ({
 }))
 
 import { desks } from "@/desks/store"
+import { library } from "@/search/library"
 import { startSongs } from "@/engine/songs"
 import { island } from "@/engine/island"
 import { useScheduleStore } from "@/stores/schedule-store"
@@ -95,6 +96,7 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
+  library.reset()
   desks.reset()
   island.reset()
   useScheduleStore.setState({ cuedItem: null, cuedIndex: 0 })

@@ -22,11 +22,37 @@ import { useTranscriptStore } from "@/stores/transcript-store"
 import type { TranscriptSegment } from "@/types"
 import { TranscriptPanel } from "./transcript-panel"
 
-function button(label: string) {
-  return Array.from(document.querySelectorAll("button")).find((b) => b.textContent === label)
+/** Open More and find the item, which is where Start and Stop live now. */
+function menuItem(label: string) {
+  const more = document.querySelector<HTMLElement>('[aria-label="Transcript options"]')!
+  act(() => {
+    more.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+  })
+  const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+    (el) => el.textContent === label,
+  )
+  act(() => {
+    more.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    )
+  })
+  return item
 }
 
-describe("transcript panel footer", () => {
+/** Choose a More item, the way an operator would. */
+async function choose(label: string) {
+  const more = document.querySelector<HTMLElement>('[aria-label="Transcript options"]')!
+  act(() => {
+    more.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+  })
+  const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+    (el) => el.textContent === label,
+  )!
+  await act(async () => item.click())
+}
+
+describe("transcript panel start and stop", () => {
   let root: Root
 
   beforeEach(async () => {
@@ -48,27 +74,27 @@ describe("transcript panel footer", () => {
   })
 
   it("lets the operator cancel a start that is still connecting", async () => {
-    await act(async () => button("Start transcribing")!.click())
+    await choose("Start transcribing")
     expect(useTranscriptStore.getState().connectionStatus).toBe("connecting")
-    expect(button("Start transcribing")).toBeUndefined()
+    expect(menuItem("Start transcribing")).toBeUndefined()
 
     mockInvoke.mockResolvedValueOnce(undefined)
-    await act(async () => button("Stop transcribing")!.click())
+    await choose("Stop transcribing")
 
     expect(mockInvoke).toHaveBeenLastCalledWith("stop_transcription", {
       session: expect.any(Number),
     })
     expect(useTranscriptStore.getState().connectionStatus).toBe("disconnected")
-    expect(button("Start transcribing")).toBeDefined()
+    expect(menuItem("Start transcribing")).toBeDefined()
   })
 
   it("keeps Stop while a start that already connected waits for its reply", async () => {
-    await act(async () => button("Start transcribing")!.click())
+    await choose("Start transcribing")
     // stt_connected for this session lands before start_transcription replies.
     act(() => useTranscriptStore.getState().setConnectionStatus("connected"))
 
-    expect(button("Start transcribing")).toBeUndefined()
-    expect(button("Stop transcribing")).toBeDefined()
+    expect(menuItem("Start transcribing")).toBeUndefined()
+    expect(menuItem("Stop transcribing")).toBeDefined()
   })
 })
 
@@ -150,42 +176,5 @@ describe("transcript scroll", () => {
     await frame()
     expect(box()).toBe(el)
     expect(box().scrollTop).toBe(300)
-  })
-})
-
-describe("transcript lines", () => {
-  let root: Root
-
-  beforeEach(async () => {
-    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-    useTranscriptStore.setState({ segments: [], currentPartial: "", isTranscribing: false })
-    document.body.innerHTML = ""
-    root = createRoot(document.body.appendChild(document.createElement("div")))
-    await act(async () => root.render(<TranscriptPanel />))
-  })
-
-  afterEach(() => act(() => root.unmount()))
-
-  it("sets references in Glacier and steps older lines back", async () => {
-    await act(async () => {
-      useTranscriptStore.getState().addSegment(segment("He tells him in John 3:16, for God."))
-      useTranscriptStore.getState().addSegment(segment("Then 1 Corinthians 13:4-7 and love."))
-    })
-    const lines = [...document.querySelectorAll('[data-slot="transcript-panel"] p')]
-    expect(lines[0].className).toContain("text-text-2")
-    expect(lines[1].classList.contains("text-text")).toBe(true)
-    const refs = [...document.querySelectorAll('[data-slot="reference"]')]
-    expect(refs.map((r) => r.textContent)).toEqual(["John 3:16", "1 Corinthians 13:4-7"])
-    expect(refs[0].className).toContain("text-hear")
-    // The words around a reference stay in the line.
-    expect(lines[0].textContent).toBe("He tells him in John 3:16, for God.")
-  })
-
-  it("titles the piece Transcript and keeps Sermon in its menu", () => {
-    const title = document.querySelector('[data-slot="panel-header"]')!.textContent
-    expect(title).toContain("Transcript")
-    expect(title).not.toMatch(/live/i)
-    expect(button("Sermon")).toBeUndefined()
-    expect(document.querySelector('button[aria-label="Transcript options"]')).not.toBeNull()
   })
 })

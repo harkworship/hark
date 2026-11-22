@@ -99,8 +99,9 @@ function sayStillHidden() {
     action: {
       label: "Retry",
       run: () => void (isOpen("live") || toggle("live")),
-      // Screens: the On screen piece keeps its Show output control in a menu.
-      focus: ['[data-tour="screens"]'],
+      // On screen's More, which holds Show output, or Screens when no On
+      // screen piece is on the desk.
+      focus: ['[data-slot="program-panel"] [data-piece-more]', '[data-tour="screens"]'],
     },
   })
 }

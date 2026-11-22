@@ -20,6 +20,7 @@ export const ACTION_IDS = [
   "blank",
   "findSong",
   "openBible",
+  "openLibrary",
   "editDesk",
   "help",
 ] as const
@@ -36,8 +37,8 @@ export const ACTIONS: Record<ActionId, ActionInfo> = {
   showHeard: { label: "Show what Hark just heard", default: "Shift+Enter" },
   prevItem: { label: "Previous schedule item", default: "ArrowLeft" },
   nextItem: { label: "Next schedule item", default: "ArrowRight" },
-  prevSlide: { label: "Previous slide", default: "ArrowUp" },
-  nextSlide: { label: "Next slide", default: "ArrowDown" },
+  prevSlide: { label: "Previous slide in Preview", default: "ArrowUp" },
+  nextSlide: { label: "Next slide in Preview", default: "ArrowDown" },
   livePrev: { label: "Step the live item back", default: "PageUp" },
   liveNext: { label: "Step the live item on", default: "PageDown" },
   firstSlide: { label: "First slide on screen", default: "Home" },
@@ -45,6 +46,7 @@ export const ACTIONS: Record<ActionId, ActionInfo> = {
   blank: { label: "Blank screen", default: "KeyB" },
   findSong: { label: "Find a hymn or song", default: "Mod+KeyK" },
   openBible: { label: "Open the Bible", default: "Mod+KeyJ" },
+  openLibrary: { label: "Open the library of songs, media and slides", default: "Mod+KeyL" },
   editDesk: { label: "Edit the desk, or save the edit", default: "Alt+KeyE" },
   help: { label: "Show these shortcuts", default: "Shift+Slash" },
 }

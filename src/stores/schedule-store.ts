@@ -863,7 +863,7 @@ function cueItem(scheduled: ScheduleItem, index: number): void {
     )
 }
 
-/** Move the live program to a slide of the live item. The strip and ↑/↓ keys use this. */
+/** Move the live program to a slide of an item. Take, PageUp/PageDown, Home and End use this. */
 function liveGoto(scheduled: ScheduleItem, index: number): void {
   const item = currentItem(scheduled)
   const slides = slidesForItem(item, scriptureTheme(), songTheme())
@@ -998,6 +998,30 @@ function frameHasSlide(
   )
 }
 
+/**
+ * The item the slide strip shows and the slide its arrows step from: the item
+ * in Preview at the slide Preview holds, or the live item at its live slide
+ * while Preview is empty. Null when neither has an item.
+ */
+export function stripCursorOf(
+  s: Pick<ScheduleState, "cuedItem" | "cuedIndex" | "liveItem" | "liveSlideIndex">,
+  previewHolds: boolean,
+): { item: ScheduleItem; index: number; previewing: boolean } | null {
+  if (previewHolds && s.cuedItem) return { item: s.cuedItem, index: s.cuedIndex, previewing: true }
+  if (s.liveItem) return { item: s.liveItem, index: s.liveSlideIndex, previewing: false }
+  return null
+}
+
+/** The strip's cursor as the stores hold it now. */
+export function stripCursor() {
+  return stripCursorOf(useScheduleStore.getState(), hasPreview(useBroadcastStore.getState()))
+}
+
+/** Whether Preview holds anything, as a hook. */
+export function usePreviewHolds(): boolean {
+  return useBroadcastStore(hasPreview)
+}
+
 /** True while the live item's live slide is on the output. */
 export function useLiveOnAir(): boolean {
   const liveItem = useScheduleStore((s) => s.liveItem)
@@ -1037,13 +1061,49 @@ export const scheduleActions = {
     scheduleActions.commitLive()
   },
 
-  /** Click a slide in the strip to move the live program to it. */
+  /** Move the live program to a slide of the live item. */
   selectSlide: (index: number) => {
     const { liveItem } = useScheduleStore.getState()
     if (liveItem) liveGoto(liveItem, index)
   },
   nextSlide: () => scheduleActions.liveAdvance(1),
   prevSlide: () => scheduleActions.liveAdvance(-1),
+
+  /** Click a tile in the strip: put that slide of the strip's item in Preview. Nothing airs. */
+  previewSlide: (index: number) => {
+    const at = stripCursor()
+    if (at) cueItem(at.item, index)
+  },
+  /** Double-click or Enter on a tile in the strip: put it in Preview, then Take. */
+  showSlide: (index: number) => {
+    scheduleActions.previewSlide(index)
+    scheduleActions.commitLive()
+  },
+  /**
+   * Step Preview through the strip's item, from the slide Preview holds, or
+   * from the live slide while Preview is empty. Past the item's first or last
+   * slide it cues the schedule item before or after that has slides, as
+   * `liveAdvance` does for the live program. Nothing airs.
+   */
+  previewAdvance: (delta: number) => {
+    const at = stripCursor()
+    if (!at) return
+    const s = useScheduleStore.getState()
+    const slides = itemSlides(at.item)
+    const gap = at.previewing ? null : gapTarget(at.item, s.liveGap, slides, delta)
+    const target = gap ?? at.index + delta
+    if (target >= 0 && target < slides.length) {
+      cueItem(at.item, target)
+      return
+    }
+    const idx = s.items.findIndex((i) => i.id === at.item.id)
+    if (idx === -1) return
+    const dir = delta > 0 ? 1 : -1
+    const neighbor = neighborWithSlides(s.items, idx, dir)
+    if (!neighbor) return
+    s.setActiveItem(neighbor.item.id)
+    cueItem(neighbor.item, dir > 0 ? 0 : neighbor.slides.length - 1)
+  },
   firstSlide: () => {
     const { liveItem } = useScheduleStore.getState()
     if (liveItem) liveGoto(liveItem, 0)

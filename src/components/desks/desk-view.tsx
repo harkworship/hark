@@ -3,6 +3,7 @@ import { GripVerticalIcon, LayoutGridIcon, Trash2Icon } from "lucide-react"
 import { DetectionsPanel } from "@/components/panels/detections-panel"
 import { PreviewPanel } from "@/components/panels/preview-panel"
 import { ProgramPanel } from "@/components/panels/program-panel"
+import { CaptionsPiece } from "@/components/panels/captions-piece"
 import { SchedulePanel } from "@/components/panels/schedule-panel"
 import { SlideStrip } from "@/components/panels/slide-strip"
 import { SearchPiece } from "@/components/search/search-piece"
@@ -10,6 +11,7 @@ import { SummaryPiece } from "@/components/sermon/summary-piece"
 import { TimerPiece } from "@/components/sermon/timer-piece"
 import { TranscriptPanel } from "@/components/panels/transcript-panel"
 import { Button } from "@/components/ui/button"
+import { PIECE_SHELL } from "@/components/ui/piece"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
   ASK_BEFORE_REMOVING,
@@ -49,13 +51,24 @@ const CONTENT: Record<PieceId, ReactElement> = {
   heard: <DetectionsPanel />,
   summary: <SummaryPiece />,
   timer: <TimerPiece />,
+  captions: <CaptionsPiece />,
 }
 
-/** Same grid for the pieces and the edit layer over them, so both line up cell for cell. */
-const GRID = "grid grid-cols-12 grid-rows-12"
+/**
+ * The desk grid is 12 by 12, but the tracks are sized to the Figma Live screen.
+ * At 1440x900 the side columns are 294 wide and the middle 800, and the rows
+ * put the captions strip at 78 and the search strip at 122 tall.
+ *
+ * The side columns hold 294 from the design size up and shrink with the window
+ * below it. The middle takes the rest. Rows 0-1 and 6-7 stay strip height and
+ * the other rows share what is left, in the design's proportions.
+ */
+const SIDE = "min(91.3333px, calc((100% - 110px) * 0.0703647))"
+const GRID_COLUMNS = `repeat(3, ${SIDE}) repeat(6, minmax(0, 1fr)) repeat(3, ${SIDE})`
+const GRID_ROWS = "34px 34px repeat(4, minmax(0, 74fr)) 55.5px 55.5px repeat(4, minmax(0, 52.25fr))"
 /** The gap between cells, in px. The drag maths reads the same number. */
 const GAP = 10
-const GRID_STYLE = { gap: GAP }
+const GRID_STYLE = { gap: GAP, gridTemplateColumns: GRID_COLUMNS, gridTemplateRows: GRID_ROWS }
 
 function area(r: Rect) {
   return { gridColumn: `${r.x + 1} / span ${r.w}`, gridRow: `${r.y + 1} / span ${r.h}` }
@@ -76,20 +89,20 @@ export function DeskView() {
     <main
       aria-label="Desk"
       data-slot="desk"
-      className="relative min-h-0 overflow-auto px-4 pt-2 pb-4"
+      className="relative min-h-0 overflow-auto px-4 pt-2.5 pb-4"
     >
       {/* Below this the pieces stop shrinking and the desk scrolls instead.
-          520 px is the height the desk gets in the 1024x600 minimum window. */}
+          494 px is the height the desk gets in the 1024x600 minimum window. */}
       <div
         className={cn(
-          "relative h-full min-h-130 min-w-240 rounded-lg",
+          "relative h-full min-h-123.5 min-w-240 rounded-lg",
           editing && "outline-2 outline-offset-4 outline-action outline-dashed",
         )}
       >
         <div
           inert={editing}
           style={GRID_STYLE}
-          className={cn(GRID, "h-full", editing && "opacity-40")}
+          className={cn("grid h-full", editing && "opacity-40")}
         >
           {PIECES.map((id) => (
             <Piece key={id} id={id} rect={layout[id]} />
@@ -160,10 +173,7 @@ function PieceCrash({ id, retry }: { id: PieceId; retry: () => void }) {
     keepFocus(el, true)
   }
   return (
-    <div
-      role="alert"
-      className="flex min-h-0 flex-col items-start justify-center gap-3 rounded-card border border-card-edge bg-ink p-5"
-    >
+    <div role="alert" className={cn(PIECE_SHELL, "items-start justify-center")}>
       <p className="text-sm font-semibold text-warning">{PIECE_NAME[id]} stopped working.</p>
       <Button ref={home} variant="secondary" size="sm" onClick={retry}>
         Try again
@@ -221,11 +231,11 @@ function EditLayer({ layout }: { layout: Layout }) {
     e.preventDefault()
     const start = layout[id]!
     const box = grid.getBoundingClientRect()
-    const gap = GAP
-    const cellW = (box.width + gap) / COLS
-    const cellH = (box.height + gap) / ROWS
-    const sx = e.clientX
-    const sy = e.clientY
+    const style = getComputedStyle(grid)
+    const toCol = cellsAlong(style.gridTemplateColumns, box.width, COLS)
+    const toRow = cellsAlong(style.gridTemplateRows, box.height, ROWS)
+    const sx = toCol(e.clientX - box.left)
+    const sy = toRow(e.clientY - box.top)
     const el = e.currentTarget as HTMLElement
     el.setPointerCapture(e.pointerId)
     let last = start
@@ -233,8 +243,8 @@ function EditLayer({ layout }: { layout: Layout }) {
     const move = (ev: PointerEvent) => {
       const to = shift(
         start,
-        Math.round((ev.clientX - sx) / cellW),
-        Math.round((ev.clientY - sy) / cellH),
+        Math.round(toCol(ev.clientX - box.left) - sx),
+        Math.round(toRow(ev.clientY - box.top) - sy),
         edges,
       )
       if (sameRect(to, last)) return
@@ -295,7 +305,7 @@ function EditLayer({ layout }: { layout: Layout }) {
       ref={dropDragOnLeave}
       data-edit-layer
       style={GRID_STYLE}
-      className={cn(GRID, "absolute inset-0")}
+      className={"absolute inset-0 grid"}
     >
       {piecesOn(layout).map((id) => (
         <PieceHandles
@@ -316,6 +326,29 @@ function EditLayer({ layout }: { layout: Layout }) {
       </p>
     </div>
   )
+}
+
+/**
+ * Turns a distance into the grid into cells, counting each track with the gap
+ * after it, so a drag snaps to the lines the pieces sit on even where the
+ * tracks differ in size. Where the browser gives no track sizes (jsdom), every
+ * cell is the same size.
+ */
+function cellsAlong(tracks: string, size: number, count: number): (px: number) => number {
+  const sizes = tracks.split(" ").map(parseFloat)
+  if (sizes.length !== count || sizes.some((n) => !Number.isFinite(n))) {
+    const cell = (size + GAP) / count
+    return (px) => px / cell
+  }
+  return (px) => {
+    let at = 0
+    for (let i = 0; i < count; i++) {
+      const span = sizes[i]! + GAP
+      if (px < at + span || i === count - 1) return i + (px - at) / span
+      at += span
+    }
+    return count
+  }
 }
 
 const ARROWS: Record<string, [number, number] | undefined> = {

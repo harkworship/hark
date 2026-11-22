@@ -180,17 +180,28 @@ describe("empty service states", () => {
 describe("narrow panel headers", () => {
   // Below a set header width the words collapse to sr-only spans. The buttons
   // must keep their names for screen readers and a tooltip for the mouse.
-  it("On screen keeps the name of Clear slide when the label leaves", async () => {
+  it("On screen keeps the name of Clear slide", async () => {
     await show(<ProgramPanel />)
     const b = button("Clear slide")!
     expect(b.title).toBe("Clear slide")
-    expect(b.querySelector("span")!.className).toContain("@max-[22rem]/program-footer:sr-only")
+    expect(b.querySelector("span")!.className).toContain("@max-[19rem]/controls:sr-only")
   })
 
-  it("Transcript keeps Sermon reachable from its menu", async () => {
+  it("Transcript has only its title and More, with Sermon mode in More", async () => {
     await show(<TranscriptPanel />)
-    const menu = host.querySelector<HTMLElement>('button[aria-label="Transcript options"]')!
-    expect(menu.title).toBe("Transcript options")
+    const header = host.querySelector('[data-slot="panel-header"]')!
+    expect(Array.from(header.querySelectorAll("button")).map((b) => b.ariaLabel)).toEqual([
+      "Transcript options",
+    ])
+    act(() => {
+      header
+        .querySelector("button")!
+        .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    })
+    const items = Array.from(document.querySelectorAll('[role="menuitem"]')).map(
+      (el) => el.textContent,
+    )
+    expect(items).toEqual(["Start transcribing", "Turn sermon mode on"])
   })
 })
 

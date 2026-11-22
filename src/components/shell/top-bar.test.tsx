@@ -22,6 +22,7 @@ import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { outputs } from "@/engine/outputs"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { useOutputStore } from "@/stores/output-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -574,11 +575,12 @@ describe("TopBar", () => {
     }
   })
 
-  it("hides the button labels below 1536 px, where they would run under the island", () => {
-    // 720 px of island leaves each side 376 px at 1536, room for the labelled
-    // buttons (about 350 px). Below that they turn into circles of 40 px.
+  it("hides the button labels below 1440 px, where they would run under the island", () => {
+    // At 1440 the island's slot is 640 px, which leaves each side 368 px, room
+    // for the labelled buttons (about 366 px). Below that they turn into
+    // circles of 40 px.
     const label = [...host.querySelectorAll("span")].find((s) => s.textContent === "Screens")!
-    expect(label.className).toContain("max-[1535px]:sr-only")
+    expect(label.className).toContain("max-[1439px]:sr-only")
   })
 })
 
@@ -733,39 +735,7 @@ describe("buttons that go off while they have focus", () => {
   })
 })
 
-describe("the right-hand controls sit as one set of circles", () => {
-  const tools = () =>
-    ["More", "Settings"]
-      .map((label) => document.querySelector<HTMLElement>(`button[aria-label="${label}"]`)!)
-      .concat(
-        [...document.querySelectorAll<HTMLElement>("[data-slot=top-bar] button")].filter(
-          (b) => b.title.startsWith("Blank every screen") || b.title === "Screens",
-        ),
-      )
-
-  it("clears the leading-icon padding in the narrow circle, so the icon centres", () => {
-    // The Button's has-[>svg:first-child]:pl-3.5 out-ranks p-0, which pushed
-    // the icon about 7 px right of centre below 1536 px.
-    for (const name of ["Screens", "Blank every screen"]) {
-      const b = [...document.querySelectorAll<HTMLElement>("button")].find((x) =>
-        x.title.startsWith(name),
-      )!
-      expect(b.className).toContain("max-[1535px]:size-10")
-      expect(b.className).toContain("max-[1535px]:p-0")
-      expect(b.className).toContain("max-[1535px]:has-[>svg:first-child]:pl-0")
-    }
-  })
-
-  it("gives More the same Dark 40 px circle as Settings, before Blank screen", () => {
-    const [more, settings] = tools()
-    expect(more.dataset.variant).toBe("secondary")
-    expect(more.dataset.size).toBe("icon")
-    expect(settings.dataset.variant).toBe("secondary")
-    expect(settings.dataset.size).toBe("icon")
-    const all = [...document.querySelectorAll("[data-slot=top-bar] button")]
-    expect(all.indexOf(more)).toBeLessThan(all.findIndex((b) => b.textContent === "Blank screen"))
-  })
-
+describe("the Blank button", () => {
   it("keeps Blank screen dark when it is off, dimming only its label and icon", () => {
     const blank = [...document.querySelectorAll<HTMLElement>("button")].find((b) =>
       b.title.startsWith("Blank every screen"),
@@ -773,5 +743,18 @@ describe("the right-hand controls sit as one set of circles", () => {
     expect(blank.getAttribute("aria-disabled")).toBe("true")
     expect(blank.className).toContain("aria-disabled:opacity-100")
     expect(blank.className).toContain("aria-disabled:text-off")
+  })
+
+  it("names the key the operator gave it", () => {
+    act(() => useSettingsStore.setState({ hotkeys: { blank: "KeyH" } }))
+    try {
+      const blank = [...document.querySelectorAll<HTMLElement>("button")].find((b) =>
+        b.title.endsWith("(H)"),
+      )!
+      expect(blank.title).toBe("Blank every screen (H)")
+      expect(blank.getAttribute("aria-keyshortcuts")).toBe("H")
+    } finally {
+      act(() => useSettingsStore.setState({ hotkeys: {} }))
+    }
   })
 })

@@ -19,7 +19,7 @@ import { transitionDurationSeconds } from "@/lib/transition"
 import { MEDIA_ENDED, MEDIA_STARTED, type MediaEnded, type MediaStarted } from "@/lib/screens"
 import { setProgress } from "./program-progress"
 import { all, on } from "./tauri"
-import { objectFitOf } from "@/types/media"
+import { mediaStyle } from "@/lib/media-frame"
 import type { MediaItem } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
 
@@ -270,7 +270,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   }
   if (next.paused || next.loop) endEnding()
   v.loop = nativeLoop(next)
-  v.style.objectFit = objectFitOf(next.fit)
+  Object.assign(v.style, mediaStyle(next))
   sync(v, next)
   // Loop is on while this copy sits at its end. The output's player wraps
   // from its end too, so wrap this copy and the monitor follows the room.

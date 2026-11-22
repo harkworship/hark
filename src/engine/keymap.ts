@@ -5,6 +5,7 @@ import { useUiStore } from "@/stores/ui-store"
 import { cancelDrag } from "@/desks/drag"
 import { changeEdit, dropFocusOffDesk } from "@/desks/focus"
 import { activeDesk, desks } from "@/desks/store"
+import { library } from "@/search/library"
 import { search } from "@/search/store"
 import { actionFor } from "@/lib/hotkeys-live"
 import type { ActionId } from "@/lib/hotkeys"
@@ -15,8 +16,9 @@ import { island } from "./island"
  * but Take and the desk digits can be changed in Settings > Shortcuts, and
  * the keymap reads the live keys, so every rule below follows the new key.
  *
- *   ↑ / ↓          step the live item (same as PageUp / PageDown)
+ *   ↑ / ↓          previous / next slide of the Slides strip, into Preview
  *   ← / →          previous / next schedule item, into Preview
+ *   PageUp / PageDown  previous / next slide on screen
  *   Home / End     first / last slide of the live item
  *   Space, Enter   Take: Preview goes to Program (fixed)
  *   Shift+Enter    show the verse or song on the island's heard card
@@ -28,6 +30,7 @@ import { island } from "./island"
  *   ?              shortcut sheet
  *   ⌘K / Ctrl+K    find a hymn or song, from anywhere
  *   ⌘J / Ctrl+J    open the Bible, from anywhere
+ *   ⌘L / Ctrl+L    open the Library of songs, media and slides, from anywhere
  *
  * Fields, menus, lists, tabs, sliders, dialogs, the editor and the theme
  * designer keep their own keys, except that ⌥1 to ⌥9 still go to a desk from
@@ -273,12 +276,26 @@ function onKeyDown(e: KeyboardEvent): void {
   const action = actionFor(e)
   // The finder and the Bible open from a text field too, when their key has
   // ⌘ or Ctrl in it. An open dialog keeps its own keys.
-  if ((action === "findSong" || action === "openBible") && (e.metaKey || e.ctrlKey)) {
+  if (
+    (action === "findSong" || action === "openBible" || action === "openLibrary") &&
+    (e.metaKey || e.ctrlKey)
+  ) {
     if (el?.closest('[role="dialog"],[role="alertdialog"]')) return
     if (usePresentationStore.getState().isEditorOpen) return
     if (useBroadcastStore.getState().isDesignerOpen) return
     e.preventDefault()
-    openFinderKey(action)
+    if (action === "openLibrary") {
+      if (!e.repeat) library.open()
+    } else openFinderKey(action)
+    return
+  }
+  // ⌘L opens the Library the same way, wherever the Search piece is.
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.code === "KeyL") {
+    if (el?.closest('[role="dialog"],[role="alertdialog"]')) return
+    if (usePresentationStore.getState().isEditorOpen) return
+    if (useBroadcastStore.getState().isDesignerOpen) return
+    e.preventDefault()
+    if (!e.repeat) library.open()
     return
   }
   if (usePresentationStore.getState().isEditorOpen) return
@@ -369,8 +386,8 @@ function openFinderKey(action: "findSong" | "openBible"): void {
  */
 function runPageAction(action: ActionId, e: KeyboardEvent): void {
   const steps: Partial<Record<ActionId, () => void>> = {
-    nextSlide: scheduleActions.nextSlide,
-    prevSlide: scheduleActions.prevSlide,
+    nextSlide: () => scheduleActions.previewAdvance(1),
+    prevSlide: () => scheduleActions.previewAdvance(-1),
     nextItem: scheduleActions.nextItem,
     prevItem: scheduleActions.prevItem,
     firstSlide: scheduleActions.firstSlide,
@@ -387,6 +404,9 @@ function runPageAction(action: ActionId, e: KeyboardEvent): void {
   if (action === "findSong" || action === "openBible") {
     e.preventDefault()
     openFinderKey(action)
+  } else if (action === "openLibrary") {
+    e.preventDefault()
+    if (!e.repeat) library.open()
   } else if (action === "showHeard") {
     e.preventDefault()
     if (!e.repeat) island.showHeard()

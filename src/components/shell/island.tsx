@@ -32,9 +32,10 @@ import { Notices } from "./notices"
 
 /**
  * The widest the status row gets. The top bar keeps a slot this wide, so its
- * sides never run under the island.
+ * sides never run under the island. From 1440 to 1535 px it gives up 80 px, so
+ * the labelled buttons on the right (about 366 px) still fit beside it.
  */
-const ROW_WIDTH = "w-[min(720px,calc(100vw-480px))]"
+const ROW_WIDTH = "w-[min(720px,calc(100vw-480px))] min-[1440px]:max-[1535px]:w-160"
 
 /**
  * The island: one dark pill at the top of the window that says what Hark hears
@@ -102,7 +103,8 @@ function IslandBody() {
       aria-label="Status"
       data-slot="island"
       className={cn(
-        "fixed top-1.5 left-1/2 z-40 flex h-13 -translate-x-1/2 justify-center text-text",
+        // Centred in the 72 px top bar, which starts 8 px down.
+        "fixed top-4.5 left-1/2 z-40 flex h-13 -translate-x-1/2 justify-center text-text",
         ROW_WIDTH,
       )}
     >
@@ -429,8 +431,8 @@ function AirPill() {
     return (
       <span
         role="group"
-        aria-label="Still on room screen. Hark reloaded, and the room screen kept what was showing. Press Black in Program to clear it, or take something from Preview."
-        title="Hark reloaded, and the room screen kept what was showing. Press Black in Program to clear it, or take something from Preview."
+        aria-label="Still on room screen. Hark reloaded, and the room screen kept what was showing. Press Clear slide in On screen to clear it, or take something from Preview."
+        title="Hark reloaded, and the room screen kept what was showing. Press Clear slide in On screen to clear it, or take something from Preview."
         className="flex h-9 items-center gap-2 rounded-full border-2 border-warning px-3.5 text-sm font-semibold whitespace-nowrap"
       >
         <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
@@ -452,7 +454,7 @@ function AirPill() {
         <span aria-hidden className="size-2 shrink-0 rounded-full bg-text-3" />
         <span className="text-text-3">Screens blank</span>
         {what && (
-          <span className="flex min-w-0 max-[1279px]:sr-only">
+          <span className="flex min-w-0">
             <span className="max-w-40 truncate" title={what}>
               {what}
             </span>
@@ -466,10 +468,8 @@ function AirPill() {
     <span className="flex h-9 min-w-0 items-center gap-2 rounded-full bg-live px-3.5 text-sm font-semibold whitespace-nowrap text-on-live">
       <span aria-hidden className="size-2 shrink-0 rounded-full bg-on-live" />
       On air
-      {/* Below 1280 px the island is too narrow for the name and the hearing
-          side, which would run under the pill. On screen shows the name. */}
       {what && (
-        <span className="max-w-48 truncate font-medium max-[1279px]:sr-only" title={what}>
+        <span className="max-w-48 truncate font-medium" title={what}>
           {what}
         </span>
       )}

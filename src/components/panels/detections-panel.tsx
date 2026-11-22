@@ -1,203 +1,210 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
-import { create } from "zustand"
-import { PanelHeader, PieceMenu, PIECE_CARD } from "@/components/ui/panel-header"
-import { ConfidenceDot } from "@/components/ui/confidence-dot"
+import { PanelHeader } from "@/components/ui/panel-header"
+import { PIECE_SHELL } from "@/components/ui/piece"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
-import { ArrowUpRightIcon, BookOpenIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import { StudioContextMenu, type MenuSpec } from "@/components/studio/shell"
+import { ArrowUpRightIcon, BookOpenIcon, ListPlusIcon, Trash2Icon, XIcon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { useDetection, detectionActions } from "@/hooks/use-detection"
 import { bibleActions } from "@/hooks/use-bible"
 import {
-  useScheduleStore,
-  useBibleStore,
   useBroadcastStore,
+  useBibleStore,
   useDetectionStore,
+  useScheduleStore,
   useSongDetectionStore,
   scheduleActions,
-  programShows,
 } from "@/stores"
-import type { DetectionResult, Song, SongDetectionResult, Verse } from "@/types"
+import { keyOf as songKey } from "@/stores/song-detection-store"
+import { cn } from "@/lib/utils"
+import type { DetectionResult, Song, SongDetectionResult, Verse, VerseRenderData } from "@/types"
 
-/**
- * When each detection arrived. The detection stores keep no time, and a row
- * needs "Just now" or the clock time it was heard. Rows are the same objects
- * from one list to the next, so identity is the key. This runs from the
- * module, not the panel, so a desk without this piece still stamps them.
- */
-const heardAt = new WeakMap<object, number>()
-function stamp(list: readonly object[]) {
-  const now = Date.now()
-  for (const d of list) if (!heardAt.has(d)) heardAt.set(d, now)
+const SOURCE_LABEL: Record<string, string> = {
+  direct: "Said outright",
+  quote: "Quoted",
+  vector: "Close in meaning",
+  "hymn-number": "Hymn number said",
+  title: "Title said",
 }
-stamp(useDetectionStore.getState().detections)
-stamp(useSongDetectionStore.getState().songDetections)
-useDetectionStore.subscribe((s) => stamp(s.detections))
-useSongDetectionStore.subscribe((s) => stamp(s.songDetections))
 
-/** The rows that have been on air this session, by their key. A shown row stays "Shown". */
-const useShown = create<{ keys: ReadonlySet<string> }>(() => ({ keys: new Set() }))
-function markShown(key: string) {
-  useShown.setState((s) => ({ keys: new Set(s.keys).add(key) }))
+/** How Hark found it and how sure it is, for the tooltip and the row menu. */
+function howHeard(source: string, confidence: number): string {
+  return `${SOURCE_LABEL[source] ?? source} · ${Math.round(confidence * 100)}% sure`
 }
-const verseKey = (d: DetectionResult) => `v:${d.verse_ref}`
-const songKey = (d: SongDetectionResult) => `s:${d.hymnalSlug}:${d.songId}`
 
-/** "Just now" for the first minute, then the clock time. */
-function whenLabel(at: number, now: number): { text: string; fresh: boolean } {
-  if (now - at < 60_000) return { text: "Just now", fresh: true }
-  return {
-    text: new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
-    fresh: false,
+/** A verse reference with its translation cut off: "John 3:16 (KJV)" is "John 3:16". */
+function bareRef(reference: string): string {
+  return reference.replace(/\s*\([^()]*\)$/, "")
+}
+
+/** The listed verse or song that Program shows, as `v:<verse_ref>` or `s:<title>|<number>`. */
+function programKey(program: VerseRenderData | null): string | null {
+  if (!program) return null
+  if (program.song) return `s:${program.song.title}|${program.song.number ?? ""}`
+  return `v:${bareRef(program.reference)}`
+}
+
+function songMatches(d: SongDetectionResult, key: string | null): boolean {
+  if (!key?.startsWith("s:")) return false
+  const [title, number] = key.slice(2).split("|")
+  return title === d.title && (number === "" || d.number == null || number === String(d.number))
+}
+
+// A verse or song from the list can go on air from anywhere: Show here, the
+// schedule, search. Mark it shown whenever Program lands on it, even while
+// this piece is off the desk.
+useBroadcastStore.subscribe((s, prev) => {
+  if (s.program === prev.program) return
+  const key = programKey(s.program)
+  if (!key) return
+  if (key.startsWith("v:")) {
+    const ref = key.slice(2)
+    const verses = useDetectionStore.getState()
+    if (verses.detections.some((d) => d.verse_ref === ref)) verses.markShown(ref)
+    return
   }
-}
-
-/** A clock that ticks every 20 s, so "Just now" gives way to the time. */
-function useNow(): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 20_000)
-    return () => clearInterval(t)
-  }, [])
-  return now
-}
-
-/** The scripture or hymn Program is showing right now, or null. */
-function useOnAir() {
-  const liveItem = useScheduleStore((s) => s.liveItem)
-  const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
-  const gapSlideId = useScheduleStore((s) => (s.liveGap ? s.liveSlideId : null))
-  const shows = useBroadcastStore((s) => programShows(s, liveItem, liveSlideIndex, gapSlideId))
-  return shows ? liveItem : null
-}
-
-// Whatever goes on air counts as shown, whether it came from this list or not.
-useScheduleStore.subscribe((s, prev) => {
-  const item = s.liveItem
-  if (!item || item === prev.liveItem) return
-  if (item.kind === "scripture") markShown(`v:${item.reference}`)
-  if (item.kind === "song") markShown(`s:${item.hymnalSlug ?? "sda"}:${item.songId}`)
+  const songs = useSongDetectionStore.getState()
+  for (const d of songs.songDetections) if (songMatches(d, key)) songs.markShown(songKey(d))
 })
 
-/**
- * The row's right side: a Dark Show pill, the red On air tag, or a borderless
- * "Shown" label that shows the row again.
- */
-function Status({
-  onAir,
-  shown,
-  onShow,
-  name,
-}: {
-  onAir: boolean
-  shown: boolean
-  onShow: () => void
-  name: string
-}) {
-  if (onAir) return <Badge variant="live">On air</Badge>
-  // Shown reads as a status in the Figma, but the row can still go on air again.
-  if (shown)
-    return (
-      <Button
-        variant="ghost"
-        size="sm"
-        className="text-text-2"
-        onClick={onShow}
-        title={`Show ${name} again`}
-      >
-        Shown
-      </Button>
-    )
-  return (
-    <Button variant="secondary" size="sm" onClick={onShow} aria-label={`Show ${name}`}>
-      <ArrowUpRightIcon />
-      Show
-    </Button>
-  )
+/** Time heard as "10:42", without AM or PM (Figma "Heard row"). */
+function clock(at: number): string {
+  return new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" })
+    .formatToParts(at)
+    .filter((p) => p.type !== "dayPeriod")
+    .map((p) => p.value)
+    .join("")
+    .trim()
 }
 
+/** The newest row says "Just now" for this long after it was heard. */
+const JUST_NOW_MS = 60_000
+
+/** True while `at` is within {@link JUST_NOW_MS}, and flips once it is not. */
+function useJustNow(at: number | undefined): boolean {
+  // The `at` that has run out. A newer `at` is fresh again without a reset.
+  const [staleAt, setStaleAt] = useState<number | undefined>(() =>
+    at !== undefined && Date.now() - at >= JUST_NOW_MS ? at : undefined,
+  )
+  useEffect(() => {
+    if (at === undefined) return
+    const t = setTimeout(() => setStaleAt(at), at + JUST_NOW_MS - Date.now())
+    return () => clearTimeout(t)
+  }, [at])
+  return at !== undefined && staleAt !== at
+}
+
+type RowState = "show" | "on-air" | "shown"
+
 /**
- * The inset card all heard rows share: the reference, its status, the words,
- * then when it was heard.
+ * A heard verse or song (Figma "Heard row"): the reference with Show, an On
+ * air tag or a Shown tag, then the verse and when it was heard. Right click,
+ * Shift F10 or the menu key open its menu, with Add to schedule and how Hark
+ * heard it. Double click shows it, as before.
  */
 function HeardRow({
-  title,
-  status,
-  body,
+  reference,
+  text,
   meta,
-  fresh,
-  confidence,
-  onDoubleClick,
+  heardAt,
+  newest,
+  state,
+  how,
+  onShow,
   onSchedule,
+  onRemove,
 }: {
-  title: string
-  status: React.ReactNode
-  body?: string
+  reference: string
+  text: string
+  /** The translation or hymnal after the time. */
   meta: string
-  fresh: boolean
-  confidence: number
-  onDoubleClick: () => void
+  heardAt: number | undefined
+  newest: boolean
+  state: RowState
+  how: string
+  onShow: () => void
   onSchedule: () => void
+  onRemove: () => void
 }) {
+  const justNow = useJustNow(newest ? heardAt : undefined)
+  const when = justNow ? "Just now" : heardAt !== undefined ? clock(heardAt) : null
+  const spec: MenuSpec = [
+    { label: "Show", icon: ArrowUpRightIcon, onSelect: onShow },
+    { label: "Add to schedule", icon: ListPlusIcon, onSelect: onSchedule },
+    "separator",
+    { label: how, disabled: true },
+    { label: "Remove from heard today", icon: XIcon, onSelect: onRemove },
+  ]
+
   return (
-    <div
-      data-slot="heard-row"
-      className="flex flex-col gap-1 rounded-chip bg-inset p-3"
-      onDoubleClick={onDoubleClick}
-    >
-      <div className="flex min-h-8 items-center justify-between gap-2">
-        <span className="min-w-0 truncate font-display text-xl leading-[1.1] font-medium text-text">
-          {title}
-        </span>
-        {status}
-      </div>
-      {body && <p className="line-clamp-3 text-base leading-[1.45] text-text-2">{body}</p>}
-      <div className="flex items-center justify-between gap-2">
-        <span
-          className={`flex min-w-0 items-center gap-1.5 truncate text-compact ${
-            fresh ? "text-hear" : "text-text-2"
-          }`}
+    <StudioContextMenu spec={spec} title={reference}>
+      <div
+        data-slot="heard-row"
+        data-heard={state}
+        role="group"
+        aria-label={reference}
+        aria-description={`${how}. Shift F10 opens its menu.`}
+        tabIndex={0}
+        className="flex shrink-0 flex-col gap-1.5 rounded-md bg-inset p-3 outline-none focus-visible:shadow-focus"
+        onDoubleClick={onShow}
+      >
+        <div className="flex h-10 items-center gap-2">
+          <span
+            className="min-w-0 flex-1 truncate font-display text-xl leading-[1.1] font-medium text-text"
+            title={`${reference} · ${how}`}
+          >
+            {reference}
+          </span>
+          {state === "on-air" ? (
+            <Badge variant="live">On air</Badge>
+          ) : state === "shown" ? (
+            <Badge variant="outline">Shown</Badge>
+          ) : (
+            <Button variant="secondary" onClick={onShow} aria-label={`Show ${reference}`}>
+              <ArrowUpRightIcon />
+              Show
+            </Button>
+          )}
+        </div>
+        {text && (
+          <p className="line-clamp-3 text-base leading-[1.45] tracking-[-0.005em] text-text-2">
+            {text}
+          </p>
+        )}
+        <p
+          data-part="meta"
+          className={cn(
+            "text-sm leading-[1.4] tracking-[-0.005em]",
+            justNow || (newest && when === null) ? "text-hear" : "text-text-2",
+          )}
         >
-          <ConfidenceDot
-            confidence={confidence}
-            size="sm"
-            title={`Confidence ${Math.round(confidence * 100)}%`}
-          />
-          {meta}
-        </span>
-        <Button
-          variant="secondary"
-          size="icon-xs"
-          aria-label={`Add ${title} to the schedule`}
-          title="Add to schedule"
-          onClick={onSchedule}
-        >
-          <PlusIcon />
-        </Button>
+          {[when, meta].filter(Boolean).join(" · ")}
+        </p>
       </div>
-    </div>
+    </StudioContextMenu>
   )
 }
 
-function DetectionCard({
-  detection,
-  now,
-  live,
-}: {
-  detection: DetectionResult
-  now: number
-  live: ReturnType<typeof useOnAir>
-}) {
-  const shown = useShown((s) => s.keys.has(verseKey(detection)))
-  const translation = useBibleStore(
-    (s) => s.translations.find((t) => t.id === detection.translation_id)?.abbreviation,
-  )
-  // Present cues the detected verse and takes it live in one step. A detection's
+function useTranslationAbbr(translationId: number): string {
+  return useBibleStore((s) => {
+    const id = translationId || s.activeTranslationId
+    return s.translations.find((t) => t.id === id)?.abbreviation ?? ""
+  })
+}
+
+function DetectionRow({ detection, newest }: { detection: DetectionResult; newest: boolean }) {
+  const heardAt = useDetectionStore((s) => s.heardAt[detection.verse_ref])
+  const shown = useDetectionStore((s) => s.shownAt[detection.verse_ref] !== undefined)
+  const onAir = useBroadcastStore((s) => programKey(s.program) === `v:${detection.verse_ref}`)
+  const translation = useTranslationAbbr(detection.translation_id)
+
+  // Show cues the detected verse and takes it live in one step. A detection's
   // `verse_text` can be empty or partial, often on direct hits, so fetch the full
   // verse first. Otherwise the output shows a verse number with no words.
-  const handlePresent = async () => {
+  const handleShow = async () => {
     const translationId = useBibleStore.getState().activeTranslationId
     let verse: Verse = {
       id: 0,
@@ -221,12 +228,11 @@ function DetectionCard({
       /* fall back to the detection's own text */
     }
 
-    markShown(verseKey(detection))
     bibleActions.selectVerse(verse)
     scheduleActions.commitLive()
   }
 
-  const schedule = () =>
+  const handleSchedule = () => {
     useScheduleStore.getState().addScripture(
       [
         {
@@ -246,45 +252,36 @@ function DetectionCard({
         confidence: detection.confidence,
       },
     )
-
-  const when = whenLabel(heardAt.get(detection) ?? now, now)
-  // A plain verse needs no label. A quote or a guess from the meaning does.
-  const kind =
-    detection.source === "quote" ? "Quote" : detection.source === "vector" ? "Match" : null
-  const meta = [when.text, translation, kind].filter(Boolean).join(" · ")
-  const onAir = !!live && live.kind === "scripture" && live.reference === detection.verse_ref
+  }
 
   return (
     <HeardRow
-      title={detection.verse_ref}
-      status={
-        <Status
-          onAir={onAir}
-          shown={shown}
-          name={detection.verse_ref}
-          onShow={() => void handlePresent()}
-        />
-      }
-      body={detection.verse_text || undefined}
-      meta={meta}
-      fresh={when.fresh}
-      confidence={detection.confidence}
-      onDoubleClick={() => void handlePresent()}
-      onSchedule={schedule}
+      reference={detection.verse_ref}
+      text={detection.verse_text}
+      meta={translation}
+      heardAt={heardAt}
+      newest={newest}
+      state={onAir ? "on-air" : shown ? "shown" : "show"}
+      how={howHeard(detection.source, detection.confidence)}
+      onShow={() => void handleShow()}
+      onSchedule={handleSchedule}
+      onRemove={() => detectionActions.removeDetection(detection.verse_ref)}
     />
   )
 }
 
-function SongDetectionCard({
+function SongDetectionRow({
   detection,
-  now,
-  live,
+  newest,
 }: {
   detection: SongDetectionResult
-  now: number
-  live: ReturnType<typeof useOnAir>
+  newest: boolean
 }) {
-  const shown = useShown((s) => s.keys.has(songKey(detection)))
+  const key = songKey(detection)
+  const heardAt = useSongDetectionStore((s) => s.heardAt[key])
+  const shown = useSongDetectionStore((s) => s.shownAt[key] !== undefined)
+  const onAir = useBroadcastStore((s) => songMatches(detection, programKey(s.program)))
+
   // Detections only carry metadata, so fetch the full song with its stanzas
   // before staging or queuing it.
   const resolveSong = async (): Promise<Song | null> => {
@@ -298,11 +295,10 @@ function SongDetectionCard({
     }
   }
 
-  // Present cues the song's first stanza and takes it live in one step.
-  const handlePresent = async () => {
+  // Show cues the song's first stanza and takes it live in one step.
+  const handleShow = async () => {
     const song = await resolveSong()
     if (!song) return
-    markShown(songKey(detection))
     scheduleActions.cueSong(song, 0)
     scheduleActions.commitLive()
   }
@@ -316,81 +312,154 @@ function SongDetectionCard({
     })
   }
 
-  // "Hymn 250", with the title under it where the verse words would go.
-  const title = detection.number != null ? `Hymn ${detection.number}` : detection.title
-  const when = whenLabel(heardAt.get(detection) ?? now, now)
-  const onAir =
-    !!live &&
-    live.kind === "song" &&
-    live.songId === detection.songId &&
-    (live.hymnalSlug ?? "sda") === detection.hymnalSlug
-
   return (
     <HeardRow
-      title={title}
-      status={
-        <Status onAir={onAir} shown={shown} name={title} onShow={() => void handlePresent()} />
+      reference={
+        detection.number != null ? `#${detection.number} · ${detection.title}` : detection.title
       }
-      body={detection.number != null ? detection.title : undefined}
-      meta={`${when.text} · ${detection.collection}`}
-      fresh={when.fresh}
-      confidence={detection.confidence}
-      onDoubleClick={() => void handlePresent()}
+      text=""
+      meta={detection.collection}
+      heardAt={heardAt}
+      newest={newest}
+      state={onAir ? "on-air" : shown ? "shown" : "show"}
+      how={howHeard(detection.source, detection.confidence)}
+      onShow={() => void handleShow()}
       onSchedule={() => void handleSchedule()}
+      onRemove={() => useSongDetectionStore.getState().removeSongDetection(key)}
     />
   )
 }
 
-export function DetectionsPanel() {
+type Entry =
+  | { kind: "verse"; key: string; at: number; detection: DetectionResult }
+  | { kind: "song"; key: string; at: number; detection: SongDetectionResult }
+
+/** Verses and songs together, newest heard first. Each list is already newest first. */
+function useEntries(): Entry[] {
   const { detections } = useDetection()
-  const songDetections = useSongDetectionStore((s) => s.songDetections)
-  const now = useNow()
-  const live = useOnAir()
-  const empty = detections.length === 0 && songDetections.length === 0
+  const verseAt = useDetectionStore((s) => s.heardAt)
+  const songs = useSongDetectionStore((s) => s.songDetections)
+  const songAt = useSongDetectionStore((s) => s.heardAt)
+  const entries: Entry[] = [
+    ...songs.map((d) => {
+      const key = songKey(d)
+      return { kind: "song" as const, key: `s:${key}`, at: songAt[key] ?? 0, detection: d }
+    }),
+    ...detections.map((d) => ({
+      kind: "verse" as const,
+      key: `v:${d.verse_ref}`,
+      at: verseAt[d.verse_ref] ?? 0,
+      detection: d,
+    })),
+  ]
+  // Stable, so rows heard together keep their order.
+  return entries.sort((a, b) => b.at - a.at)
+}
+
+/**
+ * How many rows sit below the visible part of the list, kept up to date as
+ * the list scrolls, resizes or changes.
+ */
+function useRowsBelow() {
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const [below, setBelow] = useState(0)
+
+  const measure = useCallback(() => {
+    const list = listRef.current
+    if (!list) return
+    const bottom = list.getBoundingClientRect().bottom
+    let n = 0
+    for (const row of list.querySelectorAll<HTMLElement>('[data-slot="heard-row"]')) {
+      if (row.getBoundingClientRect().bottom > bottom + 1) n++
+    }
+    setBelow(n)
+  }, [])
+
+  useEffect(() => {
+    const list = listRef.current
+    if (!list) return
+    const frame = requestAnimationFrame(measure)
+    list.addEventListener("scroll", measure, { passive: true })
+    // Rows come and go, and a row grows when its tag changes.
+    const mo = new MutationObserver(measure)
+    mo.observe(list, { childList: true, subtree: true })
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure)
+    ro?.observe(list)
+    return () => {
+      cancelAnimationFrame(frame)
+      list.removeEventListener("scroll", measure)
+      mo.disconnect()
+      ro?.disconnect()
+    }
+  }, [measure])
+
+  /** Bring the first row that is out of view to the top of the list. */
+  const seeMore = () => {
+    const list = listRef.current
+    if (!list) return
+    const bottom = list.getBoundingClientRect().bottom
+    const next = Array.from(list.querySelectorAll<HTMLElement>('[data-slot="heard-row"]')).find(
+      (row) => row.getBoundingClientRect().bottom > bottom + 1,
+    )
+    next?.scrollIntoView({ block: "start", behavior: "smooth" })
+    next?.focus({ preventScroll: true })
+  }
+
+  return { listRef, below, seeMore }
+}
+
+export function DetectionsPanel() {
+  const entries = useEntries()
+  const { listRef, below, seeMore } = useRowsBelow()
 
   return (
-    <div data-slot="detections-panel" className={`${PIECE_CARD} h-full`}>
-      <PanelHeader title="Heard today">
-        <PieceMenu label="Heard today options">
+    <div data-slot="detections-panel" className={cn(PIECE_SHELL, "h-full")}>
+      <PanelHeader
+        title="Heard today"
+        menu={
           <DropdownMenuItem
-            disabled={empty}
+            disabled={entries.length === 0}
             onSelect={() => {
               detectionActions.clearDetections()
               useSongDetectionStore.getState().clearSongDetections()
             }}
           >
             <Trash2Icon />
-            Clear all
+            Clear heard today
           </DropdownMenuItem>
-        </PieceMenu>
-      </PanelHeader>
+        }
+      />
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="flex h-full flex-col gap-2.5 px-2.5 pb-3">
-          {empty && (
-            <EmptyState
-              icon={BookOpenIcon}
-              title="No verses yet"
-              detail="Verses Hark hears are listed here, ready to show."
-            />
-          )}
-          {songDetections.map((detection) => (
-            <SongDetectionCard
-              key={`${detection.hymnalSlug}:${detection.songId}`}
-              detection={detection}
-              now={now}
-              live={live}
-            />
-          ))}
-          {detections.map((detection, i) => (
-            <DetectionCard
-              key={`${detection.verse_ref}-${i}`}
-              detection={detection}
-              now={now}
-              live={live}
-            />
-          ))}
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
+        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
+          <div className="flex min-h-full flex-col gap-2">
+            {entries.length === 0 && (
+              <EmptyState
+                icon={BookOpenIcon}
+                title="No verses yet"
+                detail="Verses Hark hears are listed here, ready to show."
+              />
+            )}
+            {entries.map((e, i) =>
+              e.kind === "song" ? (
+                <SongDetectionRow key={e.key} detection={e.detection} newest={i === 0} />
+              ) : (
+                <DetectionRow key={e.key} detection={e.detection} newest={i === 0} />
+              ),
+            )}
+          </div>
         </div>
+
+        {below > 0 && (
+          <div data-part="footer" className="flex h-10 shrink-0 items-center gap-2 pl-3">
+            <span className="min-w-0 flex-1 truncate text-sm leading-[1.4] tracking-[-0.005em] text-text-2">
+              {below} earlier · scroll for more
+            </span>
+            <Button variant="secondary" onClick={seeMore} title="Scroll to the earlier ones">
+              See all
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   )

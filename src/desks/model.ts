@@ -1,7 +1,9 @@
 /**
  * Desks: layouts the operator makes. A desk places some of the pieces on a
- * 12 by 12 snap grid. Everything here is plain data and pure functions, so
- * the store, the views and the tests share one set of rules.
+ * 12 by 12 snap grid. The cells are not all the same size: the desk view sizes
+ * the tracks so Main lands on the Live screen's Figma grid (see GRID_COLUMNS
+ * and GRID_ROWS in desk-view.tsx). Everything here is plain data and pure
+ * functions, so the store, the views and the tests share one set of rules.
  */
 
 export const COLS = 12
@@ -18,6 +20,7 @@ export const PIECES = [
   "heard",
   "summary",
   "timer",
+  "captions",
 ] as const
 
 export type PieceId = (typeof PIECES)[number]
@@ -32,6 +35,7 @@ export const PIECE_NAME: Record<PieceId, string> = {
   heard: "Heard today",
   summary: "Sermon summary",
   timer: "Sermon timer",
+  captions: "Live captions",
 }
 
 /** Taking these off a desk asks first, since they are how the operator sees the output. */
@@ -71,28 +75,64 @@ export const TEMPLATE_NAME: Record<Template, string> = {
   sermon: "Sermon",
 }
 
+// Rows 0 and 1 are the captions strip and rows 6 and 7 the search strip, so
+// a piece there stays short at any window height. See GRID_ROWS.
 const TEMPLATES: Record<Template, Layout> = {
+  main: {
+    schedule: { x: 0, y: 0, w: 3, h: 8 },
+    transcript: { x: 0, y: 8, w: 3, h: 4 },
+    captions: { x: 3, y: 0, w: 6, h: 2 },
+    preview: { x: 3, y: 2, w: 3, h: 4 },
+    program: { x: 6, y: 2, w: 3, h: 4 },
+    search: { x: 3, y: 6, w: 6, h: 2 },
+    slides: { x: 3, y: 8, w: 6, h: 4 },
+    heard: { x: 9, y: 0, w: 3, h: 12 },
+  },
+  // Songs lead: the schedule runs down the side, the middle runs wide, and
+  // the transcript and heard today are put away.
+  worship: {
+    schedule: { x: 0, y: 0, w: 3, h: 12 },
+    captions: { x: 3, y: 0, w: 9, h: 2 },
+    preview: { x: 3, y: 2, w: 4, h: 4 },
+    program: { x: 7, y: 2, w: 5, h: 4 },
+    search: { x: 3, y: 6, w: 9, h: 2 },
+    slides: { x: 3, y: 8, w: 9, h: 4 },
+  },
+  // The sermon leads: what Hark hears runs down the left over the timer,
+  // the summary sits under the screens and the schedule runs down the right.
+  // Heard verses still come through the island and search through ⌘K.
+  sermon: {
+    transcript: { x: 0, y: 0, w: 3, h: 6 },
+    timer: { x: 0, y: 6, w: 3, h: 6 },
+    preview: { x: 3, y: 0, w: 3, h: 6 },
+    program: { x: 6, y: 0, w: 3, h: 6 },
+    summary: { x: 3, y: 6, w: 6, h: 6 },
+    schedule: { x: 9, y: 0, w: 3, h: 12 },
+  },
+}
+
+/**
+ * The built-in desks before the Live screen took the Figma grid. A saved desk
+ * still laid out exactly like one of these was never changed by hand, so it
+ * moves to the new layout when it loads. Any other desk is left as it is.
+ */
+const OLD_TEMPLATES: Record<Template, Layout> = {
   main: {
     schedule: { x: 0, y: 0, w: 3, h: 6 },
     transcript: { x: 0, y: 6, w: 3, h: 6 },
     preview: { x: 3, y: 0, w: 3, h: 5 },
     program: { x: 6, y: 0, w: 3, h: 5 },
-    slides: { x: 3, y: 5, w: 6, h: 3 },
-    search: { x: 3, y: 8, w: 6, h: 4 },
+    slides: { x: 3, y: 5, w: 6, h: 2 },
+    search: { x: 3, y: 7, w: 6, h: 5 },
     heard: { x: 9, y: 0, w: 3, h: 12 },
   },
-  // Songs lead: the schedule runs down the side, search sits wide for the
-  // song library, and the transcript and heard today are put away.
   worship: {
     schedule: { x: 0, y: 0, w: 3, h: 12 },
     preview: { x: 3, y: 0, w: 4, h: 5 },
     program: { x: 7, y: 0, w: 5, h: 5 },
-    slides: { x: 3, y: 5, w: 9, h: 3 },
-    search: { x: 3, y: 8, w: 9, h: 4 },
+    slides: { x: 3, y: 5, w: 9, h: 2 },
+    search: { x: 3, y: 7, w: 9, h: 5 },
   },
-  // The sermon leads: what Hark hears runs down the left over the timer,
-  // the summary sits under the screens and the schedule runs down the right.
-  // Heard verses still come through the island and search through ⌘K.
   sermon: {
     transcript: { x: 0, y: 0, w: 3, h: 7 },
     timer: { x: 0, y: 7, w: 3, h: 5 },
@@ -101,6 +141,19 @@ const TEMPLATES: Record<Template, Layout> = {
     summary: { x: 3, y: 5, w: 6, h: 7 },
     schedule: { x: 9, y: 0, w: 3, h: 12 },
   },
+}
+
+/** Same pieces in the same spots. */
+export function sameLayout(a: Layout, b: Layout): boolean {
+  return PIECES.every((id) => sameRect(a[id], b[id]))
+}
+
+/** A built-in desk saved before the new grid gets the new layout. Anything else comes back as is. */
+export function upgradeLayout(layout: Layout): Layout {
+  for (const t of Object.keys(OLD_TEMPLATES) as Template[]) {
+    if (sameLayout(layout, OLD_TEMPLATES[t])) return templateLayout(t)
+  }
+  return layout
 }
 
 export function templateLayout(t: Template): Layout {

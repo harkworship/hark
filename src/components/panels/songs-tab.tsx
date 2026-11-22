@@ -127,7 +127,7 @@ export function SongsTab() {
 
   return (
     <div className="flex min-h-0 flex-auto flex-col">
-      <div className="flex shrink-0 items-center gap-2 px-4 py-2">
+      <div className="flex shrink-0 items-center gap-2 border-b border-hairline px-3 py-2">
         <SearchIcon className="size-3.5 shrink-0 text-text-3" />
         <Input
           ref={searchField}
@@ -189,7 +189,7 @@ export function SongsTab() {
 
       {selectedSong ? (
         <div className="min-h-0 grow basis-12 overflow-y-auto">
-          <div className="sticky top-0 z-10 flex items-center gap-2 bg-surface px-4 py-2">
+          <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-hairline bg-surface px-3 py-2">
             <Button
               variant="ghost"
               size="icon-xs"
@@ -274,21 +274,27 @@ export function SongsTab() {
                   scheduleActions.commitLive()
                 }}
                 className={cn(
-                  "flex flex-col gap-1 rounded-chip border p-3 text-left transition-colors",
+                  "flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors",
                   idx === liveSectionIndex
                     ? "border-live bg-live/10"
                     : idx === previewSectionIndex
-                      ? "border-text bg-control"
-                      : "border-transparent hover:bg-control-hover",
+                      ? "border-sel-edge/50 bg-sel/10"
+                      : "border-hairline hover:bg-control-hover",
                 )}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-compact font-semibold text-text">{slide.label}</span>
+                  <span className="text-2xs font-medium tracking-wider text-text-3 uppercase">
+                    {slide.label}
+                  </span>
                   {idx === liveSectionIndex ? (
-                    <span className="text-compact font-semibold text-live">Live</span>
+                    <span className="text-2xs font-semibold tracking-wider text-live uppercase">
+                      Live
+                    </span>
                   ) : (
                     idx === previewSectionIndex && (
-                      <span className="text-compact text-text-2">In preview</span>
+                      <span className="text-2xs font-semibold tracking-wider text-text-2 uppercase">
+                        In preview
+                      </span>
                     )
                   )}
                 </div>
@@ -350,16 +356,16 @@ export function SongsTab() {
                     e.dataTransfer.effectAllowed = "copy"
                   }}
                   onClick={() => loadSong(song.hymnalSlug, song.id)}
-                  className="flex items-center gap-3 rounded-chip border border-transparent p-3 text-left transition-colors hover:bg-control-hover"
+                  className="flex items-center gap-3 rounded-lg border border-transparent p-2.5 text-left transition-colors hover:bg-control-hover"
                 >
-                  <span className="w-8 shrink-0 text-right text-sm font-semibold text-text-3 tabular-nums">
+                  <span className="w-8 shrink-0 text-right text-sm font-semibold text-action tabular-nums">
                     {song.number ?? "-"}
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-sm text-text/90">{song.title}</span>
                     {/* With all hymnals selected, show which hymnal each result is from. */}
                     {selectedHymnal === null && song.collection && (
-                      <span className="truncate text-compact text-text-3">{song.collection}</span>
+                      <span className="truncate text-2xs text-text-3">{song.collection}</span>
                     )}
                   </span>
                   <MusicIcon className="size-3.5 shrink-0 text-text-3" />

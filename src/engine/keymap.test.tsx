@@ -12,6 +12,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { PreviewPanel } from "@/components/panels/preview-panel"
 import { desks } from "@/desks/store"
+import { library } from "@/search/library"
 import { search } from "@/search/store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -40,7 +41,7 @@ describe("operator keys", () => {
   beforeEach(() => {
     document.body.innerHTML = ""
     take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
-    next = vi.spyOn(scheduleActions, "nextSlide").mockImplementation(() => {})
+    next = vi.spyOn(scheduleActions, "previewAdvance").mockImplementation(() => {})
     black = vi.fn<() => void>()
     useBroadcastStore.setState({ toggleBlack: black, isDesignerOpen: false })
     stop = startKeymap()
@@ -761,6 +762,18 @@ describe("operator keys", () => {
     expect(next).toHaveBeenCalledTimes(1)
   })
 
+  it("steps Preview on the arrows and the screen on PageUp and PageDown", () => {
+    const live = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+    press(document.body, { key: "ArrowDown", code: "ArrowDown" })
+    press(document.body, { key: "ArrowUp", code: "ArrowUp" })
+    expect(next.mock.calls).toEqual([[1], [-1]])
+    expect(live).not.toHaveBeenCalled()
+    press(document.body, { key: "PageDown", code: "PageDown" })
+    press(document.body, { key: "PageUp", code: "PageUp" })
+    expect(live.mock.calls).toEqual([[1], [-1]])
+    expect(next).toHaveBeenCalledTimes(2)
+  })
+
   it("skips a key a focused widget already handled", () => {
     const trigger = document.createElement("button")
     trigger.addEventListener("keydown", (e) => e.preventDefault())
@@ -895,18 +908,17 @@ describe("Take after Clear preview", () => {
     act(() => scheduleActions.cueVerse(verse, "John 3:16"))
     expect(useBroadcastStore.getState().preview).not.toBeNull()
 
-    // Clear preview lives in Preview's ··· menu now. Open it from the keyboard.
+    // Clear preview is in Preview's More, opened with the mouse.
     act(() => {
       host
-        .querySelector('[data-slot="piece-menu"]')!
-        .dispatchEvent(
-          new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
-        )
+        .querySelector('[aria-label="Preview options"]')!
+        .dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }))
     })
-    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    const clear = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
       (i) => i.textContent === "Clear preview",
     )!
-    act(() => item.click())
+    act(() => clear.click())
+    expect(useBroadcastStore.getState().preview).toBeNull()
     act(() => press(document.body, key))
 
     expect(useBroadcastStore.getState().program).toBeNull()
@@ -1061,7 +1073,7 @@ describe("desk keys", () => {
     beforeEach(() => {
       black.mockClear()
       take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
-      next = vi.spyOn(scheduleActions, "nextSlide").mockImplementation(() => {})
+      next = vi.spyOn(scheduleActions, "previewAdvance").mockImplementation(() => {})
       useBroadcastStore.setState({ toggleBlack: black, isDesignerOpen: false })
     })
     afterEach(() => useSettingsStore.setState({ hotkeys: {} }))
@@ -1119,6 +1131,29 @@ describe("desk keys", () => {
       press(document.body, { code: "KeyB", key: "b" })
       expect(black).toHaveBeenCalledTimes(1)
     })
+  })
+
+  it("opens the library with the command key and L, from a text field too", () => {
+    library.reset()
+    const input = document.createElement("input")
+    document.body.appendChild(input)
+    press(input, { code: "KeyL", key: "l", ctrlKey: true })
+    expect(library.get().open).toBe(true)
+    library.reset()
+    press(document.body, { code: "KeyL", key: "l", metaKey: true })
+    expect(library.get().open).toBe(true)
+    library.reset()
+  })
+
+  it("leaves the command key and L to an open dialog", () => {
+    library.reset()
+    const dialog = document.createElement("div")
+    dialog.setAttribute("role", "dialog")
+    const input = document.createElement("input")
+    dialog.appendChild(input)
+    document.body.appendChild(dialog)
+    press(input, { code: "KeyL", key: "l", ctrlKey: true })
+    expect(library.get().open).toBe(false)
   })
 
   it("leaves the command key and K to an open dialog", () => {

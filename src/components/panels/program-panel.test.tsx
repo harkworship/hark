@@ -160,11 +160,16 @@ const VERSE: Verse = {
   text: "For God so loved the world",
 }
 
-// jsdom has no container queries, so these check the classes that switch the
-// footer to compact controls and the rest of the layout by its structure.
-const NARROW = "@max-[22rem]/program-footer:"
+/** Open a piece's More the way a mouse does, and list its items. */
+async function openMore(label: string) {
+  const more = document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+  await act(async () => {
+    more.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }))
+  })
+  return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+}
 
-describe("program piece", () => {
+describe("On screen piece", () => {
   let root: Root
 
   beforeEach(() => {
@@ -178,64 +183,71 @@ describe("program piece", () => {
     document.body.innerHTML = ""
     useBroadcastStore.getState().clearProgram()
     useScheduleStore.setState({ items: [], liveItem: null, cuedItem: null, liveSlideIndex: 0 })
+    useOutputStore.setState({ outputOpen: false, retainedOnAir: false })
     root = createRoot(document.body.appendChild(document.createElement("div")))
   })
 
   afterEach(() => act(() => root.unmount()))
 
   const header = () => document.querySelector<HTMLElement>('[data-slot="panel-header"]')!
-  const footer = () => document.querySelector<HTMLElement>('[data-slot="program-footer"]')!
+  const controls = () => document.querySelector<HTMLElement>('[data-slot="program-controls"]')!
+  const place = () => controls().querySelector('[data-slot="program-place"]')!.textContent
   const button = (name: string) =>
-    [...footer().querySelectorAll("button")].find(
-      (b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === name,
+    [...controls().querySelectorAll("button")].find(
+      (b) => (b.getAttribute("aria-label") ?? b.textContent) === name,
     )
 
-  /** Open the ··· menu from the keyboard, as Radix wants a pointer it jsdom lacks. */
-  async function openMenu() {
-    const trigger = header().querySelector<HTMLButtonElement>('[data-slot="piece-menu"]')!
-    await act(async () => {
-      trigger.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
-      )
-    })
-    return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-  }
-
-  it("holds Black and Show output in the ··· menu, not in the header", async () => {
+  it("keeps the header to the title and More, with Show output in More", async () => {
     scheduleActions.cueSong(SONG, 0)
     scheduleActions.commitLive()
     await act(async () => root.render(<ProgramPanel />))
 
-    expect(header().querySelectorAll("button")).toHaveLength(1)
-    const items = await openMenu()
-    expect(items.map((i) => i.textContent)).toEqual(["Black", "Show output"])
-    await act(async () => items[0].click())
-    expect(useBroadcastStore.getState().program).toBeNull()
+    expect(header().textContent).toBe("On screen")
+    expect(
+      [...header().querySelectorAll("button")].map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["On screen options"])
+    const items = await openMore("On screen options")
+    expect(items.map((i) => i.textContent)).toEqual(["Show output"])
   })
 
-  it("says Slide 1 of 3 and steps the live slide with the round arrows", async () => {
+  it("puts the place, Previous, Next and Clear slide in the row under the monitor", async () => {
     scheduleActions.cueSong(SONG, 0)
     scheduleActions.commitLive()
     await act(async () => root.render(<ProgramPanel />))
 
-    expect(footer().textContent).toContain("Slide 1 of 3")
+    const content = document.querySelector('[data-slot="program-content"]')!
+    expect(content.className).toContain("justify-between")
+    expect([...content.children].map((c) => c.getAttribute("data-slot"))).toEqual([
+      "monitor",
+      "program-controls",
+    ])
+    expect(controls().className).toContain("h-10")
+    // DOM order is the order on screen, so Tab follows it.
+    expect(
+      [...controls().children].map((c) => c.getAttribute("aria-label") ?? c.textContent),
+    ).toEqual(["Slide 1 of 3", "Previous slide", "Next slide", "Clear slide"])
+    for (const name of ["Previous slide", "Next slide", "Clear slide"]) {
+      expect(button(name)!.dataset.variant, name).toBe("secondary")
+      expect(button(name)!.className, name).toContain("border-control-edge")
+    }
+    expect(button("Previous slide")!.dataset.size).toBe("icon")
+    // The place label fills the row and gives way first.
+    const label = controls().querySelector('[data-slot="program-place"]')!
+    expect(label.className).toContain("flex-1")
+    expect(label.className).toContain("truncate")
+  })
+
+  it("steps a multi-slide item with Previous and Next, as PageUp and PageDown do", async () => {
+    scheduleActions.cueSong(SONG, 0)
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+
     expect((button("Previous slide") as HTMLButtonElement).disabled).toBe(true)
     await act(async () => button("Next slide")!.click())
-    expect(footer().textContent).toContain("Slide 2 of 3")
+    expect(place()).toBe("Slide 2 of 3")
     expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
-  })
-
-  it("shows the tally edge and the On air tag only while on air", async () => {
-    await act(async () => root.render(<ProgramPanel />))
-    const monitor = () =>
-      document.querySelector<HTMLElement>('[data-slot="program-monitor"]')!.firstElementChild!
-    expect(monitor().className).not.toContain("border-live")
-    expect(document.querySelector('[data-slot="badge"]')).toBeNull()
-
-    scheduleActions.cueSong(SONG, 0)
-    await act(async () => scheduleActions.commitLive())
-    expect(monitor().className).toContain("border-live")
-    expect(document.querySelector('[data-slot="badge"]')!.textContent).toBe("On air")
+    await act(async () => button("Previous slide")!.click())
+    expect(place()).toBe("Slide 1 of 3")
   })
 
   it("counts the song theme's title slide and keeps Next on for the last stanza", async () => {
@@ -250,61 +262,69 @@ describe("program piece", () => {
       await act(async () => root.render(<ProgramPanel />))
 
       // Title, stanza 1 and stanza 2: slide 2 of 3, so one more to go.
-      expect(footer().textContent).toContain("Slide 2 of 3")
+      expect(place()).toBe("Slide 2 of 3")
       expect((button("Next slide") as HTMLButtonElement).disabled).toBe(false)
     } finally {
       useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
     }
   })
 
-  it("keeps a long item's counter and Clear slide in the footer, which drops the label when narrow", async () => {
-    const slides = Array.from({ length: 300 }, (_, i) => ({
-      position: i,
-      label: `Verse ${i + 1}`,
-      kind: "verse" as const,
-      text: `line ${i}`,
-    }))
-    scheduleActions.cueSong({ ...SONG, sections: slides }, 199)
-    scheduleActions.commitLive()
-    await act(async () => root.render(<ProgramPanel />))
-
-    expect(footer().textContent).toContain("Slide 200 of 300")
-    const clear = button("Clear slide")!
-    expect(clear.className).toContain(`${NARROW}size-10`)
-    expect(clear.className).toContain(`${NARROW}px-0!`)
-    // The label leaves the layout but still names the button.
-    const label = [...clear.querySelectorAll("span")].find((x) => x.textContent === "Clear slide")!
-    expect(label.className).toContain(`${NARROW}sr-only`)
-    // The footer wraps rather than clipping.
-    expect(footer().className).toContain("flex-wrap")
-  })
-
-  it("puts the footer controls in the order they show, with no order utilities", async () => {
-    scheduleActions.cueSong(SONG, 1)
-    scheduleActions.commitLive()
-    await act(async () => root.render(<ProgramPanel />))
-
-    const focusable = [...footer().querySelectorAll("button")].map(
-      (b) => b.getAttribute("aria-label") ?? b.title,
-    )
-    expect(focusable).toEqual(["Previous slide", "Next slide", "Clear slide"])
-    for (const el of footer().querySelectorAll("*")) {
-      expect(el.getAttribute("class") ?? "", el.outerHTML.slice(0, 60)).not.toMatch(
-        /(^|[\s:])order-/,
-      )
-    }
-  })
-
-  it("fits the frame to both the body's width and height", async () => {
+  it("names a single verse instead of counting, and keeps the arrows in place but off", async () => {
     scheduleActions.cueVerse(VERSE, "John 3:16")
     scheduleActions.commitLive()
     await act(async () => root.render(<ProgramPanel />))
 
-    expect(button("Previous slide")).toBeUndefined()
-    const body = document.querySelector('[data-slot="program-monitor"]')!
-    const frame = body.firstElementChild!
-    expect(body.className).toContain("[container-type:size]")
-    expect(body.className).toContain("min-h-0")
+    expect(place()).toBe(useBroadcastStore.getState().program!.reference)
+    expect((button("Previous slide") as HTMLButtonElement).disabled).toBe(true)
+    expect((button("Next slide") as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it("Clear slide takes the screen to black, and is off with nothing on screen", async () => {
+    scheduleActions.cueVerse(VERSE, "John 3:16")
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+    const clear = button("Clear slide") as HTMLButtonElement
+    expect(clear.title).toBe("Clear slide")
+    expect(clear.disabled).toBe(false)
+
+    await act(async () => clear.click())
+    expect(useBroadcastStore.getState().program).toBeNull()
+    expect(clear.disabled).toBe(true)
+    expect(place()).toBe("")
+  })
+
+  it("keeps Clear slide's name when a narrow row makes it a circle", async () => {
+    // jsdom has no container queries, so this checks the classes.
+    await act(async () => root.render(<ProgramPanel />))
+    const NARROW = "@max-[19rem]/controls:"
+    expect(controls().className).toContain("@container/controls")
+    const clear = button("Clear slide")!
+    expect(clear.className).toContain(`${NARROW}size-10`)
+    expect(clear.className).toContain(`${NARROW}px-0!`)
+    const label = [...clear.querySelectorAll("span")].find((s) => s.textContent === "Clear slide")!
+    expect(label.className).toContain(`${NARROW}sr-only`)
+  })
+
+  it("rings the monitor in live red with an On air tag only while something is on air", async () => {
+    scheduleActions.cueVerse(VERSE, "John 3:16")
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+    const monitor = document.querySelector<HTMLElement>('[data-slot="monitor"]')!
+    const ring = () => monitor.querySelector('[data-slot="monitor-ring"]')!.getAttribute("class")
+    expect(ring()).toContain("inset-ring-3")
+    expect(ring()).toContain("inset-ring-live")
+    expect(monitor.querySelector('[data-slot="monitor-tag"]')!.textContent).toBe("On air")
+
+    await act(async () => useBroadcastStore.getState().clearProgram())
+    expect(ring()).toContain("inset-ring-hairline")
+    expect(ring()).not.toContain("inset-ring-live")
+    expect(monitor.querySelector('[data-slot="monitor-tag"]')).toBeNull()
+
+    // The monitor is a size container and the frame takes the widest 16:9
+    // box that fits both its width and its height.
+    expect(monitor.className).toContain("[container-type:size]")
+    expect(monitor.className).toContain("min-h-0")
+    const frame = monitor.firstElementChild!
     expect(frame.className).toContain("w-[min(100cqw,100cqh*16/9)]")
     expect(frame.className).toContain("aspect-video")
     expect(frame.className).not.toMatch(/(^|\s)w-full(\s|$)/)

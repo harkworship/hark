@@ -148,7 +148,7 @@ export function MediaTab() {
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline px-3 py-2">
         <div className="flex items-center gap-1">
           {FILTERS.map((f) => (
             <button
@@ -263,7 +263,7 @@ export function MediaTab() {
       )}
 
       {dragOver && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-chip border-2 border-dashed border-action/70 bg-surface/80">
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg border-2 border-dashed border-action/70 bg-surface/80">
           <div className="flex flex-col items-center gap-2 text-sm text-text">
             <ImagePlusIcon className="size-6 text-action" />
             Drop images or videos to import

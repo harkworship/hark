@@ -14,6 +14,7 @@ import {
   shift,
   shortcutFor,
   templateLayout,
+  upgradeLayout,
 } from "./model"
 
 describe("templates", () => {
@@ -45,15 +46,52 @@ describe("templates", () => {
       "timer",
     ])
     expect(area(layout)).toBe(COLS * ROWS)
-    // At 1024x600 four rows are about 190 px, short of the 230 px the timer
-    // needs, which hid its buttons in the piece's scroll. Five are about 237.
-    expect(layout.timer!.h).toBe(5)
+    // At 1024x600 the timer needs 230 px or its buttons hide in the piece's
+    // scroll. Rows 6 to 11 hold the fixed search strip and the four last
+    // rows, about 256 px there.
+    expect(layout.timer).toEqual({ x: 0, y: 6, w: 3, h: 6 })
+  })
+
+  it("Main puts the pieces where the Figma Live screen has them", () => {
+    expect(templateLayout("main")).toEqual({
+      schedule: { x: 0, y: 0, w: 3, h: 8 },
+      transcript: { x: 0, y: 8, w: 3, h: 4 },
+      captions: { x: 3, y: 0, w: 6, h: 2 },
+      preview: { x: 3, y: 2, w: 3, h: 4 },
+      program: { x: 6, y: 2, w: 3, h: 4 },
+      search: { x: 3, y: 6, w: 6, h: 2 },
+      slides: { x: 3, y: 8, w: 6, h: 4 },
+      heard: { x: 9, y: 0, w: 3, h: 12 },
+    })
   })
 
   it("hands out a fresh copy each time", () => {
     const a = templateLayout("main")
     a.preview!.x = 9
     expect(templateLayout("main").preview!.x).toBe(3)
+  })
+})
+
+describe("upgradeLayout", () => {
+  const oldMain: Layout = {
+    schedule: { x: 0, y: 0, w: 3, h: 6 },
+    transcript: { x: 0, y: 6, w: 3, h: 6 },
+    preview: { x: 3, y: 0, w: 3, h: 5 },
+    program: { x: 6, y: 0, w: 3, h: 5 },
+    slides: { x: 3, y: 5, w: 6, h: 2 },
+    search: { x: 3, y: 7, w: 6, h: 5 },
+    heard: { x: 9, y: 0, w: 3, h: 12 },
+  }
+
+  it("moves a Main never changed by hand to the new layout, with the captions", () => {
+    expect(upgradeLayout(oldMain)).toEqual(templateLayout("main"))
+  })
+
+  it("leaves a desk the operator changed as it is", () => {
+    const mine = { ...oldMain, heard: { x: 9, y: 0, w: 3, h: 11 } }
+    expect(upgradeLayout(mine)).toBe(mine)
+    const fresh = templateLayout("main")
+    expect(upgradeLayout(fresh)).toBe(fresh)
   })
 })
 
@@ -124,6 +162,7 @@ describe("missingPieces", () => {
       "timer",
     ])
     expect(missingPieces(templateLayout("main"))).toEqual(["summary", "timer"])
+    expect(missingPieces(templateLayout("sermon"))).toContain("captions")
   })
 })
 

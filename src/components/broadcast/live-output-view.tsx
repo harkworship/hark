@@ -8,7 +8,7 @@ import type { BroadcastTheme, VerseRenderData, CountdownState } from "@/types/br
 import type { MediaItem, Slide } from "@/types"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
-import { objectFitOf } from "@/types/media"
+import { mediaStyle } from "@/lib/media-frame"
 import {
   atEnd,
   loopFromStart,
@@ -385,7 +385,7 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
   const style = {
     width: "100vw",
     height: "100vh",
-    objectFit: objectFitOf(media.fit),
+    ...mediaStyle(media),
     display: "block",
   } as const
 

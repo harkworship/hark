@@ -10,6 +10,8 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { stickyPatch } from "@/lib/media-patch"
+import { FrameControls } from "./frame-controls"
 import { useMediaStore } from "@/stores/media-store"
 import { notify } from "@/engine/notify"
 import { getProgress, useProgramDuration, useProgramProgress } from "@/engine/program-progress"
@@ -27,9 +29,6 @@ const ON_END: { value: NonNullable<MediaItem["onEnd"]>; label: string; hint: str
   { value: "black", label: "Black", hint: "Go to black" },
 ]
 
-// These settings are saved on the library item so they persist across sessions.
-const STICKY_KEYS = ["fit", "loop", "mute", "volume", "onEnd", "inPoint", "outPoint"] as const
-
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n))
 
 function fmtTime(s: number): string {
@@ -43,24 +42,27 @@ interface MediaControlsProps {
   media: MediaItem
   /** Apply a settings patch to this stage. */
   onPatch: (patch: Partial<MediaItem>) => void
+  /**
+   * Which stage holds the media. Preview has no playhead, so it drops the
+   * seek bar, play and restart, and trims by dragging alone.
+   */
+  stage?: "program" | "preview"
+  /** Leave out the seek bar, play and restart, for a bar that already has them. */
+  noTransport?: boolean
 }
 
 /**
  * Settings for the staged or live image or video. Covers transport and
- * scrubbing for live video, loop, mute, volume, end behavior and fit. Fit,
- * loop, mute, volume and end behavior are saved back to the library item.
+ * scrubbing for live video, loop, mute, volume, end behavior, fit and
+ * framing. All but transport and trim are saved back to the library item.
  */
-export function MediaControls({ media, onPatch }: MediaControlsProps) {
-  const apply = (patch: Partial<MediaItem>) => {
-    onPatch(patch)
-    const sticky: Partial<MediaItem> = {}
-    for (const k of STICKY_KEYS) {
-      if (patch[k] !== undefined) (sticky as Record<string, unknown>)[k] = patch[k]
-    }
-    if (Object.keys(sticky).length > 0) {
-      useMediaStore.getState().updateItem(media.id, sticky)
-    }
-  }
+export function MediaControls({
+  media,
+  onPatch,
+  stage = "program",
+  noTransport = false,
+}: MediaControlsProps) {
+  const apply = stickyPatch(media, onPatch)
 
   // Trim writes skip the sticky filter, which drops undefined values, so clearing
   // a trim reaches the library entry. The live stage re-pushes on its own.
@@ -70,15 +72,17 @@ export function MediaControls({ media, onPatch }: MediaControlsProps) {
   }
 
   const isVideo = media.kind === "video"
+  const live = stage === "program"
+  const transport = isVideo && live && !noTransport
 
   return (
     <div className="flex flex-col gap-1.5">
-      {isVideo && <Scrubber media={media} apply={apply} />}
+      {transport && <Scrubber media={media} apply={apply} />}
 
-      {isVideo && <TrimControls media={media} onCommit={commitTrim} />}
+      {isVideo && <TrimControls media={media} onCommit={commitTrim} live={live} />}
 
       <div className="flex flex-wrap items-center gap-1.5">
-        {isVideo && (
+        {transport && (
           <>
             <Button
               variant="outline"
@@ -174,6 +178,10 @@ export function MediaControls({ media, onPatch }: MediaControlsProps) {
           </>
         )}
       </div>
+
+      <div className="mt-1 border-t border-hairline pt-2">
+        <FrameControls media={media} apply={apply} />
+      </div>
     </div>
   )
 }
@@ -211,12 +219,16 @@ function SegmentButton({
  * The seek bar with the time on each side. It alone follows the playhead, so
  * a tick renders this and not the rest of the controls.
  */
-function Scrubber({
+/** The playback bar for live video: the time, a track to click to seek, and the length. */
+export function Scrubber({
   media,
   apply,
+  timesClassName,
 }: {
   media: MediaItem
   apply: (patch: Partial<MediaItem>) => void
+  /** Classes for both times, so a narrow bar can hide them. */
+  timesClassName?: string
 }) {
   const { currentTime, duration } = useProgramProgress()
   const fraction = duration > 0 ? Math.min(1, currentTime / duration) : 0
@@ -233,7 +245,7 @@ function Scrubber({
 
   return (
     <div className="flex items-center gap-2">
-      <span className="w-10 text-right text-2xs text-text-3 tabular-nums">
+      <span className={cn("w-10 text-right text-2xs text-text-3 tabular-nums", timesClassName)}>
         {fmtTime(currentTime)}
       </span>
       <div
@@ -246,7 +258,9 @@ function Scrubber({
           style={{ width: `${fraction * 100}%` }}
         />
       </div>
-      <span className="w-10 text-2xs text-text-3 tabular-nums">{fmtTime(duration)}</span>
+      <span className={cn("w-10 text-2xs text-text-3 tabular-nums", timesClassName)}>
+        {fmtTime(duration)}
+      </span>
     </div>
   )
 }
@@ -278,9 +292,12 @@ const TRIM_BUTTON =
 function TrimControls({
   media,
   onCommit,
+  live,
 }: {
   media: MediaItem
   onCommit: (patch: Partial<MediaItem>) => void
+  /** On air, so the playhead shows and Set In and Set Out can read it. */
+  live: boolean
 }) {
   const trackRef = useRef<HTMLDivElement>(null)
   const rangeRef = useRef<HTMLDivElement>(null)
@@ -291,7 +308,9 @@ function TrimControls({
   // React state so a drag moves the elements without rendering.
   const dragRef = useRef<{ which: "in" | "out"; in: number; out: number } | null>(null)
   const [metaDuration, setMetaDuration] = useState(0)
-  const liveDuration = useProgramDuration()
+  // Program's playhead belongs to another clip while this one is in Preview.
+  const programDuration = useProgramDuration()
+  const liveDuration = live ? programDuration : 0
 
   const duration = Math.max(metaDuration, liveDuration)
   const baseIn = media.inPoint ?? 0
@@ -395,7 +414,7 @@ function TrimControls({
             className="absolute inset-y-0 rounded-full bg-action/30"
             style={{ left: `${inFrac * 100}%`, right: `${(1 - outFrac) * 100}%` }}
           />
-          <Playhead duration={duration} />
+          {live && <Playhead duration={duration} />}
           <div
             ref={inHandleRef}
             onPointerDown={startDrag("in")}
@@ -422,20 +441,24 @@ function TrimControls({
         <span ref={timesRef} className="text-2xs text-text-3 tabular-nums">
           {`${fmtTime(baseIn)} – ${fmtTime(baseOut)}`}
         </span>
-        <button
-          onClick={setIn}
-          className={TRIM_BUTTON}
-          title="Set the start to the current playhead"
-        >
-          Set In
-        </button>
-        <button
-          onClick={setOut}
-          className={TRIM_BUTTON}
-          title="Set the end to the current playhead"
-        >
-          Set Out
-        </button>
+        {live && (
+          <>
+            <button
+              onClick={setIn}
+              className={TRIM_BUTTON}
+              title="Set the start to the current playhead"
+            >
+              Set In
+            </button>
+            <button
+              onClick={setOut}
+              className={TRIM_BUTTON}
+              title="Set the end to the current playhead"
+            >
+              Set Out
+            </button>
+          </>
+        )}
         {hasTrim && (
           <button
             onClick={() => onCommit({ inPoint: undefined, outPoint: undefined })}
