@@ -54,7 +54,7 @@ const CONTENT: Record<PieceId, ReactElement> = {
 /** Same grid for the pieces and the edit layer over them, so both line up cell for cell. */
 const GRID = "grid grid-cols-12 grid-rows-12"
 /** The gap between cells, in px. The drag maths reads the same number. */
-const GAP = 12
+const GAP = 10
 const GRID_STYLE = { gap: GAP }
 
 function area(r: Rect) {
@@ -76,7 +76,7 @@ export function DeskView() {
     <main
       aria-label="Desk"
       data-slot="desk"
-      className="relative min-h-0 overflow-auto px-3 pt-1 pb-3"
+      className="relative min-h-0 overflow-auto px-4 pt-2 pb-4"
     >
       {/* Below this the pieces stop shrinking and the desk scrolls instead.
           520 px is the height the desk gets in the 1024x600 minimum window. */}
