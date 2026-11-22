@@ -87,10 +87,13 @@ export function TopBar() {
       className="grid h-16 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-4 px-4 pt-1.5"
     >
       <div className="flex h-13 min-w-0 items-center gap-3">
-        <img src={markUrl} alt="" className="size-8 shrink-0" draggable={false} />
+        <img src={markUrl} alt="" className="size-10 shrink-0" draggable={false} />
         <div className="min-w-0 leading-tight">
-          <p className="font-display text-xl font-semibold text-on-canvas">Hark</p>
-          <p ref={bindDate} className="truncate text-xs font-medium text-on-canvas-muted" />
+          <p className="font-display text-xl leading-6 font-medium text-on-canvas">Hark</p>
+          <p
+            ref={bindDate}
+            className="truncate text-sm leading-[18px] font-semibold text-on-canvas-muted"
+          />
         </div>
         <DeskButton />
       </div>
@@ -158,9 +161,18 @@ const ON_CANVAS = "border-canvas-edge"
  * A button label that gives way to the icon when the window is too narrow for
  * the island and both sides. The labelled buttons need about 350 px, which
  * the island's 720 px slot leaves only from 1536 px up. Screen readers still
- * get the label.
+ * get the label. The button's leading-icon padding (`has-[>svg:first-child]`)
+ * out-ranks plain `p-0`, so it is cleared by the same kind of selector, or the
+ * icon sits off centre in the circle.
  */
-const NARROW_CIRCLE = "max-[1535px]:size-10 max-[1535px]:p-0"
+const NARROW_CIRCLE =
+  "max-[1535px]:size-10 max-[1535px]:p-0 max-[1535px]:has-[>svg:first-child]:pl-0"
+
+/**
+ * Off, Blank keeps its dark fill and dims only its icon and label. ARIA_OFF's
+ * opacity would turn the dark circle into a grey disc on the Light canvas.
+ */
+const BLANK_OFF = "aria-disabled:text-off aria-disabled:opacity-100"
 
 function Label({ children }: { children: string }) {
   return <span className="max-[1535px]:sr-only">{children}</span>
@@ -212,7 +224,7 @@ function BlankButton() {
   return (
     <Button
       variant="secondary"
-      className={cn(ON_CANVAS, NARROW_CIRCLE, ARIA_OFF)}
+      className={cn(ON_CANVAS, NARROW_CIRCLE, ARIA_OFF, BLANK_OFF)}
       aria-pressed={blank}
       aria-keyshortcuts="B"
       title={blank ? "Bring the screens back (B)" : "Blank every screen (B)"}
@@ -278,10 +290,10 @@ function MoreMenu({
       <DropdownMenuTrigger asChild>
         <Button
           ref={trigger}
-          variant="ghost"
+          variant="secondary"
           size="icon"
           aria-label="More"
-          className="text-on-canvas hover:bg-on-canvas/10 aria-expanded:bg-on-canvas/10"
+          className={ON_CANVAS}
         >
           <EllipsisIcon />
         </Button>

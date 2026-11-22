@@ -152,3 +152,40 @@ describe("transcript scroll", () => {
     expect(box().scrollTop).toBe(300)
   })
 })
+
+describe("transcript lines", () => {
+  let root: Root
+
+  beforeEach(async () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    useTranscriptStore.setState({ segments: [], currentPartial: "", isTranscribing: false })
+    document.body.innerHTML = ""
+    root = createRoot(document.body.appendChild(document.createElement("div")))
+    await act(async () => root.render(<TranscriptPanel />))
+  })
+
+  afterEach(() => act(() => root.unmount()))
+
+  it("sets references in Glacier and steps older lines back", async () => {
+    await act(async () => {
+      useTranscriptStore.getState().addSegment(segment("He tells him in John 3:16, for God."))
+      useTranscriptStore.getState().addSegment(segment("Then 1 Corinthians 13:4-7 and love."))
+    })
+    const lines = [...document.querySelectorAll('[data-slot="transcript-panel"] p')]
+    expect(lines[0].className).toContain("text-text-2")
+    expect(lines[1].classList.contains("text-text")).toBe(true)
+    const refs = [...document.querySelectorAll('[data-slot="reference"]')]
+    expect(refs.map((r) => r.textContent)).toEqual(["John 3:16", "1 Corinthians 13:4-7"])
+    expect(refs[0].className).toContain("text-hear")
+    // The words around a reference stay in the line.
+    expect(lines[0].textContent).toBe("He tells him in John 3:16, for God.")
+  })
+
+  it("titles the piece Transcript and keeps Sermon in its menu", () => {
+    const title = document.querySelector('[data-slot="panel-header"]')!.textContent
+    expect(title).toContain("Transcript")
+    expect(title).not.toMatch(/live/i)
+    expect(button("Sermon")).toBeUndefined()
+    expect(document.querySelector('button[aria-label="Transcript options"]')).not.toBeNull()
+  })
+})

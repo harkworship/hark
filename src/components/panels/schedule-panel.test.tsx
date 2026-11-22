@@ -44,10 +44,10 @@ describe("schedule row", () => {
     await act(async () => root.render(<SchedulePanel />))
     const row = document.querySelector('[data-schedule-idx="0"]')!
     expect(row.className).toContain("border-live")
+    expect(row.textContent).toContain("On air")
 
     await act(async () => useScheduleStore.setState({ highlightedId: "i1" }))
     expect(row.className).toContain("border-live")
-    expect(row.className).toContain("bg-live/10")
     expect(row.className).toContain("ring-hear/50")
     expect(row.className).not.toContain("bg-hear")
   })
@@ -74,8 +74,9 @@ describe("schedule row", () => {
 
     const row = document.querySelector('[data-schedule-idx="1"]')!
     expect(row.className).toContain("border-hear/50")
-    const label = [...row.querySelectorAll("span")].find((s) => s.textContent === "Offering")!
-    const badge = [...row.querySelectorAll("*")].find((s) => s.textContent === "AI")!
+    const label = [...row.querySelectorAll("p")].find((s) => s.textContent === "Offering")!
+    const badge = row.querySelector(".sr-only")!
+    expect(badge.textContent).toBe("Added by Hark, ")
     // Nothing that holds the label or the badge may fade.
     for (const el of [label, badge]) {
       for (let n: Element | null = el; n && n !== document.body; n = n.parentElement) {
@@ -83,6 +84,53 @@ describe("schedule row", () => {
       }
     }
     expect(row.querySelector('[data-slot="heard-dot"]')!.className).toContain("animate-pulse")
+  })
+})
+
+describe("schedule row text", () => {
+  let root: Root
+
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    Element.prototype.scrollIntoView = () => {}
+    document.body.innerHTML = ""
+    useBroadcastStore.getState().clearProgram()
+    root = createRoot(document.body.appendChild(document.createElement("div")))
+  })
+
+  afterEach(() => act(() => root.unmount()))
+
+  it("puts the kind and size under the title, and the Hark mark where AI was", async () => {
+    const hymn = {
+      id: "h1",
+      kind: "song",
+      source: "ai-direct",
+      songId: 1,
+      number: 54,
+      title: "Amazing Grace",
+      sections: [{}, {}, {}, {}],
+    } as unknown as ScheduleItem
+    useScheduleStore.setState({ items: [hymn], liveItem: null, cuedItem: null, activeItemId: null })
+    await act(async () => root.render(<SchedulePanel />))
+    const row = document.querySelector('[data-schedule-idx="0"]')!
+    const lines = [...row.querySelectorAll("p")].map((p) => p.textContent)
+    expect(lines).toEqual(["54. Amazing Grace", "Added by Hark, Hymn · 4 verses"])
+  })
+
+  it("tags the cued item Next and the selected row white", async () => {
+    const other = { ...item, id: "i2", media: { ...media, id: "m2", name: "Offering" } }
+    useScheduleStore.setState({
+      items: [item, other],
+      liveItem: null,
+      cuedItem: other as ScheduleItem,
+      activeItemId: "i2",
+    })
+    await act(async () => root.render(<SchedulePanel />))
+    const row = document.querySelector('[data-schedule-idx="1"]')!
+    expect(row.textContent).toContain("Next")
+    expect(row.className).toContain("bg-sel")
+    expect(row.className).toContain("text-sel-text")
+    expect(document.querySelector('[data-schedule-idx="0"]')!.textContent).not.toContain("Next")
   })
 })
 

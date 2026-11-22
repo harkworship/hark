@@ -189,10 +189,10 @@ describe("narrow panel headers", () => {
     }
   })
 
-  it("Transcript keeps the name of Sermon", async () => {
+  it("Transcript keeps Sermon reachable from its menu", async () => {
     await show(<TranscriptPanel />)
-    const b = button("Sermon")!
-    expect(b.querySelector("span")!.className).toContain("@max-[18rem]/panel-header:sr-only")
+    const menu = host.querySelector<HTMLElement>('button[aria-label="Transcript options"]')!
+    expect(menu.title).toBe("Transcript options")
   })
 })
 

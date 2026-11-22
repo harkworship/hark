@@ -1,7 +1,10 @@
-import { PanelHeader } from "@/components/ui/panel-header"
+import { Fragment } from "react"
+import { PanelHeader, PieceMenu, PIECE_CARD } from "@/components/ui/panel-header"
 import { LevelMeter } from "@/components/ui/level-meter"
 import { Button } from "@/components/ui/button"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import {
+  CheckIcon,
   MessageSquareTextIcon,
   MicIcon,
   MicOffIcon,
@@ -17,6 +20,28 @@ import { useTranscriptStore } from "@/stores"
 import { useTranscription } from "@/hooks/use-transcription"
 import { useSermonSummary, useWordsHeard } from "@/hooks/use-sermon-summary"
 import { shownLayout, useDesks } from "@/desks/store"
+
+/**
+ * A spoken reference as the speech engine writes it: a capitalised book name
+ * (with a leading number, or "of" as in Song of Solomon) then chapter:verse
+ * and an optional range. The app has no book list on this side, so this is a
+ * shape match, not a lookup.
+ */
+const REFERENCE = /((?:[1-3] )?[A-Z][a-z]+(?: of [A-Z][a-z]+)? \d{1,3}:\d{1,3}(?:[–-]\d{1,3})?)/
+
+/** The line with each reference in Glacier, the colour for what Hark hears. */
+function WithReferences({ text }: { text: string }) {
+  return text.split(REFERENCE).map((part, i) =>
+    // split() with one capture group puts the matches at the odd places.
+    i % 2 === 1 ? (
+      <span key={i} data-slot="reference" className="text-hear">
+        {part}
+      </span>
+    ) : (
+      <Fragment key={i}>{part}</Fragment>
+    ),
+  )
+}
 
 /** "just now" under a minute, then "Xm ago", then "Xh ago". */
 function formatAgo(ms: number): string {
@@ -95,7 +120,7 @@ function LivePartialLine() {
     <p
       ref={bindPartial}
       hidden
-      className="border-l-2 border-action pl-2 text-base leading-relaxed text-text"
+      className="border-l-2 border-action pl-2 text-base leading-[1.45] text-text"
     >
       {" "}
       <span className="ml-1 inline-block size-1.5 animate-pulse rounded-full bg-action align-middle" />
@@ -127,47 +152,43 @@ export function TranscriptPanel() {
   const stopFailed = useTranscriptStore((s) => s.stopError !== null)
 
   return (
-    <div
-      data-slot="transcript-panel"
-      className="flex flex-col overflow-hidden rounded-lg border border-card-edge bg-surface"
-    >
-      <PanelHeader title="Live transcript" icon={<MicIcon className="size-3" />}>
-        <div className="flex items-end gap-2 pb-px">
-          <Button
-            variant={sermon.enabled ? "secondary" : "ghost"}
-            size="sm"
-            className="h-5 gap-1 px-1.5 text-2xs font-medium"
-            onClick={sermon.toggle}
-            aria-pressed={sermon.enabled}
-            title="Sermon mode. Listen, transcribe and summarize."
+    <div data-slot="transcript-panel" className={PIECE_CARD}>
+      <PanelHeader title="Transcript">
+        {listening && (
+          <span
+            className={`size-1.5 rounded-full ${
+              connectionStatus === "connected"
+                ? "bg-hear"
+                : connectionStatus === "connecting"
+                  ? "animate-pulse bg-text-dim"
+                  : connectionStatus === "error"
+                    ? "bg-warning"
+                    : "bg-text-3/40"
+            }`}
+            title={connectionStatus}
+          />
+        )}
+        <LevelMeter bars={6} className="mx-1" />
+        {/* Sermon is switched on once at the start of the sermon and off after
+            it, so it lives in the menu. Its state shows in the summary piece
+            and the island. */}
+        <PieceMenu label="Transcript options">
+          <DropdownMenuItem
+            role="menuitemcheckbox"
+            aria-checked={sermon.enabled}
+            onSelect={sermon.toggle}
           >
-            <SparklesIcon className="size-3" />
-            {/* Icon only below 18rem of header, which leaves room for the
-                connection dot while listening; the word stays for screen readers. */}
-            <span className="@max-[18rem]/panel-header:sr-only">Sermon</span>
-          </Button>
-          {listening && (
-            <span
-              className={`mb-1 size-1.5 rounded-full ${
-                connectionStatus === "connected"
-                  ? "bg-hear"
-                  : connectionStatus === "connecting"
-                    ? "animate-pulse bg-text-dim"
-                    : connectionStatus === "error"
-                      ? "bg-warning"
-                      : "bg-text-3/40"
-              }`}
-              title={connectionStatus}
-            />
-          )}
-          <LevelMeter bars={6} />
-        </div>
+            {sermon.enabled ? <CheckIcon /> : <SparklesIcon />}
+            Sermon mode
+            <span className="ml-auto text-text-2">{sermon.enabled ? "On" : "Off"}</span>
+          </DropdownMenuItem>
+        </PieceMenu>
       </PanelHeader>
 
       <div ref={followTranscript} className="relative min-h-0 flex-1 overflow-y-auto">
         <div
           className={cn(
-            "flex flex-col gap-2 p-3",
+            "flex flex-col gap-3 px-4 pb-3",
             segments.length === 0 && !hasPartial && "h-full",
           )}
         >
@@ -189,26 +210,18 @@ export function TranscriptPanel() {
             />
           )}
 
-          {/* Older segments fade out. */}
-          {segments.map((seg, idx) => {
-            const distFromEnd = segments.length - 1 - idx
-            const opacity =
-              distFromEnd === 0
-                ? "text-text"
-                : distFromEnd === 1
-                  ? "text-text-2"
-                  : distFromEnd <= 3
-                    ? "text-text-3"
-                    : "text-text-dim"
-            return (
-              <p
-                key={seg.id}
-                className={`text-sm leading-relaxed transition-colors duration-300 ${opacity}`}
-              >
-                {seg.text}
-              </p>
-            )
-          })}
+          {/* The newest line is full strength, the rest step back. */}
+          {segments.map((seg, idx) => (
+            <p
+              key={seg.id}
+              className={cn(
+                "text-base leading-[1.45] transition-colors duration-300",
+                idx === segments.length - 1 ? "text-text" : "text-text-2",
+              )}
+            >
+              <WithReferences text={seg.text} />
+            </p>
+          ))}
 
           <LivePartialLine />
         </div>
@@ -218,10 +231,8 @@ export function TranscriptPanel() {
         <div className="shrink-0 border-t border-hairline">
           <div className="flex items-center gap-2 px-3 pt-2">
             <SparklesIcon className="size-3 text-action" />
-            <span className="text-2xs font-semibold tracking-wider text-text-3 uppercase">
-              Sermon summary
-            </span>
-            <span className="flex-1 truncate text-2xs text-text-3">
+            <span className="text-sm font-semibold text-text">Sermon summary</span>
+            <span className="flex-1 truncate text-compact text-text-2">
               {sermon.status === "updating"
                 ? "updating…"
                 : sermon.lastUpdatedAt
@@ -233,7 +244,7 @@ export function TranscriptPanel() {
                       : "not listening"}
             </span>
             {sermon.status === "error" && (
-              <span className="text-2xs text-warning">failed, will retry</span>
+              <span className="text-compact text-warning">failed, will retry</span>
             )}
           </div>
           {sermon.paragraphs.length > 0 && (
@@ -274,20 +285,19 @@ export function TranscriptPanel() {
         </div>
       )}
 
-      <div className="flex gap-2 border-t border-hairline px-3 py-2">
+      <div className="flex items-center gap-2 px-4 pt-1 pb-4">
         {listening || stopFailed ? (
           <Button
-            variant="ghost"
-            size="sm"
+            variant="secondary"
             className="text-warning hover:text-warning"
             onClick={stopTranscription}
           >
-            <MicOffIcon className="size-3" />
+            <MicOffIcon />
             {listening ? "Stop transcribing" : "Try stopping again"}
           </Button>
         ) : (
-          <Button variant="ghost" size="sm" onClick={startTranscription}>
-            <MicIcon className="size-3" />
+          <Button variant="secondary" onClick={startTranscription}>
+            <MicIcon />
             Start transcribing
           </Button>
         )}

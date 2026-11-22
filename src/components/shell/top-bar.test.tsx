@@ -732,3 +732,46 @@ describe("buttons that go off while they have focus", () => {
     }
   })
 })
+
+describe("the right-hand controls sit as one set of circles", () => {
+  const tools = () =>
+    ["More", "Settings"]
+      .map((label) => document.querySelector<HTMLElement>(`button[aria-label="${label}"]`)!)
+      .concat(
+        [...document.querySelectorAll<HTMLElement>("[data-slot=top-bar] button")].filter(
+          (b) => b.title.startsWith("Blank every screen") || b.title === "Screens",
+        ),
+      )
+
+  it("clears the leading-icon padding in the narrow circle, so the icon centres", () => {
+    // The Button's has-[>svg:first-child]:pl-3.5 out-ranks p-0, which pushed
+    // the icon about 7 px right of centre below 1536 px.
+    for (const name of ["Screens", "Blank every screen"]) {
+      const b = [...document.querySelectorAll<HTMLElement>("button")].find((x) =>
+        x.title.startsWith(name),
+      )!
+      expect(b.className).toContain("max-[1535px]:size-10")
+      expect(b.className).toContain("max-[1535px]:p-0")
+      expect(b.className).toContain("max-[1535px]:has-[>svg:first-child]:pl-0")
+    }
+  })
+
+  it("gives More the same Dark 40 px circle as Settings, before Blank screen", () => {
+    const [more, settings] = tools()
+    expect(more.dataset.variant).toBe("secondary")
+    expect(more.dataset.size).toBe("icon")
+    expect(settings.dataset.variant).toBe("secondary")
+    expect(settings.dataset.size).toBe("icon")
+    const all = [...document.querySelectorAll("[data-slot=top-bar] button")]
+    expect(all.indexOf(more)).toBeLessThan(all.findIndex((b) => b.textContent === "Blank screen"))
+  })
+
+  it("keeps Blank screen dark when it is off, dimming only its label and icon", () => {
+    const blank = [...document.querySelectorAll<HTMLElement>("button")].find((b) =>
+      b.title.startsWith("Blank every screen"),
+    )!
+    expect(blank.getAttribute("aria-disabled")).toBe("true")
+    expect(blank.className).toContain("aria-disabled:opacity-100")
+    expect(blank.className).toContain("aria-disabled:text-off")
+  })
+})
