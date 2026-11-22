@@ -34,6 +34,10 @@ import { invoke } from "@tauri-apps/api/core"
 import { island } from "@/engine/island"
 import { startScreenWatch, WATCH_MS } from "@/engine/screen-watch"
 import { useOutputStore } from "@/stores/output-store"
+import { useNdiStore } from "@/stores/ndi-store"
+import { useStageStore } from "@/lib/stage-sync"
+import { useBroadcastStore } from "@/stores"
+import { availableMonitors } from "@tauri-apps/api/window"
 import { BroadcastSettings } from "./broadcast-settings"
 
 declare global {
@@ -273,28 +277,165 @@ describe("picking in the Screens dialog", () => {
 })
 
 describe("BroadcastSettings", () => {
-  it("scrolls its form above the notice row, so notices never cover its controls", async () => {
+  it("keeps the notice row after the body, so notices never cover its controls", async () => {
     act(() => island.notify({ tone: "error", title: "Could not open the output" }))
     await act(async () => root.render(<BroadcastSettings open onOpenChange={() => {}} />))
 
     const content = document.querySelector<HTMLElement>('[data-slot="dialog-content"]')!
     const notices = content.querySelector<HTMLElement>('[data-slot="dialog-notices"]')!
-    const tabs = content.querySelector<HTMLElement>('[data-slot="tabs"]')!
     expect(notices.textContent).toContain("Could not open the output")
-
-    // The dialog doesn't scroll as a whole. Its form scrolls in a body of its own.
+    // A window with fixed content never scrolls.
     expect(content.className).toMatch(/(^|\s)overflow-hidden(\s|$)/)
-    expect(content.className).toMatch(/(^|\s)flex-col(\s|$)/)
-    expect(tabs.className).toMatch(/(^|\s)overflow-y-auto(\s|$)/)
-    expect(tabs.className).toMatch(/(^|\s)min-h-0(\s|$)/)
-    // The body's negative margins widen it to the dialog's edges. A fixed width
-    // would only shift it left, so the column stretches it instead.
-    expect(tabs.className).not.toMatch(/(^|\s)w-/)
-    // The notices are a row after the body, not in it and not laid over it.
-    expect(tabs.contains(notices)).toBe(false)
+    const body = [...content.children].find((c) => c !== notices && c.tagName === "DIV")!
+    expect(body.querySelector('[class*="overflow-y-auto"]')).toBeNull()
     expect(notices.parentElement).toBe(content)
-    expect(tabs.compareDocumentPosition(notices)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(notices.className).not.toMatch(/(^|\s)(absolute|sticky|fixed)(\s|$)/)
     expect(notices.className).toMatch(/(^|\s)shrink-0(\s|$)/)
+  })
+})
+
+describe("the Screens window", () => {
+  const sw = (name: string) =>
+    document.querySelector<HTMLElement>(`[role="switch"][aria-labelledby="${name}"]`)!
+  const titled = (id: string) => document.getElementById(id)?.textContent
+
+  it("has a title and a labelled switch and picker for each screen", async () => {
+    await openScreens()
+    expect(document.querySelector('[data-slot="dialog-title"]')?.textContent).toBe("Screens")
+    expect(titled("screens-main")).toBe("Main screen")
+    expect(titled("screens-stage")).toBe("Stage screen")
+    expect(titled("screens-ndi")).toBe("NDI stream")
+    for (const id of ["screens-main", "screens-stage", "screens-ndi"]) expect(sw(id)).toBeTruthy()
+    expect(document.querySelector('[aria-label="Display for Main screen"]')).toBeTruthy()
+    expect(document.querySelector('[aria-label="Display for Stage screen"]')).toBeTruthy()
+  })
+
+  it("shows each switch as the screen's open state and toggles through outputs", async () => {
+    // The backend says the room screen is open and the stage display is not.
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      Promise.resolve(cmd === "live_output_is_open" ? true : null),
+    )
+    useOutputStore.setState({ outputOpen: true, stageOpen: false })
+    await openScreens()
+    expect(sw("screens-main").getAttribute("data-state")).toBe("checked")
+    expect(sw("screens-stage").getAttribute("data-state")).toBe("unchecked")
+    vi.mocked(invoke).mockClear()
+    await act(async () => sw("screens-stage").click())
+    expect(vi.mocked(invoke).mock.calls.some(([c]) => c === "show_stage_display")).toBe(true)
+    await act(async () => sw("screens-main").click())
+    expect(vi.mocked(invoke).mock.calls.some(([c]) => c === "hide_live_output")).toBe(true)
+    vi.mocked(invoke).mockImplementation(() => Promise.resolve(null))
+  })
+
+  it("starts and stops the NDI stream from its switch", async () => {
+    await openScreens()
+    expect(sw("screens-ndi").getAttribute("data-state")).toBe("unchecked")
+    await act(async () => sw("screens-ndi").click())
+    expect(useNdiStore.getState().audience.enabled).toBe(true)
+    await act(async () => sw("screens-ndi").click())
+    expect(useNdiStore.getState().audience.enabled).toBe(false)
+  })
+
+  it("lists the displays with their sizes and picks one", async () => {
+    useOutputStore.setState({ outputOpen: false })
+    await openScreens()
+    await act(async () => {
+      roomPicker().focus()
+      roomPicker().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    })
+    const rows = [...document.querySelectorAll('[role="option"]')].map((o) => o.textContent)
+    expect(rows[0]).toContain("Built-in Display")
+    expect(rows[0]).toContain("1920\u00d71080")
+    expect(rows.at(-1)).toContain("Look for screens again")
+    const tv = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) =>
+      o.textContent?.includes("Samsung TV"),
+    )!
+    await act(async () => tv.click())
+    await act(async () => {})
+    expect(useOutputStore.getState().monitorIndex).toBe(1)
+  })
+
+  it("reads the displays again from Look for screens again, without changing the choice", async () => {
+    useOutputStore.setState({ outputOpen: false, monitorIndex: 1 })
+    await openScreens()
+    const before = vi.mocked(availableMonitors).mock.calls.length
+    await act(async () => {
+      roomPicker().focus()
+      roomPicker().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    })
+    const again = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) =>
+      o.textContent?.includes("Look for screens again"),
+    )!
+    await act(async () => again.click())
+    await act(async () => {})
+    expect(vi.mocked(availableMonitors).mock.calls.length).toBeGreaterThan(before)
+    expect(useOutputStore.getState().monitorIndex).toBe(1)
+  })
+
+  it("explains a lone display and offers Look again", async () => {
+    monitors.list = [display("Built-in Display", 0)]
+    useOutputStore.setState({ monitorIndex: 0, outputOpen: false })
+    await openScreens()
+    expect(document.body.textContent).toContain("Only this computer")
+    expect(roomPicker().textContent).toContain("This computer")
+    const look = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent === "Look again",
+    )!
+    const before = vi.mocked(availableMonitors).mock.calls.length
+    await act(async () => look.click())
+    expect(vi.mocked(availableMonitors).mock.calls.length).toBeGreaterThan(before)
+  })
+
+  it("types a stage message, shows it in the stage view and clears it", async () => {
+    useStageStore.setState({ message: "" })
+    await openScreens()
+    const input = document.getElementById("screens-stage-message") as HTMLInputElement
+    expect(document.body.textContent).not.toContain("Clear")
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+      set.call(input, "Wrap up in 2 minutes")
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    expect(useStageStore.getState().message).toBe("Wrap up in 2 minutes")
+    expect(document.body.textContent).toContain("Wrap up in 2 minutes")
+    const clear = [...document.querySelectorAll("button")].find((b) => b.textContent === "Clear")!
+    await act(async () => clear.click())
+    expect(useStageStore.getState().message).toBe("")
+  })
+
+  it("moves between screens with the arrow keys, but not inside a text field", async () => {
+    await openScreens()
+    const selected = () => document.querySelector("[data-selected]")?.getAttribute("data-screen")
+    expect(selected()).toBe("0")
+    const key = async (el: Element, k: string) =>
+      act(
+        async () => void el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })),
+      )
+    await key(sw("screens-main"), "ArrowRight")
+    expect(selected()).toBe("1")
+    expect(document.activeElement).toBe(sw("screens-stage"))
+    await key(sw("screens-stage"), "ArrowRight")
+    await key(sw("screens-ndi"), "ArrowRight")
+    expect(selected()).toBe("2")
+    await key(sw("screens-ndi"), "ArrowLeft")
+    expect(selected()).toBe("1")
+    await key(document.getElementById("screens-stage-message")!, "ArrowRight")
+    expect(selected()).toBe("1")
+  })
+
+  it("keeps the default theme and transition the old dialog had", async () => {
+    await openScreens()
+    expect(document.getElementById("screens-scripture-theme")).toBeTruthy()
+    expect(document.getElementById("screens-song-theme")).toBeTruthy()
+    expect(document.getElementById("screens-transition")?.textContent).toContain("Fade")
+  })
+
+  it("opens the theme designer from Themes", async () => {
+    const onOpenChange = vi.fn()
+    await act(async () => root.render(<BroadcastSettings open onOpenChange={onOpenChange} />))
+    const themes = [...document.querySelectorAll("button")].find((b) => b.textContent === "Themes")!
+    await act(async () => themes.click())
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(useBroadcastStore.getState().isDesignerOpen).toBe(true)
+    useBroadcastStore.getState().setDesignerOpen(false)
   })
 })

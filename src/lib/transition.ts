@@ -253,3 +253,23 @@ export function reduceMotionSpec(spec: TransitionSpec): TransitionSpec {
   if (spec.type === "none") return spec
   return { ...spec, type: "fade", durationMs: Math.min(spec.durationMs, 150) }
 }
+
+export const TYPE_OPTIONS: { value: TransitionType; label: string }[] = [
+  { value: "none", label: "None (cut)" },
+  { value: "fade", label: "Fade" },
+  { value: "crossfade", label: "Crossfade" },
+  { value: "slide", label: "Slide" },
+  { value: "zoom", label: "Zoom" },
+  { value: "wipe", label: "Wipe" },
+  { value: "cover", label: "Cover" },
+  { value: "uncover", label: "Uncover" },
+  { value: "flip", label: "Flip (3D)" },
+  { value: "dissolve", label: "Dissolve" },
+  { value: "iris", label: "Iris" },
+]
+
+/** A transition said briefly, such as "Fade · 0.5 s". */
+export function transitionLabel(t: TransitionSpec): string {
+  const name = TYPE_OPTIONS.find((o) => o.value === t.type)?.label ?? t.type
+  return t.type === "none" ? name : `${name} · ${(t.durationMs / 1000).toFixed(1)} s`
+}

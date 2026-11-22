@@ -4,6 +4,9 @@ import { currentItem, neighborWithSlides, useScheduleStore } from "@/stores/sche
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { slidesForItem } from "@/lib/schedule-slides"
+import { formatRemaining } from "@/lib/countdown"
+import type { BroadcastTheme, CountdownState, VerseRenderData } from "@/types/broadcast"
+import type { MediaItem, Slide, TextElement } from "@/types"
 
 /**
  * Control-window side of the stage display. Works out the next slide from the
@@ -37,7 +40,7 @@ const textOf = (segments: { text: string }[]): string => segments.map((s) => s.t
 
 /** The slide after the live one. That is the next slide in the live item, or
  *  else the first slide of the next schedule item. */
-function computeNext(): StageNext | null {
+export function computeNext(): StageNext | null {
   const s = useScheduleStore.getState()
   if (!s.liveItem) return null
   const bs = useBroadcastStore.getState()
@@ -92,4 +95,43 @@ export function initStageSync(): void {
     push()
   })
   push()
+}
+
+export interface LivePayload {
+  theme: BroadcastTheme
+  verse: VerseRenderData | null
+  media?: MediaItem | null
+  slide?: Slide | null
+  countdown?: CountdownState | null
+}
+
+export interface StageCurrent {
+  label: string
+  text: string
+}
+
+/** Reduce the live payload to what the presenter needs to read. */
+export function currentOf(p: LivePayload | null, now: number): StageCurrent {
+  if (!p?.theme) return { label: "", text: "" }
+  if (p.slide) {
+    const texts = p.slide.elements
+      .filter((e): e is TextElement => e.type === "text")
+      .map((e) => e.text)
+      .filter(Boolean)
+    return { label: "Slide", text: texts.join("   ") }
+  }
+  if (p.media) return { label: "Media", text: p.media.name }
+  if (p.countdown) {
+    return {
+      label: "Countdown",
+      text: `${formatRemaining(p.countdown.endsAtEpochMs - now)}  ${p.countdown.message ?? ""}`.trim(),
+    }
+  }
+  if (p.verse) {
+    return {
+      label: p.verse.reference,
+      text: p.verse.segments.map((s) => s.text).join(" "),
+    }
+  }
+  return { label: "", text: "" }
 }

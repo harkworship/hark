@@ -6,6 +6,7 @@ import { applyNdiOutput, readNdiFeed } from "@/lib/ndi-lifecycle"
 import { cn } from "@/lib/utils"
 import { useNdiFeeds, useNdiStore, type NdiOutputId } from "@/stores/ndi-store"
 import type { NdiAlphaMode, NdiFrameRate, NdiResolution } from "@/types/ndi"
+import { useNdiOutput } from "@/lib/use-ndi-output"
 import { Card, CardHead, Choice, Field } from "./parts"
 
 const SIZES: [NdiResolution, string][] = [
@@ -24,39 +25,28 @@ const BACKGROUNDS: [NdiAlphaMode, string][] = [
   ["premultipliedAlpha", "See-through (premultiplied)"],
 ]
 
-/**
- * One NDI source. Everything shown here comes from the stores: the switch is
- * what the operator asked for, and `useNdiFeeds` is what the backend said
- * when the last start or stop replied.
- */
-function OutputCard({ id, title, detail }: { id: NdiOutputId; title: string; detail: string }) {
-  const cfg = useNdiStore((s) => s[id])
-  const setOutput = useNdiStore((s) => s.setOutput)
-  const { on, unknown, error, failed, busy } = useNdiFeeds((s) => s[id])
-  // The profile is locked while live, while Hark can't tell whether the feed
-  // is off, and while a start or stop is out. Change it while off, then turn on.
-  const locked = cfg.enabled || on || unknown || busy
-  const toggle = (enabled: boolean) => {
-    setOutput(id, { enabled })
-    void applyNdiOutput(id)
-  }
+/** The one-line state of an output, with its error and the unknown-feed buttons. */
+export function NdiStatus({
+  id,
+  className,
+  compact = false,
+}: {
+  id: NdiOutputId
+  className?: string
+  compact?: boolean
+}) {
+  const { cfg, feed } = useNdiOutput(id)
+  const { on, unknown, error, failed, busy } = feed
   const stopping = !cfg.enabled && busy
-
   return (
-    <Card aria-labelledby={`ndi-${id}-title`}>
-      <CardHead
-        id={`ndi-${id}-title`}
-        title={title}
-        detail={detail}
-        aside={
-          <Switch
-            aria-label={`Send ${title} as an NDI source`}
-            checked={cfg.enabled}
-            onCheckedChange={toggle}
-          />
-        }
-      />
-      <p role="status" className="flex items-center gap-2.5 text-sm font-semibold text-text">
+    <div className={cn("flex flex-col gap-4 short:gap-3", className)}>
+      <p
+        role="status"
+        className={cn(
+          "flex items-center gap-2 font-semibold text-text",
+          compact ? "text-compact" : "text-sm",
+        )}
+      >
         <span
           aria-hidden
           className={cn(
@@ -81,42 +71,81 @@ function OutputCard({ id, title, detail }: { id: NdiOutputId; title: string; det
         </p>
       )}
       {unknown && <UnknownFeed id={id} />}
+    </div>
+  )
+}
+
+/** The source name field. */
+export function NdiNameField({ id, label = "Source name" }: { id: NdiOutputId; label?: string }) {
+  const { cfg, setOutput, locked } = useNdiOutput(id)
+  return (
+    <Field id={`ndi-${id}-name`} label={label}>
+      <Input
+        id={`ndi-${id}-name`}
+        value={cfg.sourceName}
+        disabled={locked}
+        onChange={(e) => setOutput(id, { sourceName: e.target.value })}
+      />
+    </Field>
+  )
+}
+
+/** Picture size, frame rate and background. */
+export function NdiPictureFields({ id }: { id: NdiOutputId }) {
+  const { cfg, setOutput, locked } = useNdiOutput(id)
+  return (
+    <>
+      <Field id={`ndi-${id}-size`} label="Picture size">
+        <Choice
+          id={`ndi-${id}-size`}
+          value={cfg.resolution}
+          options={SIZES}
+          disabled={locked}
+          onChange={(resolution) => setOutput(id, { resolution })}
+        />
+      </Field>
+      <Field id={`ndi-${id}-rate`} label="Frame rate">
+        <Choice
+          id={`ndi-${id}-rate`}
+          value={cfg.frameRate}
+          options={RATES}
+          disabled={locked}
+          onChange={(frameRate) => setOutput(id, { frameRate })}
+        />
+      </Field>
+      <Field id={`ndi-${id}-background`} label="Background">
+        <Choice
+          id={`ndi-${id}-background`}
+          value={cfg.alphaMode}
+          options={BACKGROUNDS}
+          disabled={locked}
+          onChange={(alphaMode) => setOutput(id, { alphaMode })}
+        />
+      </Field>
+    </>
+  )
+}
+
+function OutputCard({ id, title, detail }: { id: NdiOutputId; title: string; detail: string }) {
+  const { cfg, toggle } = useNdiOutput(id)
+  return (
+    <Card aria-labelledby={`ndi-${id}-title`}>
+      <CardHead
+        id={`ndi-${id}-title`}
+        title={title}
+        detail={detail}
+        aside={
+          <Switch
+            aria-label={`Send ${title} as an NDI source`}
+            checked={cfg.enabled}
+            onCheckedChange={toggle}
+          />
+        }
+      />
+      <NdiStatus id={id} />
       <div className="grid grid-cols-2 gap-4 short:gap-x-3 short:gap-y-2.5">
-        <Field id={`ndi-${id}-name`} label="Source name">
-          <Input
-            id={`ndi-${id}-name`}
-            value={cfg.sourceName}
-            disabled={locked}
-            onChange={(e) => setOutput(id, { sourceName: e.target.value })}
-          />
-        </Field>
-        <Field id={`ndi-${id}-size`} label="Picture size">
-          <Choice
-            id={`ndi-${id}-size`}
-            value={cfg.resolution}
-            options={SIZES}
-            disabled={locked}
-            onChange={(resolution) => setOutput(id, { resolution })}
-          />
-        </Field>
-        <Field id={`ndi-${id}-rate`} label="Frame rate">
-          <Choice
-            id={`ndi-${id}-rate`}
-            value={cfg.frameRate}
-            options={RATES}
-            disabled={locked}
-            onChange={(frameRate) => setOutput(id, { frameRate })}
-          />
-        </Field>
-        <Field id={`ndi-${id}-background`} label="Background">
-          <Choice
-            id={`ndi-${id}-background`}
-            value={cfg.alphaMode}
-            options={BACKGROUNDS}
-            disabled={locked}
-            onChange={(alphaMode) => setOutput(id, { alphaMode })}
-          />
-        </Field>
+        <NdiNameField id={id} />
+        <NdiPictureFields id={id} />
       </div>
     </Card>
   )
