@@ -24,9 +24,11 @@
 }
 
 @custom-variant booth (&:is([data-mode="booth"] *));
-/* Windows too short for the first launch screens at full size, in four steps.
-   Each one is defined after the one before it, so it wins where they overlap.
-   `low` only trims the space around the card. The rest shrink what is in it. */
+/* Short windows, in steps. 1366x768 is short, 1060x661 and 1024x640 are
+   tight. Screens and dialogs with a fixed amount in them step down their
+   spacing at these heights so they need no scrollbar. Each step is defined
+   after the one before it, so it wins where they overlap. `low` only trims
+   the space around the first launch card. */
 @custom-variant low (@media (max-height: 899px));
 @custom-variant short (@media (max-height: 799px));
 @custom-variant tight (@media (max-height: 680px));
@@ -35,11 +37,6 @@
 @custom-variant squeezed (@media (max-height: 599px));
 /* A dialog or alert dialog is open. Radix puts its content straight on the body. */
 @custom-variant modal-open (&:is(body:has(> [role$="dialog"][data-state="open"]) *));
-
-/* Short windows. 1366x768 is short, 1060x661 and 1024x640 are tight. Fixed
-   forms step down their spacing at these heights so they need no scrollbar. */
-@custom-variant win-short (@media (max-height: 800px));
-@custom-variant win-tight (@media (max-height: 700px));
 
 /* The Slides piece sizes itself by its own card, not the window. `slides` is
    the room under the piece header and `tiles` is the row the tiles sit in. */
@@ -67,9 +64,10 @@
     @slot;
   }
 }
-/* A monitor too short for an icon and a line of detail. Only the title fits. */
-@custom-variant monitor-short {
-  @container monitor (max-height: 7rem) {
+/* An empty state's room (a monitor, or the transcript before it has words)
+   too short for an icon and a line of detail. Only the title fits. */
+@custom-variant room-short {
+  @container room (max-height: 6.5rem) {
     @slot;
   }
 }

@@ -38,14 +38,7 @@ export function EmptyState({
       >
         {title}
       </p>
-      <p
-        className={cn(
-          "max-w-72 text-compact leading-snug text-text-2 monitor-short:hidden",
-          compact && "win-tight:hidden",
-        )}
-      >
-        {detail}
-      </p>
+      <p className="max-w-72 text-compact leading-snug text-text-2 room-short:hidden">{detail}</p>
     </>
   )
   return (
@@ -56,10 +49,7 @@ export function EmptyState({
         "flex flex-1 items-center justify-center",
         inline
           ? "gap-3 px-3 py-2 text-left"
-          : cn(
-              "flex-col text-center",
-              compact ? "gap-1.5 p-3 win-short:gap-1 win-short:p-2" : "gap-2 p-4",
-            ),
+          : cn("flex-col text-center", compact ? "gap-1.5 p-3 short:gap-1 short:p-2" : "gap-2 p-4"),
         className,
       )}
     >
@@ -67,7 +57,7 @@ export function EmptyState({
         aria-hidden
         className={cn(
           "shrink-0 stroke-[1.25] text-text-2",
-          inline ? "size-8" : cn("size-10 monitor-short:hidden", compact && "win-short:hidden"),
+          inline ? "size-8" : cn("size-10 room-short:hidden", compact && "short:hidden"),
         )}
       />
       {inline ? <div className="flex min-w-0 flex-col gap-0.5">{text}</div> : text}

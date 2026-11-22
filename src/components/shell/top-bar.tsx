@@ -88,8 +88,9 @@ export function TopBar() {
       data-slot="top-bar"
       className="mx-4 mt-2 grid h-18 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4"
     >
-      <div className="flex min-w-0 items-center gap-5">
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="flex min-w-0 items-center gap-5 max-[1439px]:gap-3">
+        {/* A long desk name gives way before the date does. */}
+        <div className="flex shrink-0 items-center gap-3">
           <img src={markUrl} alt="" className="size-10 shrink-0" draggable={false} />
           {/* Below 1280 px the Main button needs the room, so the mark stands alone. */}
           <div className="min-w-0 max-[1279px]:hidden">
