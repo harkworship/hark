@@ -888,7 +888,17 @@ describe("Take after Clear preview", () => {
     act(() => scheduleActions.cueVerse(verse, "John 3:16"))
     expect(useBroadcastStore.getState().preview).not.toBeNull()
 
-    act(() => host.querySelector<HTMLButtonElement>('[title="Clear preview"]')!.click())
+    // Clear preview is in Preview's More, opened with the mouse.
+    act(() => {
+      host
+        .querySelector('[aria-label="Preview options"]')!
+        .dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }))
+    })
+    const clear = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (i) => i.textContent === "Clear preview",
+    )!
+    act(() => clear.click())
+    expect(useBroadcastStore.getState().preview).toBeNull()
     act(() => press(document.body, key))
 
     expect(useBroadcastStore.getState().program).toBeNull()

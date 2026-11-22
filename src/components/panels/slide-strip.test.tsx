@@ -347,7 +347,7 @@ describe("slide strip with a deck edited in the Studio", () => {
       await act(async () => saveInStudio([s1, { ...s3, hidden: true }, s4, s2]))
 
       expect(tileText()).toEqual(["s1", "s4", "s2"])
-      expect(host.textContent).toContain("3/3")
+      expect(host.textContent).toContain("Slide 3 of 3")
       // The red mark follows s2, which is still on air.
       expect(redTile()).toBe(2)
 
@@ -681,7 +681,7 @@ describe("slide strip with a deck edited in the Studio", () => {
 
         it("keeps the Program counter and Next, and Next airs B", async () => {
           await hideLiveA()
-          expect(host.textContent).toContain("–/1")
+          expect(host.textContent).toContain("Slide – of 1")
           const next = button("Next slide")!
           expect(next.disabled).toBe(false)
           expect(button("Previous slide")!.disabled).toBe(true)
@@ -735,12 +735,12 @@ describe("slide strip with a deck edited in the Studio", () => {
         const [s1, s2, s3] = DECK.slides
         await act(async () => saveInStudio([s1, s2, s3, slide("s5")]))
         expect(onAir()).toBe("s4")
-        expect(host.textContent).toContain("–/4")
+        expect(host.textContent).toContain("Slide – of 4")
         const next = host.querySelector<HTMLButtonElement>('button[title^="Next slide"]')!
         expect(next.disabled).toBe(false)
         await act(async () => next.click())
         expect(onAir()).toBe("s5")
-        expect(host.textContent).toContain("4/4")
+        expect(host.textContent).toContain("Slide 4 of 4")
       })
 
       it("the Program counter shows no place when the live first slide is hidden", async () => {
@@ -751,8 +751,8 @@ describe("slide strip with a deck edited in the Studio", () => {
         const [s1, s2, s3, s4] = DECK.slides
         await act(async () => saveInStudio([{ ...s1, hidden: true }, s2, s3, s4]))
         expect(onAir()).toBe("s1")
-        expect(host.textContent).toContain("–/3")
-        expect(host.textContent).not.toContain("0/3")
+        expect(host.textContent).toContain("Slide – of 3")
+        expect(host.textContent).not.toContain("Slide 0 of 3")
       })
 
       it("hiding one slide before the live s3 keeps s3 live and red", async () => {
