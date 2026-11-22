@@ -1,5 +1,7 @@
 import { outputs } from "@/engine"
-import { PanelHeader } from "@/components/ui/panel-header"
+import { PanelHeader, PieceMore } from "@/components/ui/panel-header"
+import { PIECE_SHELL } from "@/components/ui/piece"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/ui/empty-state"
 import { StagePreview, STAGE_BODY, STAGE_FIT } from "@/components/ui/stage-preview"
@@ -98,15 +100,12 @@ export function ProgramPanel() {
   const retained = useOutputStore(roomShowsRetained) && !onAir
 
   return (
-    <div
-      data-slot="program-panel"
-      className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-card-edge bg-surface"
-    >
+    <div data-slot="program-panel" className={PIECE_SHELL}>
       {/* At the 1024px minimum window Program can be 160px wide. Below 25rem
           the buttons drop their visible labels (the text stays for screen
           readers) and the build count. Below 14rem the output buttons share
           the title row and the step group takes the second row. */}
-      <PanelHeader title="On screen" className="flex-wrap gap-y-1 py-1.5 [&>div]:contents">
+      <PanelHeader title="On screen" className="flex-wrap gap-y-1 [&>div]:contents">
         <div
           data-slot="program-controls"
           className={cn(
@@ -147,6 +146,21 @@ export function ProgramPanel() {
               )}
               <span className={COMPACT_LABEL}>{outputOpen ? "Hide output" : "Show output"}</span>
             </Button>
+            {/* More sits with the output buttons, so it stays on the title row
+                when the step group wraps under it. */}
+            <PieceMore title="On screen">
+              <DropdownMenuItem
+                disabled={!onAir && !retained}
+                onSelect={() => useBroadcastStore.getState().clearProgram()}
+              >
+                <SquareIcon />
+                Black
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void outputs.toggle("live")}>
+                {outputOpen ? <MonitorOffIcon /> : <MonitorIcon />}
+                {outputOpen ? "Hide output" : "Show output"}
+              </DropdownMenuItem>
+            </PieceMore>
           </div>
           {canStep && (
             <div data-slot="program-step" className={cn("flex items-center gap-0.5", TWO_ROW_STEP)}>

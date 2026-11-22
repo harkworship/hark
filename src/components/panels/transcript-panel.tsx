@@ -1,4 +1,6 @@
 import { PanelHeader } from "@/components/ui/panel-header"
+import { PIECE_SHELL } from "@/components/ui/piece"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { LevelMeter } from "@/components/ui/level-meter"
 import { Button } from "@/components/ui/button"
 import {
@@ -127,11 +129,29 @@ export function TranscriptPanel() {
   const stopFailed = useTranscriptStore((s) => s.stopError !== null)
 
   return (
-    <div
-      data-slot="transcript-panel"
-      className="flex flex-col overflow-hidden rounded-lg border border-card-edge bg-surface"
-    >
-      <PanelHeader title="Live transcript" icon={<MicIcon className="size-3" />}>
+    <div data-slot="transcript-panel" className={PIECE_SHELL}>
+      <PanelHeader
+        title="Transcript"
+        menu={
+          <>
+            {listening || stopFailed ? (
+              <DropdownMenuItem onSelect={stopTranscription}>
+                <MicOffIcon />
+                {listening ? "Stop transcribing" : "Try stopping again"}
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem onSelect={startTranscription}>
+                <MicIcon />
+                Start transcribing
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onSelect={sermon.toggle}>
+              <SparklesIcon />
+              {sermon.enabled ? "Turn sermon mode off" : "Turn sermon mode on"}
+            </DropdownMenuItem>
+          </>
+        }
+      >
         <div className="flex items-end gap-2 pb-px">
           <Button
             variant={sermon.enabled ? "secondary" : "ghost"}
@@ -167,7 +187,7 @@ export function TranscriptPanel() {
       <div ref={followTranscript} className="relative min-h-0 flex-1 overflow-y-auto">
         <div
           className={cn(
-            "flex flex-col gap-2 p-3",
+            "flex flex-col gap-2 px-0.5",
             segments.length === 0 && !hasPartial && "h-full",
           )}
         >

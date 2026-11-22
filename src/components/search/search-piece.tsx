@@ -4,6 +4,9 @@ import { MediaTab } from "@/components/panels/media-tab"
 import { PresentationsTab } from "@/components/panels/presentations-tab"
 import { SongsTab } from "@/components/panels/songs-tab"
 import { Button } from "@/components/ui/button"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import { PanelHeader } from "@/components/ui/panel-header"
+import { PIECE_SHELL } from "@/components/ui/piece"
 import { songActions } from "@/hooks/use-songs"
 import { MOD } from "@/lib/keys"
 import { search } from "@/search/store"
@@ -25,11 +28,24 @@ const LIBRARIES: { value: Library; label: string }[] = [
 export function SearchPiece() {
   const [library, setLibrary] = useState<Library>("songs")
   return (
-    <div
-      data-slot="search-piece"
-      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-hairline bg-surface"
-    >
-      <div className="flex shrink-0 items-center gap-2 border-b border-hairline p-2">
+    <div data-slot="search-piece" className={PIECE_SHELL}>
+      <PanelHeader
+        title="Search"
+        menu={
+          <>
+            <DropdownMenuItem onSelect={() => search.openFinder()}>
+              <SearchIcon />
+              Find
+              <kbd className="ml-auto font-sans text-xs text-text-3">{MOD}K</kbd>
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => search.openPicker()}>
+              <BookOpenIcon />
+              Choose a Bible verse
+            </DropdownMenuItem>
+          </>
+        }
+      />
+      <div className="flex shrink-0 items-center gap-2">
         <button
           type="button"
           onClick={() => search.openFinder()}

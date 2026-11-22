@@ -1,6 +1,8 @@
 import { useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { PanelHeader } from "@/components/ui/panel-header"
+import { PIECE_SHELL } from "@/components/ui/piece"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
@@ -14,6 +16,7 @@ import {
   GripVerticalIcon,
   ListIcon,
   PlusIcon,
+  Trash2Icon,
 } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { search } from "@/search/store"
@@ -251,20 +254,26 @@ export function SchedulePanel() {
   }
 
   return (
-    <div
-      data-slot="schedule-panel"
-      className="flex flex-col overflow-hidden rounded-lg border border-card-edge bg-surface"
-    >
-      <PanelHeader title="Schedule">
-        <div className="flex items-center gap-2">
-          <Badge variant="outline">{items.length}</Badge>
-          <button
-            onClick={() => useScheduleStore.getState().clearSchedule()}
-            className="text-2xs text-text-3 transition-colors hover:text-text"
-          >
-            Clear all
-          </button>
-        </div>
+    <div data-slot="schedule-panel" className={PIECE_SHELL}>
+      <PanelHeader
+        title="Schedule"
+        menu={
+          <>
+            <DropdownMenuItem onSelect={() => search.openFinder()}>
+              <PlusIcon />
+              Add item
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={items.length === 0}
+              onSelect={() => useScheduleStore.getState().clearSchedule()}
+            >
+              <Trash2Icon />
+              Clear schedule
+            </DropdownMenuItem>
+          </>
+        }
+      >
+        <Badge variant="outline">{items.length}</Badge>
       </PanelHeader>
 
       <div
@@ -273,7 +282,7 @@ export function SchedulePanel() {
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleExternalDrop}
       >
-        <div className={cn("flex flex-col gap-0.5 p-1.5", items.length === 0 && "h-full")}>
+        <div className={cn("flex flex-col gap-0.5", items.length === 0 && "h-full")}>
           {items.length === 0 && (
             <EmptyState
               icon={ListIcon}

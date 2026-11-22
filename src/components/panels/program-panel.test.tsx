@@ -313,7 +313,13 @@ describe("program header", () => {
     const focusable = [...header().querySelectorAll("button")].map(
       (b) => b.getAttribute("aria-label") ?? b.title,
     )
-    expect(focusable).toEqual(["Black", "Show output", "Previous slide", "Next slide"])
+    expect(focusable).toEqual([
+      "Black",
+      "Show output",
+      "On screen options",
+      "Previous slide",
+      "Next slide",
+    ])
     for (const el of header().querySelectorAll("*")) {
       expect(el.getAttribute("class") ?? "", el.outerHTML.slice(0, 60)).not.toMatch(
         /(^|[\s:])order-/,

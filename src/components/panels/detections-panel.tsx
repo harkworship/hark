@@ -1,12 +1,15 @@
 import { invoke } from "@tauri-apps/api/core"
 import { PanelHeader } from "@/components/ui/panel-header"
+import { PIECE_SHELL } from "@/components/ui/piece"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { ConfidenceDot } from "@/components/ui/confidence-dot"
 import { Button } from "@/components/ui/button"
-import { BookOpenIcon, MusicIcon, PlayIcon, PlusIcon } from "lucide-react"
+import { BookOpenIcon, MusicIcon, PlayIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { useDetection, detectionActions } from "@/hooks/use-detection"
 import { bibleActions } from "@/hooks/use-bible"
 import { useScheduleStore, useBibleStore, useSongDetectionStore, scheduleActions } from "@/stores"
+import { cn } from "@/lib/utils"
 import type { DetectionResult, Song, SongDetectionResult, Verse } from "@/types"
 
 const SOURCE_COLORS: Record<string, { bg: string; text: string; label: string }> = {
@@ -183,21 +186,22 @@ export function DetectionsPanel() {
   const songDetections = useSongDetectionStore((s) => s.songDetections)
 
   return (
-    <div
-      data-slot="detections-panel"
-      className="flex h-full flex-col overflow-hidden rounded-lg border border-card-edge bg-surface"
-    >
-      <PanelHeader title="Heard today">
-        <button
-          onClick={() => {
-            detectionActions.clearDetections()
-            useSongDetectionStore.getState().clearSongDetections()
-          }}
-          className="text-2xs text-text-3 transition-colors hover:text-text"
-        >
-          Clear all
-        </button>
-      </PanelHeader>
+    <div data-slot="detections-panel" className={cn(PIECE_SHELL, "h-full")}>
+      <PanelHeader
+        title="Heard today"
+        menu={
+          <DropdownMenuItem
+            disabled={detections.length === 0 && songDetections.length === 0}
+            onSelect={() => {
+              detectionActions.clearDetections()
+              useSongDetectionStore.getState().clearSongDetections()
+            }}
+          >
+            <Trash2Icon />
+            Clear heard today
+          </DropdownMenuItem>
+        }
+      />
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex h-full flex-col gap-0">

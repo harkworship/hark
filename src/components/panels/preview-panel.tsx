@@ -1,4 +1,6 @@
 import { PanelHeader } from "@/components/ui/panel-header"
+import { PIECE_SHELL } from "@/components/ui/piece"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { StagePreview, STAGE_BODY, STAGE_FIT } from "@/components/ui/stage-preview"
 import { Button } from "@/components/ui/button"
 import { EyeIcon, SendHorizonalIcon, XIcon } from "lucide-react"
@@ -25,16 +27,28 @@ export function PreviewPanel() {
   const hasPreview = preview !== null || previewMedia !== null || previewSlide !== null
 
   return (
-    <div
-      data-slot="preview-panel"
-      className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-card-edge bg-surface"
-    >
+    <div data-slot="preview-panel" className={PIECE_SHELL}>
       {/* Measured in Chrome: the title and full controls need 210px inside
           the header's padding. Below 16rem (256px) Take drops its key hint
           and arrow, so a 1280px window (288px header) keeps them and a 1024px
           one (160px) does not. The controls wrap under the title if they
           still do not fit. */}
-      <PanelHeader title="Preview" className="flex-wrap py-1.5">
+      <PanelHeader
+        title="Preview"
+        className="flex-wrap"
+        menu={
+          <>
+            <DropdownMenuItem disabled={!hasPreview} onSelect={() => scheduleActions.commitLive()}>
+              <SendHorizonalIcon />
+              Take
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={!hasPreview} onSelect={() => scheduleActions.clearCue()}>
+              <XIcon />
+              Clear preview
+            </DropdownMenuItem>
+          </>
+        }
+      >
         <Button
           variant="ghost"
           size="icon-xs"
