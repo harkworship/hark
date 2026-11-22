@@ -24,6 +24,15 @@
 }
 
 @custom-variant booth (&:is([data-mode="booth"] *));
+/* Windows too short for the first launch screens at full size, in four steps.
+   Each one is defined after the one before it, so it wins where they overlap.
+   `low` only trims the space around the card. The rest shrink what is in it. */
+@custom-variant low (@media (max-height: 899px));
+@custom-variant short (@media (max-height: 799px));
+@custom-variant tight (@media (max-height: 680px));
+@custom-variant cramped (@media (max-height: 620px));
+/* Below the smallest window the screens are laid out for. They scroll here. */
+@custom-variant squeezed (@media (max-height: 599px));
 /* A dialog or alert dialog is open. Radix puts its content straight on the body. */
 @custom-variant modal-open (&:is(body:has(> [role$="dialog"][data-state="open"]) *));
 

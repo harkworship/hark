@@ -21,6 +21,7 @@ import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
 import { elapsed, HEARD_MS, island, useIsland, type Heard, type LostScreen } from "@/engine/island"
 import { retryScreen } from "@/engine/screen-watch"
 import { transcription } from "@/engine/transcription"
+import { useSetupCovers } from "@/lib/setup-covers"
 import { cn } from "@/lib/utils"
 import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
@@ -94,6 +95,9 @@ function IslandBody() {
   const lostOpen = useIsland((s) => s.screenLost?.open ?? false)
   const hasNotice = useIsland((s) => s.errors.length > 0 || s.notice !== null)
   const open = hasHeard || problemOpen || lostOpen || hasNotice
+  // The setup screens cover the window, island included. Hidden, it can't be
+  // clicked or tabbed to behind them, and it comes back when they go.
+  const covered = useSetupCovers()
 
   // The status row stays put. The dark card behind it widens and grows down
   // over the panels when something opens, without moving anything else.
@@ -106,6 +110,7 @@ function IslandBody() {
         // Centred in the 72 px top bar, which starts 8 px down.
         "fixed top-4.5 left-1/2 z-40 flex h-13 -translate-x-1/2 justify-center text-text",
         ROW_WIDTH,
+        covered && "invisible",
       )}
     >
       {/* Screen readers hear the island through these lines. They are always

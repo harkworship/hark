@@ -12,11 +12,11 @@ import { Slider } from "@/components/ui/slider"
 import { micTest, switchToDefaultMic, useMicCheck, useMicTest } from "@/engine/mic"
 import { all } from "@/engine/tauri"
 import { litBars } from "@/lib/level"
+import { DEFAULT, systemDefault, useMicChoices } from "@/lib/mic-choices"
 import { cn } from "@/lib/utils"
 import { useAudioStore } from "@/stores/audio-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
-import type { DeviceInfo } from "@/types"
 import { Card, FieldLabel, Rule, SectionHead } from "./parts"
 
 export function MicrophoneSection() {
@@ -144,30 +144,17 @@ function Step({
   )
 }
 
-const DEFAULT = "__default__"
-
-/** The name of the computer's default mic, unless it is only called "default". */
-function systemDefault(devices: DeviceInfo[]): string | undefined {
-  const name = devices.find((d) => d.is_default)?.name
-  return name && name.toLowerCase() !== "default" ? name : undefined
-}
-
-/** The mic choice. A saved mic that is no longer plugged in shows as not found. First launch setup uses it too. */
+/** The mic choice. A saved mic that is no longer plugged in shows as not found. */
 export function DeviceSelect(props: { id: string; "aria-label"?: string }) {
-  const devices = useAudioStore((s) => s.devices)
-  const lost = useAudioStore((s) => s.sourceLost)
-  const deviceId = useSettingsStore((s) => s.audioDeviceId)
-  const setDeviceId = useSettingsStore((s) => s.setAudioDeviceId)
-  const fallback = systemDefault(devices)
-  const missing =
-    deviceId !== null && (devices.length > 0 || lost) && !devices.some((d) => d.id === deviceId)
+  const { devices, lost, fallback, missing, value, choose } = useMicChoices()
 
   return (
-    <Select
-      value={deviceId ?? DEFAULT}
-      onValueChange={(v) => setDeviceId(v === DEFAULT ? null : v)}
-    >
-      <SelectTrigger {...props} aria-invalid={missing || lost || undefined} className="w-full">
+    <Select value={value} onValueChange={choose}>
+      <SelectTrigger
+        {...props}
+        aria-invalid={missing !== null || lost || undefined}
+        className="w-full"
+      >
         <SelectValue />
       </SelectTrigger>
       <SelectContent position="popper">
@@ -177,9 +164,9 @@ export function DeviceSelect(props: { id: string; "aria-label"?: string }) {
             {d.name}
           </SelectItem>
         ))}
-        {missing && (
-          <SelectItem value={deviceId} disabled>
-            {deviceId} · not found
+        {missing !== null && (
+          <SelectItem value={missing} disabled>
+            {missing} · not found
           </SelectItem>
         )}
       </SelectContent>
@@ -213,11 +200,11 @@ function bindMeter(el: HTMLDivElement | null) {
   let heardAt = -Infinity
   let said = ""
   const paint = (rms: number) => {
-    const lit = litBars(rms, SEGMENTS)
+    const lit = litBars(rms, spans.length)
     if (lit >= HEARD) heardAt = performance.now()
     if (lit === shown) return
     shown = lit
-    bar.setAttribute("aria-valuenow", String(Math.round((lit / SEGMENTS) * 100)))
+    bar.setAttribute("aria-valuenow", String(Math.round((lit / spans.length) * 100)))
     spans.forEach((s, i) => s.toggleAttribute("data-lit", i < lit))
   }
   // The status only changes when it flips, so it is announced once per change.
@@ -241,8 +228,24 @@ function bindMeter(el: HTMLDivElement | null) {
   ])
 }
 
-/** The input level as 48 segments, with the zone speech should reach. First launch setup uses it too. */
-export function MicMeter() {
+/** Bar heights for the small meter, as a share of its height. */
+const SMALL_BARS = [30, 45, 35, 60, 45, 75, 55, 100, 65, 85, 50, 40, 55, 30, 20, 35]
+
+/** What the small meter says, when the standard words don't fit. */
+interface MeterWords {
+  hearing?: string
+  quiet?: string
+  /** The quiet line is a warning, in amber with a triangle. */
+  quietWarns?: boolean
+}
+
+/**
+ * The input level as 48 segments, with the zone speech should reach. First
+ * launch setup uses it too, and shows `small`: a short row of bars with the
+ * status beside it.
+ */
+export function MicMeter({ small = false, words }: { small?: boolean; words?: MeterWords }) {
+  if (small) return <SmallMeter words={words} />
   return (
     <div ref={bindMeter} className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
@@ -302,6 +305,51 @@ export function MicMeter() {
         <span>Too quiet</span>
         <span className="absolute left-[52%] -translate-x-1/2">Speech should land here</span>
         <span>Too loud</span>
+      </div>
+    </div>
+  )
+}
+
+function SmallMeter({ words }: { words?: MeterWords }) {
+  const warns = words?.quietWarns ?? true
+  return (
+    <div ref={bindMeter} className="flex items-center gap-4">
+      <span role="status" className="text-compact font-semibold">
+        <span data-hearing-status="hearing" hidden className="text-action">
+          {words?.hearing ?? "Hearing you"}
+        </span>
+        <span
+          data-hearing-status="quiet"
+          hidden
+          className={cn("flex items-center gap-1.5", warns ? "text-warning" : "text-text-3")}
+        >
+          {warns && <TriangleAlertIcon className="size-4" aria-hidden />}
+          {words?.quiet ?? "Not hearing anything"}
+        </span>
+        <span
+          data-hearing-status="failed"
+          hidden
+          className="flex items-center gap-1.5 text-warning"
+        >
+          <TriangleAlertIcon className="size-4" aria-hidden />
+          Can't open this mic. Trying again.
+        </span>
+      </span>
+      <div
+        role="meter"
+        aria-label="Input level"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={0}
+        className="flex h-6 items-end gap-0.5"
+      >
+        {SMALL_BARS.map((h, i) => (
+          <span
+            key={i}
+            style={{ height: `${h}%` }}
+            className="w-1 rounded-xs bg-meter-off transition-[background-color] duration-(--duration-instant) data-lit:bg-action"
+          />
+        ))}
       </div>
     </div>
   )

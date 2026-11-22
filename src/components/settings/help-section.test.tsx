@@ -73,7 +73,7 @@ afterEach(() => {
 describe("Start tour in Settings Help", () => {
   it("closes setup's mic check, so capture stops under the tour", async () => {
     // Setup's mic list is open behind Settings, so the mic check is capturing.
-    act(() => setup.chooseMic())
+    act(() => setup.goto("mic"))
     expect(calls).toContain("start_mic_check")
     calls.length = 0
 
