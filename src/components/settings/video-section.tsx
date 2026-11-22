@@ -17,7 +17,11 @@ const SIZES: [NdiResolution, string][] = [
 
 const RATES: [NdiFrameRate, string][] = [
   ["fps24", "24 frames per second"],
+  ["fps25", "25 frames per second"],
+  ["fps2997", "29.97 frames per second"],
   ["fps30", "30 frames per second"],
+  ["fps50", "50 frames per second"],
+  ["fps5994", "59.94 frames per second"],
   ["fps60", "60 frames per second"],
 ]
 

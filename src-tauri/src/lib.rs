@@ -142,6 +142,13 @@ pub fn run() {
 
             memstats::spawn();
 
+            // NDI ships with Hark under <resource dir>/ndi (see tauri.<os>.conf.json).
+            if let Ok(dir) = app.path().resource_dir() {
+                if let Ok(mut ndi) = app.state::<Mutex<hark_broadcast::ndi::NdiRuntime>>().lock() {
+                    ndi.set_resource_ndi_dir(dir.join("ndi"));
+                }
+            }
+
             // Use the resource dir in production and fall back to the dev path.
             let db_path = app
                 .path()

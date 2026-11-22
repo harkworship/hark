@@ -53,7 +53,7 @@ pub struct NdiStatusResponse {
     pub active: bool,
     pub width: u32,
     pub height: u32,
-    pub fps: u32,
+    pub fps: f64,
 }
 
 #[tauri::command]
