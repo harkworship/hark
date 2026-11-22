@@ -64,7 +64,7 @@ export function DeskButton() {
           <Button
             ref={buttonRef}
             variant="secondary"
-            className="max-w-48 min-w-0"
+            className="max-w-48 min-w-0 shrink"
             data-desk-button
             aria-label={`Desk: ${current.name}${key ? `, ${key}` : ""}`}
           >

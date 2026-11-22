@@ -146,7 +146,11 @@ export function TranscriptPanel() {
         }
       />
 
-      <div ref={followTranscript} className="min-h-0 flex-1 overflow-y-auto">
+      {/* The room the empty state fits its detail to. */}
+      <div
+        ref={followTranscript}
+        className="[container-type:size] min-h-0 flex-1 overflow-y-auto [container-name:room]"
+      >
         <div
           className={cn(
             "flex flex-col gap-3 px-0.5",

@@ -169,7 +169,7 @@ export function BroadcastSettings({
       {children && <DialogTrigger asChild>{children}</DialogTrigger>}
       <DialogContent
         ref={onOpened}
-        className="flex max-h-[85vh] flex-col gap-4 overflow-hidden sm:max-w-[440px]"
+        className="flex max-h-[85vh] flex-col gap-4 overflow-hidden sm:max-w-[440px] has-[[data-tab=ndi][data-state=active]]:sm:max-w-[760px] short:max-h-[calc(100vh-1rem)] short:gap-3 tight:py-4"
         showCloseButton={true}
       >
         <DialogHeader>
@@ -193,7 +193,7 @@ export function BroadcastSettings({
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value="themes" className="mt-4 space-y-4">
+          <TabsContent value="themes" className="mt-4 space-y-4 short:mt-3 short:space-y-3">
             {/* One default theme per content type. The live output picks by what's playing. */}
             <div className="space-y-1.5">
               <label className="text-xs text-text-3">Scripture theme</label>
@@ -235,7 +235,7 @@ export function BroadcastSettings({
             </div>
           </TabsContent>
 
-          <TabsContent value="motion" className="mt-4 space-y-4">
+          <TabsContent value="motion" className="mt-4 space-y-4 short:mt-3 short:space-y-3">
             <div className="space-y-1.5">
               <label className="text-xs text-text-3">Default transition</label>
               <TransitionFields
@@ -254,7 +254,11 @@ export function BroadcastSettings({
             </div>
           </TabsContent>
 
-          <TabsContent value="output" className="mt-4 space-y-4" ref={followChoice}>
+          <TabsContent
+            value="output"
+            className="mt-4 space-y-4 short:mt-3 short:space-y-3"
+            ref={followChoice}
+          >
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <label className="text-xs text-text-3">Target Monitor</label>
@@ -397,7 +401,7 @@ export function BroadcastSettings({
             </div>
           </TabsContent>
 
-          <TabsContent value="ndi" className="mt-4">
+          <TabsContent value="ndi" data-tab="ndi" className="mt-4">
             <NdiSection />
           </TabsContent>
         </Tabs>
