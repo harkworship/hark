@@ -24,6 +24,8 @@
 }
 
 @custom-variant booth (&:is([data-mode="booth"] *));
+/* A window too short for the first launch screens at full size. */
+@custom-variant short (@media (max-height: 760px));
 /* A dialog or alert dialog is open. Radix puts its content straight on the body. */
 @custom-variant modal-open (&:is(body:has(> [role$="dialog"][data-state="open"]) *));
 

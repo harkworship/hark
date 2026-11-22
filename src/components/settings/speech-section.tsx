@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Switch } from "@/components/ui/switch"
 import { openSettings } from "@/lib/settings-dialog"
+import { SPEED_CHOICES } from "@/lib/speed-choices"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { cn } from "@/lib/utils"
@@ -123,12 +124,7 @@ function SpeedOptions() {
         onValueChange={(v) => setMode(v as typeof mode)}
         className="flex flex-wrap gap-x-6 gap-y-2"
       >
-        {(
-          [
-            ["auto", "Use the graphics card when there is one"],
-            ["cpu", "Processor only"],
-          ] as const
-        ).map(([value, label]) => (
+        {SPEED_CHOICES.map(([value, label]) => (
           <div key={value} className="flex items-center gap-2">
             <RadioGroupItem id={`speed-${value}`} value={value} className={CHOSEN} />
             <label htmlFor={`speed-${value}`} className="cursor-pointer text-compact text-text">

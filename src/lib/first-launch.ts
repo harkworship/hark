@@ -2,49 +2,82 @@ import { create } from "zustand"
 import { notify } from "@/engine/notify"
 import { transcription } from "@/engine/transcription"
 import { refreshDevices } from "@/lib/settings-dialog"
+import { useDetectionStore } from "@/stores/detection-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import type { DetectionResult } from "@/types"
 
 /**
- * First launch setup: choose a mic, connect speech recognition, then start
- * listening. A fresh install has no mic chosen and no Deepgram key, so it
- * starts with `setupDone` off. Settings hydration turns it on for a copy of
- * Hark that had either before setup existed. Setup is done for good the
- * first time Hark really listens, from here or from anywhere else: the speech
- * service connected and the mic sent audio (see `transcription.ready`).
+ * First launch setup: a welcome, then three steps. Choose a mic, choose where
+ * speech becomes words, and try it by saying a verse. A fresh install has no
+ * mic chosen and no Deepgram key, so it starts with `setupDone` off. Settings
+ * hydration turns it on for a copy of Hark that had either before setup
+ * existed. Setup is done for good the first time Hark really listens, from
+ * here or from anywhere else: the speech service connected and the mic sent
+ * audio (see `transcription.ready`). That can happen while step 3 is still on
+ * screen, so the screens stay until the operator opens Hark.
  */
+export type SetupStage = "welcome" | "mic" | "speech" | "try"
+
+/** The screens in order. The rail marks the steps before the current one done. */
+export const STAGES: SetupStage[] = ["welcome", "mic", "speech", "try"]
+
 interface SetupState {
+  stage: SetupStage
   /** Step 1 is open, with the mic list and the level bar. */
   choosingMic: boolean
-  /** Step 1 is done. */
-  micChosen: boolean
-  /** Step 2 was done by choosing speech on this computer instead of a key. */
+  /** Speech on this computer is chosen for step 2, instead of a key. */
   offline: boolean
+  /** Step 2 was shown, so its default is not picked again. */
+  speechShown: boolean
   /** Put away until Hark next starts. */
   hidden: boolean
-  /** Setup was finished in this session, so the tour can be offered. */
+  /** The operator opened Hark from step 3, so the tour can be offered. */
   finished: boolean
-  /** Start listening was pressed and Hark is starting. */
+  /** Step 3 has started listening, so the screens stay even once setup is done. */
+  running: boolean
+  /** Hark is starting to listen for step 3. */
   starting: boolean
+  /** Step 3 is listening: the speech service connected and the mic sent audio. */
+  listening: boolean
   /** Why Hark couldn't start listening, said for the operator. */
   error: string | null
+  /** When step 3 began listening, so only what Hark heard since counts. */
+  since: number
+  /** How many phrases were in the transcript before step 3 began. */
+  from: number
+  /** The first verse Hark detected in step 3. */
+  found: DetectionResult | null
+  /** The session step 3 started, so only that one is stopped on the way out. */
+  origin: number | null
 }
 
 const START: SetupState = {
+  stage: "welcome",
   choosingMic: false,
-  micChosen: false,
   offline: false,
+  speechShown: false,
   hidden: false,
   finished: false,
+  running: false,
   starting: false,
+  listening: false,
   error: null,
+  since: 0,
+  from: 0,
+  found: null,
+  origin: null,
 }
 
 export const useSetup = create<SetupState>(() => START)
 
-/** Setup shows until it is done, unless it was put away for now. */
+/**
+ * Setup shows until the operator opens Hark or puts it away for now. A copy
+ * of Hark that was set up before shows nothing, unless step 3 is running.
+ */
 export function setupShowing(): boolean {
-  return !useSettingsStore.getState().setupDone && !useSetup.getState().hidden
+  const s = useSetup.getState()
+  return !s.hidden && !s.finished && (!useSettingsStore.getState().setupDone || s.running)
 }
 
 /** The tour is offered once, right after setup is finished. */
@@ -113,25 +146,62 @@ async function readyInTime(whisper: boolean, origin: number): Promise<string | n
   return why
 }
 
-export const setup = {
-  chooseMic() {
-    useSetup.setState({ choosingMic: true })
-    void refreshDevices()
-  },
+/** Numbers each try at step 3, so one the operator left is dropped when it replies. */
+let attempt = 0
 
-  keepMic() {
-    useSetup.setState({ choosingMic: false, micChosen: true })
+/** Stop the session step 3 started, if it is still the one running. */
+function stopOurs(): void {
+  const mine = useSetup.getState().origin
+  if (mine === null) return
+  if (useTranscriptStore.getState().isTranscribing && transcription.origin() === mine) {
+    void transcription.stop()
+  }
+}
+
+/** The first detection heard since step 3 began listening. */
+function firstHeard(): DetectionResult | null {
+  const { since } = useSetup.getState()
+  const { detections, heardAt } = useDetectionStore.getState()
+  // The list is newest first, so the last match is the first one heard.
+  return detections.filter((d) => (heardAt[d.verse_ref] ?? 0) >= since).at(-1) ?? null
+}
+
+useDetectionStore.subscribe(() => {
+  const s = useSetup.getState()
+  if (s.stage !== "try" || s.found !== null || s.since === 0) return
+  const found = firstHeard()
+  if (found) useSetup.setState({ found })
+})
+
+export const setup = {
+  /** Go to a screen. Step 1 checks the mic, and step 3 listens. */
+  goto(stage: SetupStage) {
+    const s = useSetup.getState()
+    if (s.stage === "try" && stage !== "try") {
+      attempt++
+      stopOurs()
+      useSetup.setState({ starting: false, listening: false, error: null, found: null })
+    }
+    const patch: Partial<SetupState> = { stage, choosingMic: stage === "mic" }
+    if (stage === "speech" && !s.speechShown) {
+      // A saved key is used. Without one, speech on this computer needs nothing.
+      patch.speechShown = true
+      patch.offline = useSettingsStore.getState().deepgramApiKey === null
+    }
+    useSetup.setState(patch)
+    if (stage === "mic") void refreshDevices()
+    if (stage === "try") void setup.listen()
   },
 
   /** Whisper needs no key, so it also completes step 2. */
   useOffline() {
     useSettingsStore.getState().setSttProvider("whisper")
-    useSetup.setState({ offline: true, error: null })
+    useSetup.setState({ offline: true, speechShown: true, error: null })
   },
 
   /** Back to step 2 with a key, as when Whisper isn't in this copy of Hark. */
   useKey() {
-    useSetup.setState({ offline: false, error: null })
+    useSetup.setState({ offline: false, speechShown: true, error: null })
   },
 
   /** Close the mic list without choosing. The tour does this when it starts. */
@@ -145,19 +215,35 @@ export const setup = {
     transcription.releaseErrors()
   },
 
+  /** Leave step 3 with Hark listening, so the verse it found waits in Heard today. */
+  open() {
+    useSetup.setState({ finished: true, choosingMic: false })
+  },
+
   /**
    * Step 3: speech goes to the service set up in step 2, and Hark starts
    * listening. The start command returns before the speech service connects
    * and before the mic sends audio, so setup waits for both. Setup is done
    * only then. If it can't start, or the service or the mic fails or doesn't
-   * answer first, the card stays with the reason, said there and only there.
+   * answer first, step 3 stays with the reason, said there and only there.
    */
-  async finish() {
+  async listen() {
     if (useSetup.getState().starting) return
+    const mine = ++attempt
     const settings = useSettingsStore.getState()
     if (!useSetup.getState().offline && settings.deepgramApiKey) settings.setSttProvider("deepgram")
-    useSetup.setState({ starting: true, error: null })
+    useSetup.setState({
+      starting: true,
+      listening: false,
+      error: null,
+      found: null,
+      running: true,
+      since: Date.now(),
+      from: useTranscriptStore.getState().segments.length,
+    })
     await transcription.start({ ownErrors: true })
+    if (mine !== attempt) return stopOurs()
+    useSetup.setState({ origin: transcription.origin() })
     let error: string | null
     if (useTranscriptStore.getState().isTranscribing) {
       error = await readyInTime(
@@ -165,9 +251,11 @@ export const setup = {
         transcription.origin(),
       )
     } else error = transcription.refusal() ?? "Try again."
+    // The operator went back while Hark started. Going back stopped it.
+    if (mine !== attempt) return
     if (error === null) {
       useSettingsStore.getState().setSetupDone(true)
-      useSetup.setState({ starting: false, choosingMic: false, finished: true })
+      useSetup.setState({ starting: false, listening: true, found: firstHeard() })
     } else {
       useSetup.setState({ starting: false, error: startError(error) })
     }
@@ -175,6 +263,7 @@ export const setup = {
 
   /** Back to the start, for tests. */
   reset() {
+    attempt++
     useSetup.setState(START)
   },
 }

@@ -2,16 +2,22 @@ import { DeskView } from "@/components/desks/desk-view"
 import { FirstLaunch } from "@/components/shell/first-launch"
 import { TopBar } from "@/components/shell/top-bar"
 import { Tour } from "@/components/shell/tour"
+import { useSetupCovers } from "@/lib/setup-covers"
 
 /**
  * The main window: the top bar, which never moves, over the desk you are on.
- * First launch setup and the tour sit over both when they are showing.
+ * First launch setup and the tour sit over both when they are showing. Setup
+ * covers the whole window, so the top bar and desk are out of reach while it
+ * does: nothing behind it is clickable or in the tab order.
  */
 export function Dashboard() {
+  const covered = useSetupCovers()
   return (
     <div className="fixed inset-0 grid grid-rows-[80px_minmax(0,1fr)] overflow-hidden bg-canvas">
-      <TopBar />
-      <DeskView />
+      <div inert={covered} className="contents">
+        <TopBar />
+        <DeskView />
+      </div>
       <FirstLaunch />
       <Tour />
     </div>

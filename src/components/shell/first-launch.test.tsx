@@ -58,12 +58,15 @@ import {
   tourOffer,
   useSetup,
 } from "@/lib/first-launch"
+import { useServiceKeys } from "@/lib/service-keys"
+import { useSetupCovers } from "@/lib/setup-covers"
 import { tour, useTour } from "@/lib/tour"
 import { useAudioStore } from "@/stores/audio-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useDetectionStore } from "@/stores/detection-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
-import type { VerseRenderData } from "@/types"
+import type { DetectionResult, VerseRenderData } from "@/types"
 import { FirstLaunch } from "./first-launch"
 
 live.session = transcription.session
@@ -98,6 +101,8 @@ beforeEach(() => {
     audioDeviceId: null,
     sttProvider: "whisper",
   })
+  useDetectionStore.setState({ detections: [], heardAt: {} })
+  useTranscriptStore.setState({ segments: [], currentPartial: "" })
   useBroadcastStore.setState({
     program: null,
     programMedia: null,
@@ -119,23 +124,26 @@ afterEach(() => {
 
 const button = (name: string) =>
   [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === name)
+const radio = (id: string) => host.querySelector<HTMLElement>(`#${id}`)
 const setupCard = () => host.querySelector('[data-slot="first-launch"]')
 const setupStatus = () => host.querySelector('[data-slot="setup-error"][role="status"]')
 const offerCard = () => host.querySelector('[data-slot="tour-offer"]')
+const heading = () => host.querySelector("[data-setup-heading]")
 const startCalls = () => invoke.mock.calls.filter(([cmd]) => cmd === "start_transcription")
-
-async function startListening() {
-  await act(async () => button("Start listening")!.click())
-}
-
-/** Steps 1 and 2 with speech on this computer. */
-function readyOffline() {
-  act(() => button("Choose microphone")!.click())
-  act(() => button("Use this mic")!.click())
-  act(() => button("No key? Try speech on this computer")!.click())
-}
-
 const stopped = () => invoke.mock.calls.some(([cmd]) => cmd === "stop_transcription")
+
+function toMic() {
+  act(() => button("Set up Hark")!.click())
+}
+function toSpeech() {
+  toMic()
+  act(() => button("Use this mic")!.click())
+}
+/** Steps 1 and 2 with speech on this computer, then step 3 starts listening. */
+async function toTry() {
+  toSpeech()
+  await act(async () => button("Continue")!.click())
+}
 
 /** Nothing about it on the island: setup says it, once. */
 function islandQuiet() {
@@ -144,28 +152,56 @@ function islandQuiet() {
   expect(island.get().problem).toBeNull()
 }
 
+function detection(ref: string, text = "For God so loved the world"): DetectionResult {
+  return {
+    verse_ref: ref,
+    verse_text: text,
+    book_name: "John",
+    book_number: 43,
+    chapter: 3,
+    verse: 16,
+    confidence: 0.9,
+    source: "direct",
+    auto_queued: false,
+    transcript_snippet: "",
+    is_chapter_only: false,
+    translation_id: 1,
+  } as DetectionResult
+}
+
 describe("first launch setup", () => {
-  it("shows on a fresh install with step 3 locked", () => {
+  it("opens on the welcome, over everything", () => {
     expect(setupShowing()).toBe(true)
-    expect(setupCard()?.textContent).toContain("Get Hark ready")
-    expect(setupCard()?.textContent).toContain("Choose your microphone")
-    expect(setupCard()?.textContent).toContain("Connect speech recognition")
-    expect(button("Start listening")!.disabled).toBe(true)
-    expect(host.querySelector('[aria-label="Locked"]')).not.toBeNull()
-    expect(host.textContent).toContain("Complete steps 1 and 2 to unlock.")
+    const card = setupCard()!
+    expect(card.getAttribute("role")).toBe("dialog")
+    expect(card.getAttribute("aria-modal")).toBe("true")
+    expect(heading()?.textContent).toBe("Welcome to Hark")
+    expect(card.textContent).toContain("Hark listens to the sermon")
+    for (const t of ["It listens", "It finds the verse", "You show it"]) {
+      expect(card.textContent).toContain(t)
+    }
+    expect(card.textContent).toContain("Takes about two minutes.")
+    expect(button("Set up Hark")).toBeDefined()
+    expect(button("Take the tour first")).toBeDefined()
+    // The brand mark leads the welcome, so only the steps repeat it in a header.
+    expect(card.textContent).not.toContain("Get Hark ready")
   })
 
-  it("dims the window behind the card, under the island", () => {
-    const scrim = host.querySelector('[data-slot="first-launch-scrim"]')
-    expect(scrim?.contains(setupCard())).toBe(true)
-    expect(scrim?.className).toMatch(/\bbg-black\/55\b/)
-    // The island is z-40, so its Start listening stays lit above the scrim.
-    expect(scrim?.className).toMatch(/\bz-30\b/)
-    // It takes the clicks meant for what it dims.
-    expect(scrim?.className).not.toMatch(/pointer-events-none/)
-
-    act(() => button("Hide for now")!.click())
-    expect(host.querySelector('[data-slot="first-launch-scrim"]')).toBeNull()
+  it("asks the dashboard to put what is behind it out of reach", () => {
+    function Probe() {
+      return <i data-covers={String(useSetupCovers())} />
+    }
+    const probe = document.body.appendChild(document.createElement("div"))
+    const r = createRoot(probe)
+    try {
+      act(() => r.render(<Probe />))
+      expect(probe.querySelector("i")?.dataset.covers).toBe("true")
+      act(() => button("Skip setup for now")!.click())
+      expect(probe.querySelector("i")?.dataset.covers).toBe("false")
+    } finally {
+      act(() => r.unmount())
+      probe.remove()
+    }
   })
 
   it("doesn't show once setup is done", () => {
@@ -174,84 +210,343 @@ describe("first launch setup", () => {
     expect(offerCard()).toBeNull()
   })
 
-  it("puts itself away for now with Hide for now", () => {
-    act(() => button("Hide for now")!.click())
+  it("puts itself away for now with Skip setup for now", () => {
+    act(() => button("Skip setup for now")!.click())
     expect(setupCard()).toBeNull()
     expect(setupShowing()).toBe(false)
     // Only for now: setup still isn't done, so it shows when Hark next starts.
     expect(useSettingsStore.getState().setupDone).toBe(false)
   })
 
-  it("opens the mic list and level bar, then marks step 1 done", () => {
-    act(() => button("Choose microphone")!.click())
-    expect(host.querySelector('[aria-label="Microphone"]')).not.toBeNull()
-    expect(host.querySelector('[role="meter"]')).not.toBeNull()
-    act(() => button("Use this mic")!.click())
-    expect(host.textContent).toContain("System default")
-    expect(button("Change")).toBeDefined()
-    expect(host.querySelectorAll('[aria-label="Done"]')).toHaveLength(1)
-  })
-
-  it("unlocks step 3 with a saved key and finishes for good", async () => {
-    act(() => button("Choose microphone")!.click())
-    act(() => button("Use this mic")!.click())
-    expect(button("Start listening")!.disabled).toBe(true)
-    // KeyField saves a key only once it passes its check.
-    act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
-    expect(button("Start listening")!.disabled).toBe(false)
-
-    await startListening()
-    const s = useSettingsStore.getState()
-    expect(s.setupDone).toBe(true)
-    expect(s.sttProvider).toBe("deepgram")
-    expect(startCalls()).toHaveLength(1)
-    expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+  it("skips from any step", () => {
+    toSpeech()
+    act(() => button("Skip setup for now")!.click())
     expect(setupCard()).toBeNull()
   })
 
-  it("can try speech on this computer instead of a key", async () => {
-    act(() => button("Choose microphone")!.click())
+  it("goes from the welcome to step 1, with the mic list and level bar", () => {
+    toMic()
+    expect(heading()?.textContent).toBe("Which mic should Hark listen to?")
+    expect(host.textContent).toContain("Step 1 of 3")
+    expect(host.textContent).toContain("Get Hark ready")
+    expect(host.querySelector('[role="radiogroup"]')).not.toBeNull()
+    expect(radio("mic-__default__")?.getAttribute("aria-checked")).toBe("true")
+    expect(host.querySelector('[role="meter"]')).not.toBeNull()
+    expect(host.textContent).toContain("Mic not listed? Check it is plugged in and turned on.")
+    // The level bar's mic check runs while this step shows.
+    expect(useSetup.getState().choosingMic).toBe(true)
+  })
+
+  it("lists the mics and saves the one picked", () => {
+    useAudioStore.setState({
+      devices: [
+        { id: "usb-1", name: "Desk mic", sample_rate: 48000, channels: 1, is_default: false },
+      ],
+    })
+    toMic()
+    expect(host.textContent).toContain("Desk mic")
+    act(() => radio("mic-usb-1")!.click())
+    expect(useSettingsStore.getState().audioDeviceId).toBe("usb-1")
     act(() => button("Use this mic")!.click())
-    act(() => button("No key? Try speech on this computer")!.click())
-    // It can't promise Whisper is in this copy of Hark.
-    expect(host.textContent).not.toContain("No key needed")
-    expect(host.textContent).toContain("if this copy of Hark includes it")
-    await startListening()
-    expect(useSettingsStore.getState().sttProvider).toBe("whisper")
-    expect(useSettingsStore.getState().setupDone).toBe(true)
+    // The rail names the mic that was chosen.
+    expect(host.querySelector('nav [data-step="1"]')?.textContent).toContain("Desk mic")
+    useAudioStore.setState({ devices: [] })
+  })
+
+  it("looks for mics again", () => {
+    toMic()
+    invoke.mockClear()
+    act(() => button("Look again")!.click())
+    expect(invoke.mock.calls.length).toBeGreaterThan(0)
+  })
+
+  it("goes through the steps in order and back", async () => {
+    toMic()
+    expect(useSetup.getState().stage).toBe("mic")
+    act(() => button("Use this mic")!.click())
+    expect(useSetup.getState().stage).toBe("speech")
+    expect(heading()?.textContent).toBe("Where should Hark turn speech into words?")
+    expect(useSetup.getState().choosingMic).toBe(false)
+    await act(async () => button("Continue")!.click())
+    expect(useSetup.getState().stage).toBe("try")
+    expect(heading()?.textContent).toBe("Say a verse out loud")
+    act(() => button("Back")!.click())
+    expect(useSetup.getState().stage).toBe("speech")
+    act(() => button("Back")!.click())
+    expect(useSetup.getState().stage).toBe("mic")
+    expect(useSetup.getState().choosingMic).toBe(true)
+  })
+
+  it("marks the steps before the current one done on the rail", async () => {
+    const done = () => host.querySelectorAll('nav [aria-label="Done"]').length
+    toMic()
+    expect(done()).toBe(0)
+    expect(host.querySelector('nav [data-step="1"]')?.getAttribute("aria-current")).toBe("step")
+    act(() => button("Use this mic")!.click())
+    expect(done()).toBe(1)
+    expect(host.querySelector('nav [data-step="1"]')?.textContent).toContain("System default")
+    await act(async () => button("Continue")!.click())
+    expect(done()).toBe(2)
+    expect(host.querySelector('nav [data-step="2"]')?.textContent).toContain("On this computer")
+    act(() => button("Back")!.click())
+    expect(done()).toBe(1)
+  })
+
+  it("moves focus to each step's heading", async () => {
+    expect(document.activeElement).toBe(heading())
+    toMic()
+    expect(document.activeElement).toBe(heading())
+    expect(document.activeElement?.textContent).toBe("Which mic should Hark listen to?")
+    act(() => button("Use this mic")!.click())
+    expect(document.activeElement?.textContent).toBe("Where should Hark turn speech into words?")
+    await act(async () => button("Continue")!.click())
+    expect(document.activeElement?.textContent).toBe("Say a verse out loud")
+  })
+
+  it("keeps the app's shortcuts quiet while it shows", () => {
+    const verse = { reference: "John 3:16", segments: [] }
+    useBroadcastStore.setState({ preview: verse, program: null })
+    const stop = startKeymap()
+    try {
+      act(() => {
+        heading()!.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: " ",
+            code: "Space",
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      expect(useBroadcastStore.getState().program).toBeNull()
+    } finally {
+      stop()
+    }
+  })
+
+  describe("step 2", () => {
+    it("starts on this computer with no key, and on Deepgram with one", () => {
+      toSpeech()
+      expect(radio("speech-whisper")?.getAttribute("aria-checked")).toBe("true")
+      expect(host.textContent).toContain("No key needed")
+      expect(host.textContent).toContain("Works offline")
+      expect(button("Continue")!.disabled).toBe(false)
+      act(() => setup.reset())
+      act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
+      toSpeech()
+      expect(radio("speech-deepgram")?.getAttribute("aria-checked")).toBe("true")
+      expect(button("Continue")!.disabled).toBe(false)
+    })
+
+    it("writes the Speed choice to the setting", () => {
+      useSettingsStore.setState({ aiAcceleration: "auto" })
+      toSpeech()
+      expect(radio("setup-speed-auto")?.getAttribute("aria-checked")).toBe("true")
+      act(() => radio("setup-speed-cpu")!.click())
+      expect(useSettingsStore.getState().aiAcceleration).toBe("cpu")
+      expect(host.textContent).toContain("Choose Processor only if the screens stutter.")
+      act(() => radio("setup-speed-auto")!.click())
+      expect(useSettingsStore.getState().aiAcceleration).toBe("auto")
+    })
+
+    it("asks for a key on Deepgram, and says what to do without one", () => {
+      toSpeech()
+      act(() => radio("speech-deepgram")!.click())
+      expect(host.textContent).toContain("Most accurate")
+      expect(host.textContent).toContain("console.deepgram.com")
+      const cont = button("Paste a key to continue")!
+      expect(cont.disabled).toBe(true)
+      expect(button("Continue")).toBeUndefined()
+      invoke.mockClear()
+      act(() => button("Open Deepgram")!.click())
+      expect(invoke).toHaveBeenCalledWith("open_key_page", { service: "deepgram" })
+    })
+
+    it("disables Continue and says why when the key was rejected", () => {
+      toSpeech()
+      act(() => radio("speech-deepgram")!.click())
+      act(() =>
+        useServiceKeys.setState({
+          deepgram: { status: "rejected", draft: "bad", request: 1 },
+        }),
+      )
+      const cont = button("Paste a working key to continue")!
+      expect(cont.disabled).toBe(true)
+      expect(button("Continue")).toBeUndefined()
+      act(() => useServiceKeys.setState({ deepgram: { status: "idle", draft: "", request: 0 } }))
+    })
+
+    it("lets Continue through once a key is saved", async () => {
+      toSpeech()
+      act(() => radio("speech-deepgram")!.click())
+      // KeyField saves a key only once it passes its check.
+      act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
+      await act(async () => button("Continue")!.click())
+      expect(useSettingsStore.getState().sttProvider).toBe("deepgram")
+      expect(startCalls()).toHaveLength(1)
+    })
+  })
+
+  describe("step 3", () => {
+    it("listens with the chosen service, and setup is done once Hark really listens", async () => {
+      await toTry()
+      const s = useSettingsStore.getState()
+      expect(s.setupDone).toBe(true)
+      expect(s.sttProvider).toBe("whisper")
+      expect(startCalls()).toHaveLength(1)
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+      // Done, but the operator hasn't opened Hark yet, so the screen stays.
+      expect(setupCard()).not.toBeNull()
+      expect(heading()?.textContent).toBe("Say a verse out loud")
+      expect(offerCard()).toBeNull()
+      expect(button("Open Hark")!.disabled).toBe(false)
+      expect(host.textContent).toContain("Nothing goes on screen until you press Show.")
+      expect(host.textContent).toContain("Hearing")
+    })
+
+    it("uses Deepgram when a key is saved", async () => {
+      act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key", sttProvider: "whisper" }))
+      toSpeech()
+      await act(async () => button("Continue")!.click())
+      expect(useSettingsStore.getState().sttProvider).toBe("deepgram")
+    })
+
+    it("shows the words Hark hears", async () => {
+      await toTry()
+      expect(host.textContent).toContain("Waiting for words")
+      act(() =>
+        useTranscriptStore.setState({
+          segments: [{ id: "s1", text: "the Lord is my shepherd" }] as never,
+          currentPartial: "I shall",
+        }),
+      )
+      expect(host.textContent).toContain("the Lord is my shepherd I shall")
+      act(() => useTranscriptStore.setState({ segments: [], currentPartial: "" }))
+    })
+
+    it("shows the first verse Hark detects, and a sample of Heard today", async () => {
+      await toTry()
+      expect(host.textContent).toContain("Waiting for a verse")
+      await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
+      const found = host.querySelector('[data-slot="setup-found"]')!
+      expect(found.textContent).toContain("Hark found it")
+      expect(found.textContent).toContain("John 3:16")
+      expect(found.textContent).not.toContain("(KJV)")
+      expect(found.textContent).toContain("For God so loved the world")
+      expect(found.textContent).toContain("Heard today")
+      expect(host.textContent).toContain("In Hark, it waits in Heard today")
+      // A later detection doesn't replace the first.
+      await act(async () =>
+        useDetectionStore.getState().addDetection(detection("Psalm 23:1 (KJV)", "The Lord")),
+      )
+      expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
+    })
+
+    it("ignores a verse heard before step 3 began", async () => {
+      useDetectionStore.setState({
+        detections: [detection("Romans 8:1 (KJV)")],
+        heardAt: { "Romans 8:1 (KJV)": Date.now() - 60_000 },
+      })
+      await toTry()
+      expect(host.querySelector('[data-slot="setup-found"]')).toBeNull()
+      expect(host.textContent).toContain("Waiting for a verse")
+    })
+
+    it("shows the sample Show as plain text, not a button", async () => {
+      await toTry()
+      await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
+      const sample = host.querySelector('[data-slot="setup-sample"]')!
+      expect(sample.textContent).toContain("Show")
+      expect(sample.querySelector("button, a, [role='button'], [tabindex]")).toBeNull()
+      expect(sample.querySelector('[aria-hidden="true"]')?.textContent).toContain("Show")
+      expect(button("Show")).toBeUndefined()
+    })
+
+    it("says nothing was heard after 15 seconds, and offers the mic step", async () => {
+      vi.useFakeTimers()
+      await toTry()
+      await act(async () => vi.advanceTimersByTimeAsync(14_999))
+      expect(host.textContent).not.toContain("Nothing heard for 15 seconds")
+      expect(host.textContent).not.toContain("Not hearing anything")
+      await act(async () => vi.advanceTimersByTimeAsync(1))
+      expect(host.textContent).toContain("Not hearing anything")
+      expect(host.textContent).toContain("Nothing heard for 15 seconds")
+      expect(host.textContent).toContain("Hark can't hear you")
+      expect(host.textContent).toContain("Still nothing?")
+      expect(host.textContent).toContain(
+        "You can open Hark now and check the microphone in Settings.",
+      )
+      expect(button("Open Hark")).toBeUndefined()
+
+      act(() => button("Check the microphone")!.click())
+      expect(useSetup.getState().stage).toBe("mic")
+      expect(heading()?.textContent).toBe("Which mic should Hark listen to?")
+    })
+
+    it("lets Open Hark anyway close setup like Skip", async () => {
+      vi.useFakeTimers()
+      await toTry()
+      await act(async () => vi.advanceTimersByTimeAsync(15_000))
+      act(() => button("Open Hark anyway")!.click())
+      expect(setupCard()).toBeNull()
+      expect(useSetup.getState().hidden).toBe(true)
+      expect(useSetup.getState().finished).toBe(false)
+    })
+
+    it("doesn't say nothing was heard once words arrive", async () => {
+      vi.useFakeTimers()
+      await toTry()
+      await act(async () => vi.advanceTimersByTimeAsync(10_000))
+      act(() => useTranscriptStore.setState({ currentPartial: "in the beginning" }))
+      await act(async () => vi.advanceTimersByTimeAsync(10_000))
+      expect(host.textContent).not.toContain("Not hearing anything")
+      act(() => useTranscriptStore.setState({ currentPartial: "" }))
+    })
+
+    it("stops the session it started when the operator goes back", async () => {
+      await toTry()
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+      await act(async () => button("Back")!.click())
+      expect(stopped()).toBe(true)
+      expect(useSetup.getState().listening).toBe(false)
+    })
+
+    it("opens Hark with Hark still listening, and offers the tour", async () => {
+      await toTry()
+      act(() => button("Open Hark")!.click())
+      expect(setupCard()).toBeNull()
+      expect(useSetup.getState().finished).toBe(true)
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+      expect(stopped()).toBe(false)
+      expect(offerCard()?.textContent).toContain("Hark is set up")
+    })
   })
 
   it("isn't done until Hark is listening", async () => {
     let answer: (rows: unknown) => void = () => {}
     starts.next = () => new Promise((r) => (answer = r))
-    act(() => button("Choose microphone")!.click())
-    act(() => button("Use this mic")!.click())
-    act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
-    await startListening()
+    await toTry()
     expect(useSettingsStore.getState().setupDone).toBe(false)
     expect(setupCard()).not.toBeNull()
-    expect(button("Starting…")!.getAttribute("aria-disabled")).toBe("true")
-    // The start command returns before Deepgram's socket is open.
+    expect(button("Starting…")!.disabled).toBe(true)
+    // The start command returns before the speech service is open.
     await act(async () => answer(null))
     expect(useSettingsStore.getState().setupDone).toBe(false)
-    expect(button("Starting…")!.getAttribute("aria-disabled")).toBe("true")
+    expect(button("Starting…")).toBeDefined()
     await act(async () => emit("stt_connected"))
     // Connected, but no sound from the mic yet.
     expect(useSettingsStore.getState().setupDone).toBe(false)
-    expect(button("Starting…")!.getAttribute("aria-disabled")).toBe("true")
+    expect(button("Starting…")).toBeDefined()
     await act(async () => heard())
     expect(useSettingsStore.getState().setupDone).toBe(true)
-    expect(setupCard()).toBeNull()
+    expect(button("Open Hark")!.disabled).toBe(false)
+    expect(setupCard()).not.toBeNull()
   })
 
-  it("stays open with the reason when speech fails after the start returns", async () => {
+  it("stays on step 3 with the reason when speech fails after the start returns", async () => {
     starts.next = () => Promise.resolve(null)
-    act(() => button("Choose microphone")!.click())
-    act(() => button("Use this mic")!.click())
-    act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
-    await startListening()
+    await toTry()
     expect(useTranscriptStore.getState().isTranscribing).toBe(true)
-
     await act(async () =>
       emit("stt_ended", {
         error: "Max reconnection attempts reached: HTTP 401",
@@ -264,22 +559,22 @@ describe("first launch setup", () => {
     expect(setupStatus()?.textContent).toContain(
       "Hark couldn't start listening. Max reconnection attempts reached: HTTP 401",
     )
-    expect(button("Start listening")!.disabled).toBe(false)
+    expect(button("Try again")).toBeDefined()
     expect(offerCard()).toBeNull()
+    islandQuiet()
   })
 
   it("stops and says so when the speech service never answers", async () => {
     vi.useFakeTimers()
     starts.next = () => Promise.resolve(null)
-    act(() => button("Choose microphone")!.click())
-    act(() => button("Use this mic")!.click())
     act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
-    await startListening()
+    toSpeech()
+    await act(async () => button("Continue")!.click())
     await act(async () => vi.advanceTimersByTimeAsync(CONNECT_WAIT_MS - 1))
     expect(button("Starting…")).toBeDefined()
 
     await act(async () => vi.advanceTimersByTimeAsync(1))
-    expect(invoke.mock.calls.some(([cmd]) => cmd === "stop_transcription")).toBe(true)
+    expect(stopped()).toBe(true)
     expect(useTranscriptStore.getState().isTranscribing).toBe(false)
     expect(useSettingsStore.getState().setupDone).toBe(false)
     expect(setupStatus()?.textContent).toContain("The speech service didn't connect.")
@@ -287,10 +582,7 @@ describe("first launch setup", () => {
 
   it("does not stop a session the operator started, when its own session ended as theirs began", async () => {
     starts.next = () => Promise.resolve(null)
-    act(() => button("Choose microphone")!.click())
-    act(() => button("Use this mic")!.click())
-    act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
-    await startListening()
+    await toTry()
     expect(button("Starting…")).toBeDefined()
 
     // The stop tells setup its session ended. Before setup looks again, the
@@ -306,13 +598,10 @@ describe("first launch setup", () => {
     expect(useTranscriptStore.getState().isTranscribing).toBe(true)
   })
 
-  it("stays with the reason when Hark can't start listening", async () => {
+  it("says why Hark can't start listening, and offers a key instead", async () => {
     starts.next = () =>
       Promise.reject(new Error("Whisper model not found. Run: bun run download:whisper"))
-    act(() => button("Choose microphone")!.click())
-    act(() => button("Use this mic")!.click())
-    act(() => button("No key? Try speech on this computer")!.click())
-    await startListening()
+    await toTry()
     expect(useSettingsStore.getState().setupDone).toBe(false)
     expect(useSetup.getState().finished).toBe(false)
     // A routine failure is said politely. Alerts are for crashes and lost screens.
@@ -323,18 +612,34 @@ describe("first launch setup", () => {
     expect(offerCard()).toBeNull()
 
     // Back to a key, which can then start.
-    const keyInstead = [...setupStatus()!.querySelectorAll("button")][0]
-    act(() => (keyInstead as HTMLButtonElement).click())
-    expect(setupStatus()?.textContent).toBe("")
-    expect(button("No key? Try speech on this computer")).toBeDefined()
+    act(() => button("Use a key instead")!.click())
+    expect(useSetup.getState().stage).toBe("speech")
+    expect(radio("speech-deepgram")?.getAttribute("aria-checked")).toBe("true")
     starts.next = () => {
       listening()
       return Promise.resolve(null)
     }
     act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
-    await startListening()
+    await act(async () => button("Continue")!.click())
     expect(useSettingsStore.getState().sttProvider).toBe("deepgram")
     expect(useSettingsStore.getState().setupDone).toBe(true)
+  })
+
+  it("tries again from the error", async () => {
+    starts.next = () => Promise.reject(new Error("Audio device busy"))
+    await toTry()
+    expect(setupStatus()?.textContent).toContain(
+      "Hark couldn't start listening. Error: Audio device busy",
+    )
+    islandQuiet()
+    starts.next = () => {
+      listening()
+      return Promise.resolve(null)
+    }
+    await act(async () => button("Try again")!.click())
+    expect(setupStatus()?.textContent).toBe("")
+    expect(useSettingsStore.getState().setupDone).toBe(true)
+    expect(button("Open Hark")).toBeDefined()
   })
 
   it("isn't done when the mic can't open, though the speech service connects", async () => {
@@ -344,8 +649,7 @@ describe("first launch setup", () => {
       emit("audio_level", { rms: 0, peak: 0 })
       return Promise.resolve(null)
     }
-    readyOffline()
-    await startListening()
+    await toTry()
     expect(useSettingsStore.getState().setupDone).toBe(false)
     expect(setupStatus()?.textContent).toContain("Hark can't open the microphone.")
     // The session is stopped, so nothing listens behind the card.
@@ -359,9 +663,8 @@ describe("first launch setup", () => {
       emit("audio_source_lost")
       return Promise.resolve(null)
     }
-    readyOffline()
     const old = live.session()
-    await startListening()
+    await toTry()
     expect(setupStatus()?.textContent).toContain("Hark can't open the microphone.")
     expect(stopped()).toBe(true)
 
@@ -383,8 +686,7 @@ describe("first launch setup", () => {
       emit("stt_connected")
       return Promise.resolve(null)
     }
-    readyOffline()
-    await startListening()
+    await toTry()
     expect(button("Starting…")).toBeDefined()
     await act(async () => emit("audio_source_lost"))
     expect(useSettingsStore.getState().setupDone).toBe(false)
@@ -400,8 +702,7 @@ describe("first launch setup", () => {
       emit("audio_level", { rms: 0, peak: 0 }, null)
       return Promise.resolve(null)
     }
-    readyOffline()
-    await startListening()
+    await toTry()
     expect(useSettingsStore.getState().setupDone).toBe(false)
     expect(setupCard()).not.toBeNull()
     // A level from an older session doesn't count either.
@@ -414,7 +715,7 @@ describe("first launch setup", () => {
 
   it("isn't done when the mic drops before the speech service connects", async () => {
     // Listening starts from the island. The mic sends a level, then drops.
-    act(() => button("Hide for now")!.click())
+    act(() => button("Skip setup for now")!.click())
     starts.next = () => {
       heard()
       return Promise.resolve(null)
@@ -431,8 +732,7 @@ describe("first launch setup", () => {
 
   it("isn't done when the Whisper model fails to load after the start returns", async () => {
     starts.next = () => Promise.resolve(null)
-    readyOffline()
-    await startListening()
+    await toTry()
     await act(async () => heard())
     expect(useSettingsStore.getState().setupDone).toBe(false)
     await act(async () => emit("stt_error", "Failed to load Whisper model: bad magic"))
@@ -447,8 +747,7 @@ describe("first launch setup", () => {
   it("gives Whisper longer to load, then says the mic sent nothing", async () => {
     vi.useFakeTimers()
     starts.next = () => Promise.resolve(null)
-    readyOffline()
-    await startListening()
+    await toTry()
     await act(async () => vi.advanceTimersByTimeAsync(CONNECT_WAIT_MS))
     expect(button("Starting…")).toBeDefined()
     await act(async () => emit("stt_connected"))
@@ -458,51 +757,23 @@ describe("first launch setup", () => {
     expect(stopped()).toBe(true)
   })
 
-  it("says a start that fails only on the card", async () => {
-    starts.next = () => Promise.reject(new Error("Audio device busy"))
-    readyOffline()
-    await startListening()
-    expect(setupStatus()?.textContent).toContain(
-      "Hark couldn't start listening. Error: Audio device busy",
-    )
-    islandQuiet()
-  })
-
-  it("says the speech service ending during setup only on the card", async () => {
-    starts.next = () => Promise.resolve(null)
-    act(() => button("Choose microphone")!.click())
-    act(() => button("Use this mic")!.click())
-    act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
-    await startListening()
-    await act(async () =>
-      emit("stt_ended", {
-        error: "Max reconnection attempts reached: HTTP 401",
-        translation_id: 1,
-        revision: 1,
-      }),
-    )
-    expect(setupStatus()?.textContent).toContain("HTTP 401")
-    islandQuiet()
-  })
-
-  describe("a start whose card was hidden while it was starting", () => {
-    const startThenHide = async () => {
-      readyOffline()
-      await startListening()
-      act(() => button("Hide for now")!.click())
+  describe("a start whose screens were skipped while it was starting", () => {
+    const startThenSkip = async () => {
+      await toTry()
+      act(() => button("Skip setup for now")!.click())
     }
 
     it("says a failed start on the island", async () => {
       let fail: (e: Error) => void = () => {}
       starts.next = () => new Promise((_, reject) => (fail = reject))
-      await startThenHide()
+      await startThenSkip()
       await act(async () => fail(new Error("Audio device busy")))
       expect(island.get().errors).toMatchObject([{ title: "Could not start transcription" }])
     })
 
     it("says the speech service ending on the island", async () => {
       starts.next = () => Promise.resolve(null)
-      await startThenHide()
+      await startThenSkip()
       await act(async () =>
         emit("stt_ended", { error: "HTTP 401", translation_id: 1, revision: 1 }),
       )
@@ -512,14 +783,14 @@ describe("first launch setup", () => {
     it("says a start that times out on the island", async () => {
       vi.useFakeTimers()
       starts.next = () => Promise.resolve(null)
-      await startThenHide()
+      await startThenSkip()
       await act(async () => vi.advanceTimersByTimeAsync(WHISPER_WAIT_MS))
       expect(island.get().errors).toMatchObject([{ title: "Hark did not start listening" }])
     })
   })
 
-  it("is done once Hark listens from anywhere, after Hide for now", async () => {
-    act(() => button("Hide for now")!.click())
+  it("is done once Hark listens from anywhere, after Skip", async () => {
+    act(() => button("Skip setup for now")!.click())
     // The operator sets things up in Settings and starts from the island.
     act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key", sttProvider: "deepgram" }))
     await act(async () => void (await transcription.start()))
@@ -538,149 +809,23 @@ describe("first launch setup", () => {
   })
 
   it("still says an error from a session started elsewhere on the island", async () => {
-    act(() => button("Hide for now")!.click())
+    act(() => button("Skip setup for now")!.click())
     starts.next = () => Promise.reject(new Error("Audio device busy"))
     await act(async () => void (await transcription.start()))
     expect(island.get().errors).toMatchObject([{ title: "Could not start transcription" }])
   })
 
-  it("takes focus on its heading when it opens, and Space still takes", () => {
-    const heading = host.querySelector("#setup-title")
-    expect(document.activeElement).toBe(heading)
-    const verse = { reference: "John 3:16", segments: [] }
-    useBroadcastStore.setState({ preview: verse, program: null })
-    const stop = startKeymap()
+  it("leaves focus where it is when it comes back", () => {
+    act(() => button("Skip setup for now")!.click())
+    const other = document.body.appendChild(document.createElement("button"))
     try {
-      act(() => {
-        heading!.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key: " ",
-            code: "Space",
-            bubbles: true,
-            cancelable: true,
-          }),
-        )
-      })
-      expect(useBroadcastStore.getState().program).toBe(verse)
+      other.focus()
+      act(() => setup.reset())
+      expect(setupCard()).not.toBeNull()
+      expect(document.activeElement).toBe(other)
     } finally {
-      stop()
+      other.remove()
     }
-  })
-
-  it("moves focus on from Use this mic, so the next Space doesn't take", () => {
-    act(() => button("No key? Try speech on this computer")!.click())
-    act(() => button("Choose microphone")!.click())
-    const verse = { reference: "John 3:16", segments: [] }
-    useBroadcastStore.setState({ preview: verse, program: null })
-    const stop = startKeymap()
-    const press = (el: Element, key: string, code = key) =>
-      el.dispatchEvent(new KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true }))
-    try {
-      // Tab to the button, as the keymap sees it, then press it with Space.
-      const use = button("Use this mic")!
-      press(document.activeElement ?? document.body, "Tab")
-      use.focus()
-      use.dispatchEvent(new KeyboardEvent("keyup", { key: "Tab", bubbles: true }))
-      act(() => {
-        press(use, " ", "Space")
-        use.click()
-      })
-      expect(use.isConnected).toBe(false)
-      expect(document.activeElement).toBe(button("Use a key instead"))
-
-      // The next Space presses the focused button, never Take.
-      act(() => {
-        press(document.activeElement!, " ", "Space")
-      })
-      expect(useBroadcastStore.getState().program).toBeNull()
-    } finally {
-      stop()
-    }
-  })
-
-  describe("switching speech by keyboard", () => {
-    const press = (el: Element, key: string, code = key) =>
-      el.dispatchEvent(new KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true }))
-
-    /** Tab to `name`, as the keymap sees it, then press it with Space. */
-    function tabAndPress(name: string) {
-      const el = button(name)!
-      press(document.activeElement ?? document.body, "Tab")
-      el.focus()
-      el.dispatchEvent(new KeyboardEvent("keyup", { key: "Tab", bubbles: true }))
-      act(() => {
-        press(el, " ", "Space")
-        el.click()
-      })
-      expect(el.isConnected).toBe(false)
-    }
-
-    /** Space where focus is now must not Take the queued verse. */
-    function spaceDoesNotTake() {
-      act(() => {
-        press(document.activeElement!, " ", "Space")
-      })
-      expect(useBroadcastStore.getState().program).toBeNull()
-    }
-
-    let stop: () => void
-    beforeEach(() => {
-      useBroadcastStore.setState({
-        preview: { reference: "John 3:16", segments: [] },
-        program: null,
-      })
-      stop = startKeymap()
-    })
-    afterEach(() => stop())
-
-    it("moves focus on from Try speech on this computer", () => {
-      tabAndPress("No key? Try speech on this computer")
-      expect(document.activeElement).toBe(button("Use a key instead"))
-      spaceDoesNotTake()
-    })
-
-    it("moves focus to the mic list from Choose microphone", () => {
-      tabAndPress("Choose microphone")
-      expect(document.activeElement).toBe(host.querySelector("#setup-mic"))
-      spaceDoesNotTake()
-    })
-
-    it("moves focus to the mic list from Change", () => {
-      act(() => button("Choose microphone")!.click())
-      act(() => button("Use this mic")!.click())
-      act(() => (document.activeElement as HTMLElement).blur())
-      tabAndPress("Change")
-      expect(document.activeElement).toBe(host.querySelector("#setup-mic"))
-      spaceDoesNotTake()
-    })
-
-    it("lets Space Take after a mouse click on Try speech once a tabbed control went alone", () => {
-      // A tabbed control goes on its own, then a webview that doesn't focus a
-      // clicked button clicks Try speech. switchSpeech passes a `from` that has
-      // gone too, but the click cleared the stale tabbed control first.
-      const stale = host.appendChild(document.createElement("button"))
-      press(document.activeElement ?? document.body, "Tab")
-      stale.focus()
-      stale.dispatchEvent(new KeyboardEvent("keyup", { key: "Tab", bubbles: true }))
-      stale.remove()
-      const trySpeech = button("No key? Try speech on this computer")!
-      trySpeech.dispatchEvent(new Event("pointerdown", { bubbles: true }))
-      act(() => trySpeech.click())
-      expect(document.activeElement).toBe(button("Use a key instead"))
-      act(() => {
-        press(document.activeElement!, " ", "Space")
-      })
-      expect(useBroadcastStore.getState().program).not.toBeNull()
-    })
-
-    it("moves focus on from Use a key instead", () => {
-      act(() => button("No key? Try speech on this computer")!.click())
-      // The click left focus on Use a key instead. Tab to it afresh.
-      act(() => (document.activeElement as HTMLElement).blur())
-      tabAndPress("Use a key instead")
-      expect(document.activeElement).toBe(host.querySelector('[data-key-service="deepgram"]'))
-      spaceDoesNotTake()
-    })
   })
 
   describe("closing by keyboard", () => {
@@ -706,7 +851,7 @@ describe("first launch setup", () => {
     let top: HTMLElement
     const settings = () => top.querySelector("button")!
     beforeEach(() => {
-      // The top bar's Settings button stays when a card goes.
+      // The top bar's Settings button stays when the screens go.
       top = document.body.appendChild(document.createElement("header"))
       top.innerHTML = '<button data-tour="settings" data-focus-home aria-label="Settings"></button>'
       useBroadcastStore.setState({
@@ -720,41 +865,53 @@ describe("first launch setup", () => {
       top.remove()
     })
 
-    it("moves focus to Settings from Hide for now", () => {
-      const hide = button("Hide for now")!
-      tabTo(hide)
+    it("moves focus to Settings from Skip setup for now", () => {
+      const skip = button("Skip setup for now")!
+      tabTo(skip)
       act(() => {
-        press(hide, " ", "Space")
-        hide.click()
+        press(skip, " ", "Space")
+        skip.click()
       })
       expect(setupCard()).toBeNull()
       expect(document.activeElement).toBe(settings())
       spaceDoesNotTake()
     })
 
-    it("moves focus to the tour offer from Start listening", async () => {
-      readyOffline()
-      act(() => (document.activeElement as HTMLElement).blur())
-      const start = button("Start listening")!
-      tabTo(start)
-      await act(async () => {
-        press(start, " ", "Space")
-        start.click()
+    it("moves focus to Done from Skip while a desk is being edited", () => {
+      // In desk edit mode the top bar holds Done, not Settings.
+      top.innerHTML = "<button data-focus-home>Done</button>"
+      const skip = button("Skip setup for now")!
+      tabTo(skip)
+      act(() => {
+        press(skip, " ", "Space")
+        skip.click()
+      })
+      expect(setupCard()).toBeNull()
+      expect(document.activeElement).toBe(top.querySelector("button"))
+      spaceDoesNotTake()
+    })
+
+    it("moves focus to the tour offer from Open Hark", async () => {
+      await toTry()
+      const open = button("Open Hark")!
+      tabTo(open)
+      act(() => {
+        press(open, " ", "Space")
+        open.click()
       })
       expect(setupCard()).toBeNull()
       expect(document.activeElement).toBe(button("Not now"))
       spaceDoesNotTake()
     })
 
-    it("moves focus to Settings from Start listening when the tour was offered before", async () => {
+    it("moves focus to Settings from Open Hark when the tour was offered before", async () => {
       useSettingsStore.setState({ tourOffered: true })
-      readyOffline()
-      act(() => (document.activeElement as HTMLElement).blur())
-      const start = button("Start listening")!
-      tabTo(start)
-      await act(async () => {
-        press(start, " ", "Space")
-        start.click()
+      await toTry()
+      const open = button("Open Hark")!
+      tabTo(open)
+      act(() => {
+        press(open, " ", "Space")
+        open.click()
       })
       expect(setupCard()).toBeNull()
       expect(offerCard()).toBeNull()
@@ -762,141 +919,24 @@ describe("first launch setup", () => {
       spaceDoesNotTake()
     })
 
-    it("leaves focus where the operator put it while Hark started", async () => {
-      readyOffline()
-      starts.next = () => {
-        settings().focus()
-        listening()
-        return Promise.resolve(null)
-      }
-      await startListening()
-      expect(offerCard()).not.toBeNull()
+    it("moves focus to Settings from Open Hark anyway", async () => {
+      vi.useFakeTimers()
+      await toTry()
+      await act(async () => vi.advanceTimersByTimeAsync(15_000))
+      const anyway = button("Open Hark anyway")!
+      tabTo(anyway)
+      act(() => {
+        press(anyway, " ", "Space")
+        anyway.click()
+      })
+      expect(setupCard()).toBeNull()
       expect(document.activeElement).toBe(settings())
-    })
-
-    it("doesn't move focus to the top bar when Hark can't start listening", async () => {
-      readyOffline()
-      starts.next = () => {
-        // The operator clicked the empty page while Hark tried to start.
-        ;(document.activeElement as HTMLElement | null)?.blur()
-        return Promise.reject(new Error("no mic"))
-      }
-      await startListening()
-      expect(setupCard()).not.toBeNull()
-      expect(document.activeElement).toBe(document.body)
-    })
-
-    it("keeps focus on Start listening while Hark starts, and a second press does nothing", async () => {
-      readyOffline()
-      let answer: (rows: unknown) => void = () => {}
-      starts.next = () => new Promise((r) => (answer = r))
-      act(() => (document.activeElement as HTMLElement).blur())
-      const start = button("Start listening")!
-      tabTo(start)
-      await act(async () => start.click())
-      // A disabled button would lose focus to the page in a browser.
-      expect(button("Starting…")).toBe(start)
-      expect(start.disabled).toBe(false)
-      expect(document.activeElement).toBe(start)
-      await act(async () => start.click())
-      expect(startCalls()).toHaveLength(1)
-      spaceDoesNotTake()
-      await act(async () => {
-        listening()
-        answer(null)
-      })
-      expect(setupCard()).toBeNull()
-      expect(document.activeElement).toBe(button("Not now"))
-    })
-
-    it("keeps Space from Taking when the operator tabs to another card control while Hark starts", async () => {
-      readyOffline()
-      let answer: (rows: unknown) => void = () => {}
-      starts.next = () => new Promise((r) => (answer = r))
-      act(() => (document.activeElement as HTMLElement).blur())
-      const start = button("Start listening")!
-      tabTo(start)
-      await act(async () => {
-        press(start, "Enter")
-        start.click()
-      })
-      // Shift+Tab back up the card to the mic step's Change.
-      tabTo(button("Change")!)
-      await act(async () => {
-        listening()
-        answer(null)
-      })
-      expect(setupCard()).toBeNull()
-      expect(document.activeElement).toBe(button("Not now"))
-      spaceDoesNotTake()
-      act(() => {
-        press(document.activeElement!, "Enter")
-      })
-      expect(useBroadcastStore.getState().program).toBeNull()
-    })
-
-    it("keeps Space from Taking when the operator clicks Start listening, then tabs within the card", async () => {
-      readyOffline()
-      let answer: (rows: unknown) => void = () => {}
-      starts.next = () => new Promise((r) => (answer = r))
-      const start = button("Start listening")!
-      start.dispatchEvent(new Event("pointerdown", { bubbles: true }))
-      await act(async () => {
-        start.focus()
-        start.click()
-      })
-      // The click left the keys with Take. Tab moves them to the card's Change.
-      tabTo(button("Change")!)
-      await act(async () => {
-        listening()
-        answer(null)
-      })
-      expect(setupCard()).toBeNull()
-      expect(document.activeElement).toBe(button("Not now"))
-      spaceDoesNotTake()
-    })
-
-    it("lets Space Take after a click on Start listening that follows a tabbed control going", async () => {
-      readyOffline()
-      let answer: (rows: unknown) => void = () => {}
-      starts.next = () => new Promise((r) => (answer = r))
-      const gone = document.body.appendChild(document.createElement("button"))
-      tabTo(gone)
-      act(() => gone.remove())
-      // In WebKit a click does not focus a button, so focus stays on the page.
-      const start = button("Start listening")!
-      start.dispatchEvent(new Event("pointerdown", { bubbles: true }))
-      await act(async () => start.click())
-      expect(document.activeElement).toBe(document.body)
-      await act(async () => {
-        listening()
-        answer(null)
-      })
-      expect(setupCard()).toBeNull()
-      expect(document.activeElement).toBe(button("Not now"))
-      act(() => {
-        press(document.activeElement!, " ", "Space")
-      })
-      expect(useBroadcastStore.getState().program).not.toBeNull()
-    })
-
-    it("moves focus to Done from Hide for now while a desk is being edited", () => {
-      // In desk edit mode the top bar holds Done, not Settings.
-      top.innerHTML = "<button data-focus-home>Done</button>"
-      const hide = button("Hide for now")!
-      tabTo(hide)
-      act(() => {
-        press(hide, " ", "Space")
-        hide.click()
-      })
-      expect(setupCard()).toBeNull()
-      expect(document.activeElement).toBe(top.querySelector("button"))
       spaceDoesNotTake()
     })
 
     it("moves focus to Settings from the tour offer's Not now", async () => {
-      readyOffline()
-      await startListening()
+      await toTry()
+      act(() => button("Open Hark")!.click())
       const notNow = button("Not now")!
       act(() => (document.activeElement as HTMLElement).blur())
       tabTo(notNow)
@@ -910,42 +950,41 @@ describe("first launch setup", () => {
     })
   })
 
-  it("leaves focus where it is when it comes back", () => {
-    act(() => button("Hide for now")!.click())
-    const other = document.body.appendChild(document.createElement("button"))
-    try {
-      other.focus()
-      act(() => setup.reset())
-      expect(setupCard()).not.toBeNull()
-      expect(document.activeElement).toBe(other)
-    } finally {
-      other.remove()
+  describe("the tour from the welcome", () => {
+    function withTopBar() {
+      const top = document.body.appendChild(document.createElement("header"))
+      top.dataset.slot = "top-bar"
+      top.getClientRects = () => [{}] as unknown as DOMRectList
+      return top
     }
-  })
 
-  it("closes the mic check when the tour starts from setup", () => {
-    const top = document.body.appendChild(document.createElement("header"))
-    top.dataset.slot = "top-bar"
-    top.getClientRects = () => [{}] as unknown as DOMRectList
-    try {
-      act(() => button("Choose microphone")!.click())
-      expect(useSetup.getState().choosingMic).toBe(true)
-      act(() => button("Take the tour")!.click())
-      expect(useTour.getState().steps).not.toBeNull()
-      // The level bar's mic check runs only while the mic list is open.
-      expect(useSetup.getState().choosingMic).toBe(false)
-    } finally {
-      top.remove()
-    }
+    it("starts the tour and counts as the offer", () => {
+      const top = withTopBar()
+      try {
+        act(() => button("Take the tour first")!.click())
+        expect(useTour.getState().steps).not.toBeNull()
+        expect(useSettingsStore.getState().tourOffered).toBe(true)
+        // The screens step aside while the tour runs.
+        expect(setupCard()).toBeNull()
+      } finally {
+        top.remove()
+      }
+    })
+
+    it("waits while something is on air", () => {
+      act(() => useBroadcastStore.setState({ program: { reference: "John 3:16", segments: [] } }))
+      expect(button("Take the tour first")!.disabled).toBe(true)
+      expect(button("Take the tour first")!.title).toBe(
+        "The tour can start once nothing is on air.",
+      )
+    })
   })
 })
 
 describe("the tour offer after setup", () => {
   async function finish() {
-    act(() => button("Choose microphone")!.click())
-    act(() => button("Use this mic")!.click())
-    act(() => button("No key? Try speech on this computer")!.click())
-    await startListening()
+    await toTry()
+    act(() => button("Open Hark")!.click())
   }
 
   it("is offered once, right after setup", async () => {
@@ -985,19 +1024,16 @@ describe("the tour offer after setup", () => {
     expect(useSettingsStore.getState().tourOffered).toBe(false)
   })
 
-  it("is offered when the island's Start listening finishes setup while the card shows", async () => {
-    act(() => button("Choose microphone")!.click())
-    act(() => button("Use this mic")!.click())
-    act(() => button("No key? Try speech on this computer")!.click())
-    // Step 3 says "Press Start listening", but the operator uses the island's.
+  it("is offered when the island's Start listening finishes setup on an early screen", async () => {
+    toSpeech()
     await act(async () => void (await transcription.start()))
     expect(useSettingsStore.getState().setupDone).toBe(true)
     expect(setupCard()).toBeNull()
     expect(offerCard()?.textContent).toContain("Hark is set up")
   })
 
-  it("isn't offered when setup finishes elsewhere after Hide for now", async () => {
-    act(() => button("Hide for now")!.click())
+  it("isn't offered when setup finishes elsewhere after Skip", async () => {
+    act(() => button("Skip setup for now")!.click())
     await act(async () => void (await transcription.start()))
     expect(useSettingsStore.getState().setupDone).toBe(true)
     expect(offerCard()).toBeNull()
