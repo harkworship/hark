@@ -23,6 +23,7 @@ export const SHORTCUTS: Shortcut[] = [
   { label: "First or last slide on screen", keys: "Home / End" },
   { label: "Blank screen", keys: "B" },
   { label: "Find a song, verse, media or slides", keys: `${MOD}K` },
+  { label: "Open the library of songs, media and slides", keys: `${MOD}L` },
   { label: "Go to a desk", keys: `${ALT}1 to ${ALT}9` },
   { label: "Edit the desk, or save the edit", keys: `${ALT}E` },
   { label: "Drop desk changes while editing", keys: "Esc" },

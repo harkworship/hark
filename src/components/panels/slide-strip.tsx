@@ -15,6 +15,7 @@ import {
   usePreviewHolds,
 } from "@/stores"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { LiveMediaBar } from "@/components/panels/live-media-bar"
 import { MediaControls } from "@/components/panels/media-controls"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { slidesForItem } from "@/lib/schedule-slides"
@@ -167,19 +168,11 @@ export function SlideStrip() {
         {/* A video or image stays on air while Preview holds something else.
             Its controls only live here, so they stay in reach above the tiles. */}
         {!showsLive && liveItem?.kind === "media" && programMedia ? (
-          <div data-slot="live-media-bar" className="flex shrink-0 items-center gap-2">
-            <span className="shrink-0 text-sm leading-[1.4] font-semibold tracking-[-0.005em] text-live">
-              On screen
-            </span>
-            <span className="min-w-0 truncate text-sm leading-[1.4] tracking-[-0.005em] text-text-2">
-              {programMedia.name}
-            </span>
-            <MediaControls
-              key={programMedia.id}
-              media={programMedia}
-              onPatch={(p) => useBroadcastStore.getState().setProgramMedia(p)}
-            />
-          </div>
+          <LiveMediaBar
+            key={programMedia.id}
+            media={programMedia}
+            onPatch={(p) => useBroadcastStore.getState().setProgramMedia(p)}
+          />
         ) : (
           item &&
           slides.length > 0 && (

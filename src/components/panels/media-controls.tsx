@@ -10,6 +10,7 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { stickyPatch } from "@/lib/media-patch"
 import { useMediaStore } from "@/stores/media-store"
 import { notify } from "@/engine/notify"
 import { getProgress, useProgramDuration, useProgramProgress } from "@/engine/program-progress"
@@ -26,9 +27,6 @@ const ON_END: { value: NonNullable<MediaItem["onEnd"]>; label: string; hint: str
   { value: "next", label: "Next", hint: "Advance to the next schedule item" },
   { value: "black", label: "Black", hint: "Go to black" },
 ]
-
-// These settings are saved on the library item so they persist across sessions.
-const STICKY_KEYS = ["fit", "loop", "mute", "volume", "onEnd", "inPoint", "outPoint"] as const
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n))
 
@@ -51,16 +49,7 @@ interface MediaControlsProps {
  * loop, mute, volume and end behavior are saved back to the library item.
  */
 export function MediaControls({ media, onPatch }: MediaControlsProps) {
-  const apply = (patch: Partial<MediaItem>) => {
-    onPatch(patch)
-    const sticky: Partial<MediaItem> = {}
-    for (const k of STICKY_KEYS) {
-      if (patch[k] !== undefined) (sticky as Record<string, unknown>)[k] = patch[k]
-    }
-    if (Object.keys(sticky).length > 0) {
-      useMediaStore.getState().updateItem(media.id, sticky)
-    }
-  }
+  const apply = stickyPatch(media, onPatch)
 
   // Trim writes skip the sticky filter, which drops undefined values, so clearing
   // a trim reaches the library entry. The live stage re-pushes on its own.
@@ -211,12 +200,16 @@ function SegmentButton({
  * The seek bar with the time on each side. It alone follows the playhead, so
  * a tick renders this and not the rest of the controls.
  */
-function Scrubber({
+/** The playback bar for live video: the time, a track to click to seek, and the length. */
+export function Scrubber({
   media,
   apply,
+  timesClassName,
 }: {
   media: MediaItem
   apply: (patch: Partial<MediaItem>) => void
+  /** Classes for both times, so a narrow bar can hide them. */
+  timesClassName?: string
 }) {
   const { currentTime, duration } = useProgramProgress()
   const fraction = duration > 0 ? Math.min(1, currentTime / duration) : 0
@@ -233,7 +226,7 @@ function Scrubber({
 
   return (
     <div className="flex items-center gap-2">
-      <span className="w-10 text-right text-2xs text-text-3 tabular-nums">
+      <span className={cn("w-10 text-right text-2xs text-text-3 tabular-nums", timesClassName)}>
         {fmtTime(currentTime)}
       </span>
       <div
@@ -246,7 +239,9 @@ function Scrubber({
           style={{ width: `${fraction * 100}%` }}
         />
       </div>
-      <span className="w-10 text-2xs text-text-3 tabular-nums">{fmtTime(duration)}</span>
+      <span className={cn("w-10 text-2xs text-text-3 tabular-nums", timesClassName)}>
+        {fmtTime(duration)}
+      </span>
     </div>
   )
 }

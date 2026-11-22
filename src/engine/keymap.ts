@@ -5,6 +5,7 @@ import { useUiStore } from "@/stores/ui-store"
 import { cancelDrag } from "@/desks/drag"
 import { changeEdit, dropFocusOffDesk } from "@/desks/focus"
 import { activeDesk, desks } from "@/desks/store"
+import { library } from "@/search/library"
 import { search } from "@/search/store"
 import { island } from "./island"
 
@@ -270,6 +271,15 @@ function onKeyDown(e: KeyboardEvent): void {
     if (useBroadcastStore.getState().isDesignerOpen) return
     e.preventDefault()
     search.openFinder()
+    return
+  }
+  // ⌘L opens the Library the same way, wherever the Search piece is.
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.code === "KeyL") {
+    if (el?.closest('[role="dialog"],[role="alertdialog"]')) return
+    if (usePresentationStore.getState().isEditorOpen) return
+    if (useBroadcastStore.getState().isDesignerOpen) return
+    e.preventDefault()
+    if (!e.repeat) library.open()
     return
   }
   if (usePresentationStore.getState().isEditorOpen) return

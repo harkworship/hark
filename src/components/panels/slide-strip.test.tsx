@@ -1086,7 +1086,11 @@ describe("slide strip with a video on air", () => {
 
     const bar = document.querySelector('[data-slot="live-media-bar"]')!
     expect(bar.textContent).toContain("Offering video")
-    expect(bar.querySelector('[title="Drag to set the start"]')).not.toBeNull()
+    expect(bar.querySelector('[title="Pause"]')).not.toBeNull()
+    expect(bar.querySelector('[title="Click to seek"]')).not.toBeNull()
+    // Trim, fit and end behavior open from the bar.
+    await act(async () => bar.querySelector<HTMLElement>('[title="All controls"]')!.click())
+    expect(document.querySelector('[title="Drag to set the start"]')).not.toBeNull()
     expect(document.querySelectorAll('[data-slot="slide-strip"] button').length).toBe(
       deck.slides.length,
     )

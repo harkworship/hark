@@ -16,7 +16,9 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 }))
 
 import { MOD } from "@/lib/keys"
+import { library } from "@/search/library"
 import { search } from "@/search/store"
+import { LibraryWindow } from "./library-window"
 import { SearchPiece } from "./search-piece"
 
 declare global {
@@ -38,9 +40,17 @@ beforeAll(() => {
 
 beforeEach(async () => {
   search.reset()
+  library.reset()
   host = document.body.appendChild(document.createElement("div"))
   root = createRoot(host)
-  await act(async () => root.render(<SearchPiece />))
+  await act(async () =>
+    root.render(
+      <>
+        <SearchPiece />
+        <LibraryWindow />
+      </>,
+    ),
+  )
 })
 
 afterEach(() => {
@@ -101,5 +111,13 @@ describe("Search piece", () => {
     expect(picked?.textContent).toBe(tab)
     // One library at a time: the one under the field leaves while the window is up.
     expect(piece().querySelector('[data-slot="search-library"]')).toBeNull()
+  })
+
+  it("opens the library window on the last tab from Library", async () => {
+    await more("Browse media")
+    act(() => library.close())
+    await more(`Library${MOD}L`)
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+    expect(dialog.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toBe("Media")
   })
 })

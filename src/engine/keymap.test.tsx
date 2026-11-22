@@ -12,6 +12,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { PreviewPanel } from "@/components/panels/preview-panel"
 import { desks } from "@/desks/store"
+import { library } from "@/search/library"
 import { search } from "@/search/store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -1022,6 +1023,29 @@ describe("desk keys", () => {
     search.reset()
     press(document.body, { code: "KeyK", key: "k", metaKey: true })
     expect(search.get().open).toBe("finder")
+  })
+
+  it("opens the library with the command key and L, from a text field too", () => {
+    library.reset()
+    const input = document.createElement("input")
+    document.body.appendChild(input)
+    press(input, { code: "KeyL", key: "l", ctrlKey: true })
+    expect(library.get().open).toBe(true)
+    library.reset()
+    press(document.body, { code: "KeyL", key: "l", metaKey: true })
+    expect(library.get().open).toBe(true)
+    library.reset()
+  })
+
+  it("leaves the command key and L to an open dialog", () => {
+    library.reset()
+    const dialog = document.createElement("div")
+    dialog.setAttribute("role", "dialog")
+    const input = document.createElement("input")
+    dialog.appendChild(input)
+    document.body.appendChild(dialog)
+    press(input, { code: "KeyL", key: "l", ctrlKey: true })
+    expect(library.get().open).toBe(false)
   })
 
   it("leaves the command key and K to an open dialog", () => {
