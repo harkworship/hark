@@ -104,7 +104,7 @@ describe("program video", () => {
   })
 
   it("advances once at the trimmed out-point", () => {
-    const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+    const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
     useBroadcastStore.setState({ programMedia: clip({ onEnd: "next", outPoint: 5 }) })
     playTo(5)
     playTo(5.2)
@@ -113,7 +113,7 @@ describe("program video", () => {
   })
 
   it("runs the end behavior again after a seek back", () => {
-    const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+    const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
     useBroadcastStore.setState({ programMedia: clip({ onEnd: "next" }) })
     el().dispatchEvent(new Event("ended"))
     el().dispatchEvent(new Event("seeking"))
@@ -122,7 +122,7 @@ describe("program video", () => {
   })
 
   it("ends a clip resumed at its out-point without playing past it", () => {
-    const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+    const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
     useBroadcastStore.setState({ programMedia: clip({ onEnd: "next", outPoint: 5 }) })
     useBroadcastStore.getState().setProgramMedia({ paused: true })
     // Scrubbed past the out-point while paused.
@@ -135,7 +135,7 @@ describe("program video", () => {
   })
 
   it("does not end a clip the Restart button resumes from its end", () => {
-    const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+    const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
     useBroadcastStore.setState({ programMedia: clip({ onEnd: "next" }) })
     useBroadcastStore.getState().setProgramMedia({ paused: true })
     // `ended` stays true until the restart's seek lands.
@@ -145,7 +145,7 @@ describe("program video", () => {
   })
 
   it("wraps a trimmed loop instead of ending", () => {
-    const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+    const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
     useBroadcastStore.setState({
       programMedia: clip({ loop: true, onEnd: "next", inPoint: 2, outPoint: 5 }),
     })
@@ -189,7 +189,7 @@ describe("program video", () => {
     })
 
     it("holds a short clip on its start frame until the output starts it", () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setPreview(null, clip({ onEnd: "next" }))
       useBroadcastStore.getState().take()
       vi.advanceTimersByTime(4000)
@@ -216,7 +216,7 @@ describe("program video", () => {
     })
 
     it("runs the end behavior when the output's player ends, not this copy", () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
       outputStarted()
       // The output's player buffered on the way, so this copy ends first.
@@ -233,7 +233,7 @@ describe("program video", () => {
     })
 
     it("falls back to this copy's end when the output's end never comes", () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 5 }))
       outputStarted()
       playTo(5)
@@ -245,7 +245,7 @@ describe("program video", () => {
     })
 
     it("stops waiting for the output's end after a seek back", () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
       outputStarted()
       el().dispatchEvent(new Event("ended"))
@@ -255,7 +255,7 @@ describe("program video", () => {
     })
 
     it("drops an output end sent before a seek back", () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
       outputStarted()
       // The output's player reaches the end and sends it.
@@ -277,7 +277,7 @@ describe("program video", () => {
     })
 
     it("plays again after a seek back from the out-point", () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 5 }))
       outputStarted()
       // This copy reaches the out-point first and pauses itself.
@@ -302,7 +302,7 @@ describe("program video", () => {
     })
 
     it("ignores the output's player while the output is hidden", () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
       // Hidden during the transition, so this copy plays at once.
       useOutputStore.setState({ outputOpen: false })
@@ -328,7 +328,7 @@ describe("program video", () => {
     })
 
     it("does not end a paused clip scrubbed past its out-point", () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 5 }))
       outputStarted()
       useBroadcastStore.getState().setProgramMedia({ paused: true })
@@ -431,7 +431,7 @@ describe("program video", () => {
     })
 
     it("plays on when the out-point moves later while it waits for the output's end", () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 5 }))
       outputStarted()
       // This copy reaches the out-point while the output's player lags.
@@ -448,7 +448,7 @@ describe("program video", () => {
     })
 
     it("plays on when the trim is cleared while it waits for the output's end", () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore
         .getState()
         .setProgram(null, clip({ onEnd: "next", inPoint: 1, outPoint: 5 }))
@@ -462,7 +462,7 @@ describe("program video", () => {
     })
 
     it("does not end on resume when the out-point moved later during the pause", async () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 5 }))
       outputStarted()
       playTo(4.9)
@@ -481,7 +481,7 @@ describe("program video", () => {
     })
 
     it("does not end on resume when the trim was cleared during the pause", async () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 5 }))
       outputStarted()
       playTo(4.9)
@@ -494,7 +494,7 @@ describe("program video", () => {
     })
 
     it("still ends on resume when the out-point moved earlier during the pause", async () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 5 }))
       outputStarted()
       playTo(4.9)
@@ -508,7 +508,7 @@ describe("program video", () => {
     })
 
     it("stays on a natural end when an out-point past it is cleared", () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       // The out-point sits past the file's real end.
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next", outPoint: 12 }))
       outputStarted()
@@ -535,7 +535,7 @@ describe("program video", () => {
     })
 
     it("runs a new end behavior at a later out-point after the old end held", async () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "hold", outPoint: 5 }))
       outputStarted()
       playTo(5)
@@ -552,7 +552,7 @@ describe("program video", () => {
     })
 
     it("stops waiting for the output's end while the operator has it paused", () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
       outputStarted()
       // This copy ended while the output's player buffers.
@@ -567,7 +567,7 @@ describe("program video", () => {
     })
 
     it("does not run an output end that lands after Loop is turned on", () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
       outputStarted()
       // The output sends its end just before the operator turns Loop on.
@@ -578,7 +578,7 @@ describe("program video", () => {
     })
 
     it("stops waiting for the output's end when Loop is turned on", () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "black" }))
       outputStarted()
       el().dispatchEvent(new Event("ended"))
@@ -605,7 +605,7 @@ describe("program video", () => {
     })
 
     it("does not run the last clip's paused end for the next clip taken", async () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
       outputStarted()
       useBroadcastStore.getState().setProgramMedia({ paused: true })
@@ -623,7 +623,7 @@ describe("program video", () => {
     })
 
     it("runs an output end that came while paused when the operator resumes", async () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
       outputStarted()
       useBroadcastStore.getState().setProgramMedia({ paused: true })
@@ -639,7 +639,7 @@ describe("program video", () => {
     })
 
     it("drops an output end that came while paused once the operator seeks", async () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
       outputStarted()
       useBroadcastStore.getState().setProgramMedia({ paused: true })
@@ -657,7 +657,7 @@ describe("program video", () => {
     })
 
     it("falls back to this copy's end when resumed at its end with no output end", () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
       outputStarted()
       el().dispatchEvent(new Event("ended"))
@@ -673,7 +673,7 @@ describe("program video", () => {
     })
 
     it("runs the end behavior at once when the output closes while it waits", () => {
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
       outputStarted()
       el().dispatchEvent(new Event("ended"))
@@ -710,7 +710,7 @@ describe("program video", () => {
     it("waits through a long exit when a short cue came between", () => {
       // A 5 s fade is still exiting on the output, a cue with a 100 ms fade
       // came between, and now a one second clip is taken.
-      const advance = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useSettingsStore.setState({ defaultTransition: fade(100) })
       useBroadcastStore.setState({ programTransition: fade(100) })
       useBroadcastStore.getState().setPreview(null, clip({ onEnd: "next" }))

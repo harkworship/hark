@@ -42,6 +42,11 @@ vi.mock("@/engine/notify", () => ({ notify: { error } }))
 vi.mock("@/engine/transcription", () => ({ transcription: { stopAll } }))
 vi.mock("@/lib/save-on-close", () => ({ saveOnClose }))
 vi.mock("@/lib/startup", () => ({ loadSavedData: load, PRESENTATIONS: "presentations" }))
+vi.mock("@/lib/key-notice", () => ({ announceKeyChanges: vi.fn() }))
+vi.mock("@/stores/settings-store", () => ({
+  takeKeyNotice: () => null,
+  useSettingsStore: { getState: () => ({ hotkeys: {} }) },
+}))
 
 import type { Root } from "react-dom/client"
 import { boot } from "./boot"

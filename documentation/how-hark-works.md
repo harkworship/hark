@@ -80,9 +80,9 @@ The standard pieces:
 - **Transcript.** What the preacher has said, with verse references in Glacier. The Sermon toggle lives here.
 - **Live captions.** One line of what Hark is hearing right now.
 - **Preview.** What's queued up next. Its Show button (Enter) is the main Glacier action on the screen. Nothing goes to the room without passing through here, apart from Show on a heard verse.
-- **On screen.** What the room sees right now, with a red outline and an "On air" chip. The footer reads "Slide 1 of 2" with arrows, plus Clear slide. These arrows change the room straight away, unlike Preview's.
+- **On screen.** What the room sees right now, with a red outline and an "On air" chip. The footer has Clear slide. Use the On screen list in Slides or the Up and Down keys to step what the room sees.
 - **Search.** One field (Ctrl K, or Cmd K on a Mac) with tabs for Book, Context, Songs, Media and Presentations. See [Finding things](#finding-things).
-- **Slides.** The slides of the current item as a strip, with the one in Preview marked.
+- **Slides.** Two lists side by side. In Preview (white dot) lists the parts of the cued item, with the held part outlined in white. On screen (red dot) lists the parts of the live item, with the part the room sees outlined in red. A part is a slide, a stanza, a page of a passage, or a verse: a single verse opens into its chapter, so the operator can read on. A click on the left cues that part and a double-click shows it. A click on the right puts that part on screen at once. When only one side has anything, its list fills the piece.
 - **Heard today.** Every verse Hark has heard, newest first, with the verse text, the time and the translation. Rows show "On air", "Shown", or a Show button.
 
 Extra pieces from the Add piece tray: Notes, Sermon timer, Song library, Media, Bible, Stage display and Sermon summary.
@@ -102,24 +102,26 @@ The normal path is the same for everything:
 
 1. Pick it from Schedule, Search, Heard today or Slides. It lands in Preview.
 2. Check it in Preview.
-3. Press Show or Enter. It moves to On screen, and the island's on-air pill updates.
+3. Press Show or Enter. It moves to On screen, and the island's on-air pill updates. Preview moves on to the next schedule item, or empties when what was shown is not in the schedule.
 
 Heard verses have a shortcut. When the Heard island opens, Show (Shift+Enter) puts the verse straight in the room, Preview queues it, and Not now dismisses it. While the Heard card is open, Preview's own Show reads "Show Next ↵" so the two never get mixed up.
 
 If automatic showing is on (Settings, Verse detection), heard verses go to the room without approval after 2.5 seconds. It's off by default, and the settings page warns in amber when it's on.
 
-Blank screen (B) blanks the room without losing what was on air. Show instead puts the held item back.
+Blank screen (B by default) hides the room screen without losing what was on air. Press it again to bring the held item back. Show instead replaces what's held, whether you show from Preview, a Heard card or Heard today.
 
 Keyboard, from the Help page:
 
 | Action | Keys |
 |---|---|
 | Show Preview on screen | Space or Enter |
-| Step through slides on screen | Up / Down, or PgUp / PgDn |
-| First or last slide on screen | Home or End |
-| Step through the schedule | Left / Right |
+| Step through what is in Preview | Left / Right |
+| Step through what is on screen | Up / Down |
+| Previous or next schedule item, into Preview | PgUp / PgDn |
+| First or last part on screen | Home or End |
 | Blank screen | B |
 | Show a heard verse | Shift+Enter |
+| Show the top of Heard today | Alt+Enter (Option on a Mac) |
 | Switch desk | Alt+1 to Alt+9 (Option on a Mac) |
 | Edit layout | Alt+E |
 | Show all shortcuts | ? |
@@ -151,7 +153,7 @@ On screen it uses the same Heard pattern as verses:
 - **Heard today.** Hymns and verses share one list, newest first. A hymn row shows the number, the title, the time and the hymnal.
 - **Transcript.** The spoken words that matched ("hymn 250") are in Glacier, like verse references.
 
-Once a hymn is up, the operator steps through its verses with the On screen arrows or the Slides strip. Hark doesn't follow along with the singing.
+Once a hymn is up, the operator steps through its verses with Up and Down or the On screen side of Slides. Stepping stops at the last part, and Slides says what Enter shows next. Hark doesn't follow along with the singing.
 
 ## Finding things
 

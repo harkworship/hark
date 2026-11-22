@@ -22,6 +22,11 @@ export interface ScriptureScheduleItem extends ScheduleItemBase {
   reference: string
   /** True when queued from a chapter-only detection (verse may be refined later). */
   isChapterOnly?: boolean
+  /**
+   * The schedule row a verse was stepped to from, through its chapter. Take
+   * moves Preview on from that row, as it would from the row itself.
+   */
+  steppedFrom?: string
 }
 
 /** A hymn/song in the service plan (one slide per section). */

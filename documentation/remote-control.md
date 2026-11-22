@@ -25,8 +25,8 @@ Every OSC address starts with `/hark/`.
 
 | Command | OSC | HTTP body | What it does |
 |---|---|---|---|
-| next | `/hark/next` | `{"command":"next"}` | Moves the room to the next slide of the item on screen. |
-| prev | `/hark/prev` | `{"command":"prev"}` | Moves the room back one slide. |
+| next | `/hark/next` | `{"command":"next"}` | Moves the room to the next part of the item on screen. It stops at the last part. |
+| prev | `/hark/prev` | `{"command":"prev"}` | Moves the room back one part. It stops at the first. |
 | show | `/hark/show` | `{"command":"show"}` | Puts what's in Preview on screen, like pressing Enter. |
 | hide | `/hark/hide` | `{"command":"hide"}` | Clears the room screen. |
 | on_air | `/hark/on_air true` | `{"command":"on_air","value":true}` | `true` works like show and `false` works like hide. |

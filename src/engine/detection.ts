@@ -153,11 +153,8 @@ function offerVerse(verse: Verse, title: string, seq: number, maybe: boolean): v
     tag: translationTag(verse.translation_id),
     text: verse.text,
     maybe,
-    preview: () => bibleActions.selectVerse(verse),
-    show: () => {
-      bibleActions.selectVerse(verse)
-      scheduleActions.commitLive()
-    },
+    preview: () => bibleActions.selectVerse(verse, "ai-direct"),
+    show: () => bibleActions.showVerse(verse),
   })
 }
 
@@ -182,8 +179,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
     const { d, verse } = direct
     const sure = isSure(d.auto_queued, d.confidence)
     if (newest && autoTakes(sure)) {
-      bibleActions.selectVerse(verse)
-      scheduleActions.commitLive()
+      bibleActions.showVerse(verse)
     } else {
       offerVerse(verse, d.verse_ref, batch, isMaybe(d.confidence))
     }
@@ -282,8 +278,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   if (topSong) {
     const sure = isSure(top.autoQueued, top.confidence)
     if (newest && autoTakes(sure)) {
-      scheduleActions.cueSong(topSong, 0)
-      scheduleActions.commitLive()
+      scheduleActions.showSong(topSong, 0)
     } else if (!songOnAir(top)) {
       island.hear({
         key: `song:${top.hymnalSlug}:${top.songId}`,
@@ -293,11 +288,8 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
         tag: top.collection,
         text: songQuote(topSong, top.number === null),
         maybe: isMaybe(top.confidence),
-        preview: () => scheduleActions.cueSong(topSong, 0),
-        show: () => {
-          scheduleActions.cueSong(topSong, 0)
-          scheduleActions.commitLive()
-        },
+        preview: () => scheduleActions.cueSong(topSong, 0, { source: "ai-direct" }),
+        show: () => scheduleActions.showSong(topSong, 0),
       })
     }
   }
@@ -389,11 +381,11 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
     offerVerse(verse, `${advance.book_name} ${advance.chapter}:${advance.verse}`, seq, false)
     return
   }
-  bibleActions.selectVerse(verse)
   if (autoTakes(true)) {
-    scheduleActions.commitLive()
+    bibleActions.showVerse(verse)
     return
   }
+  bibleActions.selectVerse(verse, "ai-direct")
   const { autoTake } = useSettingsStore.getState()
   if (!autoTake) return
   const session = transcription.session()

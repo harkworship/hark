@@ -75,7 +75,7 @@ describe("Preview piece", () => {
     expect(useScheduleStore.getState().cuedItem).toBeNull()
   })
 
-  it("puts Show, then Previous and Next, in the row under the monitor", async () => {
+  it("puts Show alone in the row under the monitor", async () => {
     await act(async () => root.render(<PreviewPanel />))
     const content = document.querySelector('[data-slot="preview-content"]')!
     // Monitor on top, the 40px row at the bottom, at least 8 apart.
@@ -90,17 +90,10 @@ describe("Preview piece", () => {
     const names = [...controls().querySelectorAll("button")].map(
       (b) => b.getAttribute("aria-label") ?? b.textContent,
     )
-    expect(names).toEqual(["Show", "Previous item", "Next item"])
-    // Pill Primary MD and two Circle Dark MD.
+    // The schedule keys and Slides step Preview, so Show stands alone.
+    expect(names).toEqual(["Show"])
     expect(control("Show").dataset.variant).toBe("default")
     expect(control("Show").className).toContain("h-10")
-    for (const name of ["Previous item", "Next item"]) {
-      expect(control(name).dataset.size).toBe("icon")
-      expect(control(name).className).toContain("border-control-edge")
-    }
-    // The arrows follow Show, 16 apart as in Figma, not pushed to the end.
-    expect(control("Previous item").className).toContain("ml-2")
-    expect(control("Previous item").className).not.toContain("ml-auto")
   })
 
   it("Show takes Preview to the screen, as Take did", async () => {
@@ -125,29 +118,6 @@ describe("Preview piece", () => {
     expect(hint.textContent).toBe("or press Enter")
     expect(hint.className).toContain("hidden")
     expect(hint.className).toContain("@min-[28rem]/controls:inline")
-  })
-
-  it("Previous and Next cue the schedule's items, as ← and → do", async () => {
-    const s = useScheduleStore.getState()
-    s.addScripture([verse(16)], "John 3:16")
-    s.addScripture([verse(17)], "John 3:17")
-    await act(async () => root.render(<PreviewPanel />))
-    const prev = control("Previous item") as HTMLButtonElement
-    const next = control("Next item") as HTMLButtonElement
-
-    // Nothing chosen: Next cues the first item, Previous has nowhere to go.
-    expect(prev.disabled).toBe(true)
-    expect(next.disabled).toBe(false)
-    await act(async () => next.click())
-    expect(useBroadcastStore.getState().preview?.reference).toMatch(/^John 3:16\b/)
-    await act(async () => next.click())
-    expect(useBroadcastStore.getState().preview?.reference).toMatch(/^John 3:17\b/)
-    expect(next.disabled).toBe(true)
-    expect(prev.disabled).toBe(false)
-    await act(async () => prev.click())
-    expect(useBroadcastStore.getState().preview?.reference).toMatch(/^John 3:16\b/)
-    // Nothing went to the screen.
-    expect(useBroadcastStore.getState().program).toBeNull()
   })
 
   it("draws the monitor with a hairline ring and a Next tag, and fits the frame in it", async () => {

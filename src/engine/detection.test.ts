@@ -123,6 +123,18 @@ function putOnAir(item: ScheduleItem, onSlide?: number[]) {
 
 const heardTitles = () => island.get().heard.map((h) => h.title)
 
+/**
+ * Count each time something goes on screen. A held take still runs through
+ * Take; a heard Show or a hands-off hit puts the words up and leaves Preview.
+ */
+function spyShows() {
+  const shown = vi.fn()
+  vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => shown())
+  vi.spyOn(scheduleActions, "showVerse").mockImplementation(() => shown())
+  vi.spyOn(scheduleActions, "showSong").mockImplementation(() => shown())
+  return shown
+}
+
 describe("handleDetections", () => {
   it("puts the newer verse first on the heard card when an older lookup finishes last", async () => {
     const older = handleDetections([detection(16)])
@@ -256,7 +268,7 @@ describe("handleDetections", () => {
 
   it("previews or shows the heard verse only when asked", async () => {
     vi.useFakeTimers({ toFake: ["Date"] })
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = spyShows()
     const done = handleDetections([detection(16)])
     pending.get(16)!(verse(16))
     await done
@@ -357,7 +369,7 @@ describe("handleDetections", () => {
   it("offers nothing for a verse with no words when the lookup fails", async () => {
     // John 3:99, or a verse this Bible leaves out: the detector sends no words.
     useBibleStore.setState({ activeTranslationId: 1 })
-    const take = vi.spyOn(scheduleActions, "commitLive")
+    const take = spyShows()
     const blank = { ...detection(99), verse_text: " \n" }
     const offered = handleDetections([blank])
     pending.get(99)!(null)
@@ -397,7 +409,7 @@ describe("handleDetections", () => {
   })
 
   it("takes a confident hit live in hands-off mode without asking", async () => {
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = spyShows()
     useSettingsStore.setState({ autoTake: true, confidenceThreshold: 0.9 })
     const done = handleDetections([detection(16)])
     pending.get(16)!(verse(16))
@@ -409,7 +421,7 @@ describe("handleDetections", () => {
   })
 
   it("asks about a hit hands-off mode may not take on its own", async () => {
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = spyShows()
     useSettingsStore.setState({ autoTake: true, confidenceThreshold: 0.9 })
     const done = handleDetections([{ ...detection(16), auto_queued: false }])
     pending.get(16)!(verse(16))
@@ -447,7 +459,7 @@ describe("detection settings", () => {
   })
 
   it("waits out the cooldown before taking another hit live", async () => {
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = spyShows()
     useSettingsStore.setState({ autoTake: true })
     await hear(detection(16))
     now += 1000
@@ -489,9 +501,9 @@ describe("reading mode in hands-off mode", () => {
   /** The verse in Preview each time something was taken live. */
   function takes() {
     const live: Array<number | undefined> = []
-    vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {
-      live.push(useBibleStore.getState().selectedVerse?.verse)
-    })
+    const push = () => void live.push(useBibleStore.getState().selectedVerse?.verse)
+    vi.spyOn(scheduleActions, "commitLive").mockImplementation(push)
+    vi.spyOn(scheduleActions, "showVerse").mockImplementation(push)
     return live
   }
 
@@ -644,7 +656,7 @@ describe("reading mode in hands-off mode", () => {
       handleReadingAdvance(advance(18))
       const stopKeys = startKeymap()
       try {
-        window.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown", cancelable: true }))
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", cancelable: true }))
       } finally {
         stopKeys()
       }
@@ -694,7 +706,7 @@ describe("reading mode in hands-off mode", () => {
   })
 
   it("starts the cooldown for a direct hit that comes right after", async () => {
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = spyShows()
     useSettingsStore.setState({ autoTake: true })
     handleReadingAdvance(advance(16))
     now += 1000
@@ -707,7 +719,7 @@ describe("reading mode in hands-off mode", () => {
   })
 
   it("leaves Live alone when hands-off mode is off", () => {
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = spyShows()
     handleReadingAdvance(advance(16))
     expect(take).not.toHaveBeenCalled()
     // Outside hands-off mode the verse waits on the heard card (P4's rule),
@@ -850,7 +862,7 @@ describe("reading mode", () => {
 
   it("offers the next verse on the heard card and leaves Preview to the operator", async () => {
     const cue = vi.spyOn(scheduleActions, "cueVerse")
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = spyShows()
     await readOn(17)
 
     expect(cue).not.toHaveBeenCalled()
@@ -861,13 +873,14 @@ describe("reading mode", () => {
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.setSystemTime(Date.now() + SETTLE_MS)
     expect(island.showHeard()).toBe(true)
-    expect(cue).toHaveBeenCalledTimes(1)
+    // Show puts it on screen and leaves Preview as it was.
+    expect(cue).not.toHaveBeenCalled()
     expect(take).toHaveBeenCalledTimes(1)
   })
 
   it("takes the next verse live in hands-off mode", async () => {
     useSettingsStore.setState({ autoTake: true })
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = spyShows()
     await readOn(17)
 
     expect(take).toHaveBeenCalledTimes(1)

@@ -81,6 +81,78 @@ describe("settings store", () => {
     expect(useSettingsStore.getState().hotkeys).toEqual({})
   })
 
+  it("tells an operator from the older key layout once, and saves that it did", async () => {
+    mockGet.mockImplementation(async (key: string) =>
+      key === "setupDone" ? true : key === "hotkeys" ? { livePrev: "ArrowLeft" } : null,
+    )
+
+    const { hydrateSettings, takeKeyNotice, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+
+    expect(takeKeyNotice()).toEqual({
+      moved: true,
+      clashed: [
+        {
+          action: "livePrev",
+          oldKey: { mod: false, shift: false, alt: false, key: "ArrowLeft" },
+          nowRuns: "prevSlide",
+        },
+      ],
+    })
+    expect(takeKeyNotice()).toBeNull()
+    expect(useSettingsStore.getState().hotkeys).toEqual({})
+    await flushSave()
+    expect(mockSet).toHaveBeenCalledWith("keyLayout", 2)
+    expect(mockSave).toHaveBeenCalledTimes(1)
+  })
+
+  it("says nothing about keys on a fresh install or one already on this layout", async () => {
+    mockGet.mockResolvedValue(null)
+    let mod = await import("./settings-store")
+    await mod.hydrateSettings()
+    expect(mod.takeKeyNotice()).toBeNull()
+
+    vi.resetModules()
+    mockGet.mockImplementation(async (key: string) =>
+      key === "setupDone" ? true : key === "keyLayout" ? 2 : null,
+    )
+    mod = await import("./settings-store")
+    await mod.hydrateSettings()
+    expect(mod.takeKeyNotice()).toBeNull()
+    await flushSave()
+    expect(mockSave).not.toHaveBeenCalled()
+  })
+
+  it("saves a clash-only cleanup so the warning does not come back next launch", async () => {
+    const disk = new Map<string, unknown>([
+      ["keyLayout", 2],
+      ["hotkeys", { blank: "Alt+Enter", findSong: "KeyH", nextSlide: "Tab" }],
+    ])
+    mockGet.mockImplementation(async (key: string) => disk.get(key))
+    mockSet.mockImplementation(async (key: string, value: unknown) => {
+      disk.set(key, value)
+    })
+    let settings = await import("./settings-store")
+    await settings.hydrateSettings()
+    expect(settings.takeKeyNotice()).toEqual({
+      moved: false,
+      clashed: [
+        {
+          action: "blank",
+          oldKey: { mod: false, shift: false, alt: true, key: "Enter" },
+          nowRuns: "showTopHeard",
+        },
+      ],
+    })
+    await settings.flushSettings()
+    expect(disk.get("hotkeys")).toEqual({ findSong: "KeyH" })
+    expect(mockSave).toHaveBeenCalledTimes(1)
+    vi.resetModules()
+    settings = await import("./settings-store")
+    await settings.hydrateSettings()
+    expect(settings.takeKeyNotice()).toBeNull()
+  })
+
   it("ignores a saved cooldownMs, which is a fixed value now", async () => {
     mockGet.mockImplementation(async (key: string) => (key === "cooldownMs" ? 9000 : null))
 

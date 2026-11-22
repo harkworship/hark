@@ -1,11 +1,35 @@
 import type { ScheduleItem, ScheduleSlide } from "@/types/schedule"
-import type { BroadcastTheme } from "@/types/broadcast"
+import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
 import { translationAbbrev } from "@/hooks/use-broadcast"
 import { buildSongSlides, songSlideRules } from "@/lib/song-slides"
 import { outputSlides } from "@/lib/flatten-slide"
 import { paginatePassage } from "@/lib/passage-reflow"
 import { verseReflowConfig, makeVerseMeasurer } from "@/lib/measure-canvas"
 import { formatPassageReference } from "@/lib/reference-parser"
+
+interface PassageSpan {
+  start: number
+  end: number
+}
+
+const passageSpans = new WeakMap<VerseRenderData, PassageSpan>()
+
+export function passageSpan(frame: VerseRenderData): PassageSpan | undefined {
+  return passageSpans.get(frame)
+}
+
+function scriptureSlides(slides: ScheduleSlide[]): ScheduleSlide[] {
+  let start = 0
+  for (const { render } of slides) {
+    const end = render.segments.reduce(
+      (offset, segment) => offset + segment.text.replace(/\s/g, "").length,
+      start,
+    )
+    passageSpans.set(render, { start, end })
+    start = end
+  }
+  return slides
+}
 
 /**
  * Expand a schedule item into its ordered slides. This is the only place that
@@ -29,7 +53,7 @@ export function slidesForItem(
 
     // With no theme context or an empty passage, the whole passage is one slide.
     if (!scriptureTheme || item.verses.length === 0) {
-      return [
+      return scriptureSlides([
         {
           id: item.id,
           label: item.reference,
@@ -38,7 +62,7 @@ export function slidesForItem(
             segments: item.verses.map((vs) => ({ verseNumber: vs.verse, text: vs.text })),
           },
         },
-      ]
+      ])
     }
 
     // Paginate the passage against the scripture theme, breaking on verses.
@@ -46,17 +70,19 @@ export function slidesForItem(
     const measure = makeVerseMeasurer(scriptureTheme, cfg.boxWidth)
     const pages = paginatePassage(item.verses, cfg, measure)
 
-    return pages.map((page, idx) => {
-      const pageVerses = item.verses.filter(
-        (vs) => vs.verse >= page.startVerse && vs.verse <= page.endVerse,
-      )
-      const subRef = pageVerses.length > 0 ? formatPassageReference(pageVerses) : item.reference
-      return {
-        id: pages.length > 1 ? `${item.id}:${idx}` : item.id,
-        label: subRef,
-        render: { reference: withTr(subRef), segments: page.segments },
-      }
-    })
+    return scriptureSlides(
+      pages.map((page, idx) => {
+        const pageVerses = item.verses.filter(
+          (vs) => vs.verse >= page.startVerse && vs.verse <= page.endVerse,
+        )
+        const subRef = pageVerses.length > 0 ? formatPassageReference(pageVerses) : item.reference
+        return {
+          id: pages.length > 1 ? `${item.id}:${idx}` : item.id,
+          label: subRef,
+          render: { reference: withTr(subRef), segments: page.segments },
+        }
+      }),
+    )
   }
 
   if (item.kind === "media") {

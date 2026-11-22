@@ -54,7 +54,7 @@ describe("forced colours on the panels", () => {
 
   afterEach(() => act(() => root.unmount()))
 
-  it("edges the live schedule row and strip tile in Highlight and keeps the On air red", async () => {
+  it("edges the live schedule row and the part on screen in Highlight and keeps the On air red", async () => {
     const schedule = useScheduleStore.getState()
     schedule.addSong(song(1, "Praise"))
     schedule.addSong(song(2, "Amazing"))
@@ -69,23 +69,31 @@ describe("forced colours on the panels", () => {
     )
 
     const rows = document.querySelectorAll("[data-schedule-idx]")
-    const tiles = document.querySelectorAll('[data-slot="slide-strip"] button')
+    const parts = document.querySelectorAll('[data-slot="slide-list"][data-side="screen"] button')
     expect(rows).toHaveLength(2)
-    expect(tiles).toHaveLength(2)
+    expect(parts).toHaveLength(2)
     const live = [...document.querySelectorAll("[data-live]")]
-    expect(live).toEqual([rows[0], tiles[0]])
-    // The row says On air in a red tag that keeps its colours. The tile says
-    // On screen in words, which no theme repaints away.
+    expect(live).toEqual([rows[0], parts[0]])
+    // The row says On air in a red tag that keeps its colours. The part says
+    // on screen in its name, and its half is named On screen.
     const tag = rows[0].querySelector('[data-slot="on-air-tag"]')!
     expect(tag.textContent).toBe("On air")
     expect(tag.className).toContain("forced-color-adjust-none")
-    expect(tiles[0].textContent).toContain("On screen")
+    expect(parts[0].getAttribute("aria-label")).toContain("on screen")
+    expect(document.querySelectorAll('[data-slot="live-dot"]')).toHaveLength(1)
 
     expect(decl("[data-live]")).toContain("border-width: 3px")
     expect(decl("[data-live]")).toContain("border-color: Highlight")
     expect(decl('[data-slot="live-dot"]')).toContain("forced-color-adjust: none")
 
-    // Black takes the item off air. The row and tile lose the Highlight edge.
+    // The next song waits in Preview. Its held part gets a dashed edge.
+    const held = document.querySelector(
+      '[data-slot="slide-list"][data-side="preview"] [data-state="in-preview"]',
+    )
+    expect(held).not.toBeNull()
+    expect(decl('[data-slot="slide-list"] [data-state="in-preview"]')).toContain("dashed")
+
+    // Black takes the item off air. The row and part lose the Highlight edge.
     await act(async () => useBroadcastStore.getState().clearProgram())
     expect(document.querySelectorAll("[data-live]")).toHaveLength(0)
     expect(document.querySelectorAll('[data-slot="live-dot"]')).toHaveLength(0)
@@ -93,7 +101,7 @@ describe("forced colours on the panels", () => {
   })
 
   it.each(["image", "video"] as const)(
-    "edges the live %s tile in Highlight and keeps its dot red",
+    "edges the live %s bar in Highlight and keeps its dot red",
     async (kind) => {
       useScheduleStore.getState().addMedia({
         id: "m1",
@@ -110,7 +118,7 @@ describe("forced colours on the panels", () => {
 
       const live = [...document.querySelectorAll("[data-live]")]
       expect(live).toHaveLength(1)
-      expect(live[0].querySelector(kind === "image" ? "img" : "video")).not.toBeNull()
+      expect(live[0].querySelector('[data-slot="live-media-bar"]')).not.toBeNull()
       expect(document.querySelectorAll('[data-slot="live-dot"]')).toHaveLength(1)
 
       await act(async () => useBroadcastStore.getState().toggleBlack())

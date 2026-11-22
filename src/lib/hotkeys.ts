@@ -9,14 +9,15 @@ import { IS_MAC } from "./keys"
  */
 export const ACTION_IDS = [
   "showHeard",
-  "prevItem",
-  "nextItem",
+  "showTopHeard",
   "prevSlide",
   "nextSlide",
   "livePrev",
   "liveNext",
   "firstSlide",
   "lastSlide",
+  "prevItem",
+  "nextItem",
   "blank",
   "findSong",
   "openBible",
@@ -35,14 +36,15 @@ interface ActionInfo {
 
 export const ACTIONS: Record<ActionId, ActionInfo> = {
   showHeard: { label: "Show what Hark just heard", default: "Shift+Enter" },
-  prevItem: { label: "Previous schedule item", default: "ArrowLeft" },
-  nextItem: { label: "Next schedule item", default: "ArrowRight" },
-  prevSlide: { label: "Previous slide in Preview", default: "ArrowUp" },
-  nextSlide: { label: "Next slide in Preview", default: "ArrowDown" },
-  livePrev: { label: "Step the live item back", default: "PageUp" },
-  liveNext: { label: "Step the live item on", default: "PageDown" },
-  firstSlide: { label: "First slide on screen", default: "Home" },
-  lastSlide: { label: "Last slide on screen", default: "End" },
+  showTopHeard: { label: "Show the top of Heard today", default: "Alt+Enter" },
+  prevSlide: { label: "Previous part in Preview", default: "ArrowLeft" },
+  nextSlide: { label: "Next part in Preview", default: "ArrowRight" },
+  livePrev: { label: "Previous part on screen", default: "ArrowUp" },
+  liveNext: { label: "Next part on screen", default: "ArrowDown" },
+  firstSlide: { label: "First part on screen", default: "Home" },
+  lastSlide: { label: "Last part on screen", default: "End" },
+  prevItem: { label: "Cue the previous schedule item", default: "PageUp" },
+  nextItem: { label: "Cue the next schedule item", default: "PageDown" },
   blank: { label: "Blank screen", default: "KeyB" },
   findSong: { label: "Find a hymn or song", default: "Mod+KeyK" },
   openBible: { label: "Open the Bible", default: "Mod+KeyJ" },
@@ -256,7 +258,11 @@ export function sanitizeOverrides(saved: unknown): Overrides {
     const text = serializeBinding(b)
     if (text !== ACTIONS[id].default) out[id] = text
   }
-  // Two actions on one key: the overridden one goes back to its default.
+  // Two actions on one key: the overridden one goes back to its default. When
+  // both are overridden, the one later in ACTION_IDS gives way. A saved key
+  // that is now another action's default, such as livePrev on ← from before
+  // the defaults moved, so goes back to its own default. Defaults never share
+  // a key, so this ends.
   for (;;) {
     const bindings = resolveBindings(out)
     const clash = [...ACTION_IDS]
@@ -265,6 +271,35 @@ export function sanitizeOverrides(saved: unknown): Overrides {
     if (!clash) return out
     delete out[clash]
   }
+}
+
+/**
+ * The key layout this build ships. 2 moved Preview to ← → and the screen to
+ * ↑ ↓, so an operator used to the older keys is told once.
+ */
+export const KEY_LAYOUT = 2
+
+/**
+ * Actions whose saved key was a good one but clashed with another action, so
+ * {@link sanitizeOverrides} put them back to their defaults. Entries that were
+ * never usable are not listed: there is nothing the operator chose to lose.
+ */
+export interface KeyClash {
+  action: ActionId
+  oldKey: Binding
+  nowRuns: ActionId | null
+}
+
+export function clashedOverrides(saved: unknown, kept: Overrides): KeyClash[] {
+  if (typeof saved !== "object" || saved === null || Array.isArray(saved)) return []
+  const raw = saved as Record<string, unknown>
+  const bindings = resolveBindings(kept)
+  return ACTION_IDS.flatMap((action) => {
+    const oldKey = parseBinding(raw[action])
+    if (!oldKey || reservedReason(oldKey) || sameBinding(bindings[action], oldKey) || kept[action])
+      return []
+    return [{ action, oldKey, nowRuns: conflictOf(action, oldKey, bindings) }]
+  })
 }
 
 /** `overrides` with `id` set to `b`, written so the default is not stored. */

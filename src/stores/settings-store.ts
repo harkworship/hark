@@ -4,7 +4,13 @@ import { openStore, saveOrReport } from "@/lib/saved-store"
 import { invoke } from "@tauri-apps/api/core"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
-import { sanitizeOverrides, type Overrides } from "@/lib/hotkeys"
+import {
+  clashedOverrides,
+  KEY_LAYOUT,
+  sanitizeOverrides,
+  type KeyClash,
+  type Overrides,
+} from "@/lib/hotkeys"
 
 type SttProvider = "deepgram" | "whisper"
 
@@ -71,6 +77,8 @@ interface SettingsState {
   tourOffered: boolean
   /** Keys the operator changed, by action. An action not listed has its default. */
   hotkeys: Overrides
+  /** The key layout last seen, so a moved key is announced once. See KEY_LAYOUT. */
+  keyLayout: number
 
   setDeepgramApiKey: (key: string | null) => void
   setAudioDeviceId: (id: string | null) => void
@@ -113,6 +121,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setupDone: false,
   tourOffered: false,
   hotkeys: {},
+  keyLayout: KEY_LAYOUT,
 
   setDeepgramApiKey: (deepgramApiKey) => set({ deepgramApiKey }),
   setAudioDeviceId: (audioDeviceId) => set({ audioDeviceId }),
@@ -163,7 +172,25 @@ const PERSISTED_KEYS = [
   "setupDone",
   "tourOffered",
   "hotkeys",
+  "keyLayout",
 ] as const satisfies readonly (keyof SettingsState)[]
+
+/** What changed in the keys since the operator last opened Hark. */
+export interface KeyNotice {
+  /** The default keys moved since the layout they last saw. */
+  moved: boolean
+  /** Their own keys that clashed and are back to their defaults. */
+  clashed: KeyClash[]
+}
+
+let keyNotice: KeyNotice | null = null
+
+/** The key notice hydration found, once. Null when nothing changed. */
+export function takeKeyNotice(): KeyNotice | null {
+  const n = keyNotice
+  keyNotice = null
+  return n
+}
 
 let tauriStore: Store | null = null
 let hydrationPromise: Promise<void> | null = null
@@ -197,7 +224,8 @@ export function hydrateSettings(): Promise<void> {
       patch.sermonTargetMinutes = clampSermonMinutes(patch.sermonTargetMinutes)
     }
     // A saved key that is not a binding, or clashes, falls back to its default.
-    if (patch.hotkeys !== undefined) patch.hotkeys = sanitizeOverrides(patch.hotkeys)
+    const savedKeys = patch.hotkeys
+    if (savedKeys !== undefined) patch.hotkeys = sanitizeOverrides(savedKeys)
     // First launch setup is for a fresh install: no mic chosen and no
     // Deepgram key. A copy of Hark from before setup existed never stored
     // setupDone, so one with either skips it. So does one with a saved speech
@@ -211,6 +239,12 @@ export function hydrateSettings(): Promise<void> {
     ) {
       patch.setupDone = true
     }
+    // Someone past setup on an older layout learned other keys. A fresh
+    // install has nothing to unlearn.
+    const moved = patch.setupDone === true && (patch.keyLayout ?? 1) < KEY_LAYOUT
+    const clashed = clashedOverrides(savedKeys, patch.hotkeys ?? {})
+    keyNotice = moved || clashed.length > 0 ? { moved, clashed } : null
+    if (moved) patch.keyLayout = KEY_LAYOUT
     if (Object.keys(patch).length > 0) {
       useSettingsStore.setState(patch)
     }
@@ -228,14 +262,10 @@ export function hydrateSettings(): Promise<void> {
     // Attach only after successful hydration so as not to overwrite disk with defaults.
     // Debounce writes, so a dragged slider (e.g. gain) coalesces into a single disk write.
     useSettingsStore.subscribe((state, prevState) => {
-      const changed = PERSISTED_KEYS.some((k) => state[k] !== prevState[k])
-      if (!changed) return
-      if (saveTimer) clearTimeout(saveTimer)
-      saveTimer = setTimeout(() => {
-        saveTimer = null
-        pendingSave = pendingSave.then(() => persistAll(useSettingsStore.getState()))
-      }, SAVE_DEBOUNCE_MS)
+      if (PERSISTED_KEYS.some((k) => state[k] !== prevState[k])) scheduleSave()
     })
+    // Save what the one-time notice announced.
+    if (moved || clashed.length > 0) scheduleSave()
   })()
   return hydrationPromise
 }
@@ -243,6 +273,14 @@ export function hydrateSettings(): Promise<void> {
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let pendingSave: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 250
+
+function scheduleSave() {
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => {
+    saveTimer = null
+    pendingSave = pendingSave.then(() => persistAll(useSettingsStore.getState()))
+  }, SAVE_DEBOUNCE_MS)
+}
 
 /**
  * Write the settings now if a write is waiting, and wait for it. A failed

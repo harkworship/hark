@@ -71,7 +71,7 @@ const VERSE: Verse = {
 
 beforeEach(() => {
   invokeMock.mockReset()
-  invokeMock.mockResolvedValue(undefined)
+  invokeMock.mockImplementation((cmd) => Promise.resolve(cmd === "get_chapter" ? [] : undefined))
   useScheduleStore.setState({
     items: [],
     activeItemId: null,
@@ -211,9 +211,10 @@ describe("schedule live flow", () => {
         themes: [{ ...plain, song: { ...plain.song, titleSlide: true } }],
       })
       expect(bs().preview?.song?.label).toBe("Verse 2")
+      const cued = bs().preview
       scheduleActions.commitLive()
       expect(bs().program?.song?.label).toBe("Verse 2")
-      expect(bs().program).toEqual(bs().preview)
+      expect(bs().program).toEqual(cued)
 
       // Verse 1 cued, then one line a slide: Preview shows the part that airs.
       scheduleActions.cueSong(SONG, 1)
@@ -271,14 +272,21 @@ describe("schedule live flow", () => {
     expect(useScheduleStore.getState().liveSlideIndex).toBe(0)
   })
 
-  it("auto-advances across schedule items at a song's end", () => {
+  it("stops at a song's end, with the next schedule item waiting in Preview", () => {
     useScheduleStore.getState().addSong(SONG)
     useScheduleStore.getState().addScripture([VERSE], "John 3:16")
-    const [songItem] = useScheduleStore.getState().items
+    const [songItem, verseItem] = useScheduleStore.getState().items
     scheduleActions.takeItem(songItem.id) // song live at stanza 0
+    expect(useScheduleStore.getState().cuedItem?.id).toBe(verseItem.id)
     scheduleActions.liveAdvance(1) // refrain
     scheduleActions.liveAdvance(1) // verse 2 (last stanza)
-    scheduleActions.liveAdvance(1) // past end → next schedule item (the verse)
+    scheduleActions.liveAdvance(1) // the end: stays put
+    expect(useScheduleStore.getState().liveItem?.id).toBe(songItem.id)
+    expect(useScheduleStore.getState().liveSlideIndex).toBe(2)
+    // The operator has had time to look at Preview.
+    vi.setSystemTime(Date.now() + 1000)
+    scheduleActions.commitLive()
+    vi.useRealTimers()
     expect(useScheduleStore.getState().liveItem?.kind).toBe("scripture")
     expect(useBroadcastStore.getState().program?.reference).toContain("John 3:16")
   })
@@ -710,7 +718,7 @@ describe("updatePresentationItem", () => {
       }
     })
 
-    it("steps over a deck with every slide hidden, both ways", () => {
+    it("steps over a deck with every slide hidden", () => {
       const a = deck("a", "A", [slide("a1", "a")])
       const empty = deck("e", "Empty", [slide("e1", "e")])
       const b = deck("b", "B", [slide("b1", "b")])
@@ -725,12 +733,12 @@ describe("updatePresentationItem", () => {
 
       scheduleActions.takeItem(itemFor("a"))
       expect(shown()).toEqual(["a1-t"])
-      scheduleActions.nextSlide()
+      // Preview moves on past the empty deck.
+      expect(useScheduleStore.getState().cuedItem?.id).toBe(itemFor("b"))
+      // A video's end that moves on goes the same way.
+      scheduleActions.liveNextItem()
       expect(shown()).toEqual(["b1-t"])
       expect(useScheduleStore.getState().liveItem?.id).toBe(itemFor("b"))
-      scheduleActions.prevSlide()
-      expect(shown()).toEqual(["a1-t"])
-      expect(useScheduleStore.getState().liveItem?.id).toBe(itemFor("a"))
     })
   })
 

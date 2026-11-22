@@ -210,7 +210,7 @@ describe("On screen piece", () => {
     expect(items.map((i) => i.textContent)).toEqual(["Show output"])
   })
 
-  it("puts the place, Previous, Next and Clear slide in the row under the monitor", async () => {
+  it("puts the place and Clear slide in the row under the monitor", async () => {
     scheduleActions.cueSong(SONG, 0)
     scheduleActions.commitLive()
     await act(async () => root.render(<ProgramPanel />))
@@ -225,32 +225,31 @@ describe("On screen piece", () => {
     // DOM order is the order on screen, so Tab follows it.
     expect(
       [...controls().children].map((c) => c.getAttribute("aria-label") ?? c.textContent),
-    ).toEqual(["Slide 1 of 3", "Previous slide", "Next slide", "Clear slide"])
-    for (const name of ["Previous slide", "Next slide", "Clear slide"]) {
-      expect(button(name)!.dataset.variant, name).toBe("secondary")
-      expect(button(name)!.className, name).toContain("border-control-edge")
-    }
-    expect(button("Previous slide")!.dataset.size).toBe("icon")
+    ).toEqual(["Slide 1 of 3", "Clear slide"])
+    // Slides and ↑ ↓ step the screen, so the row has no arrows.
+    expect(button("Previous slide")).toBeUndefined()
+    expect(button("Clear slide")!.dataset.variant).toBe("secondary")
+    expect(button("Clear slide")!.className).toContain("border-control-edge")
     // The place label fills the row and gives way first.
     const label = controls().querySelector('[data-slot="program-place"]')!
     expect(label.className).toContain("flex-1")
     expect(label.className).toContain("truncate")
   })
 
-  it("steps a multi-slide item with Previous and Next, as PageUp and PageDown do", async () => {
+  it("follows the screen's place as the part on screen steps", async () => {
     scheduleActions.cueSong(SONG, 0)
     scheduleActions.commitLive()
     await act(async () => root.render(<ProgramPanel />))
 
-    expect((button("Previous slide") as HTMLButtonElement).disabled).toBe(true)
-    await act(async () => button("Next slide")!.click())
+    expect(place()).toBe("Slide 1 of 3")
+    await act(async () => scheduleActions.liveAdvance(1))
     expect(place()).toBe("Slide 2 of 3")
     expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
-    await act(async () => button("Previous slide")!.click())
+    await act(async () => scheduleActions.liveAdvance(-1))
     expect(place()).toBe("Slide 1 of 3")
   })
 
-  it("counts the song theme's title slide and keeps Next on for the last stanza", async () => {
+  it("counts the song theme's title slide", async () => {
     const base = BUILTIN_THEMES[1]
     const theme = { ...base, id: "song-title", song: { ...songDesignOf(base), titleSlide: true } }
     const before = useBroadcastStore.getState()
@@ -261,22 +260,19 @@ describe("On screen piece", () => {
       scheduleActions.commitLive()
       await act(async () => root.render(<ProgramPanel />))
 
-      // Title, stanza 1 and stanza 2: slide 2 of 3, so one more to go.
+      // Title, stanza 1 and stanza 2: slide 2 of 3.
       expect(place()).toBe("Slide 2 of 3")
-      expect((button("Next slide") as HTMLButtonElement).disabled).toBe(false)
     } finally {
       useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
     }
   })
 
-  it("names a single verse instead of counting, and keeps the arrows in place but off", async () => {
+  it("names a single verse instead of counting", async () => {
     scheduleActions.cueVerse(VERSE, "John 3:16")
     scheduleActions.commitLive()
     await act(async () => root.render(<ProgramPanel />))
 
     expect(place()).toBe(useBroadcastStore.getState().program!.reference)
-    expect((button("Previous slide") as HTMLButtonElement).disabled).toBe(true)
-    expect((button("Next slide") as HTMLButtonElement).disabled).toBe(true)
   })
 
   it("Clear slide takes the screen to black, and is off with nothing on screen", async () => {

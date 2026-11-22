@@ -10,8 +10,10 @@ import { bibleActions } from "@/hooks/use-bible"
 import { startEngine } from "@/engine"
 import { notify } from "@/engine/notify"
 import { transcription } from "@/engine/transcription"
+import { announceKeyChanges } from "@/lib/key-notice"
 import { loadSavedData, PRESENTATIONS } from "@/lib/startup"
 import { saveOnClose } from "@/lib/save-on-close"
+import { takeKeyNotice, useSettingsStore } from "@/stores/settings-store"
 
 /**
  * Stop whatever the backend still runs. The engine gives up on a stop that
@@ -69,6 +71,7 @@ export function boot(root: Root): Promise<void> {
           detail: `Not loaded: ${failed.join(", ")}. These start empty or at their defaults, and changes to them are not saved this session, so the saved copy is kept.`,
         })
       }
+      announceKeyChanges(takeKeyNotice(), useSettingsStore.getState().hotkeys)
       startEngine((part, e) => {
         console.error(`[engine] ${part} did not start`, e)
         notify.error(`Hark's ${part} did not start`, { detail: String(e) })

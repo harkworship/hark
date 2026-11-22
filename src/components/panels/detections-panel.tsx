@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
 import { PanelHeader } from "@/components/ui/panel-header"
 import { PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
@@ -9,18 +8,23 @@ import { StudioContextMenu, type MenuSpec } from "@/components/studio/shell"
 import { ArrowUpRightIcon, BookOpenIcon, ListPlusIcon, Trash2Icon, XIcon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { useDetection, detectionActions } from "@/hooks/use-detection"
-import { bibleActions } from "@/hooks/use-bible"
 import {
   useBroadcastStore,
   useBibleStore,
   useDetectionStore,
   useScheduleStore,
   useSongDetectionStore,
-  scheduleActions,
 } from "@/stores"
 import { keyOf as songKey } from "@/stores/song-detection-store"
+import {
+  heardEntries,
+  resolveHeardSong,
+  showHeardSong,
+  showHeardVerse,
+  type HeardEntry,
+} from "@/engine/heard-today"
 import { cn } from "@/lib/utils"
-import type { DetectionResult, Song, SongDetectionResult, Verse, VerseRenderData } from "@/types"
+import type { DetectionResult, SongDetectionResult, VerseRenderData } from "@/types"
 
 const SOURCE_LABEL: Record<string, string> = {
   direct: "Said outright",
@@ -201,37 +205,6 @@ function DetectionRow({ detection, newest }: { detection: DetectionResult; newes
   const onAir = useBroadcastStore((s) => programKey(s.program) === `v:${detection.verse_ref}`)
   const translation = useTranslationAbbr(detection.translation_id)
 
-  // Show cues the detected verse and takes it live in one step. A detection's
-  // `verse_text` can be empty or partial, often on direct hits, so fetch the full
-  // verse first. Otherwise the output shows a verse number with no words.
-  const handleShow = async () => {
-    const translationId = useBibleStore.getState().activeTranslationId
-    let verse: Verse = {
-      id: 0,
-      translation_id: detection.translation_id,
-      book_number: detection.book_number,
-      book_name: detection.book_name,
-      book_abbreviation: "",
-      chapter: detection.chapter,
-      verse: detection.verse,
-      text: detection.verse_text,
-    }
-    try {
-      const full = await invoke<Verse | null>("get_verse", {
-        translationId,
-        bookNumber: detection.book_number,
-        chapter: detection.chapter,
-        verse: detection.verse,
-      })
-      if (full?.text) verse = full
-    } catch {
-      /* fall back to the detection's own text */
-    }
-
-    bibleActions.selectVerse(verse)
-    scheduleActions.commitLive()
-  }
-
   const handleSchedule = () => {
     useScheduleStore.getState().addScripture(
       [
@@ -263,7 +236,7 @@ function DetectionRow({ detection, newest }: { detection: DetectionResult; newes
       newest={newest}
       state={onAir ? "on-air" : shown ? "shown" : "show"}
       how={howHeard(detection.source, detection.confidence)}
-      onShow={() => void handleShow()}
+      onShow={() => void showHeardVerse(detection)}
       onSchedule={handleSchedule}
       onRemove={() => detectionActions.removeDetection(detection.verse_ref)}
     />
@@ -282,29 +255,9 @@ function SongDetectionRow({
   const shown = useSongDetectionStore((s) => s.shownAt[key] !== undefined)
   const onAir = useBroadcastStore((s) => songMatches(detection, programKey(s.program)))
 
-  // Detections only carry metadata, so fetch the full song with its stanzas
-  // before staging or queuing it.
-  const resolveSong = async (): Promise<Song | null> => {
-    try {
-      return await invoke<Song | null>("get_song", {
-        hymnal: detection.hymnalSlug,
-        id: detection.songId,
-      })
-    } catch {
-      return null
-    }
-  }
-
-  // Show cues the song's first stanza and takes it live in one step.
-  const handleShow = async () => {
-    const song = await resolveSong()
-    if (!song) return
-    scheduleActions.cueSong(song, 0)
-    scheduleActions.commitLive()
-  }
-
   const handleSchedule = async () => {
-    const song = await resolveSong()
+    // Detections only carry metadata, so fetch the full song with its stanzas.
+    const song = await resolveHeardSong(detection)
     if (!song) return
     useScheduleStore.getState().addSong(song, {
       source: "ai-direct",
@@ -323,37 +276,20 @@ function SongDetectionRow({
       newest={newest}
       state={onAir ? "on-air" : shown ? "shown" : "show"}
       how={howHeard(detection.source, detection.confidence)}
-      onShow={() => void handleShow()}
+      onShow={() => void showHeardSong(detection)}
       onSchedule={() => void handleSchedule()}
       onRemove={() => useSongDetectionStore.getState().removeSongDetection(key)}
     />
   )
 }
 
-type Entry =
-  | { kind: "verse"; key: string; at: number; detection: DetectionResult }
-  | { kind: "song"; key: string; at: number; detection: SongDetectionResult }
-
-/** Verses and songs together, newest heard first. Each list is already newest first. */
-function useEntries(): Entry[] {
+/** Verses and songs together, newest heard first. */
+function useEntries(): HeardEntry[] {
   const { detections } = useDetection()
   const verseAt = useDetectionStore((s) => s.heardAt)
   const songs = useSongDetectionStore((s) => s.songDetections)
   const songAt = useSongDetectionStore((s) => s.heardAt)
-  const entries: Entry[] = [
-    ...songs.map((d) => {
-      const key = songKey(d)
-      return { kind: "song" as const, key: `s:${key}`, at: songAt[key] ?? 0, detection: d }
-    }),
-    ...detections.map((d) => ({
-      kind: "verse" as const,
-      key: `v:${d.verse_ref}`,
-      at: verseAt[d.verse_ref] ?? 0,
-      detection: d,
-    })),
-  ]
-  // Stable, so rows heard together keep their order.
-  return entries.sort((a, b) => b.at - a.at)
+  return heardEntries(detections, verseAt, songs, songAt)
 }
 
 /**
