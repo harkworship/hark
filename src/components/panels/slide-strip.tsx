@@ -250,7 +250,7 @@ function SlideTile({
         )}
       >
         {slide.slide ? (
-          <div className="absolute inset-0.5 overflow-hidden rounded-[12px]">
+          <div className="absolute inset-0.5 overflow-hidden rounded-[calc(var(--radius-md)-2px)]">
             <ScaledSlideView slide={slide.slide} />
           </div>
         ) : (
