@@ -1,13 +1,14 @@
 import { useState } from "react"
 import { PlayIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { SHORTCUTS } from "@/lib/keys"
+import { useShortcuts } from "@/lib/hotkeys-live"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { tour, useTourBlocked } from "@/lib/tour"
 import licence from "../../../LICENSE?raw"
 import { Card, CardHead, SectionHead } from "./parts"
 
 export function HelpSection() {
+  const shortcuts = useShortcuts()
   return (
     <>
       <SectionHead
@@ -18,10 +19,10 @@ export function HelpSection() {
       <Card>
         <CardHead
           title="Keyboard shortcuts"
-          detail="Close Settings and press ? when you're not typing to see these. Double-click a Preview item to show it on screen."
+          detail="Close Settings and press ? when you're not typing to see these. Change them in Shortcuts. Double-click a Preview item to show it on screen."
         />
         <dl className="grid grid-cols-2 gap-x-8 gap-y-3">
-          {SHORTCUTS.map(({ label, keys, also }) => (
+          {shortcuts.map(({ label, keys, also }) => (
             <div key={label} className="flex items-start justify-between gap-4">
               <dt className="text-sm text-text-2">{label}</dt>
               <dd className="flex shrink-0 flex-col items-end gap-1">

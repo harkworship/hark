@@ -4,6 +4,7 @@ import { openStore, saveOrReport } from "@/lib/saved-store"
 import { invoke } from "@tauri-apps/api/core"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
+import { sanitizeOverrides, type Overrides } from "@/lib/hotkeys"
 
 type SttProvider = "deepgram" | "whisper"
 
@@ -68,6 +69,8 @@ interface SettingsState {
   setupDone: boolean
   /** The tour has offered itself once after setup. Help in Settings still starts it. */
   tourOffered: boolean
+  /** Keys the operator changed, by action. An action not listed has its default. */
+  hotkeys: Overrides
 
   setDeepgramApiKey: (key: string | null) => void
   setAudioDeviceId: (id: string | null) => void
@@ -87,6 +90,7 @@ interface SettingsState {
   setSermonTargetMinutes: (minutes: number) => void
   setSetupDone: (done: boolean) => void
   setTourOffered: (offered: boolean) => void
+  setHotkeys: (hotkeys: Overrides) => void
 }
 
 export const useSettingsStore = create<SettingsState>((set) => ({
@@ -108,6 +112,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   sermonTargetMinutes: DEFAULT_SERMON_MINUTES,
   setupDone: false,
   tourOffered: false,
+  hotkeys: {},
 
   setDeepgramApiKey: (deepgramApiKey) => set({ deepgramApiKey }),
   setAudioDeviceId: (audioDeviceId) => set({ audioDeviceId }),
@@ -137,6 +142,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   },
   setSetupDone: (setupDone) => set({ setupDone }),
   setTourOffered: (tourOffered) => set({ tourOffered }),
+  setHotkeys: (hotkeys) => set({ hotkeys }),
 }))
 
 const PERSISTED_KEYS = [
@@ -156,6 +162,7 @@ const PERSISTED_KEYS = [
   "sermonTargetMinutes",
   "setupDone",
   "tourOffered",
+  "hotkeys",
 ] as const satisfies readonly (keyof SettingsState)[]
 
 let tauriStore: Store | null = null
@@ -189,6 +196,8 @@ export function hydrateSettings(): Promise<void> {
     if (patch.sermonTargetMinutes !== undefined) {
       patch.sermonTargetMinutes = clampSermonMinutes(patch.sermonTargetMinutes)
     }
+    // A saved key that is not a binding, or clashes, falls back to its default.
+    if (patch.hotkeys !== undefined) patch.hotkeys = sanitizeOverrides(patch.hotkeys)
     // First launch setup is for a fresh install: no mic chosen and no
     // Deepgram key. A copy of Hark from before setup existed never stored
     // setupDone, so one with either skips it. So does one with a saved speech

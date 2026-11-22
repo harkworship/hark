@@ -102,6 +102,18 @@ async function press(key: string, init: KeyboardEventInit = {}) {
 }
 
 describe("Finder", () => {
+  it("swaps between Songs and All on the key that opened it, and the hint says which", async () => {
+    await act(async () => search.openFinder({ scope: "songs" }))
+    await settle()
+    const hint = () => document.body.textContent ?? ""
+    expect(hint()).toMatch(/Ctrl K\s*All/)
+    await press("k", { code: "KeyK", ctrlKey: true })
+    expect(search.get().scope).toBe("all")
+    expect(hint()).toMatch(/Ctrl K\s*Songs/)
+    await press("k", { code: "KeyK", metaKey: true })
+    expect(search.get().scope).toBe("songs")
+  })
+
   it("offers the Bible on an empty field and opens it on Enter", async () => {
     await open()
     expect(picked()?.textContent).toContain("Open the Bible")

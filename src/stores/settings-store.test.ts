@@ -59,6 +59,28 @@ describe("settings store", () => {
     expect(state.confidenceThreshold).toBe(0.8)
   })
 
+  it("falls back to the default for a saved key that is broken, and boots", async () => {
+    mockGet.mockImplementation(async (key: string) =>
+      key === "hotkeys"
+        ? { blank: "KeyH", nextSlide: "Tab", openBible: 5, nope: "KeyQ", help: "Mod+KeyK" }
+        : null,
+    )
+
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+
+    expect(useSettingsStore.getState().hotkeys).toEqual({ blank: "KeyH" })
+  })
+
+  it("boots with a saved hotkeys value that is not a map", async () => {
+    mockGet.mockImplementation(async (key: string) => (key === "hotkeys" ? "KeyH" : null))
+
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+
+    expect(useSettingsStore.getState().hotkeys).toEqual({})
+  })
+
   it("ignores a saved cooldownMs, which is a fixed value now", async () => {
     mockGet.mockImplementation(async (key: string) => (key === "cooldownMs" ? 9000 : null))
 

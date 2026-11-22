@@ -6,23 +6,28 @@ import { cancelDrag } from "@/desks/drag"
 import { changeEdit, dropFocusOffDesk } from "@/desks/focus"
 import { activeDesk, desks } from "@/desks/store"
 import { search } from "@/search/store"
+import { actionFor } from "@/lib/hotkeys-live"
+import type { ActionId } from "@/lib/hotkeys"
 import { island } from "./island"
 
 /**
- * Operator keys, bound once on the main window.
+ * Operator keys, bound once on the main window. These are the defaults. All
+ * but Take and the desk digits can be changed in Settings > Shortcuts, and
+ * the keymap reads the live keys, so every rule below follows the new key.
  *
  *   ↑ / ↓          step the live item (same as PageUp / PageDown)
  *   ← / →          previous / next schedule item, into Preview
  *   Home / End     first / last slide of the live item
- *   Space, Enter   Take: Preview goes to Program
+ *   Space, Enter   Take: Preview goes to Program (fixed)
  *   Shift+Enter    show the verse or song on the island's heard card
  *   B              blank every screen, or bring them back
- *   ⌥1 to ⌥9       go to a desk
+ *   ⌥1 to ⌥9       go to a desk (fixed)
  *   ⌥E             edit the desk, or save the edit
  *   Esc            while editing a desk: put back a dragged piece, else ask
  *                  before dropping the changes (none made ends the edit)
  *   ?              shortcut sheet
- *   ⌘K / Ctrl+K    find a song, a verse, media or slides, from anywhere
+ *   ⌘K / Ctrl+K    find a hymn or song, from anywhere
+ *   ⌘J / Ctrl+J    open the Bible, from anywhere
  *
  * Fields, menus, lists, tabs, sliders, dialogs, the editor and the theme
  * designer keep their own keys, except that ⌥1 to ⌥9 still go to a desk from
@@ -37,7 +42,10 @@ import { island } from "./island"
  * it or on its backdrop, or to the control focus lands on if the opener has
  * left the page. When a control goes away under the operator, keepFocus moves
  * focus to one that stays, and it keeps the keys if they had them. Held keys
- * don't repeat Take or the blank key.
+ * don't repeat Take or the blank key. The two finder keys work from a text
+ * field while they have ⌘ or Ctrl in them. No other key does, wherever the
+ * operator has put it, so typing a B never blanks the screens. Shift does not
+ * matter to a key that has no modifier, so ↓ with Shift held still steps.
  */
 /** Open dialogs and popovers. */
 const DIALOGS = '[role="dialog"],[role="alertdialog"]'
@@ -262,13 +270,15 @@ function onKeyDown(e: KeyboardEvent): void {
   if (e.defaultPrevented) return
   if (document.querySelector('[aria-modal="true"]')) return
   const el = e.target instanceof Element ? e.target : null
-  // The finder opens from a text field too. An open dialog keeps its own keys.
-  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.code === "KeyK") {
+  const action = actionFor(e)
+  // The finder and the Bible open from a text field too, when their key has
+  // ⌘ or Ctrl in it. An open dialog keeps its own keys.
+  if ((action === "findSong" || action === "openBible") && (e.metaKey || e.ctrlKey)) {
     if (el?.closest('[role="dialog"],[role="alertdialog"]')) return
     if (usePresentationStore.getState().isEditorOpen) return
     if (useBroadcastStore.getState().isDesignerOpen) return
     e.preventDefault()
-    search.openFinder()
+    openFinderKey(action)
     return
   }
   if (usePresentationStore.getState().isEditorOpen) return
@@ -292,10 +302,15 @@ function onKeyDown(e: KeyboardEvent): void {
   if (isField(el)) return
   if (el?.closest(OWNS_KEYS)) return
 
-  if (alt && e.code === "KeyE") {
+  // A key with a modifier is bound by what it does, not by what it types.
+  if (action === "editDesk") {
     e.preventDefault()
     if (e.repeat) return
     changeEdit(desks.toggleEdit)
+    return
+  }
+  if (action && (e.metaKey || e.ctrlKey || e.altKey)) {
+    runPageAction(action, e)
     return
   }
   if (e.metaKey || e.ctrlKey || e.altKey) return
@@ -311,7 +326,7 @@ function onKeyDown(e: KeyboardEvent): void {
   // Shift+Enter always means Show, even on a button reached with Tab, which
   // would otherwise press that button. With nothing heard it does nothing, so
   // a stray press never takes.
-  if (e.key === "Enter" && e.shiftKey) {
+  if (action === "showHeard") {
     e.preventDefault()
     if (!e.repeat) island.showHeard()
     return
@@ -339,33 +354,49 @@ function onKeyDown(e: KeyboardEvent): void {
     return
   }
 
-  if (e.code === "KeyB") {
+  if (action) runPageAction(action, e)
+}
+
+/** The finder opens on songs and hymns, the Bible picker on the Bible. */
+function openFinderKey(action: "findSong" | "openBible"): void {
+  if (action === "findSong") search.openFinder({ scope: "songs" })
+  else search.openPicker()
+}
+
+/**
+ * What the keys that act on the page do. The caller has settled focus: none
+ * of these runs from a field or a widget with its own keys.
+ */
+function runPageAction(action: ActionId, e: KeyboardEvent): void {
+  const steps: Partial<Record<ActionId, () => void>> = {
+    nextSlide: scheduleActions.nextSlide,
+    prevSlide: scheduleActions.prevSlide,
+    nextItem: scheduleActions.nextItem,
+    prevItem: scheduleActions.prevItem,
+    firstSlide: scheduleActions.firstSlide,
+    lastSlide: scheduleActions.lastSlide,
+    liveNext: () => scheduleActions.liveAdvance(1),
+    livePrev: () => scheduleActions.liveAdvance(-1),
+  }
+  const step = steps[action]
+  if (step) {
+    e.preventDefault()
+    step()
+    return
+  }
+  if (action === "findSong" || action === "openBible") {
+    e.preventDefault()
+    openFinderKey(action)
+  } else if (action === "showHeard") {
+    e.preventDefault()
+    if (!e.repeat) island.showHeard()
+  } else if (action === "blank") {
     e.preventDefault()
     if (!e.repeat) useBroadcastStore.getState().toggleBlack()
-    return
-  }
-
-  // Some webviews report "/" on keydown even with Shift held.
-  if (e.key === "?" || (e.shiftKey && e.code === "Slash")) {
+  } else if (action === "help") {
     e.preventDefault()
     useUiStore.getState().toggleHelp()
-    return
   }
-
-  const step: Record<string, (() => void) | undefined> = {
-    ArrowDown: scheduleActions.nextSlide,
-    ArrowUp: scheduleActions.prevSlide,
-    ArrowRight: scheduleActions.nextItem,
-    ArrowLeft: scheduleActions.prevItem,
-    Home: scheduleActions.firstSlide,
-    End: scheduleActions.lastSlide,
-    PageDown: () => scheduleActions.liveAdvance(1),
-    PageUp: () => scheduleActions.liveAdvance(-1),
-  }
-  const run = step[e.key]
-  if (!run) return
-  e.preventDefault()
-  run()
 }
 
 /** Desktop app: no browser context menu, except in text fields so copy and paste work. */

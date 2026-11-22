@@ -153,7 +153,7 @@ function TourStepView({ step, at, count }: { step: TourStep; at: number; count: 
           {step.title}
         </h2>
         <p id={bodyId} className="text-[15px] leading-snug text-text-2">
-          {step.body}
+          {typeof step.body === "function" ? step.body() : step.body}
         </p>
         <div className="mt-2 flex items-center gap-2">
           <Button variant="ghost" className="-ml-3" onClick={(e) => tour.end(e.detail === 0)}>

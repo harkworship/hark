@@ -128,6 +128,7 @@ const NAV = [
   "Remote control",
   "Video feed",
   "Service keys",
+  "Shortcuts",
   "Help",
 ]
 

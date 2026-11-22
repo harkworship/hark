@@ -1,10 +1,12 @@
+/** Whether the keys are labelled the Mac way. */
+export const IS_MAC =
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent)
+
 /** The command key as a Mac or a PC labels it. */
-export const MOD =
-  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl "
+export const MOD = IS_MAC ? "⌘" : "Ctrl "
 
 /** The option key as a Mac or a PC labels it. */
-export const ALT =
-  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌥" : "Alt "
+export const ALT = IS_MAC ? "⌥" : "Alt "
 
 export interface Shortcut {
   label: string
@@ -12,18 +14,3 @@ export interface Shortcut {
   keys: string
   also?: string
 }
-
-/** Every key Hark listens for, as the ? overlay and Settings > Help list them. */
-export const SHORTCUTS: Shortcut[] = [
-  { label: "Show Preview on screen", keys: "Space", also: "Enter" },
-  { label: "Show what Hark just heard", keys: "Shift+Enter" },
-  { label: "Step through the schedule", keys: "← / →" },
-  { label: "Step through slides", keys: "↑ / ↓", also: "PgUp / PgDn" },
-  { label: "First or last slide on screen", keys: "Home / End" },
-  { label: "Blank screen", keys: "B" },
-  { label: "Find a song, verse, media or slides", keys: `${MOD}K` },
-  { label: "Go to a desk", keys: `${ALT}1 to ${ALT}9` },
-  { label: "Edit the desk, or save the edit", keys: `${ALT}E` },
-  { label: "Drop desk changes while editing", keys: "Esc" },
-  { label: "Show these shortcuts", keys: "?" },
-]

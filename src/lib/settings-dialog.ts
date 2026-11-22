@@ -13,6 +13,7 @@ export const SETTINGS_SECTIONS = [
   "remote",
   "ndi",
   "api-keys",
+  "shortcuts",
   "help",
 ] as const
 

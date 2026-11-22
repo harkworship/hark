@@ -5,7 +5,7 @@ import { PresentationsTab } from "@/components/panels/presentations-tab"
 import { SongsTab } from "@/components/panels/songs-tab"
 import { Button } from "@/components/ui/button"
 import { songActions } from "@/hooks/use-songs"
-import { MOD } from "@/lib/keys"
+import { useKeyLabel } from "@/lib/hotkeys-live"
 import { search } from "@/search/store"
 import { Choice } from "./parts"
 
@@ -38,7 +38,9 @@ export function SearchPiece() {
           <SearchIcon aria-hidden className="size-4 shrink-0" />
           <span className="truncate">Search verses, hymns, media</span>
           <span className="flex-1" />
-          <kbd className="shrink-0 font-sans text-xs font-semibold text-text-3">{MOD}K</kbd>
+          <kbd className="shrink-0 font-sans text-xs font-semibold text-text-3">
+            {useKeyLabel("findSong")}
+          </kbd>
         </button>
         <Button variant="secondary" onClick={() => search.openPicker()}>
           <BookOpenIcon />

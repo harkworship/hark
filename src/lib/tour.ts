@@ -3,7 +3,7 @@ import { island, useIsland } from "@/engine/island"
 import { keepFocus } from "@/engine/keymap"
 import { PIECE_NAME } from "@/desks/model"
 import { setup } from "@/lib/first-launch"
-import { MOD } from "@/lib/keys"
+import { keyLabel } from "@/lib/hotkeys-live"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 
@@ -18,7 +18,8 @@ export interface TourStep {
   /** The part to point at. A step whose part isn't on screen is left out. */
   target: string
   title: string
-  body: string
+  /** A function when the text names a key the operator can change. */
+  body: string | (() => string)
   /** Shown in the middle of the screen when its part isn't there, instead of left out. */
   keep?: boolean
 }
@@ -70,7 +71,8 @@ export const TOUR_STEPS: TourStep[] = [
     id: "finder",
     target: '[data-piece="search"]',
     title: "Find anything",
-    body: `Press ${MOD}K from anywhere to find a verse, song, media or slides.`,
+    body: () =>
+      `Press ${keyLabel("findSong")} from anywhere to find a hymn or song, or ${keyLabel("openBible")} for the Bible. The search field on the desk finds media and slides too.`,
     keep: true,
   },
   {
