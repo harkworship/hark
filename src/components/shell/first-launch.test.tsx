@@ -155,6 +155,19 @@ describe("first launch setup", () => {
     expect(host.textContent).toContain("Complete steps 1 and 2 to unlock.")
   })
 
+  it("dims the window behind the card, under the island", () => {
+    const scrim = host.querySelector('[data-slot="first-launch-scrim"]')
+    expect(scrim?.contains(setupCard())).toBe(true)
+    expect(scrim?.className).toMatch(/\bbg-black\/55\b/)
+    // The island is z-40, so its Start listening stays lit above the scrim.
+    expect(scrim?.className).toMatch(/\bz-30\b/)
+    // It takes the clicks meant for what it dims.
+    expect(scrim?.className).not.toMatch(/pointer-events-none/)
+
+    act(() => button("Hide for now")!.click())
+    expect(host.querySelector('[data-slot="first-launch-scrim"]')).toBeNull()
+  })
+
   it("doesn't show once setup is done", () => {
     act(() => useSettingsStore.setState({ setupDone: true }))
     expect(setupCard()).toBeNull()
