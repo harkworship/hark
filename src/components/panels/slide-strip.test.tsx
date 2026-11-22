@@ -692,10 +692,10 @@ describe("slide strip with a deck edited in the Studio", () => {
         it("keeps the schedule row marked live while A is still on air", async () => {
           await hideLiveA()
           const row = host.querySelector('[data-schedule-idx="0"]')!
-          expect(row.className).toContain("border-live")
+          expect(row.querySelector('[data-slot="on-air-tag"]')).not.toBeNull()
           // Black takes it off air, and the mark goes with it.
           await act(async () => useBroadcastStore.getState().clearProgram())
-          expect(row.className).not.toContain("border-live")
+          expect(row.querySelector('[data-slot="on-air-tag"]')).toBeNull()
         })
       })
 
