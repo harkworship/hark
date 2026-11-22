@@ -27,6 +27,33 @@
 /* A dialog or alert dialog is open. Radix puts its content straight on the body. */
 @custom-variant modal-open (&:is(body:has(> [role$="dialog"][data-state="open"]) *));
 
+/* The Slides piece sizes itself by its own card, not the window. `slides` is
+   the room under the piece header and `tiles` is the row the tiles sit in. */
+/* Too short for the item line. */
+@custom-variant slides-short {
+  @container slides (max-height: 8.5rem) {
+    @slot;
+  }
+}
+/* Tall enough for two rows of tiles, so they wrap and scroll down. */
+@custom-variant slides-tall {
+  @container slides (min-height: 19rem) {
+    @slot;
+  }
+}
+/* Too short to stack the live media bar over the tiles. They sit side by side. */
+@custom-variant slides-flat {
+  @container slides (max-height: 6rem) {
+    @slot;
+  }
+}
+/* Too short for the tile names. */
+@custom-variant tiles-short {
+  @container tiles (max-height: 5rem) {
+    @slot;
+  }
+}
+
 /*
  * Hark Mono. Values come from the "Mono · Color" variable collection in the
  * Hark Figma file (Light and Booth modes). Cards are black in both modes; only
@@ -195,7 +222,7 @@
      on black cards in both modes; words placed straight on the canvas use
      text-on-canvas. */
   html.operator {
-    letter-spacing: -0.01em;
+    letter-spacing: -0.005em;
   }
   html.operator body {
     @apply bg-canvas;
@@ -383,6 +410,38 @@
   :focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
+  }
+}
+
+/* The Slides strip fades the side that has more tiles to scroll to, far
+   enough that the count over it covers no text the operator can read. The
+   strip sets the two lengths. It scrolls sideways, or down when it wraps. */
+[data-slot="slide-strip"] {
+  --fade-before: 0px;
+  --fade-after: 0px;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--fade-before),
+    #000 calc(100% - var(--fade-after)),
+    transparent
+  );
+}
+[data-slot="slide-strip"][data-more-before] {
+  --fade-before: 4rem;
+}
+[data-slot="slide-strip"][data-more-after] {
+  --fade-after: 4rem;
+}
+@container slides (min-height: 19rem) {
+  [data-slot="slide-strip"] {
+    mask-image: linear-gradient(
+      to bottom,
+      transparent,
+      #000 var(--fade-before),
+      #000 calc(100% - var(--fade-after)),
+      transparent
+    );
   }
 }
 

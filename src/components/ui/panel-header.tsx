@@ -1,38 +1,74 @@
 import * as React from "react"
+import { EllipsisIcon } from "lucide-react"
 
+import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
 
 /**
- * The title never wraps, so a narrow panel keeps a one-line header. The header
- * is a container (`@container/panel-header`) so the controls inside can drop
- * their text labels when the panel is narrow instead of being cut off.
+ * A piece's header (Figma "Piece header"): the title, the piece's own
+ * controls, then More. The title never wraps, so a narrow piece keeps a
+ * one-line header. The header is a container (`@container/panel-header`) so
+ * the controls inside can drop their text labels when the piece is narrow
+ * instead of being cut off.
+ *
+ * `menu` is the items of the More menu, which comes last. A piece that wraps
+ * its controls into rows can leave `menu` out and place {@link PieceMore}
+ * among its controls instead, so More stays on the title row.
  */
 function PanelHeader({
   className,
   title,
   icon,
+  menu,
   children,
   ...props
 }: React.ComponentProps<"div"> & {
   title: string
   icon?: React.ReactNode
+  menu?: React.ReactNode
 }) {
   return (
     <div
       data-slot="panel-header"
-      className={cn(
-        "@container/panel-header flex min-h-11 items-center justify-between gap-2 border-b border-hairline bg-surface px-3 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)]",
-        className,
-      )}
+      className={cn("@container/panel-header flex min-h-8 shrink-0 items-center gap-2", className)}
       {...props}
     >
-      <span className="flex shrink-0 items-center gap-2 text-2xs font-medium tracking-wider whitespace-nowrap text-text-3 uppercase">
+      <span className="flex shrink-0 grow items-center gap-2 font-display text-xl leading-[1.1] font-medium whitespace-nowrap text-text">
         {icon}
         {title}
       </span>
       {children && <div className="flex min-w-0 items-center justify-end gap-1">{children}</div>}
+      {menu && <PieceMore title={title}>{menu}</PieceMore>}
     </div>
   )
 }
 
-export { PanelHeader }
+/** More (Figma Circle button Ghost SM): a 32px ring that opens the piece's menu. */
+function PieceMore({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`${title} options`}
+          title="More"
+          data-piece-more
+          className="border-ghost"
+        >
+          <EllipsisIcon />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56 bg-popup">
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+export { PanelHeader, PieceMore }

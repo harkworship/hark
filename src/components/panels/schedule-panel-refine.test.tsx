@@ -56,7 +56,7 @@ describe("schedule row on air", () => {
 
     await act(async () => root.render(<SchedulePanel />))
     const el = () => document.querySelector('[data-schedule-idx="0"]')!
-    expect(el().className).toContain("border-live")
+    expect(el().querySelector('[data-slot="on-air-tag"]')).not.toBeNull()
 
     // Auto Take is off, so refining the row to 3:16 leaves 3:1 on Program.
     await act(() => handleDetections([heard(16, false)]))
@@ -65,11 +65,11 @@ describe("schedule row on air", () => {
     expect(refined.kind === "scripture" && refined.reference).toBe("John 3:16")
     expect(useBroadcastStore.getState().program?.segments[0].text).toBe("verse 1")
     expect(el().textContent).toContain("John 3:16")
-    expect(el().className).not.toContain("border-live")
+    expect(el().querySelector('[data-slot="on-air-tag"]')).toBeNull()
 
     // Taking the refined row puts it on air.
     await act(async () => scheduleActions.takeItem(row.id))
     expect(useBroadcastStore.getState().program?.segments[0].text).toBe("verse 16")
-    expect(el().className).toContain("border-live")
+    expect(el().querySelector('[data-slot="on-air-tag"]')).not.toBeNull()
   })
 })

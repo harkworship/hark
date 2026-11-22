@@ -209,14 +209,15 @@ describe("DeskView", () => {
     expect(shown("summary")).toBe(true)
     expect(piece("summary").textContent).toBe("summary")
     expect(piece("summary").getAttribute("aria-label")).toBe("Sermon summary")
-    expect(piece("timer").style.gridRow).toBe("8 / span 5")
+    expect(piece("timer").style.gridRow).toBe("7 / span 6")
     act(() => desks.switchTo("main"))
     expect(shown("timer")).toBe(false)
   })
 
   it("places each piece on its grid spot", () => {
     expect(piece("preview").style.gridColumn).toBe("4 / span 3")
-    expect(piece("preview").style.gridRow).toBe("1 / span 5")
+    expect(piece("preview").style.gridRow).toBe("3 / span 4")
+    expect(piece("captions").style.gridRow).toBe("1 / span 2")
   })
 
   it("keeps a piece's state while another desk hides it", () => {
@@ -321,8 +322,8 @@ describe("DeskView", () => {
     it("moves with the arrows and resizes with Shift", () => {
       act(() => desks.startEdit())
       key(byLabel("Move Transcript"), { key: "ArrowLeft", shiftKey: true })
-      expect(desks.get().edit!.draft.transcript).toEqual({ x: 0, y: 0, w: 2, h: 7 })
-      expect(said()).toBe("Transcript: column 1, row 1, 2 wide, 7 high")
+      expect(desks.get().edit!.draft.transcript).toEqual({ x: 0, y: 0, w: 2, h: 6 })
+      expect(said()).toBe("Transcript: column 1, row 1, 2 wide, 6 high")
 
       // One column is free now, so the first step right fits and the second runs into Preview.
       key(byLabel("Move Transcript"), { key: "ArrowRight" })

@@ -2,18 +2,26 @@ import { create } from "zustand"
 import type { SongDetectionResult } from "@/types"
 
 /** Stable de-dup key for a detection: a song is unique per hymnal. */
-const keyOf = (d: SongDetectionResult) => `${d.hymnalSlug}:${d.songId}`
+export const keyOf = (d: SongDetectionResult) => `${d.hymnalSlug}:${d.songId}`
 
 interface SongDetectionState {
   songDetections: SongDetectionResult[]
+  /** When each song was last heard (ms since epoch), by {@link keyOf}. */
+  heardAt: Record<string, number>
+  /** When each listed song was first on air, by {@link keyOf}. */
+  shownAt: Record<string, number>
 
   addSongDetections: (incoming: SongDetectionResult[]) => void
   removeSongDetection: (key: string) => void
   clearSongDetections: () => void
+  /** Note that a listed song went on air, by whatever route. */
+  markShown: (key: string) => void
 }
 
 export const useSongDetectionStore = create<SongDetectionState>((set) => ({
   songDetections: [],
+  heardAt: {},
+  shownAt: {},
 
   addSongDetections: (incoming) =>
     set((state) => {
@@ -26,11 +34,20 @@ export const useSongDetectionStore = create<SongDetectionState>((set) => ({
       const prior = state.songDetections.filter((d) => !incomingKeys.has(keyOf(d)))
 
       // Prepend new batch; trim oldest from the tail to honour the size cap.
-      return { songDetections: [...sorted, ...prior].slice(0, 50) }
+      const now = Date.now()
+      const heardAt = { ...state.heardAt }
+      for (const d of sorted) heardAt[keyOf(d)] = now
+      return { songDetections: [...sorted, ...prior].slice(0, 50), heardAt }
     }),
   removeSongDetection: (key) =>
     set((state) => ({
       songDetections: state.songDetections.filter((d) => keyOf(d) !== key),
     })),
-  clearSongDetections: () => set({ songDetections: [] }),
+  clearSongDetections: () => set({ songDetections: [], heardAt: {}, shownAt: {} }),
+  markShown: (key) =>
+    set((state) =>
+      state.shownAt[key] !== undefined
+        ? state
+        : { shownAt: { ...state.shownAt, [key]: Date.now() } },
+    ),
 }))

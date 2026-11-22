@@ -1,0 +1,79 @@
+import type { ReactNode } from "react"
+
+import { Badge } from "@/components/ui/badge"
+import { cn } from "@/lib/utils"
+
+/**
+ * The column inside Preview and On screen (Figma "Monitor" and "Monitor
+ * controls"): the monitor on top, the 40px control row at the bottom, at least
+ * 8 apart.
+ */
+export const MONITOR_CONTENT = "flex min-h-0 flex-1 flex-col justify-between gap-2"
+
+/**
+ * The control row under a monitor: 40 tall, 8 between controls. It is a
+ * container so its labels can step aside in a narrow piece.
+ */
+export const MONITOR_CONTROLS = "@container/controls flex h-10 shrink-0 items-center gap-2"
+
+/** Circle button Dark MD: control/dark with its 1px dark edge. */
+export const CIRCLE_DARK = "border-control-edge"
+
+/**
+ * A Preview or On screen monitor (Figma `Monitor`): the full width of the
+ * piece at the Figma 11:6 shape (363x198 in a 395 piece), radius 14, #050508. A 1px hairline sits
+ * inside the edge, or a 3px live ring while something is on air. Both rings
+ * are drawn over the picture, so they never change its size. `tag` is the
+ * small "Next" or "On air" tag at the top left.
+ *
+ * The monitor is a size container, so a frame with `STAGE_FIT` inside takes
+ * the widest 16:9 box that fits it. A short piece shrinks the monitor's
+ * height before the control row.
+ */
+export function Monitor({
+  live = false,
+  tag,
+  children,
+  className,
+}: {
+  live?: boolean
+  tag?: ReactNode
+  children: ReactNode
+  className?: string
+}) {
+  return (
+    <div
+      data-slot="monitor"
+      data-live={live || undefined}
+      className={cn(
+        "[container-type:size] relative flex aspect-[11/6] min-h-0 w-full shrink items-center justify-center overflow-hidden rounded-md bg-[#050508]",
+        className,
+      )}
+    >
+      {children}
+      <span
+        aria-hidden
+        data-slot="monitor-ring"
+        className={cn(
+          "pointer-events-none absolute inset-0 rounded-[inherit]",
+          live ? "inset-ring-3 inset-ring-live" : "inset-ring-1 inset-ring-hairline",
+        )}
+      />
+      {tag && <div className="absolute top-3.5 left-3.5 flex">{tag}</div>}
+    </div>
+  )
+}
+
+/** The "Next" tag on Preview (Tag Dark). */
+export function NextTag() {
+  return <Badge data-slot="monitor-tag">Next</Badge>
+}
+
+/** The "On air" tag on On screen (Tag Live). */
+export function OnAirTag() {
+  return (
+    <Badge data-slot="monitor-tag" variant="live">
+      On air
+    </Badge>
+  )
+}

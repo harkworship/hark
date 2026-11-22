@@ -1,5 +1,6 @@
 import { PanelHeader } from "@/components/ui/panel-header"
-import { LevelMeter } from "@/components/ui/level-meter"
+import { PIECE_SHELL } from "@/components/ui/piece"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Button } from "@/components/ui/button"
 import {
   MessageSquareTextIcon,
@@ -13,6 +14,7 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { useSetup } from "@/lib/first-launch"
 import { useSettingsStore } from "@/stores/settings-store"
 import { cn } from "@/lib/utils"
+import { splitVerseRefs } from "@/lib/verse-refs"
 import { useTranscriptStore } from "@/stores"
 import { useTranscription } from "@/hooks/use-transcription"
 import { useSermonSummary, useWordsHeard } from "@/hooks/use-sermon-summary"
@@ -26,6 +28,9 @@ function formatAgo(ms: number): string {
   if (min < 60) return `${min}m ago`
   return `${Math.floor(min / 60)}h ago`
 }
+
+/** A transcript line (Figma "Transcript line"): Inter 16/145%, -0.5%. */
+const LINE = "text-base leading-[1.45] tracking-[-0.005em] text-text"
 
 /** How close to the end still counts as reading the newest words. */
 const END_SLACK_PX = 24
@@ -92,11 +97,7 @@ function bindPartial(el: HTMLParagraphElement | null) {
 
 function LivePartialLine() {
   return (
-    <p
-      ref={bindPartial}
-      hidden
-      className="border-l-2 border-action pl-2 text-base leading-relaxed text-text"
-    >
+    <p ref={bindPartial} hidden className={cn(LINE, "border-l-2 border-action pl-2")}>
       {" "}
       <span className="ml-1 inline-block size-1.5 animate-pulse rounded-full bg-action align-middle" />
     </p>
@@ -109,14 +110,8 @@ export function TranscriptPanel() {
   // The Sermon summary piece shows the points in full, so this short version
   // only shows on a desk without it.
   const summaryOnDesk = useDesks((s) => shownLayout(s).summary !== undefined)
-  const {
-    segments,
-    isTranscribing,
-    isStarting,
-    connectionStatus,
-    startTranscription,
-    stopTranscription,
-  } = useTranscription()
+  const { segments, isTranscribing, isStarting, startTranscription, stopTranscription } =
+    useTranscription()
   const hasPartial = useTranscriptStore((s) => s.currentPartial.length > 0)
   const setupDone = useSettingsStore((s) => s.setupDone)
   const setupHidden = useSetup((s) => s.hidden)
@@ -127,52 +122,37 @@ export function TranscriptPanel() {
   const stopFailed = useTranscriptStore((s) => s.stopError !== null)
 
   return (
-    <div
-      data-slot="transcript-panel"
-      className="flex flex-col overflow-hidden rounded-lg border border-card-edge bg-surface"
-    >
-      <PanelHeader title="Live transcript" icon={<MicIcon className="size-3" />}>
-        <div className="flex items-end gap-2 pb-px">
-          <Button
-            variant={sermon.enabled ? "secondary" : "ghost"}
-            size="sm"
-            className="h-5 gap-1 px-1.5 text-2xs font-medium"
-            onClick={sermon.toggle}
-            aria-pressed={sermon.enabled}
-            title="Sermon mode. Listen, transcribe and summarize."
-          >
-            <SparklesIcon className="size-3" />
-            {/* Icon only below 18rem of header, which leaves room for the
-                connection dot while listening; the word stays for screen readers. */}
-            <span className="@max-[18rem]/panel-header:sr-only">Sermon</span>
-          </Button>
-          {listening && (
-            <span
-              className={`mb-1 size-1.5 rounded-full ${
-                connectionStatus === "connected"
-                  ? "bg-hear"
-                  : connectionStatus === "connecting"
-                    ? "animate-pulse bg-text-dim"
-                    : connectionStatus === "error"
-                      ? "bg-warning"
-                      : "bg-text-3/40"
-              }`}
-              title={connectionStatus}
-            />
-          )}
-          <LevelMeter bars={6} />
-        </div>
-      </PanelHeader>
+    <div data-slot="transcript-panel" className={PIECE_SHELL}>
+      <PanelHeader
+        title="Transcript"
+        menu={
+          <>
+            {listening || stopFailed ? (
+              <DropdownMenuItem onSelect={stopTranscription}>
+                <MicOffIcon />
+                {listening ? "Stop transcribing" : "Try stopping again"}
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem onSelect={startTranscription}>
+                <MicIcon />
+                Start transcribing
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onSelect={sermon.toggle}>
+              <SparklesIcon />
+              {sermon.enabled ? "Turn sermon mode off" : "Turn sermon mode on"}
+            </DropdownMenuItem>
+          </>
+        }
+      />
 
-      <div ref={followTranscript} className="relative min-h-0 flex-1 overflow-y-auto">
+      <div ref={followTranscript} className="min-h-0 flex-1 overflow-y-auto">
         <div
           className={cn(
-            "flex flex-col gap-2 p-3",
+            "flex flex-col gap-3 px-0.5",
             segments.length === 0 && !hasPartial && "h-full",
           )}
         >
-          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-linear-to-b from-surface to-transparent" />
-
           {segments.length === 0 && !hasPartial && (
             <EmptyState
               compact
@@ -184,31 +164,24 @@ export function TranscriptPanel() {
                   : {
                       title: "Not listening",
                       detail:
-                        "Press Start transcribing below, and what the speaker says appears here.",
+                        "Choose Start transcribing in More, and what the speaker says appears here.",
                     })}
             />
           )}
 
-          {/* Older segments fade out. */}
-          {segments.map((seg, idx) => {
-            const distFromEnd = segments.length - 1 - idx
-            const opacity =
-              distFromEnd === 0
-                ? "text-text"
-                : distFromEnd === 1
-                  ? "text-text-2"
-                  : distFromEnd <= 3
-                    ? "text-text-3"
-                    : "text-text-dim"
-            return (
-              <p
-                key={seg.id}
-                className={`text-sm leading-relaxed transition-colors duration-300 ${opacity}`}
-              >
-                {seg.text}
-              </p>
-            )
-          })}
+          {segments.map((seg) => (
+            <p key={seg.id} className={LINE}>
+              {splitVerseRefs(seg.text).map((part, i) =>
+                part.ref ? (
+                  <span key={i} data-ref className="text-hear">
+                    {part.text}
+                  </span>
+                ) : (
+                  part.text
+                ),
+              )}
+            </p>
+          ))}
 
           <LivePartialLine />
         </div>
@@ -274,29 +247,19 @@ export function TranscriptPanel() {
         </div>
       )}
 
-      <div className="flex gap-2 border-t border-hairline px-3 py-2">
-        {listening || stopFailed ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-warning hover:text-warning"
-            onClick={stopTranscription}
-          >
-            <MicOffIcon className="size-3" />
-            {listening ? "Stop transcribing" : "Try stopping again"}
-          </Button>
-        ) : (
-          <Button variant="ghost" size="sm" onClick={startTranscription}>
-            <MicIcon className="size-3" />
-            Start transcribing
-          </Button>
-        )}
-        {stopFailed && !listening && (
-          <span className="self-center text-xs font-medium text-warning">
+      {/* Start and Stop live in More. A failed stop stays in view, because
+          the backend may still be listening. */}
+      {stopFailed && !listening && (
+        <div role="status" className="flex shrink-0 items-center gap-2">
+          <span className="flex-1 text-sm leading-[1.4] font-medium text-warning">
             Listening may still be on
           </span>
-        )}
-      </div>
+          <Button variant="destructive" size="sm" onClick={stopTranscription}>
+            <MicOffIcon />
+            Try stopping again
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

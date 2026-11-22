@@ -5,14 +5,16 @@ import { useUiStore } from "@/stores/ui-store"
 import { cancelDrag } from "@/desks/drag"
 import { changeEdit, dropFocusOffDesk } from "@/desks/focus"
 import { activeDesk, desks } from "@/desks/store"
+import { library } from "@/search/library"
 import { search } from "@/search/store"
 import { island } from "./island"
 
 /**
  * Operator keys, bound once on the main window.
  *
- *   ↑ / ↓          step the live item (same as PageUp / PageDown)
+ *   ↑ / ↓          previous / next slide of the Slides strip, into Preview
  *   ← / →          previous / next schedule item, into Preview
+ *   PageUp / PageDown  previous / next slide on screen
  *   Home / End     first / last slide of the live item
  *   Space, Enter   Take: Preview goes to Program
  *   Shift+Enter    show the verse or song on the island's heard card
@@ -271,6 +273,15 @@ function onKeyDown(e: KeyboardEvent): void {
     search.openFinder()
     return
   }
+  // ⌘L opens the Library the same way, wherever the Search piece is.
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.code === "KeyL") {
+    if (el?.closest('[role="dialog"],[role="alertdialog"]')) return
+    if (usePresentationStore.getState().isEditorOpen) return
+    if (useBroadcastStore.getState().isDesignerOpen) return
+    e.preventDefault()
+    if (!e.repeat) library.open()
+    return
+  }
   if (usePresentationStore.getState().isEditorOpen) return
   if (useBroadcastStore.getState().isDesignerOpen) return
 
@@ -353,8 +364,8 @@ function onKeyDown(e: KeyboardEvent): void {
   }
 
   const step: Record<string, (() => void) | undefined> = {
-    ArrowDown: scheduleActions.nextSlide,
-    ArrowUp: scheduleActions.prevSlide,
+    ArrowDown: () => scheduleActions.previewAdvance(1),
+    ArrowUp: () => scheduleActions.previewAdvance(-1),
     ArrowRight: scheduleActions.nextItem,
     ArrowLeft: scheduleActions.prevItem,
     Home: scheduleActions.firstSlide,
